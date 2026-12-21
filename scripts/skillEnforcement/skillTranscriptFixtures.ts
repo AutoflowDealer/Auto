@@ -7,8 +7,7 @@ import path from "node:path";
 
 let n = 0;
 export const HOME = "/home/u";
-export const REPO_ROOT = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
-export const REPO_SKILLS = path.join(REPO_ROOT, ".claude", "skills");
+export const REPO_SKILLS = path.join(process.env.CLAUDE_PROJECT_DIR ?? process.cwd(), ".claude", "skills");
 export const PLUGIN_SKILLS = `${HOME}/.claude/plugins/cache/claude-plugins-official/mattpocock-skills/1.3.1/skills/engineering`;
 
 export const defaultSource = (skill: string) => {

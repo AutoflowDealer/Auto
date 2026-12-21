@@ -97,15 +97,12 @@ const normalizeSourcePath = (value) => {
  * after every skill it loads. A bare name falls back to a plugin copy when the
  * project's skills are not loaded, and a personal skill outranks a project one.
  * The gate recognizes the root skill directory from the checkout that loaded
- * the hook. Personal skill directories and the plugin cache are excluded.
+ * the hook. `repoClaudeDir` is null when that directory is personal, so
+ * personal skill directories and the plugin cache never match.
  */
-function repositorySkillAt(dir, personalDirs, repoClaudeDir) {
+function repositorySkillAt(dir, repoClaudeDir) {
   const m = normalizeSourcePath(dir).match(/^(.*\/\.claude)\/skills\/([^/]+)$/);
-  if (!m) return null;
-  const claudeDir = m[1];
-  if (claudeDir !== repoClaudeDir) return null;
-  const personal = personalDirs.some((p) => claudeDir === p || claudeDir.startsWith(`${p}/`));
-  return personal ? null : m[2];
+  return m && m[1] === repoClaudeDir ? m[2] : null;
 }
 
 function parseLine(line) {
@@ -125,29 +122,29 @@ function userTexts(msg) {
 const isSkillCall = (b) => b?.type === "tool_use" && b.name === "Skill" && b.input?.skill && b.id;
 const isAnsweredResult = (b) => b?.type === "tool_result" && b.tool_use_id && !b.is_error;
 
-function loadedSkill(text, personalDirs, repoClaudeDir) {
+function loadedSkill(text, repoClaudeDir) {
   const source = text.trimStart().match(SOURCE_RECORD);
-  return source ? repositorySkillAt(source[1], personalDirs, repoClaudeDir) : null;
+  return source ? repositorySkillAt(source[1], repoClaudeDir) : null;
 }
 
 /** Adds one user-role message's results, typed commands and source records to `found`. */
-function collectUser(msg, blocks, found, personalDirs, repoClaudeDir) {
+function collectUser(msg, blocks, found, repoClaudeDir) {
   for (const b of blocks) if (isAnsweredResult(b)) found.answered.add(b.tool_use_id);
   for (const t of userTexts(msg)) {
     for (const m of t.matchAll(COMMAND_MARKER)) found.seen.add(normSkill(m[1]));
-    const skill = loadedSkill(t, personalDirs, repoClaudeDir);
+    const skill = loadedSkill(t, repoClaudeDir);
     if (skill) found.loaded.add(skill);
   }
 }
 
-function collectRecord(rec, found, personalDirs, repoClaudeDir) {
+function collectRecord(rec, found, repoClaudeDir) {
   const msg = rec?.message;
   const role = msg?.role ?? rec?.type;
   const blocks = Array.isArray(msg?.content) ? msg.content : [];
   if (role === "assistant") {
     for (const b of blocks) if (isSkillCall(b)) found.calls.set(b.id, normSkill(b.input.skill));
   } else if (role === "user") {
-    collectUser(msg, blocks, found, personalDirs, repoClaudeDir);
+    collectUser(msg, blocks, found, repoClaudeDir);
   }
 }
 
@@ -168,10 +165,12 @@ export function invokedSkills(transcriptText, {
   repoRoot = process.env.CLAUDE_PROJECT_DIR ?? process.cwd(),
 } = {}) {
   const personalDirs = [`${home}/.claude`, configDir].filter(Boolean).map(normalizeSourcePath);
-  const repoClaudeDir = `${normalizeSourcePath(repoRoot)}/.claude`;
+  const claudeDir = `${normalizeSourcePath(repoRoot)}/.claude`;
+  const personal = personalDirs.some((p) => claudeDir === p || claudeDir.startsWith(`${p}/`));
+  const repoClaudeDir = personal ? null : claudeDir;
   // calls: tool_use id -> skill; answered: tool_use ids with a successful result.
   const found = { calls: new Map(), answered: new Set(), seen: new Set(), loaded: new Set() };
-  for (const rec of transcriptText.split("\n").map(parseLine)) collectRecord(rec, found, personalDirs, repoClaudeDir);
+  for (const rec of transcriptText.split("\n").map(parseLine)) collectRecord(rec, found, repoClaudeDir);
   for (const [id, skill] of found.calls) if (found.answered.has(id)) found.seen.add(skill);
   return new Set([...found.seen].filter((skill) => found.loaded.has(skill)));
 }

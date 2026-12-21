@@ -37,8 +37,7 @@ describe("invokedSkills", () => {
     expect(invoked(skillCall("mattpocock-skills:tdd", false, `${REPO_SKILLS}/tdd`))).toEqual([]);
   });
   test("a same-named skill in another checkout does not count (SCRUM-934)", () => {
-    const source = "/another-repo/.claude/skills/tdd";
-    expect(invoked(skillCall("tdd", false, source), { repoRoot: "/repo" })).toEqual([]);
+    expect(invoked(skillCall("tdd", false, "/another-repo/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
     expect(invoked(skillCall("tdd", false, "/repo-other/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
     expect(invoked(skillCall("tdd", false, "/Repo/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
     expect(invoked(skillCall("tdd", false, "/repo/../another-repo/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
