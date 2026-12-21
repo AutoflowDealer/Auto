@@ -42,7 +42,7 @@ const BASELINE_CONSUMERS = new Map([
   ["micromatch@4.0.8", [2, "dependencies"]],
   ["tinyglobby@0.2.17", [4, "dependencies"]],
   ["vite@8.1.7", [4, "dependencies"]],
-  ["vitest@4.1.9", [4, "dependencies"]],
+  ["vitest@4.1.11", [4, "dependencies"]],
 ]);
 const UPSTREAM = {
   "2.3.2": {
