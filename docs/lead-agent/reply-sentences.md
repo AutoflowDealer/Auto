@@ -49,4 +49,4 @@ Write your changes in the Arabic column, or in a comment on the pull request.
 
 | Reviewer | Date | Result |
 | --- | --- | --- |
-| (to be named by the owner) | | |
+| The owner (named 2026-12-22) | | pending |
