@@ -343,6 +343,15 @@ overrides:
 # old-API CommonJS consumers are incompatible with the 5.x export shape.
 allowBuilds:
   '@sentry/cli': true
+  # pnpm 11 refuses an install (ERR_PNPM_IGNORED_BUILDS) when a dependency
+  # with a build script is neither allowed nor denied here; Vercel's install
+  # stopped on these three. All arrive only through apps/mobile (Clerk Expo,
+  # the Solana wallet adapter) and none needs its script: browser-tabs-lock's
+  # postinstall only prints a thank-you message, and bufferutil/utf-8-validate
+  # run node-gyp-build, which loads their shipped prebuilds at runtime anyway.
+  browser-tabs-lock: false
+  bufferutil: false
+  utf-8-validate: false
   core-js: true
   cypress: true
   esbuild: true
