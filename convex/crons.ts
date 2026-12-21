@@ -229,6 +229,8 @@ crons.cron(
   {}
 );
 
+crons.cron("meta-ads-connection-health", "30 3 * * *", internal.ads.metaHealth.healthCheckAll, {}); // SCRUM-1171 S2
+
 export default crons;
 
 // ─── Task alarm cron ──────────────────────────────────────────────────────────

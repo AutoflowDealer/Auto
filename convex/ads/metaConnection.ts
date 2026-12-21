@@ -1,0 +1,197 @@
+import { ConvexError, v } from "convex/values";
+import { action, mutation, query } from "../_generated/server";
+import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { getValidatedEnv } from "../utils/env";
+import { requireOwner, requireTenantAuth } from "../utils/tenancy";
+import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
+import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
+import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto";
+import { META_ADS_MESSAGES, throwBadSelection } from "./metaConnectionErrors";
+import { findConnection } from "./metaConnectionInternal";
+import { requireMetaAdsPilotOrg } from "./metaPilot";
+
+/**
+ * SCRUM-1171 S2: the owner-facing surface of the Meta ads connection (docs/adr/2026-12-21-scrum1171-s2-*).
+ * The owner pastes one read-only system-user token. There is no OAuth callback and no write endpoint.
+ */
+
+const TOKEN_MIN = 20;
+const TOKEN_MAX = 600;
+// Printable ASCII without space: Meta tokens contain nothing else.
+const TOKEN_SHAPE = /^[\x21-\x7E]+$/;
+const MAX_ACCOUNT_ROWS = 2000;
+
+/** Trims and shape-checks the pasted token. The refusal never echoes any part of it. */
+function parseToken(raw: unknown): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed.length < TOKEN_MIN || trimmed.length > TOKEN_MAX || !TOKEN_SHAPE.test(trimmed)) {
+    throw new ConvexError(META_ADS_MESSAGES.tokenFormat);
+  }
+  return trimmed;
+}
+
+function rethrowFixed(label: string, error: unknown): never {
+  if (error instanceof ConvexError) throw error;
+  console.error(label, error);
+  throw new ConvexError(META_ADS_MESSAGES.unexpected);
+}
+
+/**
+ * Connects (or reconnects) the org's Meta ads account. `orgId` and `token` are `v.any()` and parsed by
+ * hand because the platform's own argument-validation error prints the whole argument object, token
+ * included. The token is sealed here, in the action, before any mutation is called.
+ */
+export const connect = action({
+  args: { orgId: v.any(), token: v.any() },
+  handler: async (ctx, args): Promise<{ generation: number; accountCount: number }> => {
+    try {
+      if (typeof args.orgId !== "string") throw new ConvexError(META_ADS_MESSAGES.unexpected);
+      const orgId = args.orgId as Id<"organizations">;
+      const { generation } = await ctx.runQuery(internal.ads.metaConnectionInternal.authorizeConnect, { orgId });
+      const token = parseToken(args.token);
+      const masterKey = getValidatedEnv().META_ADS_ENCRYPTION_KEY;
+      if (!isMetaAdsEncryptionConfigured(masterKey)) throw new ConvexError(META_ADS_MESSAGES.notConfigured);
+
+      const permissions = await checkReadOnlyPermissions(token);
+      if (permissions.kind === "lost") throw new ConvexError(META_ADS_MESSAGES.tokenRejected);
+      if (permissions.kind === "failed") {
+        if (permissions.reasonCode === "not_read_only") throw new ConvexError(META_ADS_MESSAGES.notReadOnly);
+        if (permissions.reasonCode === "missing_ads_read") throw new ConvexError(META_ADS_MESSAGES.missingAdsRead);
+        throw new ConvexError(META_ADS_MESSAGES.metaUnavailable);
+      }
+      const accounts = await enumerateAdAccounts(token);
+      if (accounts.kind === "lost") throw new ConvexError(META_ADS_MESSAGES.tokenRejected);
+      if (accounts.kind === "failed") throw new ConvexError(META_ADS_MESSAGES.metaUnavailable);
+
+      const sealed = await sealMetaAdsToken({ orgId, plaintext: token, masterKey });
+      const saved = await ctx.runMutation(internal.ads.metaConnectionInternal.saveConnection, {
+        orgId,
+        expectedGeneration: generation,
+        ciphertext: sealed.ciphertext,
+        iv: sealed.iv,
+        keyVersion: sealed.keyVersion,
+        pendingAccounts: accounts.value.map((a) => ({ accountId: a.accountId, name: a.name, currency: a.currency })),
+      });
+      return { generation: saved.generation, accountCount: accounts.value.length };
+    } catch (error) {
+      return rethrowFixed("Meta ads connect failed", error);
+    }
+  },
+});
+
+/**
+ * Chooses which discovered ad accounts AutoFlow reads. Every id must be in the pending list of the
+ * current generation or nothing is written. Existing account rows keep their ids so history stays
+ * valid; accounts left out are kept as `lost` / `deselected`, never deleted.
+ */
+export const selectAccounts = mutation({
+  args: { orgId: v.id("organizations"), generation: v.number(), accountIds: v.array(v.string()) },
+  handler: async (ctx, args): Promise<{ selected: number }> => {
+    try {
+      await requireOwner(ctx, args.orgId);
+      requireMetaAdsPilotOrg(args.orgId);
+      const row = await findConnection(ctx, args.orgId);
+      if (!row || row.status === "disconnected" || row.generation !== args.generation) throwBadSelection();
+      const wanted = [...new Set(args.accountIds)];
+      const pending = new Map(row.pendingAccounts.map((a) => [a.accountId, a]));
+      if (wanted.length === 0 || wanted.some((id) => !pending.has(id))) throwBadSelection();
+
+      const now = Date.now();
+      const existing = await ctx.db
+        .query("metaAdAccounts")
+        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+        .take(MAX_ACCOUNT_ROWS);
+      const byMeta = new Map(existing.map((a) => [a.metaAccountId, a]));
+      for (const id of wanted) {
+        const found = pending.get(id)!;
+        const have = byMeta.get(id);
+        if (have) {
+          await ctx.db.patch(have._id, { name: found.name, currency: found.currency, status: "healthy", reasonCode: undefined, updatedAt: now });
+        } else {
+          await ctx.db.insert("metaAdAccounts", {
+            orgId: args.orgId,
+            metaAccountId: id,
+            name: found.name,
+            currency: found.currency,
+            status: "healthy",
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+      for (const have of existing) {
+        if (!wanted.includes(have.metaAccountId)) {
+          await ctx.db.patch(have._id, { status: "lost", reasonCode: "deselected", updatedAt: now });
+        }
+      }
+      return { selected: wanted.length };
+    } catch (error) {
+      return rethrowFixed("Meta ads account selection failed", error);
+    }
+  },
+});
+
+/** Clears the sealed token and bumps the generation so any result already in flight is dropped. */
+export const disconnect = mutation({
+  args: { orgId: v.id("organizations") },
+  handler: async (ctx, args): Promise<{ disconnected: boolean }> => {
+    try {
+      await requireOwner(ctx, args.orgId);
+      requireMetaAdsPilotOrg(args.orgId);
+      const row = await findConnection(ctx, args.orgId);
+      if (!row) return { disconnected: false };
+      await ctx.db.replace(row._id, {
+        orgId: args.orgId,
+        generation: row.generation + 1,
+        status: "disconnected",
+        pendingAccounts: [],
+        updatedAt: Date.now(),
+      });
+      return { disconnected: true };
+    } catch (error) {
+      return rethrowFixed("Meta ads disconnect failed", error);
+    }
+  },
+});
+
+/**
+ * Allowlisted projection for the settings card and, later, the dashboard. The owner and holders of
+ * `view:ads_performance` read status and accounts; only the owner also sees the pending picker list.
+ * Never returns ciphertext, iv, key version or anything else outside this list.
+ */
+export const getConnectionStatus = query({
+  args: { orgId: v.id("organizations") },
+  handler: async (ctx, args) => {
+    try {
+      const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_ADS_PERFORMANCE]);
+      requireMetaAdsPilotOrg(args.orgId);
+      const row = await findConnection(ctx, args.orgId);
+      const accounts = await ctx.db
+        .query("metaAdAccounts")
+        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+        .take(MAX_ACCOUNT_ROWS);
+      const isOwner = isSystemOwnerRole(role);
+      return {
+        status: row?.status ?? ("disconnected" as const),
+        reasonCode: row?.reasonCode ?? null,
+        generation: row?.generation ?? 0,
+        connectedAt: row?.connectedAt ?? null,
+        lastCheckedAt: row?.lastCheckedAt ?? null,
+        pendingAccounts: isOwner ? (row?.pendingAccounts ?? []).map((a) => ({ accountId: a.accountId, name: a.name, currency: a.currency })) : [],
+        accounts: accounts.map((a) => ({
+          accountId: a.metaAccountId,
+          name: a.name,
+          currency: a.currency,
+          status: a.status,
+          reasonCode: a.reasonCode ?? null,
+          metaAccountStatus: a.metaAccountStatus ?? null,
+          lastSpendSyncAt: a.lastSpendSyncAt ?? null,
+          lastLeadsSyncAt: a.lastLeadsSyncAt ?? null,
+        })),
+      };
+    } catch (error) {
+      return rethrowFixed("Meta ads status read failed", error);
+    }
+  },
+});
