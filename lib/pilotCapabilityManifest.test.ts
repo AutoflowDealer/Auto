@@ -4,8 +4,9 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, test } from "vitest";
-import { commonAr, commonEn } from "@/lib/i18n/domains/common";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import { pilotSwitchDeclarations, shippedValue, switchModules } from "../test-utils/pilotConfigParity";
 import { pilotSourceSnapshot } from "../test-utils/pilotSourceSnapshot";
 import { discoverGuardedPilotMutations, discoverPilotSources } from "../test-utils/pilotSourceDiscovery";
@@ -19,6 +20,34 @@ import {
 
 const ROOT = path.resolve(__dirname, "..");
 const read = (rel: string) => readFileSync(path.join(ROOT, rel), "utf8");
+
+function hasUiGate(text: string, gate: string): boolean {
+  const expected = ts.createSourceFile("gate.ts", gate, ts.ScriptTarget.Latest).statements[0];
+  if (!expected || !ts.isExpressionStatement(expected)) return false;
+  const expression = expected.expression;
+
+  function visit(node: ts.Node): boolean | undefined {
+    if (ts.isIdentifier(expression) && ts.isIdentifier(node) && node.text === expression.text) {
+      return true;
+    }
+    if (ts.isCallExpression(expression) && ts.isCallExpression(node)) {
+      const [expectedSwitch] = expression.arguments;
+      const [actualSwitch] = node.arguments;
+      if (
+        ts.isIdentifier(expression.expression) &&
+        ts.isIdentifier(node.expression) &&
+        expression.expression.text === node.expression.text &&
+        expression.arguments.length === 1 && node.arguments.length === 1 &&
+        expectedSwitch && ts.isStringLiteral(expectedSwitch) &&
+        actualSwitch && ts.isStringLiteral(actualSwitch) &&
+        actualSwitch.text === expectedSwitch.text
+      ) return true;
+    }
+    return ts.forEachChild(node, visit);
+  }
+
+  return visit(ts.createSourceFile("caller.tsx", text, ts.ScriptTarget.Latest)) === true;
+}
 
 function walk(dir: string, accept: (rel: string) => boolean, out: string[] = []): string[] {
   for (const name of readdirSync(path.join(ROOT, dir))) {
@@ -41,10 +70,13 @@ const GUARDED_DOOR_EXCLUSIONS: Readonly<Record<string, string>> = {
   "supplierReceivables.recordReceipt": "Method restriction only: CASH and BANK_TRANSFER remain enabled; no switch-controlled door.",
 };
 
+let guardedMutationCache: ReadonlyMap<string, readonly string[]> | undefined;
 function guardedPublicMutations(): ReadonlyMap<string, readonly string[]> {
+  if (guardedMutationCache) return guardedMutationCache;
   const sources = new Map(pilotSourceSnapshot());
   sources.set("convex/_generated/server.d.ts", read("convex/_generated/server.d.ts"));
-  return discoverGuardedPilotMutations(sources);
+  guardedMutationCache = discoverGuardedPilotMutations(sources);
+  return guardedMutationCache;
 }
 
 /**
@@ -68,12 +100,13 @@ function unregisteredSwitches(names: readonly string[]): string[] {
 
 /** The value each switch ships with. Flipping one in source must change this table in the same change. */
 const EXPECTED_SHIPPED: Record<PilotSwitchKey, boolean> = {
+  OPENING_REFUND_BANK_PILOT_DISABLED: true,
   PAYMENT_LINKS_PILOT_DISABLED: true,
   FIXED_ASSET_LIFECYCLE_PILOT_DISABLED: true,
-  MANUAL_JOURNALS_PILOT_DISABLED: true,
   PARTNER_PROFIT_DISTRIBUTION_PILOT_DISABLED: true,
   CUSTOMER_CREDIT_PAYOUT_PILOT_DISABLED: true,
-  SALE_INVOICE_RECEIPT_DOORS_PILOT_DISABLED: true,
+  SALE_INVOICE_RECEIPT_DOORS_PILOT_DISABLED: false,
+  SALE_INVOICE_CHEQUE_PILOT_DISABLED: true,
   DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED: true,
   LEGACY_COLLECTION_REFUND_PILOT_DISABLED: true,
   CLEARED_CHEQUE_RETURN_PILOT_DISABLED: true,
@@ -84,7 +117,6 @@ const EXPECTED_SHIPPED: Record<PilotSwitchKey, boolean> = {
   CUSTODY_WRITEOFF_PILOT_DISABLED: true,
   CUSTODY_MIGRATION_PILOT_DISABLED: true,
   CUSTODY_REOPEN_PILOT_DISABLED: true,
-  MANUAL_FINANCE_APPROVAL_PILOT_DISABLED: true,
   EXPECTED_PAYMENT_PAID_PILOT_DISABLED: true,
   SUPPLIER_ADVICE_AMENDMENT_PILOT_DISABLED: true,
   DIRECT_COMMISSION_PAYOUT_PILOT_DISABLED: true,
@@ -92,19 +124,10 @@ const EXPECTED_SHIPPED: Record<PilotSwitchKey, boolean> = {
   PAID_LANDED_COST_CHANGE_PILOT_DISABLED: true,
   CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: true,
   CASH_SALE_EXTRAS_PILOT_REFUSED: true,
+  CASH_SALE_APPROVED_BALANCE_PILOT_DISABLED: false,
   // The commission-lines door is open in the pilot: this is the one switch that ships false.
   DEAL_COMMISSION_LINES_PILOT_DISABLED: false,
 };
-
-/** The body of `export const <fn> = mutation(...)` up to the next top-level export. */
-function doorSource(moduleName: string, fn: string): string {
-  const text = read(`convex/${moduleName}.ts`);
-  const start = text.search(new RegExp(`^export const ${fn} = \\w+\\(`, "m"));
-  if (start < 0) return "";
-  const rest = text.slice(start + 1);
-  const next = rest.search(/^export (?:const|async function|function) /m);
-  return next < 0 ? rest : rest.slice(0, next);
-}
 
 function wholeDoorCallers(sources: ReadonlyMap<string, string>): Map<string, Set<string>> {
   const wholeDoors = [
@@ -247,8 +270,9 @@ describe("pilot capability manifest", { timeout: 60_000 }, () => {
   });
 
   test("copy: every refusal key has English and Arabic text, and the Arabic is a real translation", () => {
-    const en = commonEn as Record<string, string>;
-    const ar = commonAr as Record<string, string>;
+    // The merged dictionaries, so a refusal text in a domain file that is not wired in fails here.
+    const en = dictionaries.en as Record<string, string>;
+    const ar = dictionaries.ar as Record<string, string>;
     for (const cap of PILOT_CAPABILITIES) {
       expect(cap.refusalKeys.length + (cap.refusalCopy ? 1 : 0), `${cap.id} needs refusal copy`).toBeGreaterThan(0);
       if (cap.refusalCopy) {
@@ -265,13 +289,14 @@ describe("pilot capability manifest", { timeout: 60_000 }, () => {
   });
 
   test("server: every registered door still carries its guard", () => {
+    const guarded = guardedPublicMutations();
     for (const cap of PILOT_CAPABILITIES) {
       for (const door of cap.doors) {
-        const [moduleName, fn] = door.name.split(".") as [string, string];
-        const src = doorSource(moduleName, fn);
-        expect(src.length, `${door.name} was not found in convex/${moduleName}.ts`).toBeGreaterThan(0);
         expect(
-          door.guards.some((g) => src.includes(g)),
+          door.guards.some((guard) => {
+            const canonicalGuard = guard === "assertLegacyCollectionRefund" ? "assertLegacyCollectionRefundAllowed" : guard;
+            return guarded.get(door.name)?.includes(canonicalGuard);
+          }),
           `${door.name} no longer calls any of: ${door.guards.join(", ")}`
         ).toBe(true);
       }
@@ -294,6 +319,12 @@ describe("pilot capability manifest", { timeout: 60_000 }, () => {
     }
   });
 
+  test("recognizes a formatted gate call and ignores comments and other switches", () => {
+    const gate = 'isRt11DoorDisabled("CUSTODY_REOPEN_PILOT_DISABLED")';
+    expect(hasUiGate("const disabled = isRt11DoorDisabled(\n'CUSTODY_REOPEN_PILOT_DISABLED',\n);", gate)).toBe(true);
+    expect(hasUiGate(`// ${gate}\nconst disabled = isRt11DoorDisabled("OTHER_PILOT_DISABLED");`, gate)).toBe(false);
+  });
+
   test("ui: every caller of a whole-refusing door is declared, and still holds its gate", () => {
     const found = wholeDoorCallers(new Map(
       [...walk("components", isSource), ...walk("app", isSource), ...walk("hooks", isSource)].map((rel) => [rel, read(rel)])
@@ -306,7 +337,7 @@ describe("pilot capability manifest", { timeout: 60_000 }, () => {
       }
       for (const caller of cap.uiCallers ?? []) {
         const gateFile = caller.gateFile ?? caller.file;
-        expect(read(gateFile).includes(caller.gate), `${gateFile} lost its gate ${caller.gate}`).toBe(true);
+        expect(hasUiGate(read(gateFile), caller.gate), `${gateFile} lost its gate ${caller.gate}`).toBe(true);
       }
     }
   });

@@ -15,7 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { economicDateInputToMs, economicTodayDateInput } from "@/lib/dateInput";
 import type { Id } from "@/convex/_generated/dataModel";
-import { BANK_PAYMENT_METHODS, type DirectPaymentBankOptions } from "./cockpit/HandoverCostsPanel";
+import { BANK_PAYMENT_METHODS, selectClass } from "./cockpit/handoverCosts/constants";
+import type { DirectPaymentBankOptions } from "./cockpit/handoverCosts/types";
 
 /**
  * SCRUM-435 - record that the dealership paid the customer's deposit and its own
@@ -36,9 +37,6 @@ export type ForwardPaymentMethod = (typeof METHODS)[number];
 
 const MAX_REFERENCE_CHARS = 200;
 
-const selectClass =
-  "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
-
 export type ForwardPaymentValues = {
   method: ForwardPaymentMethod;
   /** SCRUM-54: the physical bank, for a bank-account method only. */
@@ -50,7 +48,7 @@ export type ForwardPaymentValues = {
   expectedAmountMinor: number;
 };
 
-type PinnedFigures = { totalLabel: string; depositLabel: string; contributionLabel: string };
+type PinnedFigures = { totalLabel: string; depositLabel: string; excessLabel?: string; contributionLabel: string };
 
 /** "UNKNOWN": the response was lost, so the payment may be recorded - the form freezes for a same-command retry. */
 export type ForwardConfirmOutcome = "UNKNOWN" | void;
@@ -63,6 +61,8 @@ type RecordForwardToFinanceCompanyDialogProps = {
   /** The total owed onward, already formatted in the deal's currency. */
   totalLabel: string;
   depositLabel: string;
+  /** E, kept as dealer income; deposit + excess = the held deposit. Absent when there is no excess. */
+  excessLabel?: string;
   contributionLabel: string;
   /** Banks a bank-account method may name, in the deal's currency; `undefined` while loading. */
   bankOptions: DirectPaymentBankOptions;
@@ -77,6 +77,7 @@ export function RecordForwardToFinanceCompanyDialog({
   dueMinor,
   totalLabel,
   depositLabel,
+  excessLabel,
   contributionLabel,
   bankOptions,
   t,
@@ -116,7 +117,7 @@ export function RecordForwardToFinanceCompanyDialog({
   const ready = frozen || (method !== "" && Number.isFinite(paidAt));
 
   // While an attempt is unknown the breakdown shows what that attempt was sent with, not the live deal.
-  const shown = unknownSent?.figures ?? { totalLabel, depositLabel, contributionLabel };
+  const shown = unknownSent?.figures ?? { totalLabel, depositLabel, excessLabel, contributionLabel };
 
   const submit = async () => {
     let attempt = unknownSent;
@@ -135,7 +136,7 @@ export function RecordForwardToFinanceCompanyDialog({
           reference: trimmed === "" ? undefined : trimmed,
           expectedAmountMinor: dueMinor,
         },
-        figures: { totalLabel, depositLabel, contributionLabel },
+        figures: { totalLabel, depositLabel, excessLabel, contributionLabel },
       };
     }
     setError(null);
@@ -160,6 +161,14 @@ export function RecordForwardToFinanceCompanyDialog({
             <dd className="tabular-nums">
               <bdi dir="ltr">{shown.depositLabel}</bdi>
             </dd>
+            {shown.excessLabel !== undefined && (
+              <>
+                <dt className="text-muted-foreground">{t("RecordForwardExcess")}</dt>
+                <dd className="tabular-nums">
+                  <bdi dir="ltr">{shown.excessLabel}</bdi>
+                </dd>
+              </>
+            )}
             <dt className="text-muted-foreground">{t("RecordForwardContribution")}</dt>
             <dd className="tabular-nums">
               <bdi dir="ltr">{shown.contributionLabel}</bdi>

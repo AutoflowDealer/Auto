@@ -14,6 +14,7 @@
 import { describe, expect, test } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import {
   ALTERNATE_IDENTITY_ARG,
   auditClientCallers,
@@ -29,9 +30,9 @@ import {
 const REPO_ROOT = path.resolve(__dirname, "..");
 const CONVEX_ROOT = path.join(REPO_ROOT, "convex");
 
-/** The IDENTITY_GUARDED set, read from the server ratchet's own table. */
+/** The IDENTITY_GUARDED set, read from the server ratchet's own table (it lives in test-utils since the census file split, SCRUM-961). */
 function identityGuardedCommands(): string[] {
-  const src = fs.readFileSync(path.join(__dirname, "economicCommandCensus.test.ts"), "utf8");
+  const src = fs.readFileSync(path.join(REPO_ROOT, "test-utils", "economicCommandClassification.ts"), "utf8");
   const out: string[] = [];
   for (const m of src.matchAll(/"([\w.]+)":\s*\{\s*bucket:\s*"IDENTITY_GUARDED"/g)) out.push(m[1]);
   return out;
@@ -66,6 +67,67 @@ describe("analyzer self-tests — the faults this census actually had", () => {
     const viaSpread = findings.filter((f) => f.keyLifetime === "VIA_SPREAD");
     expect(viaSpread.length).toBeGreaterThan(0);
     for (const f of viaSpread) expect(needsManualRead(f)).toBe(true);
+  });
+
+  test("audits a multiline mutation binding with a trailing comma", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "client-identity-"));
+    const components = path.join(root, "components");
+    const file = path.join(components, "Payments.tsx");
+    try {
+      fs.mkdirSync(components);
+      fs.writeFileSync(file, `
+        const confirmPayment = useMutation(
+          api.payments.confirm,
+        );
+        confirmPayment({ idempotencyKey: paymentKeyRef.current, paidAt: Date.now() });
+
+        // const phantomPayment = useMutation(api.payments.phantom);
+        phantomPayment({ idempotencyKey: paymentKeyRef.current });
+      `);
+      const result = auditClientCallers(
+        root,
+        ["payments.confirm", "payments.phantom"],
+        new Map([["payments.confirm", ["paidAt"]]]),
+      );
+      expect(result.findings).toMatchObject([{
+        command: "payments.confirm",
+        keyLifetime: "RETAINED",
+        volatileFingerprintArgs: ["paidAt"],
+      }]);
+      expect(result.commandsWithNoClientCaller).toEqual(["payments.phantom"]);
+    } finally {
+      fs.rmSync(file, { force: true });
+      if (fs.existsSync(components)) fs.rmdirSync(components);
+      fs.rmdirSync(root);
+    }
+  });
+
+  test("refuses ambiguous mutation handles rather than attributing both scopes to one command", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "client-identity-"));
+    const components = path.join(root, "components");
+    const file = path.join(components, "Payments.tsx");
+    try {
+      fs.mkdirSync(components);
+      fs.writeFileSync(file, `
+        function Confirm() {
+          const submit = useMutation(api.payments.confirm);
+          return () => submit({ amount: 15 });
+        }
+        function Refund() {
+          const submit = useMutation(
+            api.payments.refund,
+          );
+          return () => submit({ idempotencyKey: refundKeyRef.current });
+        }
+      `);
+      expect(() => auditClientCallers(
+        root, ["payments.confirm"], new Map(),
+      )).toThrow('Ambiguous mutation handle "submit" in components/Payments.tsx');
+    } finally {
+      fs.rmSync(file, { force: true });
+      if (fs.existsSync(components)) fs.rmdirSync(components);
+      fs.rmdirSync(root);
+    }
   });
 
   test("FAULT 3: an alternate identity argument counts as an identity", () => {
@@ -212,6 +274,11 @@ describe("SCRUM-313 client identity lifetime", () => {
     // replay-safe) and no screen, component or mobile source calls either of
     // them (checked by grep, 2026-10-29), so they join the list until a dispute
     // action lands in the sourcing payables and receivables sections.
+    // `cashSaleBalanceApprovals.requestBalanceApproval` and `decideBalanceApproval`
+    // (SCRUM-968 PR 1) and `collections.voidSaleInvoiceReceipt` (PR 2) shipped
+    // backend-first and left this list when their screens landed (PR 3:
+    // CashBalanceApprovalPanel, CashBalanceApprovalDecision and
+    // VoidSaleInvoiceReceiptAction, all through the retained `command.for`).
     expect(commandsWithNoClientCaller.sort((a, b) => a.localeCompare(b))).toEqual([
       "collections.applyRetainedCredit",
       "financeDealCosts.migrateLegacyCustodyToLedger",

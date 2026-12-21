@@ -1,0 +1,42 @@
+{
+  "id": "manual-journal-draft-card-shows-saved-currency-when-org-currency-unknown",
+  "fingerprint": "8d36ab90f809a686a9c98377cc66f58810c7095373e24ea9ca9e5ce69b7c0ac9",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1146-journal-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.renderDraftSavedInUsd",
+      "input": {
+        "renderer": "jsdom",
+        "orgCurrency": "unknown",
+        "savedCurrency": "USD"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.amountsShownInUsd",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.expectedCurrency.test.tsx",
+    "testName": "the saved currency is shown even while the organization currency is unknown"
+  }
+}

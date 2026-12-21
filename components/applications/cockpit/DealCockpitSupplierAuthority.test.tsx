@@ -82,7 +82,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 
-import { DealCockpit, SaleDealCockpit } from "./DealCockpit";
+import { DealCockpit } from "./DealCockpit";
+import { SaleDealCockpit } from "./SaleDealCockpit";
 
 test.each([false, true])("SCRUM-902 financed cost query requires cost grant=%s", granted => {
   stubs.membership = { roleName: "Custom", permissions: ["view:sales", "view:finance_applications", "view:finance",
@@ -161,6 +162,7 @@ function financedDirectDeal(): FinancedDealCockpitData {
     stages: [{ key: "APPLICATION", state: "COMPLETE", authority: "DEALER" }],
     forward: { planV2: false, applies: false, state: "NOT_DUE" as const, returnedExceptionOpen: false, onBooksForwardId: null, transferConfirmed: false, mayRecord: false, mayCancelFinalized: false },
     disbursementReturn: { mayReturn: false, chequeId: null, lastReturnedChequeId: null },
+    pendingForwardSetOff: null,
     documents: [],
     timeline: [],
     money: {
@@ -175,7 +177,7 @@ function financedDirectDeal(): FinancedDealCockpitData {
       supplierReceipt: { actionable: true },
       appraisalGapMinor: undefined,
       shortfall: NO_SHORTFALL,
-      forward: { dueMinor: 0, depositMinor: 0, contributionMinor: 0, onBooksMinor: 0 },
+      forward: { dueMinor: 0, depositMinor: 0, approvalExcessMinor: 0, contributionMinor: 0, onBooksMinor: 0 },
     },
     customerInvoiceState: "NONE",
     handoverEvidence: {

@@ -1,0 +1,45 @@
+{
+  "id": "manual-journal-draft-card-shows-the-drafts-own-currency",
+  "fingerprint": "85bb4a0a28b6130e12fe5eb6fa2f47d6eda1b1ad272b5c6bbe04f15d539b37f3",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1057-part4-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.renderPendingDraftsInUsdAndJod",
+      "input": {
+        "renderer": "jsdom",
+        "orgCurrency": "JOD"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.usdDraftShowsUsd",
+      "value": true
+    },
+    {
+      "observable": "step1.unusableSavedCurrencyShowsNoAmount",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.currency.test.tsx",
+    "testName": "a USD draft reads USD 12.50, a JOD draft JOD 5.000, and a draft whose saved currency is unusable shows no amount"
+  }
+}

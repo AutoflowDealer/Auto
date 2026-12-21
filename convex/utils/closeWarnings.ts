@@ -58,6 +58,18 @@ export function supplierPayablesUnavailableWarning(reason: string | undefined): 
 }
 
 /**
+ * SCRUM-1057 D5: emitted whenever manual journals moved a control account inside the period (net, per currency), even when
+ * the reconciliation leaves nothing unexplained - a reviewer must see that a person, not a document, moved that balance.
+ * `amount` is the signed net movement in the account's own direction, already formatted in major units.
+ */
+export function manualJournalMovementWarning(family: string, currency: string, amount: string): string {
+  return `Manual journals moved the ${family} control account by a net ${amount} ${currency} in this period. The reconciliation names this amount and judges only what is left; review the manual journals before closing.`;
+}
+
+export const MANUAL_JOURNAL_MOVEMENT_OVER_LIMIT_WARNING =
+  "Manual journal movement on the control accounts could not be fully checked: there are too many manual journals to read in one pass. Review the manual journals manually.";
+
+/**
  * SCRUM-858 (round-1 review F2): emitted when the customer-deposits comparison cannot be made as of
  * the period end because deposit activity is dated after it. Server text is the acknowledgement key,
  * like the two above; the close dialog translates it at display time only.
@@ -97,7 +109,15 @@ export const OPENING_RECON_UNAVAILABLE_WARNING_BY_FAMILY = {
  * dialog translates it at display time only.
  */
 export const OPENING_SUSPENSE_OPEN_WARNING =
-  "The opening-balance suspense account still carries a balance. Clearing it to its real accounts needs a manual journal, and manual journals are turned off during the pilot, so it stays open for now; it is never moved to equity automatically.";
+  "The opening-balance suspense account still carries a balance. It can be cleared to its real accounts with an approved manual journal; it is never moved to equity automatically.";
+
+/**
+ * SCRUM-1083: account 1910 (the owner-approved November 2026 close difference) is non-zero. Fixed text: the close matches it verbatim.
+ */
+export const CLOSE_DIFFERENCE_OPEN_WARNING =
+  "The November 2026 close difference account (1910) still carries an owner-approved, unexplained balance. It is visible here on purpose and is never moved automatically; reclassifying it needs its own owner ruling and a reviewed close entry.";
+export const CLOSE_DIFFERENCE_UNAVAILABLE_WARNING =
+  "[CLOSE_DIFFERENCE_UNAVAILABLE] The balance of the November 2026 close difference account (1910) could not be verified. Review the ledger, then re-check.";
 
 export const OPENING_SUSPENSE_UNAVAILABLE_WARNING =
   "[OPENING_SUSPENSE_UNAVAILABLE] The opening-balance suspense balance could not be verified. Review the opening source and ledger, then re-check.";

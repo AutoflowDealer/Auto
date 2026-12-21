@@ -18,6 +18,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ReceiptBankSelect, useReceiptBankOptions } from "@/components/accounting/ReceiptBankSelect";
 import { ClearChequeBankDialog } from "@/components/accounting/ClearChequeBankDialog";
+import { DealPendingInvoiceReceipts, type PendingReceiptNotice } from "./DealPendingInvoiceReceipts";
+import { DealInvoiceChequeEntry } from "./DealInvoiceChequeEntry";
 
 type ReceiptMethod = "CASH" | "BANK_TRANSFER";
 type PaymentAttempt = {
@@ -48,10 +50,10 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   const canManage = !isLoading && hasPermission(PERMISSIONS.MANAGE_FINANCE);
   const command = useCommandIdentity();
   const doorsReasonId = useId();
+  const chequeReasonId = useId();
   const payoutReasonId = useId();
   const recordPayment = useMutation(api.collections.recordPayment);
   const reserve = useMutation(api.collections.reserveSaleInvoiceReceipt);
-  const activate = useMutation(api.collections.activateSaleInvoiceReceipt);
   const registerCheque = useMutation(api.collections.registerSaleInvoiceCheque);
   const depositCheque = useMutation(api.collections.depositCheque);
   const requestRefund = useMutation(api.retainedCreditRefunds.requestRetainedCreditRefund);
@@ -100,11 +102,12 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   // and why it cannot be used yet.
   const doorsAvailable = status?.saleInvoiceDoorsAvailable === true;
   const payoutAvailable = status?.retainedCreditPayoutAvailable === true;
+  // SCRUM-968 PR 4: a cheque cannot be returned once cleared, so its action has its own availability flag. Absent = unavailable.
+  const chequeAvailable = doorsAvailable && status?.saleInvoiceChequeAvailable === true;
   const doorsReason = doorsAvailable ? undefined : doorsReasonId;
   const payoutReason = payoutAvailable ? undefined : payoutReasonId;
   // The invoice can still take money: the precondition of every receipt door.
   const invoiceOpen = status?.saleStatus === "COMPLETED" && !!invoice && invoice.availableToReserveMinor > 0;
-  const pending = status?.page ?? [];
   const positions = credits.results ?? [];
   const selectedCredit = positions.find((position) => position.receiptMovementId === selectedMovement);
   const parsedPayment = parseTypedAmount(amount, moneyDisplayScale(currency));
@@ -191,14 +194,12 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
     }
   }
 
-  async function onActivate(applicationId: Id<"invoiceReceiptApplications">, amountMinor: number) {
-    if (!doorsAvailable || !canManage || busy) return;
-    const intent = `sale-activate:${applicationId}`;
+  async function runPendingAction(action: () => Promise<void>, notice: PendingReceiptNotice) {
+    if (!canManage || busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await activate({ orgId, applicationId, amountMinor, idempotencyKey: command.for(intent) });
-      command.retire(intent);
-      setNotice(t("DealReceiptActivated"));
+      await action();
+      setNotice(t(notice));
     } catch (error_) {
       showFailure(error_, "DealReceiptActionFailed");
     } finally {
@@ -207,7 +208,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   }
 
   async function onRegisterCheque() {
-    if (!doorsAvailable || !canManage || !invoice || !receiptCurrencyMatches || busy) return;
+    if (!chequeAvailable || !canManage || !invoice || !receiptCurrencyMatches || busy) return;
     const chequeDateMs = dateInputToUtcMs(chequeDate);
     if (!chequeBank.trim() || !chequeNumber.trim() || !Number.isFinite(chequeDateMs) ||
       parsedCheque.minor === null || parsedCheque.minor <= 0 ||
@@ -311,22 +312,10 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
         <section className="space-y-3" aria-label={t("DealReceiptChequeHeading")}>
           <h3 className="font-medium">{t("DealReceiptChequeHeading")}</h3>
           <p className="text-xs text-muted-foreground">{t("DealReceiptChequeExplanation")}</p>
-          {canReceive && <div className="grid gap-3 sm:grid-cols-2">
-            <div><Label htmlFor="sale-cheque-bank">{t("DealReceiptChequeBank")}</Label>
-              <Input id="sale-cheque-bank" value={chequeBank} disabled={busy || !doorsAvailable}
-                aria-describedby={doorsReason} onChange={(event) => setChequeBank(event.target.value)} /></div>
-            <div><Label htmlFor="sale-cheque-number">{t("DealReceiptChequeNumber")}</Label>
-              <Input id="sale-cheque-number" value={chequeNumber} disabled={busy || !doorsAvailable}
-                aria-describedby={doorsReason} onChange={(event) => setChequeNumber(event.target.value)} /></div>
-            <div><Label htmlFor="sale-cheque-date">{t("DealReceiptChequeDate")}</Label>
-              <Input id="sale-cheque-date" type="date" value={chequeDate} disabled={busy || !doorsAvailable}
-                aria-describedby={doorsReason} onChange={(event) => setChequeDate(event.target.value)} /></div>
-            <div><Label htmlFor="sale-cheque-amount">{t("DealReceiptAmount")}</Label>
-              <Input id="sale-cheque-amount" inputMode="decimal" value={chequeAmount} disabled={busy || !doorsAvailable}
-                aria-describedby={doorsReason} onChange={(event) => setChequeAmount(event.target.value)} /></div>
-            <Button className="w-fit" disabled={busy || !doorsAvailable} aria-describedby={doorsReason}
-              onClick={onRegisterCheque}>{t("DealReceiptRegisterCheque")}</Button>
-          </div>}
+          <DealInvoiceChequeEntry available={chequeAvailable} busy={busy} canManage={canManage} canReceive={canReceive}
+            reasonId={chequeReasonId} bank={chequeBank} number={chequeNumber} date={chequeDate} amount={chequeAmount}
+            onBank={setChequeBank} onNumber={setChequeNumber} onDate={setChequeDate} onAmount={setChequeAmount}
+            onRegister={onRegisterCheque} />
           {cheques.status === "LoadingFirstPage" && <p className="text-sm">{t("Loading")}</p>}
           {cheques.results.length > 0 && <ul className="space-y-2 text-sm">{cheques.results.map((cheque) => {
             const held = cheque.status === "HELD";
@@ -384,7 +373,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
                 <span className="text-xs text-muted-foreground" title={t("RetainedCreditApplyElsewhereHint")}>
                   {t("RetainedCreditApplyElsewhere")}: {t("RetainedCreditApplyElsewhereHint")}</span>}
               {canManage && position.receiptPosted && position.currency === currency &&
-                position.availableUnappliedMinor > 0 && invoiceOpen &&
+                position.availableUnappliedMinor > 0 && invoiceOpen && position.invoiceReceiptEligible === true &&
                 <Button size="sm" variant="outline" disabled={busy || !!reserveAttempt || !doorsAvailable}
                   aria-describedby={doorsReason}
                   onClick={() => { setSelectedMovement(position.receiptMovementId); setReserveAmount(""); }}>
@@ -419,26 +408,10 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
               onClick={onReserve}>{t("DealReceiptReserveButton")}</Button>
           </div>}
         </section>
-        <section className="space-y-2" aria-label={t("DealReceiptPendingHeading")}>
-          <h3 className="font-medium">{t("DealReceiptPendingHeading")}</h3>
-          {pending.length === 0 && <p className="text-sm text-muted-foreground">{t("DealReceiptNoPending")}</p>}
-          {pending.map((application) => <div key={application.applicationId}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm">
-            <bdi dir="ltr" className="tabular-nums">{money(application.amountMinor, application.currency)}</bdi>
-            <span>{application.readiness === "ORIGINS_VERIFIED" ? t("DealReceiptOriginsVerified")
-              : t(`DealReceiptReason_${application.reason ?? "PROOF_UNAVAILABLE"}`)}</span>
-            {canManage && application.readiness === "ORIGINS_VERIFIED" && status.saleStatus === "COMPLETED" &&
-              <Button size="sm" disabled={busy || !doorsAvailable} aria-describedby={doorsReason}
-                onClick={() => onActivate(application.applicationId, application.amountMinor)}>
-                {t("DealReceiptTryActivateButton")}</Button>}
-          </div>)}
-          <div className="flex flex-wrap gap-2">
-            {pendingCursor !== null && <Button variant="outline" size="sm" onClick={() => setPendingCursor(null)}>
-              {t("DealReceiptFirstPage")}</Button>}
-            {!status.isDone && <Button variant="outline" size="sm"
-              onClick={() => setPendingCursor(status.continueCursor)}>{t("DealReceiptNextPage")}</Button>}
-          </div>
-        </section>
+        <DealPendingInvoiceReceipts
+          {...{ orgId, saleId, status, canManage, busy, doorsReason, money, command }}
+          runAction={runPendingAction} cursor={pendingCursor} moveToPage={setPendingCursor}
+        />
       </>
     );
   }

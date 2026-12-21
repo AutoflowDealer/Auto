@@ -42,6 +42,7 @@ export const SALE_FIELD_VISIBILITY: Record<keyof Doc<"sales">, SaleFieldVisibili
   salePrice: "PUBLIC_LEGACY",
   saleDate: "PUBLIC_LEGACY",
   status: "PUBLIC_LEGACY",
+  draftRevision: "PUBLIC_LEGACY",
   idempotencyKey: "PUBLIC_LEGACY",
   taxRate: "PUBLIC_LEGACY",
   taxAmount: "PUBLIC_LEGACY",
@@ -97,6 +98,10 @@ export const SALE_FIELD_VISIBILITY: Record<keyof Doc<"sales">, SaleFieldVisibili
   deletedBy: "PUBLIC_LEGACY",
   // SCRUM-808: the readable deal number is how every role names the deal; it carries no money.
   dealNumber: "PUBLIC_LEGACY",
+  dealId: "PUBLIC_LEGACY",
+  // SCRUM-968: points at the cash balance approval consumed by this sale. Its existence says the customer owes a balance, which is a
+  // finance fact; the amount is on the approval row, which no client reads. Server readers (commission hold) read the stored row.
+  cashBalanceApprovalId: "FINANCE",
 };
 
 function fieldsInTier(wanted: SaleFieldVisibility): ReadonlySet<string> {

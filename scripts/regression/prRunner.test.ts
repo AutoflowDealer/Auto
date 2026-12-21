@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { changedFilesSince, evaluate, evaluatePlaywright as judgePlaywright, loadRecords, main, readPlaywrightReports as readReportSources, runPrScenarios as judgeRun, selectForPr, selectFull, summarise } from "./prRunner.mjs";
+import { changedFilesSince, evaluate, evaluatePlaywright as judgePlaywright, evaluateTrustedBrowserReplay, evaluateTrustedBrowserReplays, loadRecords, main, readPlaywrightReports as readReportSources, runPrScenarios as judgeRun, selectForPr, selectFull, staticExecutionCensus, summarise } from "./prRunner.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 // Mock only the subprocess I/O boundary for malformed-report cases. Native tests below do not use this seam.
@@ -36,7 +36,7 @@ function withDiscovery<T>(inventories: object[], callback: () => T): T {
 const fixtureConfigNames: Record<string, string> = {
   "playwright.config.ts": "tests", "playwright.visual.config.ts": "visual",
   "playwright.opening.visual.config.ts": "opening-visual", "playwright.scenarios.config.ts": "scenarios",
-  "playwright.opening-proof.config.ts": "opening-proof",
+  "playwright.opening-proof.config.ts": "opening-proof", "playwright.readiness.config.ts": "readiness",
 };
 function fixtureSources(reports: object[]) {
   return reports.map(report => ({
@@ -136,9 +136,9 @@ describe("SCRUM-761e required report policy through the workflow CLI", () => {
     ["visual", "playwright.visual.config.ts", "opening one|opening two|unique visual"],
     ["opening-visual", "playwright.opening.visual.config.ts", "opening one|opening two|unique opening-visual"],
     ["scenarios", "playwright.scenarios.config.ts", "scripted|unique scenarios"],
-    ["opening-proof", "playwright.opening-proof.config.ts", "unique opening-proof"],
+    ["opening-proof", "playwright.opening-proof.config.ts", "unique opening-proof"], ["readiness", "playwright.readiness.config.ts", "unique readiness"],
   ];
-  const tierLabels = { pr: ["visual", "opening-visual"], full: configs.map(([label]) => label) };
+  const tierLabels = { pr: ["visual", "opening-visual", "readiness"], full: configs.map(([label]) => label) };
   const nativeSchema = z.object({
     config: z.object({ configFile: z.string(), rootDir: z.string(), argv: z.array(z.string()),
       projects: z.array(z.object({ id: z.string(), name: z.string(), testDir: z.string(),
@@ -198,6 +198,17 @@ describe("SCRUM-761e required report policy through the workflow CLI", () => {
       writeFileSync(path.join(root, `${label}.json`), JSON.stringify(report));
     });
   }
+
+  it("counts a trusted explorer execution only from its independently discovered config", () => {
+    const records = [{ id: "explorer", impl: { file: "policy.spec.cjs", testName: "scripted" } }];
+    const discovery = inventories.find(inventory => path.basename(inventory.config.configFile) === "playwright.scenarios.config.ts");
+    const observe = (label: string) => evaluateTrustedBrowserReplays(records, {
+      root, configName: "scenarios", report: reports.get(label), discovery,
+    });
+
+    expect(observe("scenarios")).toEqual([{ id: "explorer", code: "PASS" }]);
+    expect(observe("tests")).toEqual([{ id: "explorer", code: "PLAYWRIGHT_CONFIG_MISMATCH" }]);
+  });
 
   function policyInvocation(tier: "pr" | "full", labels: string[], titles = ["opening one", "opening two"]): ReturnType<typeof invokeMain> {
     writeFileSync(path.join(root, "regression/scenarios/policy.scenario.json"), JSON.stringify({
@@ -623,10 +634,10 @@ describe("PR scenario runner", () => {
       const summary = runPrScenarios({
         root,
         changedFiles: ["components/fixture/Panel.tsx"],
-        playwrightReports: labelledCopies(report, ["visual", "opening-visual"]),
+        playwrightReports: labelledCopies(report, ["visual", "opening-visual", "readiness"]),
         playwrightInventories: labelledCopies({ errors: [], stats: discoveryStats, config: playwrightConfig(root, root, ["role-page-controls"]), suites: [{ specs: [
           { file, title, tests: [discoveredTest("role-page-controls")] },
-        ] }] }, ["visual", "opening-visual"]),
+        ] }] }, ["visual", "opening-visual", "readiness"]),
       });
       expect(summary.verdict).toBe(verdict);
       expect(summary.failureCodes).toEqual(status === "skipped" ? { TEST_SKIPPED: 1 } : {});
@@ -800,7 +811,7 @@ describe("full tier", () => {
     expect(partial.status).toBe(1);
     expect(JSON.parse(partial.stdout)).toMatchObject({ verdict: "FAIL", failedIds: ["r TEST_PROJECT_NOT_EXECUTED"] });
     writeFileSync(path.join(dir, "webkit.json"), JSON.stringify(reportFor(dir, [{ title: "the replay", status: "expected", project: "webkit" }], ["chromium", "webkit"])));
-    const labels = ["visual", "opening-visual", "scenarios", "opening-proof"];
+    const labels = ["visual", "opening-visual", "scenarios", "opening-proof", "readiness"];
     const siblings = labelledCopies(reportFor(dir, [{ title: "the replay", status: "expected" }, { title: "the replay", status: "expected", project: "webkit" }]), labels);
     for (const [index, label] of labels.entries()) writeFileSync(path.join(dir, `${label}.json`), JSON.stringify(siblings[index]));
     const inventories = labelledCopies(inventoryFor(dir, ["chromium", "webkit"]), ["tests", ...labels]);
@@ -818,6 +829,27 @@ describe("full tier", () => {
     expect(selection.run.map((record: { id: string }) => record.id)).toEqual(["b"]);
     expect(selection).toMatchObject({ browserNotRequired: [], browserUnmapped: [{ id: "unmapped" }], retired: 1 });
     expect(summarise(selection, [{ id: "b", code: "PASS" }], [], [{ id: "mapped", code: "PASS" }, { id: "unmapped", code: "PASS" }], "full").issues).toContain("BROWSER_SCREEN_MAPPING_MISSING:1");
+  });
+
+  it("trusted producer replay evidence uses only an executed case from the same independently collected config and project", () => {
+    const dir = withFiles("playwright/tests/a.spec.ts");
+    const record = browserRecord("owned-cash");
+    const report = reportFor(dir, [{ title: "the replay", status: "expected" }]);
+    const discovery = inventoryFor(dir);
+
+    expect(evaluateTrustedBrowserReplay(record, report, discovery, dir)).toEqual({ id: "owned-cash", code: "PASS" });
+    expect(evaluateTrustedBrowserReplay(record, report, undefined, dir).code).toBe("PLAYWRIGHT_INVENTORY_INVALID");
+    const malformed = { ...discovery, config: { ...discovery.config, projects: [{ id: "", name: "chromium" }] } };
+    expect(evaluateTrustedBrowserReplay(record, report, malformed, dir).code).toBe("PLAYWRIGHT_INVENTORY_INVALID");
+    expect(evaluateTrustedBrowserReplay(record, report, { ...discovery, suites: [] }, dir).code).toBe("PLAYWRIGHT_INVENTORY_EMPTY");
+    const secondProject = inventoryFor(dir, ["chromium", "webkit"]);
+    const partial = reportFor(dir, [{ title: "the replay", status: "expected" }], ["chromium", "webkit"]);
+    expect(evaluateTrustedBrowserReplay(record, partial, secondProject, dir).code).toBe("TEST_PROJECT_NOT_EXECUTED");
+
+    const flaky = reportFor(dir, [{ title: "the replay", status: "flaky" }]);
+    expect(evaluateTrustedBrowserReplay(record, flaky, discovery, dir).code).toBe("TEST_FLAKY");
+    const listedOnly = reportFor(dir, [], ["chromium"]);
+    expect(evaluateTrustedBrowserReplay(record, listedOnly, discovery, dir).code).toBe("BROWSER_REPLAY_NOT_EXECUTED");
   });
 
   it("rejects a failed test even when Playwright expected it to fail", () => {
@@ -902,6 +934,65 @@ describe("full tier", () => {
     expect(summary.browser.selected).toBe(1);
   });
 
+  it("a verified protected replay fills only missing browser execution and still requires both static reports", () => {
+    const dir = withFiles("playwright/tests/a.spec.ts", "playwright/tests/audit-role-access.spec.ts");
+    mkdirSync(path.join(dir, "regression", "scenarios"), { recursive: true });
+    const records = [
+      browserRecord("trusted", "playwright/tests/a.spec.ts", "protected replay"),
+      browserRecord("failed"),
+      browserRecord("role", "playwright/tests/audit-role-access.spec.ts"),
+    ];
+    for (const record of records) {
+      writeFileSync(path.join(dir, "regression", "scenarios", `${record.id}.scenario.json`), JSON.stringify(record));
+    }
+    const labels = ["visual", "opening-visual", "readiness"];
+    const [visual] = labelledCopies(reportFor(dir, [{ title: "the replay", status: "unexpected" }]), ["visual"]);
+    const [openingVisual, readiness] = labelledCopies(reportFor(dir, [], ["chromium"]), ["opening-visual", "readiness"]);
+    const discovery = labelledCopies(inventoryFor(dir), labels);
+    const run = (playwrightReports: object[], exactRole = false) => runPrScenarios({
+      root: dir, changedFiles: ["components/fixture/screen.ts"], playwrightReports, playwrightInventories: discovery,
+      resolveBrowserReplays: () => records.map(({ id }) => ({ id, code: "PASS", ...(exactRole && id === "role" ? { evidence: "role-audit" } : {}) })),
+    });
+
+    expect(run([visual, openingVisual, readiness])).toMatchObject({ verdict: "FAIL", passed: 1,
+      failedIds: ["failed TEST_FAILED", "role ROLE_AUDIT_EVIDENCE_NOT_JOINED"] });
+    expect(run([visual, openingVisual, readiness], true)).toMatchObject({ verdict: "FAIL", passed: 2, failedIds: ["failed TEST_FAILED"] });
+    expect(run([visual])).toMatchObject({ verdict: "FAIL", passed: 0,
+      failedIds: ["failed TEST_FAILED", "role ROLE_AUDIT_EVIDENCE_NOT_JOINED", "trusted PLAYWRIGHT_REQUIRED_REPORT_MISSING"] });
+  });
+
+  it.each([
+    ["report error", "PLAYWRIGHT_REPORT_INVALID"],
+    ["unsafe options", "PLAYWRIGHT_EXECUTION_UNSAFE"],
+    ["config mismatch", "PLAYWRIGHT_CONFIG_MISMATCH"],
+  ] as const)("protected replay cannot hide a required visual report with %s", (kind, code) => {
+    const dir = withFiles("playwright/tests/a.spec.ts");
+    mkdirSync(path.join(dir, "regression", "scenarios"), { recursive: true });
+    const record = browserRecord("protected", "playwright/tests/a.spec.ts", "protected replay");
+    writeFileSync(path.join(dir, "regression", "scenarios", "protected.scenario.json"), JSON.stringify(record));
+    const [visual] = labelledCopies(reportFor(dir, [], ["chromium"]), ["visual"]);
+    const [openingVisual, readiness] = labelledCopies(reportFor(dir, [], ["chromium"]), ["opening-visual", "readiness"]);
+    const discovery = labelledCopies(inventoryFor(dir), ["visual", "opening-visual", "readiness"]);
+    const resolveBrowserReplays = vi.fn(() => [{ id: record.id, code: "PASS" }]);
+    const run = (visualReport: object) => runPrScenarios({
+      root: dir, changedFiles: ["components/fixture/screen.ts"], playwrightReports: [visualReport, openingVisual, readiness],
+      playwrightInventories: discovery, resolveBrowserReplays,
+    });
+    expect(run(visual).verdict).toBe("PASS");
+    expect(resolveBrowserReplays).toHaveBeenCalledOnce();
+    resolveBrowserReplays.mockClear();
+    const invalid = kind === "report error"
+      ? { ...visual, errors: [{ message: "Visual setup failed" }] }
+      : kind === "unsafe options"
+        ? { ...visual, config: { ...visual.config, argv: [...visual.config.argv, "--ignore-snapshots"] } }
+        : { ...visual, config: { ...visual.config, projects: [] } };
+    expect(run(invalid)).toMatchObject({
+      verdict: "FAIL",
+      issues: [code],
+    });
+    expect(resolveBrowserReplays).not.toHaveBeenCalled();
+  });
+
   it("an all-green full tier passes and does not report the PR-tier browser issue", () => {
     const selection = selectFull([browserRecord("replay")] as never);
     expect(summarise(selection, [], [], [{ id: "replay", code: "PASS" }], "full")).toMatchObject({ tier: "full", verdict: "PASS", issues: [] });
@@ -933,7 +1024,7 @@ describe("SCRUM-761d judge-owned native discovery", () => {
   let complete: ReturnType<typeof nativeRun>;
   let aliasComplete: ReturnType<typeof nativeRun>;
   let aliasPartial: ReturnType<typeof nativeRun>;
-  const siblingLabels = ["opening-visual", "scenarios", "opening-proof"];
+  const siblingLabels = ["opening-visual", "scenarios", "opening-proof", "readiness"];
   const siblingConfig = "module.exports={testDir:'physical',projects:[{name:'chromium'}]};";
   const cliArgs = ["--tier", "full", "--playwright-report", "tests=complete.json", "--playwright-report", "visual=alias.json",
     ...siblingLabels.flatMap(label => ["--playwright-report", `${label}=${label}.json`])];
@@ -991,6 +1082,19 @@ describe("SCRUM-761d judge-owned native discovery", () => {
 
   it("F1 complete untouched native reports through a junction pass", () => {
     expect(evaluatePlaywright(records, [complete, aliasComplete], root)).toEqual([{ id: "alias", code: "PASS" }]);
+  });
+  it("matches static executions to real discovery for the same config", () => {
+    expect(staticExecutionCensus(root, { configName: "visual", report: aliasComplete })).toHaveLength(2);
+    expect(() => staticExecutionCensus(root, { configName: "visual", report: aliasPartial }))
+      .toThrow("PLAYWRIGHT_STATIC_CENSUS_MISMATCH");
+  });
+  it.each(["duplicate", "skipped"])("refuses a %s execution in the real static report", kind => {
+    const report = structuredClone(aliasComplete);
+    const tests = report.suites[0].specs[0].tests;
+    if (kind === "duplicate") tests.push(structuredClone(tests[0]));
+    else tests[0].status = "skipped";
+    expect(() => staticExecutionCensus(root, { configName: "visual", report }))
+      .toThrow("PLAYWRIGHT_STATIC_CENSUS_MISMATCH");
   });
   it("F1 a filtered aliased execution cannot borrow the physical config's pass", () => {
     expect(evaluatePlaywright(records, [complete, aliasPartial], root)).toEqual([{ id: "alias", code: "TEST_PROJECT_NOT_EXECUTED" }]);
@@ -1076,6 +1180,13 @@ describe("SCRUM-761d subprocess and execution evidence boundaries", () => {
     return { root, inventory, report, records };
   }
 
+  it("refuses duplicate Vitest results for one selected binding", () => {
+    const { root, records } = evidence();
+    const file = { name: path.join(root, "replay.spec.ts"), assertionResults: [{ title: "replay", status: "passed" }] };
+    expect(evaluate(records, { testResults: [file, structuredClone(file)] }, root))
+      .toEqual([{ id: "r", code: "FILE_EXECUTION_AMBIGUOUS" }]);
+  });
+
   it.each(["errors", "missing errors", "suite child string", "spec string", "missing tests"])("malformed execution %s retains PLAYWRIGHT_REPORT_INVALID", kind => {
     const { root, inventory, report, records } = evidence();
     if (kind === "errors") report.errors.push({ message: "private error" });
@@ -1146,7 +1257,7 @@ describe("SCRUM-761d subprocess and execution evidence boundaries", () => {
     const result = invokeMain(root, ["--tier", "full", "--playwright-report", argument]);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("CLI_REPORT_CONFIG_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof)=path; --tier must be pr or full.\n");
+    expect(result.stderr).toBe("CLI_REPORT_CONFIG_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness)=path; --tier must be pr or full.\n");
     expect(result.stderr).not.toContain(argument);
   });
 
@@ -1155,7 +1266,7 @@ describe("SCRUM-761d subprocess and execution evidence boundaries", () => {
     const result = invokeMain(path.join(root, "private-host-error-822e"), []);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("CLI_ARGUMENTS_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof)=path; --tier must be pr or full.\n");
+    expect(result.stderr).toBe("CLI_ARGUMENTS_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness)=path; --tier must be pr or full.\n");
     expect(result.stderr).not.toMatch(/private-host-error-822e|ENOENT|realpath|Error:/);
   });
 

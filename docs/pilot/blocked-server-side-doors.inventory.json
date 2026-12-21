@@ -128,6 +128,31 @@
   }
  },
  {
+  "door": "aiAdmin.removeProviderKey",
+  "class": "NON_FINANCIAL",
+  "reason": "platform AI draft switch and provider key store"
+ },
+ {
+  "door": "aiAdmin.setAiDraftsEnabled",
+  "class": "NON_FINANCIAL",
+  "reason": "platform AI draft switch and provider key store"
+ },
+ {
+  "door": "aiAdmin.setOrgAiDraftsEnabled",
+  "class": "NON_FINANCIAL",
+  "reason": "platform AI draft switch and provider key store"
+ },
+ {
+  "door": "aiDrafts.requestDraft",
+  "class": "NON_FINANCIAL",
+  "reason": "staff-requested reply draft; writes only an aiDrafts row, sends nothing"
+ },
+ {
+  "door": "aiAssistant.requestExpenseProposal",
+  "class": "NON_FINANCIAL",
+  "reason": "staff-requested expense proposal; writes only an aiAssistantProposals row, records no expense"
+ },
+ {
   "door": "adminBroadcasts.create",
   "class": "NON_FINANCIAL",
   "reason": "platform broadcast message"
@@ -303,7 +328,8 @@
   "certification": {
    "test": "convex/scrum486Certification.test.ts",
    "row": "owned configured financier × held 200 first payment: contribution, forward, partial refusal and full receipt"
-  }
+  },
+  "note": "SCRUM-1068: after a set-off the receipt is exactly G - F (convex/financeCompanyForwardSetOff.scrum1068.test.ts, G is refused and G - F accepted)"
  },
  {
   "door": "applications.confirmSupplierDisbursement",
@@ -316,7 +342,7 @@
  {
   "door": "applications.correctExpectedPayment",
   "class": "UNCLASSIFIED",
-  "effect": "corrects the registered expected-payment method or amount before payout; after a dealer or supplier payout it is refused",
+  "effect": "corrects the registered expected-payment method or amount before payout; after a dealer or supplier payout it is refused; while a set-off allocation sits on the finance receivable it is refused until the set-off is voided (SCRUM-1068)",
   "ruling": "owner ruling needed",
   "blocks": [
    {
@@ -344,7 +370,7 @@
   },
   "blocks": [
    {
-    "guardFile": "convex/applications.ts",
+    "guardFile": "convex/domains/deal/finalizeDeal.ts",
     "guard": "refuseDepositOtherTreatment",
     "code": "DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED",
     "test": "convex/scrum411P202ForwardedDeposit.test.ts"
@@ -461,6 +487,211 @@
   "ruling": "owner ruling needed"
  },
  {
+  "door": "cashSaleBalanceApprovals.cancelBalanceApproval",
+  "class": "NON_FINANCIAL",
+  "reason": "marks a balance approval CANCELLED and posts nothing; stays available while the switch is on so a stranded approval can be withdrawn"
+ },
+ {
+  "door": "cashSaleBalanceApprovals.decideBalanceApproval",
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-968#c26610",
+   "test": "convex/scrum968CashSwitchEnabled.test.ts",
+   "certified": false
+  },
+  "note": "Opened by the SCRUM-968 PR 4 switch flip (owner pre-approval 2026-12-02, ruling SCRUM-968#c26610). Behaviour tests only (serial convex-test): the shipped-switch end-to-end run is convex/scrum968CashSwitchEnabled.test.ts, the other suites open the door through the pilotSwitchMock seam. The rollback refusal is convex/pilotBlockedDoors.scrum968Rollback.test.ts. No certification row has been executed on a real backend, and no production data was read. APPROVED is refused only if the switch is set back to true; REJECTED stays an exit."
+ },
+ {
+  "door": "cashSaleBalanceApprovals.requestBalanceApproval",
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-968#c26610",
+   "test": "convex/scrum968CashSwitchEnabled.test.ts",
+   "certified": false
+  },
+  "note": "Opened by the SCRUM-968 PR 4 switch flip (owner pre-approval 2026-12-02, ruling SCRUM-968#c26610). Behaviour tests only (serial convex-test): the shipped-switch end-to-end run is convex/scrum968CashSwitchEnabled.test.ts, the other suites open the door through the pilotSwitchMock seam. The rollback refusal is convex/pilotBlockedDoors.scrum968Rollback.test.ts. No certification row has been executed on a real backend, and no production data was read."
+ },
+ {
+  "door": "openingPrepaidReclassification.requestPrepaidReclassification",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "records a request to move opening prepaid into employee advances; posts nothing",
+  "ruling": "SCRUM-961: owner ruling 2026-11-27, advances inside an opening prepaid schedule move to per-person Employee Advances (Option A)",
+  "note": "Needs finance and payroll authority. Stores the people, amounts and reason; refused for a beneficiary requester or a schedule that is not an eligible opening schedule. The approval re-checks everything.",
+  "certification": {
+   "test": "convex/openingPrepaidReclassification.certification.scrum961.test.ts",
+   "row": "moves 620 JOD of opening prepaid into two employee advances and trues up the recognised month",
+   "oracleSection": "SCRUM-961 prepaid to advance reclassification evidence"
+  }
+ },
+ {
+  "door": "openingPrepaidReclassification.approvePrepaidReclassification",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "posts Dr Employee Advances, Cr Prepaid and Cr General Expense (true-up), creates the per-person advances and lowers the schedule",
+  "ruling": "SCRUM-961: owner ruling 2026-11-27, advances inside an opening prepaid schedule move to per-person Employee Advances (Option A)",
+  "note": "A second person (not the requester, not a beneficiary) with finance and payroll authority. The caller sends the two figures the screen showed, refused if they changed. Not reversible in version 1: generic reversal is refused with PREPAID_RECLASS_REVERSAL.",
+  "certification": {
+   "test": "convex/openingPrepaidReclassification.certification.scrum961.test.ts",
+   "row": "moves 620 JOD of opening prepaid into two employee advances and trues up the recognised month",
+   "oracleSection": "SCRUM-961 prepaid to advance reclassification evidence"
+  }
+ },
+ {
+  "door": "openingPrepaidReclassification.dismissPrepaidReclassification",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "dismisses a pending request; no journal, advance or schedule change",
+  "ruling": "SCRUM-961: owner ruling 2026-11-27, advances inside an opening prepaid schedule move to per-person Employee Advances (Option A)",
+  "note": "Finance and payroll authority; only a PENDING request can be dismissed.",
+  "certification": {
+   "test": "convex/openingPrepaidReclassification.certification.scrum961.test.ts",
+   "row": "a pending reclassification request can be dismissed and writes no journal",
+   "oracleSection": "SCRUM-961 prepaid to advance reclassification evidence"
+  }
+ },
+ {
+  "door": "openingPreSystemRecognition.requestRecognition",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "records a request to recognise pre-system sales and cost in the opening month; posts nothing",
+  "ruling": "SCRUM-997: owner work order 2026-11-29 (SCRUM-1006 comment 26332); design SCRUM-997 comment 26340, pre-system margin is recognised in the opening month by a second person and can be undone by a second person",
+  "note": "Needs finance management; refused for a support session. Stores the figures and reason; the approval re-derives everything.",
+  "certification": {
+   "test": "convex/openingPreSystemRecognition.certification.scrum997.test.ts",
+   "row": "recognises 8,000.000 of pre-system margin in the opening month through a request and a different approver",
+   "oracleSection": "SCRUM-997 pre-system margin recognition and undo evidence"
+  }
+ },
+ {
+  "door": "openingPreSystemRecognition.approveRecognition",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "posts Dr Equity (3100) margin, Dr Pre-system cost of sales, Cr Pre-system sales, dated at the opening date",
+  "ruling": "SCRUM-997: owner work order 2026-11-29 (SCRUM-1006 comment 26332); design SCRUM-997 comment 26340, pre-system margin is recognised in the opening month by a second person and can be undone by a second person",
+  "note": "A second person with finance management, never a support session. The caller sends the figures and window the screen showed; refused if they changed or the ceiling would be passed.",
+  "certification": {
+   "test": "convex/openingPreSystemRecognition.certification.scrum997.test.ts",
+   "row": "recognises 8,000.000 of pre-system margin in the opening month through a request and a different approver",
+   "oracleSection": "SCRUM-997 pre-system margin recognition and undo evidence"
+  }
+ },
+ {
+  "door": "openingPreSystemRecognition.dismissRecognition",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "dismisses a pending request; no event or journal",
+  "ruling": "SCRUM-997: owner work order 2026-11-29 (SCRUM-1006 comment 26332); design SCRUM-997 comment 26340, pre-system margin is recognised in the opening month by a second person and can be undone by a second person",
+  "note": "Finance management; only a PENDING request can be dismissed.",
+  "certification": {
+   "test": "convex/openingPreSystemRecognition.certification.scrum997.test.ts",
+   "row": "a pending recognition request can be dismissed and writes no journal",
+   "oracleSection": "SCRUM-997 pre-system margin recognition and undo evidence"
+  }
+ },
+ {
+  "door": "openingPreSystemUndo.requestUndo",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "records a request to undo an approved recognition; posts nothing",
+  "ruling": "SCRUM-997: owner work order 2026-11-29 (SCRUM-1006 comment 26332); design SCRUM-997 comment 26340, pre-system margin is recognised in the opening month by a second person and can be undone by a second person",
+  "note": "Needs finance management and a reason; refused for a support session or a row that is not APPROVED.",
+  "certification": {
+   "test": "convex/openingPreSystemRecognition.certification.scrum997.test.ts",
+   "row": "an approved recognition is undone by a different approver and the opening month returns to its figures before",
+   "oracleSection": "SCRUM-997 pre-system margin recognition and undo evidence"
+  }
+ },
+ {
+  "door": "openingPreSystemUndo.approveUndo",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "posts the exact mirror of the recognition journal at the same date: Cr Equity (3100) margin, Cr Pre-system cost of sales, Dr Pre-system sales",
+  "ruling": "SCRUM-997: owner work order 2026-11-29 (SCRUM-1006 comment 26332); design SCRUM-997 comment 26340, pre-system margin is recognised in the opening month by a second person and can be undone by a second person",
+  "note": "A different person than the undo requester, never a support session; the opening date period must be open; the engine proves the mirror against the original journal. Undone in whole, not in part.",
+  "certification": {
+   "test": "convex/openingPreSystemRecognition.certification.scrum997.test.ts",
+   "row": "an approved recognition is undone by a different approver and the opening month returns to its figures before",
+   "oracleSection": "SCRUM-997 pre-system margin recognition and undo evidence"
+  }
+ },
+ {
+  "door": "openingPreSystemUndo.dismissUndo",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "dismisses a pending undo request and returns the row to APPROVED; no journal",
+  "ruling": "SCRUM-997: owner work order 2026-11-29 (SCRUM-1006 comment 26332); design SCRUM-997 comment 26340, pre-system margin is recognised in the opening month by a second person and can be undone by a second person",
+  "note": "The undo requester or another authorised person.",
+  "certification": {
+   "test": "convex/openingPreSystemRecognition.certification.scrum997.test.ts",
+   "row": "a pending undo request can be dismissed and writes no journal",
+   "oracleSection": "SCRUM-997 pre-system margin recognition and undo evidence"
+  }
+ },
+ {
+  "door": "openingExpenseToPrepaid.requestCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "records a request to move an amount inside the opening expense debit to prepaid expenses; posts nothing",
+  "ruling": "SCRUM-1054: owner ruling 2026-11-29 (SCRUM-1006 comment 26355); design docs/adr/2026-11-29-opening-expense-moved-to-prepaid.md, an attested amount inside the opening expense debit moves to Prepaid Expenses by a request and a different approver",
+  "note": "Needs finance management; refused for a support session. Stores the title, amount, expense account and term; the approval re-derives everything.",
+  "certification": {
+   "test": "convex/openingExpenseToPrepaid.certification.scrum1054.test.ts",
+   "row": "moves 218.200 of an opening general expense to prepaid expenses over six months through a request and a different approver",
+   "oracleSection": "SCRUM-1054 opening expense to prepaid evidence"
+  }
+ },
+ {
+  "door": "openingExpenseToPrepaid.dismissCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "closes a pending request row and posts nothing",
+  "ruling": "SCRUM-1054: owner ruling 2026-11-29 (SCRUM-1006 comment 26355); design docs/adr/2026-11-29-opening-expense-moved-to-prepaid.md, an attested amount inside the opening expense debit moves to Prepaid Expenses by a request and a different approver",
+  "note": "Finance management; only a PENDING request can be dismissed.",
+  "certification": {
+   "test": "convex/openingExpenseToPrepaid.certification.scrum1054.test.ts",
+   "row": "a pending correction request can be dismissed and posts nothing",
+   "oracleSection": "SCRUM-1054 opening expense to prepaid evidence"
+  }
+ },
+ {
+  "door": "openingExpenseToPrepaid.approveCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "posts Dr Prepaid Expenses (1450), Cr the expense account at the opening date, and creates its prepaid schedule",
+  "ruling": "SCRUM-1054: owner ruling 2026-11-29 (SCRUM-1006 comment 26355); design docs/adr/2026-11-29-opening-expense-moved-to-prepaid.md, an attested amount inside the opening expense debit moves to Prepaid Expenses by a request and a different approver",
+  "note": "A different person than the requester, never a support session. The caller sends the title, amount, expense account and term the screen showed; refused if they changed or the ceiling would be passed. Not reversible: generic reversal is refused.",
+  "certification": {
+   "test": "convex/openingExpenseToPrepaid.certification.scrum1054.test.ts",
+   "row": "moves 218.200 of an opening general expense to prepaid expenses over six months through a request and a different approver",
+   "oracleSection": "SCRUM-1054 opening expense to prepaid evidence"
+  }
+ },
+ {
+  "door": "bankAccounts.postLateOpeningBalance",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "posts a bank's stored opening balance once: debit the bank, credit Opening suspense (1900)",
+  "ruling": "SCRUM-1012: owner ruling 2026-11-26, a bank created after the opening entry posts its opening against Opening suspense",
+  "note": "Owner only, no impersonation. The caller names the bank and an identity and also sends the two figures the screen showed (expectedAmountMinor, expectedOpeningBalanceDate) for comparison only, refused as LATE_BANK_OPENING_FIGURES_CHANGED if they differ from the stored bank; the posted amount, date and currency are the bank's own, re-derived by the posting engine. Refused, with nothing written, when the organization opening cannot be shown to name every bank it covers. One per bank, not reversible, and the stored figures are locked once posted.",
+  "certification": {
+   "test": "convex/bankLateOpening.scrum1012.test.ts",
+   "row": "posts the stored opening of a bank created after cutover against opening suspense",
+   "oracleSection": "SCRUM-1012 late bank opening evidence"
+  }
+ },
+ {
+  "door": "bankTransfers.record",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "records a confirmed transfer with equal asset debits and credits",
+  "ruling": "SCRUM-992: owner requests transfers between dealer cash and bank accounts",
+  "note": "The oracle also traces bank-to-bank peer balances, settled-drawer refusals, tenant and finance authority, and canonical retry identity.",
+  "certification": {
+   "test": "convex/openingBalanceBankIdentity.test.ts",
+   "row": "moves exact cash and bank amounts in both directions after the drawer is settled",
+   "oracleSection": "SCRUM-992 bank transfer evidence"
+  }
+ },
+ {
+  "door": "bankTransfers.reverse",
+  "class": "ENABLED_CERTIFIED",
+  "effect": "posts the mirrored transfer correction and restores both book balances",
+  "ruling": "SCRUM-992: reversal preserves the journal history for the owner-requested transfer flow",
+  "note": "The oracle also traces statement-match refusal, tenant and finance authority, and canonical retry identity.",
+  "certification": {
+   "test": "convex/openingBalanceBankIdentity.test.ts",
+   "row": "moves exact cash and bank amounts in both directions after the drawer is settled",
+   "oracleSection": "SCRUM-992 bank transfer evidence"
+  }
+ },
+ {
   "door": "branches.add",
   "class": "NON_FINANCIAL",
   "reason": "branch directory; no money"
@@ -475,6 +706,37 @@
   "door": "branches.update",
   "class": "NON_FINANCIAL",
   "reason": "branch directory; no money"
+ },
+ {
+  "door": "cancelledCashDepositRecovery.recover",
+  "class": "EXCLUDED_GUARDED",
+  "blocks": [
+   {
+    "guardFile": "convex/utils/cashDepositRecoveryCase.ts",
+    "guard": "readConfiguredRecovery",
+    "code": "RECOVERY_CASE_NOT_CONFIGURED",
+    "test": "convex/cancelledCashDepositRecovery.test.ts"
+   }
+  ],
+  "note": "Case-specific owner correction under SCRUM-1170. General pilot operation has no case configuration."
+ },
+ {
+  "door": "cashDealCloseout.declareNoCosts",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/cashApplicationFinancierLeg.test.ts",
+   "row": "SCRUM-455: only a current independent request approval can confirm a cash cost declaration",
+   "oracleSection": "SCRUM-455-D2-independent-closeout"
+  }
+ },
+ {
+  "door": "cashDealCloseout.confirmNoCosts",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/cashApplicationFinancierLeg.test.ts",
+   "row": "SCRUM-455: only a current independent request approval can confirm a cash cost declaration",
+   "oracleSection": "SCRUM-455-D2-independent-closeout"
+  }
  },
  {
   "door": "cashDrawer.approveVariance",
@@ -633,15 +895,13 @@
  },
  {
   "door": "collections.activateSaleInvoiceReceipt",
-  "class": "EXCLUDED_GUARDED",
-  "blocks": [
-   {
-    "guardFile": "convex/collections.ts",
-    "guard": "assertSaleInvoiceReceiptDoorsAllowed",
-    "code": "SALE_INVOICE_RECEIPT_DOORS_DISABLED",
-    "test": "convex/pilotBlockedDoors.scrum795.test.ts"
-   }
-  ]
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-968#c26610",
+   "test": "convex/scrum968CashSwitchEnabled.test.ts",
+   "certified": false
+  },
+  "note": "Opened by the SCRUM-968 PR 4 switch flip (owner pre-approval 2026-12-02, ruling SCRUM-968#c26610). Behaviour tests only (serial convex-test): the shipped-switch end-to-end run is convex/scrum968CashSwitchEnabled.test.ts, the other suites open the door through the pilotSwitchMock seam. The rollback refusal is convex/pilotBlockedDoors.scrum968Rollback.test.ts. No certification row has been executed on a real backend, and no production data was read."
  },
  {
   "door": "collections.applyRetainedCredit",
@@ -693,14 +953,14 @@
  {
   "door": "collections.recordPayment",
   "class": "UNCLASSIFIED",
-  "effect": "records a customer payment on a receivable and enqueues its receipt posting; the sale-invoice branch (invoiceSaleId) is refused",
+  "effect": "records a customer payment on a receivable and enqueues its receipt posting; the sale-invoice branch (invoiceSaleId) is open for a cash sale only since SCRUM-968 PR 4 (SCRUM-968#c26610, behaviour test convex/scrum968CashSwitchEnabled.test.ts, uncertified), and refused if the switch is set back to true",
   "ruling": "owner ruling needed",
   "blocks": [
    {
-    "guardFile": "convex/collections.ts",
+    "guardFile": "convex/collections/paymentRecording.ts",
     "guard": "assertSaleInvoiceReceiptDoorsAllowed",
     "code": "SALE_INVOICE_RECEIPT_DOORS_DISABLED",
-    "test": "convex/pilotBlockedDoors.scrum795.test.ts"
+    "test": "convex/pilotBlockedDoors.scrum968Rollback.test.ts"
    }
   ]
  },
@@ -716,18 +976,27 @@
   "class": "EXCLUDED_GUARDED",
   "blocks": [
    {
-    "guardFile": "convex/collections.ts",
-    "guard": "assertSaleInvoiceReceiptDoorsAllowed",
-    "code": "SALE_INVOICE_RECEIPT_DOORS_DISABLED",
+    "guardFile": "convex/collections/invoiceReceipts.ts",
+    "guard": "assertSaleInvoiceChequeAllowed",
+    "code": "SALE_INVOICE_CHEQUE_DISABLED",
     "test": "convex/pilotBlockedDoors.scrum795.test.ts"
    }
-  ]
+  ],
+  "note": "Stays refused with the receipt doors open (SCRUM-968 PR 4 review fix): a cleared cheque cannot be returned yet and a cheque receipt cannot be voided. Switch SALE_INVOICE_CHEQUE_PILOT_DISABLED; behaviour test convex/scrum968ChequeContainment.test.ts."
  },
  {
   "door": "collections.replaceCheque",
   "class": "UNCLASSIFIED",
-  "effect": "replaces a post-dated cheque with a new one on the same receivable",
-  "ruling": "owner ruling needed"
+  "effect": "replaces a post-dated cheque with a new one on the same receivable; a sale-invoice cheque's replacement is refused (SCRUM-968 PR 4 review fix)",
+  "ruling": "owner ruling needed",
+  "blocks": [
+   {
+    "guardFile": "convex/collections/chequeReplacement.ts",
+    "guard": "assertSaleInvoiceChequeAllowed",
+    "code": "SALE_INVOICE_CHEQUE_DISABLED",
+    "test": "convex/scrum968ChequeContainment.test.ts"
+   }
+  ]
  },
  {
   "door": "collections.requestApproval",
@@ -744,16 +1013,24 @@
   ]
  },
  {
+  "door": "collections.releaseSaleInvoiceReceipt",
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-968#c26610",
+   "test": "convex/scrum968CashSwitchEnabled.test.ts",
+   "certified": false
+  },
+  "note": "Opened by the SCRUM-968 PR 4 switch flip (owner pre-approval 2026-12-02, ruling SCRUM-968#c26610). Behaviour tests only (serial convex-test): the shipped-switch end-to-end run is convex/scrum968CashSwitchEnabled.test.ts, the other suites open the door through the pilotSwitchMock seam. The rollback refusal is convex/pilotBlockedDoors.scrum968Rollback.test.ts. No certification row has been executed on a real backend, and no production data was read."
+ },
+ {
   "door": "collections.reserveSaleInvoiceReceipt",
-  "class": "EXCLUDED_GUARDED",
-  "blocks": [
-   {
-    "guardFile": "convex/collections.ts",
-    "guard": "assertSaleInvoiceReceiptDoorsAllowed",
-    "code": "SALE_INVOICE_RECEIPT_DOORS_DISABLED",
-    "test": "convex/pilotBlockedDoors.scrum795.test.ts"
-   }
-  ]
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-968#c26610",
+   "test": "convex/scrum968CashSwitchEnabled.test.ts",
+   "certified": false
+  },
+  "note": "Opened by the SCRUM-968 PR 4 switch flip (owner pre-approval 2026-12-02, ruling SCRUM-968#c26610). Behaviour tests only (serial convex-test): the shipped-switch end-to-end run is convex/scrum968CashSwitchEnabled.test.ts, the other suites open the door through the pilotSwitchMock seam. The rollback refusal is convex/pilotBlockedDoors.scrum968Rollback.test.ts. No certification row has been executed on a real backend, and no production data was read."
  },
  {
   "door": "collections.respondToApproval",
@@ -800,10 +1077,38 @@
   "ruling": "owner ruling needed"
  },
  {
+  "door": "collections.voidSaleInvoiceReceipt",
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-968#c26610",
+   "test": "convex/scrum968CashSwitchEnabled.test.ts",
+   "certified": false
+  },
+  "note": "Opened by the SCRUM-968 PR 4 switch flip (owner pre-approval 2026-12-02, ruling SCRUM-968#c26610). Behaviour tests only (serial convex-test): the shipped-switch end-to-end run is convex/scrum968CashSwitchEnabled.test.ts, the other suites open the door through the pilotSwitchMock seam. The rollback refusal is convex/pilotBlockedDoors.scrum968Rollback.test.ts. No certification row has been executed on a real backend, and no production data was read."
+ },
+ {
+  "door": "customerFinanceCompanyPayments.confirmFirstPayment",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/financingEconomics.test.ts",
+   "row": "handover requires posted dealership receipts and timely finance-company confirmation",
+   "oracleSection": "SCRUM-635 first-payment proof"
+  }
+ },
+ {
   "door": "customerFinanceCompanyPayments.confirmPayment",
   "class": "UNCLASSIFIED",
   "effect": "confirms the customer's contribution paid to the finance company, which changes the contribution used in the forward",
   "ruling": "owner ruling needed"
+ },
+ {
+  "door": "customerFinanceCompanyPayments.voidFirstPayment",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/financingEconomics.test.ts",
+   "row": "handover requires posted dealership receipts and timely finance-company confirmation",
+   "oracleSection": "SCRUM-635 first-payment proof"
+  }
  },
  {
   "door": "customerFinanceCompanyPayments.voidPayment",
@@ -889,7 +1194,61 @@
    "test": "convex/scrum486Certification.test.ts",
    "row": "U-RET owned financed unwind × held 200 deposit × zero credit (%s): start, forward return, finish restore the pre-sale books"
   },
-  "note": "enabled: oracle:256 deal unwind of a financed deal"
+  "note": "enabled: oracle:256 deal unwind of a financed deal; SCRUM-1068: refused with DEAL_UNWIND_SET_OFF_UNSUPPORTED while a set-off is on the books"
+ },
+ {
+  "door": "deliveredDealIdentityCorrections.approve",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredDealIdentityCorrection.test.ts",
+   "row": "%s correction retains deal identity and restarts handover",
+   "oracleSection": "SCRUM-966 delivered buyer and vehicle corrections"
+  }
+ },
+ {
+  "door": "deliveredDealIdentityCorrections.request",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredDealIdentityCorrection.test.ts",
+   "row": "%s correction retains deal identity and restarts handover",
+   "oracleSection": "SCRUM-966 delivered buyer and vehicle corrections"
+  }
+ },
+ {
+  "door": "deliveredDealIdentityCorrections.withdraw",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredDealIdentityCorrection.test.ts",
+   "row": "posted agreement evidence prevents approval and withdrawal restores the original workflow",
+   "oracleSection": "SCRUM-966 delivered buyer and vehicle corrections"
+  }
+ },
+ {
+  "door": "deliveredLenderCorrections.approve",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredLenderCorrection.test.ts",
+   "row": "independent lender replacement preserves the deal and physical handover, and requires new finance evidence",
+   "oracleSection": "SCRUM-966 delivered lender correction"
+  }
+ },
+ {
+  "door": "deliveredLenderCorrections.request",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredLenderCorrection.test.ts",
+   "row": "requesting a lender replacement keeps the original agreement and suspends closing proof",
+   "oracleSection": "SCRUM-966 delivered lender correction"
+  }
+ },
+ {
+  "door": "deliveredLenderCorrections.withdraw",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredLenderCorrection.test.ts",
+   "row": "an expired replacement stays withdrawable and is no longer offered for approval",
+   "oracleSection": "SCRUM-966 delivered lender correction"
+  }
  },
  {
   "door": "depositRequests.confirm",
@@ -1143,14 +1502,41 @@
  {
   "door": "financeCompanyForward.reportFinanceCompanyForwardReturned",
   "class": "UNCLASSIFIED",
-  "effect": "reverses a forward on the books after the finance company returned the money (looks like a deferred correction)",
+  "effect": "reverses a forward on the books after the finance company returned the money (looks like a deferred correction); a SET_OFF forward is never returnable and is refused with FORWARD_SET_OFF_NOT_RETURNABLE (SCRUM-1068)",
   "ruling": "owner ruling needed"
  },
  {
   "door": "financeCompanyForward.reverseFinanceCompanyForward",
   "class": "UNCLASSIFIED",
-  "effect": "takes back a forward payment recorded to the finance company before the transfer is confirmed (looks like a deferred correction)",
+  "effect": "takes back a forward payment recorded to the finance company before the transfer is confirmed (looks like a deferred correction); a SET_OFF forward is voided only when its journal reversal is proven POSTED, and then its non-cash payment and allocation are reversed too (SCRUM-1068)",
   "ruling": "owner ruling needed"
+ },
+ {
+  "door": "financeCompanyForwardSetOff.approveFinanceCompanyForwardSetOff",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/financeCompanyForwardSetOff.scrum1068.test.ts",
+   "row": "the journal, the non-cash payment, the allocation and the forward version agree, and the books reconcile"
+  },
+  "note": "SCRUM-1068: a second person approves; one transaction posts Dr 2220 / Cr 1210 and allocates a non-cash payment"
+ },
+ {
+  "door": "financeCompanyForwardSetOff.cancelFinanceCompanyForwardSetOffRequest",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/financeCompanyForwardSetOff.scrum1068.test.ts",
+   "row": "a second PENDING request is refused; cancelling frees the deal; a decided request cannot be decided again"
+  },
+  "note": "SCRUM-1068: withdraws a pending set-off request; writes no money"
+ },
+ {
+  "door": "financeCompanyForwardSetOff.requestFinanceCompanyForwardSetOff",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/financeCompanyForwardSetOff.scrum1068.test.ts",
+   "row": "a retried request replays by its key; the same key for other content is refused; blank or overlong text is refused"
+  },
+  "note": "SCRUM-1068: records a pending set-off request only; the books move at approval"
  },
  {
   "door": "financeDealCosts.adoptCompanyFeeTemplates",
@@ -1293,28 +1679,29 @@
   "ruling": "owner ruling needed"
  },
  {
+  "door": "financeIdentityBeforeHandover.applyCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/financeIdentityBeforeHandover.test.ts",
+   "row": "$case correction keeps the deal and restarts evidence review",
+   "oracleSection": "SCRUM-966 financed identity corrections before handover"
+  }
+ },
+ {
   "door": "financialAudit.approveManualJournal",
-  "class": "EXCLUDED_GUARDED",
-  "blocks": [
-   {
-    "guardFile": "convex/financialAudit.ts",
-    "guard": "assertManualJournalsEnabled",
-    "code": "MANUAL_JOURNALS_DISABLED",
-    "test": "convex/manualJournalsPilotOff.scrum795.test.ts"
-   }
-  ]
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/manualJournalUnrestricted.scrum1057.test.ts",
+   "row": "a different person approves a created draft and it posts one journal through the engine"
+  }
  },
  {
   "door": "financialAudit.createManualJournal",
-  "class": "EXCLUDED_GUARDED",
-  "blocks": [
-   {
-    "guardFile": "convex/financialAudit.ts",
-    "guard": "assertManualJournalsEnabled",
-    "code": "MANUAL_JOURNALS_DISABLED",
-    "test": "convex/manualJournalsPilotOff.scrum795.test.ts"
-   }
-  ]
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/manualJournalUnrestricted.scrum1057.test.ts",
+   "row": "a different person approves a created draft and it posts one journal through the engine"
+  }
  },
  {
   "door": "financialAudit.rejectManualJournal",
@@ -1345,15 +1732,13 @@
  },
  {
   "door": "financingEconomics.recordManualFinanceApproval",
-  "class": "EXCLUDED_GUARDED",
-  "blocks": [
-   {
-    "guardFile": "convex/utils/rt11DoorContainment.ts",
-    "guard": "assertRt11DoorAllowed",
-    "code": "MANUAL_FINANCE_APPROVAL_PILOT_DISABLED",
-    "test": "convex/rt11DoorContainment.test.ts"
-   }
-  ]
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "owner 2026-11-30, SCRUM-1067 comments 26402 and 26405, replacing SCRUM-760#c23862 for this door only",
+   "test": "convex/manualFinanceLetter.test.ts",
+   "certified": false
+  },
+  "note": "Behaviour tests only (serial convex-test). No certification row has been executed on a real backend, and no production data was read."
  },
  {
   "door": "financingEconomics.recordSubmittedQuotation",
@@ -1380,6 +1765,33 @@
   "class": "UNCLASSIFIED",
   "effect": "resolves a financing reconciliation difference",
   "ruling": "owner ruling needed"
+ },
+ {
+  "door": "firstPaymentEvidenceCorrections.approveFirstPaymentEvidenceCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredFirstPaymentCorrection.test.ts",
+   "row": "independently reapproves a corrected receipt without rewriting original delivery",
+   "oracleSection": "SCRUM-966 delivered first-payment proof correction"
+  }
+ },
+ {
+  "door": "firstPaymentEvidenceCorrections.requestFirstPaymentEvidenceCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredFirstPaymentCorrection.test.ts",
+   "row": "independently reapproves a corrected receipt without rewriting original delivery",
+   "oracleSection": "SCRUM-966 delivered first-payment proof correction"
+  }
+ },
+ {
+  "door": "firstPaymentEvidenceCorrections.withdrawFirstPaymentEvidenceCorrection",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/deliveredFirstPaymentCorrection.test.ts",
+   "row": "a pending correction blocks closing and an insufficient approved receipt rolls back",
+   "oracleSection": "SCRUM-966 delivered first-payment proof correction"
+  }
  },
  {
   "door": "fixedAssets.capitalize",
@@ -1606,6 +2018,30 @@
   "reason": "support chat"
  },
  {
+  "door": "manualJournalReversal.approveManualJournalReversal",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/manualJournalUnrestricted.scrum1057.test.ts",
+   "row": "request by one person and approval by another posts one mirror and marks the original reversed"
+  }
+ },
+ {
+  "door": "manualJournalReversal.dismissManualJournalReversal",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/manualJournalUnrestricted.scrum1057.test.ts",
+   "row": "a pending request can be dismissed and the journal stays posted"
+  }
+ },
+ {
+  "door": "manualJournalReversal.requestManualJournalReversal",
+  "class": "ENABLED_CERTIFIED",
+  "certification": {
+   "test": "convex/manualJournalUnrestricted.scrum1057.test.ts",
+   "row": "request by one person and approval by another posts one mirror and marks the original reversed"
+  }
+ },
+ {
   "door": "marketplaceBuyerActions.acceptOffer",
   "class": "NON_FINANCIAL",
   "reason": "marketplace buyer interactions"
@@ -1787,6 +2223,13 @@
   "reason": "notification state"
  },
  {
+  "door": "openingBalanceMaintenance.approveSuspenseClassification",
+  "class": "UNCLASSIFIED",
+  "effect": "Independently approves an opening-date adjustment that clears untouched opening suspense into a supported destination account.",
+  "ruling": "owner ruling needed",
+  "note": "Local serial harness verifies source identity, activity, snapshots and replay. Pilot activation remains pending."
+ },
+ {
   "door": "openingBalanceMaintenance.approveVoid",
   "class": "UNCLASSIFIED",
   "effect": "SCRUM-850: a different actor atomically reverses the opening journal, snapshots and native allocations before operations; retains audit history",
@@ -1794,11 +2237,60 @@
   "note": "Serial harness evidence is not independent pilot or real-backend certification. No after-operations correction door is added."
  },
  {
+  "door": "openingBalanceMaintenance.dismissSuspenseClassification",
+  "class": "UNCLASSIFIED",
+  "effect": "Dismisses a versioned opening classification request and prevents that version from posting.",
+  "ruling": "owner ruling needed"
+ },
+ {
+  "door": "openingBalanceMaintenance.requestSuspenseClassification",
+  "class": "UNCLASSIFIED",
+  "effect": "Proposes the approved accounting path for classifying an untouched opening suspense balance.",
+  "ruling": "owner ruling needed"
+ },
+ {
   "door": "openingBalanceMaintenance.requestVoid",
   "class": "UNCLASSIFIED",
   "effect": "SCRUM-850: records a fixed requester and reason for an opening-only void; refuses operations and dependent financial records",
   "ruling": "owner ruling needed",
   "note": "Two-person feature rule supplied in SCRUM-850 c24748/c24749; pilot activation/certification remains separate."
+ },
+ {
+  "door": "openingDepositRefunds.cancelOpeningRefundReservation",
+  "class": "UNCLASSIFIED",
+  "effect": "Releases an unused opening deposit for sale again after an approver confirms no payout occurred.",
+  "ruling": "owner ruling needed",
+  "note": "Owner ruling SCRUM-956#c25206 (2026-11-16). Refund reservation, cash payout and unpaid cancellation are in pilot scope. ENABLED_CERTIFIED awaits independent seats and rendered EN/AR desktop/phone evidence required by c25206. The legacy UNCLASSIFIED ruling field is retained to satisfy the existing validator; no further scope ruling is requested."
+ },
+ {
+  "door": "openingDepositRefunds.recordOpeningRefund",
+  "class": "UNCLASSIFIED",
+  "effect": "Records an approved cash payout and settles the named opening deposit liability; stored bank-method reservations refuse during the pilot.",
+  "ruling": "owner ruling needed",
+  "note": "Owner ruling SCRUM-956#c25206 (2026-11-16). Refund reservation, cash payout and unpaid cancellation are in pilot scope. ENABLED_CERTIFIED awaits independent seats and rendered EN/AR desktop/phone evidence required by c25206. The legacy UNCLASSIFIED ruling field is retained to satisfy the existing validator; no further scope ruling is requested.",
+  "blocks": [
+   {
+    "guardFile": "convex/utils/openingDepositContainment.ts",
+    "guard": "assertOpeningRefundBankAllowed",
+    "code": "OPENING_REFUND_BANK_PILOT_DISABLED",
+    "test": "convex/openingRefundPilot.scrum956.test.ts"
+   }
+  ]
+ },
+ {
+  "door": "openingDepositRefunds.reserveOpeningRefund",
+  "class": "UNCLASSIFIED",
+  "effect": "Places an unused opening deposit in cash payout custody; bank-method reservation refuses during the pilot.",
+  "ruling": "owner ruling needed",
+  "note": "Owner ruling SCRUM-956#c25206 (2026-11-16). Refund reservation, cash payout and unpaid cancellation are in pilot scope. ENABLED_CERTIFIED awaits independent seats and rendered EN/AR desktop/phone evidence required by c25206. The legacy UNCLASSIFIED ruling field is retained to satisfy the existing validator; no further scope ruling is requested.",
+  "blocks": [
+   {
+    "guardFile": "convex/utils/openingDepositContainment.ts",
+    "guard": "assertOpeningRefundBankAllowed",
+    "code": "OPENING_REFUND_BANK_PILOT_DISABLED",
+    "test": "convex/openingRefundPilot.scrum956.test.ts"
+   }
+  ]
  },
  {
   "door": "openingManagementSettlement.approve",
@@ -1823,6 +2315,28 @@
   "class": "UNCLASSIFIED",
   "effect": "rejects an opening management settlement; posts nothing",
   "ruling": "owner ruling needed"
+ },
+ {
+  "door": "openingRefundCustody.recoverOpeningRefundCustody",
+  "class": "UNCLASSIFIED",
+  "effect": "Transfers control of a reserved payout to an authorized owner when the previous custodian loses authority.",
+  "ruling": "owner ruling needed",
+  "note": "Owner ruling SCRUM-956#c25206 (2026-11-16). Owner-only custody recovery is already enforced; no accounting authority change. ENABLED_CERTIFIED awaits independent seats and rendered EN/AR desktop/phone evidence required by c25206. The legacy UNCLASSIFIED ruling field is retained to satisfy the existing validator; no further scope ruling is requested."
+ },
+ {
+  "door": "openingRefundReturns.recordBankReturn",
+  "class": "EXCLUDED_GUARDED",
+  "effect": "Matches a verified returned bank credit and posts a compensating journal restoring the opening deposit liability.",
+  "ruling": "SCRUM-956#c25206",
+  "note": "Owner ruling SCRUM-956#c25206 (2026-11-16). Bank returns are excluded throughout the pilot, including historical payouts.",
+  "blocks": [
+   {
+    "guardFile": "convex/utils/openingDepositContainment.ts",
+    "guard": "assertOpeningRefundBankAllowed",
+    "code": "OPENING_REFUND_BANK_PILOT_DISABLED",
+    "test": "convex/openingRefundPilot.scrum956.test.ts"
+   }
+  ]
  },
  {
   "door": "orgCustomFields.create",

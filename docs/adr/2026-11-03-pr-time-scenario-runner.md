@@ -23,9 +23,19 @@ todo, failed. A non-zero Vitest exit, a missing report, an unreadable record, ze
 Output is counts, failure codes and scenario ids. It never prints test titles, file paths or error text, because the
 repository and its Actions logs are public. The same text goes to the job summary.
 
-The CI job `PR scenario runner` in `.github/workflows/scenario-runner.yml` runs on pull requests. It installs
-dependencies, executes the static Playwright projects, and runs the judge with their JSON reports. Backend bindings
-use `convex-test`. The static projects need no Convex deployment or credentials. The job is advisory.
+The `PR scenario runner` workflow starts local Vitest and static Playwright execution alongside protected receipt
+verification. Backend bindings use `convex-test`. The static projects need no Convex deployment or credentials.
+The advisory `pr-scenario-runner` check requires both producers and the selected aggregation path to succeed.
+
+The read-only aggregator runs code from the protected base and reads candidate registry files as Git objects. It
+checks the live merge SHA, every active binding retained from the base, exact workflow attempt, receipt coverage,
+and the unique archive identity and digest. A retirement needs its reason and an existing protected ruling record.
+The existing complete certification covers the initial rollout on a base without the aggregator. The opt-in
+`scenario-runner-benchmark` label enables a hosted shadow verification and performance samples outside the gate.
+Protected receipts and final certification require a same-repository PR.
+
+The verifier rejects evidence from an earlier attempt. **Re-run all jobs** recreates both producer outputs.
+**Re-run failed jobs** can retain one producer's earlier output. [GitHub workflow reruns](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 ## Browser execution and report policy
 
@@ -44,8 +54,8 @@ JSON reports are consistency-checked evidence, not authenticated attestations.
 
 | Tier | Required labels |
 | --- | --- |
-| PR | `visual`, `opening-visual` |
-| Full (nightly and release) | `tests`, `visual`, `opening-visual`, `scenarios`, `opening-proof` |
+| PR | `visual`, `opening-visual`, `readiness` |
+| Full (nightly and release) | `tests`, `visual`, `opening-visual`, `scenarios`, `opening-proof`, `readiness` |
 
 Workflow tests compare the labels each workflow passes to this table. Missing evidence must not reduce the
 execution obligations. An otherwise passing browser join refuses with `PLAYWRIGHT_REQUIRED_REPORT_MISSING` when
@@ -88,17 +98,47 @@ The discarded Vitest console output is not printed: it carries test titles, file
 
 ## Not covered, stated plainly
 
-- Selected browser bindings absent from the supplied reports still fail with `BROWSER_REPLAY_NOT_EXECUTED`.
-  When reports are supplied, PR-tier records bound to `playwright/tests/audit-role-access.spec.ts` instead fail with
-  `ROLE_AUDIT_EVIDENCE_NOT_JOINED`. That role matrix runs in its separate workflow and its encrypted evidence is not
-  joined here. The same limitation applies to the full tier. A PR invocation without reports retains the generic
-  `BROWSER_REPLAY_NOT_EXECUTED` fallback and its existing SCRUM-762 summary issue. Static report intake does not
-  establish authenticated replay coverage or complete SCRUM-762.
+- Selected browser bindings without matching execution evidence still fail with `BROWSER_REPLAY_NOT_EXECUTED`.
+  For eligible PR-tier cases, the hosted verifier can join exact-candidate evidence from the protected workflow.
+  Selected role cases require the verified summaries from all six protected role jobs. The encrypted archives
+  remain outside the join. Missing role evidence fails with `ROLE_AUDIT_EVIDENCE_NOT_JOINED` when reports are supplied.
+  Full-tier and local runs cannot use this hosted PR manifest.
 - The JSON reporter does not expose `test.fails`. An expected-failure test would report `passed`; the record validator
   refuses it statically, and the runner relies on that.
 - Execution is local convex-test, serial. It is not platform or production certification.
 
 ## Consequences
 
+The protected explorer runs on the attested single-organization QA baseline before the full authenticated suite.
+The supplier identity journeys in that suite create additional organization memberships, which the explorer's
+strict baseline attestation correctly refuses. Explorer evidence is written independently of counted suite
+evidence; both executions must succeed before the protected run can supply scenario proof. Failure diagnostics
+may publish fixed attestation stage labels, but never raw report text, and those labels are not acceptance evidence.
+
 The bound test files run twice on a PR (once in `unit-and-integration`, once here). The second run is limited to the
 bound files and starts no cloud service, so it adds runner time but no Convex I/O.
+
+## Addendum 2026-12-15 (SCRUM-1057): the synthetic readiness control runs at PR time
+
+`audit-readiness-retries-delayed-rows` and `audit-readiness-scrolls-lazy-figures` bind
+`playwright/role-audit/readiness-control.spec.ts`, and their `sourceGlobs` include
+`playwright/tests/audit-role-access.spec.ts`. No PR-time job executed `playwright/role-audit`: the PR workflow ran
+only the static visual configs, and the role-audit config runs only in `pilot-role-audit.yml`. A PR that edited
+`audit-role-access.spec.ts` therefore selected both records and got `BROWSER_REPLAY_NOT_EXECUTED`, which is not a
+protected replay, so `LOCAL_SCENARIO_VERDICT_REFUSED` blocked it. PR 1005 was the first such PR since PR 785.
+
+The owner standard is that every scenario is a permanent check and a check that cannot run is a failure. The
+decision is to execute the records, not to narrow their selection or protect them. The spec uses only synthetic DOM
+(`page.setContent`, an `audit.invalid` stub, no storage state), so a new minimal `playwright.readiness.config.ts`
+collects only that file in one Chromium project, with no web server, Clerk session or Convex. This follows the repo's
+existing static-config pattern (`playwright.opening.visual.config.ts`) instead of adding runner infrastructure, and
+uses Playwright's multiple-config and `PLAYWRIGHT_JSON_OUTPUT_NAME` JSON reporter support.
+
+- `readiness` is a fixed label in `PLAYWRIGHT_CONFIGS` and a required label in both tiers (table above), so a missing
+  report fails closed with `PLAYWRIGHT_REQUIRED_REPORT_MISSING`, and the judge's own `--list` discovery joins the
+  records by file, title, config and project like the visual labels.
+- `scenario-runner.yml` adds the step "Run the synthetic readiness control" to `local-scenarios` before the judge, and
+  to the legacy bootstrap job. `regression-library.yml` runs it in the nightly and release job. The visual step is
+  unchanged.
+- Tests cover a passing report, an absent report, a report missing the bound test, a failing test, and the
+  fail-closed required-report rule, plus the workflow pins.

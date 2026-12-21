@@ -192,6 +192,17 @@ describe("SCRUM-761 regression library workflow: the whole job is pinned", () =>
         env: { CI: true },
       },
       {
+        name: "Run the synthetic readiness control",
+        if: "${{ !cancelled() }}",
+        run: [
+          "set -uo pipefail",
+          "mkdir -p regression-reports",
+          "PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/readiness.json pnpm exec playwright test -c playwright.readiness.config.ts --reporter=json",
+          "",
+        ].join("\n"),
+        env: { CI: true },
+      },
+      {
         name: "Upload static visual diagnostics",
         uses: "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
         if: "always()",
@@ -202,7 +213,7 @@ describe("SCRUM-761 regression library workflow: the whole job is pinned", () =>
       {
         name: "Judge every active record",
         if: "always()",
-        run: "node scripts/regression/prRunner.mjs --tier full --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json --playwright-report tests=regression-reports/tests.json --playwright-report scenarios=regression-reports/scenarios.json --playwright-report opening-proof=regression-reports/opening-proof.json > regression-library-summary.json",
+        run: "node scripts/regression/prRunner.mjs --tier full --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json --playwright-report tests=regression-reports/tests.json --playwright-report scenarios=regression-reports/scenarios.json --playwright-report opening-proof=regression-reports/opening-proof.json --playwright-report readiness=regression-reports/readiness.json > regression-library-summary.json",
         env: { CI: true, AUTOFLOW_LOCAL_CONVEX_CI: "1", JEV_FORM_EXPLORER: "0", NODE_ENV: "test", NODE_OPTIONS: "--max-old-space-size=5632" },
       },
       {
@@ -278,8 +289,10 @@ describe("SCRUM-761 PR-tier workflow: no backend, no secret, advisory", () => {
     expect(pr).not.toMatch(/localConvexBackend|convex deploy/);
   });
   test("static executions and the judge report arguments are pinned in full", () => {
-    const doc = z.object({ jobs: z.record(z.string(), z.object({ steps: z.array(stepSchema) }).passthrough()) }).passthrough().parse(parse(pr));
-    const steps = doc.jobs.scenarios.steps;
+    const doc = z.object({ jobs: z.record(z.string(), z.object({
+      steps: z.array(stepSchema), needs: z.array(z.string()).optional(), if: z.string().optional(),
+    }).passthrough()) }).passthrough().parse(parse(pr));
+    const steps = doc.jobs["local-scenarios"].steps;
     expect(steps.some(step => step.run?.includes("--list") || step.run?.includes("--playwright-inventory"))).toBe(false);
     const run = steps.find(step => step.name === "Run the static visual projects");
     expect(run?.run).toBe([
@@ -289,13 +302,69 @@ describe("SCRUM-761 PR-tier workflow: no backend, no secret, advisory", () => {
       'exit "$status"', "",
     ].join("\n"));
     expect(run?.env).toEqual({ CI: true });
+    // SCRUM-1057: the synthetic readiness control runs at PR time, writes the report the judge requires, and
+    // never narrows the visual step above. It needs no server or secret.
+    const readiness = steps.find(step => step.name === "Run the synthetic readiness control");
+    expect(steps.indexOf(readiness!)).toBeLessThan(steps.findIndex(step => step.id === "local"));
+    expect(readiness).toEqual({
+      name: "Run the synthetic readiness control", if: "${{ !cancelled() }}",
+      run: [
+        "set -uo pipefail", "mkdir -p regression-reports",
+        "PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/readiness.json pnpm exec playwright test -c playwright.readiness.config.ts --reporter=list,json", "",
+      ].join("\n"),
+      env: { CI: true },
+    });
+    // The legacy bootstrap job must also fail on a red readiness run, as it does for both visual runs.
+    expect(pr).toContain("PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/readiness.json pnpm exec playwright test -c playwright.readiness.config.ts --reporter=list,json || status=1");
+    expect(pr).toContain("--playwright-report readiness=regression-reports/readiness.json || status=1");
     const pkg = z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(path.resolve("package.json"), "utf8")));
     expect(pkg.scripts["test:visual:deal-cockpit"]).toBe("playwright test -c playwright.visual.config.ts");
-    const judge = steps.find(step => step.name === "Run the library's bound scenarios");
+    const judge = steps.find(step => step.name === "Run the library's bound local scenarios");
     expect(judge).toEqual({
-      name: "Run the library's bound scenarios", if: "${{ !cancelled() }}",
-      run: 'node scripts/regression/prRunner.mjs --base "$BASE_SHA" --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json',
-      env: { CI: true, BASE_SHA: "${{ github.event.pull_request.base.sha }}", NODE_ENV: "test", NODE_OPTIONS: "--max-old-space-size=5632" },
+      name: "Run the library's bound local scenarios", id: "local", if: "${{ !cancelled() }}",
+      run: "node scripts/regression/prScenarioEvidenceCli.mjs local",
+      env: {
+        CI: true,
+        BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        NODE_ENV: "test",
+        NODE_OPTIONS: "--max-old-space-size=5632",
+      },
+    });
+
+    expect(doc.jobs["local-scenarios"].needs).toBeUndefined();
+    expect(doc.jobs["verify-browser-replays"].needs).toBeUndefined();
+    expect(doc.jobs["aggregate-evidence"]).toMatchObject({
+      needs: ["verify-browser-replays", "local-scenarios"],
+      if: "needs.verify-browser-replays.outputs.aggregation_available == 'true'",
+    });
+    const aggregateCommands = doc.jobs["aggregate-evidence"].steps.flatMap(step => step.run ? [step.run] : []);
+    expect(aggregateCommands.slice(-2)).toEqual([
+      "pnpm install --frozen-lockfile --ignore-scripts",
+      "node scripts/regression/prScenarioEvidenceCli.mjs aggregate",
+    ]);
+    const shadowCommands = doc.jobs["aggregation-shadow"].steps.flatMap(step => step.run ? [step.run] : []);
+    expect(shadowCommands.slice(-2)).toEqual([
+      'pnpm --dir "$GITHUB_WORKSPACE/candidate" install --frozen-lockfile --ignore-scripts',
+      "node candidate/scripts/regression/prScenarioEvidenceCli.mjs shadow",
+    ]);
+    for (const name of ["verify-browser-replays", "local-scenarios", "legacy-scenarios", "certification-benchmark"]) {
+      const commands = doc.jobs[name].steps.map(step => step.run ?? "");
+      const install = commands.findIndex(command => command.includes("pnpm install --frozen-lockfile --ignore-scripts"));
+      const firstReader = commands.findIndex(command => /node scripts\/regression\/(?:verifyHostedBrowserReplays|prRunner|prScenarioEvidenceCli)\.mjs/u.test(command));
+      expect(install, name).toBeGreaterThanOrEqual(0);
+      expect(firstReader, name).toBeGreaterThan(install);
+    }
+    expect(doc.jobs["legacy-scenarios"]).toMatchObject({
+      needs: ["verify-browser-replays", "local-scenarios"],
+      if: "needs.verify-browser-replays.outputs.aggregation_available == 'false'",
+    });
+    const legacy = doc.jobs["legacy-scenarios"].steps.find(step => step.name === "Run the existing complete certification on an older base");
+    expect(legacy?.run).toContain("node scripts/regression/prRunner.mjs");
+    expect(legacy?.env?.AUTOFLOW_VERIFIED_BROWSER_REPLAYS).toBe("${{ needs.verify-browser-replays.outputs.manifest }}");
+    expect(doc.jobs.scenarios).toMatchObject({
+      name: "${{ needs.verify-browser-replays.outputs.event_driven == 'true' && 'local-scenario-evidence' || 'pr-scenario-runner' }}",
+      needs: ["verify-browser-replays", "local-scenarios", "aggregate-evidence", "legacy-scenarios"],
+      if: "${{ !cancelled() }}",
     });
   });
 });

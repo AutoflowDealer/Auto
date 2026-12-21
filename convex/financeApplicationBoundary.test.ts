@@ -57,7 +57,7 @@
  * a hit is always this deal's protected figure and never a coincidence.
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { convexTestWithComponents } from "../test-utils/convexTest";
+import { convexTestWithComponents, legacyFinancingMinor } from "../test-utils/convexTest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
@@ -1351,9 +1351,14 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
       expect(stored!.submittedQuotationMinor).toBe(9_100_000);
       expect(stored!.submittedQuotationSource).toBe("MANUAL_ENTRY");
       // The operator's own inputs are untouched by this boundary.
+      const reviewed = await caller.query(api.applications.dealCockpit, {
+        orgId: seeded.orgId, applicationId: seeded.applicationId,
+      });
+      if (!reviewed?.economicsStamp) throw new Error("Expected SALES to receive a quotation revision.");
       await caller.mutation(api.financingEconomics.recordSubmittedQuotation, {
         orgId: seeded.orgId,
         applicationId: seeded.applicationId,
+        expectedEconomicsStamp: reviewed.economicsStamp,
         submittedQuotationMinor: 9_200_000,
         source: "CALCULATED_WITH_OVERRIDE",
         overrideReason: "the finance company asked for a round figure",
@@ -1581,7 +1586,7 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
 
     /** A MANUAL approval needs its note; that is a basis rule, not an authority one. */
     const APPROVAL = {
-      approvedAmountMinor: SENTINEL.approved,
+      approvedAmountMinor: SENTINEL.approved, approvedFinancingAmountMinor: legacyFinancingMinor(SENTINEL.approved, 85),
       basis: "MANUAL" as const,
       notes: "the finance company confirmed this amount by phone",
     };
@@ -1931,9 +1936,14 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
       const seeded = await rateEstablishableDeal("authorized");
       const approver = await seeded.asRole([...templateFor("MANAGER"), PERMISSIONS.VIEW_FINANCE]);
 
+      const reviewed = await approver.query(api.applications.dealCockpit, {
+        orgId: seeded.orgId, applicationId: seeded.applicationId,
+      });
+      if (!reviewed?.economicsStamp) throw new Error("Expected the approver to receive a quotation revision.");
       await approver.mutation(api.financingEconomics.recordSubmittedQuotation, {
         orgId: seeded.orgId,
         applicationId: seeded.applicationId,
+        expectedEconomicsStamp: reviewed.economicsStamp,
         submittedQuotationMinor: 9_000_000,
         source: "MANUAL_ENTRY",
         ltvPercent: 90,

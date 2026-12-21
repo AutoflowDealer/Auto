@@ -8,6 +8,38 @@ import {
 } from "../utils/financedSalePostingPlan";
 import type { Id } from "../_generated/dataModel";
 import { partnerEquityNeedsBank } from "../utils/partnerEquityBank";
+import { ruleDepositRefundReturned, ruleDepositForfeited } from "./depositReturnRules";
+import { type CashDrawerDepositedPayload, ruleCashDrawerDeposited, ruleTreasuryTransfer } from "./treasuryTransfer";
+import { assertCustodyAmount, assertCustodyBankIdentity } from "./custodyRuleGuards";
+import { ruleLateBankOpening } from "./lateBankOpening";
+import { ruleCorrection } from "./postCutoverCorrection";
+import { ruleOpeningClaimCorrection } from "./openingSupplierClaimCorrection";
+import { ruleClaimWrittenOff, ruleProfitDistributed } from "./claimEquityRules";
+import { ruleCloseEntry } from "./scrum1083CloseEntry";
+import { ruleChequeClear, ruleChequeReceived, ruleChequeReturned } from "./chequeRules";
+import { ruleEstarRetired } from "./scrum1082EstarEvent";
+import { ruleOpeningPayableIncrease } from "./openingPayableIncrease";
+import type { DepositAppliedPayload, DepositForfeitedPayload, DepositReceivedPayload, DepositRefundedPayload } from "./postingPayloadTypes";
+export type { DepositAppliedPayload, DepositForfeitedPayload, DepositReceivedPayload, DepositRefundedPayload } from "./postingPayloadTypes";
+import { assertPayrollBankDimension } from "./payrollBankDimension";
+import { rulePrepaidReclassified } from "./prepaidReclassification";
+import { ruleVehiclePrepExpenseReclassified, type VehiclePrepExpenseReclassifiedPayload } from "./vehiclePrepExpenseRule";
+import { ruleOpeningExpenseMovedToPrepaid } from "./openingExpenseCorrection";
+import { rulePreSystemRecognised } from "./preSystemRecognition";
+import { rulePreSystemUndone } from "./preSystemUndo";
+import { ruleManualJournalPosted } from "./manualJournalPosting";
+import { financePayerDims } from "./financePayerDims";
+import { ruleFinanceCompanyForwardPaid, ruleFinanceCompanyForwardSetOff, type FinanceCompanyForwardPaidPayload } from "./financeCompanyForwardSetOffRule";
+export { type FinanceCompanyForwardPaidPayload, ruleFinanceCompanyForwardPaid } from "./financeCompanyForwardSetOffRule";
+import { expenseAccountKeyForCategory } from "./expenseAccountKey";
+import type { ClaimSettledPayload, ClaimWrittenOffPayload, PartnerEquityMovementPayload } from "./postingPayloadTypes";
+export type { ClaimSettledPayload, ClaimWrittenOffPayload, PartnerEquityMovementPayload } from "./postingPayloadTypes";
+import {
+  ruleCustodyPayableReclassified, ruleCustodyWrittenOff, type CustodyPayableReclassifiedPayload, type CustodyWrittenOffPayload,
+} from "./custodyAdjustmentRules";
+export { expenseAccountKeyForCategory } from "./expenseAccountKey";
+export { ruleDepositForfeited } from "./depositReturnRules";
+export { type CashDrawerDepositedPayload, ruleCashDrawerDeposited } from "./treasuryTransfer";
 
 /**
  * The one spelling of an expense's EXPENSE_POSTED idempotency key. Lives in
@@ -28,6 +60,7 @@ export type EventType =
   | "DEPOSIT_APPLIED"
   | "DEPOSIT_APPLIED_TO_SETTLEMENT"
   | "DEPOSIT_REFUNDED"
+  | "DEPOSIT_REFUND_RETURNED"
   | "DEPOSIT_FORFEITED"
   | "SALE_COMPLETED"
   | "SALE_CANCELLED"
@@ -64,6 +97,10 @@ export type EventType =
   | "CLAIM_SETTLED"
   | "CLAIM_WRITTEN_OFF"
   | "CASH_DRAWER_DEPOSITED"
+  | "TREASURY_TRANSFER"
+  | "BANK_OPENING_BALANCE_LATE"
+  | "PREPAID_RECLASSIFIED_TO_ADVANCES" | "OPENING_PRE_SYSTEM_RESULT_RECOGNISED" | "OPENING_PRE_SYSTEM_RESULT_UNDONE" | "POST_CUTOVER_CORRECTION" | "OPENING_EXPENSE_MOVED_TO_PREPAID" | "OPENING_SUPPLIER_CLAIM_CORRECTED" | "SCRUM1083_CLOSE_ENTRY" | "OPENING_STOCK_DUPLICATE_RETIRED" | "OPENING_PAYABLE_INCREASED"
+  | "MANUAL_JOURNAL_POSTED"
   | "VEHICLE_ACQUIRED"
   | "VEHICLE_LANDED_COST_CAPITALIZED"
   | "VEHICLE_INVENTORY_OPENING_BALANCE"
@@ -94,6 +131,7 @@ export type EventType =
   // SCRUM-443: a handover cost the DEALERSHIP paid directly (not out of an
   // employee's custody), one event per (fee line, version).
   | "HANDOVER_COST_PAID_DIRECT"
+  | "FINANCE_COMPANY_FORWARD_SET_OFF" // SCRUM-1068: set-off, no cash
   // SCRUM-435: the dealership forwards the customer deposit + its own
   // contribution to the finance company (clears AP-Finance).
   | "FINANCE_COMPANY_FORWARD_PAID"
@@ -101,7 +139,7 @@ export type EventType =
 
 export const ALL_EVENT_TYPES = new Set<string>([
   "DEPOSIT_RECEIVED", "DEPOSIT_APPLIED", "DEPOSIT_APPLIED_TO_SETTLEMENT",
-  "DEPOSIT_REFUNDED", "DEPOSIT_FORFEITED",
+  "DEPOSIT_REFUNDED", "DEPOSIT_REFUND_RETURNED", "DEPOSIT_FORFEITED",
   "SALE_COMPLETED", "SALE_CANCELLED", "COLLECTION_PAYMENT", "COLLECTION_REFUND",
   "RECEIPT_CREDIT_APPLIED", "RETAINED_CREDIT_REFUNDED", "EXPENSE_POSTED",
   "CHEQUE_RECEIVED", "CHEQUE_DEPOSITED", "CHEQUE_CLEARED", "CHEQUE_RETURNED",
@@ -111,7 +149,8 @@ export const ALL_EVENT_TYPES = new Set<string>([
   "ASSET_CAPITALIZED", "DEPRECIATION_POSTED", "ASSET_IMPAIRED", "ASSET_DISPOSED",
   "CAPITAL_CONTRIBUTED", "PARTNER_DREW", "PROFIT_DISTRIBUTED",
   "CLAIM_SETTLED", "CLAIM_WRITTEN_OFF",
-  "CASH_DRAWER_DEPOSITED",
+  "CASH_DRAWER_DEPOSITED", "TREASURY_TRANSFER", "BANK_OPENING_BALANCE_LATE", "PREPAID_RECLASSIFIED_TO_ADVANCES", "OPENING_PRE_SYSTEM_RESULT_RECOGNISED", "OPENING_PRE_SYSTEM_RESULT_UNDONE", "POST_CUTOVER_CORRECTION", "OPENING_EXPENSE_MOVED_TO_PREPAID", "OPENING_SUPPLIER_CLAIM_CORRECTED", "SCRUM1083_CLOSE_ENTRY", "OPENING_STOCK_DUPLICATE_RETIRED", "OPENING_PAYABLE_INCREASED",
+  "MANUAL_JOURNAL_POSTED",
   "VEHICLE_ACQUIRED", "VEHICLE_LANDED_COST_CAPITALIZED", "VEHICLE_INVENTORY_OPENING_BALANCE",
   "VEHICLE_ACQUISITION_COST_CORRECTED", "VEHICLE_PREP_EXPENSE_RECLASSIFIED", "TRADE_IN_ACCEPTED",
   "FI_COMMISSION_RECOGNIZED",
@@ -122,6 +161,7 @@ export const ALL_EVENT_TYPES = new Set<string>([
   "CONSIGNED_SALE_RECLASSIFIED",
   "EMPLOYEE_ADVANCE_PAID", "EMPLOYEE_ADVANCE_RECOVERED", "PAYROLL_ACCRUED", "PAYROLL_PAID",
   "CUSTODY_CASH_ISSUED", "CUSTODY_CASH_RETURNED", "CUSTODY_REIMBURSED", "CUSTODY_FEE_PAID", "CUSTODY_WRITTEN_OFF",
+  "FINANCE_COMPANY_FORWARD_SET_OFF",
   "CUSTODY_PAYABLE_RECLASSIFIED",
   "HANDOVER_COST_PAID_DIRECT",
   "FINANCE_COMPANY_FORWARD_PAID",
@@ -141,7 +181,7 @@ export const ALL_EVENT_TYPES = new Set<string>([
  */
 export const AP_AFFECTING_BY_EVENT_TYPE = {
   DEPOSIT_RECEIVED: false, DEPOSIT_APPLIED: false, DEPOSIT_APPLIED_TO_SETTLEMENT: false,
-  DEPOSIT_REFUNDED: false, DEPOSIT_FORFEITED: false,
+  DEPOSIT_REFUNDED: false, DEPOSIT_REFUND_RETURNED: false, DEPOSIT_FORFEITED: false,
   SALE_COMPLETED: true, SALE_CANCELLED: false, COLLECTION_PAYMENT: false, COLLECTION_REFUND: false,
   RECEIPT_CREDIT_APPLIED: false, RETAINED_CREDIT_REFUNDED: false, EXPENSE_POSTED: false,
   CHEQUE_RECEIVED: false, CHEQUE_DEPOSITED: false, CHEQUE_CLEARED: false, CHEQUE_RETURNED: false,
@@ -151,7 +191,8 @@ export const AP_AFFECTING_BY_EVENT_TYPE = {
   ASSET_CAPITALIZED: false, DEPRECIATION_POSTED: false, ASSET_IMPAIRED: false, ASSET_DISPOSED: false,
   CAPITAL_CONTRIBUTED: false, PARTNER_DREW: false, PROFIT_DISTRIBUTED: false,
   CLAIM_SETTLED: false, CLAIM_WRITTEN_OFF: false,
-  CASH_DRAWER_DEPOSITED: false,
+  CASH_DRAWER_DEPOSITED: false, TREASURY_TRANSFER: false, BANK_OPENING_BALANCE_LATE: false, PREPAID_RECLASSIFIED_TO_ADVANCES: false, OPENING_PRE_SYSTEM_RESULT_RECOGNISED: false, OPENING_PRE_SYSTEM_RESULT_UNDONE: false, POST_CUTOVER_CORRECTION: false, OPENING_EXPENSE_MOVED_TO_PREPAID: false, OPENING_SUPPLIER_CLAIM_CORRECTED: false, SCRUM1083_CLOSE_ENTRY: false, OPENING_STOCK_DUPLICATE_RETIRED: false, OPENING_PAYABLE_INCREASED: true,
+  MANUAL_JOURNAL_POSTED: true,
   VEHICLE_ACQUIRED: true, VEHICLE_LANDED_COST_CAPITALIZED: false, VEHICLE_INVENTORY_OPENING_BALANCE: false,
   VEHICLE_ACQUISITION_COST_CORRECTED: true, VEHICLE_PREP_EXPENSE_RECLASSIFIED: false, TRADE_IN_ACCEPTED: false,
   FI_COMMISSION_RECOGNIZED: false,
@@ -160,6 +201,7 @@ export const AP_AFFECTING_BY_EVENT_TYPE = {
   CONSIGNED_SALE_RECLASSIFIED: false,
   EMPLOYEE_ADVANCE_PAID: false, EMPLOYEE_ADVANCE_RECOVERED: false, PAYROLL_ACCRUED: false, PAYROLL_PAID: false,
   CUSTODY_CASH_ISSUED: false, CUSTODY_CASH_RETURNED: false, CUSTODY_REIMBURSED: false,
+  FINANCE_COMPANY_FORWARD_SET_OFF: false, // 2220 / 1210, not AP-Suppliers
   CUSTODY_FEE_PAID: false, CUSTODY_WRITTEN_OFF: false,
   CUSTODY_PAYABLE_RECLASSIFIED: false,
   HANDOVER_COST_PAID_DIRECT: false,
@@ -180,7 +222,7 @@ export const AP_AFFECTING_BY_EVENT_TYPE = {
  */
 export const SUPPLIER_RECEIVABLE_AFFECTING_BY_EVENT_TYPE = {
   DEPOSIT_RECEIVED: false, DEPOSIT_APPLIED: false, DEPOSIT_APPLIED_TO_SETTLEMENT: true,
-  DEPOSIT_REFUNDED: false, DEPOSIT_FORFEITED: false,
+  DEPOSIT_REFUNDED: false, DEPOSIT_REFUND_RETURNED: false, DEPOSIT_FORFEITED: false,
   SALE_COMPLETED: true, SALE_CANCELLED: false, COLLECTION_PAYMENT: false, COLLECTION_REFUND: false,
   RECEIPT_CREDIT_APPLIED: false, RETAINED_CREDIT_REFUNDED: false, EXPENSE_POSTED: true,
   CHEQUE_RECEIVED: false, CHEQUE_DEPOSITED: false, CHEQUE_CLEARED: false, CHEQUE_RETURNED: false,
@@ -190,7 +232,8 @@ export const SUPPLIER_RECEIVABLE_AFFECTING_BY_EVENT_TYPE = {
   ASSET_CAPITALIZED: false, DEPRECIATION_POSTED: false, ASSET_IMPAIRED: false, ASSET_DISPOSED: false,
   CAPITAL_CONTRIBUTED: false, PARTNER_DREW: false, PROFIT_DISTRIBUTED: false,
   CLAIM_SETTLED: false, CLAIM_WRITTEN_OFF: false,
-  CASH_DRAWER_DEPOSITED: false,
+  CASH_DRAWER_DEPOSITED: false, TREASURY_TRANSFER: false, BANK_OPENING_BALANCE_LATE: false, PREPAID_RECLASSIFIED_TO_ADVANCES: false, OPENING_PRE_SYSTEM_RESULT_RECOGNISED: false, OPENING_PRE_SYSTEM_RESULT_UNDONE: false, POST_CUTOVER_CORRECTION: false, OPENING_EXPENSE_MOVED_TO_PREPAID: false, OPENING_SUPPLIER_CLAIM_CORRECTED: true, SCRUM1083_CLOSE_ENTRY: false, OPENING_STOCK_DUPLICATE_RETIRED: false, OPENING_PAYABLE_INCREASED: false,
+  MANUAL_JOURNAL_POSTED: true,
   VEHICLE_ACQUIRED: false, VEHICLE_LANDED_COST_CAPITALIZED: false, VEHICLE_INVENTORY_OPENING_BALANCE: false,
   VEHICLE_ACQUISITION_COST_CORRECTED: false, VEHICLE_PREP_EXPENSE_RECLASSIFIED: false, TRADE_IN_ACCEPTED: false,
   FI_COMMISSION_RECOGNIZED: false,
@@ -198,6 +241,7 @@ export const SUPPLIER_RECEIVABLE_AFFECTING_BY_EVENT_TYPE = {
   RECEIVABLE_CREATED: false,
   CONSIGNED_SALE_RECLASSIFIED: false,
   EMPLOYEE_ADVANCE_PAID: false, EMPLOYEE_ADVANCE_RECOVERED: false, PAYROLL_ACCRUED: false, PAYROLL_PAID: false,
+  FINANCE_COMPANY_FORWARD_SET_OFF: false, // 2220 / 1210, not 1240
   CUSTODY_CASH_ISSUED: false, CUSTODY_CASH_RETURNED: false, CUSTODY_REIMBURSED: false,
   CUSTODY_FEE_PAID: false, CUSTODY_WRITTEN_OFF: false,
   CUSTODY_PAYABLE_RECLASSIFIED: false,
@@ -222,33 +266,16 @@ interface LineAmountsAndDimensions {
 }
 
 export type LineSpec = LineAmountsAndDimensions & (
-  {accountSystemKey:SystemKey;openingSource?:never} |
-  {openingSource:{draftId:string;rowKey:string};accountSystemKey?:never}
+  {accountSystemKey:SystemKey;openingSource?:never;accountId?:never} |
+  {openingSource:{draftId:string;rowKey:string};accountSystemKey?:never;accountId?:never} |
+  // SCRUM-1057: a line addressed by chart account id. The engine accepts it for MANUAL_JOURNAL_POSTED only.
+  {accountId:string;accountSystemKey?:never;openingSource?:never}
 );
-
-/**
- * The dimension that says WHICH finance company a line belongs to: the configured
- * company's id, or - for a manual company - the name frozen on the application.
- * Exactly one is required; neither is refused rather than posted to nobody.
- */
-function financePayerDims(p: {
-  financeCompanyId?: string;
-  payerNameSnapshot?: string;
-}): Pick<LineSpec, "financeCompanyId" | "payerNameSnapshot"> {
-  if (p.financeCompanyId !== undefined && p.payerNameSnapshot !== undefined) {
-    throw new Error("A finance-company posting names both a configured company and a manual payer - refusing to post.");
-  }
-  if (p.financeCompanyId !== undefined) return { financeCompanyId: p.financeCompanyId };
-  if (p.payerNameSnapshot !== undefined && p.payerNameSnapshot.trim() !== "") {
-    return { payerNameSnapshot: p.payerNameSnapshot };
-  }
-  throw new Error("A finance-company posting names no payer - refusing to post.");
-}
 
 export interface RuleResult {
   lines: LineSpec[];
   memo: string;
-  category: "SYSTEM" | "REVERSAL" | "ADJUSTMENT";
+  category: "SYSTEM" | "REVERSAL" | "ADJUSTMENT" | "MANUAL";
   /**
    * The event really happened and really has no accounting consequence.
    *
@@ -289,7 +316,7 @@ export function disbursementAccountKey(method: string | undefined): SystemKey {
   return SYSTEM_KEYS.CASH_ON_HAND;
 }
 
-function line(
+export function line(
   accountSystemKey: SystemKey,
   debitMinor: number,
   creditMinor: number,
@@ -300,39 +327,6 @@ function line(
 }
 
 // ─── Payload interfaces ───────────────────────────────────────────────────────
-
-export interface DepositReceivedPayload {
-  depositId: string;
-  amountMinor: number;
-  currency: string;
-  paymentMethod?: string;
-  bankAccountId?: string;
-  customerId: string;
-}
-
-export interface DepositAppliedPayload {
-  depositId: string;
-  amountMinor: number;
-  currency: string;
-  customerId: string;
-  saleId?: string;
-}
-
-export interface DepositRefundedPayload {
-  depositId: string;
-  amountMinor: number;
-  currency: string;
-  customerId: string;
-  paymentMethod?: string;
-  bankAccountId?: string;
-}
-
-export interface DepositForfeitedPayload {
-  depositId: string;
-  amountMinor: number;
-  currency: string;
-  customerId: string;
-}
 
 /**
  * One classified line of a financed settlement, already resolved to an account.
@@ -397,6 +391,8 @@ export interface FinancedSalePlanPayload {
   forwardDepositMinor?: number;
   /** v2/v3 only: C, the dealership contribution forwarded (contra-revenue / AP-Finance). */
   forwardContributionMinor?: number;
+  /** v3 only (SCRUM-613): E, credited to 4100 beside K; already out of forwardDepositMinor (H - E). */
+  approvalExcessMinor?: number;
   components: FinancedSalePlanLine[];
 }
 
@@ -710,34 +706,6 @@ export interface ExpensePostedPayload {
   costBearer?: "SHOWROOM" | "SUPPLIER";
 }
 
-/**
- * Maps an operational expense category to a GL expense account system key,
- * so an accountant gets a real operating-expense breakdown instead of every
- * category landing in one undifferentiated GENERAL_EXPENSE bucket. Crucially,
- * general expenses are NO LONGER booked to COMMISSION_EXPENSE.
- *
- * REPAIR/MAINTENANCE/DETAILING/TRANSPORT are deliberately excluded here: when
- * vehicle-linked and not yet sold, those capitalize into Vehicle Inventory
- * instead (see the capitalize branch in ruleExpensePosted below) — they only
- * fall through to this mapper when NOT vehicle-linked (e.g. office/shop
- * repairs), where GENERAL_EXPENSE remains the right catch-all, same as OTHER.
- * PREPAID is also excluded: a prepaid expense is a balance-sheet asset until
- * amortized, not an immediate expense — mapping it into an expense account
- * here would be a new wrong-account bug, not a fix. It stays GENERAL_EXPENSE
- * until prepaid-expense GL wiring is built as its own piece of work.
- */
-export function expenseAccountKeyForCategory(category?: string): SystemKey {
-  switch (category) {
-    case "RENT": return SYSTEM_KEYS.RENT_EXPENSE;
-    case "UTILITIES": return SYSTEM_KEYS.UTILITIES_EXPENSE;
-    case "SALARIES": return SYSTEM_KEYS.SALARIES_EXPENSE;
-    case "MARKETING": return SYSTEM_KEYS.MARKETING_EXPENSE;
-    case "OFFICE": return SYSTEM_KEYS.OFFICE_EXPENSE;
-    case "FEES": return SYSTEM_KEYS.PROFESSIONAL_FEES_EXPENSE;
-    default: return SYSTEM_KEYS.GENERAL_EXPENSE;
-  }
-}
-
 export interface CommissionAccruedPayload {
   saleId: string;
   amountMinor: number;
@@ -872,17 +840,6 @@ export function ruleDepositRefunded(p: DepositRefundedPayload): RuleResult {
         ...(disbursementKey === SYSTEM_KEYS.BANK_ACCOUNT ? { bankAccountId: p.bankAccountId } : {}) }),
     ],
     memo: "Deposit refunded to customer",
-    category: "SYSTEM",
-  };
-}
-
-export function ruleDepositForfeited(p: DepositForfeitedPayload): RuleResult {
-  return {
-    lines: [
-      line(SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY, p.amountMinor, 0, "Deposit forfeited", { customerId: p.customerId }),
-      line(SYSTEM_KEYS.DEPOSIT_FORFEITURE_INCOME, 0, p.amountMinor, "Forfeiture income", { customerId: p.customerId }),
-    ],
-    memo: "Deposit forfeited",
     category: "SYSTEM",
   };
 }
@@ -1650,25 +1607,19 @@ export function ruleSaleCompleted(p: SaleCompletedPayload): RuleResult {
   // debit nor a credit — so the drain threw, the outbox retried, and after
   // MAX_ATTEMPTS the event went FAILED and a real sale never reached the
   // ledger. Reachable exactly because the pre-deploy code had no tax ceiling.
-  //
   // The entry is complete without the empty line: AR carries the price and the
   // tax payable carries the same amount, so it balances.
-  //
   // Deliberately `> 0` and not `!== 0`. A LEGACY event whose tax EXCEEDS its
   // price still produces a negative figure, and `validateBalance` still refuses
   // it — as it should. What such a sale means is an accounting question nobody
   // has answered, and failing closed is the only honest answer available here;
   // inventing a posting for it would be worse than refusing one.
-  //
-  // Precisely: that refusal is a property of the LEGACY branch only. On the
-  // tax-exclusive branch revenue is the price, so a tax above it posts a
-  // balanced Dr AR (price + tax) entry rather than being refused. Every product
-  // door is guarded before the rule ever sees it — `prepareSaleCompletion`
-  // refuses `taxAmount > salePrice` at the single choke point all completion
-  // callers pass through — so the only way to reach the rule with that shape is
-  // to write a payload directly through the super-admin raw-JSON editor, which
-  // can post an arbitrary payload to any rule by design. Stated because the
-  // earlier wording claimed the refusal held generally, and it does not.
+  // That refusal is a property of the LEGACY branch only. On the tax-exclusive
+  // branch revenue is the price, so a tax above it posts a balanced Dr AR
+  // (price + tax) entry. Every product door is guarded before the rule sees it
+  // (`prepareSaleCompletion` refuses `taxAmount > salePrice`), so that shape
+  // arrives only through the super-admin raw-JSON editor, which can post an
+  // arbitrary payload to any rule by design.
   // With a plan the consideration comes from the plan, never from `saleAmountMinor`,
   // the dealership's own operational figure; the two are allowed to differ — a
   // 10,500 target against a 12,500 consideration to the financier is the ordinary
@@ -1679,6 +1630,10 @@ export function ruleSaleCompleted(p: SaleCompletedPayload): RuleResult {
   const vehicleRevenueMinor = plan ? planConsiderationMinor(plan) : revenueMinor;
   if (vehicleRevenueMinor > 0) {
     lines.push(line(SYSTEM_KEYS.SALES_REVENUE, 0, vehicleRevenueMinor, "Vehicle sale revenue", dims));
+  }
+  const e = plan?.approvalExcessMinor ?? 0; // SCRUM-613: dealer income
+  if (e > 0) {
+    lines.push(line(SYSTEM_KEYS.SALES_REVENUE, 0, e, "Approval excess", dims));
   }
   if (dealerFeesMinor > 0) {
     lines.push(line(SYSTEM_KEYS.DEALER_FEE_INCOME, 0, dealerFeesMinor, "Dealer fee income", dims));
@@ -2222,40 +2177,6 @@ export function rulePrepaidExpenseWrittenOff(p: PrepaidExpenseAmortizedPayload):
   };
 }
 
-export function ruleChequeReceived(p: ChequeReceivedPayload): RuleResult {
-  return {
-    lines: [
-      line(SYSTEM_KEYS.CHEQUES_IN_HAND, p.amountMinor, 0, "Cheque received", { customerId: p.customerId }),
-      line(SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_CUSTOMERS, 0, p.amountMinor, "AR settled", { customerId: p.customerId }),
-    ],
-    memo: "Cheque received",
-    category: "SYSTEM",
-  };
-}
-
-export function ruleChequeClear(p: ChequeClearedPayload): RuleResult {
-  return {
-    lines: [
-      line(SYSTEM_KEYS.BANK_ACCOUNT, p.amountMinor, 0, "Cheque cleared"),
-      line(SYSTEM_KEYS.CHEQUES_UNDER_COLLECTION, 0, p.amountMinor, "Cheque collection settled"),
-    ],
-    memo: "Cheque cleared",
-    category: "SYSTEM",
-  };
-}
-
-export function ruleChequeReturned(p: ChequeReturnedPayload): RuleResult {
-  const lines: LineSpec[] = [
-    line(SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_CUSTOMERS, p.amountMinor, 0, "AR reopened — cheque returned", { customerId: p.customerId }),
-    line(SYSTEM_KEYS.BANK_ACCOUNT, 0, p.amountMinor, "Bank reversal", { customerId: p.customerId }),
-  ];
-  if (p.bankFeeMinor && p.bankFeeMinor > 0) {
-    lines.push(line(SYSTEM_KEYS.GENERAL_EXPENSE, p.bankFeeMinor, 0, "Bank return fee"));
-    lines.push(line(SYSTEM_KEYS.BANK_ACCOUNT, 0, p.bankFeeMinor, "Bank fee paid"));
-  }
-  return { lines, memo: "Cheque returned", category: "SYSTEM" };
-}
-
 export function ruleCommissionAccrued(p: CommissionAccruedPayload): RuleResult {
   return {
     lines: [
@@ -2743,33 +2664,6 @@ export function ruleVehicleAcquisitionCostCorrected(p: VehicleAcquisitionCostCor
   return { lines, memo: "Vehicle acquisition cost corrected", category: "ADJUSTMENT" };
 }
 
-export interface VehiclePrepExpenseReclassifiedPayload {
-  vehicleId: string;
-  amountMinor: number;
-  currency: string;
-}
-
-/**
- * Migration-only reclassification: a prep expense (repair/maintenance/etc.)
- * that was posted to GENERAL_EXPENSE before inventory capitalization shipped,
- * for a vehicle still in stock. Moves the net amount out of the P&L and into
- * Vehicle Inventory — unlike ruleVehicleInventoryOpeningBalance this credits
- * General Expense (reversing the original mis-posting), not Retained
- * Earnings, since the amount already has a real GL home to come out of. Only
- * safe to run for expenses in a still-open accounting period — see
- * accountingMigration.ts's backfillVehicleInventoryOpeningBalances.
- */
-export function ruleVehiclePrepExpenseReclassified(p: VehiclePrepExpenseReclassifiedPayload): RuleResult {
-  return {
-    lines: [
-      line(SYSTEM_KEYS.VEHICLE_INVENTORY, p.amountMinor, 0, "Prep expense reclassified to inventory", { vehicleId: p.vehicleId }),
-      line(SYSTEM_KEYS.GENERAL_EXPENSE, 0, p.amountMinor, "Reclassified out of general expense", { vehicleId: p.vehicleId }),
-    ],
-    memo: "Vehicle prep expense reclassified (migration backfill)",
-    category: "ADJUSTMENT",
-  };
-}
-
 // ─── Manual receivables ────────────────────────────────────────────────────────
 
 /** The finite set of credit-side accounts a manual receivable is allowed to originate against — see ruleReceivableCreated. */
@@ -2960,19 +2854,6 @@ export function ruleAssetDisposed(p: AssetDisposedPayload): RuleResult {
 
 // ─── GL Phase 12: partner equity movements ────────────────────────────────────
 
-/**
- * partnerId is optional metadata: journal lines carry no partner dimension,
- * and Phase 6 legacy-transaction migration posts these events for old
- * PARTNER_DRAW/CAPITAL_INJECTION rows that never recorded which partner.
- */
-export interface PartnerEquityMovementPayload {
-  partnerId?: string;
-  amountMinor: number;
-  currency: string;
-  paymentMethod?: string;
-  bankAccountId?: string;
-}
-
 function partnerEquityBankDims(
   type: "CONTRIBUTION" | "DRAW",
   p: PartnerEquityMovementPayload
@@ -3019,36 +2900,7 @@ export function rulePartnerDrew(p: PartnerEquityMovementPayload): RuleResult {
   };
 }
 
-export function ruleProfitDistributed(p: PartnerEquityMovementPayload): RuleResult {
-  // Pure equity reclassification — accumulated profit becomes partner
-  // capital; no cash moves until the partner later draws it.
-  if (p.paymentMethod || p.bankAccountId) {
-    throw new ConvexError("A profit distribution does not move cash or bank money.");
-  }
-  return {
-    lines: [
-      line(SYSTEM_KEYS.RETAINED_EARNINGS, p.amountMinor, 0, "Profit distributed to partner"),
-      line(SYSTEM_KEYS.PARTNER_CAPITAL, 0, p.amountMinor, "Partner capital increased"),
-    ],
-    memo: "Profit distributed to partner capital",
-    category: "SYSTEM",
-  };
-}
-
-// ─── GL Phase 13: claim receivables ───────────────────────────────────────────
-
-export interface ClaimSettledPayload {
-  claimId: string;
-  amountMinor: number;
-  currency: string;
-  paymentMethod?: string;
-}
-
-export interface ClaimWrittenOffPayload {
-  claimId: string;
-  amountMinor: number;
-  currency: string;
-}
+// ─── GL Phase 13: claim receivables (payload types in ./postingPayloadTypes) ───
 
 export function ruleClaimSettled(p: ClaimSettledPayload): RuleResult {
   // Finance companies settle by transfer unless told otherwise, so the
@@ -3069,46 +2921,6 @@ export function ruleClaimSettled(p: ClaimSettledPayload): RuleResult {
   };
 }
 
-export function ruleClaimWrittenOff(p: ClaimWrittenOffPayload): RuleResult {
-  return {
-    lines: [
-      line(SYSTEM_KEYS.CLAIM_WRITE_OFF_EXPENSE, p.amountMinor, 0, "Rejected claim written off"),
-      line(SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_FINANCE_COMPANIES, 0, p.amountMinor, "Finance-company AR written off"),
-    ],
-    memo: "Rejected claim written off",
-    category: "SYSTEM",
-  };
-}
-
-// ─── GL Phase 15: cash-drawer bank deposit ────────────────────────────────────
-
-export interface CashDrawerDepositedPayload {
-  sessionId: string;
-  amountMinor: number;
-  currency: string;
-  /**
-   * SCRUM-54: the physical bank the cash was deposited into, chosen by the
-   * approver. Optional in the historic payload shape only; an event queued
-   * before this field existed is refused rather than posting an unbanked line.
-   */
-  bankAccountId?: string;
-}
-
-export function ruleCashDrawerDeposited(p: CashDrawerDepositedPayload): RuleResult {
-  if (!p.bankAccountId) {
-    throw new Error("A cash drawer bank deposit requires its physical bank account.");
-  }
-  return {
-    lines: [
-      // Only the bank control line names the bank - CASH_ON_HAND is not a bank.
-      line(SYSTEM_KEYS.BANK_ACCOUNT, p.amountMinor, 0, "Cash drawer deposited to bank", { bankAccountId: p.bankAccountId }),
-      line(SYSTEM_KEYS.CASH_ON_HAND, 0, p.amountMinor, "Drawer cash removed"),
-    ],
-    memo: "Cash drawer session deposited",
-    category: "SYSTEM",
-  };
-}
-
 // ─── Dispatch ─────────────────────────────────────────────────────────────────
 
 // ─── Payroll ──────────────────────────────────────────────────────────────────
@@ -3120,15 +2932,6 @@ export interface EmployeeAdvancePaidPayload {
   currency: string;
   paymentMethod?: string;
   bankAccountId?: string;
-}
-
-function assertPayrollBankDimension(cashKey: SystemKey, bankAccountId: string | undefined): void {
-  if (cashKey === SYSTEM_KEYS.BANK_ACCOUNT && !bankAccountId) {
-    throw new Error("A physical bank account is required for a payroll bank posting.");
-  }
-  if (cashKey !== SYSTEM_KEYS.BANK_ACCOUNT && bankAccountId) {
-    throw new Error("A non-bank payroll posting cannot name a bank account.");
-  }
 }
 
 /** Advance issued to an employee: Dr Employee Advances (asset) / Cr cash. */
@@ -3246,22 +3049,6 @@ export interface CustodyCashPayload {
   currency: string;
   paymentMethod?: string;
   bankAccountId?: string;
-}
-
-function assertCustodyAmount(p: { amountMinor: number }, what: string): void {
-  // The writers validate before posting; the outbox replays what was stored.
-  if (!Number.isSafeInteger(p.amountMinor) || p.amountMinor <= 0) {
-    throw new Error(`${what} carries an amount that is not a positive integer (${p.amountMinor}) — refusing to post.`);
-  }
-}
-
-function assertCustodyBankIdentity(p: CustodyCashPayload, cashKey: SystemKey): void {
-  if (cashKey === SYSTEM_KEYS.BANK_ACCOUNT && !p.bankAccountId) {
-    throw new Error("Custody bank posting has no physical bank identity; refusing the journal.");
-  }
-  if (cashKey !== SYSTEM_KEYS.BANK_ACCOUNT && p.bankAccountId) {
-    throw new Error("Custody cash posting unexpectedly names a physical bank; refusing the journal.");
-  }
 }
 
 /** Cash handed to the employee: Dr Custody Clearing / Cr cash or bank (outbound). */
@@ -3413,134 +3200,13 @@ export function ruleHandoverCostPaidDirect(p: HandoverCostPaidDirectPayload): Ru
   };
 }
 
-/** The dealership pays the finance company what it forwards for the customer (SCRUM-435). */
-export interface FinanceCompanyForwardPaidPayload {
-  forwardId: string;
-  applicationId: string;
-  financeCompanyId?: string;
-  payerNameSnapshot?: string;
-  amountMinor: number;
-  currency: string;
-  /** How the money left: REQUIRED, never defaulted. */
-  paymentMethod: string;
-  /**
-   * SCRUM-54: the physical bank a BANK_ACCOUNT payment left. Optional only
-   * for old queued payload shapes; missing identity refuses posting.
-   */
-  bankAccountId?: string;
-}
-
-/**
- * Dr AP-Finance-companies (H + C) / Cr the OUTBOUND cash or bank account. The
- * amount is exactly what the v2 sale posted as owed onward, so 2220 nets to
- * zero. `disbursementAccountKey`, not `cashAccountKey`: this money LEAVES.
- */
-export function ruleFinanceCompanyForwardPaid(p: FinanceCompanyForwardPaidPayload): RuleResult {
-  if (!Number.isInteger(p.amountMinor) || p.amountMinor <= 0) {
-    throw new Error("FINANCE_COMPANY_FORWARD_PAID needs a positive whole amount - refusing to post.");
-  }
-  if (
-    p.paymentMethod !== "CASH" &&
-    p.paymentMethod !== "BANK_TRANSFER" &&
-    p.paymentMethod !== "CHEQUE" &&
-    p.paymentMethod !== "CARD"
-  ) {
-    throw new Error(
-      `FINANCE_COMPANY_FORWARD_PAID carries a payment method that is not CASH, BANK_TRANSFER, CHEQUE or CARD (${String(p.paymentMethod)}) - refusing to post.`
-    );
-  }
-  const cashKey = disbursementAccountKey(p.paymentMethod);
-  if (cashKey === SYSTEM_KEYS.BANK_ACCOUNT && !p.bankAccountId) {
-    throw new Error("A physical bank account is required for a finance-company forward bank payment.");
-  }
-  if (cashKey !== SYSTEM_KEYS.BANK_ACCOUNT && p.bankAccountId) {
-    throw new Error("A cash finance-company forward cannot name a bank account.");
-  }
-  return {
-    lines: [
-      line(SYSTEM_KEYS.ACCOUNTS_PAYABLE_FINANCE_COMPANIES, p.amountMinor, 0, "Forwarded to the finance company", financePayerDims(p)),
-      line(
-        cashKey,
-        0,
-        p.amountMinor,
-        "Paid to the finance company",
-        cashKey === SYSTEM_KEYS.BANK_ACCOUNT ? { bankAccountId: p.bankAccountId } : undefined
-      ),
-    ],
-    memo: "Deposit and dealership contribution forwarded to the finance company",
-    category: "SYSTEM",
-  };
-}
-
-export interface CustodyWrittenOffPayload {
-  custodyId: string;
-  applicationId: string;
-  userId: string;
-  amountMinor: number;
-  currency: string;
-  reason: string;
-}
-
-/** An unaccountable shortage absorbed as a loss: Dr Cash Over/Short / Cr Custody Clearing. */
-export function ruleCustodyWrittenOff(p: CustodyWrittenOffPayload): RuleResult {
-  assertCustodyAmount(p, "CUSTODY_WRITTEN_OFF");
-  return {
-    lines: [
-      line(SYSTEM_KEYS.CASH_OVER_SHORT, p.amountMinor, 0, "Deal custody shortage written off"),
-      line(CUSTODY_CLEARING_KEY, 0, p.amountMinor, "Custody balance written off"),
-    ],
-    memo: "Deal custody shortage written off",
-    category: "SYSTEM",
-  };
-}
-
-export interface CustodyPayableReclassifiedPayload {
-  custodyId: string;
-  applicationId: string;
-  userId: string;
-  /** Signed: positive moves shortfall INTO the payable, negative takes it back out. */
-  deltaMinor: number;
-  /** What the payable carries for this record after the delta — for the reader, not the rule. */
-  payableAfterMinor: number;
-  currency: string;
-}
-
-/**
- * Moves the employee's out-of-pocket shortfall between the clearing asset and
- * the reimbursements payable (Codex AF-CUST-01). A positive delta: Dr Custody
- * Clearing / Cr Employee Reimbursements Payable — the asset stops carrying a
- * credit and the liability carries the debt. A negative delta is the same
- * lines the other way, as the debt is repaid, reversed or the fee removed.
- * Driven by the record's position after each movement, never split at fee
- * time, so the outcome does not depend on the order cash and receipts arrive.
- */
-export function ruleCustodyPayableReclassified(p: CustodyPayableReclassifiedPayload): RuleResult {
-  if (!Number.isSafeInteger(p.deltaMinor) || p.deltaMinor === 0) {
-    throw new Error(`CUSTODY_PAYABLE_RECLASSIFIED carries a delta that is not a non-zero integer (${p.deltaMinor}) — refusing to post.`);
-  }
-  const amount = Math.abs(p.deltaMinor);
-  return {
-    lines:
-      p.deltaMinor > 0
-        ? [
-            line(CUSTODY_CLEARING_KEY, amount, 0, "Out-of-pocket shortfall moved off custody clearing"),
-            line(SYSTEM_KEYS.EMPLOYEE_REIMBURSEMENTS_PAYABLE, 0, amount, "Owed to employee for deal costs paid out of pocket"),
-          ]
-        : [
-            line(SYSTEM_KEYS.EMPLOYEE_REIMBURSEMENTS_PAYABLE, amount, 0, "Employee reimbursement liability released"),
-            line(CUSTODY_CLEARING_KEY, 0, amount, "Shortfall returned to custody clearing"),
-          ],
-    memo: "Employee custody shortfall reclassified",
-    category: "SYSTEM",
-  };
-}
-
 export function applyPostingRule(eventType: string, payload: Record<string, unknown>): RuleResult {
   switch (eventType as EventType) {
     case "DEPOSIT_RECEIVED": return ruleDepositReceived(payload as unknown as DepositReceivedPayload);
     case "DEPOSIT_APPLIED": return ruleDepositApplied(payload as unknown as DepositAppliedPayload);
     case "DEPOSIT_APPLIED_TO_SETTLEMENT": return ruleDepositAppliedToSettlement(payload as unknown as DepositAppliedToSettlementPayload);
     case "DEPOSIT_REFUNDED": return ruleDepositRefunded(payload as unknown as DepositRefundedPayload);
+    case "DEPOSIT_REFUND_RETURNED": return ruleDepositRefundReturned(payload);
     case "DEPOSIT_FORFEITED": return ruleDepositForfeited(payload as unknown as DepositForfeitedPayload);
     case "SALE_COMPLETED": return ruleSaleCompleted(payload as unknown as SaleCompletedPayload);
     case "CONSIGNED_SALE_RECLASSIFIED": return ruleConsignedSaleReclassified(payload as unknown as ConsignedSaleReclassifiedPayload);
@@ -3577,6 +3243,17 @@ export function applyPostingRule(eventType: string, payload: Record<string, unkn
     case "CLAIM_SETTLED": return ruleClaimSettled(payload as unknown as ClaimSettledPayload);
     case "CLAIM_WRITTEN_OFF": return ruleClaimWrittenOff(payload as unknown as ClaimWrittenOffPayload);
     case "CASH_DRAWER_DEPOSITED": return ruleCashDrawerDeposited(payload as unknown as CashDrawerDepositedPayload);
+    case "TREASURY_TRANSFER": return ruleTreasuryTransfer(payload);
+    case "BANK_OPENING_BALANCE_LATE": return ruleLateBankOpening(payload);
+    case "POST_CUTOVER_CORRECTION": return ruleCorrection(payload); case "OPENING_SUPPLIER_CLAIM_CORRECTED": return ruleOpeningClaimCorrection(payload);
+    case "SCRUM1083_CLOSE_ENTRY": return ruleCloseEntry(payload);
+    case "OPENING_STOCK_DUPLICATE_RETIRED": return ruleEstarRetired(payload);
+    case "OPENING_PAYABLE_INCREASED": return ruleOpeningPayableIncrease(payload);
+    case "MANUAL_JOURNAL_POSTED": return ruleManualJournalPosted(payload);
+    case "PREPAID_RECLASSIFIED_TO_ADVANCES": return rulePrepaidReclassified(payload);
+    case "OPENING_PRE_SYSTEM_RESULT_RECOGNISED": return rulePreSystemRecognised(payload);
+    case "OPENING_EXPENSE_MOVED_TO_PREPAID": return ruleOpeningExpenseMovedToPrepaid(payload);
+    case "OPENING_PRE_SYSTEM_RESULT_UNDONE": return rulePreSystemUndone(payload);
     case "EMPLOYEE_ADVANCE_PAID": return ruleEmployeeAdvancePaid(payload as unknown as EmployeeAdvancePaidPayload);
     case "EMPLOYEE_ADVANCE_RECOVERED": return ruleEmployeeAdvanceRecovered(payload as unknown as EmployeeAdvancePaidPayload);
     case "PAYROLL_ACCRUED": return rulePayrollAccrued(payload as unknown as PayrollAccruedPayload);
@@ -3587,6 +3264,7 @@ export function applyPostingRule(eventType: string, payload: Record<string, unkn
     case "VEHICLE_INVENTORY_OPENING_BALANCE": return ruleVehicleInventoryOpeningBalance(payload as unknown as VehicleInventoryOpeningBalancePayload);
     case "VEHICLE_ACQUISITION_COST_CORRECTED": return ruleVehicleAcquisitionCostCorrected(payload as unknown as VehicleAcquisitionCostCorrectedPayload);
     case "VEHICLE_PREP_EXPENSE_RECLASSIFIED": return ruleVehiclePrepExpenseReclassified(payload as unknown as VehiclePrepExpenseReclassifiedPayload);
+    case "FINANCE_COMPANY_FORWARD_SET_OFF": return ruleFinanceCompanyForwardSetOff(payload);
     case "RECEIVABLE_CREATED": return ruleReceivableCreated(payload as unknown as ReceivableCreatedPayload);
     case "CUSTODY_CASH_ISSUED": return ruleCustodyCashIssued(payload as unknown as CustodyCashPayload);
     case "CUSTODY_CASH_RETURNED": return ruleCustodyCashReturned(payload as unknown as CustodyCashPayload);

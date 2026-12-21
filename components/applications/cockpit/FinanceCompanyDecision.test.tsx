@@ -191,6 +191,7 @@ function cardButton(name: string): HTMLElement | undefined {
     .find((button) => button.closest('[role="dialog"]') === null);
 }
 
+/** SCRUM-613: the approval form requires the financing amount. */ const typeFinancing = (d: HTMLElement, major: number) => fireEvent.change(within(d).getByLabelText("ApprovedFinancingAmountLabel"), { target: { value: String(major) } });
 afterEach(() => {
   cleanup();
   language.locale = "ar";
@@ -487,6 +488,7 @@ describe("every unavailable action says why", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 13_000 * JOD,
         source: "MANUAL_ENTRY",
         overrideReason: undefined,
@@ -771,6 +773,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 12_500 * JOD,
         source: "SYSTEM_CALCULATED",
         overrideReason: undefined,
@@ -801,6 +804,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 13_000 * JOD,
         source: "CALCULATED_WITH_OVERRIDE",
         overrideReason: "اتُّفق عليه هاتفياً",
@@ -822,6 +826,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 11_500 * JOD,
         // Never SYSTEM_CALCULATED: the server refuses that label when the
         // solver never ran, and the refusal would name a rule the operator was
@@ -1071,6 +1076,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 13_000 * JOD,
         source: "MANUAL_ENTRY",
         overrideReason: undefined,
@@ -1306,9 +1312,7 @@ describe("recording what the finance company approved", () => {
     expect(within(dialog).queryByRole("radio", { name: /BasisAppraisal/ })).toBeNull();
     expect(within(dialog).queryByRole("radio", { name: /BasisQuotationException/ })).toBeNull();
 
-    fireEvent.change(within(dialog).getByLabelText("ApprovedAmountLabel"), {
-      target: { value: "12000" },
-    });
+    fireEvent.change(within(dialog).getByLabelText("ApprovedAmountLabel"), { target: { value: "12000" } }); typeFinancing(dialog, 10_200);
     const submit = within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
 
@@ -1319,11 +1323,12 @@ describe("recording what the finance company approved", () => {
 
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith({
-        approvedAmountMinor: 12_000 * JOD,
+        kind: "approval",
+        approvedAmountMinor: 12_000 * JOD, approvedFinancingAmountMinor: 10_200 * JOD,
         basis: "MANUAL",
         appraisalId: undefined,
         notes: "اعتُمد بمبلغ 12,000",
-      })
+      }, "v2|7")
     );
   });
 
@@ -1347,7 +1352,7 @@ describe("recording what the finance company approved", () => {
     // The notes field is hidden under an appraisal basis, so text left behind
     // by a change of mind would be stored against an approval nobody wrote it
     // for.
-    fireEvent.click(within(dialog).getByRole("radio", { name: /BasisAppraisal/ }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: /BasisAppraisal/ })); typeFinancing(dialog, 10_030);
     fireEvent.click(within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" }));
 
     await waitFor(() => expect(onRecordApproved).toHaveBeenCalled());
@@ -1407,7 +1412,7 @@ describe("recording what the finance company approved", () => {
     );
 
     fireEvent.click(cardButton("RecordApprovedPurchaseAction")!);
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog"); typeFinancing(dialog, 10_030);
     fireEvent.click(within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" }));
 
     // The quotation dialog had this pinned and this one did not, though both
@@ -1436,16 +1441,17 @@ describe("recording what the finance company approved", () => {
 
     // The amount is the evidence, so it is not typed: an editable copy would
     // invite a figure the server is bound to refuse.
-    expect(within(dialog).queryByLabelText("ApprovedAmountLabel")).toBeNull();
+    expect(within(dialog).queryByLabelText("ApprovedAmountLabel")).toBeNull(); typeFinancing(dialog, 10_030);
     fireEvent.click(within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" }));
 
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith({
-        approvedAmountMinor: 11_800 * JOD,
+        kind: "approval",
+        approvedAmountMinor: 11_800 * JOD, approvedFinancingAmountMinor: 10_030 * JOD,
         basis: "APPRAISAL",
         appraisalId: "appraisal_9",
         notes: undefined,
-      })
+      }, "v2|7")
     );
   });
 });
@@ -1507,7 +1513,7 @@ describe("a recorded approved amount can be corrected", () => {
   });
 
   test("reopening sends the reason, and lands on the recorder rather than an empty deal", async () => {
-    const onReopenApproved = vi.fn(noopAsync);
+    const onReopenApproved = vi.fn().mockResolvedValue("v2|8");
     renderCockpit(wiring({ facts: recorded, onReopenApproved }));
 
     fireEvent.click(cardButton("CorrectApprovedPurchaseAction")!);
@@ -1525,7 +1531,7 @@ describe("a recorded approved amount can be corrected", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "ReopenApprovedPurchaseAction" }));
 
     await waitFor(() =>
-      expect(onReopenApproved).toHaveBeenCalledWith({ reason: "entered as 150,000 by mistake" })
+      expect(onReopenApproved).toHaveBeenCalledWith({ reason: "entered as 150,000 by mistake", economicsStamp: "v2|7" })
     );
     // Reopening leaves the deal with no amount and handover blocked. Stopping
     // there would replace a wrong number with a missing one.
@@ -1551,7 +1557,7 @@ describe("an amount unlike the deal's own figures is questioned before it is rec
     });
     fireEvent.change(within(dialog).getByLabelText("BasisManualNotesLabel"), {
       target: { value: "what the company said" },
-    });
+    }); typeFinancing(dialog, Math.round(amountMajor * 0.85));
     return dialog;
   }
 
@@ -1572,7 +1578,8 @@ describe("an amount unlike the deal's own figures is questioned before it is rec
     fireEvent.click(within(dialog).getByRole("button", { name: "ApprovedAmountConfirmAction" }));
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith(
-        expect.objectContaining({ approvedAmountMinor: 150_000 * JOD, basis: "MANUAL" })
+        expect.objectContaining({ approvedAmountMinor: 150_000 * JOD, basis: "MANUAL" }),
+        "v2|7"
       )
     );
   });
@@ -1588,7 +1595,8 @@ describe("an amount unlike the deal's own figures is questioned before it is rec
 
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith(
-        expect.objectContaining({ approvedAmountMinor: 14_000 * JOD })
+        expect.objectContaining({ approvedAmountMinor: 14_000 * JOD }),
+        "v2|7"
       )
     );
     expect(screen.queryByText("ApprovedAmountFarFromEvidence")).toBeNull();
@@ -1649,7 +1657,7 @@ describe("the departure question is carried to the server, and retired when it s
     });
     fireEvent.change(within(dialog).getByLabelText("BasisManualNotesLabel"), {
       target: { value: "what the company said" },
-    });
+    }); typeFinancing(dialog, Math.round(dialogAmount * 0.85));
     return dialog;
   }
 
@@ -1665,7 +1673,8 @@ describe("the departure question is carried to the server, and retired when it s
     // being carried across — not a note about what the screen displayed.
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith(
-        expect.objectContaining({ outlierAcknowledged: true })
+        expect.objectContaining({ outlierAcknowledged: true }),
+        "v2|7"
       )
     );
 
@@ -1679,7 +1688,8 @@ describe("the departure question is carried to the server, and retired when it s
     // guard: the flag must only ever answer a question that was asked.
     await waitFor(() =>
       expect(onOrdinary).toHaveBeenCalledWith(
-        expect.objectContaining({ outlierAcknowledged: undefined })
+        expect.objectContaining({ outlierAcknowledged: undefined }),
+        "v2|7"
       )
     );
   });
@@ -2290,7 +2300,11 @@ describe("an approved deal whose first payment was recorded as zero", () => {
   test("shows the quote's figure and applies it with the operator's reason", async () => {
     const onApplyQuoteFirstPayment = vi.fn(noopAsync);
     renderCockpit(
-      wiring({ firstPaymentCorrection: { quoteDownPaymentMinor: 500 * JOD, economicsStamp: "rev-7" }, onApplyQuoteFirstPayment })
+      wiring({ firstPaymentCorrection: {
+        quoteDownPaymentMinor: 500 * JOD,
+        economicsStamp: "rev-7",
+        onApply: onApplyQuoteFirstPayment,
+      } })
     );
 
     expect(screen.getByText("ApplyQuoteFirstPaymentNotice", { exact: false })).toBeTruthy();

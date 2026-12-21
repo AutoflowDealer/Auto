@@ -5,7 +5,10 @@ import {readOpeningUnallocatedLiabilities} from "./utils/openingUnallocatedLiabi
 import { openingPayableBasis, openingRecoveryBasis } from "./utils/openingSupplierBasis";
 import { loadOpeningSourceIdentity, verifyOpeningRead } from "./utils/openingSourceIdentity";
 import { hasReadHeadroom, inTurn, type HeadroomCtx } from "./utils/transactionReadHeadroom";
-import { openingPolicyForAccount, openingAccountAllowsFamily, isRemainingOpeningKind, openingDeclaredFamilyRefusal } from "./utils/openingAccountPolicy";
+import { openingPolicyForAccount } from "./utils/openingAccountPolicy";
+import {
+  CAPITAL_OPENING_KINDS, PAYABLE_OPENING_KINDS, RECOVERABLE_OPENING_KINDS, heldDepositPoolAccounts, openingAllocationAccounts,
+} from "./accounting/manualJournalControlSets";
 import { UNEXPLAINED_OPENING_DIFFERENCE_LABEL } from "./utils/closeWarnings";
 import { openingCommissionRemainingAsOf } from "./utils/openingCommissionBasis";
 /**
@@ -36,10 +39,15 @@ import {
   readBoundedDocuments,
   type CumulativeBalance,
 } from "./accounting/accountSnapshots";
+import { computeBalanceSheet } from "./accounting/balanceSheetReport";
 import { computeVehicleCapitalizedCost } from "./utils/vehicleCost";
 import { recognizedDueThroughDateMinor } from "./utils/expenseAmortization";
+import { reconciliationEventFamilySupported, SUPPORTED_SOURCE_FAMILIES, type ReconciliationControlFamily } from "./accounting/reconciliationSourceFamilies";
 import { settlementView } from "./utils/supplierSettlement";
 import { AP_AFFECTING_BY_EVENT_TYPE, SUPPLIER_RECEIVABLE_AFFECTING_BY_EVENT_TYPE } from "./accounting/postingRules";
+import { combineGlAndSubledger, type ReconciledCurrency } from "./accounting/manualJournalAmounts";
+import { laterActivityVerdict, reconcileReceivablesWithManual, reconciledCurrencyFields, type ArReconciledCurrency } from "./accounting/manualJournalReaderBridge";
+import { manualNetOfBalances, manualNetOfLines } from "./accounting/manualMark";
 
 /**
  * GL Phase 14 note on aggregation: every aggregate below keys on
@@ -469,87 +477,7 @@ export const balanceSheet = query({
     // SCRUM-902: the balance sheet carries the vehicle inventory line.
     await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
-
-    const accounts = await ctx.db
-      .query("chartOfAccounts")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .collect();
-
-    // GL Phase 18: sums running snapshots for every fully-elapsed period plus
-    // a bounded scan of just the containing period's own entries, instead of
-    // collecting every journal line the org has ever posted.
-    const balances = await getCumulativeBalancesAsOf(ctx, args.orgId, args.asOfDate);
-    const orgCurrency = await getOrgCurrencyForReports(ctx, args.orgId);
-
-    const accountMap = new Map(accounts.map((a) => [a._id as string, a]));
-    const totals = new Map<string, { accountId: string; currency: string; netMinor: number }>();
-
-    // Net balance per (account, currency) — all types, P&L included for net income.
-    for (const balance of balances) {
-      const account = accountMap.get(balance.accountId);
-      if (!account) continue;
-      if (balance.debitMinor === 0 && balance.creditMinor === 0) continue;
-      const key = currencyKey(balance.accountId, balance.currency);
-      const netMinor = account.normalBalance === "DEBIT"
-        ? balance.debitMinor - balance.creditMinor
-        : balance.creditMinor - balance.debitMinor;
-      totals.set(key, { accountId: balance.accountId, currency: balance.currency, netMinor });
-    }
-
-    const rowsFor = (type: string) => {
-      const rows = [];
-      for (const t of totals.values()) {
-        const account = accountMap.get(t.accountId);
-        if (!account || account.type !== type || t.netMinor === 0) continue;
-        rows.push({
-          accountId: account._id, code: account.code, name: account.name, nameAr: account.nameAr,
-          type: account.type, netMinor: t.netMinor, currency: t.currency,
-        });
-      }
-      rows.sort((a, b) => a.code.localeCompare(b.code) || a.currency.localeCompare(b.currency));
-      return rows;
-    };
-
-    const assetRows = rowsFor("ASSET");
-    const liabilityRows = rowsFor("LIABILITY");
-    const equityRows = rowsFor("EQUITY");
-
-    const currencies = Array.from(new Set(Array.from(totals.values()).map((t) => t.currency)));
-    if (!currencies.includes(orgCurrency)) currencies.push(orgCurrency);
-
-    const totalsByCurrency = currencies.map((currency) => {
-      let totalAssets = 0, totalLiabilities = 0, totalEquity = 0, netIncomeMinor = 0;
-      for (const t of totals.values()) {
-        if (t.currency !== currency) continue;
-        const account = accountMap.get(t.accountId);
-        if (!account) continue;
-        if (account.type === "ASSET") totalAssets = addBalanceMinor(totalAssets, t.netMinor);
-        else if (account.type === "LIABILITY") totalLiabilities = addBalanceMinor(totalLiabilities, t.netMinor);
-        else if (account.type === "EQUITY") totalEquity = addBalanceMinor(totalEquity, t.netMinor);
-        else if (account.type === "REVENUE" || account.type === "OTHER_INCOME") netIncomeMinor = addBalanceMinor(netIncomeMinor, t.netMinor);
-        else if (account.type === "COGS" || account.type === "EXPENSE" || account.type === "OTHER_EXPENSE") netIncomeMinor = addBalanceMinor(netIncomeMinor, -t.netMinor);
-      }
-      return {
-        currency, totalAssets, totalLiabilities, totalEquity, netIncomeMinor,
-        // Assets = Liabilities + Equity + Current-period Net Income (pre-close)
-        isBalanced: totalAssets === addBalanceMinor(addBalanceMinor(totalLiabilities, totalEquity), netIncomeMinor),
-      };
-    });
-
-    // Legacy top-level figures = org-currency subtotal; the equation must
-    // hold in EVERY currency for the sheet to count as balanced.
-    const org = totalsByCurrency.find((c) => c.currency === orgCurrency)!;
-
-    return {
-      assetRows, liabilityRows, equityRows,
-      totalAssets: org.totalAssets,
-      totalLiabilities: org.totalLiabilities,
-      totalEquity: org.totalEquity,
-      netIncomeMinor: org.netIncomeMinor,
-      isBalanced: totalsByCurrency.every((c) => c.isBalanced),
-      currency: orgCurrency,
-      totalsByCurrency,
-    };
+    return computeBalanceSheet(ctx, args);
   },
 });
 
@@ -726,10 +654,7 @@ export const arAging = query({
 
 export type SubledgerReconciliationResult = {
   currencies: string[];
-  byCurrency: Record<
-    string,
-    { glArBalanceMinor: number; subledgerOutstandingMinor: number; discrepancyMinor: number; isReconciled: boolean }
-  >;
+  byCurrency: Record<string, ArReconciledCurrency>;
   isReconciled: boolean;
 };
 
@@ -781,21 +706,8 @@ export async function computeSubledgerReconciliation(
       subByCurrency.set(rec.currency, (subByCurrency.get(rec.currency) ?? 0) + outstanding);
     }
 
-    const currencies = [...new Set([...glByCurrency.keys(), ...subByCurrency.keys()])].sort((a, b) => a.localeCompare(b));
-    const byCurrency = Object.fromEntries(
-      currencies.map((currency) => {
-        const glArBalanceMinor = glByCurrency.get(currency) ?? 0;
-        const subledgerOutstandingMinor = subByCurrency.get(currency) ?? 0;
-        const discrepancyMinor = glArBalanceMinor - subledgerOutstandingMinor;
-        return [currency, { glArBalanceMinor, subledgerOutstandingMinor, discrepancyMinor, isReconciled: discrepancyMinor === 0 }];
-      })
-    );
-
-    return {
-      currencies,
-      byCurrency,
-      isReconciled: currencies.every((c) => byCurrency[c].isReconciled),
-    };
+    // SCRUM-1057 D5: the marked lines of the same set name the manual amount; the blocker follows the residual (gl - sub - manual).
+    return reconcileReceivablesWithManual(glByCurrency, subByCurrency, manualNetOfLines(arLines, arAccountIds, "DEBIT"));
 }
 
 export const subledgerReconciliation = query({
@@ -837,53 +749,37 @@ export type GlVsSubledgerResult = {
   attributionStatus?: "ATTRIBUTED" | "UNALLOCATED" | "UNAVAILABLE";
   heldOpeningMinor?: Record<string,number>;
   currencies: string[];
-  byCurrency: Record<
-    string,
-    { glBalanceMinor: number; subledgerBalanceMinor: number; discrepancyMinor: number; isReconciled: boolean }
-  >;
+  byCurrency: Record<string, ReconciledCurrency>;
   isReconciled: boolean;
 };
 
-async function computeGlBalanceByCurrency(
+/** One system control account's ledger balance against its sub-ledger, with the manual-journal amount named (SCRUM-1057 D5). */
+async function reconcileSystemAccount(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
-  systemKey: SystemKey,
-  toDate: number | undefined,
-  scopeGlToControls = false,
-): Promise<Map<string, number>> {
+  request: { systemKey: SystemKey; toDate: number | undefined; scopeGlToControls: boolean },
+  subByCurrency: Map<string, number>,
+): Promise<GlVsSubledgerResult> {
+  const { systemKey, toDate, scopeGlToControls } = request;
   const account = await ctx.db
     .query("chartOfAccounts")
     .withIndex("by_org_systemKey", (q) => q.eq("orgId", orgId).eq("systemKey", systemKey))
     .unique();
 
   const glByCurrency = new Map<string, number>();
-  if (!account) return glByCurrency;
-
-  const posted = scopeGlToControls
-    ? await getPostedControlLines(ctx, orgId, new Set([account._id]), toDate)
-    : await getPostedLines(ctx, orgId, undefined, toDate);
-  const lines = posted.filter((l) => l.accountId === account._id);
-  for (const l of lines) {
-    const delta = account.normalBalance === "DEBIT" ? l.debitMinor - l.creditMinor : l.creditMinor - l.debitMinor;
-    glByCurrency.set(l.currency, (glByCurrency.get(l.currency) ?? 0) + delta);
+  let held: Doc<"journalLines">[] = [];
+  if (account) {
+    const posted = scopeGlToControls
+      ? await getPostedControlLines(ctx, orgId, new Set([account._id]), toDate)
+      : await getPostedLines(ctx, orgId, undefined, toDate);
+    held = posted.filter((line) => line.accountId === account._id);
+    for (const l of held) {
+      const delta = account.normalBalance === "DEBIT" ? l.debitMinor - l.creditMinor : l.creditMinor - l.debitMinor;
+      glByCurrency.set(l.currency, (glByCurrency.get(l.currency) ?? 0) + delta);
+    }
   }
-  return glByCurrency;
-}
-
-function combineGlAndSubledger(
-  glByCurrency: Map<string, number>,
-  subByCurrency: Map<string, number>
-): GlVsSubledgerResult {
-  const currencies = [...new Set([...glByCurrency.keys(), ...subByCurrency.keys()])].sort((a, b) => a.localeCompare(b));
-  const byCurrency = Object.fromEntries(
-    currencies.map((currency) => {
-      const glBalanceMinor = glByCurrency.get(currency) ?? 0;
-      const subledgerBalanceMinor = subByCurrency.get(currency) ?? 0;
-      const discrepancyMinor = addBalanceMinor(glBalanceMinor, -subledgerBalanceMinor);
-      return [currency, { glBalanceMinor, subledgerBalanceMinor, discrepancyMinor, isReconciled: discrepancyMinor === 0 }];
-    })
-  );
-  return { currencies, byCurrency, isReconciled: currencies.every((c) => byCurrency[c].isReconciled) };
+  const manual = manualNetOfLines(held, new Set(account ? [account._id] : []), account?.normalBalance === "CREDIT" ? "CREDIT" : "DEBIT");
+  return combineGlAndSubledger(glByCurrency, subByCurrency, manual);
 }
 
 /**
@@ -917,8 +813,7 @@ export async function computeVehicleInventoryReconciliation(
   const subByCurrency = new Map<string, number>();
   if (subledgerMinor > 0) subByCurrency.set(orgCurrency, subledgerMinor);
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.VEHICLE_INVENTORY, toDate, scopeGlToControls);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  return reconcileSystemAccount(ctx, orgId, { systemKey: SYSTEM_KEYS.VEHICLE_INVENTORY, toDate, scopeGlToControls }, subByCurrency);
 }
 
 export const vehicleInventoryReconciliation = query({
@@ -954,8 +849,7 @@ export async function computePrepaidExpensesReconciliation(
     if (remaining > 0) subByCurrency.set(s.currency, (subByCurrency.get(s.currency) ?? 0) + remaining);
   }
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.PREPAID_EXPENSES, toDate);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  return reconcileSystemAccount(ctx, orgId, { systemKey: SYSTEM_KEYS.PREPAID_EXPENSES, toDate, scopeGlToControls: false }, subByCurrency);
 }
 
 export const prepaidExpensesReconciliation = query({
@@ -1207,7 +1101,7 @@ async function supplierPayableOpenBalanceAsOf(
   let openMinor: number;
   let basis;
   try {
-    basis = await openingPayableBasis(ctx, orgId, p);
+    basis = await openingPayableBasis(ctx, orgId, p, undefined, cutoff);
   } catch (error) {
     if (error instanceof ReadHeadroomExhausted) throw error;
     return { status: "UNAVAILABLE", reason: "OPENING_SOURCE_UNAVAILABLE" };
@@ -1238,7 +1132,7 @@ async function supplierPayableOpenBalanceAsOf(
           (payment.status !== "REVERSED" || (payment.reversedAt !== undefined && payment.reversedAt > cutoff)),
       )
       .reduce((sum, payment) => sum + payment.amountMinor, 0);
-    openMinor = basis.amountMinor - paid;
+    openMinor = basis.allocatedMinor - paid;
   } else openMinor = toMinorUnits(p.amountDue, p.currency) - toMinorUnits(settlementView(p).amountPaid, p.currency);
   return { status: "AVAILABLE", openMinor, accountId: basis?.accountId };
 }
@@ -1278,7 +1172,7 @@ function cancelledNativePayableMovedAfter(payable: Doc<"vehicleSupplierPayables"
  *   retained opening payable already rebuilt as of the cutoff accounts for it (a settlement or its reversal,
  *   both of which carry the payable as their source) or when it is an opening-balance posting, whose own
  *   date places it on the right side of the cutoff on both sides of the comparison. Anything else - a sale or
- *   acquisition posting, a reversal of one, a payable that no longer exists, a manual journal - is UNEXPLAINED.
+ *   acquisition posting, a reversal of one, a payable that no longer exists, a journal that merely has source type manual - is UNEXPLAINED (a PROVEN manual journal is named, SCRUM-1057 D5).
  *
  * `lineLimit` bounds the later lines attributed (one entry read each). More than that is OVER_LIMIT, never assumed explained.
  */
@@ -1297,11 +1191,15 @@ async function laterApControlActivity(
   const lines = await openingDatabase(ctx)
     .query("journalLines")
     .withIndex("by_org_account_date", (q) => q.eq("orgId", orgId).eq("accountId", accountId).gt("accountingDate", cutoff))
-    .take(hasNativeRow ? 1 : lineLimit + 1);
+    .take(lineLimit + 1);
   if (lines.length === 0) return "NONE";
+  // SCRUM-1057 D5: a marked manual-journal line is named later activity. It moves no payable row, so it neither
+  // marks the native sub-ledger as moved nor needs attributing; every other later line is judged exactly as before.
+  const others = lines.flatMap((line) => (line.manualJournal === true ? [] : [line]));
+  if (others.length === 0) return lines.length > lineLimit ? "OVER_LIMIT" : "NONE";
   if (hasNativeRow) return "UNEXPLAINED";
   if (lines.length > lineLimit) return "OVER_LIMIT";
-  for (const entryId of new Set(lines.map((line) => line.journalEntryId))) {
+  for (const entryId of new Set(others.map((line) => line.journalEntryId))) {
     const entry = await openingDatabase(ctx).get(entryId);
     if (!entry || entry.orgId !== orgId) return "UNEXPLAINED";
     if (entry.category === "OPENING_BALANCE") continue;
@@ -1504,7 +1402,7 @@ async function readSupplierPayablesReconciliation(
   // SCRUM-858: a declared payable control account is known from the immutable opening, not only from
   // the surviving rows. Otherwise a cancelled or deleted opening payable would take its own control
   // account out of the comparison and the missing liability would read as "reconciled".
-  const openingControls = await openingAllocationAccounts(ctx, orgId, new Set(["SUPPLIER_PAYABLE", "OTHER_PAYABLE"]));
+  const openingControls = await openingAllocationAccounts(ctx, orgId, PAYABLE_OPENING_KINDS);
   if (!openingControls) return unavailable("OPENING_SOURCE_UNAVAILABLE");
   for (const accountId of openingControls) controlAccounts.add(accountId);
 
@@ -1533,7 +1431,8 @@ async function readSupplierPayablesReconciliation(
   if (glRead.status === "INCONSISTENT_REFERENCE") return unavailable("INCONSISTENT_REFERENCE");
   if (glRead.status === "OVER_LIMIT") return unavailable("OVER_LIMIT");
   const glByCurrency = supplierPayableGlByCurrency(glRead.balances, controlAccounts);
-  return { ...(await withOpeningDifferenceReport(ctx, orgId, combineGlAndSubledger(glByCurrency, subByCurrency))), status: "AVAILABLE" };
+  const combined = combineGlAndSubledger(glByCurrency, subByCurrency, manualNetOfBalances(glRead.balances, controlAccounts, "CREDIT"));
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
 }
 
 export const supplierPayablesReconciliation = query({
@@ -1586,7 +1485,7 @@ async function withOpeningDifferenceReport<T extends GlVsSubledgerResult>(
   orgId: Id<"organizations">,
   result: T
 ): Promise<T & { unexplainedOpeningDifference: OpeningDifferenceReport }> {
-  const currencies = result.currencies.filter((currency) => result.byCurrency[currency].discrepancyMinor !== 0);
+  const currencies = result.currencies.filter((currency) => result.byCurrency[currency].residualMinor !== 0);
   if (currencies.length === 0) return { ...result, unexplainedOpeningDifference: null };
   const history = await orgHasOpeningHistory(ctx, orgId);
   if (history === "UNAVAILABLE") throw new ReadHeadroomExhausted();
@@ -1602,9 +1501,7 @@ const openingFamilyReconciliationValidator = v.object({
   attributionStatus: v.optional(v.union(v.literal("ATTRIBUTED"), v.literal("UNALLOCATED"), v.literal("UNAVAILABLE"))),
   heldOpeningMinor: v.optional(v.record(v.string(), v.number())),
   currencies: v.array(v.string()),
-  byCurrency: v.record(v.string(), v.object({
-    glBalanceMinor: v.number(), subledgerBalanceMinor: v.number(), discrepancyMinor: v.number(), isReconciled: v.boolean(),
-  })),
+  byCurrency: v.record(v.string(), v.object(reconciledCurrencyFields)),
   isReconciled: v.boolean(),
   status: v.union(v.literal("AVAILABLE"), v.literal("UNAVAILABLE")),
   unavailableReason: v.optional(v.union(v.literal("OVER_LIMIT"), v.literal("PENDING_POSTINGS"), v.literal("OPENING_SOURCE_UNAVAILABLE"), v.literal("AS_OF_DATE_UNSUPPORTED"), v.literal("SOURCE_FAMILY_UNSUPPORTED"))),
@@ -1636,94 +1533,6 @@ async function hasQueuedPosting(ctx: OpeningReadCtx, orgId: Id<"organizations">)
   return false;
 }
 
-async function openingJournalAccountTotals(
-  ctx: OpeningReadCtx, orgId: Id<"organizations">, journal: Doc<"journalEntries">,
-): Promise<Map<Id<"chartOfAccounts">, number> | null> {
-  const lines = await openingDatabase(ctx).query("journalLines")
-    .withIndex("by_journal_entry", q => q.eq("journalEntryId", journal._id)).take(101);
-  if (lines.length === 0 || lines.length > 100) return null;
-  const totals = new Map<Id<"chartOfAccounts">, number>();
-  for (const line of lines) {
-    if (line.orgId !== orgId || line.currency !== journal.currency || line.accountingDate !== journal.accountingDate ||
-      !Number.isSafeInteger(line.debitMinor) || !Number.isSafeInteger(line.creditMinor)) return null;
-    totals.set(line.accountId, (totals.get(line.accountId) ?? 0) + line.debitMinor - line.creditMinor);
-  }
-  return totals;
-}
-
-type OpeningControlAllocationContext = {
-  orgId: Id<"organizations">;
-  currency: string;
-  account: Doc<"chartOfAccounts">;
-  allocations: NonNullable<Doc<"openingBalanceDrafts">["allocations"]>;
-  results: NonNullable<Doc<"openingBalanceDrafts">["allocationResults"]>;
-};
-
-async function openingAccountAllocationsSupported(ctx: OpeningReadCtx, {
-  orgId, currency, account, allocations, results,
-}: OpeningControlAllocationContext): Promise<boolean> {
-  const policy = openingPolicyForAccount(account, true);
-  for (const row of allocations) {
-    const purpose = "purpose" in row ? row.purpose : undefined;
-    const allowed = isRemainingOpeningKind(row.kind)
-      ? await openingAccountAllowsFamily(ctx, orgId, account, currency, row.kind, purpose)
-      : row.kind === policy;
-    if (!allowed) return false;
-    const matches = results.filter(result => result.rowKey === row.rowKey);
-    if (matches.length !== 1 || matches[0].kind !== row.kind) return false;
-    if (row.kind === "UNALLOCATED_LIABILITY" &&
-      (matches[0].kind !== "UNALLOCATED_LIABILITY" || matches[0].purpose !== row.purpose)) return false;
-  }
-  return !allocations.some(row => isRemainingOpeningKind(row.kind)) || openingDeclaredFamilyRefusal(allocations) === null;
-}
-
-async function openingControlCoverage(ctx: OpeningReadCtx, {
-  orgId, currency, account, allocations: openingAllocations, results, kinds, netMinor,
-}: OpeningControlAllocationContext & { kinds: ReadonlySet<string>; netMinor: number }): Promise<"INCLUDED" | "OUTSIDE" | null> {
-  // Custom equity remains potential capital when its allocation declaration is lost.
-  const policy = openingPolicyForAccount(account, !account.systemKey && account.type === "EQUITY");
-  const allocations = openingAllocations.filter(row => row.accountId === account._id);
-  if (!(await openingAccountAllocationsSupported(ctx, { orgId, currency, account, allocations, results }))) return null;
-  const ambiguousLiability = policy === "DECLARED_LIABILITY" && kinds.has("SUPPLIER_PAYABLE");
-  if (!policy || (!kinds.has(policy) && !ambiguousLiability)) return "OUTSIDE";
-  const allocatedMinor = allocations.reduce((sum, row) => sum + row.amountMinor, 0);
-  const expectedMinor = account.normalBalance === "DEBIT" ? netMinor : -netMinor;
-  if (allocations.length === 0 || allocations.some(row => !Number.isSafeInteger(row.amountMinor) || row.amountMinor <= 0) ||
-    !Number.isSafeInteger(allocatedMinor) || allocatedMinor !== expectedMinor) return null;
-  return allocations.some(row => kinds.has(row.kind)) ? "INCLUDED" : "OUTSIDE";
-}
-
-/**
- * Discover controls from actual opening journal lines, then prove allocation coverage. Header
- * allocations alone cannot establish completeness: losing an allocation and its materialized row
- * must not hide the retained GL account. Ambiguous custom liabilities require coverage by every
- * declared family before selecting the payable subset. Null means classification is unverifiable.
- */
-async function openingAllocationAccounts(
-  ctx: OpeningReadCtx,
-  orgId: Id<"organizations">,
-  kinds: ReadonlySet<string>
-): Promise<Set<Id<"chartOfAccounts">> | null> {
-  // GL-side source authority survives deletion of both the subledger row and draft header.
-  // A retained header without its live opening journal is equally unverifiable.
-  const source = await loadOpeningSourceIdentity(ctx, orgId);
-  if (source.status === "UNAVAILABLE" || (source.status === "ABSENT" && source.headers.length > 0)) return null;
-  const accounts = new Set<Id<"chartOfAccounts">>();
-  if (source.status !== "AVAILABLE") return accounts;
-  if (!source.journal.currency) return null;
-  const totals = await openingJournalAccountTotals(ctx, orgId, source.journal);
-  if (!totals) return null;
-  for (const [accountId, netMinor] of totals) {
-    const account = await openingDatabase(ctx).get(accountId);
-    if (!account || account.orgId !== orgId) return null;
-    const coverage = await openingControlCoverage(ctx, { orgId, currency: source.journal.currency, account,
-      allocations: source.parent.allocations ?? [], results: source.parent.allocationResults ?? [], kinds, netMinor });
-    if (coverage === null) return null;
-    if (coverage === "INCLUDED") accounts.add(accountId);
-  }
-  return accounts;
-}
-
 /** Current mutable subledgers cannot be restated. Future effective activity is just as unsafe as
  * a past request: the GL excludes it while the current subledger already includes it. This indexed
  * probe conservatively refuses even future drafts; it is not a scan of the whole ledger. */
@@ -1732,32 +1541,7 @@ async function reconciliationDateUnsupported(ctx: OpeningReadCtx, orgId: Id<"org
   return (await openingDatabase(ctx).query("journalEntries").withIndex("by_org_date", q => q.eq("orgId", orgId).gt("accountingDate", cutoff)).first()) !== null;
 }
 
-type ReconciliationControlFamily = "SUPPLIER_RECOVERABLE" | "EMPLOYEE_ADVANCE";
 
-function reconciliationEventFamilySupported(event: Doc<"accountingEvents">, family: ReconciliationControlFamily): boolean {
-  if (family === "EMPLOYEE_ADVANCE") return (
-    ((event.eventType === "EMPLOYEE_ADVANCE_PAID" || event.eventType === "EMPLOYEE_ADVANCE_RECOVERED") && event.sourceType === "employeeAdvances") ||
-    (event.eventType === "PAYROLL_PAID" && event.sourceType === "payrollItems"));
-  return (event.eventType === "EXPENSE_POSTED" && event.sourceType === "expenses") ||
-    (event.eventType === "SUPPLIER_COST_RECOVERY_RECEIVED" && event.sourceType === "supplierCostRecoveryReceipts");
-}
-
-const SUPPORTED_SOURCE_FAMILIES: Record<
-  ReconciliationControlFamily,
-  {
-    journalSourceTypes: readonly string[];
-    eventSourceTypes: readonly string[];
-  }
-> = {
-  EMPLOYEE_ADVANCE: {
-    journalSourceTypes: ["employeeAdvances", "payrollItems", "cutover"],
-    eventSourceTypes: ["employeeAdvances", "payrollItems"],
-  },
-  SUPPLIER_RECOVERABLE: {
-    journalSourceTypes: ["supplierCostRecoveryReceipts", "cutover", "expenses"],
-    eventSourceTypes: ["supplierCostRecoveryReceipts", "expenses"],
-  },
-};
 
 /** Read budget for the per-id provenance strategy: index ranges one reader may spend. Convex allows 4,096
  * ranges per function and the close checklist runs two readers in one function, so each gets well under half.
@@ -1912,7 +1696,8 @@ async function readControlJournalIds(
     );
     if (lines === "OVER_LIMIT") return "OVER_LIMIT";
     remaining -= lines.length;
-    for (const line of lines) distinctJournalIds.add(line.journalEntryId);
+    // SCRUM-1057 3a: a journal whose control lines are ALL marked manual lines is a recognised family; one unmarked line keeps it.
+    for (const line of lines) if (line.manualJournal !== true) distinctJournalIds.add(line.journalEntryId);
   }
   return distinctJournalIds;
 }
@@ -1959,16 +1744,16 @@ async function glNetByAccounts(
   accounts: ReadonlySet<Id<"chartOfAccounts">>,
   normalSide: "DEBIT" | "CREDIT",
   shared?: SharedGlBalances,
-): Promise<Map<string, number> | "OVER_LIMIT"> {
+): Promise<{ gl: Map<string, number>; manual: Map<string, number> } | "OVER_LIMIT"> {
   const read = await (shared ? shared(cutoff) : getCumulativeBalancesAsOfBounded(ctx, orgId, cutoff));
   if (read.status === "OVER_LIMIT") return "OVER_LIMIT";
-  const byCurrency = new Map<string, number>();
+  const gl = new Map<string, number>();
   for (const balance of read.balances) {
     if (!accounts.has(balance.accountId)) continue;
     const net = normalSide === "DEBIT" ? balance.debitMinor - balance.creditMinor : balance.creditMinor - balance.debitMinor;
-    byCurrency.set(balance.currency, addBalanceMinor(byCurrency.get(balance.currency) ?? 0, net));
+    gl.set(balance.currency, addBalanceMinor(gl.get(balance.currency) ?? 0, net));
   }
-  return byCurrency;
+  return { gl, manual: manualNetOfBalances(read.balances, accounts, normalSide) };
 }
 
 /** Documents the suspense balance read may scan: one snapshot per period plus the open period's lines. */
@@ -2026,12 +1811,10 @@ async function readEmployeeAdvancesReconciliation(
   await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.EMPLOYEE_ADVANCES);
   const familyRefusal = await controlSourceFamilyRefusal(ctx, orgId, controls, "EMPLOYEE_ADVANCE");
   if (familyRefusal) return unavailableFamilyResult(familyRefusal);
-  const glByCurrency = await glNetByAccounts(ctx, orgId, cutoff, controls, "DEBIT", shared);
-  if (glByCurrency === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
-  return {
-    ...(await withOpeningDifferenceReport(ctx, orgId, combineGlAndSubledger(glByCurrency, subByCurrency))),
-    status: "AVAILABLE",
-  };
+  const net = await glNetByAccounts(ctx, orgId, cutoff, controls, "DEBIT", shared);
+  if (net === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
 }
 
 export const employeeAdvancesReconciliation = query({
@@ -2086,17 +1869,15 @@ async function readSupplierRecoverablesReconciliation(
     if (row.createdAt > cutoff || row.updatedAt > cutoff) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
     subByCurrency.set(row.currency, (subByCurrency.get(row.currency) ?? 0) + row.amountDueMinor - row.amountRecoveredMinor);
   }
-  const controls = await openingAllocationAccounts(ctx, orgId, new Set(["SUPPLIER_RECOVERABLE"]));
+  const controls = await openingAllocationAccounts(ctx, orgId, RECOVERABLE_OPENING_KINDS);
   if (!controls) return unavailableFamilyResult("OPENING_SOURCE_UNAVAILABLE");
   await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS);
   const familyRefusal = await controlSourceFamilyRefusal(ctx, orgId, controls, "SUPPLIER_RECOVERABLE");
   if (familyRefusal) return unavailableFamilyResult(familyRefusal);
-  const glByCurrency = await glNetByAccounts(ctx, orgId, cutoff, controls, "DEBIT", shared);
-  if (glByCurrency === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
-  return {
-    ...(await withOpeningDifferenceReport(ctx, orgId, combineGlAndSubledger(glByCurrency, subByCurrency))),
-    status: "AVAILABLE",
-  };
+  const net = await glNetByAccounts(ctx, orgId, cutoff, controls, "DEBIT", shared);
+  if (net === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
 }
 
 export const supplierRecoverablesReconciliation = query({
@@ -2173,17 +1954,15 @@ async function readPartnerCapitalReconciliation(
     if (movements === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
     if (!addDatedPartnerMovements(subByCurrency, movements, cutoff)) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
   }
-  const controls = await openingAllocationAccounts(ctx, orgId, new Set(["PARTNER_CAPITAL"]));
+  const controls = await openingAllocationAccounts(ctx, orgId, CAPITAL_OPENING_KINDS);
   if (!controls) return unavailableFamilyResult("OPENING_SOURCE_UNAVAILABLE");
   await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.PARTNER_CAPITAL);
   // Draws debit Partner Drawings, a separate account that lowers each partner's balance.
   await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.PARTNER_DRAWINGS);
-  const glByCurrency = await glNetByAccounts(ctx, orgId, cutoff, controls, "CREDIT", shared);
-  if (glByCurrency === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
-  return {
-    ...(await withOpeningDifferenceReport(ctx, orgId, combineGlAndSubledger(glByCurrency, subByCurrency))),
-    status: "AVAILABLE",
-  };
+  const net = await glNetByAccounts(ctx, orgId, cutoff, controls, "CREDIT", shared);
+  if (net === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
 }
 
 export const partnerCapitalReconciliation = query({
@@ -2534,11 +2313,12 @@ async function discoverSupplierReceivableGlAccounts(
     if (controlAccounts.has(account._id)) continue;
     if (openingPolicyForAccount(account, false) !== "SUPPLIER_RECOVERABLE") continue;
     if (++probed > SUPPLIER_CLASS_COVERAGE_LIMITS.probedAccounts) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
-    // Existence of either GL storage path, not a net total: zero-net residue is evidence too.
+    // Existence of either GL storage path, not a net total: zero-net residue is evidence too. Part 3a: only NON-manual
+    // evidence counts (a line without the mark, a snapshot row that is not `manualOnly`); same two one-row ranges.
     const lines = await readRows(ctx.db.query("journalLines")
-      .withIndex("by_org_account", q => q.eq("orgId", orgId).eq("accountId", account._id)), 1);
+      .withIndex("by_org_account_manual_date", q => q.eq("orgId", orgId).eq("accountId", account._id).eq("manualJournal", undefined)), 1);
     const snapshots = await readRows(ctx.db.query("accountBalanceSnapshots")
-      .withIndex("by_org_account_currency_period_shard", q => q.eq("orgId", orgId).eq("accountId", account._id)), 1);
+      .withIndex("by_org_account_manual_only", q => q.eq("orgId", orgId).eq("accountId", account._id).eq("manualOnly", undefined)), 1);
     if (lines.length > 0 || snapshots.length > 0) refuse();
   }
   return { controlAccounts, subledgerAccounts, source };
@@ -2710,14 +2490,14 @@ export async function computeSupplierReceivablesReconciliation(
     // GL only to the cutoff would then compare two different moments and could print "reconciled" over a real
     // error, or a difference that is only timing. The subledger cannot be rebuilt at the cutoff (a receipt
     // carries no date), so this is refused rather than approximated.
-    if (gl.accountsWithLaterLines.some((accountId) => subledgerAccounts.has(accountId))) {
-      return unavailable("ACTIVITY_AFTER_CUTOFF");
-    }
+    // SCRUM-1057 D5: later lines that all belong to PROVEN manual journals are named, not refused (they move no row).
+    const laterActivity = await laterActivityVerdict(ctx, { orgId, accountsWithLaterLines: gl.accountsWithLaterLines, subledgerAccounts, cutoff });
+    if (laterActivity !== "OK") return unavailable(laterActivity);
     for (const balance of gl.balances) {
       glByCurrency.set(balance.currency, addBalanceMinor(glByCurrency.get(balance.currency) ?? 0, addBalanceMinor(balance.debitMinor, -balance.creditMinor)));
     }
 
-    const combined = combineGlAndSubledger(glByCurrency, subByCurrency);
+    const combined = combineGlAndSubledger(glByCurrency, subByCurrency, manualNetOfBalances(gl.balances, controlAccounts, "DEBIT"));
     return {
       ...combined,
       glBalanceLabel: SUPPLIER_RECEIVABLES_GL_LABEL,
@@ -2749,7 +2529,7 @@ export const supplierReceivablesReconciliation = query({
     glBalanceLabel: v.object({ en: v.string(), ar: v.string() }),
     currencies: v.array(v.string()),
     byCurrency: v.record(v.string(), v.object({
-      glBalanceMinor: v.number(), subledgerBalanceMinor: v.number(), discrepancyMinor: v.number(), isReconciled: v.boolean(),
+      ...reconciledCurrencyFields,
       marginMinor: v.number(), recoveryMinor: v.number(), linkedMinor: v.number(), unlinkedMinor: v.number(),
     })),
     isReconciled: v.boolean(),
@@ -2877,7 +2657,7 @@ async function labelDepositsOpeningDifference(
   orgId: Id<"organizations">,
   result: GlVsSubledgerResult
 ): Promise<CustomerDepositsReconciliationResult> {
-  const currencies = result.currencies.filter((currency) => result.byCurrency[currency].discrepancyMinor !== 0);
+  const currencies = result.currencies.filter((currency) => result.byCurrency[currency].residualMinor !== 0);
   if (currencies.length === 0) return { ...result, status: "AVAILABLE", unexplainedOpeningDifference: null };
   const source = await loadOpeningSourceIdentity(ctx, orgId);
   const hasOpeningHistory = source.headers.length > 0 || source.status !== "ABSENT";
@@ -3034,9 +2814,9 @@ async function depositControlsAndHeldOpening(
     .unique();
   if (native) controls.add(native._id);
   const heldOpeningMinor: Record<string, number> = {};
+  for (const accountId of heldDepositPoolAccounts(heldRows)) controls.add(accountId);
   for (const row of heldRows) {
     if (row.purpose !== "CUSTOMER_DEPOSIT") continue;
-    controls.add(row.accountId);
     heldOpeningMinor[row.currency] = (heldOpeningMinor[row.currency] ?? 0) + row.amountMinor;
   }
   return { controls, heldOpeningMinor };
@@ -3048,13 +2828,14 @@ async function depositControlGlByCurrency(
   orgId: Id<"organizations">,
   controls: ReadonlySet<Id<"chartOfAccounts">>,
   cutoff: number
-): Promise<Map<string, number>> {
-  const byCurrency = new Map<string, number>();
-  for (const balance of await getCumulativeBalancesAsOf(ctx, orgId, cutoff)) {
+): Promise<{ gl: Map<string, number>; manual: Map<string, number> }> {
+  const gl = new Map<string, number>();
+  const balances = await getCumulativeBalancesAsOf(ctx, orgId, cutoff);
+  for (const balance of balances) {
     if (!controls.has(balance.accountId)) continue;
-    byCurrency.set(balance.currency, addBalanceMinor(byCurrency.get(balance.currency) ?? 0, addBalanceMinor(balance.creditMinor, -balance.debitMinor)));
+    gl.set(balance.currency, addBalanceMinor(gl.get(balance.currency) ?? 0, addBalanceMinor(balance.creditMinor, -balance.debitMinor)));
   }
-  return byCurrency;
+  return { gl, manual: manualNetOfBalances(balances, controls, "CREDIT") };
 }
 
 export async function computeCustomerDepositsReconciliation(
@@ -3086,9 +2867,11 @@ export async function computeCustomerDepositsReconciliation(
     subByCurrency.set(currency, (subByCurrency.get(currency) ?? 0) + amountMinor);
   }
   try {
-    const glByCurrency = await depositControlGlByCurrency(ctx, orgId, controls, cutoff);
+    // SCRUM-1057 D5: the manual amount on the deposit controls comes from the same balances as the ledger figure.
+    const net = await depositControlGlByCurrency(ctx, orgId, controls, cutoff);
+    const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
     return labelDepositsOpeningDifference(ctx, orgId, {
-      ...combineGlAndSubledger(glByCurrency, subByCurrency),
+      ...combined,
       heldOpeningMinor,
       attributionStatus: Object.keys(heldOpeningMinor).length ? "UNALLOCATED" : "ATTRIBUTED",
     });
@@ -3209,15 +2992,17 @@ export async function computeCommissionPayableReconciliation(
   // Match the actual balance-sheet consumer: closed balances use native snapshots.
   const glByCurrency = new Map<string, number>();
   const balances = await getCumulativeBalancesAsOf(ctx, orgId, asOfDate);
+  const sides = new Map<Id<"chartOfAccounts">, "DEBIT" | "CREDIT">();
   for (const balance of balances) {
     if (!controlAccounts.has(balance.accountId)) continue;
     const account = await ctx.db.get(balance.accountId);
     if (!account || account.orgId !== orgId) throw new ConvexError("Commission control account is unavailable.");
+    sides.set(account._id, account.normalBalance === "CREDIT" ? "CREDIT" : "DEBIT");
     const minor = account.normalBalance === "CREDIT" ? balance.creditMinor - balance.debitMinor : balance.debitMinor - balance.creditMinor;
     if (!Number.isSafeInteger(minor)) throw new ConvexError("Commission control balance is unavailable.");
     glByCurrency.set(balance.currency, addBalanceMinor(glByCurrency.get(balance.currency) ?? 0, minor));
   }
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  return combineGlAndSubledger(glByCurrency, subByCurrency, manualNetOfBalances(balances, controlAccounts, sides));
 }
 
 /**

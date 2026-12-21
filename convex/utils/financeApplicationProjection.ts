@@ -93,7 +93,8 @@ type FieldVisibility =
   | "GAP_ALLOCATION"
   | "DISBURSEMENT_WORKFLOW"
   | "FINANCE"
-  | "COST";
+  | "COST"
+  | "INTERNAL";
 
 /**
  * Every key of the row, classified. Total by type: adding a schema field
@@ -107,6 +108,7 @@ const FIELD_VISIBILITY: Record<
   orgId: "OPEN",
   // SCRUM-808: the readable deal number; it carries no money.
   dealNumber: "OPEN",
+  dealId: "OPEN",
   quoteId: "OPEN",
   customerId: "OPEN",
   vehicleId: "OPEN",
@@ -114,6 +116,8 @@ const FIELD_VISIBILITY: Record<
   currentCommitmentClaims: "OPEN",
   companyId: "OPEN",
   salespersonId: "OPEN",
+  // A dedicated query exposes only the current action to an eligible participant.
+  cashNoCostCloseout: "INTERNAL",
   status: "OPEN",
   /**
    * The salesperson's own application note, not a finance artifact — the field
@@ -126,9 +130,18 @@ const FIELD_VISIBILITY: Record<
   quoteModeAtSubmission: "OPEN",
   approvedBy: "OPEN",
   approvedAt: "OPEN",
+  approvedAsOwnerSelf: "OPEN",
   finalizedSaleId: "OPEN",
   disbursedAt: "OPEN",
   vehicleHandoverAt: "OPEN",
+  firstPaymentEvidenceChecked: "INTERNAL",
+  pendingFirstPaymentEvidenceCorrectionId: "INTERNAL",
+  pendingLenderCorrectionId: "INTERNAL",
+  pendingIdentityCorrectionId: "INTERNAL",
+  approvedIdentityCorrectionId: "INTERNAL",
+  identityFinanceTermsRequiredSince: "INTERNAL",
+  identityLenderReturnCorrectionAt: "INTERNAL",
+  approvedLenderCorrectionId: "INTERNAL",
   vehicleHandoverBy: "OPEN",
   vehicleHandoverNotes: "OPEN",
   expectedPaymentMethod: "OPEN",
@@ -159,6 +172,7 @@ const FIELD_VISIBILITY: Record<
   approvedPurchaseExceptionRuleVersion: "OPEN",
   approvedPurchaseApprovedBy: "OPEN",
   approvedPurchaseApprovedAt: "OPEN",
+  approvedPurchaseCorrectedAfterHandoverAt: "OPEN",
   supplierSettlementRoute: "OPEN",
   /**
    * WHETHER the supplier was paid — normalized by the caller below. Deliberately
@@ -167,6 +181,7 @@ const FIELD_VISIBILITY: Record<
    */
   supplierDisbursementStatus: "OPEN",
   legalInvoiceNumber: "OPEN",
+  legalInvoiceRevision: "FINANCE",
   legalInvoiceDate: "OPEN",
   legalInvoiceRecordedBy: "OPEN",
   legalInvoiceRecordedAt: "OPEN",
@@ -230,6 +245,8 @@ const FIELD_VISIBILITY: Record<
    */
   financeCompanyFundedPortionMinor: "FINANCE",
   unfinancedPortionMinor: "FINANCE",
+  approvedFinancingAmountMinor: "FINANCE",
+  approvalExcessMinor: "FINANCE",
   dealerContributionMinor: "FINANCE",
   customerContributionToFinanceCompanyMinor: "FINANCE",
   dealerContributionSettlement: "FINANCE",
@@ -393,6 +410,7 @@ function visibilityFor(role: Doc<"roles">): Record<FieldVisibility, boolean> {
     DISBURSEMENT_WORKFLOW: finance || disburses,
     FINANCE: finance,
     COST: allows(role, PERMISSIONS.VIEW_COST_PRICE),
+    INTERNAL: false,
   };
 }
 
