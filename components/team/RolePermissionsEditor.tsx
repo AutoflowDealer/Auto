@@ -91,6 +91,13 @@ const PERMISSION_GROUPS = [
     actions: [],
   },
   {
+    id: "advertising",
+    label: "Advertising",
+    baseView: PERMISSIONS.VIEW_ADS_PERFORMANCE,
+    tabs: [],
+    actions: [],
+  },
+  {
     id: "finance",
     label: "Finance",
     baseView: PERMISSIONS.VIEW_FINANCE,

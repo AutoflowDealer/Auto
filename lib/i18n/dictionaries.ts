@@ -4,6 +4,7 @@ import { vehiclesEn, vehiclesAr } from "./domains/vehicles";
 import { customersEn, customersAr } from "./domains/customers";
 import { leadsEn, leadsAr } from "./domains/leads";
 import { salesEn, salesAr } from "./domains/sales";
+import { financeCockpitErrors } from "./domains/financeCockpitErrors";
 import { settingsEn, settingsAr } from "./domains/settings";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
@@ -35,6 +36,7 @@ import { scrum1083ErrorsEn, scrum1083ErrorsAr } from "./domains/scrum1083Errors"
 import { manualJournalScreenEn, manualJournalScreenAr } from "./domains/manualJournalScreen";
 import { cashBalanceApprovalErrorsEn, cashBalanceApprovalErrorsAr } from "./domains/cashBalanceApprovalErrors";
 import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance";
+import { adsEn, adsAr } from "./domains/ads";
 
 export type Locale = "en" | "ar";
 
@@ -49,6 +51,7 @@ const en = {
   ...customersEn,
   ...leadsEn,
   ...salesEn,
+  ...financeCockpitErrors.en,
   ...settingsEn,
   ...expensesEn,
   ...reportsEn,
@@ -80,6 +83,7 @@ const en = {
   ...manualJournalScreenEn,
   ...cashBalanceApprovalErrorsEn,
   ...cashDealBalanceEn,
+  ...adsEn,
 };
 
 /**
@@ -113,6 +117,7 @@ const ar: Record<keyof typeof en, string> = {
   ...customersAr,
   ...leadsAr,
   ...salesAr,
+  ...financeCockpitErrors.ar,
   ...settingsAr,
   ...expensesAr,
   ...reportsAr,
@@ -144,6 +149,7 @@ const ar: Record<keyof typeof en, string> = {
   ...manualJournalScreenAr,
   ...cashBalanceApprovalErrorsAr,
   ...cashDealBalanceAr,
+  ...adsAr,
 };
 
 export const dictionaries = {

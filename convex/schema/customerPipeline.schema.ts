@@ -1,5 +1,6 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
+import { adAttributionValidator } from "./ads.schema";
 
 export const customerPipelineTables = {
   customers: defineTable({
@@ -59,6 +60,9 @@ export const customerPipelineTables = {
     // require a schema migration to add a literal.
     sourceChannel: v.optional(v.string()),
     marketplaceRequestId: v.optional(v.id("marketplaceRequests")),
+    // SCRUM-1171: the first Meta ad that brought this lead in, captured automatically.
+    // First touch only; a writer never overwrites an existing value (ADR ad credit).
+    adAttribution: v.optional(adAttributionValidator),
     stage: v.union(
       v.literal("NEW"),
       v.literal("CONTACTED"),
