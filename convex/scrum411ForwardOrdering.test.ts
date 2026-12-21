@@ -325,7 +325,7 @@ describe("blocker 2 - the payment precedes finalize and binds to the frozen figu
     const s = await seed("b2g", false);
     const { applicationId } = await readyDeal(s);
     const forwardId = await payForward(s, applicationId);
-    expect(await refusalMessageOf(cancel(s, applicationId))).toMatch(/already been paid to the finance company/i);
+    expect(await refusalDataOf(cancel(s, applicationId))).toMatchObject({ code: "FORWARD_CANCEL_ON_BOOKS", message: expect.stringMatching(/already on the books/i) });
     expect((await s.t.run((ctx) => ctx.db.get(applicationId)))?.status).toBe("APPROVED");
 
     await voidForward(s, applicationId, forwardId);
@@ -352,27 +352,27 @@ describe("pre-finalize status - what the deal screen shows before the sale", () 
 
     expect(await status(s, applicationId)).toEqual({
       state: "UNPAID", mayRecord: true, onBooksForwardId: null, blocksCancel: false,
-      money: { dueMinor: FORWARD, depositMinor: H, contributionMinor: C, onBooksMinor: 0 },
+      money: { dueMinor: FORWARD, depositMinor: H, approvalExcessMinor: 0, contributionMinor: C, onBooksMinor: 0 },
     });
     expect(await refusedWith(finalize(s, applicationId))).toMatch(/have not been paid yet/i);
 
     const first = await payForward(s, applicationId);
     expect(await status(s, applicationId)).toEqual({
       state: "SETTLED", mayRecord: true, onBooksForwardId: first, blocksCancel: true,
-      money: { dueMinor: FORWARD, depositMinor: H, contributionMinor: C, onBooksMinor: FORWARD },
+      money: { dueMinor: FORWARD, depositMinor: H, approvalExcessMinor: 0, contributionMinor: C, onBooksMinor: FORWARD },
     });
 
     await s.t.run((ctx) => ctx.db.patch(applicationId, { dealerContributionMinor: C + 100_000 }));
     expect(await status(s, applicationId)).toEqual({
       state: "STALE", mayRecord: true, onBooksForwardId: first, blocksCancel: true,
-      money: { dueMinor: FORWARD + 100_000, depositMinor: H, contributionMinor: C + 100_000, onBooksMinor: FORWARD },
+      money: { dueMinor: FORWARD + 100_000, depositMinor: H, approvalExcessMinor: 0, contributionMinor: C + 100_000, onBooksMinor: FORWARD },
     });
     expect(await refusedWith(finalize(s, applicationId))).toMatch(/different figures/i);
 
     await voidForward(s, applicationId, first);
     expect(await status(s, applicationId)).toEqual({
       state: "UNPAID", mayRecord: true, onBooksForwardId: null, blocksCancel: false,
-      money: { dueMinor: FORWARD + 100_000, depositMinor: H, contributionMinor: C + 100_000, onBooksMinor: 0 },
+      money: { dueMinor: FORWARD + 100_000, depositMinor: H, approvalExcessMinor: 0, contributionMinor: C + 100_000, onBooksMinor: 0 },
     });
   });
 
@@ -409,7 +409,7 @@ describe("pre-finalize status - what the deal screen shows before the sale", () 
     const proof = (state: ForwardState, versions: ForwardVersionState[] = []): ForwardProof => ({
       applies: true, dueMinor: FORWARD, state, onBooksForwardId: null, returnedExceptionOpen: false,
       versions: versions.map((versionState, index) => ({
-        forwardId: `f${index}` as Id<"financeCompanyForwards">, version: index + 1, state: versionState, amountMinor: FORWARD,
+        forwardId: `f${index}` as Id<"financeCompanyForwards">, version: index + 1, state: versionState, amountMinor: FORWARD, method: "BANK_TRANSFER" as const,
       })),
     });
     expect(forwardFinalizeBlock(proof("NOT_DUE"))).toBeNull();
@@ -557,7 +557,7 @@ describe("cancellation sequencing on the direct route with a held deposit", () =
 
   test("forward on the books refuses the cancel; once the company returns it, the sale reverses and every plan account nets to nothing", async () => {
     const { s, applicationId, forwardId } = await closedDirect("c1");
-    expect(await refusalMessageOf(cancel(s, applicationId))).toMatch(/already been paid to the finance company/i);
+    expect(await refusalDataOf(cancel(s, applicationId))).toMatchObject({ code: "FORWARD_CANCEL_ON_BOOKS", message: expect.stringMatching(/already on the books/i) });
 
     await returnForward(s, applicationId, forwardId);
     expect(await refusalMessageOf(cancel(s, applicationId))).toBeNull();

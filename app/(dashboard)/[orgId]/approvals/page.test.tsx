@@ -6,7 +6,7 @@
  * deposit queue they came for.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within, fireEvent } from "@testing-library/react";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 
 const stubs = vi.hoisted(() => ({
@@ -46,7 +46,7 @@ vi.mock("convex/react", async () => {
       if (!stubs.permissions.includes("approve:requests")) throw new Error("Forbidden: approve:requests");
       const value = stubs.queryResults.get(name);
       if (typeof value === "function") return (value as (a: unknown) => unknown)(args);
-      return value ?? stubs.firstPageLoading;
+      return value ?? { ...stubs.firstPageLoading, status: "Exhausted" };
     },
     useMutation: () => async () => null,
   };
@@ -126,7 +126,7 @@ describe("ApprovalsPage: customer-credit refund approval queue (SCRUM-831)", () 
     expect(stubs.queryArgs.get(QUEUE)).toEqual({ orgId: "org1" });
     expect(stubs.queryOptions.get(QUEUE)).toEqual({ initialNumItems: 25 });
     expect(stubs.queryArgs.has("retainedCreditRefunds:listRetainedCreditRefundRequests")).toBe(false);
-    expect(screen.getByTestId("refund-approval-queue")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("review-refund-r1"));
     expect(screen.getAllByTestId("refund-approval-row")).toHaveLength(1);
     expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(false);
@@ -140,13 +140,15 @@ describe("ApprovalsPage: customer-credit refund approval queue (SCRUM-831)", () 
     render(<ApprovalsPage />);
     // Not mounted at all, so the narrow read is never even asked of them.
     expect(stubs.queryArgs.has(QUEUE)).toBe(false);
-    expect(screen.queryByTestId("refund-approval-queue")).toBeNull();
+    expect(screen.queryByTestId("refund-approval-row")).toBeNull();
     expect(screen.queryByTestId("refund-approval-loading")).toBeNull();
   });
 
   test("a refused queue read degrades to its own alert instead of taking the page down", () => {
     stubs.permissions = ["approve:requests"];
-    stubs.queryResults.set("approvals:listPendingApprovals", []);
+    stubs.queryResults.set("approvals:listPendingApprovals", [
+      { _id: "price1", vehicleId: "v1", vehicleMakeModel: "Camry", requestedProfit: 400, minimumProfit: 500 },
+    ]);
     const original = console.error;
     console.error = () => undefined;
     try {
@@ -157,6 +159,83 @@ describe("ApprovalsPage: customer-credit refund approval queue (SCRUM-831)", () 
     }
     expect(screen.getByRole("alert").textContent).toBe("RetainedCreditRefundsLoadFailed");
     // The rest of the page is unaffected.
+    expect(screen.getByTestId("approval-card").textContent).toContain("Camry");
+    expect(screen.queryByText("NoPendingApprovals")).toBeNull();
+  });
+});
+
+describe("ApprovalsPage: cash unpaid-balance approval queue (SCRUM-968)", () => {
+  const QUEUE = "cashBalanceViews:listCashBalancePendingApprovals";
+  const pending = {
+    approvalId: "cba1", currency: "JOD", invoiceMinor: 10_000_000, appliedMinor: 2_000_000, balanceMinor: 8_000_000,
+    customerName: "Layla Haddad", vehicleLabel: "2022 Toyota Camry", promisedDate: Date.UTC(2026, 11, 20),
+    reason: "Customer pays the rest on the 20th", requestedByName: "Sam", requestedAt: Date.UTC(2026, 11, 1),
+    decisionMode: "MAY_DECIDE", approvalAvailable: true,
+  };
+
+  test("the default MANAGER (approve:requests) is shown the pending balance approvals, and can review its decision controls", () => {
+    stubs.permissions = permissionsOf("MANAGER");
+    stubs.queryResults.set(QUEUE, { results: [pending], status: "Exhausted", loadMore: () => undefined });
+    stubs.queryResults.set("approvals:listPendingApprovals", []);
+
+    render(<ApprovalsPage />);
+
+    expect(stubs.queryArgs.get(QUEUE)).toEqual({ orgId: "org1" });
+    expect(stubs.queryOptions.get(QUEUE)).toEqual({ initialNumItems: 25 });
+    const queue = screen.getByTestId("cash-balance-approval-row");
+    fireEvent.click(screen.getByTestId("review-balance-cba1"));
+    expect(screen.getAllByTestId("cash-balance-approval-row")).toHaveLength(1);
+    expect(queue.textContent).toContain("Layla Haddad");
+    expect((screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test("an impersonated session sees the request but no decision buttons, with the reason why", () => {
+    stubs.permissions = permissionsOf("MANAGER");
+    stubs.queryResults.set(QUEUE, {
+      results: [{ ...pending, decisionMode: "SESSION_REFUSED" }], status: "Exhausted", loadMore: () => undefined,
+    });
+    stubs.queryResults.set("approvals:listPendingApprovals", []);
+    render(<ApprovalsPage />);
+    const row = screen.getByTestId("cash-balance-approval-row");
+    expect(row.textContent).toContain("Layla Haddad");
+    expect(row.textContent).toContain("CashBalanceSessionRefused");
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
+  test("an empty inbox says so once the last page is read", () => {
+    stubs.permissions = ["approve:requests"];
+    stubs.queryResults.set(QUEUE, { results: [], status: "Exhausted", loadMore: () => undefined });
+    stubs.queryResults.set("approvals:listPendingApprovals", []);
+    render(<ApprovalsPage />);
     expect(screen.getByText("NoPendingApprovals")).toBeTruthy();
+    expect(screen.queryByTestId("cash-balance-approval-row")).toBeNull();
+  });
+
+  test("the default ACCOUNTANT (no approve:requests) never asks the queue and sees no section", () => {
+    stubs.permissions = permissionsOf("ACCOUNTANT");
+    render(<ApprovalsPage />);
+    expect(stubs.queryArgs.has(QUEUE)).toBe(false);
+    expect(screen.queryByTestId("cash-balance-approval-row")).toBeNull();
+    expect(screen.queryByTestId("cash-balance-approval-loading")).toBeNull();
+  });
+
+  test("a refused queue read degrades to its own alert instead of taking the page down", () => {
+    stubs.permissions = ["approve:requests"];
+    stubs.queryResults.set("approvals:listPendingApprovals", [
+      { _id: "price1", vehicleId: "v1", vehicleMakeModel: "Camry", requestedProfit: 400, minimumProfit: 500 },
+    ]);
+    const original = console.error;
+    console.error = () => undefined;
+    try {
+      stubs.queryResults.set(QUEUE, () => { throw new Error("backend refused"); });
+      render(<ApprovalsPage />);
+    } finally {
+      console.error = original;
+    }
+    const alerts = screen.getAllByRole("alert").map((alert) => alert.textContent);
+    expect(alerts).toContain("CashBalanceQueueLoadFailed");
+    expect(screen.getByTestId("approval-card").textContent).toContain("Camry");
+    expect(screen.queryByText("NoPendingApprovals")).toBeNull();
   });
 });

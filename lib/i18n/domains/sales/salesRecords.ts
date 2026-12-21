@@ -133,6 +133,13 @@ const saleQuoteMessages = defineBilingualMessages({
   DownloadPDFQuote: ["Download PDF Quote", "تحميل PDF لعرض السعر"],
   DoneClose: ["Done & Close", "تم وإغلاق"],
   RecordDeposit: ["Record Deposit", "تسجيل عربون"],
+  RecordAdditionalDeposit: ["Record another deposit", "تسجيل عربون إضافي"],
+  RequestAdditionalDeposit: ["Request another deposit", "طلب عربون إضافي"],
+  DepositReceiptHistory: ["Deposit receipts", "سندات قبض العربون"],
+  DepositReceiptHistoryTruncated: ["Showing recent receipts", "عرض أحدث سندات القبض"],
+  DepositAvailableForDeal: ["Deposit available for the deal", "العربون المتاح للصفقة"],
+  DepositReceiptUnavailable: ["Receipt voucher unavailable", "سند القبض غير متاح"],
+  DepositReceiptVoided: ["Voided", "ملغى"],
   RecordDepositDesc: [
     "Record the deposit the customer paid. The vehicle will show as reserved until the deal completes or the deposit is released.",
     "سجّل العربون الذي دفعه العميل. ستظهر المركبة محجوزة إلى أن تكتمل الصفقة أو يُفرج عن العربون.",
@@ -236,6 +243,10 @@ const saleQuoteMessages = defineBilingualMessages({
   StartFinanceApplication: ["Start Finance Application", "بدء طلب التمويل"],
   ViewApplication: ["View Application →", "عرض الطلب ←"],
   ApplicationStartedSuccess: ["Finance application started successfully", "تم بدء طلب التمويل بنجاح"],
+  // SCRUM-455: a single-car cash quote of a showroom-owned car can run as a deal (approval, handover, settlement).
+  OpenCashDeal: ["Open cash deal", "فتح صفقة نقدية"],
+  OpeningCashDeal: ["Opening cash deal…", "جارٍ فتح الصفقة النقدية…"],
+  CashDealOpenedSuccess: ["Cash deal opened", "تم فتح الصفقة النقدية"],
   // SCRUM-404: the wizard records the AutoFlow-calculated quotation it shows.
   StartApplicationRecordQuotation: ["Start application & record quotation", "بدء الطلب وتسجيل عرض السعر"],
   CreationQuotationTo: ["Quotation to {company}:", "عرض السعر إلى {company}:"],

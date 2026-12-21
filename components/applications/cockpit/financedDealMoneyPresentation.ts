@@ -5,8 +5,10 @@ import {
   finalizeDenominationRefusal,
 } from "@/components/applications/settlementDenomination";
 import type { useCurrency } from "@/hooks/useCurrency";
+import { isManualFinanceApplication } from "@/lib/manualFinanceLetter";
 import { formatMinorAmount, formatMoneyAmount } from "@/lib/moneyDisplay";
 import type { FinancingPlanFacts } from "./FinancingPlanPanel";
+import { receiptDueAfterSetOff } from "./forwardSetOffFigures";
 import { safeScaleForCurrency } from "./useDealMoneyPresentation";
 
 export function buildFinancedDealMoney({
@@ -69,11 +71,28 @@ export function buildFinancedDealMoney({
   const principalMinor = Math.round(
     (app?.quote?.totalFinancedAmount ?? 0) * orgFactor,
   );
-  const frozenNetMinor = app?.financedSaleNetReceivableMinor;
+  /**
+   * SCRUM-1068 D6: once a set-off is on the books the company remits G less the set-off, and the receipt door
+   * accepts exactly that. The server projects it (`forward.financeReceiptDueMinor`); the frozen net stays the
+   * fallback for a backend that predates the field. Same scale and label as the frozen net.
+   */
+  const frozenNetMinor =
+    receiptDueAfterSetOff(app?.financedSaleNetReceivableMinor, deal)?.dueMinor;
   const expectedDisbursementMinor = frozenNetMinor ?? principalMinor;
-  const expectsFinanceCompanyDisbursement = Boolean(
-    app?.companyId && expectedDisbursementMinor > 0,
+  // SCRUM-1067: a finance company pays the dealership when one is configured, or when the deal is financed by a
+  // company that is not set up and the server's rail still waits on its payment (`resolveFinancierLeg` is EXPECTED
+  // once the letter names the payer; NOT_APPLICABLE is its proof that nobody pays). Never `companyId` alone, which a
+  // manual deal never carries.
+  const disbursementStage = deal?.stages?.find((stage) => stage.key === "DISBURSEMENT");
+  const financeCompanyPays = Boolean(
+    app?.companyId ||
+      (app &&
+        isManualFinanceApplication(app) &&
+        disbursementStage !== undefined &&
+        disbursementStage.state !== "NOT_APPLICABLE"),
   );
+  const expectsFinanceCompanyDisbursement =
+    financeCompanyPays && expectedDisbursementMinor > 0;
   const isConsignedDeal = app?.vehicle?.sourceType === "SOURCED";
   const settlesDirectToSupplier =
     isConsignedDeal && app?.supplierSettlementRoute === "DIRECT_TO_SUPPLIER";
@@ -143,8 +162,8 @@ export function buildFinancedDealMoney({
     ? finalizeDenominationRefusal(app.economicsCurrency, orgCurrency.code)
     : undefined;
   const disbursementDenominationBlock =
-    app?.companyId && !settlesDirectToSupplier
-      ? disbursementDenominationRefusal(app.economicsCurrency)
+    financeCompanyPays && !settlesDirectToSupplier
+      ? disbursementDenominationRefusal(app?.economicsCurrency)
       : undefined;
   /**
    * The recorded currency beside the org's current one. Structured rather

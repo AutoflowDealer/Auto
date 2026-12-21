@@ -79,6 +79,10 @@ export const customerReceiptMessages = defineBilingualMessages({
     "Refund request cancelled and the credit released.",
     "تم إلغاء طلب الردّ وتحرير الرصيد.",
   ],
+  SaleInvoiceChequeUnavailable: [
+    "Registering a cheque against this sale's invoice is not available during the pilot, because a cleared cheque cannot be returned yet. Record the payment in cash or as a bank transfer.",
+    "تسجيل شيك على فاتورة هذا البيع غير متاح خلال المرحلة التجريبية، لأن الشيك بعد تسويته لا يمكن إرجاعه بعد. سجّل الدفعة نقدًا أو بحوالة بنكية.",
+  ],
   SaleInvoiceDoorsUnavailable: [
     "Recording or applying customer credit against this sale's invoice is not available during the pilot.",
     "تسجيل رصيد العميل أو تطبيقه على فاتورة هذا البيع غير متاح خلال المرحلة التجريبية.",
@@ -114,6 +118,9 @@ export const customerReceiptMessages = defineBilingualMessages({
   DealReceiptChooseCredit: ["Select credit", "اختيار الرصيد"],
   DealReceiptReserveButton: ["Reserve for this invoice", "حجز الرصيد لهذه الفاتورة"],
   DealReceiptPendingHeading: ["Pending invoice applications", "طلبات تطبيق الفاتورة المعلّقة"],
+  CashQuoteReceiptTotal: ["Sale total", "إجمالي البيع"],
+  CashQuoteReceiptReceived: ["Verified receipts", "المبالغ المقبوضة والمؤكدة"],
+  CashQuoteReceiptRemaining: ["Remaining on the quote", "المبلغ المتبقي على العرض"],
   DealReceiptNoPending: ["No pending applications.", "لا توجد طلبات معلّقة."],
   DealReceiptFirstPage: ["First page", "الصفحة الأولى"],
   DealReceiptNextPage: ["Next page", "الصفحة التالية"],
@@ -123,6 +130,7 @@ export const customerReceiptMessages = defineBilingualMessages({
     "تم التحقق من قيود الإيصال والبيع؛ تُفحَص شروط الترحيل النهائية عند التفعيل",
   ],
   DealReceiptTryActivateButton: ["Try activation", "محاولة التفعيل"],
+  DealReceiptReleaseReservation: ["Release reservation", "تحرير حجز الدفعة"],
   DealReceiptReviewRequired: ["Posting proof unavailable — review required", "دليل الترحيل غير متاح — يلزم التحقق"],
   DealReceiptReason_CLAIM_CHANGED: [
     "Sale or receipt details changed — review required",
@@ -140,6 +148,10 @@ export const customerReceiptMessages = defineBilingualMessages({
   DealReceiptReason_BALANCE_CHANGED: [
     "Available credit or invoice balance changed — review required",
     "تغيّر الرصيد المتاح أو المتبقي على الفاتورة — يلزم التحقق",
+  ],
+  DealReceiptReason_CHEQUE_SOURCED: [
+    "Credit from a cheque cannot be applied to a sale invoice during the pilot",
+    "لا يمكن تطبيق رصيد ناتج عن شيك على فاتورة بيع خلال المرحلة التجريبية",
   ],
   DealReceiptReason_PROOF_UNAVAILABLE: [
     "Posting proof unavailable — review required",
@@ -164,6 +176,7 @@ export const customerReceiptMessages = defineBilingualMessages({
   ],
   DealReceiptReserved: ["Customer credit reserved for this invoice.", "حُجز رصيد العميل لهذه الفاتورة."],
   DealReceiptActivated: ["Invoice application activated.", "فُعّل تطبيق الفاتورة."],
+  DealReceiptReservationReleased: ["Reservation released. The amount remains customer credit.", "تم تحرير الحجز. يبقى المبلغ رصيداً للعميل."],
   CustomerInvoiceUnproven: ["Not confirmed yet", "لم يُتحقَّق منه بعد"],
   CustomerInvoiceStateOpen: ["The customer's invoice is still open", "فاتورة العميل لا تزال مفتوحة"],
 });

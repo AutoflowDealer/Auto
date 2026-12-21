@@ -28,6 +28,12 @@ User-invoked `to-spec`, `to-tickets`, `wayfinder` and `implement-spec` use this 
 
 Use one shared AutoFlow glossary and root ADR directory (single-context). An ADR is still required before every money or permission PR (owner ruling 2026-11-02, SCRUM-760 c24361). Among skills, only `domain-modeling` writes `GLOSSARY.md` and ADRs. See "Who writes the glossary and ADRs" in `docs/agents/domain.md`.
 
+### Source file size
+
+- Keep handwritten source at or below 600 physical lines, counting comments and blank lines. Split by responsibility and keep existing interfaces stable.
+- When a single responsibility needs 601–800 lines, document why in `sourceLineExceptions` in `quality/guardrails/config.json`. The exception is part of the review. Keep the target branch's existing formatted-line gate in force. The hard maximum for new and completed refactored source files is 800 physical lines.
+- Notify the owner if a change would cross 800 lines and revise the split before shipping. Pre-existing files above the limit are tracked in SCRUM-963 and may only shrink until they meet the limit.
+
 ## Pilot release gate (owner standard, 2026-10-07)
 
 The pilot release, which happens before the repository transfer, is gated by Jira epic
@@ -102,8 +108,9 @@ it never satisfies full-lifecycle certification.
 
 ### Exact-SHA rehearsal before a release
 
-`Accounting Cloud Rehearsal` validates case definitions. The release operator
-also dispatches the typed `autoflow-release-accounting-rehearsal` repository
+`Accounting Cloud Rehearsal` validates case definitions. It runs by itself on
+the push to `main` and produces the required `rehearsal` check at the tip. The
+release operator also dispatches the typed `autoflow-release-accounting-rehearsal` repository
 event with `client_payload.commit_sha` equal to main's full current SHA. GitHub
 loads `Trusted Accounting Cloud Rehearsal` from the default branch. That
 controller refuses if the requested SHA, live main, workflow SHA and event SHA
@@ -156,11 +163,16 @@ more than one result shares the same producer and name. So, in this order:
    `main` its job is also `github-actions/playwright`, so a hand dispatch makes a
    duplicate result. To retry a failed run, use Re-run on the push run.
 2. Wait for `Trusted Main E2E` to be green at the exact tip.
-3. Dispatch `accounting-rehearsal.yml` and the `autoflow-release-accounting-rehearsal`
-   repository event for the full tip SHA, and confirm both are green. The
-   repository event runs the rehearsal on a runner-local Convex backend, not a
-   cloud preview, so it uses no Convex quota. A red rehearsal, or a red `verify`
-   step, refuses the release (see above).
+3. Dispatch the `autoflow-release-accounting-rehearsal` repository event once,
+   with `client_payload[commit_sha]` set to the full tip SHA. Confirm it is
+   green, and confirm the definition check `rehearsal` is green on the push run
+   at the tip. That check runs by itself on the push to `main`.
+   **Never dispatch `accounting-rehearsal.yml` by hand**: a hand dispatch at the
+   tip adds a second `rehearsal` result, and the guard refuses that commit.
+   To retry a failed run, use Re-run on the push run. The repository event runs
+   the rehearsal on a runner-local Convex backend, not a cloud preview, so it
+   uses no Convex quota. A red rehearsal, or a red `verify` step, refuses the
+   release (see above).
 4. Wait for SonarCloud to report on the tip. `Sonar Main` does not run on the push
    itself: it starts when the `Tests` run for that push completes, reuses the
    coverage that `Tests` produced (it runs no tests of its own), then scans. It
@@ -397,6 +409,9 @@ longer true, and reviews of it should be read with that in mind.
 | `CONVEX_PROD_OPERATOR_KEY` | that environment's secrets | ✅ | Intended scope: `deployment:functions:runInternalMutations` + `runInternalQueries` **only** |
 | `CONVEX_FRESH_OBSERVER_KEY` | that environment's secrets | ✅ | Read by ONE step only — `Verify zero-state (fresh launch checkpoint)`, which runs only when the dispatch input `zero_state` is `fresh-launch`. **Full deploy capability** — Convex mints no narrower key (checked 2026-09-11: `convex deployment token create` has no scope option). The read-only property is `scripts/verifyZeroState.mjs`'s fixed command set, not the key |
 | `CONVEX_PREVIEW_DEPLOY_KEY` | **repository** secrets | ✅ | Not used by this workflow; `playwright.yml` reads it |
+| `CONVEX_PROD_TARGET` | that environment's variables | optional | Unset or `cloud` = the path above, unchanged. `self-hosted` = the self-hosted path (SCRUM-1026). Any other value refuses before anything is deployed |
+| `CONVEX_PROD_SELF_HOSTED_URL` | that environment's variables | self-hosted only | `https://<dns name>` — no IP, port (`:443` is refused too), path, userinfo, `*.convex.cloud` / `*.convex.site`. Accepted spelling: the value must equal the URL parser's own `origin` (lowercase, no percent-encoding, nothing after the host), optionally followed by one `/`; anything else refuses, because the Convex CLI receives the raw value. The backend's `CONVEX_CLOUD_ORIGIN` must equal it, or the rollout refuses. `CONVEX_PROD_DEPLOYMENT` is reused as the expected instance name |
+| `CONVEX_PROD_SELF_HOSTED_ADMIN_KEY` | that environment's secrets | self-hosted only | `<instance>\|<token>`; the instance must equal `CONVEX_PROD_DEPLOYMENT`. **One key with full power: the deploy / operator / observer separation above does not exist on this target.** `/instance_name` is self-declared by the backend, so matching it is a targeting check, not authentication. Cloud keys (`CONVEX_DEPLOY_KEY`, `CONVEX_DEPLOYMENT_TOKEN`, `CONVEX_DEPLOYMENT`, `CONVEX_PREVIEW_DEPLOY_KEY`) must NOT be present in a self-hosted step, and the self-hosted URL and key (`CONVEX_PROD_SELF_HOSTED_URL`, `CONVEX_PROD_SELF_HOSTED_ADMIN_KEY`, and the `CONVEX_SELF_HOSTED_*` pair) must NOT be configured while the target is cloud. Enforced by: the self-hosted credential gate, zero-state check and rollout (`assertSelfHostedCliEnv`), the self-hosted deploy step itself (`scripts/assertSelfHostedDeployEnv.mjs`, run before the CLI), the cloud gate (`assertCloudTargetEnv`), and the workflow's structure test and hash pin. **The Convex CLI does not enforce it:** in 1.42.1 it prefers a deploy key over the self-hosted pair without complaint and refuses only `CONVEX_DEPLOYMENT` set together with that pair |
 
 **Zero-state checkpoint (SCRUM-231 / SCRUM-313 B4).** The first deploy to a
 brand-new production deployment is dispatched with `zero_state: fresh-launch`.
@@ -509,11 +524,14 @@ The gate is evaluated twice — in `authorize`, and again after approval — so 
 flake in either window refuses the release. That is fail-closed and correct. It
 does mean a release can need a CI re-run for reasons that have nothing to do with
 the release, and the right response is to re-run the job and read the result, not
-to loosen the required list. `unit-and-integration` is an aggregator over eight
-`unit-and-integration slice N/8` jobs (SCRUM-359): after a flaky slice use
+to loosen the required list. `unit-and-integration` is an aggregator over 24
+`unit-and-integration slice N/24` jobs (SCRUM-359; 24 since SCRUM-1149): after a flaky slice use
 "Re-run failed jobs", because re-running only the aggregator repeats the
-slice's failure. Slice coverage blobs are kept for one day, so after 24 hours
-use "Re-run all jobs".
+slice's failure. Slice coverage maps (per-file shapes and per-blob hit vectors, SCRUM-1149) are kept for one day, so after 24 hours
+use "Re-run all jobs". A pull request that changes only allow-listed documentation
+(a `docs-only` run, SCRUM-1025) runs no unit test: the slices skip their steps and
+report success, and the aggregator re-uses the base commit's coverage report. Any
+other change runs the full suite.
 
 **SonarCloud is enforced with no waiver (SCRUM-128, 2026-09-26).** The release
 needs `sonarqubecloud / SonarCloud Code Analysis` = success at the exact tip. That

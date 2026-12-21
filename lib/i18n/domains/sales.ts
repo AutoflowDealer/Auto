@@ -2,7 +2,10 @@ import { refundApprovalQueueMessages, customerMoneyMountMessages } from "./sales
 import { dealCommissionMessages } from "./sales/dealCommissions";
 import { quoteWizardQaMessages, quotationUnavailableMessages } from "./sales/quotationWizard";
 import { settlementErrorMessages } from "./sales/settlementErrors";
+import { manualFinanceLetterMessages } from "./sales/manualFinanceLetter";
 import { dealUnwindMessages } from "./sales/dealUnwind";
+import { financeSetOffMessages } from "./sales/financeSetOff";
+import { financeSetOffScreenMessages } from "./sales/financeSetOffScreen";
 import { dealStageMessages, dealDepositMessages } from "./sales/dealStages";
 import { dealNavigationMessages } from "./sales/dealNavigation";
 import { handoverCostStatusMessages, handoverCostMessages } from "./sales/handoverCosts";
@@ -29,7 +32,10 @@ export const salesEn = {
   ...quoteWizardQaMessages.en,
   ...quotationUnavailableMessages.en,
   ...settlementErrorMessages.en,
+  ...manualFinanceLetterMessages.en,
   ...dealUnwindMessages.en,
+  ...financeSetOffMessages.en,
+  ...financeSetOffScreenMessages.en,
   ...dealStageMessages.en,
   ...dealNavigationMessages.en,
   ...handoverCostStatusMessages.en,
@@ -59,7 +65,10 @@ export const salesAr = {
   ...quoteWizardQaMessages.ar,
   ...quotationUnavailableMessages.ar,
   ...settlementErrorMessages.ar,
+  ...manualFinanceLetterMessages.ar,
   ...dealUnwindMessages.ar,
+  ...financeSetOffMessages.ar,
+  ...financeSetOffScreenMessages.ar,
   ...dealStageMessages.ar,
   ...dealNavigationMessages.ar,
   ...handoverCostStatusMessages.ar,

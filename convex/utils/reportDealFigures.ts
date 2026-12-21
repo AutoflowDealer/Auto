@@ -3,6 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { saleCompletedKey } from "../accounting/postingRules";
 import { deriveFinancedOverviewFigures } from "./dealOverviewFigures";
+import { sameRowProfit as sameProfit } from "./reportRowWorking";
 import { composeCustomerGapToDealer, settlementIsComplete, type DealProfit } from "./financingEconomics";
 import { financedSaleRecognitionApplies } from "./financedSaleRecognition";
 import { applicationProvesFinancing } from "./financingProvenance";
@@ -11,8 +12,7 @@ import { saleEconomics, recordedConsignedMargin, recordedFinancedNetRevenue, rec
 import { vehicleCapitalizedCostFromExpenses } from "./vehicleCost";
 import { deriveVehicleCostBasis, deriveDealerPreparationExpenses, MAX_COST_BASIS_EXPENSES } from "./vehicleCostBasis";
 import { profitCommissionsFromRows, normalizeProfitExpenses } from "./dealProfitReads";
-import { deriveDealManagementCosts } from "./dealManagementNet";
-import { cashAccountingProfit } from "./cashDealFigures";
+import { cashDealDealerBorneCosts, cashReportFigures, isCashDealSale } from "./cashDealFigures";
 import { cockpitFeeSummary, cockpitManagementProfit, resolveDealRoute, resolveFinancierLeg, resolveFinancierObligation, resolveSupplierSettlementMinor,
   saleMarginEvidence, saleSupplierEvidence, supplierObligationFromRows } from "./dealSettlementFigures";
 import { customerInvoicePositionFromRows } from "./customerInvoiceObligation";
@@ -20,10 +20,13 @@ import { fromMinorUnits, toMinorSameCurrencyOrUndefined } from "./money";
 import { MAX_LIVE_DEAL_FEE_LINES } from "./dealCostLimits";
 import type { MarginEvidence } from "./dealSettlementFigures";
 import { inTurn } from "./transactionReadHeadroom";
+import { readSettlementEvidence } from "./reportSettlementEvidence";
 
 export const MAX_REPORT_SALES = 800;
 const MAX_BATCH_CHILD_ROWS = 10000;
 const REPORT_READ_CHUNK_SIZE = 100;
+/** Expenses, work orders, commissions, fees, supplier claims and payables, each one index range. */
+const CHILD_RANGE_READS = 6;
 
 /** Keep each phase below Convex's per-function concurrent I/O limit, preserving ID order. */
 async function readInChunks<I, D>(ids: I[], read: (id: I) => Promise<D>): Promise<D[]> {
@@ -85,11 +88,6 @@ export function reportContributionFor(figure: ReportDealFigures, orgCurrency: st
 type ReportBase = Omit<ReportDealFigures, "profit" | "profitBeforeCommissions" | "salePrice" | "salePriceUnavailableReason">;
 type FinancedFigures = ReturnType<typeof deriveFinancedOverviewFigures>;
 
-function sameProfit(left: DealProfit, right: DealProfit): boolean {
-  if (left.available && right.available) return left.amountMinor === right.amountMinor;
-  return !left.available && !right.available && left.reason === right.reason;
-}
-
 function overviewReportResult(base: ReportBase, figures: FinancedFigures): ReportDealFigures {
   const { summary, profitBeforeCommissions } = figures;
   if (summary.customerSalePrice) return { ...base, profit: summary.profit, profitBeforeCommissions,
@@ -99,17 +97,6 @@ function overviewReportResult(base: ReportBase, figures: FinancedFigures): Repor
     salePriceUnavailableReason: unsafePrice ? "UNSAFE_AMOUNT" : "NOT_RECORDED" };
 }
 
-function cashReportResult(base: ReportBase, basis: ReturnType<typeof deriveVehicleCostBasis> | null,
-  preparation: ReturnType<typeof deriveDealerPreparationExpenses> | null,
-  commission: ReturnType<typeof profitCommissionsFromRows>): ReportDealFigures {
-  const { sale, vehicle, economics, currency } = base;
-  const showroomExpenses = vehicle?.sourceType !== "SOURCED" && basis && !basis.available
-    ? { available: false as const, reason: "VehicleCostBasisUnreadable" as const } : preparation ?? { available: false as const };
-  const management = deriveDealManagementCosts({ profit: cashAccountingProfit({ sale, economics, currency }), showroomExpenses, commissions: commission });
-  const salePriceMinor = toMinorSameCurrencyOrUndefined(sale.salePrice, currency, currency);
-  return { ...base, ...management, salePrice: salePriceMinor === undefined ? null : fromMinorUnits(salePriceMinor, currency),
-    salePriceUnavailableReason: salePriceMinor === undefined ? "UNSAFE_AMOUNT" : null };
-}
 type PendingFinance = {
     app: Doc<"financeApplications">;
     route: ReturnType<typeof resolveDealRoute>;
@@ -123,10 +110,12 @@ type PreparedReportRow =
   | { kind: "READY"; base: ReportBase; result: ReportDealFigures; pending?: never }
   | { kind: "PENDING"; base: ReportBase; pending: PendingFinance; result?: never };
 
-type ReportInputs = {
+export type ReportInputs = {
   orgId: Id<"organizations">;
   sales: Doc<"sales">[];
   orgCurrency: string;
+  /** db.get and db.query calls the calling query has made, or will make after the loader, in this same function. */
+  callsAlreadySpent: number;
 };
 
 export async function loadReportDealFigures(ctx: QueryCtx, args: ReportInputs): Promise<ReportDealFigures[]> {
@@ -212,7 +201,7 @@ async function readReportDealFigures(ctx: QueryCtx, args: ReportInputs): Promise
       commissionsTotal: commission.available ? fromMinorUnits(commission.totalMinor, currency) : null,
       commissionPending: !commission.available && commission.reason === "CommissionsPending" };
     if (!sale.applicationId) {
-      return { kind: "READY", base, result: cashReportResult(base, basis, preparation, commission) };
+      return { kind: "READY", base, result: cashReportFigures({ base, basis, preparation, commissions: commission }) };
     }
     if (!app || !proven) {
       return { kind: "READY", base, result: { ...base, profit: { available: false, reason: "UnknownMargin" },
@@ -220,6 +209,11 @@ async function readReportDealFigures(ctx: QueryCtx, args: ReportInputs): Promise
     }
     const liveFees = feesByApp.get(app._id) ?? [];
     if (liveFees.length > MAX_LIVE_DEAL_FEE_LINES) refuseBatch();
+    // SCRUM-455 F-1: a completed cash deal is reported on the cash basis, as its standalone twin is; its handover costs join it.
+    if (isCashDealSale(sale, app)) {
+      const dealCosts = cashDealDealerBorneCosts(liveFees, currency);
+      return { kind: "READY", base, result: cashReportFigures({ base, basis, preparation, commissions: commission, dealCosts }) };
+    }
     const feeSummary = cockpitFeeSummary(app, liveFees, currency);
     const supplierClaim = (claimsBySale.get(sale._id) ?? []).find((c) => c.status !== "CANCELLED");
     const payableRows = payablesBySale.get(sale._id) ?? [];
@@ -255,21 +249,15 @@ async function readReportDealFigures(ctx: QueryCtx, args: ReportInputs): Promise
   const invoiceIds = [...new Set(pending.flatMap((row) => row.base.sale.canonicalReceivableDocumentId ? [row.base.sale.canonicalReceivableDocumentId] : []))];
   const invoiceRows = await readInChunks(invoiceIds, (id) => ctx.db.get(id));
   const invoices = new Map(invoiceRows.flatMap((d) => d ? [[d._id, d] as const] : []));
-  // Match the existing by_receivable reader even for malformed foreign linked
-  // allocations. Scope the one range to the referenced canonical ids, then group.
-  const sortedInvoiceIds = [...invoiceIds].sort(compareIds);
-  const lastInvoiceId = sortedInvoiceIds.at(-1);
-  const allocations = lastInvoiceId !== undefined ? accept(await ctx.db.query("paymentAllocations").withIndex("by_receivable", (q) =>
-    q.gte("receivableDocumentId", sortedInvoiceIds[0]).lte("receivableDocumentId", lastInvoiceId)).take(remaining + 1)) : [];
-  const allocationsByInvoice = groupBy(allocations, (a) => a.receivableDocumentId);
-  const events = invoiceIds.length ? accept(await ctx.db.query("accountingEvents").withIndex("by_org_idempotency", (q) =>
-    q.eq("orgId", orgId).gte("idempotencyKey", "sale_completed_").lt("idempotencyKey", "sale_completed_\uffff")).take(remaining + 1)) : [];
-  const firstEvents = new Map<string, Doc<"accountingEvents">>();
-  for (const event of events) if (!firstEvents.has(event.idempotencyKey)) firstEvents.set(event.idempotencyKey, event);
+  const saleIds = pending.flatMap((row) => row.base.sale.canonicalReceivableDocumentId ? [row.base.sale._id] : []);
+  const quoteIds = [...new Set(pending.flatMap((row) => row.pending && row.pending.app.quoteModeAtSubmission === undefined ? [row.pending.app.quoteId] : []))];
+  // Calls already spent or still due: vehicles, applications, the child ranges above, invoices, journals and quotes.
+  const callsBeforeEvidence = args.callsAlreadySpent + vehicleIds.length + appIds.length + CHILD_RANGE_READS + invoiceIds.length + saleIds.length + quoteIds.length;
+  const { allocationsByInvoice, firstEvents } = await readSettlementEvidence(ctx, { orgId, invoiceIds, saleIds, callsBeforeEvidence,
+    remainingRows: () => remaining, accept, readInChunks });
   const pendingKeys = new Set(pending.map((row) => saleCompletedKey(row.base.sale._id)));
   const journalIds = [...new Set([...firstEvents.values()].flatMap((e) => pendingKeys.has(e.idempotencyKey) && e.journalEntryId ? [e.journalEntryId] : []))];
   const journals = new Map((await readInChunks(journalIds, (id) => ctx.db.get(id))).flatMap((j) => j ? [[j._id, j] as const] : []));
-  const quoteIds = [...new Set(pending.flatMap((row) => row.pending && row.pending.app.quoteModeAtSubmission === undefined ? [row.pending.app.quoteId] : []))];
   const quotes = new Map((await readInChunks(quoteIds, (id) => ctx.db.get(id))).flatMap((q) => q?.orgId === orgId ? [[q._id, q] as const] : []));
   return prepared.map((row) => {
     let result: ReportDealFigures;

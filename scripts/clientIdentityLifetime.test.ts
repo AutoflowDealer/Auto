@@ -30,9 +30,9 @@ import {
 const REPO_ROOT = path.resolve(__dirname, "..");
 const CONVEX_ROOT = path.join(REPO_ROOT, "convex");
 
-/** The IDENTITY_GUARDED set, read from the server ratchet's own table. */
+/** The IDENTITY_GUARDED set, read from the server ratchet's own table (it lives in test-utils since the census file split, SCRUM-961). */
 function identityGuardedCommands(): string[] {
-  const src = fs.readFileSync(path.join(__dirname, "economicCommandCensus.test.ts"), "utf8");
+  const src = fs.readFileSync(path.join(REPO_ROOT, "test-utils", "economicCommandClassification.ts"), "utf8");
   const out: string[] = [];
   for (const m of src.matchAll(/"([\w.]+)":\s*\{\s*bucket:\s*"IDENTITY_GUARDED"/g)) out.push(m[1]);
   return out;
@@ -274,6 +274,11 @@ describe("SCRUM-313 client identity lifetime", () => {
     // replay-safe) and no screen, component or mobile source calls either of
     // them (checked by grep, 2026-10-29), so they join the list until a dispute
     // action lands in the sourcing payables and receivables sections.
+    // `cashSaleBalanceApprovals.requestBalanceApproval` and `decideBalanceApproval`
+    // (SCRUM-968 PR 1) and `collections.voidSaleInvoiceReceipt` (PR 2) shipped
+    // backend-first and left this list when their screens landed (PR 3:
+    // CashBalanceApprovalPanel, CashBalanceApprovalDecision and
+    // VoidSaleInvoiceReceiptAction, all through the retained `command.for`).
     expect(commandsWithNoClientCaller.sort((a, b) => a.localeCompare(b))).toEqual([
       "collections.applyRetainedCredit",
       "financeDealCosts.migrateLegacyCustodyToLedger",

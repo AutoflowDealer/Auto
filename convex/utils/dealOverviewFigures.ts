@@ -1,5 +1,5 @@
 import type { Doc } from "../_generated/dataModel";
-import { deriveExpectedFees, summarizeFees, unreadableFeeAmounts, type ExpectedFeeRow } from "../financeDealCosts";
+import { deriveExpectedFees, type ExpectedFeeRow } from "./handoverFeeProjection";
 import { unrecordedConfiguredFeePositions } from "./settlementDeductions";
 import { composeCustomerGapToDealer, deriveStockManagementProfit, isMinorAmount, type ManagementProfit, type AccountingProfit } from "./financingEconomics";
 import { deriveDealFinancialSummary, type DealFinancialSummary, type DealFinancialSummaryInputs, type RecordedCostsReason } from "./dealFinancialSummary";
@@ -8,7 +8,9 @@ import { toMinorUnits } from "./money";
 import { deriveDealManagementCosts, type ProfitCommissions } from "./dealManagementNet";
 import { executionFeeHeadline, executionFeePosition, executionFeeUnrecorded, type ExecutionFeeHeadline } from "./executionFeePosition";
 import { confirmedCashNoCostReadback } from "./dealCostReadiness";
-import { isDealerBorneFee } from "./feeSummary";
+import { isDealerBorneFee, summarizeFees, unreadableFeeAmounts } from "./feeSummary";
+import { cashAccountingProfit, cashDealDealerBorneCosts, cashShowroomExpenses, withCompletedSalePrice } from "./cashDealFigures";
+import type { saleEconomics } from "./vehicleOwnership";
 
 export type OverviewMoney = Pick<DealFinancialSummaryInputs, "currency" | "routeKnown" | "settlesDirectToSupplier" | "parties"> & {
   expenses: { actualTotalMinor: number; awaitingActuals: number };
@@ -182,6 +184,7 @@ function routeSpecificProfit(args: {
     vehicleCostMinor,
     dealerContributionMinor: app.dealerContributionMinor,
     customerDirectToDealerMinor: customerGapToDealer.amountMinor,
+    approvalExcessMinor: app.approvalExcessMinor,
     actualExpensesMinor: money.expenses.actualTotalMinor,
     expectedExpensesMinor: args.expectedExpensesMinor,
     executionFee: args.executionFee,
@@ -221,8 +224,15 @@ export function deriveFinancedOverviewFigures(args: {
   preparation: DealerPreparationExpenses | null;
   fullCostBasis: VehicleCostBasis | null;
   mayReadCost: boolean;
+  /**
+   * SCRUM-455 F-1: set only for a finalized CASH deal (`isCashDealSale`). Its profit is the cash basis a standalone cash sale
+   * reports, over the sale's own economics; absent, the profit is route-specific financed economics, unchanged.
+   */
+  cashSale?: { sale: Doc<"sales">; economics: ReturnType<typeof saleEconomics>; vehicle: Doc<"vehicles"> | null };
+  /** A completed CASH sale's price: a sale price is not a cost, so it is served without cost access. */
+  completedSalePrice?: number;
 }): { summary: DealFinancialSummary; profitBeforeCommissions: DealFinancialSummary["profit"] } {
-  const { app, money, consigned, moneySettled, fees, commissions, preparation, fullCostBasis, mayReadCost } = args;
+  const { app, money, consigned, moneySettled, fees, commissions, preparation, fullCostBasis, mayReadCost, cashSale, completedSalePrice } = args;
   // The readable-total contract over EVERY live line: a NaN, fractional,
   // negative or unsafe amount, or lines that overflow, make the cockpit's
   // unchecked total a non-figure. It is then served nowhere — not as the
@@ -302,7 +312,13 @@ export function deriveFinancedOverviewFigures(args: {
     // consumes it by type and payer (c22119 Q2/Q4).
     boundExecutionActual(executionFee, frozenEstimatedFees, fees, money.currency)
   );
-  const management = mayReadCost ? deriveDealManagementCosts({
+  const dealCancelled = app.status === "CANCELLED" || (!money.profit.available && money.profit.reason === "DealCancelled");
+  const management = mayReadCost && cashSale ? deriveDealManagementCosts({
+    showroomExpenses: cashShowroomExpenses({ vehicle: cashSale.vehicle, basis: fullCostBasis, preparation }), commissions,
+    profit: dealCancelled ? { available: false, reason: "DealCancelled" }
+      : cashAccountingProfit({ sale: cashSale.sale, economics: cashSale.economics, currency: money.currency }),
+    dealCosts: cashDealDealerBorneCosts(fees, money.currency),
+  }) : mayReadCost ? deriveDealManagementCosts({
     showroomExpenses: preparation ?? { available: false }, commissions,
     profit: routeSpecificProfit({
       app, consigned, money, fullCostBasis,
@@ -334,5 +350,8 @@ export function deriveFinancedOverviewFigures(args: {
     expectedDealerBorne,
     feeEvidence,
   });
-  return { summary, profitBeforeCommissions: management.profitBeforeCommissions };
+  return {
+    summary: completedSalePrice !== undefined ? withCompletedSalePrice(summary, completedSalePrice, money.currency) : summary,
+    profitBeforeCommissions: management.profitBeforeCommissions,
+  };
 }

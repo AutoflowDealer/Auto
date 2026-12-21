@@ -6,6 +6,8 @@ import { prospectiveForwardPlan } from "../convex/applications";
 import type { Id } from "../convex/_generated/dataModel";
 import type { MutationCtx } from "../convex/_generated/server";
 
+import { legacyFinancingMinor } from "./legacyFinancing";
+export { legacyFinancingMinor };
 /**
  * The owner's worked example for a financed deal (SCRUM-435 / SCRUM-413 PR-B):
  * G = 12,500 approved, H = 200 deposit held, C = 1,375 dealership contribution.
@@ -35,6 +37,11 @@ interface SeedOptions<K extends string> {
   vinPrefix: string;
   /** A SOURCED (consigned) vehicle instead of a STOCK one. */
   sourced?: boolean;
+  /**
+   * Store an explicit automatic commission mode (SCRUM-778: an unset mode is MANUAL, so a suite whose premise is
+   * an automatically decided commission opts in; omitted = never chosen).
+   */
+  commissionMode?: "AUTO_MEMBER";
 }
 
 /** An organization with an owner, an approver, the requested actors, an open period and a finance company. */
@@ -61,7 +68,10 @@ export async function seedFinancedDealership<K extends string>(tag: string, opts
     actors[key] = await mkUser(key.toLowerCase(), opts.actors[key], false);
   }
   await t.run((ctx) =>
-    ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH", "BANK_TRANSFER"] })
+    ctx.db.insert("orgSettings", {
+      orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH", "BANK_TRANSFER"],
+      ...(opts.commissionMode ? { commissionMode: opts.commissionMode } : {}),
+    })
   );
   await owner.as.mutation(api.chartOfAccounts.initialize, { orgId });
   const fiscalYear = new Date().getUTCFullYear();
@@ -178,13 +188,14 @@ async function activeJodBank(s: ForwardPayerSeed): Promise<Id<"bankAccounts">> {
   });
 }
 
-export async function newApplication(s: DealSeed, opts: { gapMinor?: number } = {}) {
+export async function newApplication(s: DealSeed, opts: { gapMinor?: number; firstPaymentMinor?: number } = {}) {
+  const firstPaymentMinor = opts.firstPaymentMinor ?? 0;
   const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
     orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId,
     // A customer gap R is what the quoted price exceeds the approved amount by.
-    vehiclePrice: (G + (opts.gapMinor ?? 0)) / SCALE, downPayment: 0, termMonths: 48,
+    vehiclePrice: (G + (opts.gapMinor ?? 0)) / SCALE, downPayment: firstPaymentMinor / SCALE, termMonths: 48,
     mode: "CONFIGURED_FINANCE_COMPANY", companyId: s.companyId,
-    customerEligibilityStatusIds: [s.customerStatusId], totalFinancedAmount: G / SCALE,
+    customerEligibilityStatusIds: [s.customerStatusId], totalFinancedAmount: (G - firstPaymentMinor) / SCALE,
   });
   const applicationId = await s.owner.as.mutation(api.applications.createFromQuote, { orgId: s.orgId, quoteId });
   return { quoteId, applicationId };
@@ -229,7 +240,7 @@ export async function readyDeal(
     orgId: s.orgId, applicationId, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
   });
   await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    orgId: s.orgId, applicationId, approvedAmountMinor: G, basis: "MANUAL", notes: "Approved at the quotation.",
+    orgId: s.orgId, applicationId, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL", notes: "Approved at the quotation.",
   });
   await registerHandover(s.owner.as, api, s.orgId, applicationId);
   await s.owner.as.mutation(api.applications.registerExpectedPayment, {

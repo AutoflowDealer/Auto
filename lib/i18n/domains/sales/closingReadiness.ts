@@ -105,6 +105,25 @@ export const closingReadinessMessages = defineBilingualMessages({
   FirstPaymentProofDirectConfirmed: ["Confirmed by the finance company", "المبلغ المؤكّد من جهة التمويل"],
   FirstPaymentProofNeeded: ["Verify the remaining amount before vehicle handover.", "تحقّق من المبلغ المتبقي قبل تسليم المركبة."],
   FirstPaymentProofPriorNote: ["Confirmations for earlier deal details are kept for reference and excluded from the total.", "تُحفظ التأكيدات المرتبطة ببيانات سابقة للصفقة للرجوع إليها، ولا تُحتسب ضمن الإجمالي."],
+  FirstPaymentProofReturnedByLender: ["Returned by the finance company", "أعادت جهة التمويل المبلغ"],
+  FirstPaymentProofVerifyReplacementAgreement: [
+    "I verified the lender’s evidence names the payer and applies to the replacement agreement.",
+    "تحقّقت من أن إثبات جهة التمويل يحدد الشخص الذي دفع المبلغ ويتعلق بالاتفاق البديل.",
+  ],
+  FirstPaymentProofReplacementTimeInvalid: [
+    "Enter the actual payment time from the start of the replacement agreement through now.",
+    "أدخل وقت الدفعة الفعلي بين بدء الاتفاقية البديلة والوقت الحالي.",
+  ],
+  PaymentEvidenceTimeOffset: ["Time offset from UTC", "فرق التوقيت عن التوقيت العالمي"],
+  PaymentEvidenceChooseOffset: ["Choose the offset shown on the evidence", "اختر فرق التوقيت الموضّح في الإثبات"],
+  FirstPaymentProofReplacementConfirmationFailed: [
+    "Could not confirm the replacement payment. Review the evidence and try again.",
+    "تعذّر تأكيد دفعة الاتفاقية البديلة. راجع الإثبات وحاول مرة أخرى.",
+  ],
+  FirstPaymentCorrectionReplacementTimeInvalid: [
+    "Enter the actual payment time between the replacement agreement and vehicle handover.",
+    "أدخل وقت الدفعة الفعلي بين بدء الاتفاقية البديلة وتسليم المركبة.",
+  ],
   FirstPaymentProofSource: ["Evidence from the finance company", "الإثبات الصادر من جهة التمويل"],
   FirstPaymentProofReceipt: ["Receipt", "إيصال"],
   FirstPaymentProofConfirmation: ["Confirmation", "تأكيد"],
@@ -112,12 +131,33 @@ export const closingReadinessMessages = defineBilingualMessages({
     "Record the amount, date, and reference on the receipt or confirmation issued by the finance company.",
     "سجّل المبلغ والتاريخ والرقم المرجعي الواردة في الإيصال أو التأكيد الصادر من جهة التمويل.",
   ],
+  // SCRUM-1018 — "Confirm payment" first asks where the customer paid.
+  FirstPaymentWherePaidTitle: ["Where did the customer pay?", "أين دفع العميل؟"],
+  FirstPaymentWherePaidDescription: [
+    "Choose where the money was paid. Each place is recorded differently.",
+    "اختر الجهة التي استلمت المبلغ، فلكلٍّ منهما طريقة تسجيل مختلفة.",
+  ],
+  FirstPaymentPaidShowroom: ["To the showroom", "للمعرض"],
+  FirstPaymentPaidShowroomHelp: [
+    "Records a deposit receipt and the cash in the books.",
+    "يُسجّل سند قبض عربون ويُدخل المبلغ في الحسابات.",
+  ],
+  FirstPaymentPaidShowroomUnavailable: [
+    "You can't record a deposit on this deal right now, so this choice is unavailable.",
+    "لا يمكنك تسجيل عربون على هذه الصفقة حالياً، لذلك هذا الخيار غير متاح.",
+  ],
+  FirstPaymentPaidFinanceCompany: ["To the finance company", "لشركة التمويل"],
+  FirstPaymentPaidFinanceCompanyHelp: [
+    "Proof only. No cash is recorded at the showroom.",
+    "إثبات فقط، ولا يُسجَّل أي مبلغ نقدي في المعرض.",
+  ],
   FirstPaymentProofVoidDescription: [
     "The confirmation stays in the history. Its amount is removed from the verified total. If the vehicle was handed over and the remaining evidence is insufficient, closing is blocked. Use the deal cancellation process.",
     "يبقى التأكيد في السجل، لكن مبلغه لا يُحتسب. إذا سُلّمت المركبة ولم يكفِ الإثبات المتبقي، يتعذّر إغلاق الصفقة. استخدم إجراءات إلغاء الصفقة.",
   ],
   ClosingCheck_LEGAL_INVOICE_RECORDED: ["The legal invoice (optional) agrees with the deal", "الفاتورة القانونية (اختيارية) تطابق الصفقة"],
   ClosingCheck_RECOGNITION_PERIOD_OPEN: ["The handover date falls in an open accounting period", "تاريخ التسليم يقع في فترة محاسبية مفتوحة"],
+  ClosingCheck_CUSTOMER_BALANCE_COVERED: ["Any unpaid customer balance is approved", "أي رصيد غير مدفوع على العميل معتمد"],
   // SCRUM-420 — generic fallback for a check this bundle has no copy for (S420-01).
   ClosingCheck_UNKNOWN: ["Another closing check", "شرط إغلاق آخر"],
   ClosingReason_UNKNOWN: [
@@ -303,9 +343,29 @@ export const closingReadinessMessages = defineBilingualMessages({
     "The vehicle was handed over on a date that has no open accounting period. Open or reopen that period before closing.",
     "سُلّمت السيارة في تاريخ ليست له فترة محاسبية مفتوحة. افتح تلك الفترة أو أعد فتحها قبل الإغلاق.",
   ],
+  ClosingReason_RECOGNITION_HANDOVER_INVALID: [
+    "The recorded vehicle handover time is not a real past instant, so the sale cannot be dated for recognition. Have the handover reviewed before finalizing.",
+    "وقت تسليم السيارة المسجَّل ليس لحظة حقيقية في الماضي، لذلك لا يمكن تحديد تاريخ الاعتراف بالبيع. اطلب مراجعة التسليم قبل الإغلاق.",
+  ],
   ClosingReason_WITHHELD_RECOGNITION_PERIOD_OPEN: [
     "The accounting period for the handover date is not open.",
     "الفترة المحاسبية لتاريخ التسليم غير مفتوحة.",
+  ],
+  ClosingReason_EXCESS_SHAPE_UNSUPPORTED: [
+    "This approval pays the dealership more than the approved purchase amount. Posting that excess is supported only for a dealership-owned car financed by a configured finance company with the approved financing amount recorded; this deal's car, settlement route or finance company is outside that, so it cannot be finalized or paid forward until accounting reviews it.",
+    "هذه الموافقة تدفع للمعرض أكثر من قيمة الشراء المعتمدة. ترحيل هذه الزيادة مدعوم فقط للسيارة المملوكة للمعرض والممولة عبر شركة تمويل معرّفة مع تسجيل مبلغ التمويل المعتمد؛ وسيارة هذه الصفقة أو مسار تسويتها أو شركة التمويل خارج ذلك، لذا لا يمكن إغلاقها أو تحويل المبلغ إلى شركة التمويل قبل مراجعة المحاسبة.",
+  ],
+  ClosingReason_EXCESS_FIRST_PAYMENT_UNPROVEN: [
+    "The customer's first payment is larger than the deposit the dealership holds, and no payment to the finance company is confirmed for the rest. Confirm the customer's payment to the finance company, or correct the first payment, before finalizing or paying the finance company.",
+    "الدفعة الأولى للعميل أكبر من العربون الذي يحتفظ به المعرض، ولا توجد دفعة مؤكدة إلى شركة التمويل عن الباقي. أكّد دفعة العميل إلى شركة التمويل أو صحّح الدفعة الأولى قبل الإغلاق أو الدفع لشركة التمويل.",
+  ],
+  ClosingReason_EXCESS_EXCEEDS_HELD_DEPOSIT: [
+    "The excess on this approval is larger than the deposit the dealership holds, so it cannot be kept out of what the dealership owes the finance company. Correct the approved financing amount or the first payment before finalizing.",
+    "الزيادة في هذه الموافقة أكبر من العربون الذي يحتفظ به المعرض، فلا يمكن اقتطاعها مما يدين به المعرض لشركة التمويل. صحّح مبلغ التمويل المعتمد أو الدفعة الأولى قبل الإغلاق.",
+  ],
+  ClosingReason_EXCESS_DIRECT_EXCEEDS_UNFUNDED: [
+    "The customer's payment to the finance company is more than the part of the approved value the company does not fund, so the company would owe money back. Correct the approved financing amount or the confirmed payment before finalizing.",
+    "دفعة العميل إلى شركة التمويل أكبر من الجزء من القيمة المعتمدة الذي لا تموّله الشركة، فتصبح الشركة مدينة بمبلغ مردود. صحّح مبلغ التمويل المعتمد أو الدفعة المؤكدة قبل الإغلاق.",
   ],
   ClosingReason_CHECK_REFUSED: [
     "This condition could not be confirmed from the deal's records. Have the deal reviewed before closing.",
@@ -381,6 +441,18 @@ export const closingReadinessMessages = defineBilingualMessages({
   ClosingReason_WITHHELD_CUSTOMER_FINANCE_COMPANY_PAYMENT_CONFIRMED: [
     "A payment the customer made, or agreed to make, to the finance company is not settled in the deal's records yet.",
     "دفعة سدّدها العميل أو اتفق على سدادها لشركة التمويل لم تُسوَّ بعد في سجلات الصفقة.",
+  ],
+  ClosingReason_CUSTOMER_BALANCE_NOT_COVERED: [
+    "This cash deal still has an unpaid balance with no valid approval. Record the payment as a deposit, or get the balance approved, before closing.",
+    "لا يزال على هذه الصفقة النقدية رصيد غير مدفوع بلا موافقة سارية. سجِّل الدفعة كعربون، أو احصل على موافقة على الرصيد، قبل الإغلاق.",
+  ],
+  ClosingReason_CUSTOMER_BALANCE_NOT_COVERED_AFTER_HANDOVER: [
+    "The vehicle was already handed over with an unpaid balance, so the payment can no longer be recorded before closing. This deal can close only under a valid balance approval, and none covers it now.",
+    "تم تسليم المركبة بالفعل مع رصيد غير مدفوع، لذا لا يمكن تسجيل الدفعة قبل الإغلاق. يمكن إغلاق هذه الصفقة فقط بموافقة سارية على الرصيد، ولا توجد حاليًا موافقة سارية تغطيه.",
+  ],
+  ClosingReason_WITHHELD_CUSTOMER_BALANCE_COVERED: [
+    "An amount the customer owes on this deal is not settled or approved yet.",
+    "مبلغ على العميل في هذه الصفقة لم يُسدَّد أو يُعتمد بعد.",
   ],
   ClosingReason_WITHHELD_UNAVAILABLE: [
     "This deal's closing readiness cannot be determined from its current records. Someone with finance access can see why.",

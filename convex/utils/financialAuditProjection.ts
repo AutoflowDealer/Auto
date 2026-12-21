@@ -9,7 +9,7 @@ import { isUnwindActor } from "./dealUnwindGuard";
 
 // Derive from the persisted union: schema additions must be classified here.
 export type AuditActionType = Doc<"financialAuditLog">["actionType"];
-type AuditReadPolicy = "FINANCE" | "COST" | "OPENING" | "OPENING_VOID" | "JOURNAL" | "MANUAL_DRAFT" |
+type AuditReadPolicy = "FINANCE" | "COST" | "OPENING" | "OPENING_VOID" | "PAYROLL_MANAGER" | "JOURNAL" | "MANUAL_DRAFT" |
   "COMMISSION" | "SALE_COMMISSION" | "POST_EVENT" | "MIGRATION" | "SALES" | "APPLICATION_FINANCE" | "EXPECTED_PAYMENT" | "UNWIND";
 
 /** Source-reader policies, not mutation authority. See the SCRUM-936 census/ADR. */
@@ -20,11 +20,28 @@ export const AUDIT_READ_POLICY = {
   REQUEST_OPENING_SUSPENSE_CLASSIFICATION: "OPENING",
   APPROVE_OPENING_SUSPENSE_CLASSIFICATION: "OPENING",
   DISMISS_OPENING_SUSPENSE_CLASSIFICATION: "OPENING",
+  // The request names people with amounts and a free-text reason: only who can open the request screen (finance and payroll management).
+  REQUEST_PREPAID_RECLASSIFICATION: "PAYROLL_MANAGER",
+  APPROVE_PREPAID_RECLASSIFICATION: "PAYROLL_MANAGER",
+  DISMISS_PREPAID_RECLASSIFICATION: "PAYROLL_MANAGER",
+  // Sales and cost totals are the statement's cost-derived figures: only who may read the income statement's cost rows.
+  REQUEST_PRE_SYSTEM_RECOGNITION: "COST",
+  APPROVE_PRE_SYSTEM_RECOGNITION: "COST",
+  DISMISS_PRE_SYSTEM_RECOGNITION: "COST",
+  REQUEST_OPENING_EXPENSE_PREPAID: "COST",
+  APPROVE_OPENING_EXPENSE_PREPAID: "COST",
+  DISMISS_OPENING_EXPENSE_PREPAID: "COST",
+  REQUEST_PRE_SYSTEM_UNDO: "COST",
+  APPROVE_PRE_SYSTEM_UNDO: "COST",
+  DISMISS_PRE_SYSTEM_UNDO: "COST",
   CREATE_PERIOD: "FINANCE",
   POST_EVENT: "POST_EVENT",
   POST_MANUAL_JOURNAL: "JOURNAL",
   CREATE_MANUAL_JOURNAL_DRAFT: "MANUAL_DRAFT",
   REJECT_MANUAL_JOURNAL: "MANUAL_DRAFT",
+  REQUEST_MANUAL_JOURNAL_REVERSAL: "MANUAL_DRAFT",
+  REVERSE_MANUAL_JOURNAL: "JOURNAL",
+  DISMISS_MANUAL_JOURNAL_REVERSAL: "MANUAL_DRAFT",
   REVERSE_EVENT: "COST",
   OPEN_PERIOD: "FINANCE",
   CLOSE_PERIOD: "COST",
@@ -61,6 +78,10 @@ export const AUDIT_READ_POLICY = {
   DEAL_UNWIND_REMITTANCE_REFUNDED: "UNWIND",
   DEAL_UNWIND_COMPLETED: "UNWIND",
   DEAL_UNWIND_ABANDONED: "UNWIND",
+  REQUEST_FINANCE_FORWARD_SET_OFF: "APPLICATION_FINANCE",
+  APPROVE_FINANCE_FORWARD_SET_OFF: "APPLICATION_FINANCE",
+  CANCEL_FINANCE_FORWARD_SET_OFF_REQUEST: "APPLICATION_FINANCE",
+  VOID_FINANCE_FORWARD_SET_OFF: "APPLICATION_FINANCE",
 } satisfies Record<AuditActionType, AuditReadPolicy>;
 
 type AuditRow = Doc<"financialAuditLog">;
@@ -72,6 +93,7 @@ type AuditReadAccess = { needsPayroll: DraftPayrollReader; hasAccounting: () => 
 /** Dedicated readers: ledger, migration progress, periods, chart, prepaid corrections. */
 const ACCOUNTING_ACTIONS: ReadonlySet<AuditActionType> = new Set([
   "POST_MANUAL_JOURNAL", "POST_EVENT", "REVERSE_EVENT", "MIGRATE_TRANSACTION",
+  "REQUEST_MANUAL_JOURNAL_REVERSAL", "REVERSE_MANUAL_JOURNAL", "DISMISS_MANUAL_JOURNAL_REVERSAL",
   "CREATE_PERIOD", "OPEN_PERIOD", "CLOSE_PERIOD", "LOCK_PERIOD", "REOPEN_PERIOD", "ACKNOWLEDGE_CLOSE_WARNINGS",
   "INIT_CHART", "UPDATE_ACCOUNT", "REPAIR_MISSING_SYSTEM_ACCOUNTS", "RESOLVE_SYSTEM_ACCOUNT_ADOPTION",
   "CORRECT_PREPAID_SCHEDULE", "REQUEST_PREPAID_CORRECTION", "APPROVE_PREPAID_CORRECTION", "REJECT_PREPAID_CORRECTION",
@@ -149,6 +171,7 @@ async function mayReadAuditDetails(ctx: QueryCtx, role: Doc<"roles">, row: Audit
   switch (policy) {
     case "OPENING": return mayReadOpeningAudit(ctx, role, row, needsPayroll);
     case "OPENING_VOID": return mayReadOpeningAudit(ctx, role, row, needsPayroll);
+    case "PAYROLL_MANAGER": return mayReadFinanceEconomics(role) && canManageOpeningPayroll(role);
     case "JOURNAL": return mayReadJournalAudit(ctx, role, row, needsPayroll);
     case "MANUAL_DRAFT":
       if (row.resourceType === "openingBalanceDrafts") return mayReadOpeningAudit(ctx, role, row, needsPayroll);

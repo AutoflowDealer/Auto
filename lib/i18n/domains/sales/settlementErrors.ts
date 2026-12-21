@@ -6,6 +6,42 @@ import { defineBilingualMessages } from "../../defineBilingualMessages";
  * equal the server's own `message`; the placeholders are the payload's fields.
  */
 export const settlementErrorMessages = defineBilingualMessages({
+  ServerError_DEPOSIT_FIRST_PAYMENT_BALANCE: [
+    "Verify the first-payment balance before receiving or requesting another deposit.",
+    "تحقّق من المتبقي من الدفعة الأولى قبل استلام عربون إضافي أو طلبه.",
+  ],
+  ServerError_DEPOSIT_DEAL_CURRENCY: [
+    "The deposit currency must match the deal currency.",
+    "يجب أن تطابق عملة العربون عملة الصفقة.",
+  ],
+  ServerError_DEPOSIT_REQUEST_AGREEMENT_CHANGED: [
+    "The deal changed after this request was made. Reject the request and check the current deal.",
+    "تغيّرت الصفقة بعد تقديم طلب العربون. ارفض الطلب وراجع تفاصيل الصفقة الحالية.",
+  ],
+  ServerError_DEPOSIT_RECEIPT_HISTORY_LIMIT: [
+    "An accountant must review the deal's deposit history before another receipt can be recorded.",
+    "يلزم أن يراجع المحاسب سجل عربون الصفقة قبل تسجيل سند قبض إضافي.",
+  ],
+  ServerError_DEPOSIT_DEAL_HANDED_OVER: [
+    "Vehicle handover has already been recorded on this deal.",
+    "تم تسجيل تسليم المركبة في هذه الصفقة بالفعل.",
+  ],
+  ServerError_DEPOSIT_DEAL_CORRECTION_ACTIVE: [
+    "Resolve the active deal correction or unwind before taking another deposit.",
+    "أكمل تصحيح الصفقة أو عكسها قبل استلام عربون آخر.",
+  ],
+  ServerError_DEPOSIT_DEAL_UNVERIFIED: [
+    "The quote's active deal could not be verified.",
+    "تعذّر التحقق من الصفقة النشطة لهذا العرض.",
+  ],
+  ServerError_DEPOSIT_REQUEST_WAITING: [
+    "A deposit request is still waiting on this deal. Ask a manager or accountant to confirm receipt, reject the request, or have the requester withdraw it.",
+    "هناك طلب عربون معلق لهذه الصفقة. اطلب من المدير أو المحاسب تأكيد الاستلام أو رفض الطلب، أو اطلب من مقدّم الطلب سحبه.",
+  ],
+  ServerError_DEPOSIT_HANDOVER_BALANCE: [
+    "Verify the first-payment balance before handing over the vehicle.",
+    "تحقّق من رصيد الدفعة الأولى قبل تسليم المركبة.",
+  ],
   // SCRUM-766 PR-C follow-up. The English text must equal SUPPLIER_CONCESSION_REFUSALS.NOT_CURRENT_PLAN
   // in convex/utils/supplierConcession.ts.
   ServerError_SUPPLIER_CONCESSION_PLAN_REFUSED: [
@@ -211,5 +247,25 @@ export const settlementErrorMessages = defineBilingualMessages({
   ServerError_CHEQUE_RETURN_KEY_CONFLICT: [
     "This same request was already sent with a different cheque, reason, bank fee or bank account. Nothing has been changed. Close and reopen the dialog to try again.",
     "سبق إرسال هذا الطلب نفسه مع شيك أو سبب أو رسوم بنكية أو حساب مصرفي مختلف. لم يتم تغيير أي شيء. أغلق النافذة وأعد فتحها للمحاولة مرة أخرى.",
+  ],
+  ServerError_MANUAL_FINANCE_QUOTATION_NOT_APPLICABLE: [
+    "This deal is financed by a company that is not set up in the system, so it has no calculated quotation. Its figures come from the company's approval letter. Nothing has been changed.",
+    "هذه الصفقة ممولة من شركة غير مُعدّة في النظام، لذلك لا يوجد لها عرض سعر محسوب. أرقامها تأتي من كتاب موافقة الشركة. لم يتم تغيير أي شيء.",
+  ],
+  ServerError_CASH_DEAL_NO_FINANCIER_STEP: [
+    "This is a cash deal, so no lender is involved. A lender's quotation, vehicle valuation, approved purchase amount, payment or receipt cannot be recorded on it. Nothing has been changed.",
+    "هذه صفقة نقدية، لذلك لا توجد فيها جهة تمويل. لا يمكن تسجيل عرض سعر أو تقييم المركبة أو مبلغ شراء معتمد أو دفعة أو استلام من جهة تمويل عليها. لم يتم تغيير أي شيء.",
+  ],
+  ServerError_CASH_DEAL_CANNOT_BE_REJECTED: [
+    "A cash deal cannot be rejected, because no lender decides it. Cancel the deal instead. Nothing has been changed.",
+    "لا يمكن رفض صفقة نقدية، لأنه لا توجد جهة تمويل تقرر فيها. ألغِ الصفقة بدلاً من ذلك. لم يتم تغيير أي شيء.",
+  ],
+  ServerError_MANUAL_FINANCE_LETTER_NOT_APPROVED: [
+    "The approval letter can be entered only after the application has been approved. Approve the application first. Nothing has been changed.",
+    "لا يمكن إدخال كتاب الموافقة إلا بعد اعتماد الطلب. اعتمد الطلب أولاً. لم يتم تغيير أي شيء.",
+  ],
+  ServerError_MANUAL_FINANCIER_IS_CONFIGURED_COMPANY: [
+    "This name is a finance company that is already set up in the system. Choose that company on the deal instead of typing its name. Nothing has been changed.",
+    "هذا الاسم لشركة تمويل مُعدّة في النظام بالفعل. اختر تلك الشركة في الصفقة بدلاً من كتابة اسمها. لم يتم تغيير أي شيء.",
   ],
 });
