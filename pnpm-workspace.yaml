@@ -343,12 +343,21 @@ overrides:
 # old-API CommonJS consumers are incompatible with the 5.x export shape.
 allowBuilds:
   '@sentry/cli': true
+  # Not built on Vercel before pnpm 11 (pnpm 10 skipped unlisted scripts).
+  # bufferutil and utf-8-validate are optional native speedups for ws, which
+  # falls back to pure JS; browser-tabs-lock's postinstall only prints a
+  # thank-you message. Explicit deny keeps that behaviour and satisfies
+  # strictDepBuilds (pnpm 11 fails the install with ERR_PNPM_IGNORED_BUILDS
+  # for unlisted packages that have build scripts).
+  browser-tabs-lock: false
+  bufferutil: false
   core-js: true
   cypress: true
   esbuild: true
   playwright: true
   sharp: true
   unrs-resolver: true
+  utf-8-validate: false
 patchedDependencies:
   expo-sharing: patches/expo-sharing.patch
   query-string@7.1.3: patches/query-string@7.1.3.patch
