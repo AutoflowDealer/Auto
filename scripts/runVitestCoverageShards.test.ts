@@ -315,10 +315,10 @@ describe("runVitestCoverageShards", () => {
     const authority = rawArgs(childBoundary.calls[0]);
     expect(authority).toContain("convex/unifiedDealFeeAuthority.test.ts");
     expect(authority).toContain("--coverage.include=convex/**/*.ts");
-    expect(authority).toContain("--coverage.include=scripts/**/*.mjs");
-    expect(authority).toContain("--coverage.include=scripts/**/*.cjs");
-    // proxy.ts is excluded from Sonar coverage; the trusted LCOV validator refuses SF:proxy.ts (SCRUM-784).
-    expect(authority).not.toContain("--coverage.include=proxy.ts");
+    expect(authority).toEqual(expect.arrayContaining(["--coverage.include=scripts/**/*.mjs", "--coverage.include=scripts/**/*.cjs"]));
+    expect(authority).not.toContain("--coverage.include=proxy.ts"); // trusted LCOV validator refuses SF:proxy.ts (SCRUM-784)
+    // Trusted validator allows only quality/guardrails/ and quality/eslint/ (SCRUM-1151); never quality/**.
+    expect(authority.filter((arg) => arg.startsWith("--coverage.include=quality/"))).toEqual(["--coverage.include=quality/guardrails/**/*.mjs", "--coverage.include=quality/eslint/**/*.mjs"]);
     for (const threshold of EXPECTED_ZERO_THRESHOLDS) expect(authority).toContain(threshold);
 
     const batches = childBoundary.calls.slice(1, -1).map(rawArgs);
