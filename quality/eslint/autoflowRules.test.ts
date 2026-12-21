@@ -92,7 +92,7 @@ describe("autoflow/no-skipped-or-focused-tests", () => {
       'test.fixme("f", () => {});',
     ].join("\n");
     const messages = await messagesFor(`${code}\n`, "lib/probe.test.ts", rule);
-    expect(messages.length).toBe(code.split("\n").length);
+    expect(messages).toHaveLength(code.split("\n").length);
     expect(messages.join("\n")).toContain("counts that as a failure");
   }, TIMEOUT);
 

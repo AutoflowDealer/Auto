@@ -7,7 +7,7 @@ import autoflow from "./autoflowRules.mjs";
 const grandfathered = JSON.parse(readFileSync(new URL("./grandfathered.json", import.meta.url), "utf8"));
 
 // Paths hold `(`, `[` and `{` in Next route folders; a glob would read them as syntax.
-const escapeGlob = (file) => file.replace(/[\\()[\]{}*?!+@]/gu, "\\$&");
+const escapeGlob = (file) => file.replace(/[\\()[\]{}*?!+@]/gu, String.raw`\$&`);
 
 const TEST_FILES = ["**/*.{test,spec}.{ts,tsx,mts,js,mjs}", "playwright/**/*.{ts,tsx}"];
 

@@ -138,7 +138,7 @@ const noSkippedOrFocusedTests = {
         }
         const chain = memberChain(callee);
         if (!chain || !TEST_ROOTS.has(chain.root)) return;
-        const last = chain.names[chain.names.length - 1];
+        const last = chain.names.at(-1);
         const spelling = `${chain.root}.${chain.names.join(".")}`;
         if (FOCUSED.has(last)) context.report({ node, messageId: "focused", data: { spelling } });
         else if (SKIPPED.has(last)) context.report({ node, messageId: "skipped", data: { spelling } });
