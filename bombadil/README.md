@@ -2,7 +2,7 @@
 
 [Bombadil](https://antithesishq.github.io/bombadil/) is a property-based testing tool for web UIs. It opens a real
 Chrome, picks actions at random (click, type, scroll, back, reload), and after every step checks the properties
-written in `public-surface.spec.ts`. This folder holds the first thin slice: the signed-out pages of AutoFlow only.
+written in `public-surface.spec.ts`. The first slice covers the signed-out pages; the signed-in slice (one run per role) is described further down.
 
 ## What it is good for here, and what it is not
 
@@ -104,15 +104,80 @@ isolation from that secret.
 No record is added for Bombadil itself in this slice: an active browser record must bind a Playwright spec, and a
 `candidate` record makes the nightly full tier fail with `CANDIDATE_RECORDS_ARE_NOT_EXECUTED`.
 
+## Signed-in explorer (SCRUM-1177)
+
+The second slice explores the real app once per product role (OWNER, MANAGER, SALES, RECEPTION, ACCOUNTANT,
+SENIOR_ACCOUNTANT). Spec: `signed-in-surface.spec.ts`. Rules: `scripts/bombadil/signedInRules.ts`. Workflow:
+`.github/workflows/bombadil-explorer-signed-in.yml` (main, nightly, manual; one job per role; advisory).
+
+How a role is set up. The job gives each role its own disposable local Convex backend, moves the approver seat to
+the role with `scripts/e2ePreviewBootstrap.mjs --set-role approver <ROLE>`, and attests the seat with
+`--assert-hunt OWNER <ROLE>` (the same check the role audit makes). The existing E2E auth setup then signs that seat in
+through the real Clerk UI and writes `playwright/.auth/approver.json`. `scripts/bombadil/signedInBrowser.mjs` starts
+Chrome with `--remote-debugging-port`, loads that cookie and localStorage state into it over CDP, opens the dashboard to
+prove the session, and disconnects. The runner then opens each entry page and runs
+`bombadil browser test-external --remote-debugger http://127.0.0.1:9222` against that tab. The state file is a
+credential: it is never uploaded, never logged, and is deleted by an always() step. The explorer step holds no secret.
+
+Entry points per role come from the screen-audit guard table (`playwright/fixtures/screenAuditRoutes.ts`): the
+dashboard (which redirects per role), then deals, sales, accounting, reports, vehicles and leads that the role may open.
+Up to two routes the role may NOT open are added as probes, so the guard has to show "Access Not Allowed" on them.
+The time (default 6 minutes per role) is split across the entries.
+
+Run locally: only the pure rules and the runner logic (`pnpm exec vitest run scripts/bombadil`). The signed-in app
+cannot run on a developer machine (no Clerk secret, by design), so a real signed-in run happens in CI only.
+`pnpm bombadil:signed-in --role <ROLE> --attestation <file>` is the CI command.
+
+Properties (every one has a unit-tested rule in `signedInRules.ts`):
+
+- Defaults, with no allowlist: `noUncaughtExceptions`, `noUnhandledPromiseRejections`, `noConsoleErrors`,
+  `noHttpErrorCodes`.
+- `htmlDirectionMatchesLanguage`, `noBrokenValueText` (shared with the signed-out slice).
+- `sessionNeverLost`: never on `/sign-in` or `/sign-up`.
+- `staysOnAppOrigin`: only the app origin, plus the Clerk development handshake host (`https://*.accounts.dev`), which
+  a development instance uses to refresh the 60-second session cookie on a full page load.
+- `roleNeverSeesForbiddenMoney`: a role without `view:cost_price` never renders the deal cost basis or a net profit
+  figure; a role without `view:commissions` never renders the commissions row. Each element was checked against its
+  component and the server query (`MONEY_RULES`). `overview-sale-price` and `overview-approved-purchase` are served to
+  every viewer of the deal money, so they are not listed.
+- `roleRespectsRouteGuards`: a screen the role may not open holds none of its content in any state and shows the denial
+  heading (English or Arabic) within 10 seconds, unless the run has left that screen by then.
+- `runWasConfigured`: the spec got its role from the runner. Without one it fails rather than pass vacuously.
+- Clicks never reach sign out, the Clerk user and organisation menus, account or organisation deletion, billing or
+  checkout, or another origin (`leavesSignedInSafeArea`). Random form input against the disposable backend is intended.
+
+Two copies exist because a spec runs in a restricted runtime: `ROLE_PERMISSIONS` copies `DEFAULT_ROLE_TEMPLATES`
+(`signedInRules.test.ts` fails on drift) and `MONEY_RULES` ids are checked against the component sources. The route
+guard table is imported, not copied, because that file has no imports.
+
+### Read a per-role verdict
+
+`test-results/bombadil-signed-in/verdict.json` (artifact `bombadil-signed-in-<ROLE>`):
+
+- `FAIL`: a property was violated. `violations` lists `entry: property`. Reproduce it before calling it a defect, as above.
+- `CANNOT_RUN`: nothing counts. Causes include: the entry started on the Clerk sign-in page (`not authenticated`), a
+  required screen was never reached (`required screen never reached: ...`), a denied-route probe never stayed on its
+  route, too few states, Bombadil exit 1, an unhealthy app, a seat that does not hold the role.
+- `PASS`: every entry exited 0 with enough states, the role reached its required screens, and nothing was violated.
+
+Required screens, derived from the guard table: OWNER deals and accounting; MANAGER deals only (it holds no
+`view:finance`, so accounting is denied to it and is a probe); SALES sales or deals; RECEPTION leads; ACCOUNTANT and
+SENIOR_ACCOUNTANT accounting.
+
+What PASS does not prove: it does not prove any number is right (it never sees the ledger). It does not prove the
+deal workspace was reached: the money rule is only exercised when `dealWorkspaceStates` in the verdict is above 0, and
+the runner reports that count but does not require it yet. A guard that never shows the denial is only caught while the
+run stays on that screen. Phone viewport and Arabic exploration are out of scope (the language toggle can still be
+clicked at random). The run is not reproducible from a seed.
+
 ## Limits and next slices
 
-Signed-out only; one viewport (1024x768); no authenticated state; no backend oracle.
+One viewport (1024x768); no backend oracle.
 
-1. Signed-in exploration: attach (`bombadil browser test-external --remote-debugger`) to a contained Chromium that
-   holds the existing `playwright/.auth` state, behind the SCRUM-784 egress proxy.
-2. Role properties (RECEPTION and SALES never see profit) and a deal page versus Sales & Profit report money check
-   through a custom action.
-3. PR-time execution inside the trusted swarm.
+1. A deal page versus Sales & Profit report money check through a custom action.
+2. PR-time execution inside the trusted swarm.
+3. Require a deal workspace state once calibration shows the runs reach it.
+4. Phone viewport and Arabic exploration.
 
 ## Sources
 

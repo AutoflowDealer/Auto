@@ -169,6 +169,7 @@
     "scripts/bombadil/runPublicSurface.deps.test.ts",
     "scripts/bombadil/runPublicSurface.run.test.ts",
     "scripts/bombadil/runPublicSurface.test.ts",
+    "scripts/bombadil/signedInRules.test.ts",
     "scripts/ci/affectedRealTreeCheck.test.ts",
     "scripts/ci/affectedGraph.test.ts",
     "scripts/ci/affectedSelection.test.ts",
