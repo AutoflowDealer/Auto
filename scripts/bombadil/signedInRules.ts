@@ -13,8 +13,7 @@ import {
   auditDestination,
   type ScreenAuditRoute,
 } from "../../playwright/fixtures/screenAuditRoutes.ts";
-import { isSameOrigin } from "./publicRoutes.ts";
-import { isAuthPath, leavesSafeArea } from "./surfaceRules.ts";
+import { isAuthPath } from "./surfaceRules.ts";
 
 // --- roles and a copy of what each role holds ---------------------------------
 
@@ -132,10 +131,17 @@ export function roleHolds(role: SignedInRole, permission: string): boolean {
  *   deriveFinancedOverviewFigures returns profit `CostAccessRequired`, so the
  *   net profit row still exists but shows a dash, never a figure (`present`
  *   means the element must not exist, `figure` that it must hold no <bdi>).
+ * - view:finance: cockpitProjection.ts (and sales.ts for the cash cockpit) sets
+ *   `canSeeMoney = isSystemOwnerRole(role) || VIEW_FINANCE` and serves
+ *   `money: null` without it; dealOverview.financedDealOverview builds
+ *   `financialSummary` only when `cockpit.money !== null`, and DealMoneyPanel
+ *   renders DealFinancialOverview only when that summary exists. So a role
+ *   without view:finance renders NONE of the overview figures (sale price, costs,
+ *   customer paid, net profit...). signedInRules.test.ts pins the gate text.
  * - view:commissions: DealCommissionsRow returns null without it and
- *   `dealCommissions.forSale` requires it.
- * Not listed on purpose: overview-sale-price and overview-approved-purchase are
- * served to every viewer of the deal money (no separate permission gates them).
+ *   `dealCommissions.forSale` requires it. UNEXERCISED today: the only role
+ *   without view:commissions (RECEPTION) holds no view:sales and cannot open a
+ *   deal. Kept so the rule bites the day a role with view:sales lacks it.
  */
 export const MONEY_RULES: readonly {
   permission: string;
@@ -149,6 +155,18 @@ export const MONEY_RULES: readonly {
       "deal-cost-basis-total",
       "deal-preparation",
       "deal-preparation-total",
+    ],
+    figure: ["overview-net-profit"],
+  },
+  {
+    permission: "view:finance",
+    present: [
+      "deal-financial-overview",
+      "overview-sale-price",
+      "overview-approved-purchase",
+      "overview-costs",
+      "overview-customer-paid",
+      "overview-known-committed",
     ],
     figure: ["overview-net-profit"],
   },
@@ -186,7 +204,7 @@ export function forbiddenMoney(
   role: SignedInRole,
   facts: Record<string, number>,
 ): string[] {
-  const found: string[] = [];
+  const found = new Set<string>();
   for (const rule of MONEY_RULES) {
     if (roleHolds(role, rule.permission)) continue;
     const keys = [
@@ -194,10 +212,36 @@ export function forbiddenMoney(
       ...rule.figure.map((id) => `figure:${id}`),
     ];
     for (const key of keys) {
-      if ((facts[key] ?? 0) > 0) found.push(key);
+      if ((facts[key] ?? 0) > 0) found.add(key);
     }
   }
-  return found;
+  return [...found];
+}
+
+// A type alias, not an interface: Bombadil's extract() needs a JSON-shaped value.
+export type DealFacts = {
+  /** The deal cockpit header rendered: the workspace loaded (not a loader or a not-found page). */
+  loaded: boolean;
+  /** `overview-net-profit` rows holding a figure (a <bdi>). */
+  netProfitFigures: number;
+};
+
+/** Whether the deal workspace really rendered, and whether its net profit shows a figure. */
+export function readDealFacts(document: CountQuery): DealFacts {
+  return {
+    loaded: document.querySelectorAll('[data-testid="deal-header"]').length > 0,
+    netProfitFigures: document.querySelectorAll(
+      '[data-testid="overview-net-profit"] bdi',
+    ).length,
+  };
+}
+
+/**
+ * Roles that must show a net profit FIGURE on a loaded deal: those holding both
+ * view:finance (the overview exists) and view:cost_price (it is not a dash).
+ */
+export function expectsNetProfitFigure(role: SignedInRole): boolean {
+  return roleHolds(role, "view:finance") && roleHolds(role, "view:cost_price");
 }
 
 // --- roleRespectsRouteGuards ----------------------------------------------------
@@ -316,54 +360,8 @@ export function sessionIsLost(pathname: string): boolean {
   return isAuthPath(pathname);
 }
 
-// A Clerk DEVELOPMENT instance refreshes the 60-second __session cookie on a full
-// page load by a redirect through its frontend API host and back (the handshake).
-// Only that host family may appear, and only over https.
-const CLERK_DEV_HANDSHAKE_ORIGIN =
-  /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.accounts\.dev$/;
-
-/** True when `origin` is the app's own origin or the Clerk development handshake host. */
-export function staysOnAppOrigin(origin: string, appOrigin: string): boolean {
-  if (origin === "") return false;
-  return (
-    isSameOrigin(origin, appOrigin) ||
-    CLERK_DEV_HANDSHAKE_ORIGIN.test(origin.toLowerCase())
-  );
-}
-
-// --- safe actions ---------------------------------------------------------------
-
-const DANGEROUS_LABEL_EN =
-  /\b(sign[ -]?out|log[ -]?out|user menu|manage (my )?(account|organi[sz]ation)|account settings|user profile|organi[sz]ation profile|(delete|remove|close|leave) (my |the )?(account|organi[sz]ation|dealership)|billing|check[ -]?out|subscribe|subscription|upgrade|payment method)\b/i;
-// \b does not work for Arabic letters, so these have no boundaries.
-const DANGEROUS_LABEL_AR =
-  /تسجيل\s*(ال)?خروج|حذف\s*(ال)?(حساب|منظمة|مؤسسة|وكالة|معرض)|الفوترة|الاشتراك|الترقية/;
-const DANGEROUS_PATH =
-  /(^|\/)(billing|checkout|subscription|organization-profile|user-profile|user)(\/|\?|#|$)/i;
-
-/**
- * True when clicking would leave the safe area of a SIGNED-IN session: everything
- * the signed-out rule refuses (Clerk pages, auth labels, other origins) plus
- * sign out, account and organisation management, deleting an account or
- * organisation, billing and checkout, by label (English and Arabic) or by path.
- */
-export function leavesSignedInSafeArea(
-  href: string | null,
-  label: string,
-  origin: string,
-): boolean {
-  if (leavesSafeArea(href, label, origin)) return true;
-  if (DANGEROUS_LABEL_EN.test(label) || DANGEROUS_LABEL_AR.test(label)) {
-    return true;
-  }
-  if (href === null) return false;
-  const path = href
-    .replaceAll(/[\t\n\r]/g, "")
-    .trim()
-    .replaceAll("\\", "/")
-    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "");
-  return DANGEROUS_PATH.test(path);
-}
+// The origin rule (staysOnAppOrigin) and the click-safety rules live in
+// ./signedInSafety.ts.
 
 // --- configuration the runner hands to the spec -----------------------------------
 
@@ -371,6 +369,8 @@ export interface SignedInConfig {
   role: SignedInRole;
   orgId: string;
   origin: string;
+  /** The https origin of this Clerk instance's frontend host, or null when unknown. */
+  clerkOrigin: string | null;
 }
 
 /**
@@ -383,11 +383,16 @@ export function readSignedInConfig(scope: unknown): SignedInConfig | null {
   if (typeof scope !== "object" || scope === null) return null;
   const raw = (scope as Record<string, unknown>).__AUTOFLOW_BOMBADIL_SIGNED_IN__;
   if (typeof raw !== "object" || raw === null) return null;
-  const { role, orgId, origin } = raw as Record<string, unknown>;
+  const { role, orgId, origin, clerkOrigin } = raw as Record<string, unknown>;
   if (!isSignedInRole(role)) return null;
   if (typeof orgId !== "string" || orgId === "") return null;
   if (typeof origin !== "string" || origin === "") return null;
-  return { role, orgId, origin };
+  return {
+    role,
+    orgId,
+    origin,
+    clerkOrigin: typeof clerkOrigin === "string" ? clerkOrigin : null,
+  };
 }
 
 // --- entry points and coverage -----------------------------------------------------

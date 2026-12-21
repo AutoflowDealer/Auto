@@ -27,9 +27,11 @@ name: Bombadil Explorer (signed-in roles, advisory)
 # - The backend is a disposable runner-local Convex container (SCRUM-892), so the
 #   explorer's random form input can only write to a database that the always()
 #   stop step removes.
+#
+# No push trigger for now: deal-capable roles are CANNOT_RUN until a deal is seeded
+# (the E2E bootstrap seeds none), so a push would burn six builds on a result known
+# in advance. The push trigger returns once SCRUM-1177 deal seed fixture lands.
 on:
-  push:
-    branches: ["main"]
   schedule:
     - cron: "43 3 * * *"
   workflow_dispatch:
@@ -38,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bombadil-explorer-signed-in-${{ github.ref }}
+  group: bombadil-explorer-signed-in-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -130,11 +132,15 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/e2ePreviewBootstrap.mjs --assert-hunt OWNER "$AUDIT_ROLE" > "$RUNNER_TEMP/seat-attestation.json"
+          # The approver seat's Clerk user id (an identifier, not a secret): the
+          # explorer proves the signed-in session is that user, not only that org.
+          node scripts/bombadil/resolveSeatClerkId.mjs > "$RUNNER_TEMP/seat-clerk-id.json"
         env:
           AUDIT_ROLE: ${{ matrix.role }}
           CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
           CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
           NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
           E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
@@ -189,7 +195,7 @@ jobs:
       # NO secret here: the Clerk and E2E values are absent and the backend admin
       # key is blanked. The session reaches Chrome through the state file only.
       - name: Explore the signed-in surface as the role
-        run: node scripts/bombadil/runSignedInSurface.mjs --role "$AUDIT_ROLE" --attestation "$RUNNER_TEMP/seat-attestation.json"
+        run: node scripts/bombadil/runSignedInSurface.mjs --role "$AUDIT_ROLE" --attestation "$RUNNER_TEMP/seat-attestation.json" --seat-clerk-id "$RUNNER_TEMP/seat-clerk-id.json"
         env:
           AUDIT_ROLE: ${{ matrix.role }}
           CONVEX_SELF_HOSTED_ADMIN_KEY: ""

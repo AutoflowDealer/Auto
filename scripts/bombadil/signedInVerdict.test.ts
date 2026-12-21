@@ -1,0 +1,317 @@
+// SCRUM-1177: the pure verdict and parsing rules of the signed-in runner
+// (signedInVerdict.mjs), without any process, browser or file.
+import { describe, expect, it } from "vitest";
+import { approverSeatClerkIdJson } from "./resolveSeatClerkId.mjs";
+import {
+  debuggerRefusal,
+  decideSignedInVerdict as decideUntyped,
+  parseAttestation,
+  parseSeatClerkId,
+  redactSensitive,
+} from "./signedInVerdict.mjs";
+
+const ORG = "k17abc";
+
+interface Verdict {
+  verdict: string;
+  reason: string;
+  violations: string[];
+  problems: string[];
+  role?: string;
+  reachedRoutes?: string[];
+  dealWorkspaceStates?: number;
+}
+const decide = (input: unknown) => decideUntyped(input as never) as Verdict;
+
+const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => ({
+  slug,
+  path: p,
+  probe: false,
+  exitCode: 0,
+  states: 40,
+  offOriginStates: 0,
+  paths: [p],
+  violations: [],
+  firstPath: p,
+  dealWorkspaceStates: 5,
+  dealLoadedStates: 5,
+  netProfitFigureStates: 5,
+  deniedStates: 0,
+  ...extra,
+});
+const healthy = (role: string, paths: string[]) => ({
+  role,
+  orgId: ORG,
+  platform: "linux",
+  arch: "x64",
+  hostname: "localhost",
+  healthStatus: 200,
+  entries: paths.map((p, i) => entry(`e${i}`, `/${ORG}/${p}`)),
+});
+
+describe("decideSignedInVerdict", () => {
+  it("passes a role that reached its required screens with no violation", () => {
+    const v = decide(healthy("OWNER", ["deals", "accounting"]));
+    expect(v.verdict).toBe("PASS");
+    expect(v.role).toBe("OWNER");
+    expect(v.reachedRoutes).toEqual(["accounting", "deals"]);
+    expect(v.reason).toContain("loaded deal workspace states 10");
+  });
+
+  it("fails on a violation and names the entry and the property", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries[0] = entry("e0", `/${ORG}/sales`, {
+      exitCode: 2,
+      violations: ["roleNeverSeesForbiddenMoney"],
+    });
+    const v = decide(input);
+    expect(v.verdict).toBe("FAIL");
+    expect(v.violations).toEqual(["e0: roleNeverSeesForbiddenMoney"]);
+  });
+
+  it("is CANNOT_RUN when a required screen was never reached", () => {
+    const v = decide(healthy("OWNER", ["deals"]));
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("required screen never reached: accounting");
+  });
+
+  it("does not require accounting of MANAGER, which the guard table denies", () => {
+    expect(decide(healthy("MANAGER", ["deals"])).verdict).toBe("PASS");
+  });
+
+  it("is CANNOT_RUN, not FAIL, when an entry started on the Clerk sign-in page", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries[0] = entry("e0", `/${ORG}/sales`, {
+      exitCode: 2,
+      firstPath: "/sign-in",
+      violations: ["sessionNeverLost"],
+    });
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("not authenticated: e0");
+    expect(v.violations).toEqual(["e0: sessionNeverLost"]);
+  });
+
+  it("is CANNOT_RUN when a denied-route probe never stayed on its route", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+        paths: [`/${ORG}/sales`],
+      }),
+    );
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("denied-accounting: the probe never stayed");
+  });
+
+  it("passes a probe that stayed on its denied route", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+      }),
+    );
+    expect(decide(input).verdict).toBe("PASS");
+  });
+
+  it("is CANNOT_RUN when a role that may open deals never reached a deal workspace", () => {
+    const screens: Record<string, string[]> = {
+      OWNER: ["deals", "accounting"],
+      MANAGER: ["deals"],
+      SALES: ["deals"],
+      ACCOUNTANT: ["accounting"],
+      SENIOR_ACCOUNTANT: ["accounting"],
+    };
+    for (const [role, paths] of Object.entries(screens)) {
+      const input = healthy(role, paths);
+      input.entries = input.entries.map((e) => ({ ...e, dealWorkspaceStates: 0, dealLoadedStates: 0 }));
+      const v = decide(input);
+      expect(v.verdict, role).toBe("CANNOT_RUN");
+      expect(v.reason, role).toContain("money properties never evaluated");
+    }
+  });
+
+  it("does not count a deal URL as a loaded deal (a not-found page or a loader has the same URL)", () => {
+    const input = healthy("MANAGER", ["deals"]);
+    input.entries = input.entries.map((e) => ({
+      ...e,
+      dealWorkspaceStates: 30,
+      dealLoadedStates: 0,
+      netProfitFigureStates: 0,
+    }));
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("no loaded deal workspace was seen (30 deal URL states");
+  });
+
+  it("is CANNOT_RUN when a role that must see a net profit figure never saw one", () => {
+    for (const role of ["OWNER", "ACCOUNTANT", "SENIOR_ACCOUNTANT"]) {
+      const input = healthy(role, role === "OWNER" ? ["deals", "accounting"] : ["accounting"]);
+      input.entries = input.entries.map((e) => ({ ...e, netProfitFigureStates: 0 }));
+      const v = decide(input);
+      expect(v.verdict, role).toBe("CANNOT_RUN");
+      expect(v.reason, role).toContain("never showed a net profit figure");
+    }
+    // MANAGER and SALES hold no view:finance: a loaded deal with no figure is the expected picture.
+    const manager = healthy("MANAGER", ["deals"]);
+    manager.entries = manager.entries.map((e) => ({ ...e, netProfitFigureStates: 0 }));
+    expect(decide(manager).verdict).toBe("PASS");
+  });
+
+  it("does not ask a role that may not open deals for a deal workspace", () => {
+    const input = healthy("RECEPTION", ["leads"]);
+    input.entries = input.entries.map((e) => ({
+      ...e,
+      dealWorkspaceStates: 0,
+      dealLoadedStates: 0,
+      netProfitFigureStates: 0,
+    }));
+    expect(decide(input).verdict).toBe("PASS");
+  });
+
+  it("is CANNOT_RUN when an entry timed out, and a violation still wins as FAIL", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries[0] = entry("e0", `/${ORG}/sales`, {
+      exitCode: undefined,
+      timedOut: "Bombadil ran past 150s",
+    });
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("timed out: Bombadil ran past 150s");
+    input.entries[0] = entry("e0", `/${ORG}/sales`, {
+      exitCode: 2,
+      timedOut: "Bombadil ran past 150s",
+      violations: ["roleNeverSeesForbiddenMoney"],
+    });
+    expect(decide(input).verdict).toBe("FAIL");
+  });
+
+  it("is CANNOT_RUN when a probe never saw the denial heading", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, { probe: true, deniedStates: 0 }),
+    );
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("denied-accounting: the denial heading was never seen");
+  });
+
+  it("reports the deal workspace states it was given", () => {
+    const input = healthy("OWNER", ["deals", "accounting"]);
+    input.entries[0] = entry("e0", `/${ORG}/deals`, { dealWorkspaceStates: 7 });
+    expect(decide(input).dealWorkspaceStates).toBe(12);
+  });
+
+  it("is CANNOT_RUN for an unknown role, a starved entry and an unhealthy app", () => {
+    expect(decide(healthy("ADMIN", ["deals"])).verdict).toBe("CANNOT_RUN");
+    const starved = healthy("OWNER", ["deals", "accounting"]);
+    starved.entries[0] = entry("e0", `/${ORG}/deals`, { states: 3 });
+    expect(decide(starved).verdict).toBe("CANNOT_RUN");
+    expect(
+      decide({ ...healthy("OWNER", ["deals"]), healthStatus: 503 }).verdict,
+    ).toBe("CANNOT_RUN");
+    expect(decide({ ...healthy("OWNER", []), entries: [] }).verdict).toBe(
+      "CANNOT_RUN",
+    );
+  });
+
+  it("refuses a production host", () => {
+    const v = decide({ ...healthy("OWNER", ["deals"]), hostname: "app.autoflowdealer.com" });
+    expect(v.verdict).toBe("CANNOT_RUN");
+  });
+});
+
+describe("debuggerRefusal", () => {
+  it("accepts only a plain loopback http address with a port", () => {
+    expect(debuggerRefusal("http://127.0.0.1:9222")).toBeNull();
+    expect(debuggerRefusal("http://localhost:9222")).toBeNull();
+    for (const bad of [
+      "http://0.0.0.0:9222",
+      "http://10.0.0.5:9222",
+      "https://127.0.0.1:9222",
+      "http://127.0.0.1",
+      "http://127.0.0.1:9222/json",
+      "http://u:p@127.0.0.1:9222",
+      "nonsense",
+    ]) {
+      expect(debuggerRefusal(bad), bad).not.toBeNull();
+    }
+  });
+});
+
+describe("parseAttestation", () => {
+  const body = (role: string) =>
+    JSON.stringify({ orgId: ORG, approver: { roleName: role } }, null, 2);
+  it("returns the organisation of a seat that holds the role, ignoring CLI noise", () => {
+    expect(parseAttestation(`noise\n${body("SALES")}\nmore`, "SALES")).toEqual({
+      orgId: ORG,
+    });
+  });
+  it("refuses a seat in another role, no JSON, bad JSON and a missing org", () => {
+    expect(parseAttestation(body("OWNER"), "SALES").error).toContain("not SALES");
+    expect(parseAttestation("nothing", "SALES").error).toContain("no JSON");
+    expect(parseAttestation("{ nope }", "SALES").error).toContain("not valid");
+    expect(
+      parseAttestation(JSON.stringify({ approver: { roleName: "SALES" } }), "SALES")
+        .error,
+    ).toContain("no orgId");
+  });
+});
+
+describe("redactSensitive", () => {
+  it("removes session parameters, bearer tokens and JWTs", () => {
+    const text =
+      "GET /x?__clerk_db_jwt=abc123&a=1 __session=eyJhbGciOi.payload.sig Bearer abc.def-ghi token=zzz";
+    const out = redactSensitive(text);
+    expect(out).not.toMatch(/abc123|payload|abc\.def|zzz/);
+    expect(out).toContain("__clerk_db_jwt=REDACTED");
+    expect(out).toContain("a=1");
+    expect(out).toContain("Bearer REDACTED");
+  });
+  it("leaves ordinary text alone", () => {
+    expect(redactSensitive("Clicking <a> Reports")).toBe("Clicking <a> Reports");
+  });
+});
+
+describe("resolveSeatClerkId", () => {
+  it("prints the approver id and the Clerk frontend origin, and never the secret key or the email", async () => {
+    const key = `pk_test_${Buffer.from("good-cat-12.clerk.accounts.dev$").toString("base64")}`;
+    const text = await approverSeatClerkIdJson(
+      {
+        E2E_APPROVER_USER: "approver@example.test",
+        CLERK_SECRET_KEY: "sk_test_SECRET",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: key,
+      },
+      async ({ email, secretKey }: { email: string; secretKey?: string }) => {
+        expect(email).toBe("approver@example.test");
+        expect(secretKey).toBe("sk_test_SECRET");
+        return "user_2abC";
+      },
+    );
+    expect(JSON.parse(text)).toEqual({
+      approverClerkUserId: "user_2abC",
+      clerkOrigin: "https://good-cat-12.clerk.accounts.dev",
+    });
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("example.test");
+    await expect(approverSeatClerkIdJson({}, async () => "x")).rejects.toThrow(/E2E_APPROVER_USER/);
+  });
+});
+
+describe("parseSeatClerkId", () => {
+  it("returns the approver Clerk id and the Clerk origin, and refuses anything else", () => {
+    expect(
+      parseSeatClerkId(JSON.stringify({ approverClerkUserId: "user_2abC", clerkOrigin: "https://a.b.dev" })),
+    ).toEqual({ approverClerkUserId: "user_2abC", clerkOrigin: "https://a.b.dev" });
+    expect(parseSeatClerkId('{"approverClerkUserId":"user_1"}')).toEqual({
+      approverClerkUserId: "user_1",
+      clerkOrigin: null,
+    });
+    for (const bad of ["", "{", "{}", '{"approverClerkUserId":"x y"}', '{"approverClerkUserId":5}']) {
+      expect(parseSeatClerkId(bad), bad).toHaveProperty("error");
+    }
+  });
+});

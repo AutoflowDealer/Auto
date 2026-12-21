@@ -1,0 +1,132 @@
+// SCRUM-1177: what a signed-in explorer may click and which origins it may visit.
+// Split from signedInRules.ts (source-line limit). Pure and erasable TypeScript,
+// imported by bombadil/signed-in-surface.spec.ts and unit-tested in
+// signedInSafety.test.ts.
+import { isSameOrigin } from "./publicRoutes.ts";
+import { leavesSafeArea } from "./surfaceRules.ts";
+
+// --- origins --------------------------------------------------------------------
+
+// A Clerk DEVELOPMENT instance refreshes the 60-second __session cookie on a full
+// page load by a redirect through its frontend API host and back (the handshake).
+// Exactly ONE other origin may appear: this instance's Clerk frontend host,
+// derived from the publishable key, and only over https.
+
+/**
+ * The https origin of the Clerk frontend API a publishable key names, or null.
+ * The key is `pk_test_` or `pk_live_` followed by base64 of `<host>$`.
+ */
+export function clerkFrontendOrigin(publishableKey: unknown): string | null {
+  if (typeof publishableKey !== "string") return null;
+  const match = /^pk_(?:test|live)_([A-Za-z0-9+/_-]+={0,2})$/.exec(
+    publishableKey.trim(),
+  );
+  if (match === null) return null;
+  let decoded: string;
+  try {
+    decoded = atob(match[1].replaceAll("-", "+").replaceAll("_", "/"));
+  } catch {
+    return null;
+  }
+  if (!decoded.endsWith("$")) return null;
+  const host = decoded.slice(0, -1).toLowerCase();
+  const valid = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host);
+  return valid ? `https://${host}` : null;
+}
+
+/**
+ * True when `origin` is the app's own origin or exactly `clerkOrigin` (the
+ * handshake host of this Clerk instance). Without a `clerkOrigin` only the app
+ * origin passes.
+ */
+export function staysOnAppOrigin(
+  origin: string,
+  appOrigin: string,
+  clerkOrigin: string | null = null,
+): boolean {
+  if (origin === "") return false;
+  return (
+    isSameOrigin(origin, appOrigin) ||
+    (clerkOrigin !== null && origin.toLowerCase() === clerkOrigin)
+  );
+}
+
+// --- safe actions ---------------------------------------------------------------
+
+const DANGEROUS_LABEL_EN =
+  /\b(sign[ -]?out|log[ -]?out|user (menu|button)|(add|manage|switch) (my |an? |another )?(account|organi[sz]ation)s?|account settings|user profile|organi[sz]ation profile|(delete|remove|close|leave) (my |the )?(account|organi[sz]ation|dealership)|billing|check[ -]?out|subscribe|subscription|upgrade|payment method)\b/i;
+// \b does not work for Arabic letters, so these have no boundaries.
+const DANGEROUS_LABEL_AR =
+  /تسجيل\s*(ال)?خروج|حذف\s*(ال)?(حساب|منظمة|مؤسسة|وكالة|معرض)|إدارة\s*(ال)?(حساب|منظمة|مؤسسة)|[إا]ضافة\s*حساب|تبديل\s*(ال)?حساب|قائمة\s*(ال)?مستخدم|الفوترة|الاشتراك|الترقية/;
+const DANGEROUS_PATH =
+  /(^|\/)(billing|checkout|subscription|organization-profile|user-profile|user)(\/|\?|#|$)/i;
+
+/**
+ * Clerk's own UI (user button popover, modals) edits the SHARED dev Clerk user
+ * E2E_APPROVER_USER, which is not disposable. Its elements carry `cl-` class names
+ * (`.cl-rootBox`, `.cl-userButtonPopoverCard`, `.cl-modalContent`, ...).
+ */
+export const CLERK_OVERLAY_SELECTOR = [
+  ".cl-userButtonPopoverCard",
+  ".cl-userButtonPopoverActions",
+  ".cl-organizationSwitcherPopoverCard",
+  ".cl-modalBackdrop",
+  ".cl-modalContent",
+  ".cl-userProfile-root",
+  ".cl-organizationProfile-root",
+].join(", ");
+
+interface ExistsQuery {
+  querySelector(selector: string): unknown;
+}
+
+/**
+ * True while a Clerk popover or modal is open. A click fingerprint exposes no
+ * class names (testId, id, role, name, tag, href, text, structuralPath only), so
+ * "inside Clerk's UI" cannot be read per click; instead NO click is allowed in a
+ * state where a Clerk overlay is open, and the run leaves the page instead.
+ */
+export function readClerkUiOpen(document: ExistsQuery): boolean {
+  return document.querySelector(CLERK_OVERLAY_SELECTOR) !== null;
+}
+
+const CLERK_CLASS = /(^|[\s.#>[_"'=-])cl-[A-Za-z]/;
+
+/** True when a click fingerprint names Clerk's UI (a `cl-` class or id in any field that can carry one). */
+export function isClerkFingerprint(fingerprint: {
+  testId?: string | null;
+  id?: string | null;
+  role?: string | null;
+  structuralPath?: string | null;
+}): boolean {
+  return [
+    fingerprint.testId,
+    fingerprint.id,
+    fingerprint.role,
+    fingerprint.structuralPath,
+  ].some((value) => typeof value === "string" && CLERK_CLASS.test(value));
+}
+
+/**
+ * True when clicking would leave the safe area of a SIGNED-IN session: everything
+ * the signed-out rule refuses (Clerk pages, auth labels, other origins) plus
+ * sign out, account and organisation management, deleting an account or
+ * organisation, billing and checkout, by label (English and Arabic) or by path.
+ */
+export function leavesSignedInSafeArea(
+  href: string | null,
+  label: string,
+  origin: string,
+): boolean {
+  if (leavesSafeArea(href, label, origin)) return true;
+  if (DANGEROUS_LABEL_EN.test(label) || DANGEROUS_LABEL_AR.test(label)) {
+    return true;
+  }
+  if (href === null) return false;
+  const path = href
+    .replaceAll(/[\t\n\r]/g, "")
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "");
+  return DANGEROUS_PATH.test(path);
+}

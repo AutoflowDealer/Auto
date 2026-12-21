@@ -4,6 +4,7 @@
 // that a run that never was signed in is CANNOT_RUN because nothing it saw counts.
 import {
   coverageProblems,
+  expectsNetProfitFigure,
   isSignedInRole,
   roleMayOpen,
   routeOf,
@@ -63,6 +64,29 @@ export function parseAttestation(text, role) {
     };
   }
   return { orgId: data.orgId };
+}
+
+/**
+ * The approver seat's Clerk user id and this instance's Clerk frontend origin
+ * out of the JSON that scripts/bombadil/resolveSeatClerkId.mjs printed.
+ * Returns { approverClerkUserId, clerkOrigin } or { error }.
+ */
+export function parseSeatClerkId(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text));
+  } catch {
+    return { error: "seat Clerk id file is missing or not valid JSON" };
+  }
+  const id = data?.approverClerkUserId;
+  if (typeof id !== "string" || !/^user_[A-Za-z0-9]+$/.test(id)) {
+    return { error: "seat Clerk id file has no approverClerkUserId" };
+  }
+  const origin = data?.clerkOrigin;
+  return {
+    approverClerkUserId: id,
+    clerkOrigin: typeof origin === "string" && origin !== "" ? origin : null,
+  };
 }
 
 // Credentials that can appear in a URL, a header or a log line of a signed-in run.
@@ -131,11 +155,19 @@ export function decideSignedInVerdict(input) {
   const reachedRoutes = [
     ...new Set(paths.map((p) => routeOf(p, orgId)).filter((r) => r !== null)),
   ].sort((a, b) => a.localeCompare(b));
-  const dealWorkspaceStates = entries.reduce(
-    (sum, e) => sum + (e.dealWorkspaceStates ?? 0),
-    0,
-  );
-  const extra = { reachedRoutes, dealWorkspaceStates };
+  const total = (field) => entries.reduce((sum, e) => sum + (e[field] ?? 0), 0);
+  // dealWorkspaceStates counts deal URLs (reported only); the verdict needs
+  // states where the workspace really rendered (a not-found page or a loader
+  // has the same URL), and for money roles a net profit figure in it.
+  const dealWorkspaceStates = total("dealWorkspaceStates");
+  const dealLoadedStates = total("dealLoadedStates");
+  const netProfitFigureStates = total("netProfitFigureStates");
+  const extra = {
+    reachedRoutes,
+    dealWorkspaceStates,
+    dealLoadedStates,
+    netProfitFigureStates,
+  };
 
   const coverage = coverageProblems(role, orgId, paths);
   // A denied-route probe that never stayed on its route proves nothing about the guard.
@@ -154,12 +186,18 @@ export function decideSignedInVerdict(input) {
     .map((e) => `${e.slug}: the denial heading was never seen`);
   // The money properties only look at a deal workspace. A role that may open
   // deals and never reached one has had them evaluated on nothing.
-  const moneyNeverEvaluated =
-    roleMayOpen(role, "deals") && dealWorkspaceStates === 0
-      ? [
-          "money properties never evaluated: no deal workspace was reached (e2ePreviewBootstrap seeds no deal)",
-        ]
-      : [];
+  const moneyNeverEvaluated = [];
+  if (roleMayOpen(role, "deals")) {
+    if (dealLoadedStates === 0) {
+      moneyNeverEvaluated.push(
+        `money properties never evaluated: no loaded deal workspace was seen (${dealWorkspaceStates} deal URL states; e2ePreviewBootstrap seeds no deal)`,
+      );
+    } else if (expectsNetProfitFigure(role) && netProfitFigureStates === 0) {
+      moneyNeverEvaluated.push(
+        "money properties never evaluated: the loaded deal workspace never showed a net profit figure",
+      );
+    }
+  }
   const extraProblems = [
     ...coverage,
     ...probeProblems,
@@ -188,7 +226,7 @@ export function decideSignedInVerdict(input) {
   return withRole(
     {
       ...base,
-      reason: `${role}: ${base.reason}; deal workspace states ${dealWorkspaceStates}`,
+      reason: `${role}: ${base.reason}; loaded deal workspace states ${dealLoadedStates}`,
     },
     extra,
   );

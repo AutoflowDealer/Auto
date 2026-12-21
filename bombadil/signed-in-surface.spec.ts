@@ -35,14 +35,20 @@ import {
   deniedScreenIsClean,
   forbiddenMoney,
   guardedScreenHoldsNoContent,
-  leavesSignedInSafeArea,
+  expectsNetProfitFigure,
   pathGuardedAgainst,
+  readDealFacts,
   readDeniedFacts,
   readMoneyFacts,
   readSignedInConfig,
   sessionIsLost,
-  staysOnAppOrigin as onAppOrigin,
 } from "../scripts/bombadil/signedInRules.ts";
+import {
+  isClerkFingerprint,
+  leavesSignedInSafeArea,
+  readClerkUiOpen,
+  staysOnAppOrigin as onAppOrigin,
+} from "../scripts/bombadil/signedInSafety.ts";
 
 // Protects: no role's browser crashes on any screen it can reach.
 export {
@@ -68,6 +74,11 @@ const pathname = extract((state) => state.window.location.pathname);
 const origin = extract((state) => state.window.location.origin);
 const moneyFacts = extract((state) => readMoneyFacts(state.document));
 const deniedFacts = extract((state) => readDeniedFacts(state.document));
+// Positive control for the money rule: the runner counts states where the deal
+// workspace really rendered (and showed a net profit figure), not just deal URLs.
+const dealFacts = extract((state) => readDealFacts(state.document));
+// A Clerk popover or modal is open: clicks there could edit the shared Clerk user.
+const clerkUiOpen = extract((state) => readClerkUiOpen(state.document));
 // Computed in the page so a long body is not copied into every state.
 const brokenValueText = extract((state) =>
   hasBrokenValueText(state.document.body?.innerText ?? ""),
@@ -91,7 +102,9 @@ export const sessionNeverLost = always(() => !sessionIsLost(pathname.current));
 // Protects: the browser stays on the app. Only the Clerk development handshake
 // host (it refreshes the 60-second session cookie) may appear besides it.
 export const staysOnAppOrigin = always(
-  () => config !== null && onAppOrigin(origin.current ?? "", config.origin),
+  () =>
+    config !== null &&
+    onAppOrigin(origin.current ?? "", config.origin, config.clerkOrigin),
 );
 // Protects: permission rule for deal money. A role without view:cost_price sees
 // no cost basis and no net profit figure; one without view:commissions sees no
@@ -99,6 +112,15 @@ export const staysOnAppOrigin = always(
 export const roleNeverSeesForbiddenMoney = always(
   () =>
     config === null || forbiddenMoney(config.role, moneyFacts.current).length === 0,
+);
+// Protects: a net profit FIGURE appears on a loaded deal only for a role holding
+// view:finance and view:cost_price. Also gives the runner its positive control:
+// the `dealFacts` snapshot says whether the deal workspace really rendered.
+export const netProfitFigureOnlyForPermittedRoles = always(
+  () =>
+    config === null ||
+    dealFacts.current.netProfitFigures === 0 ||
+    expectsNetProfitFigure(config.role),
 );
 // Protects: route guards. A screen the role may not open holds none of its
 // content in any state, and shows "Access Not Allowed" within 10 seconds (the
@@ -124,16 +146,21 @@ export const roleRespectsRouteGuards = always(
 const safeClicks = clicks.filter((action) => {
   if (!isAction(action, "Click")) return true;
   const { href, textContent, accessibleName } = action.Click.fingerprint;
+  if (isClerkFingerprint(action.Click.fingerprint)) return false;
   return !leavesSignedInSafeArea(
     href,
     `${textContent ?? ""} ${accessibleName ?? ""}`,
     origin.current ?? "",
   );
 });
-const offAuth = () => !sessionIsLost(pathname.current);
+const onAuthPage = () => sessionIsLost(pathname.current);
+// Nothing but the escape below is allowed on a Clerk page or while a Clerk
+// popover or modal is open (a click fingerprint carries no class names, so
+// "inside Clerk's UI" is decided per state, not per click).
+const offAuth = () => !onAuthPage() && !clerkUiOpen.current;
 
-// On a Clerk page only `back` and the `goHome` escape are allowed; everywhere
-// else the safe defaults. A lost session is reported by sessionNeverLost.
+// On a Clerk page only `back` and the escape are allowed; everywhere else the
+// safe defaults. A lost session is reported by sessionNeverLost.
 export const exploreClicks = safeClicks.when(offAuth);
 export const exploreInputs = inputs.when(offAuth);
 export const exploreScroll = scroll.when(offAuth);

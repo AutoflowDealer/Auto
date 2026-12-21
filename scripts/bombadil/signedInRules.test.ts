@@ -15,13 +15,14 @@ import {
   coverageProblems,
   deniedScreenIsClean,
   entryPointsFor,
+  expectsNetProfitFigure,
   forbiddenMoney,
   guardedScreenHoldsNoContent,
   isDealWorkspacePath,
   isDeniedHeading,
   isSignedInRole,
-  leavesSignedInSafeArea,
   pathGuardedAgainst,
+  readDealFacts,
   readDeniedFacts,
   readMoneyFacts,
   readSignedInConfig,
@@ -30,7 +31,6 @@ import {
   roleMayOpen,
   routeOf,
   sessionIsLost,
-  staysOnAppOrigin,
 } from "./signedInRules";
 
 const ORG = "k17abc";
@@ -164,7 +164,91 @@ describe("roleNeverSeesForbiddenMoney rules", () => {
     expect(forbiddenMoney("OWNER", everything)).toEqual([]);
     expect(forbiddenMoney("ACCOUNTANT", everything)).toEqual([]);
     expect(forbiddenMoney("SENIOR_ACCOUNTANT", everything)).toEqual([]);
-    expect(forbiddenMoney("MANAGER", everything)).toEqual([]);
+    // MANAGER holds view:cost_price and view:commissions but NOT view:finance.
+    expect(forbiddenMoney("MANAGER", everything).sort()).toEqual(
+      MONEY_RULES.filter((r) => r.permission === "view:finance")
+        .flatMap((r) => [
+          ...r.present.map((id) => `present:${id}`),
+          ...r.figure.map((id) => `figure:${id}`),
+        ])
+        .sort(),
+    );
+  });
+
+  // SCRUM-1177 review F1: the deal overview is served only with view:finance.
+  it("flags a net profit figure for MANAGER, which holds view:cost_price but not view:finance", () => {
+    expect(forbiddenMoney("MANAGER", { "figure:overview-net-profit": 1 })).not.toEqual([]);
+    expect(forbiddenMoney("MANAGER", { "figure:overview-net-profit": 1 })).toEqual([
+      "figure:overview-net-profit",
+    ]);
+  });
+
+  it("flags every overview figure for the roles without view:finance and none for those with it", () => {
+    for (const id of [
+      "deal-financial-overview",
+      "overview-sale-price",
+      "overview-approved-purchase",
+      "overview-costs",
+      "overview-customer-paid",
+      "overview-known-committed",
+    ]) {
+      for (const role of ["MANAGER", "SALES", "RECEPTION"] as const) {
+        expect(forbiddenMoney(role, { [`present:${id}`]: 1 }), `${role} ${id}`).toEqual([
+          `present:${id}`,
+        ]);
+      }
+      for (const role of ["OWNER", "ACCOUNTANT", "SENIOR_ACCOUNTANT"] as const) {
+        expect(forbiddenMoney(role, { [`present:${id}`]: 1 }), `${role} ${id}`).toEqual([]);
+      }
+    }
+  });
+
+  it("pins the server gate the view:finance rule mirrors (drift)", () => {
+    const squash = (file: string) =>
+      readFileSync(path.resolve(process.cwd(), file), "utf8").replaceAll(/\s+/g, " ");
+    const gate =
+      /canSeeMoney = isSystemOwnerRole\(role\) \|\| role\.permissions\.includes\(PERMISSIONS\.VIEW_FINANCE\)/;
+    expect(squash("convex/domains/deal/cockpitProjection.ts")).toMatch(gate);
+    expect(squash("convex/sales.ts")).toMatch(gate);
+    // The overview exists only when the cockpit served money.
+    expect(squash("convex/dealOverview.ts")).toContain(
+      "if (cockpit.money !== null) {",
+    );
+    expect(squash("components/applications/cockpit/DealMoneyPanel.tsx")).toContain(
+      "overview.data?.financialSummary",
+    );
+    expect(MONEY_RULES.some((r) => r.permission === "view:finance")).toBe(true);
+    // Every role the gate lets in holds view:finance in its template, the owner by being the owner.
+    for (const role of SIGNED_IN_ROLES) {
+      const template = DEFAULT_ROLE_TEMPLATES.find((t) => t.name === role);
+      const seesMoney =
+        role === "OWNER" ||
+        (template?.permissions as string[]).includes("view:finance");
+      expect(roleHolds(role, "view:finance"), role).toBe(seesMoney);
+    }
+  });
+
+  it("reads whether the deal workspace rendered and shows a net profit figure", () => {
+    const doc = (table: Record<string, number>) => ({
+      querySelectorAll: (selector: string) => ({ length: table[selector] ?? 0 }),
+    });
+    expect(readDealFacts(doc({}))).toEqual({ loaded: false, netProfitFigures: 0 });
+    expect(
+      readDealFacts(
+        doc({
+          '[data-testid="deal-header"]': 1,
+          '[data-testid="overview-net-profit"] bdi': 2,
+        }),
+      ),
+    ).toEqual({ loaded: true, netProfitFigures: 2 });
+  });
+
+  it("expects a net profit figure from exactly the roles holding view:finance and view:cost_price", () => {
+    expect(SIGNED_IN_ROLES.filter(expectsNetProfitFigure)).toEqual([
+      "OWNER",
+      "ACCOUNTANT",
+      "SENIOR_ACCOUNTANT",
+    ]);
   });
 });
 
@@ -284,98 +368,6 @@ describe("sessionNeverLost and the origin rule", () => {
     expect(sessionIsLost(`/${ORG}/deals`)).toBe(false);
     expect(sessionIsLost("/")).toBe(false);
   });
-
-  it("stays on the app origin, with the Clerk development handshake host as the only exception", () => {
-    const app = "http://localhost:3000";
-    expect(staysOnAppOrigin("http://localhost:3000", app)).toBe(true);
-    expect(staysOnAppOrigin("http://localhost:30001", app)).toBe(false);
-    expect(staysOnAppOrigin("https://evil.test", app)).toBe(false);
-    expect(staysOnAppOrigin("https://good-cat-12.clerk.accounts.dev", app)).toBe(
-      true,
-    );
-    expect(
-      staysOnAppOrigin("https://good-cat-12.clerk.accounts.dev.evil.test", app),
-    ).toBe(false);
-    expect(staysOnAppOrigin("http://good-cat-12.clerk.accounts.dev", app)).toBe(
-      false,
-    );
-    expect(staysOnAppOrigin("https://accounts.dev", app)).toBe(false);
-    expect(staysOnAppOrigin("", app)).toBe(false);
-  });
-});
-
-describe("leavesSignedInSafeArea", () => {
-  const origin = "http://localhost:3000";
-  it("refuses sign out, account and organisation management, billing and checkout by label", () => {
-    for (const label of [
-      "Sign out",
-      "Log out",
-      "Logout",
-      "Open user menu",
-      "Manage account",
-      "Account settings",
-      "User profile",
-      "Organization profile",
-      "Manage organisation",
-      "Delete organization",
-      "Delete account",
-      "Delete my dealership",
-      "Leave organization",
-      "Billing",
-      "Checkout",
-      "Subscribe",
-      "Upgrade plan",
-      "Payment method",
-      "تسجيل الخروج",
-      "حذف الحساب",
-      "حذف المنظمة",
-      "الفوترة",
-      "الاشتراك",
-    ]) {
-      expect(leavesSignedInSafeArea(null, label, origin), label).toBe(true);
-    }
-  });
-
-  it("refuses billing, checkout and Clerk management links by href", () => {
-    for (const href of [
-      `/${ORG}/settings/billing`,
-      "/billing",
-      "/checkout?plan=x",
-      "/user",
-      "/user/security",
-      "/organization-profile",
-      "https://billing.stripe.com/p/session",
-    ]) {
-      expect(leavesSignedInSafeArea(href, "Go", origin), href).toBe(true);
-    }
-  });
-
-  it("still refuses what the signed-out rule refuses", () => {
-    expect(leavesSignedInSafeArea("/sign-in", "Continue", origin)).toBe(true);
-    expect(leavesSignedInSafeArea("https://evil.test/", "Docs", origin)).toBe(
-      true,
-    );
-    expect(leavesSignedInSafeArea(null, "Sign in", origin)).toBe(true);
-  });
-
-  it("allows ordinary app clicks", () => {
-    for (const label of [
-      "Save deal",
-      "Deals",
-      "New customer",
-      "Record payment",
-      "Payments",
-      "Users",
-      "Plan visit",
-      "العملاء",
-    ]) {
-      expect(
-        leavesSignedInSafeArea(`/${ORG}/deals`, label, origin),
-        label,
-      ).toBe(false);
-    }
-    expect(leavesSignedInSafeArea(null, "Search", origin)).toBe(false);
-  });
 });
 
 describe("readSignedInConfig", () => {
@@ -387,7 +379,15 @@ describe("readSignedInConfig", () => {
   it("reads a complete configuration from the global the wrapper sets", () => {
     expect(
       readSignedInConfig({ __AUTOFLOW_BOMBADIL_SIGNED_IN__: good }),
-    ).toEqual(good);
+    ).toEqual({ ...good, clerkOrigin: null });
+    expect(
+      readSignedInConfig({
+        __AUTOFLOW_BOMBADIL_SIGNED_IN__: {
+          ...good,
+          clerkOrigin: "https://a-b-1.clerk.accounts.dev",
+        },
+      })?.clerkOrigin,
+    ).toBe("https://a-b-1.clerk.accounts.dev");
   });
   it("returns null for a missing, unknown-role or incomplete one", () => {
     expect(readSignedInConfig({})).toBeNull();

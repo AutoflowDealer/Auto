@@ -204,5 +204,5 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // seat credentials; the explorer step blanks the local admin key and holds no
   // secret; the session state file is deleted by an always() step and never uploaded.
   "bombadil-explorer-signed-in.yml":
-    "76431ae4552948f46b6b3928515090f16ab99cba961e25c0e0feecd789638e5e",
+    "2bf26fef0dafc104f0829f0766e3c35d4f55d7939d43748b5dc571f9ec720ff6",
 };

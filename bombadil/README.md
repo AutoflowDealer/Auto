@@ -108,7 +108,10 @@ No record is added for Bombadil itself in this slice: an active browser record m
 
 The second slice explores the real app once per product role (OWNER, MANAGER, SALES, RECEPTION, ACCOUNTANT,
 SENIOR_ACCOUNTANT). Spec: `signed-in-surface.spec.ts`. Rules: `scripts/bombadil/signedInRules.ts`. Workflow:
-`.github/workflows/bombadil-explorer-signed-in.yml` (main, nightly, manual; one job per role; advisory).
+`.github/workflows/bombadil-explorer-signed-in.yml` (nightly and manual, main only; one job per role; advisory). There
+is no push trigger yet: **deal-capable roles are CANNOT_RUN until a deal is seeded** (the E2E bootstrap seeds no
+vehicle, application or sale), so a push would spend six builds on a result known in advance. The push trigger returns
+once the SCRUM-1177 deal seed fixture lands (a separate backend-first PR).
 
 How a role is set up. The job gives each role its own disposable local Convex backend, moves the approver seat to
 the role with `scripts/e2ePreviewBootstrap.mjs --set-role approver <ROLE>`, and attests the seat with
@@ -134,17 +137,30 @@ Properties (every one has a unit-tested rule in `signedInRules.ts`):
   `noHttpErrorCodes`.
 - `htmlDirectionMatchesLanguage`, `noBrokenValueText` (shared with the signed-out slice).
 - `sessionNeverLost`: never on `/sign-in` or `/sign-up`.
-- `staysOnAppOrigin`: only the app origin, plus the Clerk development handshake host (`https://*.accounts.dev`), which
-  a development instance uses to refresh the 60-second session cookie on a full page load.
-- `roleNeverSeesForbiddenMoney`: a role without `view:cost_price` never renders the deal cost basis or a net profit
-  figure; a role without `view:commissions` never renders the commissions row. Each element was checked against its
-  component and the server query (`MONEY_RULES`). `overview-sale-price` and `overview-approved-purchase` are served to
-  every viewer of the deal money, so they are not listed.
+- `staysOnAppOrigin`: only the app origin, plus exactly this instance's Clerk frontend host (derived from the
+  publishable key, which is base64 of `<host>$`; `clerkFrontendOrigin`), which a development instance uses to refresh the
+  60-second session cookie on a full page load. Another Clerk instance's host is refused. The first real run will show
+  whether the handshake host is the frontend API host as assumed.
+- `roleNeverSeesForbiddenMoney` (`MONEY_RULES`, each element checked against its component and the server query):
+  a role without `view:finance` never renders the deal overview (`deal-financial-overview`, sale price, costs, customer
+  paid, net profit...), because the server serves `money: null` without it (`canSeeMoney` in `cockpitProjection.ts` and
+  `sales.ts`, pinned by a drift test); a role without `view:cost_price` never renders the cost basis, preparation or a
+  net profit figure; a role without `view:commissions` never renders the commissions row. The commissions rule is
+  **unexercised today**: the only role without `view:commissions` (RECEPTION) holds no `view:sales` and cannot open a
+  deal. It is kept so it bites the day a role with `view:sales` lacks it.
 - `roleRespectsRouteGuards`: a screen the role may not open holds none of its content in any state and shows the denial
   heading (English or Arabic) within 10 seconds, unless the run has left that screen by then.
 - `runWasConfigured`: the spec got its role from the runner. Without one it fails rather than pass vacuously.
-- Clicks never reach sign out, the Clerk user and organisation menus, account or organisation deletion, billing or
-  checkout, or another origin (`leavesSignedInSafeArea`). Random form input against the disposable backend is intended.
+- Clicks never reach sign out, the Clerk user and organisation menus ("Manage account", "Add account", their Arabic
+  labels), account or organisation deletion, billing or checkout, or another origin (`leavesSignedInSafeArea`). A Clerk
+  fingerprint (`cl-` class or id) is refused, and while a Clerk popover or modal is open no click is offered at all (a
+  click fingerprint carries no class names, so "inside Clerk's UI" is decided per state) and the run leaves the page. The
+  shared dev Clerk user `E2E_APPROVER_USER` is not disposable. Random form input against the disposable backend is intended.
+- The session must be the approver seat itself: the browser host reports the Clerk user id of the signed-in session and
+  the runner compares it with the seat's Clerk id (`scripts/bombadil/resolveSeatClerkId.mjs`); the organisation alone is
+  not enough because both seeded seats share it.
+- Every wait is bounded: Bombadil (time limit plus 90 s), the trace dump (60 s) and the debugger calls (10 s). A timeout
+  is CANNOT_RUN and `verdict.json` is still written. The browser host's log is redacted before it is written.
 
 Two copies exist because a spec runs in a restricted runtime: `ROLE_PERMISSIONS` copies `DEFAULT_ROLE_TEMPLATES`
 (`signedInRules.test.ts` fails on drift) and `MONEY_RULES` ids are checked against the component sources. The route
@@ -157,17 +173,23 @@ guard table is imported, not copied, because that file has no imports.
 - `FAIL`: a property was violated. `violations` lists `entry: property`. Reproduce it before calling it a defect, as above.
 - `CANNOT_RUN`: nothing counts. Causes include: the entry started on the Clerk sign-in page (`not authenticated`), a
   required screen was never reached (`required screen never reached: ...`), a denied-route probe never stayed on its
-  route, too few states, Bombadil exit 1, an unhealthy app, a seat that does not hold the role.
-- `PASS`: every entry exited 0 with enough states, the role reached its required screens, and nothing was violated.
+  route, a probe that never showed the denial heading, **a deal-capable role that never saw a loaded deal workspace
+  (`money properties never evaluated`)**, a role that must see a net profit figure and never did, a timeout, too few
+  states, Bombadil exit 1, an unhealthy app, a seat that does not hold the role, a session that is another Clerk user.
+- `PASS`: every entry exited 0 with enough states, the role reached its required screens, every denied probe showed its
+  denial heading, a deal-capable role saw a loaded deal workspace (OWNER, ACCOUNTANT and SENIOR_ACCOUNTANT with a net
+  profit figure in it), and nothing was violated. `dealWorkspaceStates` (deal URLs) is reported only; the verdict uses
+  `dealLoadedStates` (the cockpit header rendered) and `netProfitFigureStates`.
 
 Required screens, derived from the guard table: OWNER deals and accounting; MANAGER deals only (it holds no
 `view:finance`, so accounting is denied to it and is a probe); SALES sales or deals; RECEPTION leads; ACCOUNTANT and
 SENIOR_ACCOUNTANT accounting.
 
 What PASS does not prove: it does not prove any number is right (it never sees the ledger). It does not prove the
-deal workspace was reached: the money rule is only exercised when `dealWorkspaceStates` in the verdict is above 0, and
-the runner reports that count but does not require it yet. A guard that never shows the denial is only caught while the
-run stays on that screen. Phone viewport and Arabic exploration are out of scope (the language toggle can still be
+deal workspace of a seeded deal looks right in states the run did not visit. Today **no deal is seeded**, so every
+deal-capable role (OWNER, MANAGER, SALES, ACCOUNTANT, SENIOR_ACCOUNTANT) ends CANNOT_RUN, which is the truthful result
+(RECEPTION cannot open deals). A guard that never shows the denial is only caught while the run stays on that screen,
+and a probe that never saw the denial heading is CANNOT_RUN. Phone viewport and Arabic exploration are out of scope (the language toggle can still be
 clicked at random). The run is not reproducible from a seed.
 
 ## Limits and next slices
@@ -176,7 +198,8 @@ One viewport (1024x768); no backend oracle.
 
 1. A deal page versus Sales & Profit report money check through a custom action.
 2. PR-time execution inside the trusted swarm.
-3. Require a deal workspace state once calibration shows the runs reach it.
+3. Seed a deal in the E2E bootstrap (separate backend-first PR, SCRUM-1177 deal seed fixture), open it directly as a
+   `deal-workspace` entry point, and restore the push trigger.
 4. Phone viewport and Arabic exploration.
 
 ## Sources

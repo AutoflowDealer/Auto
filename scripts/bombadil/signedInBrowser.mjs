@@ -137,12 +137,23 @@ export async function launchSignedInBrowser(input, deps) {
     if (!(await waitForDebugger(deps, debuggerUrl))) {
       throw new Error("Chrome did not open its debugger port");
     }
-    const orgId = await deps.seedSession({
-      debuggerUrl,
-      state,
-      baseUrl: base.origin,
-    });
-    deps.writeReady(opts.readyFile, JSON.stringify({ debuggerUrl, orgId }));
+    let session;
+    try {
+      session = await deps.seedSession({
+        debuggerUrl,
+        state,
+        baseUrl: base.origin,
+      });
+    } catch {
+      // Never forward the raw error: a Playwright call log can carry handshake
+      // URLs with __clerk_db_jwt (SCRUM-1177 review F4).
+      throw new Error("the signed-in session could not be established");
+    }
+    const { orgId, clerkUserId } = session;
+    deps.writeReady(
+      opts.readyFile,
+      JSON.stringify({ debuggerUrl, orgId, clerkUserId }),
+    );
     deps.log(`signed-in browser ready on ${debuggerUrl}`);
     await deps.waitForStop();
     return { orgId };
@@ -213,7 +224,12 @@ export const realLauncherDeps = {
       );
       const orgId = orgIdFromLanding(new URL(page.url()).pathname);
       if (!orgId) throw new Error("the session did not reach an organisation");
-      return orgId;
+      // The Clerk user the session belongs to (an identifier, not a credential).
+      await page.waitForFunction(() => Boolean(window.Clerk?.user?.id), undefined, {
+        timeout: 30_000,
+      });
+      const clerkUserId = await page.evaluate(() => window.Clerk?.user?.id ?? null);
+      return { orgId, clerkUserId };
     } finally {
       await browser.close();
     }
