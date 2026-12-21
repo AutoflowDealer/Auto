@@ -94,8 +94,10 @@ const sonarCoverageArgs = [
   // CI helpers (.cjs) under scripts/ are exercised by suites in scripts/, so
   // they are measured rather than left outside the report (SCRUM-293).
   "--coverage.include=scripts/**/*.cjs",
-  // SCRUM-426: the guardrail checker is release tooling with its own suite.
-  "--coverage.include=quality/**/*.mjs",
+  // SCRUM-426: the guardrail checker is release tooling with its own suite. Scoped to quality/guardrails/ because
+  // the trusted LCOV validator (scripts/validateLcovSources.cjs, run from main) refuses any other quality/ path,
+  // so quality/eslint/ (lint-rule tooling, SCRUM-1151) must stay out of the report this PR produces.
+  "--coverage.include=quality/guardrails/**/*.mjs",
   "--coverage.exclude=convex/_generated/**",
   "--coverage.exclude=**/*.test.ts",
   // node:test files (scripts/contractSkew/baselineIdentity.test.mjs) are test code, classified so in sonar-project.properties (SCRUM-866).
