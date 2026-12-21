@@ -241,6 +241,21 @@ describe("the first refusal each role meets at each stage", () => {
       }
       if (want.open) expect(new Set(readiness.checks.map((check) => check.key))).toEqual(new Set(CHECK_KEYS));
       else expect(readiness.checks).toEqual([]);
+      // SCRUM-526 / SCRUM-117: below the finance tier every reason is the one fixed sentence under its WITHHELD code with no params
+      // (toMatchObject above is a subset match and would not see a finance-only text or parameter leaking in alongside).
+      if (withheld) {
+        for (const check of readiness.checks) {
+          const served = check.reasonCode === null
+            ? { reason: null, reasonCode: null }
+            : { reason: "Detail withheld: finance access is required to see it.", reasonCode: `WITHHELD_${check.key}` };
+          expect(check, `${check.key} as ${role}`).toEqual({ key: check.key, status: check.status, ...(check.feeIds === undefined ? {} : { feeIds: check.feeIds }), ...served });
+        }
+        expect(readiness.unavailableReasonParams).toBeUndefined();
+        if (readiness.unavailableReasonCode !== null) {
+          expect(readiness.unavailableReasonCode).toBe("WITHHELD_UNAVAILABLE");
+          expect(readiness.unavailableReason).toBe("Detail withheld: finance access is required to see it.");
+        }
+      }
     });
 
     test.each(["owner", "manager", "accountant"] as const)("finalizeDeal as %s: first refusal, nothing written", async (role) => {
