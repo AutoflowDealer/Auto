@@ -263,6 +263,7 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "adInsightsDaily", index: "by_org" },
   { kind: "orgRows", table: "adCampaigns", index: "by_org" },
   { kind: "orgRows", table: "metaAdAccounts", index: "by_org" },
+  { kind: "orgRows", table: "metaAdConnections", index: "by_org" }, // SCRUM-1171 S2: sealed token row, deleted with the org
   // Keep the last step as a retention marker. Task alarm delivery history must survive org deletion.
   { kind: "retainTaskAlarmHistory" },
 ];

@@ -183,6 +183,7 @@ export const PURGE_IMPACT_MAP: Readonly<Record<string, PurgeImpactClass>> = {
   membershipOffboardingJobs: "NOT_APPLICABLE",
   memberships: "KEEP",
   metaAdAccounts: "NOT_APPLICABLE",
+  metaAdConnections: "NOT_APPLICABLE",
   mobileAppReleases: "NOT_APPLICABLE",
   mobilePushTokens: "NOT_APPLICABLE",
   notificationBroadcasts: "NOT_APPLICABLE",
