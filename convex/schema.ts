@@ -35,6 +35,7 @@ import { marketplaceRequestsTables } from "./schema/marketplaceRequests.schema";
 import { marketplaceListingsTables } from "./schema/marketplaceListings.schema";
 import { aiTables } from "./schema/ai.schema";
 import { manualJournalReversalTables } from "./schema/manualJournalReversal.schema";
+import { adsTables } from "./schema/ads.schema";
 
 // Keep these keys explicit so release and receipt guards can enumerate them from source.
 export default defineSchema({
@@ -250,4 +251,7 @@ export default defineSchema({
   aiProviderKeys: aiTables.aiProviderKeys,
   aiDrafts: aiTables.aiDrafts,
   aiAssistantProposals: aiTables.aiAssistantProposals,
+  metaAdAccounts: adsTables.metaAdAccounts,
+  adCampaigns: adsTables.adCampaigns,
+  adInsightsDaily: adsTables.adInsightsDaily,
 });

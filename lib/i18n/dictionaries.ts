@@ -36,6 +36,7 @@ import { scrum1083ErrorsEn, scrum1083ErrorsAr } from "./domains/scrum1083Errors"
 import { manualJournalScreenEn, manualJournalScreenAr } from "./domains/manualJournalScreen";
 import { cashBalanceApprovalErrorsEn, cashBalanceApprovalErrorsAr } from "./domains/cashBalanceApprovalErrors";
 import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance";
+import { adsEn, adsAr } from "./domains/ads";
 
 export type Locale = "en" | "ar";
 
@@ -82,6 +83,7 @@ const en = {
   ...manualJournalScreenEn,
   ...cashBalanceApprovalErrorsEn,
   ...cashDealBalanceEn,
+  ...adsEn,
 };
 
 /**
@@ -147,6 +149,7 @@ const ar: Record<keyof typeof en, string> = {
   ...manualJournalScreenAr,
   ...cashBalanceApprovalErrorsAr,
   ...cashDealBalanceAr,
+  ...adsAr,
 };
 
 export const dictionaries = {

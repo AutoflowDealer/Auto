@@ -1,5 +1,6 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
+import { orgAdsSettingsValidator } from "./ads.schema";
 
 export const dealerConfigurationTables = {
   orgSettings: defineTable({
@@ -141,6 +142,8 @@ export const dealerConfigurationTables = {
     // selection begun on an earlier attempt cannot promote a later attempt's credentials
     // even when the user, Page and token are identical. Server-only; cleared with them.
     facebookPendingAttemptId: v.optional(v.string()),
+    // SCRUM-1171: ads dashboard settings (target cost per sold car, USD rate, AI summary switch).
+    ads: v.optional(orgAdsSettingsValidator),
   })
     .index("by_org", ["orgId"])
     .index("by_instagram_business_account_id", ["instagramBusinessAccountId"])
