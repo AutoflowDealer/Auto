@@ -52,5 +52,8 @@ export function localizeFinanceCockpitError(
   const legacyKey =
     (scope === "settlement-advice" ? settlementAdviceRefusalKey(error.data, message) : undefined) ??
     legacyRefusalKeys.get(message);
-  return t(legacyKey ?? "UnexpectedError");
+  // An unmapped server refusal names what to change; before this module the
+  // call sites showed it word for word, so it still does rather than turning
+  // into the generic "unexpected error" text.
+  return legacyKey ? t(legacyKey) : message;
 }

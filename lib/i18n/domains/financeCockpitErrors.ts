@@ -61,6 +61,10 @@ export const financeCockpitLegacyRefusals = defineBilingualMessages({
     "This is a lease, and the leasing provider is not recorded anywhere on the deal — so a payment to the supplier could not be attributed to anyone. Settle through the dealership until the provider is recorded.",
     "هذه صفقة تأجير، ولم تُسجّل فيها جهة التأجير التي ستدفع للمورد. أجرِ التسوية عبر المعرض إلى أن تُسجّل الجهة.",
   ],
+  FinanceSettlementRouteFixedAfterHandover: [
+    "The vehicle has already been handed over to the customer, so the settlement route can no longer be changed. The first-payment check at handover was made against the route recorded then.",
+    "سُلّمت المركبة إلى العميل بالفعل، لذلك لم يعد بالإمكان تغيير مسار التسوية. أُجري فحص الدفعة الأولى عند التسليم وفق المسار المسجّل حينها.",
+  ],
   FinanceSettlementRouteUnnamedProvider: [
     "The finance provider on this deal is not named, so a payment to the supplier could not be attributed to anyone. Record the provider on the quote, then choose this route.",
     "جهة التمويل التي ستدفع للمورد غير مسمّاة في هذه الصفقة. سجّل الجهة في عرض السعر، ثم اختر هذا المسار.",
