@@ -114,7 +114,7 @@ describe("view:ads_performance (SCRUM-1171 D7)", () => {
         roleId,
         permissions: [PERMISSIONS.MANAGE_USERS, ADS],
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/Only the organization owner can perform this action/);
     const stored = await t.run((ctx) => ctx.db.get(roleId));
     expect(stored?.permissions).not.toContain(ADS);
   });
