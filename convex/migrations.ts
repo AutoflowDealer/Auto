@@ -22,13 +22,8 @@ import {
   SOCIAL_PLATFORMS,
   type SocialPlatform,
 } from "./utils/materialization";
-import { ALL_PERMISSIONS, isSystemOwnerRole, normalizeRoleName, SYSTEM_OWNER_ROLE_NAME } from "./utils/permissions";
-import {
-  hasActiveDepositHold,
-  hasActiveReservationHold,
-  syncVehicleHoldStatus,
-  resolveHoldTargetStatus,
-} from "./utils/depositHelpers";
+import { ALL_PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
+import { resolveVehicleHoldTarget, syncVehicleHoldStatus } from "./utils/depositHelpers";
 
 export const backfillPermissions = internalMutation({
   args: {},
@@ -37,7 +32,11 @@ export const backfillPermissions = internalMutation({
     const roles = await ctx.db.query("roles").collect();
 
     for (const role of roles) {
-      if (isSystemOwnerRole(role) || normalizeRoleName(role.name) === SYSTEM_OWNER_ROLE_NAME) {
+      // SCRUM-413 S413B-3: only a row that ALREADY qualifies as the system owner
+      // (flag, or the frozen fallback, read before this write) is treated as the
+      // owner. Granting every permission to a merely OWNER-named row would hand
+      // it the frozen set and promote it through the fallback.
+      if (isSystemOwnerRole(role)) {
         // Owner gets all permissions
         await ctx.db.patch(role._id, {
           permissions: ALL_PERMISSIONS,
@@ -1168,26 +1167,7 @@ export const reconcileVehicleHolds = internalMutation({
     const released: Array<{ vehicleId: string; from: string; to: string }> = [];
 
     for (const vehicle of vehicles) {
-      if (vehicle.isDeleted) continue;
-
-      const hasHold =
-        (await hasActiveDepositHold(ctx, vehicle._id)) ||
-        (await hasActiveReservationHold(ctx, { orgId: args.orgId, vehicleId: vehicle._id }));
-
-      // Ask the hold state machine itself what it would do, rather than
-      // re-deriving it here. The previous flat RESERVED/AVAILABLE pair drifted
-      // from `syncVehicleHoldStatus` in two ways: it could not see that a
-      // SOURCING car with a live hold needs promoting (so the one migration
-      // meant to repair hold drift skipped exactly the rows that produced this
-      // bug), and it printed "to: AVAILABLE" for a released hold that now
-      // restores `preHoldStatus` — a dry run that disagreed with the write.
-      //
-      // A null target means "leave it alone", which is what keeps SOLD and
-      // ARCHIVED out (a sold car is not "unheld", and re-listing one because
-      // its sale row was deleted would be worse than the inconsistency being
-      // fixed), along with IN_INSPECTION/IN_REPAIR and any unheld SOURCING car
-      // that is simply still on order.
-      const target = resolveHoldTargetStatus(vehicle, hasHold);
+      const target = await resolveVehicleHoldTarget(ctx, vehicle);
       if (target === null || vehicle.status === target) continue;
 
       released.push({ vehicleId: vehicle._id.toString(), from: vehicle.status, to: target });

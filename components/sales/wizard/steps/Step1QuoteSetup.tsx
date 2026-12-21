@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { useQuery, useMutation } from "convex/react";
-import { ConvexError } from "convex/values";
+import { GENERIC_ERROR_MESSAGE, getLocalizedErrorMessage } from "@/lib/errors";
 import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import { Id, Doc } from "@/convex/_generated/dataModel";
@@ -21,16 +21,18 @@ import { Badge } from "@/components/ui/badge";
 
 import { ArrowRight, Banknote, CreditCard, TrendingUp, ShieldAlert, CheckCircle2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import VehiclePicker from "../components/VehiclePicker";
+import VehiclePicker, { type SourceVehicleData } from "../components/VehiclePicker";
 import { VehicleLineItemsPicker } from "../components/VehicleLineItemsPicker";
-import type { VehicleLineItem } from "../types";
+import { usePickerAvailability } from "../hooks/usePickerAvailability";
+import type { VehicleLineItem, WizardLaunchSeed } from "../types";
 import { FinancePanel } from "../components/FinancePanel";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useCurrency } from "@/hooks/useCurrency";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { VehicleCostBar } from "../components/VehicleCostBar";
+import { useProfitApproval } from "@/components/sales/ProfitApprovalNotice";
 import { translateCustomerStatusLabel } from "@/lib/i18n/defaultLabels";
 import {
   isRequestedFinancingTermValid,
@@ -39,6 +41,23 @@ import {
 
 export type Step1Values = z.infer<typeof step1Schema>;
 
+/**
+ * SCRUM-868 P2: a sourced vehicle names its supplier by master id only. The display name the
+ * picker keeps for the screen is dropped here, and the server writes the stored snapshot.
+ */
+function toCreateSourcedArgs(
+  orgId: Id<"organizations">,
+  data: SourceVehicleData,
+  translate: (key: string) => string,
+) {
+  const { sourcedFromName: _displayName, sourcedSupplierId, ...vehicle } = data;
+  if (!sourcedSupplierId) throw new Error(translate("SupplierPickerRequired"));
+  return { orgId, ...vehicle, sourcedSupplierId };
+}
+
+/** The one vehicleId error that choosing a finance company answers. */
+const COMPANY_REQUIRED_ERROR = "companyRequired";
+
 // ─────────────────────────────────────────────────────────────
 // Props
 // ─────────────────────────────────────────────────────────────
@@ -46,6 +65,8 @@ export type Step1Values = z.infer<typeof step1Schema>;
 interface Step1QuoteSetupProps {
   paymentType: PaymentType;
   initialData: WizardData;
+  /** SCRUM-746: opens the picker's "source a vehicle" form pre-filled (the "source another like this" launch). Not part of the persisted draft. */
+  initialSourceData?: WizardLaunchSeed["sourceLikeVehicle"];
   onNext: (data: WizardData) => void;
 }
 
@@ -56,11 +77,12 @@ interface Step1QuoteSetupProps {
 export default function Step1QuoteSetup({
   paymentType,
   initialData,
+  initialSourceData,
   onNext,
 }: Step1QuoteSetupProps) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
-  const currency = useCurrency();
+  const currency = useMoneyDisplay();
 
   const isCash = paymentType === "CASH";
 
@@ -88,17 +110,30 @@ export default function Step1QuoteSetup({
     initialData.customerStatuses || []
   );
 
+  // An edit that changes the offers clears the chosen company. Say so, rather
+  // than let Next fail later with no visible cause (SCRUM-628 F-26).
+  const [companyResetByEdit, setCompanyResetByEdit] = useState(false);
+  const resetCompanySelection = () => {
+    if (selectedCompanyId !== undefined) setCompanyResetByEdit(true);
+    setSelectedCompanyId(undefined);
+  };
+
   const toggleStatus = (id: string) => {
     setCustomerStatuses((prev) =>
       prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]
     );
-    setSelectedCompanyId(undefined); // Reset selection when requirements change
+    resetCompanySelection(); // Reset selection when requirements change
   };
 
-  const customerStatusOptions = useQuery(
-    api.orgCustomerStatuses.list,
+  // Undefined while loading: "none configured" is only true once the list has
+  // loaded empty (SCRUM-628 F-12).
+  const customerStatusRows = useQuery(
+    api.orgCustomerStatuses.listForQuotes,
     activeOrgId ? { orgId: activeOrgId } : "skip"
-  )?.filter((s: Doc<"orgCustomerStatuses">) => s.isActive) ?? [];
+  );
+  const customerStatusesLoading = customerStatusRows === undefined;
+  const customerStatusOptions =
+    customerStatusRows ?? [];
 
   const financeCompanies = useQuery(
     api.finance.listCompanies,
@@ -127,13 +162,16 @@ export default function Step1QuoteSetup({
     () => [...(availableVehicles ?? []), ...(sourcingVehicles ?? [])],
     [availableVehicles, sourcingVehicles]
   );
+  // SCRUM-636: the hold badge comes from the server, never from vehicle.status.
+  const pickerVehicleIds = useMemo(() => allPickerVehicles.map((v) => String(v._id)), [allPickerVehicles]);
+  const pickerAvailability = usePickerAvailability(activeOrgId, pickerVehicleIds);
   const nonSelectableVehicles = useMemo(() => {
     const pickerIds = new Set(allPickerVehicles.map((v) => v._id));
     return (otherStatusVehicles ?? []).filter((v) => !pickerIds.has(v._id));
   }, [allPickerVehicles, otherStatusVehicles]);
   const createSourced = useMutation(api.vehicles.createSourced);
 
-  const form = useForm<Step1Values>({
+  const form = useForm<z.input<typeof step1Schema>, unknown, Step1Values>({
     resolver: zodResolver(step1Schema),
     defaultValues: {
       vehicleId: initialData.vehicleId,
@@ -143,6 +181,17 @@ export default function Step1QuoteSetup({
       termMonths: initialData.termMonths || 84,
     },
   });
+
+  const selectCompany = (id: string) => {
+    setSelectedCompanyId(id);
+    setCompanyResetByEdit(false);
+    // Only the "pick a company" error is answered by picking one; a company's
+    // own refusal (status not accepted, fees missing) stays until Next re-checks.
+    // Matched by type, not text: the message changes with the language.
+    if (form.getFieldState("vehicleId").error?.type === COMPANY_REQUIRED_ERROR) {
+      form.clearErrors("vehicleId");
+    }
+  };
 
   const watchedVehicleId = form.watch("vehicleId");
   const watchedPrice = form.watch("vehiclePrice");
@@ -167,7 +216,7 @@ export default function Step1QuoteSetup({
       "vehiclePrice",
       items.reduce((sum, item) => sum + (item.unitPrice || 0), 0)
     );
-    setSelectedCompanyId(undefined);
+    resetCompanySelection();
   };
 
   // Resolve against the merged picker list, not just AVAILABLE stock — a sourced
@@ -175,20 +224,30 @@ export default function Step1QuoteSetup({
   // `availableVehicles` alone left `selectedVehicle` undefined for sourced cars,
   // so the whole quote (make, VIN, price, minimum profit, notes) rendered empty.
   const selectedVehicle = allPickerVehicles.find((v: Doc<"vehicles">) => v._id === watchedVehicleId);
-  const minimumProfit = selectedVehicle?.minimumProfit || 0;
-  const isProfitBelowMinimum = !isCash && watchedVehicleId && Number(watchedProfit) < minimumProfit;
 
-  const pendingApproval = useQuery(api.approvals.checkPendingApproval,
-    activeOrgId && watchedVehicleId
-      ? { orgId: activeOrgId, vehicleId: watchedVehicleId as Id<"vehicles"> }
-      : "skip"
-  );
+  // SCRUM-260: the server decides. The quote is saved at base + profit (see
+  // quotePayload.ts), and a manager approves exactly that price, so the gate
+  // asks the backend about that price. `blocked` holds Next disabled while the
+  // verdict loads, so it never flickers enabled on a below-minimum deal.
+  const quotedPrice = (Number(watchedPrice) || 0) + (Number(watchedProfit) || 0);
+  // SCRUM-609 F-25: a financed quote needs something left to finance; the
+  // server refuses this case, so stop here instead of at Generate.
+  const downPaymentCoversPrice =
+    paymentType === "INSTALLMENT" &&
+    quotedPrice > 0 &&
+    !((Number(watchedDown) || 0) < quotedPrice);
+  const profitApproval = useProfitApproval({
+    orgId: activeOrgId,
+    vehicleId: watchedVehicleId as Id<"vehicles"> | undefined,
+    salePrice: quotedPrice,
+    enabled: !isCash,
+    livenessOnly: isCash,
+  });
+  const profitVerdict = profitApproval.verdict?.status === "INVALID" ? undefined : profitApproval.verdict;
+  const isBlockedByProfit = profitApproval.blocked;
 
   const requestProfitApproval = useMutation(api.approvals.requestProfitApproval);
   const [isRequesting, setIsRequesting] = useState(false);
-
-  const hasValidApproval = pendingApproval?.status === "APPROVED" && Number(watchedProfit) >= pendingApproval.requestedProfit;
-  const isBlockedByProfit = isProfitBelowMinimum && !hasValidApproval;
 
   const handleRequestApproval = async () => {
     if (!activeOrgId || !watchedVehicleId) return;
@@ -197,8 +256,7 @@ export default function Step1QuoteSetup({
       await requestProfitApproval({
         orgId: activeOrgId,
         vehicleId: watchedVehicleId as Id<"vehicles">,
-        requestedProfit: Number(watchedProfit) || 0,
-        minimumProfit: minimumProfit,
+        salePrice: quotedPrice,
         wizardSnapshot: {
           paymentType,
           vehiclePrice: Number(watchedPrice) || 0,
@@ -219,11 +277,11 @@ export default function Step1QuoteSetup({
       // indication the request had not been sent. Three E2E specs failed on
       // exactly that and could not report why.
       console.error("requestProfitApproval failed", error);
-      toast.error(
-        error instanceof ConvexError && typeof error.data === "string"
-          ? error.data
-          : "Could not send the approval request. Please try again."
-      );
+      // SCRUM-682: coded refusals are translated and transport/validation noise
+      // collapses to a translated, request-specific fallback. A plain-string
+      // server refusal is still shown as the server wrote it (follow-up: code it).
+      const message = getLocalizedErrorMessage(error, t);
+      toast.error(message === GENERIC_ERROR_MESSAGE ? t("WizardProfitApprovalRequestFailed") : message);
     } finally {
       setIsRequesting(false);
     }
@@ -231,9 +289,15 @@ export default function Step1QuoteSetup({
 
   const onSubmit = (values: Step1Values) => {
     if (paymentType === "INSTALLMENT") {
+      if (downPaymentCoversPrice) {
+        form.setFocus("downPayment");
+        return;
+      }
+
       if (!selectedCompanyId) {
         form.setError("vehicleId", {
-          message: "Please select a financing company",
+          type: COMPANY_REQUIRED_ERROR,
+          message: t("PleaseSelectFinanceCompany" as any),
         });
         return;
       }
@@ -280,7 +344,7 @@ export default function Step1QuoteSetup({
 
         const matchingStatuses = matchingCustomerEligibilityStatusIds(
           customerStatuses,
-          selectedCompany.acceptedStatuses?.map(String)
+          selectedCompany.acceptedStatuses?.map((status) => String(status))
         );
         if (matchingStatuses.length === 0) {
           form.setError("vehicleId", {
@@ -344,6 +408,7 @@ export default function Step1QuoteSetup({
 
     onNext({
       ...values,
+      leadId: initialData.leadId,
       vehicleItems: isCash && vehicleItems.length > 1 ? vehicleItems : undefined,
       selectedCompanyId,
       manualProfitRate,
@@ -401,33 +466,33 @@ export default function Step1QuoteSetup({
                 {isCash ? (
                   <VehicleLineItemsPicker
                     vehicles={allPickerVehicles}
+                    availability={pickerAvailability}
                     nonSelectableVehicles={nonSelectableVehicles}
                     items={vehicleItems}
                     onChange={handleVehicleItemsChange}
                     onSourceVehicle={async (data) => {
                       if (!activeOrgId) throw new Error("No org selected");
-                      return await createSourced({ orgId: activeOrgId, ...data });
+                      return await createSourced(toCreateSourcedArgs(activeOrgId, data, t as (key: string) => string));
                     }}
+                    initialSourceData={initialSourceData}
                   />
                 ) : (
                   <VehiclePicker
                     vehicles={allPickerVehicles}
+                    availability={pickerAvailability}
                     nonSelectableVehicles={nonSelectableVehicles}
                     value={field.value}
                     onChange={(id, price) => {
                       field.onChange(id);
                       form.setValue("vehiclePrice", price);
-                      setSelectedCompanyId(undefined);
+                      resetCompanySelection();
                     }}
                     onSourceVehicle={async (data) => {
                       if (!activeOrgId) throw new Error("No org selected");
-                      const newId = await createSourced({
-                        orgId: activeOrgId,
-                        ...data,
-                      });
+                      const newId = await createSourced(toCreateSourcedArgs(activeOrgId, data, t as (key: string) => string));
                       return newId;
                     }}
-                    initialSourceData={initialData.sourceLikeVehicle}
+                    initialSourceData={initialSourceData}
                   />
                 )}
               </FormControl>
@@ -441,7 +506,6 @@ export default function Step1QuoteSetup({
           <VehicleCostBar
             vehicleId={selectedVehicle._id}
             purchasePrice={selectedVehicle.purchasePrice}
-            salePrice={Number(watchedPrice) || selectedVehicle.sellingPrice}
           />
         )}
 
@@ -466,7 +530,7 @@ export default function Step1QuoteSetup({
                     disabled={isCash && vehicleItems.length > 1}
                     onChange={(e) => {
                       field.onChange(e);
-                      setSelectedCompanyId(undefined);
+                      resetCompanySelection();
                     }}
                   />
                 </FormControl>
@@ -496,7 +560,7 @@ export default function Step1QuoteSetup({
                         {...field}
                         onChange={(e) => {
                           field.onChange(e);
-                          setSelectedCompanyId(undefined);
+                          resetCompanySelection();
                         }}
                       />
                     </FormControl>
@@ -511,8 +575,20 @@ export default function Step1QuoteSetup({
                   <FormItem>
                     <FormLabel>{t("DownPayment" as any)}</FormLabel>
                     <FormControl>
-                      <Input type="number" {...field} />
+                      <Input
+                        type="number"
+                        {...field}
+                        // Only set when true: an explicit `undefined` would override
+                        // FormControl's aria-invalid for schema errors (Slot merge order).
+                        {...(downPaymentCoversPrice ? { "aria-invalid": true } : {})}
+                      />
                     </FormControl>
+                    {downPaymentCoversPrice && (
+                      <p role="alert" className="text-sm font-medium text-destructive">
+                        {t("DownPaymentMustBeBelowPrice" as any)}
+                      </p>
+                    )}
+                    <FormMessage />
                   </FormItem>
                 )}
               />
@@ -531,7 +607,7 @@ export default function Step1QuoteSetup({
                         {...field}
                         onChange={(e) => {
                           field.onChange(e);
-                          setSelectedCompanyId(undefined);
+                          resetCompanySelection();
                         }}
                       />
                     </FormControl>
@@ -549,13 +625,17 @@ export default function Step1QuoteSetup({
             <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
               {t("CustomerStatusReqs")}
             </label>
-            {customerStatusOptions.length === 0 ? (
+            {customerStatusesLoading ? (
+              <p className="text-sm text-muted-foreground" aria-busy="true">
+                {t("CustomerStatusesLoading" as any)}
+              </p>
+            ) : customerStatusOptions.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {t("NoCustomerStatusesConfigured" as any) ?? "No customer statuses configured yet — set them up in Finance Settings."}
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
-                {customerStatusOptions.map((option: Doc<"orgCustomerStatuses">) => (
+                {customerStatusOptions.map((option) => (
                   <div key={option._id} className="flex items-center gap-2 rounded-md border p-4">
                     <Checkbox
                       id={`status-${option._id}`}
@@ -576,7 +656,24 @@ export default function Step1QuoteSetup({
         )}
 
         {/* Finance panel */}
-        {!isCash && (
+        {!isCash && downPaymentCoversPrice && (
+          <p
+            data-testid="finance-panel-blocked"
+            className="rounded-xl border border-dashed px-4 py-6 text-center text-sm text-muted-foreground"
+          >
+            {t("FinanceOptionsAwaitValidDownPayment" as any)}
+          </p>
+        )}
+        {!isCash && !downPaymentCoversPrice && companyResetByEdit && !selectedCompanyId && (
+          <p
+            role="status"
+            data-testid="finance-company-reset-notice"
+            className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-300"
+          >
+            {t("FinanceCompanyResetByEdit" as any)}
+          </p>
+        )}
+        {!isCash && !downPaymentCoversPrice && (
           <FinancePanel
             vehicleId={watchedVehicleId}
             vehiclePrice={Number(watchedPrice) || 0}
@@ -584,7 +681,7 @@ export default function Step1QuoteSetup({
             downPayment={Number(watchedDown) || 0}
             termMonths={Number(watchedTerm) || 0}
             selectedCompanyId={selectedCompanyId}
-            onSelectCompany={setSelectedCompanyId}
+            onSelectCompany={selectCompany}
             customerStatuses={customerStatuses}
             manualProfitRate={manualProfitRate}
             manualInsuranceRate={manualInsuranceRate}
@@ -599,51 +696,70 @@ export default function Step1QuoteSetup({
           />
         )}
 
-        {/* Approval Alert */}
-        {isBlockedByProfit && (
+        {/* SCRUM-641: Next is held disabled for a deleted car; say why, in the verified server wording. */}
+        {profitVerdict?.status === "VEHICLE_DELETED" && (
           <Alert variant="destructive" className="bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400">
             <ShieldAlert className="h-4 w-4" />
-            <AlertTitle>Approval Required</AlertTitle>
-            <AlertDescription className="mt-2 flex flex-col gap-3 items-start">
-              <p>The desired profit ({currency.format(Number(watchedProfit))}) is below the minimum required profit for this vehicle ({currency.format(minimumProfit)}).</p>
+            <AlertDescription>{t("ServerError_VEHICLE_DELETED" as any)}</AlertDescription>
+          </Alert>
+        )}
 
-              {pendingApproval?.status === "PENDING" && pendingApproval.requestedProfit === Number(watchedProfit) ? (
+        {/* Approval Alert */}
+        {profitVerdict && (profitVerdict.status === "REQUIRED" || profitVerdict.status === "PENDING" || profitVerdict.status === "REJECTED") && (
+          <Alert variant="destructive" className="bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400">
+            <ShieldAlert className="h-4 w-4" />
+            <AlertTitle>{t("WizardProfitApprovalRequiredTitle")}</AlertTitle>
+            <AlertDescription className="mt-2 flex flex-col gap-3 items-start">
+              <p>
+                {t("WizardProfitApprovalRequiredBody")
+                  .replace("{margin}", currency.format(profitVerdict.margin))
+                  .replace("{minimum}", currency.format(profitVerdict.minimumProfit))}
+              </p>
+
+              {profitVerdict.status === "PENDING" ? (
                 <div className="flex items-center gap-2 text-yellow-600 dark:text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-md text-sm font-medium">
-                  Approval request is currently pending. Please wait for a manager.
-                </div>
-              ) : pendingApproval?.status === "REJECTED" && pendingApproval.requestedProfit === Number(watchedProfit) ? (
-                <div className="flex items-center gap-2 text-red-600 dark:text-red-400 bg-red-500/10 px-3 py-1.5 rounded-md text-sm font-medium">
-                  Your request for this profit amount was rejected. Please increase the profit or request again.
+                  {t("WizardProfitApprovalPending")}
                 </div>
               ) : (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  onClick={handleRequestApproval}
-                  disabled={isRequesting}
-                >
-                  {isRequesting ? "Requesting..." : "Request Profit Approval"}
-                </Button>
+                <>
+                  {/* A rejection closes that request, not the price: the
+                      salesperson may change the price or ask again. */}
+                  {profitVerdict.status === "REJECTED" ? (
+                    <div className="flex items-center gap-2 text-red-600 dark:text-red-400 bg-red-500/10 px-3 py-1.5 rounded-md text-sm font-medium">
+                      {t("WizardProfitApprovalRejected")}
+                    </div>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleRequestApproval}
+                    disabled={isRequesting}
+                  >
+                    {isRequesting
+                      ? t("WizardProfitApprovalRequesting")
+                      : t("WizardProfitApprovalRequestAction")}
+                  </Button>
+                </>
               )}
             </AlertDescription>
           </Alert>
         )}
-        {hasValidApproval && isProfitBelowMinimum && (
+        {profitVerdict?.status === "APPROVED" && (
           <Alert className="bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-            <AlertTitle>Profit Approved</AlertTitle>
+            <AlertTitle>{t("WizardProfitApprovedTitle")}</AlertTitle>
             <AlertDescription>
-              Your requested profit of {currency.format(pendingApproval.requestedProfit)} was approved by management. You may proceed.
+              {t("WizardProfitApprovedBody").replace("{margin}", currency.format(profitVerdict.margin))}
             </AlertDescription>
           </Alert>
         )}
 
         {/* Footer */}
         <div className="flex justify-end pt-4 border-t">
-          <Button type="submit" disabled={!!isBlockedByProfit} className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white shadow-md hover:shadow-lg transition-all rounded-full px-8 h-12">
+          <Button type="submit" disabled={isBlockedByProfit} className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 text-white shadow-md hover:shadow-lg transition-all rounded-full px-8 h-12">
             {t("Next" as any)}
-            <ArrowRight className="w-4 h-4 ms-2" />
+            <ArrowRight className="w-4 h-4 ms-2 rtl:-scale-x-100" />
           </Button>
         </div>
       </form>

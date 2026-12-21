@@ -1,9 +1,26 @@
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { registerHandover } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
+
+// SCRUM-760 ruling 11 legacy-collection-refund opt-out: this suite drives the legacy collection REFUND request and approval
+// (collections.requestApproval / respondToApproval) as a FIXTURE or as the behaviour that returns when that door is activated.
+// The narrow pilot blocks the door by default, so the block is off here. The shipped state is asserted in
+// convex/legacyCollectionRefundContainment.test.ts; the census in scripts/legacyCollectionRefundOptOutCensus.test.ts allows only
+// the files listed there.
+vi.mock("./utils/legacyCollectionRefundContainment", async (importOriginal) =>
+  (await import("../test-utils/legacyCollectionRefundSwitches")).openLegacyCollectionRefund(await importOriginal()));
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -82,6 +99,11 @@ async function seedPhase0Dealer() {
   const customerId = await t.run((ctx) =>
     ctx.db.insert("customers", { orgId, firstName: "Dana", lastName: "Saleh" })
   );
+  const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Cheque receipt bank", currency: "JOD", openingBalanceMinor: 0,
+    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
 
   return {
     t,
@@ -91,6 +113,7 @@ async function seedPhase0Dealer() {
     approverId,
     vehicleId,
     customerId,
+    bankAccountId,
     asUser: t.withIdentity({ subject: "phase0_user", clerkId: "phase0_user" }),
     asApprover: t.withIdentity({ subject: "phase0_approver", clerkId: "phase0_approver" }),
   };
@@ -175,6 +198,7 @@ describe("Phase 0 financial safety controls", () => {
       expectedDate: Date.now(),
     });
 
+    await confirmCashNoCosts({ salesperson: asUser, approver: asApprover, api, orgId, applicationId });
     const firstSaleId = await asUser.mutation(api.applications.finalizeDeal, {
       orgId,
       applicationId,
@@ -211,13 +235,13 @@ describe("Phase 0 financial safety controls", () => {
       termMonths: 0,
     });
 
-    const firstDepositId = await asUser.mutation(api.deposits.create, {
+    const firstDepositId = await asUser.mutation(api.deposits.create, { method: "CASH",
       orgId,
       quoteId,
       amount: 1000,
       idempotencyKey: "deposit-submit-1",
     });
-    const secondDepositId = await asUser.mutation(api.deposits.create, {
+    const secondDepositId = await asUser.mutation(api.deposits.create, { method: "CASH",
       orgId,
       quoteId,
       amount: 1000,
@@ -275,7 +299,7 @@ describe("Phase 0 financial safety controls", () => {
   });
 
   test("duplicate_cheque_clear_key_posts_cheque_payment_once", async () => {
-    const { t, orgId, customerId, asUser } = await seedPhase0Dealer();
+    const { t, orgId, customerId, bankAccountId, asUser } = await seedPhase0Dealer();
     const receivableId = await asUser.mutation(api.collections.createReceivable, {
       idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -299,11 +323,13 @@ describe("Phase 0 financial safety controls", () => {
     const firstPaymentId = await asUser.mutation(api.collections.clearCheque, {
       orgId,
       chequeId,
+      bankAccountId,
       idempotencyKey: "cheque-clear-1",
     });
     const secondPaymentId = await asUser.mutation(api.collections.clearCheque, {
       orgId,
       chequeId,
+      bankAccountId,
       idempotencyKey: "cheque-clear-1",
     });
 
@@ -552,3 +578,10 @@ describe("Phase 0 financial safety controls", () => {
     ).rejects.toThrow(/vehicle not found/i);
   });
 });
+
+// RT11-DOORS: historical lifecycle mechanics with the pilot doors explicitly open.
+// Shipped-state refusals and controls live in rt11DoorContainment.test.ts.
+vi.mock("./utils/rt11DoorContainment", async (importOriginal) =>
+  (await import("../test-utils/rt11DoorSwitches")).openRt11Doors(
+    await importOriginal<typeof import("./utils/rt11DoorContainment")>()
+  ));

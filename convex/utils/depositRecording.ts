@@ -4,6 +4,7 @@ import { MutationCtx } from "../_generated/server";
 import { hookDepositReceived } from "../accounting/workflowHooks";
 import { createCanonicalPayment } from "../subledger";
 import { scaleForCurrency, toMinorUnits } from "./money";
+import { requireActiveBankInCurrency } from "./bankAccountGuards";
 
 export const depositMethodValidator = v.union(
   v.literal("CASH"),
@@ -15,6 +16,17 @@ export const depositMethodValidator = v.union(
 );
 
 export type DepositMethod = "CASH" | "BANK_TRANSFER" | "PAYMENT_LINK" | "CARD" | "CHEQUE" | "OTHER";
+
+/**
+ * Every recorded deposit's payment carries the reference `Deposit <id>`. It is a
+ * machine key (`deposits.ts` matches payments on it), not anything an operator
+ * wrote, so a screen must not present it as a receipt number (SCRUM-629 F-23).
+ * Returns the reference only when a person could have written it.
+ */
+export function displayableDepositReference(reference: string | undefined): string | undefined {
+  if (reference === undefined || /^Deposit [a-z0-9]+$/.test(reference)) return undefined;
+  return reference;
+}
 
 export function normalizeCurrency(currency: string): string {
   const normalized = currency.trim().toUpperCase();
@@ -42,11 +54,22 @@ export function amountToMinorOrThrow(amount: number, currency: string, label = "
   return amountMinor;
 }
 
-export function methodOrDefault(method?: DepositMethod): DepositMethod {
+/**
+ * SCRUM-445 — a deposit's payment method is ASKED, never defaulted. The method
+ * picks the ledger account the money is debited to, so a silent CASH default
+ * books a bank transfer into the cash drawer. The refusal names the next step,
+ * which also covers an older client that still omits the field.
+ */
+export function requireDepositMethod(method?: DepositMethod): DepositMethod {
+  if (method === undefined) {
+    throw new ConvexError(
+      "Choose how the deposit was received (cash, bank transfer, card, cheque or payment link) and try again. If this screen does not offer a method, update the app."
+    );
+  }
   if (method === "OTHER") {
     throw new ConvexError("Select a specific payment method — OTHER is not accepted for a deposit.");
   }
-  return method ?? "CASH";
+  return method;
 }
 
 export async function recordHeldDeposit(
@@ -61,6 +84,7 @@ export async function recordHeldDeposit(
     amountMinor: number;
     currency: string;
     method: DepositMethod;
+    bankAccountId?: Id<"bankAccounts">;
     actorId: Id<"users">;
     now?: number;
     notes?: string;
@@ -93,6 +117,24 @@ export async function recordHeldDeposit(
     usesVehicleHoldRows: boolean;
   },
 ): Promise<Id<"deposits">> {
+  // The event is queued after the operational deposit is written. Validate its
+  // physical bank here so a bank-funded deposit cannot be committed without a
+  // postable bank journal. An uncaught refusal rolls back the caller's mutation.
+  const bankMethod = args.method === "BANK_TRANSFER" || args.method === "CARD";
+  if (args.method === "PAYMENT_LINK") {
+    throw new ConvexError("Payment-link deposits are unavailable during the pilot.");
+  }
+  if (bankMethod) {
+    await requireActiveBankInCurrency(ctx, {
+      orgId: args.orgId,
+      bankAccountId: args.bankAccountId,
+      currency: args.currency,
+      missingMessage: "Choose the physical bank that received this deposit.",
+      currencySubject: "deposit",
+    });
+  } else if (args.bankAccountId) {
+    throw new ConvexError("This deposit method cannot name a physical bank account.");
+  }
   const now = args.now ?? Date.now();
   const [vehicle, customer] = await Promise.all([
     ctx.db.get(args.vehicleId),
@@ -153,6 +195,7 @@ export async function recordHeldDeposit(
     method: args.method,
     amount: args.amount,
     paymentDate: now,
+    paymentDateKind: "instant",
     status: "POSTED",
     idempotencyKey: args.idempotencyKey,
     reference: `Deposit ${depositId}`,
@@ -185,6 +228,7 @@ export async function recordHeldDeposit(
     amountMinor: args.amountMinor,
     currency: args.currency,
     paymentMethod: args.method,
+    bankAccountId: args.bankAccountId,
     actorId: args.actorId,
     occurredAt: now,
   });

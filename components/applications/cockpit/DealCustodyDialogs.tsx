@@ -1,4 +1,5 @@
 "use client";
+import { isRt11DoorDisabled } from "@/convex/utils/rt11DoorContainment";
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
@@ -9,8 +10,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
+import { isChosenMethod } from "@/components/payments/paymentMethod";
+import { busyCloseGuard } from "@/components/ui/busyCloseGuard";
 import type { Id } from "@/convex/_generated/dataModel";
 import { economicDateInputToMs, economicTodayDateInput } from "@/lib/dateInput";
+import { parseTypedAmount } from "@/lib/moneyDisplay";
 import {
   Dialog,
   DialogContent,
@@ -61,6 +65,7 @@ export type CustodyMovementValues = Readonly<{
   intentId: string;
   amountMinor: number;
   method: PaymentMethod;
+  bankAccountId?: Id<"bankAccounts">;
   reference?: string;
   occurredAt?: number;
   note?: string;
@@ -70,13 +75,16 @@ export type CustodyMovementValues = Readonly<{
 
 /** Major-unit text → minor integer, or null when it is not a positive finite figure. */
 export function parseMajorToMinor(text: string, scale: number): number | null {
-  const parsed = Number(text);
-  if (text.trim() === "" || !Number.isFinite(parsed) || !(parsed > 0)) return null;
-  const minor = Math.round(parsed * Math.pow(10, scale));
-  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+  const { minor } = parseTypedAmount(text, scale);
+  return minor !== null && minor > 0 ? minor : null;
 }
 
-function useResetOnOpen(open: boolean, reset: () => void): void {
+/**
+ * Runs `reset` on the closed -> open transition only — never on a re-render of
+ * an open dialog, which would wipe what the operator is typing. Shared with the
+ * other cockpit dialogs that reset their form the same way.
+ */
+export function useResetOnOpen(open: boolean, reset: () => void): void {
   const wasOpenRef = useRef(false);
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
@@ -85,54 +93,6 @@ function useResetOnOpen(open: boolean, reset: () => void): void {
     // `reset` closes over the values the dialog opened with, on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-}
-
-/**
- * ## A MOUNTED dialog whose command is in flight is not closable by any route it exposes (R9)
- *
- * Every submit of an open dialog carries the attempt's `intentId`; closing
- * the dialog ABANDONS the attempt and the container retires that identity
- * (`onAbandonMove` and its siblings). Only Cancel was disabled while busy:
- * Escape, the overlay and the corner X still went through `onOpenChange`,
- * so an operator could abandon an attempt whose request was still on the
- * wire. If that request then landed, the money moved under an identity the
- * screen had already forgotten — and the next dialog for the same figures
- * was a NEW command, so a genuine retry paid twice with no replay to stop
- * it. So while `busy`, every close route is refused: the controlled
- * `onOpenChange(false)` is dropped (which is what the X asks for), and the
- * escape and outside-interaction events are cancelled at the layer so the
- * primitive never asks. The dialog reopens its close routes the moment the
- * attempt settles — success closes it through the container, a lost
- * response keeps it open with the failure shown and the SAME identity for
- * the retry, and a definitive refusal is the container's to retire.
- *
- * One rule for every custody dialog, so no door is guarded differently.
- *
- * ⚠️ WHAT THIS DOES NOT COVER (AF-R10-01). The guard only exists while the
- * dialog is mounted. A same-tab route change while the request is on the
- * wire unmounts the whole cockpit: no dismissal event fires, nothing here
- * runs, and the attempt's identity — the panel's per-dialog `intentId` and
- * the mount-scoped map in `useCommandIdentity` — dies with the tree. If the
- * request then lands, cash moved under a key no screen remembers, and the
- * next attempt on return is a NEW command. The operator does see the first
- * movement (the panel is fed by a live query) before they can resubmit, so
- * this is the ordinary re-submit exposure every economic command in the app
- * carries through the same hook — not the silent "lost" signal R8 fixed —
- * but it is a gap in this guard, not a route it refuses. Pinned by the
- * unmount characterization in `DealCockpitCustodyIdentity.test.tsx`.
- */
-function busyCloseGuard(busy: boolean, onOpenChange: (open: boolean) => void) {
-  const refuse = (event: { preventDefault: () => void }) => {
-    if (busy) event.preventDefault();
-  };
-  return {
-    onOpenChange: (open: boolean) => {
-      if (!open && busy) return;
-      onOpenChange(open);
-    },
-    /** Spread onto `DialogContent`: the routes the primitive would otherwise dismiss on. */
-    content: { onEscapeKeyDown: refuse, onPointerDownOutside: refuse, onInteractOutside: refuse },
-  };
 }
 
 function SubmitError({ message }: Readonly<{ message: string | null }>) {
@@ -144,7 +104,7 @@ function SubmitError({ message }: Readonly<{ message: string | null }>) {
   );
 }
 
-/** Hand over / return / reimburse. `kind` decides the copy, the bounds and the default method. */
+/** Hand over / return / reimburse. `kind` decides the copy and the bounds; the method is always chosen, never defaulted. */
 export function CustodyMovementDialog({
   open,
   intentId,
@@ -158,6 +118,7 @@ export function CustodyMovementDialog({
   suggestedMinor,
   maxMinor,
   money,
+  bankOptions,
   t,
   onOpenChange,
   onSubmit,
@@ -178,19 +139,24 @@ export function CustodyMovementDialog({
   /** The server's own ceiling (a return cannot exceed what was issued); shown before the round trip. */
   maxMinor?: number;
   money: (minor: number, currency: string) => string;
+  bankOptions?: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
   t: T;
   onOpenChange: (open: boolean) => void;
   onSubmit: (values: CustodyMovementValues) => void;
 }>) {
   const [amount, setAmount] = useState("");
-  const [method, setMethod] = useState<PaymentMethod>("CASH");
+  // SCRUM-469: no default. The method picks the ledger account the cash moves
+  // through (an omitted one books to the cash drawer), so it is chosen, never assumed.
+  const [method, setMethod] = useState<PaymentMethod | undefined>(undefined);
+  const [bankAccountId, setBankAccountId] = useState("");
   const [reference, setReference] = useState("");
   const [date, setDate] = useState("");
   const [note, setNote] = useState("");
   const [userId, setUserId] = useState<string>("");
   useResetOnOpen(open, () => {
     setAmount(suggestedMinor ? String(suggestedMinor / Math.pow(10, scale)) : "");
-    setMethod("CASH");
+    setMethod(undefined);
+    setBankAccountId("");
     setReference("");
     setDate("");
     setNote("");
@@ -200,12 +166,18 @@ export function CustodyMovementDialog({
   const minor = parseMajorToMinor(amount, scale);
   const entered = amount.trim() !== "";
   const invalid = entered && minor === null;
+  const tooPrecise = parseTypedAmount(amount, scale).tooPrecise;
   const exceeds = minor !== null && maxMinor !== undefined && minor > maxMinor;
   const needsPerson = members !== undefined;
   // The recipient is the served row the selection names; an id that is not
   // in the list (stale default, empty picker) is not one to move money to.
   const recipient = needsPerson ? members.find((member) => member.userId === userId) : undefined;
-  const canSubmit = minor !== null && !exceeds && !busy && (!needsPerson || recipient !== undefined);
+  const needsBank = method !== undefined && method !== "CASH" && !(kind === "RETURNED" && method === "CHEQUE");
+  const receivingBank = kind === "RETURNED";
+  const chosenBank = bankOptions?.banks.find((bank) => bank._id === bankAccountId);
+  const canSubmit =
+    minor !== null && isChosenMethod(method) && !exceeds && !busy && (!needsPerson || recipient !== undefined) &&
+    (!needsBank || (chosenBank !== undefined && bankOptions?.truncated === false));
 
   const copy = {
     ISSUED: { title: "CustodyIssueTitle", desc: "CustodyIssueDesc", cta: "CustodyIssueCash", exceed: "CustodyAmountExceedsIssued" },
@@ -256,7 +228,9 @@ export function CustodyMovementDialog({
               dir="ltr"
             />
             {invalid && (
-              <p role="alert" className="text-xs font-medium text-destructive">{t("CustodyAmountInvalid")}</p>
+              <p role="alert" className="text-xs font-medium text-destructive">
+                {t(tooPrecise ? "AmountTooPrecise" : "CustodyAmountInvalid")}
+              </p>
             )}
             {exceeds && maxMinor !== undefined && (
               <p role="alert" className="text-xs font-medium text-destructive">
@@ -267,8 +241,34 @@ export function CustodyMovementDialog({
 
           <div className="space-y-1.5">
             <Label>{t("CustodyAccount")}</Label>
-            <PaymentMethodSelect t={t} value={method} onValueChange={setMethod} ariaLabel={t("CustodyAccount")} />
+            <PaymentMethodSelect
+              t={t}
+              value={method}
+              onValueChange={(next) => { setMethod(next); setBankAccountId(""); }}
+              ariaLabel={t("CustodyAccount")}
+              placeholder={t("MoneyMethodChoose")}
+            />
+            {!isChosenMethod(method) && (
+              // A standing hint, not an alert: it is true from the moment the dialog opens, and the
+              // amount-error alerts above must stay the only alerts a screen reader is interrupted by.
+              <p role="status" data-testid={`${id}-method-required`} className="text-xs font-medium text-destructive">
+                {t("MoneyMethodRequired")}
+              </p>
+            )}
           </div>
+
+          {needsBank && (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-bank`}>{t(receivingBank ? "ReceiptBankAccount" : "DirectPaymentBankLabel")}</Label>
+              <select id={`${id}-bank`} data-testid={`${id}-bank`} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                value={bankAccountId} disabled={!bankOptions || bankOptions.truncated || busy} onChange={(event) => setBankAccountId(event.target.value)}>
+                <option value="">{t(bankOptions ? (receivingBank ? "ReceiptSelectBank" : "DirectPaymentBankChoose") : "CashDrawerLoadingBanks")}</option>
+                {(bankOptions?.banks ?? []).map((bank) => <option key={bank._id} value={bank._id}>{bank.name} ({bank.currency})</option>)}
+              </select>
+              {bankOptions?.truncated && <p role="alert" className="text-xs text-destructive">{t(receivingBank ? "ReceiptTooManyBanks" : "DirectPaymentTooManyBanks")}</p>}
+              {bankOptions && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-destructive">{t(receivingBank ? "ReceiptNoBank" : "DirectPaymentNoBank")}</p>}
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -299,10 +299,12 @@ export function CustodyMovementDialog({
             data-testid={`${id}-submit`}
             onClick={() =>
               minor !== null &&
+              isChosenMethod(method) &&
               onSubmit({
                 intentId,
                 amountMinor: minor,
                 method,
+                bankAccountId: needsBank ? chosenBank?._id : undefined,
                 reference: reference.trim() || undefined,
                 note: note.trim() || undefined,
                 // The picked calendar day, exactly, as its UTC midnight; blank means "now".
@@ -356,6 +358,7 @@ export function CustodyPlanDialog({
   });
   const minor = parseMajorToMinor(amount, scale);
   const invalid = amount.trim() !== "" && minor === null;
+  const tooPrecise = parseTypedAmount(amount, scale).tooPrecise;
   const handler = members.find((member) => member.userId === userId);
   const canSubmit = handler !== undefined && !invalid && !busy;
   const guard = busyCloseGuard(busy, onOpenChange);
@@ -388,7 +391,11 @@ export function CustodyPlanDialog({
               {t("CustodyPlannedAmount")} <span className="text-muted-foreground">({currency})</span>
             </Label>
             <Input id="custody-plan-amount" inputMode="decimal" value={amount} aria-invalid={invalid} onChange={(e) => setAmount(e.target.value)} className="tabular-nums" dir="ltr" />
-            {invalid && <p role="alert" className="text-xs font-medium text-destructive">{t("CustodyAmountInvalid")}</p>}
+            {invalid && (
+              <p role="alert" className="text-xs font-medium text-destructive">
+                {t(tooPrecise ? "AmountTooPrecise" : "CustodyAmountInvalid")}
+              </p>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="custody-plan-note">{t("CustodyPlanNote")}</Label>
@@ -540,7 +547,7 @@ export function CustodyCloseDialog({
     setWriteOff(false);
     setReason("");
   });
-  const canWriteOff = !settled && employeeOwesMinor > 0;
+  const canWriteOff = !settled && employeeOwesMinor > 0 && !isRt11DoorDisabled("CUSTODY_WRITEOFF_PILOT_DISABLED");
   const canSubmit = notes.trim() !== "" && !busy && (!writeOff || reason.trim() !== "") && (settled || writeOff);
   const guard = busyCloseGuard(busy, onOpenChange);
   return (
@@ -551,6 +558,24 @@ export function CustodyCloseDialog({
           <DialogDescription>{t("CustodyCloseDesc")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
+          {!settled && (
+            // What stops the close, and the actions that settle it — before
+            // any write-off is offered (SCRUM-439). A write-off is for cash
+            // that is really lost, not for costs and returns not yet recorded.
+            <div className="space-y-1 rounded-md border bg-muted/40 p-3 text-sm" data-testid="custody-close-unsettled">
+              {employeeOwesMinor > 0 ? (
+                <p className="font-medium">
+                  <bdi dir="ltr" className="tabular-nums">{money(employeeOwesMinor, currency)}</bdi>{" "}
+                  {t("CustodyCloseStillHeld")}
+                </p>
+              ) : (
+                <p className="font-medium">{t("CustodyCloseOtherOutstanding")}</p>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t(employeeOwesMinor > 0 ? "CustodyCloseSettleSteps" : "CustodyCloseOtherSteps")}
+              </p>
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="custody-close-notes">{t("CustodyCloseNotes")}</Label>
             <Textarea id="custody-close-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
@@ -573,6 +598,7 @@ export function CustodyCloseDialog({
               )}
             </div>
           )}
+          {!settled && employeeOwesMinor > 0 && isRt11DoorDisabled("CUSTODY_WRITEOFF_PILOT_DISABLED") && <p className="text-xs text-muted-foreground">{t("ServerError_CUSTODY_WRITEOFF_PILOT_DISABLED")}</p>}
           <SubmitError message={error} />
         </div>
         <DialogFooter>

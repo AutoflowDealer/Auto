@@ -4,14 +4,26 @@ import { mutation } from "./functions";
 import { requireTenantAuth, requireOwner } from "./utils/tenancy";
 import {
   PERMISSIONS,
+  assertRoleMayBeStored,
   dedupePermissions,
   getInvalidPermissions,
   isReservedRoleName,
   isSystemOwnerRole,
+  isUnqualifiedOwnerNamed,
+  newlyAddedLegacyPermissions,
   normalizeRoleName,
 } from "./utils/permissions";
 import { notifyOwner, getActorName } from "./utils/notifications";
 import { requireFeature } from "./subscriptions";
+import { AppErrorCode, throwAppError } from "./utils/errors";
+
+// Translated under ServerError_PERMISSION_RETIRED; the EN dictionary text equals this string.
+const RETIRED_PERMISSION_MESSAGE =
+  'The "Finalize financed deal" permission is no longer used. Grant "Record the supplier payment route" or "Cancel a closed financed deal" instead.';
+
+// SCRUM-886 round 13. Translated under ServerError_SALE_COMPLETING_ROLE_NEEDS_COST_ACCESS; the EN dictionary text equals this string.
+const OWNER_NAMED_ROLE_LOCKED_MESSAGE =
+  "This role is named OWNER but is not the system owner role, so its permissions cannot be edited. Rename it to a different name first.";
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
@@ -82,6 +94,14 @@ export const create = mutation({
     if (invalidPermissions.length > 0) {
       throw new ConvexError(`Invalid permissions: ${invalidPermissions.join(", ")}`);
     }
+    // SCRUM-413: finalize:financed_deal was split into
+    // manage:supplier_settlement and cancel:closed_deal and is retired. A new
+    // role has no reason to start carrying it.
+    if (newlyAddedLegacyPermissions(args.permissions, []).length > 0) {
+      throwAppError(AppErrorCode.PERMISSION_RETIRED, RETIRED_PERMISSION_MESSAGE);
+    }
+    // SCRUM-886 round 13: a role that completes sales must be able to read vehicle cost (completing a SOURCED car's sale needs it).
+    assertRoleMayBeStored(args.permissions);
 
     // Prevent duplicate role names within the same org
     const existingRoles = await ctx.db
@@ -141,6 +161,12 @@ export const update = mutation({
       throw new ConvexError("The OWNER role permissions cannot be customized.");
     }
 
+    // S413B-4/L-2: an OWNER-named row that did not qualify must not gain owner-scale authority
+    // from an edit; see isUnqualifiedOwnerNamed.
+    if (args.permissions !== undefined && isUnqualifiedOwnerNamed(role)) {
+      throwAppError(AppErrorCode.OWNER_NAMED_ROLE_LOCKED, OWNER_NAMED_ROLE_LOCKED_MESSAGE);
+    }
+
     const patch: Record<string, unknown> = {};
     if (args.name !== undefined) {
       const roleName = args.name.trim();
@@ -177,8 +203,19 @@ export const update = mutation({
       if (invalidPermissions.length > 0) {
         throw new ConvexError(`Invalid permissions: ${invalidPermissions.join(", ")}`);
       }
+      // SCRUM-413: a retired permission already stored on the role may
+      // round-trip through an edit; a NEWLY added one is refused. Editing or
+      // renaming a role never grants anything the caller did not send.
+      if (newlyAddedLegacyPermissions(args.permissions, role.permissions).length > 0) {
+        throwAppError(AppErrorCode.PERMISSION_RETIRED, RETIRED_PERMISSION_MESSAGE);
+      }
       patch.permissions = dedupePermissions(args.permissions);
     }
+
+    // SCRUM-886 round 13 / SCRUM-896 R4-F1: validate the FINAL permission set, the submitted one or, for a rename-only save, the
+    // stored one. A stored role in the refused combination is no longer renamable (a rename could make it the ACCOUNTANT the deploy
+    // backfill repairs); the owner repairs it by saving it with view:cost_price.
+    assertRoleMayBeStored(args.permissions ?? role.permissions);
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.patch(args.roleId, patch);

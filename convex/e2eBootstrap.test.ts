@@ -1,12 +1,13 @@
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
-import { PERMISSIONS } from "./utils/permissions";
+import { DEFAULT_ROLE_TEMPLATES, PERMISSIONS } from "./utils/permissions";
 import {
   E2E_APPROVER_ROLE_NAME,
   E2E_ORGANIZATION_NAME,
   E2E_PRIMARY_ROLE_NAME,
+  HUNT_SEAT_ROLES,
 } from "./e2eBootstrap";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -24,6 +25,172 @@ const APPROVER = {
 
 const CLOUD_URL = "https://the-one-preview.convex.cloud";
 
+describe("SCRUM-616 hunt attestation is separate from scripted finance preflight", () => {
+  test.each(["RECEPTION", "ACCOUNTANT", "SENIOR_ACCOUNTANT"])("%s settings refusal is observed through an independent preview projection", async (roleName) => {
+    const t = await markedDeployment();
+    await bootstrap(t);
+    await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+      seat: "approver", clerkUserId: APPROVER.clerkUserId, role: roleName, expectedCloudUrl: CLOUD_URL,
+    });
+    const args = { primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+      primaryRole: "OWNER", approverRole: roleName, expectedCloudUrl: CLOUD_URL };
+    const before = await t.query(internal.e2eBootstrap.assertHuntSeats, args);
+    expect(before).toHaveProperty("settingsState", expect.any(String));
+    if (!("settingsState" in before) || typeof before.settingsState !== "string") throw new Error("Missing preview settings proof");
+    const owner = t.withIdentity({ subject: PRIMARY.clerkUserId });
+    const caller = t.withIdentity({ subject: APPROVER.clerkUserId });
+    const visible = await owner.query(api.orgSettings.get, { orgId: before.orgId });
+    expect(JSON.parse(before.settingsState)).toEqual(visible);
+    expect(await caller.query(api.orgSettings.get, { orgId: before.orgId })).toBeNull();
+    await expect(caller.mutation(api.orgSettings.upsert, { orgId: before.orgId, dealershipName: "Forbidden synthetic change" }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    const refused = await t.query(internal.e2eBootstrap.assertHuntSeats, args);
+    expect(refused).toMatchObject({ settingsState: before.settingsState });
+    await owner.mutation(api.orgSettings.upsert, { orgId: before.orgId, dealershipName: "Authorized synthetic change" });
+    const changed = await t.query(internal.e2eBootstrap.assertHuntSeats, args);
+    expect(changed).not.toMatchObject({ settingsState: before.settingsState });
+    await t.run(async (ctx) => {
+      const settings = await ctx.db.query("orgSettings").withIndex("by_org", (q) => q.eq("orgId", before.orgId)).unique();
+      if (!settings) throw new Error("Missing synthetic settings");
+      await ctx.db.patch(settings._id, { whatsappApiToken: "SYNTHETIC-PRIVATE-TOKEN-NOT-A-CREDENTIAL" });
+    });
+    expect(JSON.stringify(await t.query(internal.e2eBootstrap.assertHuntSeats, args))).not.toContain("SYNTHETIC-PRIVATE-TOKEN-NOT-A-CREDENTIAL");
+    vi.stubEnv("AUTOFLOW_DEPLOYMENT_CLASS", "production");
+    await expect(t.query(internal.e2eBootstrap.assertHuntSeats, args)).rejects.toThrow(
+      /refusing to honour a preview bootstrap marker.*it declares a different class/
+    );
+  });
+
+  test("isolates only the seeded approver in a fresh second org and refuses a repeat", async () => {
+    const t = await markedDeployment();
+    await bootstrap(t);
+    await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+      seat: "approver", clerkUserId: APPROVER.clerkUserId, role: "MANAGER", expectedCloudUrl: CLOUD_URL,
+    });
+    const args = {
+      primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+      expectedApproverRole: "MANAGER", expectedCloudUrl: CLOUD_URL,
+    };
+    vi.stubEnv("AUTOFLOW_DEPLOYMENT_CLASS", "production");
+    await expect(t.mutation(internal.e2eBootstrap.isolateHuntApprover, args)).rejects.toThrow(/preview/);
+    expect(await t.run((ctx) => ctx.db.query("organizations").collect())).toHaveLength(1);
+    vi.stubEnv("AUTOFLOW_DEPLOYMENT_CLASS", "preview");
+    await expect(t.mutation(internal.e2eBootstrap.isolateHuntApprover, {
+      ...args, expectedCloudUrl: "https://another-preview.convex.cloud",
+    })).rejects.toThrow(/aimed at deployment/);
+    const result = await t.mutation(internal.e2eBootstrap.isolateHuntApprover, args);
+    expect(result.orgB).not.toBe(result.orgA);
+    const primary = t.withIdentity({ subject: PRIMARY.clerkUserId });
+    const approver = t.withIdentity({ subject: APPROVER.clerkUserId });
+    expect((await primary.query(api.organizations.listMine, {})).map((org) => org?._id)).toEqual([result.orgA]);
+    expect((await approver.query(api.organizations.listMine, {})).map((org) => org?._id)).toEqual([result.orgB]);
+    await expect(approver.query(api.organizations.get, { orgId: result.orgA })).rejects.toThrow(/not a member/);
+    await expect(primary.query(api.organizations.get, { orgId: result.orgB })).rejects.toThrow(/not a member/);
+    await expect(t.mutation(internal.e2eBootstrap.isolateHuntApprover, args)).rejects.toThrow(/not the QA organization/);
+    expect((await approver.query(api.organizations.listMine, {}))).toHaveLength(1);
+  });
+
+  test.each(DEFAULT_ROLE_TEMPLATES.map((role) => role.name))(
+    "isolation keeps the real owner in A while moving the %s audited seat",
+    async (roleName) => {
+      const t = await markedDeployment();
+      await bootstrap(t);
+      await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "approver", clerkUserId: APPROVER.clerkUserId, role: roleName, expectedCloudUrl: CLOUD_URL,
+      });
+      const { orgA, orgB } = await t.mutation(internal.e2eBootstrap.isolateHuntApprover, {
+        primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+        expectedApproverRole: roleName, expectedCloudUrl: CLOUD_URL,
+      });
+      expect((await t.withIdentity({ subject: PRIMARY.clerkUserId }).query(api.memberships.getMyMembership, { orgId: orgA })).roleName).toBe("OWNER");
+      expect((await t.withIdentity({ subject: APPROVER.clerkUserId }).query(api.memberships.getMyMembership, { orgId: orgB })).roleName).toBe("OWNER");
+    },
+  );
+
+  test("refuses narrowed authority, owner-name impersonation and foreign deployment", async () => {
+    const t = await markedDeployment();
+    await bootstrap(t);
+    await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+      seat: "approver", clerkUserId: APPROVER.clerkUserId, role: "MANAGER", expectedCloudUrl: CLOUD_URL,
+    });
+    const args = {
+      primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+      primaryRole: "OWNER", approverRole: "MANAGER", expectedCloudUrl: CLOUD_URL,
+    };
+    await expect(t.query(internal.e2eBootstrap.assertHuntSeats, {
+      ...args, expectedCloudUrl: "https://another-preview.convex.cloud",
+    })).rejects.toThrow(/aimed at deployment/);
+    const ownerRole = await t.run(async (ctx) => {
+      const marker = await ctx.db.query("e2ePreviewBootstrap").first();
+      return await ctx.db.query("roles").withIndex("by_org", (q) => q.eq("orgId", marker!.orgId!))
+        .filter((q) => q.eq(q.field("name"), "OWNER")).unique();
+    });
+    await t.run((ctx) => ctx.db.patch(ownerRole!._id, { isSystemOwnerRole: false }));
+    await expect(t.query(internal.e2eBootstrap.assertHuntSeats, args)).rejects.toThrow(/expected role template/);
+    const caller = t.withIdentity({ subject: PRIMARY.clerkUserId });
+    const before = await caller.query(api.orgSettings.get, { orgId: ownerRole!.orgId });
+    await expect(caller.mutation(api.orgSettings.upsert, {
+      orgId: ownerRole!.orgId, dealershipName: "Forbidden owner-name control",
+    })).rejects.toThrow(/Only the organization owner/);
+    expect(await caller.query(api.orgSettings.get, { orgId: ownerRole!.orgId })).toEqual(before);
+    await t.run((ctx) => ctx.db.patch(ownerRole!._id, { isSystemOwnerRole: true, permissions: [] }));
+    await expect(t.query(internal.e2eBootstrap.assertHuntSeats, args)).rejects.toThrow(/expected role template/);
+  });
+
+  test.each(["extra", "replacement"] as const)("refuses a template permission change: %s", async (change) => {
+    const t = await markedDeployment();
+    await bootstrap(t);
+    await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+      seat: "approver", clerkUserId: APPROVER.clerkUserId, role: "MANAGER", expectedCloudUrl: CLOUD_URL,
+    });
+    const args = { primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+      primaryRole: "OWNER", approverRole: "MANAGER", expectedCloudUrl: CLOUD_URL };
+    const before = await t.query(internal.e2eBootstrap.assertHuntSeats, args);
+    const template = new Set(before.approver.permissions);
+    const foreignPermission = Object.values(PERMISSIONS).find((permission) => !template.has(permission));
+    if (!foreignPermission || before.approver.permissions.length === 0) throw new Error("Missing permission substitution fixture");
+    const permissions = change === "extra" ? [...before.approver.permissions, foreignPermission]
+      : [foreignPermission, ...before.approver.permissions.slice(1)];
+    await t.run((ctx) => ctx.db.patch(before.approver.roleId, { permissions }));
+    await expect(t.query(internal.e2eBootstrap.assertHuntSeats, args)).rejects.toThrow(/exact expected role template/);
+    expect(await t.run((ctx) => ctx.db.get(before.approver.roleId))).toMatchObject({ permissions });
+  });
+
+  test.each(DEFAULT_ROLE_TEMPLATES.map((role) => role.name))(
+    "reads back exact %s template without widening permissions",
+    async (roleName) => {
+      const t = await markedDeployment();
+      await bootstrap(t);
+      await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary", clerkUserId: PRIMARY.clerkUserId, role: roleName, expectedCloudUrl: CLOUD_URL,
+      });
+      await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "approver", clerkUserId: APPROVER.clerkUserId, role: "MANAGER", expectedCloudUrl: CLOUD_URL,
+      });
+      const args = {
+        primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+        primaryRole: roleName, approverRole: "MANAGER", expectedCloudUrl: CLOUD_URL,
+      };
+      const result = await t.query(internal.e2eBootstrap.assertHuntSeats, args);
+      const template = DEFAULT_ROLE_TEMPLATES.find((role) => role.name === roleName)!;
+      expect(result.primary.roleName).toBe(roleName);
+      expect(result.primary.permissions.toSorted()).toEqual([...template.permissions].sort());
+      expect(result.primary.isSystemOwnerRole).toBe(roleName === "OWNER");
+      expect(result.primary.membershipId).toBeTruthy();
+      expect(result.primary.roleId).toBeTruthy();
+      await expect(t.query(internal.e2eBootstrap.assertE2EBootstrap, {
+        primaryClerkUserId: PRIMARY.clerkUserId, approverClerkUserId: APPROVER.clerkUserId,
+        expectedCloudUrl: CLOUD_URL,
+      })).rejects.toThrow(/missing/);
+      await expect(t.query(internal.e2eBootstrap.assertHuntSeats, {
+        ...args, primaryRole: roleName === "SALES" ? "OWNER" : "SALES",
+      })).rejects.toThrow(/expected role/);
+      vi.stubEnv("AUTOFLOW_DEPLOYMENT_CLASS", "production");
+      await expect(t.query(internal.e2eBootstrap.assertHuntSeats, args)).rejects.toThrow();
+    },
+  );
+});
+
 function newDeployment() {
   return convexTestWithComponents(schema, modules);
 }
@@ -35,11 +202,15 @@ async function markedDeployment() {
   return t;
 }
 
-async function bootstrap(t: ReturnType<typeof newDeployment>) {
+async function bootstrap(
+  t: ReturnType<typeof newDeployment>,
+  opts: { seedLegacyManualJournalDraft?: boolean } = {}
+) {
   return await t.mutation(internal.e2eBootstrap.bootstrapE2EOrganization, {
     primary: PRIMARY,
     approver: APPROVER,
     expectedCloudUrl: CLOUD_URL,
+    ...opts,
   });
 }
 
@@ -399,6 +570,71 @@ describe("bootstrapE2EOrganization — seating both identities", () => {
     expect(baseline.stages.length).toBeGreaterThan(0);
     expect(baseline.accounts.length).toBeGreaterThan(0);
     expect(baseline.accounts.some((a) => a.allowManualPosting)).toBe(true);
+  });
+
+  /**
+   * SCRUM-795 c22479: the trusted E2E must prove approve is refused on a REAL
+   * backend, which needs a pending draft that predates the pilot switch.
+   */
+  test("the DEFAULT bootstrap seeds no manual-journal draft (a pending draft blocks period close, rehearsal case P1)", async () => {
+    const t = await markedDeployment();
+    await bootstrap(t);
+    await bootstrap(t);
+    await bootstrap(t, { seedLegacyManualJournalDraft: false });
+
+    const drafts = await t.run((ctx) => ctx.db.query("manualJournalDrafts").take(10));
+    expect(drafts).toHaveLength(0);
+  });
+
+  test("with the opt-in flag, seeds exactly one legacy pending manual-journal draft, and a second run adds none", async () => {
+    const t = await markedDeployment();
+    const first = await bootstrap(t, { seedLegacyManualJournalDraft: true });
+    await bootstrap(t, { seedLegacyManualJournalDraft: true });
+
+    const drafts = await t.run((ctx) =>
+      ctx.db
+        .query("manualJournalDrafts")
+        .withIndex("by_org_status", (q) => q.eq("orgId", first.orgId).eq("status", "PENDING_APPROVAL"))
+        .take(10)
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].idempotencyKey).toBe("e2e-scrum795-legacy-pending-draft");
+    expect(drafts[0].memo).toBe("E2E legacy pending draft (SCRUM-795)");
+    expect(drafts[0].lines).toHaveLength(2);
+    expect(drafts[0].lines.reduce((s, l) => s + l.debitMinor, 0)).toBe(
+      drafts[0].lines.reduce((s, l) => s + l.creditMinor, 0)
+    );
+    expect(drafts[0].accountingDate).toBeDefined();
+    const accounts = await Promise.all(drafts[0].lines.map((l) => t.run((ctx) => ctx.db.get(l.accountId))));
+    for (const a of accounts) {
+      expect(a?.orgId).toBe(first.orgId);
+      expect(a?.allowManualPosting).toBe(true);
+      expect(a?.active).toBe(true);
+    }
+  });
+
+  // Accounting Cloud Rehearsal relies on openTheBooks creating the one open
+  // period (scripts/accountingRehearsalCases.mjs), so the bootstrap must leave
+  // the books period-less. The browser swarm opens its own, after trusted E2E
+  // (scripts/intelligence/browserSwarmAccountingPeriod.ts), never here.
+  test("seeds a chart of accounts but no accounting period", async () => {
+    const t = await markedDeployment();
+
+    const { orgId } = await bootstrap(t);
+
+    const books = await t.run(async (ctx) => ({
+      accounts: await ctx.db
+        .query("chartOfAccounts")
+        .withIndex("by_org", (q) => q.eq("orgId", orgId))
+        .collect(),
+      periods: await ctx.db
+        .query("accountingPeriods")
+        .withIndex("by_org", (q) => q.eq("orgId", orgId))
+        .collect(),
+    }));
+
+    expect(books.accounts.length).toBeGreaterThan(0);
+    expect(books.periods).toEqual([]);
   });
 
   /** Failing-first case 6: idempotency. */
@@ -951,5 +1187,168 @@ describe("SCRUM-143 — the deployment class is re-proved, never remembered", ()
     });
     expect(preflight.orgName).toBe(E2E_ORGANIZATION_NAME);
     expect(preflight.deploymentClass).toBe("VERIFIED — declared preview");
+  });
+});
+
+describe("setHuntSeatRole — SCRUM-768 hunt seat re-roling", () => {
+  async function seeded() {
+    const t = await markedDeployment();
+    await bootstrap(t);
+    return t;
+  }
+
+  async function seatState(t: ReturnType<typeof newDeployment>, clerkUserId: string) {
+    return await t.run(async (ctx) => {
+      const user = await ctx.db
+        .query("users")
+        .withIndex("by_clerkId", (q) => q.eq("clerkId", clerkUserId))
+        .unique();
+      const membership = await ctx.db
+        .query("memberships")
+        .withIndex("by_user", (q) => q.eq("userId", user!._id))
+        .unique();
+      const role = await ctx.db.get(membership!.roleId);
+      const agent = await ctx.db
+        .query("supportAgents")
+        .withIndex("by_userId", (q) => q.eq("userId", user!._id))
+        .unique();
+      return { roleName: role!.name, permissions: role!.permissions as string[], agent };
+    });
+  }
+
+  test("covers exactly the dealership roles: never super-admin, never support agent", () => {
+    expect(HUNT_SEAT_ROLES).toEqual(DEFAULT_ROLE_TEMPLATES.map((r) => r.name));
+    expect(HUNT_SEAT_ROLES).not.toContain("SUPER_ADMIN");
+    expect(HUNT_SEAT_ROLES).not.toContain("SUPPORT_AGENT");
+  });
+
+  test.each(DEFAULT_ROLE_TEMPLATES.map((r) => r.name))(
+    "moves the primary seat to %s with exactly the template's permissions",
+    async (roleName) => {
+      const t = await seeded();
+
+      const result = await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: roleName,
+        expectedCloudUrl: CLOUD_URL,
+      });
+
+      expect(result.role).toBe(roleName);
+      const state = await seatState(t, PRIMARY.clerkUserId);
+      const template = DEFAULT_ROLE_TEMPLATES.find((r) => r.name === roleName)!;
+      expect(state.roleName).toBe(roleName);
+      expect([...state.permissions].sort()).toEqual([...template.permissions].sort());
+    },
+  );
+
+  test("resets the bootstrap's widened approver role to the MANAGER template", async () => {
+    const t = await seeded();
+    const template = DEFAULT_ROLE_TEMPLATES.find((r) => r.name === "MANAGER")!;
+    const before = await seatState(t, APPROVER.clerkUserId);
+    const widened = before.permissions.some((p) => !(template.permissions as string[]).includes(p));
+
+    const result = await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+      seat: "approver",
+      clerkUserId: APPROVER.clerkUserId,
+      role: "MANAGER",
+      expectedCloudUrl: CLOUD_URL,
+    });
+
+    expect(result.permissionsResetToTemplate).toBe(widened);
+    const after = await seatState(t, APPROVER.clerkUserId);
+    expect([...after.permissions].sort()).toEqual([...template.permissions].sort());
+  });
+
+  // A seat that kept its OWNER membership and gained a support-agent row would
+  // hold both authorities at once — not what any real support agent holds.
+  test("refuses SUPPORT_AGENT and never grants a support-agent row", async () => {
+    const t = await seeded();
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: "SUPPORT_AGENT",
+        expectedCloudUrl: CLOUD_URL,
+      }),
+    ).rejects.toThrow(/not a hunt role/);
+    const state = await seatState(t, PRIMARY.clerkUserId);
+    expect(state.roleName).toBe("OWNER");
+    expect(state.agent).toBeNull();
+  });
+
+  test("refuses a role outside the hunt list", async () => {
+    const t = await seeded();
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: "SUPER_ADMIN",
+        expectedCloudUrl: CLOUD_URL,
+      }),
+    ).rejects.toThrow(/not a hunt role/);
+  });
+
+  test("refuses a deployment other than the one the workflow named", async () => {
+    const t = await seeded();
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: "SALES",
+        expectedCloudUrl: "https://kindly-hound-172.convex.cloud",
+      }),
+    ).rejects.toThrow(/aimed at deployment/);
+    expect((await seatState(t, PRIMARY.clerkUserId)).roleName).toBe(E2E_PRIMARY_ROLE_NAME);
+  });
+
+  test("refuses a deployment configured like a real one (SUPER_ADMIN_EMAILS set)", async () => {
+    const t = await seeded();
+    vi.stubEnv("SUPER_ADMIN_EMAILS", "someone@example.com");
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: "SALES",
+        expectedCloudUrl: CLOUD_URL,
+      }),
+    ).rejects.toThrow(/configured production or dev deployment/);
+  });
+
+  test("refuses a deployment that does not declare itself a preview", async () => {
+    const t = await seeded();
+    vi.stubEnv("AUTOFLOW_DEPLOYMENT_CLASS", "");
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: "SALES",
+        expectedCloudUrl: CLOUD_URL,
+      }),
+    ).rejects.toThrow(/declares no class/);
+  });
+
+  test("refuses a marked preview that was never seeded", async () => {
+    const t = await markedDeployment();
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: PRIMARY.clerkUserId,
+        role: "SALES",
+        expectedCloudUrl: CLOUD_URL,
+      }),
+    ).rejects.toThrow(/never seeded/);
+  });
+
+  test("refuses a Clerk user that is not a seated hunt identity", async () => {
+    const t = await seeded();
+    await expect(
+      t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+        seat: "primary",
+        clerkUserId: "user_someone_else",
+        role: "SALES",
+        expectedCloudUrl: CLOUD_URL,
+      }),
+    ).rejects.toThrow(/no user row/);
   });
 });

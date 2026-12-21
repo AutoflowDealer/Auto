@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import { Doc, Id } from "@/convex/_generated/dataModel";
 import { PaymentType, WizardData } from "../types";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, FileDown, LogOut, HandCoins, FileText, BadgeCheck, Receipt } from "lucide-react";
+import { CheckCircle2, FileDown, LogOut, HandCoins, FileText, BadgeCheck } from "lucide-react";
 import { QuotePrintTemplate } from "../../QuotePrintTemplate";
-import { ReceiptVoucherPrintTemplate } from "../../ReceiptVoucherPrintTemplate";
 import { RecordDepositDialog } from "../components/RecordDepositDialog";
+import { DepositReceiptVouchers } from "@/components/deposits/DepositReceiptVouchers";
 import { QuoteDepositManager } from "@/components/deposits/QuoteDepositManager";
+import { QuoteDepositRequests } from "@/components/deposits/DepositRequests";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ConsignedSettlementSection } from "../../ConsignedSettlementSection";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -18,8 +21,14 @@ import { api } from "@/convex/_generated/api";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { toast } from "@/components/ui/sonner";
 import { downloadElementAsPdf } from "@/lib/htmlToPdf";
-import { getErrorMessage } from "@/lib/errors";
+import { getLocalizedErrorMessage } from "@/lib/errors";
 import { decideDepositSubmission } from "@/lib/depositSettlementSubmission";
+import { supportedCurrencyScale } from "@/convex/utils/money";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
+import { creationQuotationNoteKey } from "./creationQuotationNote";
+import { CompletedCashSaleLinks } from "./CompletedCashSaleLinks";
+import { OpenCashDealAction, cashDealOffered } from "./OpenCashDealAction";
+import { useQuoteCompletionLock } from "./quoteCompletionLock";
 
 interface Step4QuoteSuccessProps {
   paymentType: PaymentType;
@@ -53,15 +62,46 @@ export function Step4QuoteSuccess({
   );
 
   const [depositDialogOpen, setDepositDialogOpen] = useState(false);
-  const [depositRecorded, setDepositRecorded] = useState(false);
-  const [depositId, setDepositId] = useState<Id<"deposits"> | null>(null);
-  const voucher = useQuery(
-    api.paymentVouchers.getByDeposit,
-    activeOrgId && depositId ? { orgId: activeOrgId, depositId } : "skip"
+  const receiptHistory = useQuery(
+    api.paymentVouchers.listQuoteReceipts,
+    activeOrgId ? { orgId: activeOrgId, quoteId } : "skip",
   );
+  const receipts = receiptHistory?.receipts ?? [];
+  // A salesperson asks; a manager or accountant records (SCRUM-444). The button
+  // says which one this person is doing, so it never promises money that only
+  // a confirmation can put on the books.
+  const { hasPermission } = usePermissions();
+  const canRecordDeposit = hasPermission(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   const [applicationId, setApplicationId] = useState<Id<"financeApplications"> | null>(null);
   const [isStartingApplication, setIsStartingApplication] = useState(false);
   const createApplication = useMutation(api.applications.createFromQuote);
+
+  /**
+   * SCRUM-404: the finance company's quotation AutoFlow would record if the
+   * application were started now. Asked only while it can still matter — an
+   * INSTALLMENT quote with no application yet. `available: false` is an answer,
+   * not a failure: a manually-entered company, a role that may not record it,
+   * or rules that cannot solve all start the application WITHOUT a quotation.
+   */
+  const wantsCreationQuotation = paymentType === "INSTALLMENT" && !applicationId && !!activeOrgId;
+  const creationQuotation = useQuery(
+    api.financingEconomics.previewCreationQuotation,
+    wantsCreationQuotation && activeOrgId ? { orgId: activeOrgId, quoteId } : "skip"
+  );
+  const creationQuotationLoading = wantsCreationQuotation && creationQuotation === undefined;
+  const confirmedQuotation = creationQuotation?.available === true ? creationQuotation : null;
+  const money = useMoneyDisplay();
+  const confirmedQuotationScale = confirmedQuotation
+    ? supportedCurrencyScale(confirmedQuotation.currency)
+    : null;
+  const confirmedQuotationDisplay =
+    confirmedQuotation && confirmedQuotationScale !== null
+      ? money.format(
+          confirmedQuotation.submittedQuotationMinor / 10 ** confirmedQuotationScale,
+          confirmedQuotation.currency,
+          confirmedQuotationScale
+        )
+      : null;
 
   /**
    * EVERY sale this quote produced, not just the first.
@@ -73,7 +113,9 @@ export function Step4QuoteSuccess({
    */
   const [saleIds, setSaleIds] = useState<Id<"sales">[]>([]);
   const saleSubmitted = saleIds.length > 0;
-  const [isCompletingSale, setIsCompletingSale] = useState(false);
+  // SCRUM-455 (Seat 2): Submit Sale and Open cash deal finish this quote two ways; one lock keeps them one at a time.
+  const completion = useQuoteCompletionLock();
+  const isCompletingSale = completion.busy === "SALE";
   const completeSaleIdempotencyKeyRef = useRef<string | null>(null);
   const completeFromQuote = useMutation(api.sales.completeFromQuote);
   const markQuoteShared = useMutation(api.quotes.updateQuoteStatus);
@@ -87,11 +129,21 @@ export function Step4QuoteSuccess({
     if (!activeOrgId) return;
     setIsStartingApplication(true);
     try {
-      const id = await createApplication({ orgId: activeOrgId, quoteId });
+      // The figure the operator was shown, sent back as the confirmation. The
+      // server recomputes it in the same transaction and refuses the whole
+      // creation if it no longer matches — nothing is started on a figure the
+      // operator did not see.
+      const id = await createApplication({
+        orgId: activeOrgId,
+        quoteId,
+        ...(confirmedQuotation
+          ? { confirmedCalculatedQuotationMinor: confirmedQuotation.submittedQuotationMinor }
+          : {}),
+      });
       setApplicationId(id);
       toast.success(t("ApplicationStartedSuccess" as any) ?? "Finance application started");
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      toast.error(getLocalizedErrorMessage(error, t));
     } finally {
       setIsStartingApplication(false);
     }
@@ -168,10 +220,9 @@ export function Step4QuoteSuccess({
   const blockingLine = depositDecision.blockingLine;
   const sendDepositTreatment = depositDecision.sendTreatment;
 
-  const handleSubmitSale = async () => {
+  const handleSubmitSale = () => {
     if (!activeOrgId || !quote || !me) return;
-    setIsCompletingSale(true);
-    try {
+    void completion.run("SALE", async () => {
       completeSaleIdempotencyKeyRef.current ??= `submit-sale:${crypto.randomUUID()}`;
       const ids = await completeFromQuote({
         orgId: activeOrgId,
@@ -193,11 +244,9 @@ export function Step4QuoteSuccess({
       setSaleIds(ids);
       completeSaleIdempotencyKeyRef.current = null;
       toast.success(t("SaleCompletedSuccess" as any) ?? "Cash sale completed");
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    } finally {
-      setIsCompletingSale(false);
-    }
+    }).catch((error: unknown) => {
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
+    });
   };
 
   // The cars this quote will complete, in line order. A multi-vehicle quote
@@ -235,80 +284,6 @@ export function Step4QuoteSuccess({
       label: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : null,
     };
   });
-
-  /**
-   * What replaces the submit button once the sale exists.
-   *
-   * Extracted as a statement rather than left inline. Inline it was a three-deep
-   * ternary wrapping fifty lines of JSX — `paymentType === "CASH" ? (submitted ?
-   * (one ? … : …) : …)` — and working out which condition produced which control
-   * meant holding three open ternaries at once (Sonar S3358). Same markup, same
-   * behaviour; only the reader's job changes.
-   */
-  let completedDealActions: ReactNode = null;
-  if (completedDeals.length === 1) {
-    completedDealActions = (
-      <Button asChild size="lg" className="min-w-[200px] bg-emerald-600 hover:bg-emerald-700">
-        <Link
-          href={activeOrgId ? `/${activeOrgId}/sales/${completedDeals[0].saleId}/deal` : "#"}
-        >
-          <BadgeCheck className="w-4 h-4 me-2" />
-          {t("OpenDeal" as any) ?? "Open Deal"}
-        </Link>
-      </Button>
-    );
-  } else if (completedDeals.length > 1) {
-    /**
-     * One row per car, each naming the car it belongs to.
-     *
-     * A quote for three cars completes three separate deals, and the deal screen
-     * is keyed on ONE sale — so there is no single link that could be correct
-     * here. Numbered links ("Deal 1, 2, 3") would make the operator open each one
-     * to find out which car it is; the car's own name is the label that saves
-     * that trip.
-     *
-     * Two nested elements, and the outer one carries NO max-width on purpose.
-     * `w-full` alone does not win a row in a `flex-wrap` strip: `max-w-md` clamps
-     * the item's hypothetical size, so the sibling buttons still fit beside it
-     * and the list rendered shoulder-to-shoulder with them — caught by looking at
-     * the render, not by any test. The outer div is genuinely full-width so it
-     * takes its own line; the inner one does the measuring.
-     */
-    completedDealActions = (
-      <div className="w-full">
-        <div className="mx-auto w-full max-w-md space-y-2 text-start">
-          <p className="text-sm text-muted-foreground">
-            {t("DealsCreatedForEachVehicle" as any) ?? "A deal was created for each vehicle"}
-          </p>
-          {completedDeals.map((deal, index) => (
-            <Button
-              key={deal.saleId}
-              asChild
-              variant="outline"
-              size="lg"
-              className="w-full justify-between border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
-            >
-              <Link href={activeOrgId ? `/${activeOrgId}/sales/${deal.saleId}/deal` : "#"}>
-                {/* Isolated: a "2020 Toyota Camry" beside Arabic UI text is a
-                    mixed run, and bidi reordering will scramble the year into the
-                    neighbouring Arabic without this. */}
-                <bdi className="truncate">
-                  {/* The position is a FALLBACK label, never a decoration beside
-                      a real one. Unnamed rows are the case where the car is not
-                      among the props, and without the number every one of them
-                      read "Open Deal" — three identical buttons the operator has
-                      to open one by one, which is exactly what naming the car
-                      exists to avoid. */}
-                  {deal.label ?? `${t("OpenDeal" as any) ?? "Open Deal"} ${index + 1}`}
-                </bdi>
-                <BadgeCheck className="w-4 h-4 ms-2 shrink-0" />
-              </Link>
-            </Button>
-          ))}
-        </div>
-      </div>
-    );
-  }
 
   // Which lines turned out to be consigned. Only the preview can say, so the
   // sections report it up and the route selector goes on the first line that
@@ -349,17 +324,6 @@ export function Step4QuoteSuccess({
     }
   };
 
-  const handleDownloadVoucher = async () => {
-    const saved = await downloadElementAsPdf(
-      "receipt-voucher-pdf-content",
-      `Receipt_${voucher?.voucherNumber ?? selectedCustomer.firstName}.pdf`
-    );
-    if (saved) {
-      toast.success(t("ReceiptVoucherGenerated"));
-    } else {
-      toast.error(t("FailedGeneratePDF" as any));
-    }
-  };
 
   return (
     <>
@@ -383,7 +347,10 @@ export function Step4QuoteSuccess({
         <div className="pt-6 flex flex-wrap gap-4 justify-center items-center">
           <Button
             onClick={handleDownload}
-            className="bg-indigo-600 hover:bg-indigo-700 min-w-[200px]"
+            // Secondary once the deal exists: the one primary action is then
+            // opening it (SCRUM-417).
+            variant={applicationId ? "outline" : "default"}
+            className={applicationId ? "min-w-[200px]" : "bg-indigo-600 hover:bg-indigo-700 min-w-[200px]"}
             size="lg"
           >
             <FileDown className="w-4 h-4 me-2" />
@@ -392,33 +359,46 @@ export function Step4QuoteSuccess({
 
           <Button
             onClick={() => setDepositDialogOpen(true)}
-            disabled={depositRecorded || saleSubmitted}
+            disabled={saleSubmitted}
             variant="outline"
             size="lg"
             className="min-w-[200px] border-amber-500/40 text-amber-600 hover:bg-amber-500/10"
           >
             <HandCoins className="w-4 h-4 me-2" />
-            {depositRecorded
-              ? (t("DepositRecorded" as any) ?? "Deposit Recorded ✓")
-              : (t("RecordDeposit" as any) ?? "Record Deposit")}
+            {canRecordDeposit
+              ? t(receipts.length ? "RecordAdditionalDeposit" : "RecordDeposit")
+              : t(receipts.length ? "RequestAdditionalDeposit" : "RequestDeposit")}
           </Button>
 
-          {depositRecorded && voucher && (
-            <Button
-              onClick={handleDownloadVoucher}
-              variant="outline"
-              size="lg"
-              className="min-w-[200px] border-amber-500/40 text-amber-600 hover:bg-amber-500/10"
-            >
-              <Receipt className="w-4 h-4 me-2" />
-              {t("DownloadReceiptVoucher")}
+          {receipts.some(({ status }) => status === "HELD" || status === "APPLIED") && (
+            <Button type="button" variant="outline" disabled size="lg">
+              <CheckCircle2 className="size-4 me-2" aria-hidden />
+              {t("DepositRecorded")}
             </Button>
+          )}
+
+          {activeOrgId && receipts.length > 0 && (
+            <DepositReceiptVouchers
+              orgId={activeOrgId}
+              receipts={receipts}
+              branding={orgBranding}
+              truncated={receiptHistory?.truncated}
+            />
           )}
 
           {paymentType === "INSTALLMENT" && (
             applicationId ? (
-              <Button asChild variant="outline" size="lg" className="min-w-[200px] border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10">
-                <Link href={activeOrgId ? `/${activeOrgId}/deals` : "#"}>
+              // SCRUM-417: straight into the deal just created — the screen
+              // that names its next step — not the Deals list, where the
+              // operator had to find it again. The single primary action once
+              // the application exists; nothing navigates on its own.
+              <Button
+                asChild
+                size="lg"
+                className="order-first min-w-[200px] bg-emerald-600 hover:bg-emerald-700"
+                data-testid="wizard-open-application-deal"
+              >
+                <Link href={activeOrgId ? `/${activeOrgId}/applications/${applicationId}/deal` : "#"}>
                   <FileText className="w-4 h-4 me-2" />
                   {t("ViewApplication" as any) ?? "View Application →"}
                 </Link>
@@ -426,7 +406,7 @@ export function Step4QuoteSuccess({
             ) : (
               <Button
                 onClick={handleStartApplication}
-                disabled={isStartingApplication}
+                disabled={isStartingApplication || creationQuotationLoading}
                 variant="outline"
                 size="lg"
                 className="min-w-[200px]"
@@ -434,19 +414,21 @@ export function Step4QuoteSuccess({
                 <FileText className="w-4 h-4 me-2" />
                 {isStartingApplication
                   ? (t("Saving" as any) || "Saving...")
-                  : (t("StartFinanceApplication" as any) ?? "Start Finance Application")}
+                  : confirmedQuotation
+                    ? (t("StartApplicationRecordQuotation") ?? "Start application & record quotation")
+                    : (t("StartFinanceApplication" as any) ?? "Start Finance Application")}
               </Button>
             )
           )}
 
-          {paymentType === "CASH" && (
+          {paymentType === "CASH" && !applicationId && (
             saleSubmitted ? (
-              completedDealActions
+              <CompletedCashSaleLinks orgId={activeOrgId} deals={completedDeals} t={t as (key: string) => string} />
             ) : (
               <Button
                 onClick={handleSubmitSale}
                 disabled={
-                  isCompletingSale ||
+                  completion.busy !== null ||
                   !quote ||
                   !me ||
                   // A car on this quote refuses the deposit treatment, or only
@@ -467,6 +449,43 @@ export function Step4QuoteSuccess({
             )
           )}
 
+          {/* SCRUM-455: a single-car cash quote of a showroom-owned car can also run as a deal. Once it does, the
+              standalone completion above is withdrawn: the deal finishes the sale. */}
+          {paymentType === "CASH" && !saleSubmitted && (
+            <OpenCashDealAction orgId={activeOrgId} quoteId={quoteId} applicationId={applicationId}
+              offered={hasPermission(PERMISSIONS.CREATE_SALES) && cashDealOffered({ quote, selectedVehicle, selectedVehicles })}
+              completion={completion} t={t as (key: string) => string} onOpened={setApplicationId} />
+          )}
+
+          {/* SCRUM-404: what starting the application will record, stated before
+              the click. Its own full-width row so it reads as a note on the
+              application button rather than a fifth button in the strip. */}
+          {wantsCreationQuotation && creationQuotation ? (
+            <div className="order-last w-full">
+              {confirmedQuotation && confirmedQuotationDisplay ? (
+                <div className="mx-auto max-w-md space-y-0.5 text-start">
+                  <p className="text-sm text-foreground">
+                    {(t("CreationQuotationTo") ?? "Quotation to {company}:").replace(
+                      "{company}",
+                      selectedCompany?.name ?? "—"
+                    )}{" "}
+                    <bdi className="font-semibold tabular-nums">{confirmedQuotationDisplay}</bdi>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t("CreationQuotationCalculated")}
+                  </p>
+                </div>
+              ) : (
+                <p className="mx-auto max-w-md text-start text-xs text-muted-foreground">
+                  {(t(creationQuotationNoteKey(creationQuotation)) ?? "").replace(
+                    "{company}",
+                    selectedCompany?.name ?? "—"
+                  )}
+                </p>
+              )}
+            </div>
+          ) : null}
+
           <Button onClick={onClose} variant="outline" size="lg" className="min-w-[200px]">
             <LogOut className="w-4 h-4 me-2" />
             {t("DoneClose" as any)}
@@ -478,7 +497,7 @@ export function Step4QuoteSuccess({
           the submit was simply withheld, and the server's refusal names no
           vehicle, so on a multi-car quote the operator was told a deposit was
           too large without being told whose. */}
-      {activeOrgId && !depositDecision.canSubmit && !saleSubmitted ? (
+      {activeOrgId && !depositDecision.canSubmit && !saleSubmitted && !applicationId ? (
         <p className="mx-auto flex max-w-2xl items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/[0.06] px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:text-amber-400">
           <span aria-hidden>⚠</span>
           <span>
@@ -508,6 +527,7 @@ export function Step4QuoteSuccess({
 
       {activeOrgId ? (
         <div className="space-y-4">
+          <QuoteDepositRequests orgId={activeOrgId} quoteId={quoteId} />
           <QuoteDepositManager
             orgId={activeOrgId}
             quoteId={quoteId}
@@ -515,14 +535,14 @@ export function Step4QuoteSuccess({
               // Only while the sale can still be completed. Once it has, the
               // decision is made and offering it again would be a control that
               // does nothing.
-              paymentType === "CASH" && !saleSubmitted
+              paymentType === "CASH" && !saleSubmitted && !applicationId
                 ? {
                     vehicleIds: quoteVehicleIds,
                     settlementRoute,
                     value: depositInSettlement,
                     onChange: handleDepositConfirm,
                     onEligibility: handleDepositEligibility,
-                    disabled: isCompletingSale,
+                    disabled: completion.busy !== null,
                   }
                 : undefined
             }
@@ -555,10 +575,6 @@ export function Step4QuoteSuccess({
         open={depositDialogOpen}
         onOpenChange={setDepositDialogOpen}
         quoteId={quoteId}
-        onRecorded={(id) => {
-          setDepositRecorded(true);
-          setDepositId(id);
-        }}
       />
 
       <QuotePrintTemplate
@@ -573,17 +589,6 @@ export function Step4QuoteSuccess({
         orgBranding={orgBranding}
       />
 
-      {voucher && (
-        <ReceiptVoucherPrintTemplate
-          voucherNumber={voucher.voucherNumber}
-          customerName={`${selectedCustomer.firstName} ${selectedCustomer.lastName}`}
-          descriptionAr={voucher.descriptionAr}
-          amount={voucher.amount}
-          currency={voucher.currency}
-          issuedAtStr={new Date(voucher.issuedAt).toLocaleDateString("ar-JO")}
-          orgBranding={orgBranding}
-        />
-      )}
     </>
   );
 }

@@ -26,6 +26,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Plus, Search, Pencil, ImageIcon, Download, ClipboardList, Check, X, Hourglass, History, FileSpreadsheet, AlertTriangle, LayoutGrid, List, Bookmark, MoreHorizontal, Archive } from "lucide-react";
 import { VehicleImportDialog } from "@/components/vehicles/VehicleImportDialog";
+import {
+  ApprovalOwnershipChooser,
+  EMPTY_OWNERSHIP_DRAFT,
+  buildOwnershipDecision,
+  needsOwnershipDecision,
+  type OwnershipDecision,
+  type OwnershipDraft,
+} from "@/components/vehicles/ApprovalOwnershipChooser";
 import { VehicleExportButton } from "@/components/vehicles/VehicleExportButton";
 import { toast } from "@/components/ui/sonner";
 import {
@@ -44,7 +52,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { getErrorMessage } from "@/lib/errors";
+import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
@@ -55,7 +63,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useStoredViewPreference } from "@/hooks/useStoredViewPreference";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { translateVehicleStatus, type Translate } from "@/lib/i18n/statusLabels";
+import { StatusBadge } from "@/components/vehicles/VehicleListStatusBadge";
+import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
+import { SupplierVehicleTarget } from "@/components/suppliers/management/SupplierVehicleTarget";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 type AgingFilter = "ALL" | "0-30" | "31-60" | "61-90" | "90+";
@@ -101,27 +111,6 @@ function isRequestableVehicleStatus(status: VehicleStatus): status is Requestabl
   return status !== "SOURCING";
 }
 
-function StatusBadge({ status, t }: Readonly<{ status: string; t: Translate }>) {
-  const label = translateVehicleStatus(status, t);
-  switch (status) {
-    case "AVAILABLE":
-      return <Badge variant="default" className="bg-green-600">{label}</Badge>;
-    case "RESERVED":
-      return <Badge variant="secondary" className="bg-yellow-500 text-white">{label}</Badge>;
-    case "SOLD":
-      return <Badge variant="secondary" className="bg-blue-600 text-white">{label}</Badge>;
-    case "IN_INSPECTION":
-      return <Badge variant="outline" className="text-orange-500 border-orange-500">{label}</Badge>;
-    case "IN_REPAIR":
-      return <Badge variant="outline" className="text-red-500 border-red-500">{label}</Badge>;
-    case "SOURCING":
-      return <Badge variant="outline" className="text-purple-600 border-purple-600">{label}</Badge>;
-    case "ARCHIVED":
-      return <Badge variant="secondary">{label}</Badge>;
-    default:
-      return <Badge variant="outline">{label}</Badge>;
-  }
-}
 
 export default function VehiclesPage() {
   const { t, locale } = useLanguage();
@@ -180,6 +169,8 @@ export default function VehiclesPage() {
   const [statusRequestVehicle, setStatusRequestVehicle] = useState<Doc<"vehicles"> | null>(null);
   const [isApprovalsDialogOpen, setIsApprovalsDialogOpen] = useState(false);
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
+  // SCRUM-717: per-request ownership decisions for CREATE requests that arrive without one.
+  const [ownershipDrafts, setOwnershipDrafts] = useState<Record<string, OwnershipDraft>>({});
   const [statusRequestNotes, setStatusRequestNotes] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<VehicleStatus | "">("");
 
@@ -228,6 +219,8 @@ export default function VehiclesPage() {
 
   const pendingRequests = useQuery(api.vehicleRequests.listPending, activeOrgId && canEdit ? { orgId: activeOrgId } : "skip");
   const pendingEdits = useQuery(api.vehicleEdits.listPending, activeOrgId && canEdit ? { orgId: activeOrgId } : "skip");
+  const acquisitionBankOptions = useQuery(api.vehicles.listAcquisitionBankOptions,
+    activeOrgId && canEdit ? { orgId: activeOrgId, purpose: "EDIT" } : "skip");
   const createStatusRequest = useMutation(api.vehicleRequests.create);
   const resolveStatusRequest = useMutation(api.vehicleRequests.resolve);
   const resolveEditRequest = useMutation(api.vehicleEdits.resolve);
@@ -272,13 +265,18 @@ export default function VehiclesPage() {
     }
   };
 
-  const handleResolveEdit = async (requestId: Id<"vehicleEdits">, status: "APPROVED" | "REJECTED") => {
+  const handleResolveEdit = async (
+    requestId: Id<"vehicleEdits">,
+    status: "APPROVED" | "REJECTED",
+    ownership?: OwnershipDecision | null,
+  ) => {
     if (!activeOrgId) return;
     try {
-      await resolveEditRequest({ orgId: activeOrgId, requestId, status });
+      await resolveEditRequest({ orgId: activeOrgId, requestId, status, ...(ownership ? { ownership } : {}) });
       toast.success(`Edit request ${status.toLowerCase()}`);
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      // Approving an edit that changes a posted cost is refused with VEHICLE_COST_POSTED.
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     }
   };
 
@@ -542,6 +540,7 @@ export default function VehiclesPage() {
 
   return (
     <RoleGuard permissions={["view:vehicles"]}>
+      <SupplierVehicleTarget orgId={activeOrgId} />
       <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -561,7 +560,9 @@ export default function VehiclesPage() {
             </Button>
           )}
           <VehicleExportButton />
-          {canCreate && (
+          {/* SCRUM-886: an import compares cost with a stored fingerprint, so `importBulk` refuses a
+              caller without view:cost_price; the entry point is not offered to one. */}
+          {canCreate && canViewCost && (
             <Button variant="outline" onClick={() => setIsImportDialogOpen(true)}>
               <FileSpreadsheet className="me-2 h-4 w-4" /> {t("Import" as any)}
             </Button>
@@ -925,6 +926,7 @@ export default function VehiclesPage() {
         vehicle={editingVehicle}
         canCreate={canCreate}
         canEdit={canEdit}
+        canViewCost={canViewCost}
       />
 
       <VehicleHistoryDialog
@@ -1071,9 +1073,13 @@ export default function VehiclesPage() {
             ) : (
               <>
                 {/* Edit Requests */}
-                {pendingEdits?.map((req: Doc<"vehicleEdits"> & { user: { name: string; email: string } | null; vehicle: Doc<"vehicles"> | null }) => (
+                {pendingEdits?.map((req: Doc<"vehicleEdits"> & { user: { name: string; email: string } | null; vehicle: Doc<"vehicles"> | null }) => {
+                  const askOwnership = req.type === "CREATE" && needsOwnershipDecision(req.payload);
+                  const draft = ownershipDrafts[req._id] ?? EMPTY_OWNERSHIP_DRAFT;
+                  const decision = askOwnership ? buildOwnershipDecision(draft) : undefined;
+                  return (
                   <div key={req._id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border rounded-lg bg-card">
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <Badge variant={req.type === "CREATE" ? "default" : "secondary"}>
                           {req.type === "CREATE" ? t("NewVehicleReq" as any) : t("EditDetailsReq" as any)}
@@ -1088,17 +1094,33 @@ export default function VehiclesPage() {
                         <span>•</span>
                         <span>Price: {req.payload?.sellingPrice?.toLocaleString()} JOD</span>
                       </div>
+                      {askOwnership && (
+                        <ApprovalOwnershipChooser
+                          orgId={activeOrgId}
+                          bankOptions={acquisitionBankOptions}
+                          idPrefix={`own-${req._id}`}
+                          draft={draft}
+                          onChange={(next) => setOwnershipDrafts((prev) => ({ ...prev, [req._id]: next }))}
+                          t={t}
+                        />
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <Button variant="outline" size="sm" onClick={() => handleResolveEdit(req._id, "REJECTED")} className="text-red-500 hover:text-red-600 hover:bg-red-50 border-red-200">
                         <X className="h-4 w-4 me-1" /> {t("Reject" as any)}
                       </Button>
-                      <Button size="sm" onClick={() => handleResolveEdit(req._id, "APPROVED")} className="bg-green-600 hover:bg-green-700 text-white">
+                      <Button
+                        size="sm"
+                        disabled={askOwnership && !decision}
+                        onClick={() => handleResolveEdit(req._id, "APPROVED", decision)}
+                        className="bg-green-600 hover:bg-green-700 text-white"
+                      >
                         <Check className="h-4 w-4 me-1" /> {t("Approve" as any)}
                       </Button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
 
                 {/* Status Requests */}
                 {pendingRequests?.map((req: Doc<"vehicleStatusRequests"> & { vehicle: { make: string; model: string; year: number; vin: string | undefined; currentStatus: string } | null; user: { name: string; email: string } | null }) => (

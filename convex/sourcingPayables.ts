@@ -1,16 +1,113 @@
+import { requireResolvedSupplierId } from "./utils/supplierRegistry";
+import { openingPayableBasis } from "./utils/openingSupplierBasis";
 import { v, ConvexError } from "convex/values";
-import { query } from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { requireTenantAuth } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
+import { canReadVehicleCost } from "./utils/vehicleCostVisibility";
+// SCRUM-902: a SOURCED car's supplier amount is its acquisition cost, so these readers need the same pair as the statement.
+import { STATEMENT_PERMISSIONS } from "./supplierStatement";
 import { runWithIdempotency } from "./utils/idempotency";
 import { hookSupplierPaymentSettled } from "./accounting/workflowHooks";
 import { fromMinorUnits, toMinorUnits } from "./utils/money";
 import { normalizePaymentMethod, paymentMethodValidator } from "./utils/paymentMethods";
-import { Id } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import { getActiveDepositHolds } from "./utils/depositHelpers";
+import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
+import { supplierPayableVatReclassAllowed } from "./utils/vehicleOwnership";
+import { AppErrorCode, throwAppError } from "./utils/errors";
+import schema from "./schema";
+import { requireSupplierAmountMajor, requireSupplierAmountMinor, requireSupplierSettlementAmountMinor, supplierSettlementAmountMinor } from "./utils/supplierPaymentAmounts";
+
+const [nativePayable, openingPayable] = schema.tables.vehicleSupplierPayables.validator.members;
+const payableListFields = {
+  _id: v.id("vehicleSupplierPayables"), _creationTime: v.number(),
+  settlementAmountMinor: v.union(v.number(), v.null()),
+  vehicleDesc: v.string(), vehicleVin: v.optional(v.string()),
+  vatReclassAllowed: v.boolean(), customerName: v.union(v.string(), v.null()),
+  paidByName: v.optional(v.union(v.string(), v.null())), daysOutstanding: v.number(),
+};
+import { auditLog } from "./financialAudit";
+import { assertSupplierSettlementMethodAllowed } from "./utils/supplierSettlementContainment";
+
+const OPENING_PAYABLE_VAT_REFUSAL = "Opening liabilities cannot be reclassified as VAT.";
+
+// SCRUM-781 / SCRUM-773 c22401 / SCRUM-760 c23812: no reclaimable consignment VAT.
+// Must equal ServerError_CONSIGNED_PAYABLE_VAT_REFUSED (EN).
+export const CONSIGNED_PAYABLE_VAT_REFUSAL =
+  "A consigned vehicle's supplier payable is settled at its gross amount. VAT cannot be reclassified on it.";
+
+// SCRUM-869: matches ServerError_SUPPLIER_PAYMENT_EXCEEDS_BALANCE (EN) after amount substitution.
+// Payable correction is pilot-disabled; offer only reducing the payment.
+export function supplierPaymentExceedsBalanceMessage(projected: number, due: number): string {
+  return `That would pay ${projected} against ${due} owed. Reduce the amount to the balance still owed.`;
+}
+
+// Shared VAT decision for mutations and list/get flags. Opening or foreign vehicles fail closed.
+function payableAcceptsVatReclass(
+  payable: { origin?: string; saleId?: unknown },
+  vehicle: Doc<"vehicles"> | null,
+  orgId: Id<"organizations">
+): boolean {
+  if (payable.origin === "OPENING") return false;
+  return supplierPayableVatReclassAllowed(payable, vehicle?.orgId === orgId ? vehicle : null);
+}
+
+// Cheque and card never reach here: both payment doors refuse them first (SCRUM-869).
+const supplierMethodUsesBank = (method: string) => method === "BANK_TRANSFER";
+
+async function assertSupplierPaymentBank(
+  ctx: MutationCtx,
+  request: Readonly<{
+    orgId: Id<"organizations">;
+    bankAccountId?: Id<"bankAccounts">;
+    currency: string;
+    paymentMethod: string;
+  }>,
+): Promise<void> {
+  const { orgId, bankAccountId, currency, paymentMethod } = request;
+  if (supplierMethodUsesBank(paymentMethod)) {
+    await requireActiveBankInCurrency(ctx, {
+      orgId: orgId,
+      bankAccountId: bankAccountId,
+      currency: currency,
+      missingMessage: "Choose the bank account this supplier payment leaves.",
+      currencySubject: "supplier payment",
+    });
+  } else if (bankAccountId) {
+    throw new ConvexError("A bank account is only valid for a bank-funded supplier payment.");
+  }
+}
+
+function supplierPayableVehicleDescription(
+  vehicle: Doc<"vehicles"> | null,
+  payable: Doc<"vehicleSupplierPayables">,
+): string {
+  if (!vehicle) return payable.origin === "OPENING" ? payable.title : "Unknown Vehicle";
+  return `${vehicle.year} ${vehicle.make} ${vehicle.model}${vehicle.trim ? ` ${vehicle.trim}` : ""}`;
+}
+
+function assertSupplierPayableSettlementStatus(status: Doc<"vehicleSupplierPayables">["status"], paidMessage: string): void {
+  if (status === "PAID") throw new ConvexError(paidMessage);
+  if (status === "CANCELLED") throw new ConvexError("This payable was cancelled with its sale.");
+  if (status === "DISPUTED") throw new ConvexError("This payable is under dispute. Resolve the dispute before paying against it.");
+}
+
+export const listPaymentBankOptions = query({
+  args: { orgId: v.id("organizations"), payableId: v.id("vehicleSupplierPayables") },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    const payable = await requireOwnedRow(ctx, args.orgId, "vehicleSupplierPayables", args.payableId);
+    return await listEligibleBanks(ctx, args.orgId, payable.currency);
+  },
+});
 
 export const list = query({
+  returns: v.array(v.union(
+    v.object({ ...nativePayable.fields, ...payableListFields }),
+    v.object({ ...openingPayable.fields, ...payableListFields }),
+  )),
   args: {
     orgId: v.id("organizations"),
     status: v.optional(
@@ -26,7 +123,7 @@ export const list = query({
     ),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
 
     let payables;
     if (args.status) {
@@ -43,36 +140,85 @@ export const list = query({
         .collect();
     }
 
-    return await Promise.all(
-      payables.map(async (p) => {
-        // Guard: only surface joined records that belong to this org.
-        const vehicle = await ctx.db.get(p.vehicleId);
-        const safeVehicle = vehicle?.orgId === args.orgId ? vehicle : null;
-
-        const sale = p.saleId ? await ctx.db.get(p.saleId) : null;
-        const safeSale = sale?.orgId === args.orgId ? sale : null;
-
-        const customer = safeSale ? await ctx.db.get(safeSale.customerId) : null;
-        const safeCustomer = customer?.orgId === args.orgId ? customer : null;
-
-        const paidByUser = p.paidBy ? await ctx.db.get(p.paidBy) : null;
-
-        return {
-          ...p,
-          vehicleDesc: safeVehicle
-            ? `${safeVehicle.year} ${safeVehicle.make} ${safeVehicle.model}${safeVehicle.trim ? ` ${safeVehicle.trim}` : ""}`
-            : "Unknown Vehicle",
-          vehicleVin: safeVehicle?.vin,
-          customerName: safeCustomer
-            ? `${safeCustomer.firstName} ${safeCustomer.lastName}`
-            : null,
-          paidByName: paidByUser && "name" in paidByUser ? paidByUser.name : null,
-          daysOutstanding: Math.floor((Date.now() - p.createdAt) / (24 * 60 * 60 * 1000)),
-        };
-      })
-    );
+    return await payableListRows(ctx, args.orgId, payables);
   },
 });
+
+/** Rows `listBounded` returns before it reports `complete: false`. */
+export const SOURCING_PAYABLES_LIST_LIMIT = 500;
+
+/**
+ * SCRUM-869 S1: the same rows as `list`, but bounded and honest about truncation (`{ complete, items }`).
+ * `list` keeps its array shape because released mobile binaries and the web screen read it as one; a new
+ * query is the additive way to give new callers the completeness flag.
+ */
+export const listBounded = query({
+  args: {
+    orgId: v.id("organizations"),
+    status: v.optional(
+      v.union(
+        v.literal("PENDING"),
+        v.literal("NOT_YET_DUE"),
+        v.literal("DUE_ON_SALE"),
+        v.literal("PARTIALLY_PAID"),
+        v.literal("PAID"),
+        v.literal("DISPUTED"),
+        v.literal("CANCELLED")
+      )
+    ),
+  },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
+    const fetched = args.status
+      ? await ctx.db
+          .query("vehicleSupplierPayables")
+          .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", args.status!))
+          .order("desc")
+          .take(SOURCING_PAYABLES_LIST_LIMIT + 1)
+      : await ctx.db
+          .query("vehicleSupplierPayables")
+          .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+          .order("desc")
+          .take(SOURCING_PAYABLES_LIST_LIMIT + 1);
+    const complete = fetched.length <= SOURCING_PAYABLES_LIST_LIMIT;
+    return {
+      complete,
+      items: await payableListRows(ctx, args.orgId, fetched.slice(0, SOURCING_PAYABLES_LIST_LIMIT)),
+    };
+  },
+});
+
+async function payableListRows(ctx: QueryCtx, orgId: Id<"organizations">, payables: Doc<"vehicleSupplierPayables">[]) {
+  return await Promise.all(
+    payables.map(async (p) => {
+      // Guard: only surface joined records that belong to this org.
+      const vehicle = p.origin === "OPENING" ? null : await ctx.db.get(p.vehicleId);
+      const safeVehicle = vehicle?.orgId === orgId ? vehicle : null;
+
+      const sale = p.origin !== "OPENING" && p.saleId ? await ctx.db.get(p.saleId) : null;
+      const safeSale = sale?.orgId === orgId ? sale : null;
+
+      const customer = safeSale ? await ctx.db.get(safeSale.customerId) : null;
+      const safeCustomer = customer?.orgId === orgId ? customer : null;
+
+      const paidByUser = p.paidBy ? await ctx.db.get(p.paidBy) : null;
+
+      return {
+        ...p,
+        settlementAmountMinor: supplierSettlementAmountMinor(p),
+        vehicleDesc: supplierPayableVehicleDescription(safeVehicle, p),
+        vehicleVin: safeVehicle?.vin,
+        // SCRUM-781: the screens hide the VAT field unless this is true (absent also hides it).
+        vatReclassAllowed: payableAcceptsVatReclass(p, safeVehicle, orgId),
+        customerName: safeCustomer
+          ? `${safeCustomer.firstName} ${safeCustomer.lastName}`
+          : null,
+        paidByName: paidByUser && "name" in paidByUser ? paidByUser.name : null,
+        daysOutstanding: Math.floor((Date.now() - p.createdAt) / (24 * 60 * 60 * 1000)),
+      };
+    })
+  );
+}
 
 /**
  * The live special-order pipeline: cars being sourced from another dealer on a
@@ -98,7 +244,7 @@ export const listPipeline = query({
     orgId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
 
     // Keyed on sourceType so this reads only sourced cars. Going through
     // by_org_status meant fetching every AVAILABLE vehicle in the org — the
@@ -184,15 +330,15 @@ export const get = query({
     payableId: v.id("vehicleSupplierPayables"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
 
     const p = await ctx.db.get(args.payableId);
     if (!p || p.orgId !== args.orgId) return null;
 
-    const vehicle = await ctx.db.get(p.vehicleId);
+    const vehicle = p.origin === "OPENING" ? null : await ctx.db.get(p.vehicleId);
     const safeVehicle = vehicle?.orgId === args.orgId ? vehicle : null;
 
-    const sale = p.saleId ? await ctx.db.get(p.saleId) : null;
+    const sale = p.origin !== "OPENING" && p.saleId ? await ctx.db.get(p.saleId) : null;
     const safeSale = sale?.orgId === args.orgId ? sale : null;
 
     const customer = safeSale ? await ctx.db.get(safeSale.customerId) : null;
@@ -200,6 +346,7 @@ export const get = query({
 
     return {
       ...p,
+      vatReclassAllowed: payableAcceptsVatReclass(p, safeVehicle, args.orgId),
       vehicle: safeVehicle,
       sale: safeSale,
       customerName: safeCustomer ? `${safeCustomer.firstName} ${safeCustomer.lastName}` : null,
@@ -211,8 +358,11 @@ export const markPaid = mutation({
   args: {
     orgId: v.id("organizations"),
     payableId: v.id("vehicleSupplierPayables"),
+    /** The web dialog's displayed amount; checked atomically against the live balance. */
+    expectedSettlementAmountMinor: v.optional(v.number()),
     paymentNotes: v.optional(v.string()),
     paymentMethod: v.optional(paymentMethodValidator),
+    bankAccountId: v.optional(v.id("bankAccounts")),
     /** Cheque number or transfer reference. */
     paymentReference: v.optional(v.string()),
     /** The bank or cash account the money left. */
@@ -222,8 +372,20 @@ export const markPaid = mutation({
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    // Comparing a caller's guessed outstanding amount is a cost equality oracle.
+    if (args.expectedSettlementAmountMinor !== undefined) {
+      await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_COST_PRICE]);
+    }
     const paymentMethod = normalizePaymentMethod(args.paymentMethod);
+    // SCRUM-869: cash or bank transfer only, refused before the idempotency claim or any read-for-write.
+    assertSupplierSettlementMethodAllowed(paymentMethod, "SUPPLIER_PAYMENT_METHOD_PILOT_UNSUPPORTED");
 
+    await openingPayableBasis(ctx,args.orgId,await requireOwnedRow(ctx,args.orgId,"vehicleSupplierPayables",args.payableId,"Supplier payable not found."));
+    await requireResolvedSupplierId(
+      ctx,
+      args.orgId,
+      await requireOwnedRow(ctx, args.orgId, "vehicleSupplierPayables", args.payableId, "Supplier payable not found.")
+    );
     return await runWithIdempotency(
       ctx,
       {
@@ -232,25 +394,30 @@ export const markPaid = mutation({
         economic: true,
         idempotencyKey: args.idempotencyKey,
         actorId: user._id,
-        fingerprint: JSON.stringify({ payableId: args.payableId, paymentMethod, taxAmount: args.taxAmount ?? null }),
+        fingerprint: JSON.stringify({ payableId: args.payableId, paymentMethod, bankAccountId: args.bankAccountId ?? null, taxAmount: args.taxAmount ?? null }),
       },
       async () => {
-        const payable = await ctx.db.get(args.payableId);
-        if (!payable || payable.orgId !== args.orgId) {
-          throw new ConvexError("Supplier payable not found.");
-        }
-        if (payable.status === "PAID") {
-          throw new ConvexError("This payable has already been marked as paid.");
-        }
-        if (payable.status === "CANCELLED") {
-          throw new ConvexError("This payable was cancelled with its sale.");
+        const payable = await requireOwnedRow(ctx, args.orgId, "vehicleSupplierPayables", args.payableId, "Supplier payable not found.");
+        await requireResolvedSupplierId(ctx, args.orgId, payable);
+        await assertSupplierPaymentBank(ctx, { orgId: args.orgId, bankAccountId: args.bankAccountId, currency: payable.currency, paymentMethod });
+        assertSupplierPayableSettlementStatus(payable.status, "This payable has already been marked as paid.");
+        if (args.paymentAccountId) {
+          await requireOwnedRow(ctx, args.orgId, "chartOfAccounts", args.paymentAccountId, "Payment account not found.");
         }
         // Only what is still owed. Posting `amountDue` on a partially-paid row
         // would discharge AP-Suppliers a second time for the instalments
         // already posted, leaving the account short by exactly what had been
         // paid so far.
-        const alreadyPaidBeforeSettle = payable.amountPaid ?? 0;
-        const remainingToSettle = payable.amountDue - alreadyPaidBeforeSettle;
+        const settlementAmountMinor = requireSupplierSettlementAmountMinor(payable);
+        const paidInFull = requireSupplierAmountMajor(
+          requireSupplierAmountMinor(payable.amountPaid ?? 0, payable.currency) + settlementAmountMinor,
+          payable.currency,
+        );
+        if (args.expectedSettlementAmountMinor !== undefined && args.expectedSettlementAmountMinor !== settlementAmountMinor) {
+          throwAppError(AppErrorCode.SUPPLIER_PAYMENT_CHANGED,
+            "The amount outstanding has changed. Close and reopen the payment dialog before confirming.");
+        }
+        const remainingToSettle = fromMinorUnits(settlementAmountMinor, payable.currency);
         if (remainingToSettle <= 0) {
           throw new ConvexError("This payable has already been paid in full.");
         }
@@ -263,6 +430,20 @@ export const markPaid = mutation({
           );
         }
 
+        const opening = await openingPayableBasis(ctx,args.orgId,payable);
+        if (opening && "taxAmount" in args && args.taxAmount) throw new ConvexError(OPENING_PAYABLE_VAT_REFUSAL);
+        // SCRUM-781 (owner ruling SCRUM-773 c22401): a consignment books no vehicle cost, so there is
+        // no cost to reclaim VAT out of. Refused here, at the mutation boundary and inside the
+        // idempotency callback: the uncaught throw rolls back the command claim, so the refusal is
+        // not cached and the same key can be retried without VAT.
+        if (args.taxAmount !== undefined && args.taxAmount > 0) {
+          // An opening liability has no vehicle to prove ownership from; same refusal as above, fail closed.
+          if (payable.origin === "OPENING") throw new ConvexError(OPENING_PAYABLE_VAT_REFUSAL);
+          const vehicle = await ctx.db.get(payable.vehicleId);
+          if (!payableAcceptsVatReclass(payable, vehicle, args.orgId)) {
+            throwAppError(AppErrorCode.CONSIGNED_PAYABLE_VAT_REFUSED, CONSIGNED_PAYABLE_VAT_REFUSAL);
+          }
+        }
         const now = Date.now();
         await ctx.db.patch(args.payableId, {
           status: "PAID",
@@ -270,11 +451,12 @@ export const markPaid = mutation({
           // paid. Left at zero, `settlementView` would have to keep special-
           // casing this row forever to avoid reporting a settled supplier as
           // still owed the lot.
-          amountPaid: payable.amountDue,
+          amountPaid: paidInFull,
           paymentSeq: (payable.paymentSeq ?? 0) + 1,
           paidAt: now,
           paidBy: user._id,
           paymentMethod,
+          bankAccountId: args.bankAccountId,
           paymentReference: args.paymentReference,
           paymentAccountId: args.paymentAccountId,
           paymentNotes: args.paymentNotes,
@@ -282,8 +464,7 @@ export const markPaid = mutation({
           updatedAt: now,
         });
 
-        // Use the currency snapshotted at sale time — not the current org
-        // currency — so settlement always matches the original AP posting scale.
+        // Settle in the obligation's snapshotted currency.
         const currency = payable.currency;
         // A payable with a linked sale was created at SALE time for a sourced
         // vehicle (AP credited against COST_OF_VEHICLES_SOLD — sourced vehicles
@@ -295,27 +476,69 @@ export const markPaid = mutation({
         // reclass must follow it there rather than crediting an account the
         // vehicle's cost no longer sits in.
         let costOrigin: "COGS" | "VEHICLE_INVENTORY" = "COGS";
-        if (payable.saleId == null) {
+        if (payable.origin !== "OPENING" && payable.saleId == null) {
           const vehicle = await ctx.db.get(payable.vehicleId);
           costOrigin = vehicle?.status === "SOLD" ? "COGS" : "VEHICLE_INVENTORY";
         }
+        const openingPaymentId = opening ? await ctx.db.insert("openingPayablePayments",{orgId:args.orgId,payableId:payable._id,seq:(payable.paymentSeq ?? 0)+1,openingBalanceDraftId:opening.draftId,openingRowKey:opening.rowKey,amountMinor:settlementAmountMinor,currency:payable.currency,method:paymentMethod,bankAccountId:args.bankAccountId,occurredAt:now,actorId:user._id,commandKey:args.idempotencyKey,operation:"markPaid",status:"LIVE"}) : undefined;
         await hookSupplierPaymentSettled(ctx, {
+          openingSource:opening ? {draftId:opening.draftId,rowKey:opening.rowKey}:undefined,
+          openingPaymentId,
           orgId: args.orgId,
           payableId: args.payableId,
           sourcedFromName: payable.sourcedFromName,
-          amountMinor: toMinorUnits(remainingToSettle, currency),
+          supplierId: payable.supplierId,
+          amountMinor: settlementAmountMinor,
           paymentSeq: (payable.paymentSeq ?? 0) + 1,
           taxMinor: args.taxAmount ? toMinorUnits(args.taxAmount, currency) : undefined,
           currency,
           paymentMethod,
+          bankAccountId: args.bankAccountId,
           costOrigin,
           actorId: user._id,
           occurredAt: now,
+        });
+
+        // SCRUM-869 S1: who settled which supplier entitlement, in what state it was.
+        await auditLog(ctx, {
+          orgId: args.orgId,
+          actorId: user._id,
+          actionType: "ALLOCATE_PAYMENT",
+          resourceType: "vehicleSupplierPayables",
+          resourceId: args.payableId,
+          description: "Settled supplier payable in full.",
+          before: { amountPaid: payable.amountPaid ?? 0, status: payable.status },
+          after: { amountPaid: paidInFull, status: "PAID", paymentMethod, supplierName: payable.sourcedFromName, amountMinor: settlementAmountMinor },
+          idempotencyKey: args.idempotencyKey,
         });
       }
     );
   },
 });
+
+function assertSupplierPaymentWithinBalance(
+  projectedMinor: number,
+  dueMinor: number,
+  currency: string,
+  role: Parameters<typeof canReadVehicleCost>[0],
+): void {
+  if (projectedMinor > dueMinor) {
+    if (!canReadVehicleCost(role)) {
+      throwAppError(AppErrorCode.SUPPLIER_PAYMENT_REFUSED,
+        "This supplier payment cannot be recorded. Check the payment details and try again.");
+    }
+    // Coded so the Arabic user reads Arabic. Payable correction is pilot-disabled
+    // (SUPPLIER_PAYABLE_CORRECTION_PILOT_DISABLED), so the one action offered is reducing the amount.
+    const projectedMajor = fromMinorUnits(projectedMinor, currency);
+    const dueMajor = fromMinorUnits(dueMinor, currency);
+    throw new ConvexError({
+      code: AppErrorCode.SUPPLIER_PAYMENT_EXCEEDS_BALANCE,
+      message: supplierPaymentExceedsBalanceMessage(projectedMajor, dueMajor),
+      projected: projectedMajor,
+      due: dueMajor,
+    });
+  }
+}
 
 /**
  * Records part of what a supplier is owed, without closing the payable.
@@ -340,16 +563,25 @@ export const recordPartialPayment = mutation({
     payableId: v.id("vehicleSupplierPayables"),
     amount: v.number(),
     paymentMethod: v.optional(paymentMethodValidator),
+    bankAccountId: v.optional(v.id("bankAccounts")),
     paymentReference: v.optional(v.string()),
     paymentAccountId: v.optional(v.id("chartOfAccounts")),
     paymentNotes: v.optional(v.string()),
     idempotencyKey: v.string(),
   },
-  handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  handler: async (ctx, args): Promise<{ amountPaid?: number; remainingAmount?: number }> => {
+    const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
     const paymentMethod = normalizePaymentMethod(args.paymentMethod);
+    // SCRUM-869: same shared check as markPaid, before the idempotency claim or any read-for-write.
+    assertSupplierSettlementMethodAllowed(paymentMethod, "SUPPLIER_PAYMENT_METHOD_PILOT_UNSUPPORTED");
 
-    return await runWithIdempotency(
+    await openingPayableBasis(ctx,args.orgId,await requireOwnedRow(ctx,args.orgId,"vehicleSupplierPayables",args.payableId,"Supplier payable not found."));
+    await requireResolvedSupplierId(
+      ctx,
+      args.orgId,
+      await requireOwnedRow(ctx, args.orgId, "vehicleSupplierPayables", args.payableId, "Supplier payable not found.")
+    );
+    const result = await runWithIdempotency(
       ctx,
       {
         orgId: args.orgId,
@@ -361,27 +593,20 @@ export const recordPartialPayment = mutation({
           payableId: args.payableId,
           amount: args.amount,
           paymentMethod,
+          bankAccountId: args.bankAccountId ?? null,
           paymentReference: args.paymentReference ?? null,
         }),
       },
       async () => {
-        const payable = await ctx.db.get(args.payableId);
-        if (!payable || payable.orgId !== args.orgId) {
-          throw new ConvexError("Supplier payable not found.");
-        }
+        const payable = await requireOwnedRow(ctx, args.orgId, "vehicleSupplierPayables", args.payableId, "Supplier payable not found.");
+        await requireResolvedSupplierId(ctx, args.orgId, payable);
+        await assertSupplierPaymentBank(ctx, { orgId: args.orgId, bankAccountId: args.bankAccountId, currency: payable.currency, paymentMethod });
         if (!Number.isFinite(args.amount) || args.amount <= 0) {
           throw new ConvexError("A payment must be greater than zero.");
         }
-        if (payable.status === "CANCELLED") {
-          throw new ConvexError("This payable was cancelled with its sale.");
-        }
-        if (payable.status === "PAID") {
-          throw new ConvexError("This payable is already settled in full.");
-        }
-        if (payable.status === "DISPUTED") {
-          throw new ConvexError(
-            "This payable is under dispute. Resolve the dispute before paying against it."
-          );
+        assertSupplierPayableSettlementStatus(payable.status, "This payable is already settled in full.");
+        if (args.paymentAccountId) {
+          await requireOwnedRow(ctx, args.orgId, "chartOfAccounts", args.paymentAccountId, "Payment account not found.");
         }
 
         // The payment must be representable in the payable's currency. JOD
@@ -389,17 +614,10 @@ export const recordPartialPayment = mutation({
         // settle a 0.001 payable while each accounting hook rounded to a fils —
         // discharging two fils from the ledger against a one-fils liability.
         // The mirror of the guard on the receivable side.
-        if (
-          fromMinorUnits(toMinorUnits(args.amount, payable.currency), payable.currency) !==
-          args.amount
-        ) {
-          throw new ConvexError(
-            `A payment in ${payable.currency} cannot be finer than the currency allows. Round ${args.amount} to the nearest representable amount.`
-          );
-        }
+        const paymentMinor = requireSupplierAmountMinor(args.amount, payable.currency);
+        requireSupplierSettlementAmountMinor(payable);
 
         const alreadyPaid = payable.amountPaid ?? 0;
-        const projected = alreadyPaid + args.amount;
         // Both comparisons in integer minor units, the same fix applied to
         // `supplierReceivables.recordReceipt`. In major units they were float
         // comparisons against an accumulated float, which made a payable
@@ -409,16 +627,15 @@ export const recordPartialPayment = mutation({
         // further payment because the residue owing is under a thousandth of a
         // fils. The supplier had been paid in full and nothing could record it.
         const dueMinor = toMinorUnits(payable.amountDue, payable.currency);
-        const projectedMinor = toMinorUnits(projected, payable.currency);
+        const projectedMinor = toMinorUnits(alreadyPaid, payable.currency) + paymentMinor;
         // Paying a supplier more than he is owed is a real error with real
         // money behind it, and netting it into the next payable hides which
         // deal it happened on.
-        if (projectedMinor > dueMinor) {
-          throw new ConvexError(
-            `That would pay ${fromMinorUnits(projectedMinor, payable.currency)} against ${fromMinorUnits(dueMinor, payable.currency)} owed. Reduce the amount, or correct the entitlement first.`
-          );
-        }
+        assertSupplierPaymentWithinBalance(projectedMinor, dueMinor, payable.currency, role);
+        const projected = requireSupplierAmountMajor(projectedMinor, payable.currency);
 
+        const opening = await openingPayableBasis(ctx,args.orgId,payable);
+        if (opening && "taxAmount" in args && args.taxAmount) throw new ConvexError(OPENING_PAYABLE_VAT_REFUSAL);
         const now = Date.now();
         const settlesInFull = projectedMinor === dueMinor;
         const paymentSeq = (payable.paymentSeq ?? 0) + 1;
@@ -427,6 +644,7 @@ export const recordPartialPayment = mutation({
           status: settlesInFull ? "PAID" : "PARTIALLY_PAID",
           ...(settlesInFull ? { paidAt: now, paidBy: user._id } : {}),
           paymentMethod,
+          bankAccountId: args.bankAccountId,
           paymentReference: args.paymentReference,
           paymentAccountId: args.paymentAccountId,
           paymentNotes: args.paymentNotes,
@@ -439,21 +657,39 @@ export const recordPartialPayment = mutation({
         // Inventory at acquisition, unless the vehicle has since sold and its
         // cost has already moved to COGS.
         let costOrigin: "COGS" | "VEHICLE_INVENTORY" = "COGS";
-        if (payable.saleId == null) {
+        if (payable.origin !== "OPENING" && payable.saleId == null) {
           const vehicle = await ctx.db.get(payable.vehicleId);
           costOrigin = vehicle?.status === "SOLD" ? "COGS" : "VEHICLE_INVENTORY";
         }
+        const openingPaymentId = opening ? await ctx.db.insert("openingPayablePayments",{orgId:args.orgId,payableId:payable._id,seq:(payable.paymentSeq ?? 0)+1,openingBalanceDraftId:opening.draftId,openingRowKey:opening.rowKey,amountMinor:toMinorUnits(args.amount,payable.currency),currency:payable.currency,method:paymentMethod,bankAccountId:args.bankAccountId,occurredAt:now,actorId:user._id,commandKey:args.idempotencyKey,operation:"recordPartialPayment",status:"LIVE"}) : undefined;
         await hookSupplierPaymentSettled(ctx, {
+          openingSource:opening ? {draftId:opening.draftId,rowKey:opening.rowKey}:undefined,
+          openingPaymentId,
           orgId: args.orgId,
           payableId: args.payableId,
           sourcedFromName: payable.sourcedFromName,
+          supplierId: payable.supplierId,
           amountMinor: toMinorUnits(args.amount, payable.currency),
           currency: payable.currency,
           paymentMethod,
+          bankAccountId: args.bankAccountId,
           costOrigin,
           paymentSeq,
           actorId: user._id,
           occurredAt: now,
+        });
+
+        await auditLog(ctx, {
+          orgId: args.orgId,
+          actorId: user._id,
+          actionType: "ALLOCATE_PAYMENT",
+          resourceType: "vehicleSupplierPayables",
+          resourceId: args.payableId,
+          description: "Recorded payment against a supplier payable.",
+          before: { amountPaid: alreadyPaid, status: payable.status },
+          after: { amountPaid: projected, status: settlesInFull ? "PAID" : "PARTIALLY_PAID", paymentMethod,
+            supplierName: payable.sourcedFromName, amountMinor: toMinorUnits(args.amount, payable.currency) },
+          idempotencyKey: args.idempotencyKey,
         });
 
         // The remainder is derived from the integers, not from a major-unit
@@ -468,6 +704,9 @@ export const recordPartialPayment = mutation({
         };
       }
     );
+    // Project AFTER idempotency replay: a grant revoked since the first payment
+    // must not expose the cached entitlement on a retry. Stored results stay intact.
+    return canReadVehicleCost(role) ? result : {};
   },
 });
 
@@ -484,48 +723,91 @@ export const setDisputed = mutation({
     payableId: v.id("vehicleSupplierPayables"),
     disputed: v.boolean(),
     reason: v.optional(v.string()),
+    /** SCRUM-869 S1: minted once per intent; a retry reuses it and replays as a no-op. */
+    idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
-    const payable = await ctx.db.get(args.payableId);
-    if (!payable || payable.orgId !== args.orgId) {
+    const existingPayable = await ctx.db.get(args.payableId);
+    if (!existingPayable || existingPayable.orgId !== args.orgId) {
       throw new ConvexError("Supplier payable not found.");
     }
-    if (payable.status === "CANCELLED") {
-      throw new ConvexError("This payable was cancelled with its sale.");
-    }
-    if (payable.status === "PAID") {
-      throw new ConvexError("This payable is already settled. Reverse the payment first.");
-    }
+    await requireResolvedSupplierId(ctx, args.orgId, existingPayable);
+    return await runWithIdempotency(
+      ctx,
+      {
+        orgId: args.orgId,
+        operation: "sourcingPayables.setDisputed",
+        economic: true,
+        idempotencyKey: args.idempotencyKey,
+        actorId: user._id,
+        fingerprint: JSON.stringify({
+          payableId: args.payableId,
+          disputed: args.disputed,
+          reason: args.reason?.trim() ?? null,
+        }),
+      },
+      async () => {
+        const payable = await ctx.db.get(args.payableId);
+        if (!payable || payable.orgId !== args.orgId) {
+          throw new ConvexError("Supplier payable not found.");
+        }
+        await requireResolvedSupplierId(ctx, args.orgId, payable);
+        if (payable.status === "CANCELLED") {
+          throw new ConvexError("This payable was cancelled with its sale.");
+        }
+        if (payable.status === "PAID") {
+          // SCRUM-869#c23881: no payment reversal exists during the pilot, so do not promise one.
+          throw new ConvexError("This payable is already settled in full.");
+        }
 
-    const now = Date.now();
-    if (args.disputed) {
-      const reason = args.reason?.trim();
-      // A dispute blocks payment, so the reason is the only record of why the
-      // supplier is not being paid. Left optional it would be blank exactly
-      // when somebody needs it.
-      if (!reason) {
-        throw new ConvexError("Say what is disputed — it is the reason the supplier is not being paid.");
+        const now = Date.now();
+        let nextStatus: Doc<"vehicleSupplierPayables">["status"];
+        if (args.disputed) {
+          const reason = args.reason?.trim();
+          // A dispute blocks payment, so the reason is the only record of why the
+          // supplier is not being paid. Left optional it would be blank exactly
+          // when somebody needs it.
+          if (!reason) {
+            throw new ConvexError("Say what is disputed — it is the reason the supplier is not being paid.");
+          }
+          nextStatus = "DISPUTED";
+          await ctx.db.patch(args.payableId, {
+            status: nextStatus,
+            disputedAt: now,
+            disputedBy: user._id,
+            disputeReason: reason,
+            updatedAt: now,
+          });
+        } else {
+          // Back to whatever the money says, not to a remembered previous status:
+          // payments may have been recorded while the dispute stood.
+          const alreadyPaid = payable.amountPaid ?? 0;
+          nextStatus = alreadyPaid > 0 ? "PARTIALLY_PAID" : "DUE_ON_SALE";
+          await ctx.db.patch(args.payableId, {
+            status: nextStatus,
+            disputedAt: undefined,
+            disputedBy: undefined,
+            disputeReason: undefined,
+            updatedAt: now,
+          });
+        }
+
+        await auditLog(ctx, {
+          orgId: args.orgId,
+          actorId: user._id,
+          actionType: "SET_SUPPLIER_DISPUTE",
+          resourceType: "vehicleSupplierPayables",
+          resourceId: args.payableId,
+          description: args.disputed
+            ? `Disputed the supplier payable to ${payable.sourcedFromName}: ${args.reason?.trim()}`
+            : `Lifted the dispute on the supplier payable to ${payable.sourcedFromName}.`,
+          before: { status: payable.status },
+          after: { status: nextStatus },
+          idempotencyKey: args.idempotencyKey,
+        });
+        return args.payableId;
       }
-      await ctx.db.patch(args.payableId, {
-        status: "DISPUTED",
-        disputedAt: now,
-        disputedBy: user._id,
-        disputeReason: reason,
-        updatedAt: now,
-      });
-    } else {
-      // Back to whatever the money says, not to a remembered previous status:
-      // payments may have been recorded while the dispute stood.
-      const alreadyPaid = payable.amountPaid ?? 0;
-      await ctx.db.patch(args.payableId, {
-        status: alreadyPaid > 0 ? "PARTIALLY_PAID" : "DUE_ON_SALE",
-        disputedAt: undefined,
-        disputedBy: undefined,
-        disputeReason: undefined,
-        updatedAt: now,
-      });
-    }
-    return args.payableId;
+    );
   },
 });

@@ -28,6 +28,16 @@ import {
   recordedSupplierGrossReceipt,
 } from "./utils/vehicleOwnership";
 import type { Id } from "./_generated/dataModel";
+import { supplierIdInCtx } from "../test-utils/supplierFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -101,12 +111,12 @@ type Seeded = Awaited<ReturnType<typeof seedDealer>>;
 
 /** A completed consigned sale through the real writer, so every frozen field is real. */
 async function sellConsigned(s: Seeded, vin: string) {
-  const vehicleId = await s.t.run((ctx) =>
+  const vehicleId = await s.t.run(async (ctx) =>
     ctx.db.insert("vehicles", {
       orgId: s.orgId, vin, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
       status: "AVAILABLE", sourceType: "SOURCED",
-      sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+      sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
     })
   );
   const saleId = await s.asUser.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
@@ -294,6 +304,7 @@ describe("SCRUM-41 — a frozen margin nothing can substantiate", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     expect(report.totalProfit).toBe(0);
     expect(report.totalProfit).not.toBe(MARGIN);
@@ -328,6 +339,7 @@ describe("SCRUM-41 — a frozen margin nothing can substantiate", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
     const dash = (await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId,
       timeRange: "ALL_TIME",
@@ -357,6 +369,7 @@ describe("SCRUM-41 — a frozen margin nothing can substantiate", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     // Two screens, one deal, one answer. They disagreed before: the report
     // published the overstated margin while the dashboard had its own rule.
@@ -462,6 +475,7 @@ describe("SCRUM-33 — a sale with no basis on the row and no vehicle to ask", (
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
     const dash = (await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId,
       timeRange: "ALL_TIME",
@@ -471,8 +485,10 @@ describe("SCRUM-33 — a sale with no basis on the row and no vehicle to ask", (
       salesTrend: Array<{ Revenue: number; Profit: number }>;
     };
 
-    // The report recognizes what the sale froze.
-    expect(report.totalProfit).toBe(MARGIN);
+    // SCRUM-928: management net requires the missing vehicle's preparation evidence.
+    expect(report.totalProfit).toBe(0);
+    expect(report.unknownMarginSaleCount).toBe(1);
+    expect(report.sales[0].profitUnavailableReason).toBe("PreparationExpensesUnreadable");
     // So does the dashboard's headline...
     expect(dash.salesVolumeThisMonth).toBe(MARGIN);
     // ...and so must the chart beneath it. This was 0.
@@ -501,6 +517,7 @@ describe("SCRUM-33 — a sale with no basis on the row and no vehicle to ask", (
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
     const dash = (await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId,
       timeRange: "ALL_TIME",
@@ -541,6 +558,7 @@ describe("SCRUM-33 — a sale with no basis on the row and no vehicle to ask", (
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
     const dash = (await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId,
       timeRange: "ALL_TIME",
@@ -1190,8 +1208,11 @@ describe("CX-C — an id that references nothing is not provenance", () => {
     });
   }
 
-  const profitOf = async (s: Seeded) =>
-    await s.asUser.query(api.reports.getSalesAndProfitReport, { orgId: s.orgId, ...range() });
+  const profitOf = async (s: Seeded) => {
+    const report = await s.asUser.query(api.reports.getSalesAndProfitReport, { orgId: s.orgId, ...range() });
+    if (!report) throw new Error("report withheld");
+    return report;
+  };
 
   test("a DANGLING applicationId does not release the frozen margin", async () => {
     const s = await seedDealer("cxcDangling");
@@ -1242,7 +1263,12 @@ describe("CX-C — an id that references nothing is not provenance", () => {
     const s = await seedDealer("cxcValid");
     const { saleId, vehicleId } = await financedDirectWithReceipt(s, "VINCXC4");
     const appId = await makeApplication(s, vehicleId, { finalizedSaleId: saleId });
-    await s.t.run(async (ctx) => await ctx.db.patch(saleId, { applicationId: appId }));
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(saleId, { applicationId: appId });
+      // SCRUM-928: a real application must also carry the deal page's profit operands.
+      await ctx.db.patch(appId, { approvedDealerPurchaseAmountMinor: 12500000,
+        dealerContributionMinor: 0, economicsCurrency: "JOD", targetSellingAmountMinor: 12500000 });
+    });
 
     const report = await profitOf(s);
 
@@ -1310,12 +1336,12 @@ describe("CX-C — an id that references nothing is not provenance", () => {
     // but the case is pinned so a future weakening of the rule is caught here.
     const s = await seedDealer("cxcOtherCar");
     const { saleId } = await financedDirectWithReceipt(s, "VINCXC8");
-    const otherVehicleId = await s.t.run((ctx) =>
+    const otherVehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: "VINCXC8B", make: "Kia", model: "Sportage", year: 2023,
         mileage: 5, color: "Black", fuelType: "Gas", transmission: "Auto",
         sellingPrice: SALE_PRICE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Other Importer", sourceCost: ENTITLEMENT,
+        sourcedFromName: "Other Importer", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Other Importer"), sourceCost: ENTITLEMENT,
       })
     );
     const otherCustomerId = await s.t.run((ctx) =>

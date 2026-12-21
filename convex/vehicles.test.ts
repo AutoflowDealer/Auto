@@ -1,4 +1,5 @@
 import { convexTestWithComponents } from "../test-utils/convexTest";
+import { supplierIdFor } from "../test-utils/supplierFixture";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
@@ -12,6 +13,7 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const PERMISSIONS = [
+  "confirm:finance_disbursement",
   "create:vehicles", "edit:vehicles", "delete:vehicles",
   "view:vehicles", "view:users", "manage:users", "view:reports", "view:sales",
 ];
@@ -52,6 +54,8 @@ const baseVehicle = {
   transmission: "Automatic",
   sellingPrice: 20000,
   status: "AVAILABLE" as const,
+  // SCRUM-717 (D-45): a new vehicle carries an explicit ownership decision.
+  sourceType: "STOCK" as const,
 };
 
 describe("vehicles.create", () => {
@@ -167,7 +171,6 @@ describe("vehicles.createSourced", () => {
     mileage: 0,
     fuelType: "Gasoline",
     transmission: "Automatic",
-    sourcedFromName: "Al-Safeer Motors",
     sourceCost: 18000,
     sellingPrice: 21000,
   };
@@ -199,7 +202,9 @@ describe("vehicles.createSourced", () => {
     await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
     const asSales = t.withIdentity({ subject: "sales_sourcer" });
 
-    const vehicleId = await asSales.mutation(api.vehicles.createSourced, { orgId, ...sourcedArgs });
+    const vehicleId = await asSales.mutation(api.vehicles.createSourced, {
+      orgId, ...sourcedArgs, sourcedSupplierId: await supplierIdFor(t, orgId, "Al-Safeer Motors"),
+    });
 
     await t.run(async (ctx) => {
       const vehicle = await ctx.db.get(vehicleId);
@@ -240,7 +245,9 @@ describe("vehicles.createSourced", () => {
     const asReception = t.withIdentity({ subject: "reception_user" });
 
     await expect(
-      asReception.mutation(api.vehicles.createSourced, { orgId, ...sourcedArgs })
+      asReception.mutation(api.vehicles.createSourced, {
+        orgId, ...sourcedArgs, sourcedSupplierId: await supplierIdFor(t, orgId, "Al-Safeer Motors"),
+      })
     ).rejects.toThrow(/create:vehicles/);
   });
 
@@ -286,7 +293,9 @@ describe("vehicles.createSourced", () => {
       const { t, orgId, asUser } = await asSourcer();
 
       await expect(
-        asUser.mutation(api.vehicles.createSourced, { orgId, ...sourcedArgs, ...override })
+        asUser.mutation(api.vehicles.createSourced, {
+          orgId, ...sourcedArgs, sourcedSupplierId: await supplierIdFor(t, orgId, "Al-Safeer Motors"), ...override,
+        })
       ).rejects.toThrow(expected);
 
       const rows = await t.run((ctx) => ctx.db.query("vehicles").collect());
@@ -299,6 +308,7 @@ describe("vehicles.createSourced", () => {
       const vehicleId = await asUser.mutation(api.vehicles.createSourced, {
         orgId,
         ...sourcedArgs,
+        sourcedSupplierId: await supplierIdFor(t, orgId, "Al-Safeer Motors"),
         sellingPrice: 0,
       });
 
@@ -604,7 +614,9 @@ describe("inventory intelligence", () => {
   });
 
   test("upsertLandedCosts recomputes total and requires edit permission", async () => {
-    const { t, orgId, userId, asUser } = await setup();
+    const { t, orgId, userId, roleId, asUser } = await setup();
+    // SCRUM-886: the landed-cost breakdown is cost, so writing it needs view:cost_price as well.
+    await t.run((ctx) => ctx.db.patch(roleId, { permissions: [...PERMISSIONS, "view:cost_price"] }));
     const vehicleId = await asUser.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle });
 
@@ -643,7 +655,9 @@ describe("inventory intelligence", () => {
   });
 
   test("reports combine purchase price and landed costs (not one or the other)", async () => {
-    const { t, orgId, userId, asUser } = await setup();
+    const { t, orgId, userId, roleId, asUser } = await setup();
+    // SCRUM-928: the management-net report needs the same finance and commission access as the deal page.
+    await t.run((ctx) => ctx.db.patch(roleId, { permissions: [...PERMISSIONS, "view:cost_price", "view:finance", "view:commissions"] }));
     const vehicleId = await asUser.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -670,6 +684,7 @@ describe("inventory intelligence", () => {
         salePrice: 15000,
         saleDate,
         status: "COMPLETED",
+        commissionAmount: 0,
       })
     );
 
@@ -678,6 +693,7 @@ describe("inventory intelligence", () => {
       startDate: saleDate - 1000,
       endDate: saleDate + 1000,
     });
+    if (!report) throw new Error("report withheld");
 
     // 8000 purchase + 2000 landed = 10000 cost basis, not one replacing the other.
     expect(report.sales[0].vehicleCost).toBe(10000);
@@ -801,7 +817,7 @@ describe("inventory intelligence", () => {
       ctx.db.insert("customers", { orgId, firstName: "Reserve", lastName: "Customer" })
     );
 
-    const reservationId = await asUser.mutation(api.vehicles.createReservation, {
+    const reservationId = await asUser.mutation(api.vehicles.createReservation, { depositMethod: "CASH",
       idempotencyKey: crypto.randomUUID(),
       orgId,
       vehicleId,
@@ -825,12 +841,24 @@ describe("inventory intelligence", () => {
   });
 
   test("createReservation with deposit records a real held deposit and accounting event", async () => {
-    const { t, orgId, asUser } = await setup();
+    const { t, orgId, userId, asUser } = await setup();
     const vehicleId = await asUser.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle });
     const customerId = await t.run((ctx) =>
       ctx.db.insert("customers", { orgId, firstName: "Deposit", lastName: "Customer" })
     );
+    const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
+      orgId,
+      name: "Reservation deposit bank",
+      currency: "JOD",
+      openingBalanceMinor: 0,
+      openingBalanceDate: Date.now(),
+      isActive: true,
+      isReconciliationTarget: false,
+      createdBy: userId,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
 
     const reservationId = await asUser.mutation(api.vehicles.createReservation, {
       idempotencyKey: crypto.randomUUID(),
@@ -839,6 +867,7 @@ describe("inventory intelligence", () => {
       customerId,
       depositAmount: 750,
       depositMethod: "CARD",
+      depositBankAccountId: bankAccountId,
     });
 
     await t.run(async (ctx) => {
@@ -880,6 +909,24 @@ describe("inventory intelligence", () => {
     });
   });
 
+  test("update to AVAILABLE keeps a vehicle with a live reservation RESERVED (SCRUM-700 N1)", async () => {
+    const { t, orgId, asUser } = await setup();
+    const vehicleId = await asUser.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle });
+    const customerId = await t.run((ctx) =>
+      ctx.db.insert("customers", { orgId, firstName: "Held", lastName: "Customer" })
+    );
+    await asUser.mutation(api.vehicles.createReservation, {
+      idempotencyKey: crypto.randomUUID(), orgId, vehicleId, customerId });
+    // A held car was moved to inspection; the reservation is still live.
+    await t.run((ctx) => ctx.db.patch(vehicleId, { status: "IN_INSPECTION", preHoldStatus: undefined }));
+
+    await asUser.mutation(api.vehicles.update, { orgId, vehicleId, status: "AVAILABLE" });
+
+    const vehicle = await t.run((ctx) => ctx.db.get(vehicleId));
+    expect(vehicle?.status).toBe("RESERVED");
+  });
+
   test("releaseReservation keeps vehicle reserved when another active deposit hold exists", async () => {
     const { t, orgId, userId, asUser } = await setup();
     const vehicleId = await asUser.mutation(api.vehicles.create, {
@@ -910,7 +957,7 @@ describe("inventory intelligence", () => {
     // and names it. Without that proof the authority correctly refuses — a
     // second, unrelated deal on a held vehicle is exactly what it exists to stop,
     // and the same customer is not evidence of the same deal.
-    await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
+    await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
       orgId,
       quoteId,
       amount: 500,
@@ -1309,10 +1356,12 @@ const baseImportRow = {
   transmission: "Automatic",
   sellingPrice: 18000,
   purchasePrice: 14000,
+  // SCRUM-717 (D-45): a row states its ownership; a blank type is refused.
+  sourceType: "STOCK",
 };
 
 describe("vehicles.importBulk — owned stock vs sourced", () => {
-  test("lands owned stock as AVAILABLE (STOCK) by default", async () => {
+  test("lands owned stock as AVAILABLE when the row says STOCK", async () => {
     const { orgId, asUser, t } = await setup();
 
     const result = await asUser.mutation(api.vehicles.importBulk, {
@@ -1347,7 +1396,7 @@ describe("vehicles.importBulk — owned stock vs sourced", () => {
           vin: "SOURCED-IMPORT-1",
           purchasePrice: 22000,
           sourceType: "SOURCED",
-          sourcedFromName: "Gulf Motors",
+          sourcedSupplierId: await supplierIdFor(t, orgId, "Gulf Motors"),
           sourceCost: 22000,
         },
       ],
@@ -1525,7 +1574,7 @@ describe("vehicles.exportData", () => {
           vin: "ROUNDTRIP-1",
           purchasePrice: 22000,
           sourceType: "SOURCED",
-          sourcedFromName: "Gulf Motors",
+          sourcedSupplierId: await supplierIdFor(t, orgA, "Gulf Motors"),
           sourceCost: 22000,
           valuations: [{ companyId: companyAId, valuationAmount: 27000 }],
         },
@@ -1557,7 +1606,7 @@ describe("vehicles.exportData", () => {
     const asUserB = t.withIdentity({ subject: "user_b_rt" });
 
     // Transform the export payload the way the spreadsheet + import parser do.
-    const reimport = exported.vehicles.map((v) => ({
+    const reimport = await Promise.all(exported.vehicles.map(async (v) => ({
       make: v.make,
       model: v.model,
       year: v.year,
@@ -1569,10 +1618,11 @@ describe("vehicles.exportData", () => {
       sellingPrice: v.sellingPrice,
       purchasePrice: v.cost ?? undefined,
       sourceType: v.sourceType,
-      sourcedFromName: v.sourcedFrom || undefined,
+      // The dealer maps the exported supplier name to a master row of the NEW account; nothing matches by name.
+      sourcedSupplierId: v.sourcedFrom ? await supplierIdFor(t, orgB, v.sourcedFrom) : undefined,
       sourceCost: v.sourceType === "SOURCED" ? v.cost ?? undefined : undefined,
       valuations: v.valuations.map((x) => ({ companyName: x.companyName, valuationAmount: x.amount })),
-    }));
+    })));
 
     const result = await asUserB.mutation(api.vehicles.importBulk, {
       orgId: orgB,

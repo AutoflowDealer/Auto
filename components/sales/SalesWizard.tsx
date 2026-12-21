@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useEffectEvent, useRef } from "react";
 import { Doc, Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -13,11 +13,14 @@ import Step1QuoteSetup from "@/components/sales/wizard/steps/Step1QuoteSetup";
 import Step2Customer from "@/components/sales/wizard/steps/Step2Customer";
 import { Step3Review } from "@/components/sales/wizard/steps/Step3Review";
 import { Step4QuoteSuccess } from "@/components/sales/wizard/steps/Step4QuoteSuccess";
+import { quoteWizardStepCounter } from "@/components/sales/wizard/stepCounter";
 
 import { X, Banknote, CreditCard, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/sonner";
 
-import type { WizardData, PaymentType } from "@/components/sales/wizard/types";
+import type { WizardData, PaymentType, WizardLaunchSeed } from "@/components/sales/wizard/types";
+import { buildWizardDraftData } from "@/components/sales/wizard/quotePayload";
 
 export interface WizardDraft {
   paymentType: PaymentType;
@@ -37,7 +40,7 @@ export function SalesWizard({
   paymentType: PaymentType;
   onClose: () => void;
   /** Pre-filled from an approval snapshot — starts at step 1 */
-  initialDraft?: Partial<WizardData>;
+  initialDraft?: Partial<WizardData> & WizardLaunchSeed;
   /** Direct resume from the sales page draft card — restores step + customer */
   resumeDraft?: WizardDraft;
   /** Pre-selected customer when launching from a lead's context */
@@ -74,6 +77,12 @@ export function SalesWizard({
       leadId: initialDraft?.leadId,
     };
   });
+  // SCRUM-746: the "source another like this" seed is a one-shot UI hint, kept out
+  // of wizardData (the saved-draft validator is strict) and consumed on Next so
+  // Back to step 1 does not reopen the form.
+  const [pendingSourceLike, setPendingSourceLike] = useState(
+    resumeDraft ? undefined : initialDraft?.sourceLikeVehicle
+  );
   const [selectedCustomer, setSelectedCustomer] = useState<Doc<"customers"> | null>(
     resumeDraft ? null : initialCustomer ?? null
   );
@@ -104,6 +113,7 @@ export function SalesWizard({
   const [storedDraft, setStoredDraft] = useState<WizardDraft | null>(null);
   const [showResumePrompt, setShowResumePrompt] = useState(false);
   const hasCheckedDraft = useRef(false);
+  const reportAutosaveFailure = useEffectEvent(() => toast.error(t("FailedToSave")));
 
   useEffect(() => {
     if (hasCheckedDraft.current) return;
@@ -127,17 +137,20 @@ export function SalesWizard({
     if (!activeOrgId || showResumePrompt) return;
     if (currentStep === 4) return;
 
+    let active = true;
     const timer = setTimeout(() => {
-      saveDraftMutation({
+      void saveDraftMutation({
         orgId: activeOrgId as Id<"organizations">,
         paymentType,
         currentStep,
-        wizardData,
+        wizardData: buildWizardDraftData(wizardData),
         selectedCustomerId: selectedCustomer?._id,
+      }).catch(() => {
+        if (active) reportAutosaveFailure();
       });
     }, 1500);
 
-    return () => clearTimeout(timer);
+    return () => { active = false; clearTimeout(timer); };
     // saveDraftMutation is stable; omitting it avoids a spurious extra save
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOrgId, paymentType, currentStep, wizardData, selectedCustomer, showResumePrompt]);
@@ -155,7 +168,7 @@ export function SalesWizard({
   }
 
   function handleClose() {
-    // Draft already saved to DB — user can resume next time
+    // Closing does not wait for an in-flight autosave.
     onClose();
   }
 
@@ -171,6 +184,7 @@ export function SalesWizard({
       : "from-indigo-950/40 to-background";
 
   const Icon = paymentType === "CASH" ? Banknote : CreditCard;
+  const stepCounter = quoteWizardStepCounter(currentStep);
 
   return (
     <div
@@ -187,15 +201,21 @@ export function SalesWizard({
             {t(paymentType === "CASH" ? "NewCashQuote" as any : "NewInstallmentQuote" as any)}
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            {t("StepLabel" as any)} {currentStep} {t("StepOf" as any)} 3
+            {stepCounter.kind === "COMPLETE"
+              ? t("QuoteWizardComplete" as any)
+              : `${t("StepLabel" as any)} ${stepCounter.step} ${t("StepOf" as any)} ${stepCounter.total}`}
           </p>
         </div>
-        <button
-          onClick={handleClose}
-          className="p-2 rounded-full hover:bg-muted transition"
-        >
-          <X className="w-5 h-5" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label={t("Close" as any)}
+            className="p-2 rounded-full hover:bg-muted transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       {/* RESUME PROMPT */}
@@ -230,7 +250,9 @@ export function SalesWizard({
           <Step1QuoteSetup
             paymentType={paymentType}
             initialData={wizardData}
+            initialSourceData={pendingSourceLike}
             onNext={(data) => {
+              setPendingSourceLike(undefined);
               setWizardData(data);
               setCurrentStep(2);
             }}

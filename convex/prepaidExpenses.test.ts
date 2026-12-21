@@ -15,12 +15,15 @@
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
+
+// SCRUM-1057 part 3 (owner ruling c26401): manual journals are available; the pilot switch no longer exists.
+// This suite runs against the shipped build with nothing mocked.
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { recognizedThroughMonthsMinor, monthAmountMinor } from "./utils/expenseAmortization";
+import { recognizedThroughMonthsMinor, monthAmountMinor, toYearMonth } from "./utils/expenseAmortization";
 import { computePrepaidRecognitionShortfall } from "./accountingReports";
-import { toYearMonth } from "./prepaidExpenses";
+import { seedBank } from "../test-utils/bankFixture";
 
 import { settleOutbox, heldRows, makeDue } from "../test-utils/outboxWork";
 
@@ -416,6 +419,7 @@ describe("prepaid expense — operational report matches the GL", () => {
     const report = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2026, 0, 1), endDate: Date.UTC(2026, 0, 31, 23, 59, 59, 999),
     });
+    if (!report) throw new Error("report withheld");
     // Report recognizes 1/12 (100 JOD major) for January — the same 100,000
     // minor the GL posted to the expense account.
     expect(report.totalExpenses).toBeCloseTo(100, 6);
@@ -435,6 +439,7 @@ describe("prepaid expense — operational report matches the GL", () => {
     const report = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2026, 0, 1), endDate: Date.UTC(2026, 0, 31, 23, 59, 59, 999),
     });
+    if (!report) throw new Error("report withheld");
     // Net 1000 / 10 = 100 per month — NOT gross 1200 / 10 = 120. The report and
     // the GL agree exactly because both read the net schedule row.
     expect(report.totalExpenses).toBeCloseTo(100, 6);
@@ -455,8 +460,9 @@ describe("prepaid expense — operational report matches the GL", () => {
     const report = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2026, 2, 1), endDate: Date.UTC(2026, 2, 31, 23, 59, 59, 999),
     });
+    if (!report) throw new Error("report withheld");
     expect(report.totalExpenses).toBeCloseTo(100, 6); // March's 1/12
-    expect(report.expenses.some((e: { _id: Id<"expenses"> }) => e._id === expenseId)).toBe(true);
+    expect(report.expenses.some((e) => e._id === expenseId)).toBe(true);
   });
 });
 
@@ -483,6 +489,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
       const report = await asOwner.query(api.reports.getExpensesReport, {
         orgId, startDate: Date.UTC(2026, monthIdx, 1), endDate: Date.UTC(2026, monthIdx, 28, 23, 59, 59, 999),
       });
+      if (!report) throw new Error("report withheld");
       expect(report.totalExpenses).toBeCloseTo(100, 6);
     }
 
@@ -494,6 +501,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
     // write-off shows up there, in full, and nowhere else.
     const { start, end } = monthRange(toYearMonth(Date.now()));
     const correctionReport = await asOwner.query(api.reports.getExpensesReport, { orgId, startDate: start, endDate: end });
+    if (!correctionReport) throw new Error("report withheld");
     expect(correctionReport.totalExpenses).toBeCloseTo(300, 6);
 
     // Jan-Mar still report exactly what they always did — the correction
@@ -502,6 +510,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
       const report = await asOwner.query(api.reports.getExpensesReport, {
         orgId, startDate: Date.UTC(2026, monthIdx, 1), endDate: Date.UTC(2026, monthIdx, 28, 23, 59, 59, 999),
       });
+      if (!report) throw new Error("report withheld");
       expect(report.totalExpenses).toBeCloseTo(100, 6);
     }
 
@@ -514,6 +523,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
     const lifetimeReport = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2000, 0, 1), endDate: Date.UTC(2100, 0, 1),
     });
+    if (!lifetimeReport) throw new Error("report withheld");
     expect(lifetimeReport.totalExpenses).toBeCloseTo(1200, 6);
     expect(await accountNetMinor(t, orgId, "PROFESSIONAL_FEES_EXPENSE")).toBe(1_200_000);
   });
@@ -535,12 +545,14 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
 
     const { start, end } = monthRange(toYearMonth(Date.now()));
     const correctionReport = await asOwner.query(api.reports.getExpensesReport, { orgId, startDate: start, endDate: end });
+    if (!correctionReport) throw new Error("report withheld");
     expect(correctionReport.totalExpenses).toBe(0);
 
     for (const monthIdx of [0, 1, 2]) {
       const report = await asOwner.query(api.reports.getExpensesReport, {
         orgId, startDate: Date.UTC(2026, monthIdx, 1), endDate: Date.UTC(2026, monthIdx, 28, 23, 59, 59, 999),
       });
+      if (!report) throw new Error("report withheld");
       expect(report.totalExpenses).toBeCloseTo(100, 6);
     }
 
@@ -551,6 +563,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
     const aprilReport = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2026, 3, 1), endDate: Date.UTC(2026, 3, 30, 23, 59, 59, 999),
     });
+    if (!aprilReport) throw new Error("report withheld");
     expect(aprilReport.totalExpenses).toBeCloseTo(66.666, 3);
   });
 
@@ -574,6 +587,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
     const januaryReport = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2026, 0, 1), endDate: Date.UTC(2026, 0, 31, 23, 59, 59, 999),
     });
+    if (!januaryReport) throw new Error("report withheld");
     expect(januaryReport.totalExpenses).toBeCloseTo(100, 6);
 
     // Lifetime total equals the GL total exactly once (no double count from
@@ -581,6 +595,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
     const lifetimeReport = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2000, 0, 1), endDate: Date.UTC(2100, 0, 1),
     });
+    if (!lifetimeReport) throw new Error("report withheld");
     expect(lifetimeReport.totalExpenses).toBeCloseTo(1200, 6);
   });
 
@@ -613,6 +628,7 @@ describe("Phase 1 — report derives from posted/parked recognition events, neve
     const report = await asOwner.query(api.reports.getExpensesReport, {
       orgId, startDate: Date.UTC(2026, 1, 1), endDate: Date.UTC(2026, 1, 28, 23, 59, 59, 999),
     });
+    if (!report) throw new Error("report withheld");
     expect(report.totalExpenses).toBeCloseTo(100, 6);
   });
 });
@@ -880,6 +896,31 @@ describe("Phase 2 — correctSchedule term cap and idempotency", () => {
 });
 
 describe("Phase 4 — VAT-aware refunds", () => {
+  test("bank refund requires an identified physical bank and attributes its journal", async () => {
+    const { t, orgId, asOwner } = await seedDealer("refund-bank");
+    await asOwner.mutation(api.expenses.create, { idempotencyKey: crypto.randomUUID(),
+      orgId, title: "Prepaid cover", amount: 1200, date: Date.UTC(2026, 0, 1),
+      category: "FEES", status: "PAID", paymentMethod: "CASH", isPrepaid: true, amortizationMonths: 12,
+    });
+    const schedule = await t.run((ctx) => ctx.db.query("prepaidExpenseSchedules").first());
+    const args = { orgId, scheduleId: schedule!._id, refundMinor: 300_000,
+      refundPaymentMethod: "BANK_TRANSFER" as const, reason: "Vendor refund", idempotencyKey: crypto.randomUUID() };
+    const before = await t.run(async (ctx) => ({
+      corrections: (await ctx.db.query("prepaidScheduleCorrections").collect()).length,
+      journals: (await ctx.db.query("journalEntries").collect()).length,
+    }));
+    await expect(asOwner.mutation(api.prepaidExpenses.correctSchedule, args)).rejects.toThrow(/bank account/i);
+    expect(await t.run(async (ctx) => ({
+      corrections: (await ctx.db.query("prepaidScheduleCorrections").collect()).length,
+      journals: (await ctx.db.query("journalEntries").collect()).length,
+    }))).toEqual(before);
+    const refundBankAccountId = await seedBank(t, orgId);
+    await asOwner.mutation(api.prepaidExpenses.correctSchedule, { ...args, refundBankAccountId });
+    const bank = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
+    const lines = await t.run((ctx) => ctx.db.query("journalLines").collect());
+    expect(lines.filter((line) => line.accountId === bank?._id && line.bankAccountId === refundBankAccountId))
+      .toEqual([expect.objectContaining({ debitMinor: 300_000 })]);
+  });
   test("a refund with a VAT portion posts a balanced 3-line journal: cash debit gross, Prepaid Expenses credit net, VAT_RECEIVABLE credit tax", async () => {
     const { t, orgId, userId, asOwner } = await seedDealer("vat-refund");
     await asOwner.mutation(api.expenses.create, { idempotencyKey: crypto.randomUUID(),
@@ -1301,6 +1342,47 @@ describe("Phase 3 — runAmortizationNow isolates per-schedule failures and repo
       ctx.db.query("prepaidAmortizationFailures").withIndex("by_schedule", (q) => q.eq("scheduleId", badSchedule!._id)).collect()
     );
     expect(failures.filter((f) => f.resolvedAt === undefined)).toHaveLength(1);
+  });
+
+  test("SCRUM-743: a same-month re-run after partial success posts each schedule-month exactly once", async () => {
+    // runAmortizationNow is a public ACTION in the economic census (STATE_GUARDED).
+    // Run 1: one schedule posts, one fails. The failure is repaired and the
+    // action re-run in the same month: the posted schedule must post NOTHING
+    // again, and the repaired one must catch up exactly once.
+    const { t, orgId, asOwner } = await seedDealer("run-now-replay");
+    // Paid in January of the CURRENT fiscal year (the seeded open period), like the
+    // elapsed-months test above: a fixed year breaks the period and the month count each January.
+    const fiscalYear = new Date().getUTCFullYear();
+    const create = (title: string) => asOwner.mutation(api.expenses.create, { idempotencyKey: crypto.randomUUID(),
+      orgId, title, amount: 1200, date: Date.UTC(fiscalYear, 0, 1),
+      category: "FEES", status: "PAID", paymentMethod: "CASH", isPrepaid: true, amortizationMonths: 12,
+    });
+    const goodSchedule = await scheduleForExpense(t, await create("Good Insurance"));
+    const badSchedule = await scheduleForExpense(t, await create("Broken Insurance"));
+    const realKey = badSchedule!.expenseSystemKey;
+    await t.run((ctx) => ctx.db.patch(badSchedule!._id, { expenseSystemKey: "NOT_A_REAL_SYSTEM_KEY" }));
+
+    const first = await asOwner.action(api.prepaidExpenses.runAmortizationNow, { orgId });
+    expect(first.failed.map((r) => r.scheduleId)).toEqual([badSchedule!._id]);
+
+    await t.run((ctx) => ctx.db.patch(badSchedule!._id, { expenseSystemKey: realKey }));
+    const second = await asOwner.action(api.prepaidExpenses.runAmortizationNow, { orgId });
+    expect(second.failed).toHaveLength(0);
+    expect(second.posted.map((r) => r.scheduleId)).toEqual([badSchedule!._id]);
+    await asOwner.action(api.prepaidExpenses.runAmortizationNow, { orgId });
+
+    const elapsedMonths = Math.min(new Date().getUTCMonth() + 1, 12);
+    const events = await t.run((ctx) =>
+      ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()
+    );
+    for (const schedule of [goodSchedule!, badSchedule!]) {
+      const keys = events
+        .map((e) => e.idempotencyKey)
+        .filter((k) => k.startsWith(`prepaid_amort_${schedule._id}_`));
+      expect(keys, schedule._id).toHaveLength(elapsedMonths);
+      expect(new Set(keys).size, schedule._id).toBe(keys.length);
+    }
+    expect(await accountNetMinor(t, orgId, "PROFESSIONAL_FEES_EXPENSE")).toBe(2 * elapsedMonths * 100_000);
   });
 
   test("a schedule blocked on its source expense is reported in `blocked`, not silently swallowed", async () => {
@@ -1938,12 +2020,14 @@ describe("prepaid corrections — refuse to post ahead of the original entry", (
   test("allows the refund once the original entry's date has been reached", async () => {
     const { t, orgId, asOwner } = await seedDealer("date-ok");
     const { scheduleId } = await seedFutureDatedPrepaid(t, orgId, asOwner);
+    const refundBankAccountId = await seedBank(t, orgId);
 
     // Same correction, now booked after December rather than before it.
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 20));
     try {
       await asOwner.mutation(api.prepaidExpenses.correctSchedule, { idempotencyKey: crypto.randomUUID(),
         orgId, scheduleId, refundMinor: 300_000, refundPaymentMethod: "BANK_TRANSFER",
+        refundBankAccountId,
         reason: "Vendor refunded",
       });
     } finally {
@@ -2152,6 +2236,33 @@ describe("prepaid corrections — the accountant can date the correction", () =>
       c.db.query("accountingEvents").filter((q) => q.eq(q.field("eventType"), "PREPAID_EXPENSE_WRITTEN_OFF")).first()
     );
     expect(event!.accountingDate).toBe(chosen);
+  });
+
+  test("a maker's refund bank survives approval and is revalidated before posting", async () => {
+    const { t, orgId, scheduleId } = await seedPostedPrepaid("correction-approval-bank");
+    const maker = await addFinanceUser(t, orgId, "maker-bank");
+    const checker = await addFinanceUser(t, orgId, "checker-bank");
+    const refundBankAccountId = await seedBank(t, orgId);
+    const submitted = await maker.asUser.mutation(api.prepaidExpenses.correctSchedule, {
+      orgId, scheduleId, refundMinor: 300_000, refundPaymentMethod: "BANK_TRANSFER",
+      refundBankAccountId, writeOffMinor: 100_000,
+      reason: "Vendor credit note and uncovered balance", idempotencyKey: "bank-request",
+    });
+    expect(submitted.status).toBe("PENDING");
+    const requestId = submitted.requestId!;
+    expect((await t.run((ctx) => ctx.db.get(requestId)))?.refundBankAccountId).toBe(refundBankAccountId);
+    await t.run((ctx) => ctx.db.patch(refundBankAccountId, { isActive: false }));
+    await expect(checker.asUser.mutation(api.prepaidExpenses.approveCorrectionRequest, { orgId, requestId }))
+      .rejects.toThrow(/inactive/);
+    expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe("PENDING");
+    await t.run((ctx) => ctx.db.patch(refundBankAccountId, { isActive: true }));
+    await checker.asUser.mutation(api.prepaidExpenses.approveCorrectionRequest, { orgId, requestId });
+    const correction = await t.run((ctx) => ctx.db.query("prepaidScheduleCorrections").first());
+    expect(correction?.refundBankAccountId).toBe(refundBankAccountId);
+    const bank = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
+    const bankLines = await t.run(async (ctx) =>
+      (await ctx.db.query("journalLines").collect()).filter((line) => line.accountId === bank?._id));
+    expect(bankLines).toEqual([expect.objectContaining({ bankAccountId: refundBankAccountId, debitMinor: 300_000 })]);
   });
 
   test("an approval is refused if the chosen date's period closed while the request waited", async () => {

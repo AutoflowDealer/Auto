@@ -1,14 +1,11 @@
 /**
  * Dealer-side economics of a financed vehicle sale.
  *
- * `financing.ts` next door answers the *customer's* question — what will the
- * monthly installment be. This module answers the *dealership's*: what does the
- * financing company actually pay us, what do we have to put in, and what is
- * left after the closing expenses.
- *
- * They are different sums over different parties and must never be conflated.
- * `quotes.totalFinancedAmount` (the customer's Murabaha principal) was being
- * read as the amount the financing company owes the dealer, which it is not.
+ * `financing.ts` answers the *customer's* question (the monthly installment).
+ * This module answers the *dealership's*: what the financing company pays us,
+ * what we put in, and what is left after closing expenses. Never conflate them:
+ * `quotes.totalFinancedAmount` is the customer's principal, not what the
+ * financing company owes the dealer.
  *
  * ## The transaction being modelled
  *
@@ -34,11 +31,10 @@
  *
  * ## Units
  *
- * Every amount is an integer in the currency's minor units. Never pass decimal
- * JOD in here: 0.1 + 0.2 !== 0.3 and a dealership's books are not the place to
- * find that out. Percentages stay as human percentages (85 means 85%), matching
- * how `financeCompanies.maxFinancingLTV` is already stored.
+ * Amounts are integer minor units (never decimal JOD). Percentages are human
+ * percentages (85 means 85%), as `financeCompanies.maxFinancingLTV` stores them.
  */
+import { compositionAroundApprovedFinancing } from "./approvedFinancing";
 
 /** Thrown for inputs that cannot produce a meaningful result. */
 export class FinancingEconomicsError extends Error {
@@ -238,6 +234,7 @@ export interface FundingCompositionInput {
    * purchase amount". Defaults to the approved amount.
    */
   ltvBaseMinor?: number;
+  approvedFinancingMinor?: number; // SCRUM-613: entered amount; when present it IS the funded portion
 }
 
 export interface FundingComposition {
@@ -261,18 +258,15 @@ export interface FundingComposition {
    * misconfiguration worth showing someone.
    */
   ltvBaseCapApplied: boolean;
+  excessMinor: number; // paid above the approved value by an entered amount plus the customer; else 0
 }
 
 /**
- * Splits an approved purchase amount into who funds each part of it.
- *
- * The three sources always sum back to the approved amount exactly — there is
- * an invariant test on that — so no rounding residue can leak into the ledger.
- *
- * A customer whose first payment exceeds the unfinanced slice reduces what the
- * financing company has to advance rather than creating a dealer windfall, and
- * anything beyond the whole purchase amount is reported as surplus instead of
- * being silently absorbed.
+ * Splits an approved purchase amount into who funds each part of it. Sources
+ * sum back to the approved amount exactly (plus `excessMinor` when an entered
+ * approved financing amount over-covers it), so no rounding residue leaks into
+ * the ledger. A customer payment above the unfinanced slice reduces what the
+ * financing company advances; anything beyond the purchase amount is surplus.
  */
 export function computeFundingComposition(
   input: FundingCompositionInput
@@ -286,10 +280,7 @@ export function computeFundingComposition(
 
   const approved = input.approvedPurchaseAmountMinor;
   const ltvBase = input.ltvBaseMinor ?? approved;
-  // Capped at the approved amount: a base larger than what the company is
-  // actually buying at (an LTV applied to the submitted quotation after a lower
-  // approval, say) would otherwise compute a funded portion exceeding the whole
-  // purchase and drive the unfinanced slice negative.
+  // Capped at the approved amount so the unfinanced slice cannot go negative.
   const uncappedFundableMinor = percentOf(ltvBase, input.appliedLtvPercent);
   const maximumFundableMinor = Math.min(uncappedFundableMinor, approved);
   const ltvBaseCapApplied = uncappedFundableMinor > approved;
@@ -299,6 +290,8 @@ export function computeFundingComposition(
   const customerFirstPaymentSurplusMinor =
     input.customerFirstPaymentMinor - customerFirstPaymentAppliedMinor;
 
+  const entered = compositionAroundApprovedFinancing(input, ltvBaseCapApplied);
+  if (entered) return entered;
   const financeCompanyFundedPortionMinor = Math.min(
     maximumFundableMinor,
     approved - customerFirstPaymentAppliedMinor
@@ -307,6 +300,7 @@ export function computeFundingComposition(
     approved - financeCompanyFundedPortionMinor - customerFirstPaymentAppliedMinor;
 
   return {
+    excessMinor: 0,
     financeCompanyFundedPortionMinor,
     unfinancedPortionMinor,
     customerFirstPaymentAppliedMinor,
@@ -314,6 +308,67 @@ export function computeFundingComposition(
     dealerContributionMinor,
     maximumFundableMinor,
     ltvBaseCapApplied,
+  };
+}
+
+export interface CustomerPaymentToFinanceCompanyInput {
+  /** What the showroom must put in at the approved amount, before any customer payment to the company. */
+  requiredContributionMinor: number;
+  /** The customer's allocated share of the net shortfall. */
+  customerGapShareMinor: number;
+  /** The part of that share the customer AGREED to pay the finance company directly. A promise, not money. */
+  customerGapToFinanceCompanyMinor: number;
+  /** What has been CONFIRMED paid to the finance company, from recorded evidence. Absent evidence is zero. */
+  confirmedPaymentMinor: number;
+}
+
+export interface CustomerPaymentToFinanceCompany {
+  /** What the showroom still puts in: the required contribution less the CONFIRMED payment. */
+  dealerContributionMinor: number;
+  /** The customer's confirmed payment actually credited against the contribution. */
+  appliedMinor: number;
+  /** Agreed and creditable but not yet confirmed; the contribution still includes it. */
+  unconfirmedMinor: number;
+  /** Agreed payment beyond what could ever be credited; non-zero means the agreement is inconsistent. */
+  excessMinor: number;
+}
+
+/**
+ * Credits the customer's CONFIRMED direct payment to the finance company
+ * against the showroom's contribution (SCRUM-766 PR-B, owner ruling).
+ *
+ * The company is paid the same purchase amount either way - the customer's
+ * money simply replaces that much of the showroom's. What the customer agreed
+ * to pay is capped by their allocated share (they cannot pay toward more than
+ * they agreed to) and by the contribution itself (the showroom's cost never goes
+ * below zero); an agreement above both caps is reported as `excessMinor` rather
+ * than silently dropped. Only the CONFIRMED part of what could be credited
+ * reduces the contribution: until the payment is evidenced the showroom still
+ * owes the company the full amount, and the unconfirmed remainder is reported
+ * as `unconfirmedMinor`.
+ *
+ * Always applied to the required contribution and never to a stored, already
+ * reduced one, so a recompute cannot subtract the same payment twice.
+ */
+export function applyCustomerPaymentToFinanceCompany(
+  input: CustomerPaymentToFinanceCompanyInput
+): CustomerPaymentToFinanceCompany {
+  assertNonNegativeMinor(input.requiredContributionMinor, "Required contribution");
+  assertNonNegativeMinor(input.customerGapShareMinor, "Customer gap share");
+  assertNonNegativeMinor(input.customerGapToFinanceCompanyMinor, "Customer payment to the finance company");
+  assertNonNegativeMinor(input.confirmedPaymentMinor, "Confirmed customer payment to the finance company");
+
+  const creditableMinor = Math.min(
+    input.customerGapToFinanceCompanyMinor,
+    input.customerGapShareMinor,
+    input.requiredContributionMinor
+  );
+  const appliedMinor = Math.min(creditableMinor, input.confirmedPaymentMinor);
+  return {
+    dealerContributionMinor: input.requiredContributionMinor - appliedMinor,
+    appliedMinor,
+    unconfirmedMinor: creditableMinor - appliedMinor,
+    excessMinor: input.customerGapToFinanceCompanyMinor - creditableMinor,
   };
 }
 
@@ -623,10 +678,8 @@ export function isApprovalFarFromEvidence(input: {
  * even though the appraisal came in lower. Floored at zero — an approval *above*
  * the quotation is not a negative gap the dealership owes anyone.
  *
- * NOTE it is one-directional, and deliberately: it measures a SHORTFALL the
- * dealership or customer must cover. An approval that overshoots reports zero,
- * which is why it never caught the 150,000 typo and why
- * `isApprovalFarFromEvidence` above exists as a separate question.
+ * One-directional by design: it measures a SHORTFALL to cover. An overshooting
+ * approval reports zero, which is why `isApprovalFarFromEvidence` above exists.
  */
 export function computeAppraisalGap(input: AppraisalGapInput): AppraisalGap {
   assertNonNegativeMinor(input.submittedQuotationMinor, "Submitted quotation");
@@ -652,6 +705,119 @@ export function computeAppraisalGap(input: AppraisalGapInput): AppraisalGap {
   };
 }
 
+/** The quote-time side of the net shortfall: what the quotation promised. */
+export interface NetShortfallQuoteSide {
+  quotationMinor: number;
+  /** The LTV the quotation was solved with (frozen at quote time, never the approval's). */
+  appliedLtvPercent: number;
+  customerFirstPaymentMinor: number;
+  /** Defaults to the quotation. */
+  ltvBaseMinor?: number;
+}
+
+/** The outcome side of the net shortfall: what the finance company actually approved. */
+export interface NetShortfallActualSide {
+  approvedPurchaseAmountMinor: number;
+  appliedLtvPercent: number;
+  customerFirstPaymentMinor: number;
+  /** Defaults to the approved amount. */
+  ltvBaseMinor?: number;
+  approvedFinancingMinor?: number; // SCRUM-613: entered amount; replaces approved x LTV on the actual side
+}
+
+export interface NetShortfall {
+  /**
+   * How much LESS actually remained for the showroom than the quotation
+   * promised. Signed and unfloored: negative means the showroom ended up
+   * better off. This is the whole amount customer, showroom and supplier split.
+   */
+  totalNetShortfallMinor: number;
+  /**
+   * The part caused by the vehicle being valued below the quotation, at the
+   * quote-time LTV. The effect of a changed first payment lands here too.
+   */
+  valuationShortfallMinor: number;
+  /** The part caused by the finance company's LTV differing from the quote-time LTV. */
+  financingTermsShortfallMinor: number;
+  requiresResolution: boolean;
+}
+
+/** What the showroom is paid out of a purchase: approved − its own contribution. */
+function showroomRemainderMinor(
+  purchaseAmountMinor: number,
+  appliedLtvPercent: number,
+  customerFirstPaymentMinor: number,
+  ltvBaseMinor: number | undefined,
+  approvedFinancingMinor?: number
+): number {
+  const composition = computeFundingComposition({
+    approvedPurchaseAmountMinor: purchaseAmountMinor,
+    appliedLtvPercent,
+    customerFirstPaymentMinor,
+    ltvBaseMinor,
+    approvedFinancingMinor,
+  });
+  return purchaseAmountMinor - composition.dealerContributionMinor;
+}
+
+/**
+ * The owner's NET shortfall (SCRUM-407 c21031 rule 7; SCRUM-766 c22413 and the
+ * batch-2 first-payment ruling):
+ *
+ *   (quotation − quote-time showroom contribution)
+ *     − (approved − actual showroom contribution)
+ *
+ * each side with its OWN first payment, LTV and LTV base. The quote-time side is
+ * the frozen baseline; an approval at the quotation therefore has no shortfall
+ * unless the terms moved. 12,500 → 11,500 at 85% is 850 (not the gross 1,000).
+ *
+ * The breakdown telescopes through the intermediate "actual amount at the
+ * quote-time LTV", so the two components always sum to the total exactly.
+ * Whether the LTV base was knowable is the caller's question: a missing
+ * quote-time operand is UNAVAILABLE there, never guessed here.
+ */
+export function computeNetShortfall(input: {
+  quote: NetShortfallQuoteSide;
+  actual: NetShortfallActualSide;
+}): NetShortfall {
+  const { quote, actual } = input;
+  assertNonNegativeMinor(quote.quotationMinor, "Submitted quotation");
+  assertNonNegativeMinor(actual.approvedPurchaseAmountMinor, "Approved purchase amount");
+  assertLtvPercent(quote.appliedLtvPercent);
+  assertLtvPercent(actual.appliedLtvPercent);
+
+  const quoted = showroomRemainderMinor(
+    quote.quotationMinor,
+    quote.appliedLtvPercent,
+    quote.customerFirstPaymentMinor,
+    quote.ltvBaseMinor
+  );
+  const approvedAtQuoteLtv = showroomRemainderMinor(
+    actual.approvedPurchaseAmountMinor,
+    quote.appliedLtvPercent,
+    actual.customerFirstPaymentMinor,
+    actual.ltvBaseMinor
+  );
+  const approvedAtActualLtv = showroomRemainderMinor(
+    actual.approvedPurchaseAmountMinor,
+    actual.appliedLtvPercent,
+    actual.customerFirstPaymentMinor,
+    actual.ltvBaseMinor,
+    actual.approvedFinancingMinor
+  );
+
+  const valuationShortfallMinor = quoted - approvedAtQuoteLtv;
+  const financingTermsShortfallMinor = approvedAtQuoteLtv - approvedAtActualLtv;
+  const totalNetShortfallMinor = valuationShortfallMinor + financingTermsShortfallMinor;
+
+  return {
+    totalNetShortfallMinor,
+    valuationShortfallMinor,
+    financingTermsShortfallMinor,
+    requiresResolution: totalNetShortfallMinor > 0,
+  };
+}
+
 /** Where a customer's share of the gap is actually paid. */
 export interface GapShareSettlement {
   customerGapShareMinor: number;
@@ -662,6 +828,12 @@ export interface GapShareSettlement {
   customerGapInstallmentToDealerMinor: number;
   /** Customer's share paid directly to the financing company — creates no dealer AR. */
   customerGapToFinanceCompanyMinor: number;
+  /**
+   * SCRUM-766 PR-C: the part of the net shortfall the SUPPLIER of a SOURCED vehicle
+   * absorbs by conceding part of his entitlement. Absent means 0, which is every
+   * stock car and every resolution recorded before this existed.
+   */
+  supplierGapShareMinor?: number;
 }
 
 export interface GapShareViolation {
@@ -676,7 +848,7 @@ export interface GapShareViolation {
  * Checks the two gap invariants the dealer confirmed.
  *
  * ```
- * customerGapShare + dealerGapShare = rawAppraisalGap
+ * customerGapShare + dealerGapShare + supplierGapShare = shortfall (the net shortfall, SCRUM-766)
  * customerCash + customerInstallments + customerToFinanceCompany = customerGapShare
  * ```
  *
@@ -687,13 +859,15 @@ export interface GapShareViolation {
  * destination is exactly how that error gets made.
  */
 export function validateGapShares(
-  rawAppraisalGapMinor: number,
+  shortfallMinor: number,
   settlement: GapShareSettlement
 ): GapShareViolation[] {
   const violations: GapShareViolation[] = [];
+  const supplierShareMinor = settlement.supplierGapShareMinor ?? 0;
 
   const amounts: Array<[number, string]> = [
-    [rawAppraisalGapMinor, "Raw appraisal gap"],
+    [shortfallMinor, "Shortfall"],
+    [supplierShareMinor, "Supplier gap share"],
     [settlement.customerGapShareMinor, "Customer gap share"],
     [settlement.dealerGapShareMinor, "Dealer gap share"],
     [settlement.customerGapCashToDealerMinor, "Customer gap cash to dealer"],
@@ -710,11 +884,11 @@ export function validateGapShares(
   }
   if (violations.length > 0) return violations;
 
-  const sharesTotal = settlement.customerGapShareMinor + settlement.dealerGapShareMinor;
-  if (sharesTotal !== rawAppraisalGapMinor) {
+  const sharesTotal = settlement.customerGapShareMinor + settlement.dealerGapShareMinor + supplierShareMinor;
+  if (sharesTotal !== shortfallMinor) {
     violations.push({
       code: "SHARES_DO_NOT_SUM_TO_GAP",
-      message: `Customer share (${settlement.customerGapShareMinor}) plus dealer share (${settlement.dealerGapShareMinor}) is ${sharesTotal}, which must equal the raw appraisal gap of ${rawAppraisalGapMinor}.`,
+      message: `Customer share (${settlement.customerGapShareMinor}), dealer share (${settlement.dealerGapShareMinor}) and supplier share (${supplierShareMinor}) total ${sharesTotal}, which must equal the shortfall of ${shortfallMinor}.`,
     });
   }
 
@@ -836,14 +1010,24 @@ export type GapResolutionOutcome =
   | "NOT_REQUIRED"
   | "CUSTOMER_ABSORBS"
   | "DEALER_ABSORBS"
+  | "SUPPLIER_ABSORBS"
   | "SPLIT";
 
+/**
+ * One party covering the whole shortfall is that party's "ABSORBS"; any mix is a SPLIT.
+ * `supplierGapShareMinor` (SCRUM-766 PR-C) defaults to 0, so every caller that predates it
+ * classifies exactly as before.
+ */
 export function classifyGapResolution(
   rawAppraisalGapMinor: number,
   customerGapShareMinor: number,
-  dealerGapShareMinor: number
+  dealerGapShareMinor: number,
+  supplierGapShareMinor = 0
 ): GapResolutionOutcome {
   if (rawAppraisalGapMinor <= 0) return "NOT_REQUIRED";
+  if (supplierGapShareMinor > 0) {
+    return customerGapShareMinor === 0 && dealerGapShareMinor === 0 ? "SUPPLIER_ABSORBS" : "SPLIT";
+  }
   if (dealerGapShareMinor === 0) return "CUSTOMER_ABSORBS";
   if (customerGapShareMinor === 0) return "DEALER_ABSORBS";
   return "SPLIT";
@@ -1015,6 +1199,7 @@ export interface DealerProceedsInput {
   dealerBorneExpensesMinor: number;
   /** The vehicle's capitalized cost. */
   vehicleCostMinor: number;
+  excessMinor?: number; // SCRUM-613: paid above the approved value by an entered amount; default 0
 }
 
 export interface DealerProceeds {
@@ -1026,14 +1211,11 @@ export interface DealerProceeds {
 /**
  * The dealership's real economics on the deal.
  *
- * Note what is deliberately absent: the dealer's share of an appraisal gap is
- * not subtracted here. It is already expressed by the lower approved purchase
- * amount, and subtracting it again would double-count it. The visible
- * consequence is that a dealer absorbing a gap of G loses `G × LTV` of profit,
- * not G — because its own required contribution falls by `G × (1 − LTV)` at the
- * same time. That is arithmetically correct and worth surfacing to the user
- * rather than hiding, but it is emphatically not the amount being negotiated:
- * the customer's obligation is always the raw gap.
+ * The dealer's share of an appraisal gap is deliberately not subtracted: the
+ * lower approved purchase amount already expresses it, and subtracting it again
+ * would double-count. A dealer absorbing a gap G loses `G × LTV` of profit, not
+ * G, because its required contribution falls by `G × (1 − LTV)` at once. The
+ * customer's obligation is still the raw gap. An excess is dealer income.
  */
 export function computeDealerProceeds(input: DealerProceedsInput): DealerProceeds {
   assertNonNegativeMinor(
@@ -1046,7 +1228,7 @@ export function computeDealerProceeds(input: DealerProceedsInput): DealerProceed
   assertNonNegativeMinor(input.vehicleCostMinor, "Vehicle cost");
 
   const grossProceedsMinor =
-    input.approvedDealerPurchaseAmountMinor + input.customerDirectToDealerMinor;
+    input.approvedDealerPurchaseAmountMinor + input.customerDirectToDealerMinor + (input.excessMinor ?? 0);
   const netProceedsMinor =
     grossProceedsMinor - input.dealerContributionMinor - input.dealerBorneExpensesMinor;
 

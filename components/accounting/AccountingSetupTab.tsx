@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -19,6 +19,9 @@ import { SetupStatusCards } from "./setup/SetupStatusCards";
 import { OpeningBalanceCard } from "./setup/OpeningBalanceCard";
 import { OpeningBalanceApprovalPanel } from "./setup/OpeningBalanceApprovalPanel";
 import { SystemAccountConflictsPanel } from "./setup/SystemAccountConflictsPanel";
+import { ChartOfAccountsManagement } from "./setup/ChartOfAccountsManagement";
+import { PreSystemRecognitionSection } from "./preSystemRecognition/PreSystemRecognitionSection";
+import { OpeningExpensePrepaidSection } from "./openingExpensePrepaid/OpeningExpensePrepaidSection";
 import {
   dateInputToEndOfDayMs,
   dateInputToStartOfDayMs,
@@ -27,14 +30,26 @@ import {
   type PeriodSummary,
 } from "./setup/types";
 
+const FAILED_PAGE_SIZE = 10;
+
 type SetupActionMessage<T> = (outcome: T) => string;
 
 export type AccountingSetupView = "all" | "settings" | "close";
 
+function OpeningBalanceReadback({ orgId, canManageFinance, canReadCost, t }: Readonly<{
+  orgId: Id<"organizations">;
+  canManageFinance: boolean;
+  canReadCost: boolean;
+  t: (key: string) => string;
+}>) {
+  if (!canReadCost) return <p className="text-sm text-muted-foreground">{t("OpeningReadbackCostAccessNeeded")}</p>;
+  return <OpeningBalanceApprovalPanel orgId={orgId} canManageFinance={canManageFinance} />;
+}
+
 export function AccountingSetupTab({ view = "all" }: Readonly<{ view?: AccountingSetupView }> = {}) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
-  const { hasPermission, isOwner, isLoading: permissionsLoading } = usePermissions();
+  const { hasPermission, isOwner, permissions, isLoading: permissionsLoading } = usePermissions();
   const [periodDialogOpen, setPeriodDialogOpen] = useState(false);
   const [periodForm, setPeriodForm] = useState<PeriodFormState>(defaultPeriodForm);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -57,6 +72,22 @@ export function AccountingSetupTab({ view = "all" }: Readonly<{ view?: Accountin
   // Locking a period can never be undone in-product, so it needs the same
   // narrow grant reopening does rather than plain finance management.
   const canLockPeriod = canManageFinance && hasPermission(PERMISSIONS.REOPEN_PERIODS);
+
+  // SCRUM-226-1: FAILED rows are paged, not sampled, so an old revivable row is
+  // never hidden behind newer terminal ones. Skipped for callers who cannot
+  // retry (the query is MANAGE_FINANCE-gated) and on the "settings" view.
+  const {
+    results: failedEvents,
+    status: failedStatus,
+    loadMore: loadMoreFailed,
+  } = usePaginatedQuery(
+    api.accountingSetup.listFailedEvents,
+    // SCRUM-226-2: gate on the server-resolved list, not hasPermission (true for any role NAMED "OWNER").
+    activeOrgId && permissions.includes(PERMISSIONS.MANAGE_FINANCE) && view !== "settings"
+      ? { orgId: activeOrgId }
+      : "skip",
+    { initialNumItems: FAILED_PAGE_SIZE }
+  );
 
   async function runSetupAction<T>(
     actionName: string,
@@ -121,6 +152,8 @@ export function AccountingSetupTab({ view = "all" }: Readonly<{ view?: Accountin
           <p className="text-sm text-muted-foreground">{t("AccountingSetupDesc")}</p>
         </div>
       )}
+
+      {showSettings && <ChartOfAccountsManagement key={activeOrgId} orgId={activeOrgId} />}
 
       <div className={view === "settings" ? "grid gap-6 lg:items-start lg:[grid-template-columns:repeat(auto-fit,minmax(22rem,1fr))]" : "contents"}>
       <SetupStatusCards
@@ -201,8 +234,16 @@ export function AccountingSetupTab({ view = "all" }: Readonly<{ view?: Accountin
           organization's opening balance forward. It renders nothing when
           nothing is pending. */}
       {showSettings && (
-        <OpeningBalanceApprovalPanel orgId={activeOrgId} canManageFinance={canManageFinance} />
+        <OpeningBalanceReadback orgId={activeOrgId} canManageFinance={canManageFinance} canReadCost={hasPermission(PERMISSIONS.VIEW_COST_PRICE)} t={t} />
       )}
+
+      {/* SCRUM-997: beneath the opening entry it recognises against. It gates
+          itself on view finance + view cost price and renders nothing without. */}
+      {showSettings && <PreSystemRecognitionSection orgId={activeOrgId} />}
+
+      {/* SCRUM-1054: beneath the opening entry it corrects. It gates itself on
+          view finance + view cost price and renders nothing without. */}
+      {showSettings && <OpeningExpensePrepaidSection orgId={activeOrgId} />}
 
       {!canManageFinance && (
         <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
@@ -259,8 +300,10 @@ export function AccountingSetupTab({ view = "all" }: Readonly<{ view?: Accountin
 
       {showClose && (
       <PendingAccountingEventsTable
-        events={setupStatus.pendingEvents}
+        events={[...failedEvents, ...setupStatus.pendingEvents]}
         hasMore={setupStatus.hasMorePendingEvents}
+        onLoadMoreFailed={failedStatus === "CanLoadMore" ? () => loadMoreFailed(FAILED_PAGE_SIZE) : undefined}
+        loadingMoreFailed={failedStatus === "LoadingMore"}
         canManageFinance={canManageFinance}
         busyAction={busyAction}
         t={t}

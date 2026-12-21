@@ -3,6 +3,7 @@
 import { useState, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import type * as z from "zod";
 import { usePaginatedQuery, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Doc, Id } from "@/convex/_generated/dataModel";
@@ -12,8 +13,10 @@ import { useCurrency } from "@/hooks/useCurrency";
 import { useCurrencyFormatter } from "@/hooks/useCurrencyFormatter";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
+import { isPilotSwitchOn } from "@/lib/pilotCapabilityManifest";
 import { toast } from "@/components/ui/sonner";
 import { format } from "date-fns";
+import { economicTodayDateInput } from "@/lib/dateInput";
 import { Plus, History, TrendingDown, XCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -39,7 +42,6 @@ import {
   PaymentMethodSelect,
   dateInputToMs,
   scaleForCurrency,
-  todayInput,
   useAccountingSubmit,
   type CurrencyFormatter,
 } from "./AccountingTabShared";
@@ -53,6 +55,50 @@ import {
 } from "./fixedAsset.schema";
 
 type FixedAsset = Doc<"fixedAssets">;
+type AssetBankOptions = {
+  banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>;
+  truncated: boolean;
+} | undefined;
+
+function AssetBankChoice({
+  inputId, value, onChange, options, incoming, t,
+}: Readonly<{
+  inputId: string;
+  value: string | undefined;
+  onChange: (value: string | undefined) => void;
+  options: AssetBankOptions;
+  incoming: boolean;
+  t: ReturnType<typeof useLanguage>["t"];
+}>) {
+  const eligible = options?.banks.find((bank) => bank._id === value);
+  const unavailable = options?.truncated === true;
+  const empty = options !== undefined && !unavailable && options.banks.length === 0;
+  const message = unavailable
+    ? incoming ? "ReceiptTooManyBanks" : "DirectPaymentTooManyBanks"
+    : empty ? incoming ? "ReceiptNoBank" : "DirectPaymentNoBank" : null;
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={inputId} className="text-sm font-medium">
+        {t(incoming ? "ReceiptBankAccount" : "DirectPaymentBankLabel")}
+      </label>
+      <select
+        id={inputId}
+        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
+        value={eligible?._id ?? ""}
+        onChange={(event) => onChange(event.target.value || undefined)}
+        disabled={options === undefined || unavailable || empty}
+        required
+        aria-describedby={message ? `${inputId}-status` : undefined}
+      >
+        <option value="">{t(options === undefined ? "CashDrawerLoadingBanks" : incoming ? "ReceiptSelectBank" : "DirectPaymentBankChoose")}</option>
+        {(options?.banks ?? []).map((bank) => (
+          <option key={bank._id} value={bank._id}>{bank.name} · {bank.currency}</option>
+        ))}
+      </select>
+      {message && <p id={`${inputId}-status`} role="status" className="text-sm text-muted-foreground">{t(message)}</p>}
+    </div>
+  );
+}
 
 function AssetStatusBadge({ t, asset }: Readonly<{ t: (key: any) => string; asset: FixedAsset }>) {
   if (asset.costMinor == null) {
@@ -73,7 +119,10 @@ export function FixedAssetsTab() {
   const { code: currencyCode } = useCurrency();
   const formatCurrency = useCurrencyFormatter();
   const { hasPermission } = usePermissions();
-  const canManage = hasPermission(PERMISSIONS.MANAGE_FINANCE);
+  // SCRUM-810 / SCRUM-560: the server refuses capitalize, impair and dispose while the fixed-asset
+  // lifecycle is off for the pilot, so none is offered. The register and event history are reads.
+  const lifecycleOff = isPilotSwitchOn("FIXED_ASSET_LIFECYCLE_PILOT_DISABLED");
+  const canManage = hasPermission(PERMISSIONS.MANAGE_FINANCE) && !lifecycleOff;
   const scale = scaleForCurrency(currencyCode);
   const factor = Math.pow(10, scale);
 
@@ -103,6 +152,11 @@ export function FixedAssetsTab() {
           </Button>
         )}
       </div>
+      {lifecycleOff && (
+        <p className="text-sm text-muted-foreground" role="status">
+          {t("ServerError_FIXED_ASSET_LIFECYCLE_DISABLED")}
+        </p>
+      )}
 
       <AccountingTableFrame>
         <Table>
@@ -251,16 +305,18 @@ function CapitalizeAssetDialog({
   // would retry under a new identity and capitalize the asset twice. Same
   // pattern as the collections dialogs.
   const idempotencyKeyRef = useRef<string | null>(null);
+  const bankOptions = useQuery(api.fixedAssets.listBankOptions, open ? { orgId } : "skip");
 
-  const form = useForm<CapitalizeAssetFormValues>({
+  const form = useForm<z.input<typeof capitalizeAssetSchema>, unknown, CapitalizeAssetFormValues>({
     resolver: zodResolver(capitalizeAssetSchema),
     defaultValues: {
       name: "",
-      purchaseDate: todayInput,
+      purchaseDate: economicTodayDateInput(),
       cost: 0,
       salvageValue: 0,
       usefulLifeMonths: 60,
       paymentMethod: "CASH",
+      bankAccountId: undefined,
       notes: "",
     },
   });
@@ -270,7 +326,16 @@ function CapitalizeAssetDialog({
     if (!nextOpen) form.reset();
   }
 
+  const paymentMethod = form.watch("paymentMethod");
+  const bankSelection = form.watch("bankAccountId");
+  const needsBank = paymentMethod !== "CASH";
+
   async function onSubmit(values: CapitalizeAssetFormValues) {
+    const bank = needsBank ? bankOptions?.banks.find((candidate) => candidate._id === values.bankAccountId) : undefined;
+    if (needsBank && !bank) {
+      form.setError("bankAccountId", { message: t("DirectPaymentBankRequired") });
+      return;
+    }
     await submitWithFeedback(async () => {
       idempotencyKeyRef.current ??= `asset-capitalize:${crypto.randomUUID()}`;
       await capitalize({
@@ -282,6 +347,7 @@ function CapitalizeAssetDialog({
         salvageValueMinor: Math.round(values.salvageValue * factor),
         usefulLifeMonths: values.usefulLifeMonths,
         paymentMethod: values.paymentMethod,
+        bankAccountId: bank?._id,
         notes: values.notes?.trim() || undefined,
       });
       // Only a SUCCESS retires the identity. A failure keeps it so the
@@ -324,7 +390,7 @@ function CapitalizeAssetDialog({
                   <FormItem>
                     <FormLabel>{t("PurchaseDateLabel" as any)}</FormLabel>
                     <FormControl>
-                      <Input type="date" {...field} />
+                      <Input type="date" max={economicTodayDateInput()} {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -387,12 +453,35 @@ function CapitalizeAssetDialog({
                 <FormItem>
                   <FormLabel>{t("PaymentMethodLabel" as any)}</FormLabel>
                   <FormControl>
-                    <PaymentMethodSelect t={t as any} value={field.value} onValueChange={field.onChange} />
+                    <PaymentMethodSelect t={t as any} value={field.value} onValueChange={(value) => {
+                      field.onChange(value);
+                      form.setValue("bankAccountId", undefined);
+                      form.clearErrors("bankAccountId");
+                    }} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
             />
+
+            {needsBank && (
+              <>
+                <AssetBankChoice
+                  inputId="asset-capitalization-bank"
+                  value={bankSelection}
+                  onChange={(value) => {
+                    form.setValue("bankAccountId", value);
+                    form.clearErrors("bankAccountId");
+                  }}
+                  options={bankOptions}
+                  incoming={false}
+                  t={t}
+                />
+                {form.formState.errors.bankAccountId?.message && (
+                  <p role="alert" className="text-sm text-destructive">{form.formState.errors.bankAccountId.message}</p>
+                )}
+              </>
+            )}
 
             <FormField
               control={form.control}
@@ -496,7 +585,7 @@ function ImpairAssetDialog({
 
   const netBookMinor = (asset.costMinor ?? 0) - (asset.accumulatedDepreciationMinor ?? 0);
 
-  const form = useForm<ImpairAssetFormValues>({
+  const form = useForm<z.input<typeof impairAssetSchema>, unknown, ImpairAssetFormValues>({
     resolver: zodResolver(impairAssetSchema),
     defaultValues: { amount: 0 },
   });
@@ -576,21 +665,37 @@ function DisposeAssetDialog({
 }>) {
   const { t } = useLanguage();
   const dispose = useMutation(api.fixedAssets.dispose);
+  const bankOptions = useQuery(api.fixedAssets.listBankOptions, { orgId, assetId: asset._id });
   const { submitting, submitWithFeedback } = useAccountingSubmit();
 
   const netBookMinor = (asset.costMinor ?? 0) - (asset.accumulatedDepreciationMinor ?? 0);
 
-  const form = useForm<DisposeAssetFormValues>({
+  const form = useForm<z.input<typeof disposeAssetSchema>, unknown, DisposeAssetFormValues>({
     resolver: zodResolver(disposeAssetSchema),
-    defaultValues: { proceeds: 0, occurredAt: todayInput },
+    // The ledger's calendar is UTC: the server refuses a UTC day that has not begun, so the
+    // default is the UTC day (a user ahead of UTC would otherwise default to a refused date).
+    defaultValues: { proceeds: 0, bankAccountId: undefined, occurredAt: economicTodayDateInput() },
   });
+  const proceeds = Number(form.watch("proceeds"));
+  const bankSelection = form.watch("bankAccountId");
 
   async function onSubmit(values: DisposeAssetFormValues) {
+    const proceedsMinor = Math.round(values.proceeds * factor);
+    if (values.proceeds > 0 && proceedsMinor === 0) {
+      form.setError("proceeds", { message: t("DisposalProceedsLabel" as any) });
+      return;
+    }
+    const bank = proceedsMinor > 0 ? bankOptions?.banks.find((candidate) => candidate._id === values.bankAccountId) : undefined;
+    if (proceedsMinor > 0 && !bank) {
+      form.setError("bankAccountId", { message: t("ReceiptSelectBank") });
+      return;
+    }
     await submitWithFeedback(async () => {
       await dispose({
         orgId,
         assetId: asset._id,
-        proceedsMinor: Math.round(values.proceeds * factor),
+        proceedsMinor,
+        bankAccountId: bank?._id,
         occurredAt: dateInputToMs(values.occurredAt),
       });
       toast.success(t("AssetDisposed" as any));
@@ -631,15 +736,34 @@ function DisposeAssetDialog({
                 name="occurredAt"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t("DisposalDateLabel" as any)}</FormLabel>
+                    <FormLabel>{t("DisposalAccountingDateLabel" as any)}</FormLabel>
                     <FormControl>
-                      <Input type="date" {...field} />
+                      <Input type="date" max={economicTodayDateInput()} {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
+
+            {proceeds > 0 && (
+              <>
+                <AssetBankChoice
+                  inputId="asset-disposal-bank"
+                  value={bankSelection}
+                  onChange={(value) => {
+                    form.setValue("bankAccountId", value);
+                    form.clearErrors("bankAccountId");
+                  }}
+                  options={bankOptions}
+                  incoming
+                  t={t}
+                />
+                {form.formState.errors.bankAccountId?.message && (
+                  <p role="alert" className="text-sm text-destructive">{form.formState.errors.bankAccountId.message}</p>
+                )}
+              </>
+            )}
 
             <DialogFooter>
               <DialogFooterActions

@@ -1,3 +1,5 @@
+
+import { assertOpeningPostingProof } from "./utils/openingPostingProof";
 /**
  * accountingOutbox.ts
  *
@@ -28,7 +30,8 @@ import { internalMutation, mutation } from "./functions";
 import { MutationCtx, QueryCtx } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
-import { PostCommand, postAccountingEvent, retiredPostingRefusal } from "./accounting/postingEngine";
+import { fixedAssetPostingRefusal } from "./utils/fixedAssetLifecycleContainment";
+import { PostCommand, postAccountingEvent, findPostedAccountingEvent, retiredPostingRefusal, supplierPaymentVatPostingRefusal } from "./accounting/postingEngine";
 import {
   isReservedReceiptKey,
   isReservedReceiptTuple,
@@ -49,10 +52,12 @@ import {
   AUTHORITY_SEVERITY,
   authorityOutcomeDetail,
   DeferredAuthorityOutcome,
-  probeCanonicalHold,
+} from "./utils/commitments/authorityOutcomes";
+import { probeCanonicalHold } from "./utils/commitments/liveBasis";
+import {
   restoreAuthorityAfterReversal,
   settleAuthorityAfterReversal,
-} from "./commitments";
+} from "./utils/commitments/authorityAfterReversal";
 import { beginSystemRun, tryDecisionContext } from "./utils/commitmentKernel";
 import { reinstateDirectDepositHold } from "./utils/commitmentWriters";
 import { checkPostingAllowed } from "./accountingPeriods";
@@ -60,149 +65,12 @@ import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireFeature } from "./subscriptions";
 
-// ─── Enqueue helpers (called from workflow hooks) ─────────────────────────────
-
-/**
- * ⚠️ SCRUM-302 — a queue is not a safe place to park money for a blocked
- * organization. Enqueueing is refused rather than deferred: a pending row for a
- * suspended org would post the moment the org returned to service, turning a
- * refusal into a delayed detonation, and for an org under destructive purge it
- * would wait for a reactivation SCRUM-297 forbids outright.
- *
- * `drainEntries` carries the matching classification for rows that were already
- * PENDING when the organization's lifecycle changed underneath them.
- */
-export async function enqueuePendingPost(
-  ctx: MutationCtx,
-  cmd: PostCommand,
-  reason: string
-): Promise<void> {
-  await assertOrgEconomicallyActive(ctx, cmd.orgId);
-
-  // Dedupe by idempotency key — never queue the same logical event twice.
-  const existing = await ctx.db
-    .query("pendingAccountingEvents")
-    .withIndex("by_org_idempotency", (q) =>
-      q.eq("orgId", cmd.orgId).eq("idempotencyKey", cmd.idempotencyKey)
-    )
-    .unique();
-  if (existing) return;
-
-  await ctx.db.insert("pendingAccountingEvents", {
-    orgId: cmd.orgId,
-    kind: "POST",
-    status: "PENDING",
-    idempotencyKey: cmd.idempotencyKey,
-    accountingDate: cmd.accountingDate,
-    actorId: cmd.actorId,
-    branchId: cmd.branchId,
-    reason,
-    attempts: 0,
-    createdAt: Date.now(),
-    eventType: cmd.eventType,
-    sourceType: cmd.sourceType,
-    sourceId: cmd.sourceId,
-    eventVersion: cmd.eventVersion,
-    occurredAt: cmd.occurredAt,
-    currency: cmd.currency,
-    payload: cmd.payload,
-  });
-}
-
-export async function enqueuePendingReversal(
-  ctx: MutationCtx,
-  args: {
-    orgId: Id<"organizations">;
-    originalEventId: Id<"accountingEvents">;
-    reversalDate: number;
-    reason: string;
-    actorId: Id<"users">;
-    idempotencyKey: string;
-    sourceType: string;
-    sourceId: string;
-  }
-): Promise<void> {
-  await assertOrgEconomicallyActive(ctx, args.orgId);
-  const existing = await ctx.db
-    .query("pendingAccountingEvents")
-    .withIndex("by_org_idempotency", (q) =>
-      q.eq("orgId", args.orgId).eq("idempotencyKey", args.idempotencyKey)
-    )
-    .unique();
-  if (existing) return;
-
-  await ctx.db.insert("pendingAccountingEvents", {
-    orgId: args.orgId,
-    kind: "REVERSE",
-    status: "PENDING",
-    idempotencyKey: args.idempotencyKey,
-    accountingDate: args.reversalDate,
-    actorId: args.actorId,
-    reason: args.reason,
-    attempts: 0,
-    createdAt: Date.now(),
-    sourceType: args.sourceType,
-    sourceId: args.sourceId,
-    originalEventId: args.originalEventId,
-  });
-}
-
-/**
- * Removes an unposted pending POST whose source operation was undone before it
- * could post (e.g. a sale enqueued while no period existed, then cancelled
- * before any period opened). The correct net GL footprint is zero, so the
- * queued event is simply dropped. Returns true if a record was removed.
- */
-export async function cancelPendingPostByKey(
-  ctx: MutationCtx,
-  orgId: Id<"organizations">,
-  idempotencyKey: string
-): Promise<boolean> {
-  const existing = await ctx.db
-    .query("pendingAccountingEvents")
-    .withIndex("by_org_idempotency", (q) =>
-      q.eq("orgId", orgId).eq("idempotencyKey", idempotencyKey)
-    )
-    .unique();
-  if (existing && existing.kind === "POST" && existing.status !== "POSTED") {
-    await ctx.db.delete(existing._id);
-    return true;
-  }
-  return false;
-}
-
-/**
- * Removes every unposted (PENDING or FAILED) queued POST tied to a given
- * source record — for a source that gets voided/cancelled while it can have
- * more than one outstanding queued post at once (e.g. a monthly F&I
- * recognition deferral that failed to post in two different periods before
- * its sale was cancelled), cancelPendingPostByKey's single-idempotencyKey
- * lookup isn't enough: a stuck entry from an earlier period would survive
- * and could still post — recognizing revenue for something that no longer
- * exists — the next time the outbox drains. Returns the number removed.
- */
-export async function cancelPendingPostsBySource(
-  ctx: MutationCtx,
-  orgId: Id<"organizations">,
-  sourceType: string,
-  sourceId: string
-): Promise<number> {
-  const entries = await ctx.db
-    .query("pendingAccountingEvents")
-    .withIndex("by_org_source", (q) =>
-      q.eq("orgId", orgId).eq("sourceType", sourceType).eq("sourceId", sourceId)
-    )
-    .collect();
-
-  let cancelled = 0;
-  for (const entry of entries) {
-    if (entry.kind === "POST" && entry.status !== "POSTED") {
-      await ctx.db.delete(entry._id);
-      cancelled++;
-    }
-  }
-  return cancelled;
-}
+export {
+  enqueuePendingPost,
+  enqueuePendingReversal,
+  cancelPendingPostByKey,
+  cancelPendingPostsBySource,
+} from "./accounting/outboxIngress";
 
 // A pending event that fails this many times stops being auto-retried and
 // moves to FAILED so it surfaces distinctly for manual attention (via
@@ -218,10 +86,12 @@ const MAX_ATTEMPTS = 10;
  * a queued posting can legitimately resolve to nothing, and the drain treats
  * that as done rather than as a failure to retry forever.
  */
-async function postPendingEntry(
-  ctx: MutationCtx,
-  p: Doc<"pendingAccountingEvents">
-): Promise<Id<"accountingEvents"> | null> {
+async function assertOpeningPendingPostProof(ctx:MutationCtx,row:Doc<"pendingAccountingEvents">):Promise<void>{
+  if(row.kind !== "POST" || !row.eventType || !row.currency)return;
+  await assertOpeningPostingProof(ctx,{orgId:row.orgId,eventType:row.eventType,sourceType:row.sourceType,sourceId:row.sourceId,eventVersion:row.eventVersion??1,currency:row.currency,accountingDate:row.accountingDate,occurredAt:row.occurredAt??row.accountingDate,idempotencyKey:row.idempotencyKey,payload:(row.payload??{}) as Record<string,unknown>,actorId:row.actorId});
+}
+
+function pendingPostCommand(p: Doc<"pendingAccountingEvents">): PostCommand {
   if (!p.eventType) throw new Error("Pending POST record missing eventType");
   if (!p.currency) throw new Error("Pending POST record missing currency");
   const eventVersion = p.eventVersion ?? 1;
@@ -236,7 +106,7 @@ async function postPendingEntry(
   //
   // What makes this row itself the evidence: `pendingAccountingEvents` has two
   // production writers, `enqueuePendingPost` and `enqueuePendingReversal`, both
-  // in this file. `enqueuePendingPost` is called only from inside
+  // in accounting/outboxIngress.ts. `enqueuePendingPost` is called only from inside
   // `postOrEnqueue`, and for the reserved occurrence `postOrEnqueue` is reached
   // only from `postReceiptOccurrence`, which has already proven a trusted
   // identity. `accountingLedger.post` calls `postAccountingEvent` DIRECTLY and
@@ -260,7 +130,7 @@ async function postPendingEntry(
         })
       : undefined;
 
-  const res = await postAccountingEvent(ctx, {
+  return {
     orgId: p.orgId,
     branchId: p.branchId,
     eventType: p.eventType,
@@ -274,7 +144,14 @@ async function postPendingEntry(
     payload: (p.payload ?? {}) as Record<string, unknown>,
     actorId: p.actorId,
     receiptAuthority,
-  });
+  };
+}
+
+async function postPendingEntry(
+  ctx: MutationCtx,
+  p: Doc<"pendingAccountingEvents">
+): Promise<Id<"accountingEvents"> | null> {
+  const res = await postAccountingEvent(ctx, pendingPostCommand(p));
   return res.eventId;
 }
 
@@ -376,6 +253,7 @@ async function markEntryPosted(
     ...(resultEventId ? { resultEventId } : {}),
     attempts: p.attempts + 1,
     ...CLEARED_CLAIM,
+    ...CLEARED_HOLD,
     nextActionAt: undefined,
   });
 
@@ -1050,9 +928,7 @@ async function summariseAuthorityOnEvent(
 // defect returning.
 
 /**
- * Re-exported from `commitments.ts`, where it is DEFINED, beside the taxonomy
- * it ranks. Both cancellation paths need this order and two copies of it would
- * be two opinions about which condition is worse.
+ * Re-exported from `utils/commitments/authorityOutcomes.ts`, where it is DEFINED, beside the taxonomy it ranks. Both cancellation paths need this order and two copies of it would be two opinions about which condition is worse.
  */
 export { AUTHORITY_SEVERITY };
 
@@ -1264,6 +1140,34 @@ const OUTBOX_OBSERVE_DELAY_MS = 60_000;
  */
 const OUTBOX_HOLD_DELAY_MS = 60_000;
 
+/**
+ * SCRUM-807 — a row held for a missing/unopened PERIOD is PARKED
+ * (`dispatchState: "PERIOD_HELD"`, no `nextActionAt`) until its blocker changes,
+ * instead of being re-claimed (two mutations) every minute for ever.
+ *
+ * ⚠️ PARKED MEANS INVISIBLE TO THE CRON BY INDEX, NOT BY A LATE TIMESTAMP:
+ * `selectDueOutboxRows` matches only `dispatchState` absent and `DISPATCHED`.
+ * Liveness therefore rests on the release, which is scheduled from the very
+ * mutation that resolves the blocker (`accountingPeriods.create`/`open`/`reopen`)
+ * and chains its pages from its own transactions. Convex documents that a
+ * function scheduled by a mutation is scheduled iff the mutation commits, runs
+ * exactly once and is retried on internal errors
+ * (https://docs.convex.dev/scheduling/scheduled-functions), so a durable wake
+ * table and a recovery cron would only duplicate the platform. What remains is a
+ * developer error or a manually cancelled schedule: `redrive` re-wakes the org.
+ * SCRUM-782 additionally reclassifies legacy invalid supplier VAT holds through
+ * a one-time rollout migration and eager drains. Valid period holds stay
+ * parked. Other holds (dependencies, org lifecycle) have no wake route and
+ * keep the flat delay.
+ */
+
+/**
+ * Clears the period-hold marker. Every transition that is not a fresh period
+ * hold must clear it, or a later period opening would release a row that is in
+ * failure backoff (or already finished).
+ */
+const CLEARED_HOLD = { holdKind: undefined } as const;
+
 /** Exponential, capped. Mirrors `authorityBackoffFor`. */
 function outboxBackoffFor(generation: number): number {
   return Math.min(2 ** Math.max(0, generation - 1) * 30_000, 30 * 60_000);
@@ -1282,6 +1186,28 @@ const CLEARED_CLAIM = {
   activeAttemptId: undefined,
   scheduledFunctionId: undefined,
 } as const;
+
+/**
+ * SCRUM-226 — the ONE predicate for "a retry of this dead-lettered row can
+ * ever post": `reviveFailedEntry` enforces it, and `accountingSetup.listFailedEvents`
+ * reads it so the operator is never offered a Retry the server will refuse. A
+ * retired POST can never post (see the SCRUM-234 note in `reviveFailedEntry`);
+ * REVERSE rows are exempt.
+ */
+export function isOutboxRowRevivable(
+  row: Pick<Doc<"pendingAccountingEvents">, "kind" | "eventType" | "sourceType">
+): boolean {
+  const cmd = { eventType: row.eventType ?? "", sourceType: row.sourceType };
+  // SCRUM-560: while the fixed-asset lifecycle is off, a fixed-asset row is as unrevivable as a
+  // retired one: reviving it would only buy more refusals. Unlike the retired case this covers
+  // REVERSE rows too, because a fixed-asset reversal is refused by the worker and the engine.
+  // A REVERSE row carries its original's source family in `sourceType`; the worker also
+  // classifies the original event itself, which this pure predicate cannot read.
+  return !(
+    (row.kind === "POST" && retiredPostingRefusal(cmd)) ||
+    fixedAssetPostingRefusal(cmd)
+  );
+}
 
 /**
  * SCRUM-222 §3.5.1 — REVIVE A DEAD-LETTERED ROW, DURABLY. The single authority
@@ -1303,6 +1229,7 @@ export async function reviveFailedEntry(
 ): Promise<boolean> {
   const current = await ctx.db.get(row._id);
   if (!current || current.status !== "FAILED") return false;
+  await assertOpeningPendingPostProof(ctx,current);
 
   // ⚠️ SCRUM-234 SURVIVES SCRUM-222: A PERMANENTLY RETIRED POSTING IS NOT
   // REVIVABLE, AND THIS IS AN INTEGRATION DECISION, NOT AN OPTIMISATION.
@@ -1327,15 +1254,7 @@ export async function reviveFailedEntry(
   // rather than a queued no-op. REVERSE rows are exempt for the same reason the
   // worker exempts them: a reversal unwinds something that already posted and
   // never routes through the engine's retirement check.
-  if (
-    current.kind === "POST" &&
-    retiredPostingRefusal({
-      eventType: current.eventType ?? "",
-      sourceType: current.sourceType,
-    })
-  ) {
-    return false;
-  }
+  if (!isOutboxRowRevivable(current)) return false;
 
   await ctx.db.patch(current._id, {
     status: "PENDING" as const,
@@ -1345,6 +1264,7 @@ export async function reviveFailedEntry(
     // the revived row is PENDING-but-claimed: invisible to the unclaimed
     // selector range, and therefore never picked up again.
     ...CLEARED_CLAIM,
+    ...CLEARED_HOLD,
     // A fresh generation guarantees that if the ancient worker ever did
     // arrive, it loses.
     generation: (current.generation ?? 0) + 1,
@@ -1353,6 +1273,81 @@ export async function reviveFailedEntry(
   });
   return true;
 }
+
+/**
+ * Un-park a `PERIOD_HELD` row: back to the selector-eligible shape a fresh row has
+ * (no `dispatchState`, no `nextActionAt`). Shared by the period wake and the
+ * operator redrive so the two cannot drift. It claims nothing and posts nothing.
+ */
+async function releaseParkedRow(ctx: MutationCtx, row: Doc<"pendingAccountingEvents">): Promise<void> {
+  await ctx.db.patch(row._id, { ...CLEARED_CLAIM, ...CLEARED_HOLD, nextActionAt: undefined });
+}
+
+/** Rows examined per wake page; each page schedules its own continuation. */
+const PERIOD_WAKE_PAGE_SIZE = 100;
+
+/**
+ * SCRUM-807 — WAKE THE ROWS A PERIOD NOW COVERS, AND ONLY THOSE.
+ *
+ * Scheduled by `accountingPeriods.create` (with `openImmediately`), `open` and
+ * `reopen` — every transition into OPEN — from the same mutation that makes it.
+ * Manual redrives release parked rows through their bounded drains instead.
+ * This wake releases rows that
+ * are `PERIOD_HELD` and whose `accountingDate` lies in the range. It is NOT a
+ * generic drain: other orgs, other dates, failures in backoff and rows in flight
+ * are untouched.
+ *
+ * Releasing clears the park marker and schedules the normal `claimOutboxRow`
+ * (a lost claim schedule is still found by the cron's unclaimed range, since a
+ * released row is selector-eligible); the claim and the worker re-prove every
+ * condition, so a wake can never post what the worker would not have posted. A
+ * row that raced the cron or was woken twice is stopped by the `dispatchState` /
+ * generation guards: one journal.
+ *
+ * Paginated by cursor, each page scheduling the next from its own transaction,
+ * so the chain is as durable as the scheduler. Release removes the row from the
+ * `by_org_hold_date` range, which leaves the cursor valid.
+ */
+export const wakePeriodHeldRows = internalMutation({
+  args: {
+    orgId: v.id("organizations"),
+    startDate: v.number(),
+    endDate: v.number(),
+    limit: v.optional(v.number()),
+    cursor: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const limit = Math.min(args.limit ?? PERIOD_WAKE_PAGE_SIZE, PERIOD_WAKE_PAGE_SIZE);
+    const page = await ctx.db
+      .query("pendingAccountingEvents")
+      .withIndex("by_org_hold_date", (q) =>
+        q
+          .eq("orgId", args.orgId)
+          .eq("holdKind", "PERIOD")
+          .gte("accountingDate", args.startDate)
+          .lte("accountingDate", args.endDate)
+      )
+      .paginate({ cursor: args.cursor ?? null, numItems: limit });
+
+    let woken = 0;
+    for (const row of page.page) {
+      if (row.status !== "PENDING" || row.dispatchState !== "PERIOD_HELD") continue;
+      await releaseParkedRow(ctx, row);
+      await ctx.scheduler.runAfter(0, internal.accountingOutbox.claimOutboxRow, {
+        rowId: row._id,
+      });
+      woken += 1;
+    }
+
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.accountingOutbox.wakePeriodHeldRows, {
+        ...args,
+        cursor: page.continueCursor,
+      });
+    }
+    return { woken, done: page.isDone };
+  },
+});
 
 /**
  * SCRUM-222 — LIVENESS. A fixed tick over `nextActionAt`, never accounting
@@ -1418,7 +1413,9 @@ export const claimOutboxRow = internalMutation({
     // helpers already terminate it" needs no new mechanism here, only that a
     // vanished row is never resurrected.
     if (!row || row.status !== "PENDING") return { claimed: false as const };
-    if (row.dispatchState === "DISPATCHED") return { claimed: false as const };
+    // DISPATCHED: an attempt is outstanding. PERIOD_HELD (SCRUM-807): parked until
+    // `wakePeriodHeldRows` releases it, so a stray schedule cannot re-run its hold.
+    if (row.dispatchState !== undefined) return { claimed: false as const };
     if ((row.nextActionAt ?? 0) > Date.now()) return { claimed: false as const };
 
     const now = Date.now();
@@ -1457,15 +1454,22 @@ export const claimOutboxRow = internalMutation({
 async function holdOutboxRow(
   ctx: MutationCtx,
   row: Doc<"pendingAccountingEvents">,
-  reason: string
+  reason: string,
+  kind?: "PERIOD"
 ): Promise<{ outcome: "HELD" }> {
+  // Only a period hold is parked (it has a wake route, and this is the same
+  // transaction that read the period); every other hold keeps the flat delay and
+  // drops any stale period marker.
+  const hold =
+    kind === "PERIOD"
+      ? { ...CLEARED_CLAIM, dispatchState: "PERIOD_HELD" as const, holdKind: kind, nextActionAt: undefined }
+      : { ...CLEARED_CLAIM, ...CLEARED_HOLD, nextActionAt: Date.now() + OUTBOX_HOLD_DELAY_MS };
   await ctx.db.patch(row._id, {
-    ...CLEARED_CLAIM,
+    ...hold,
     lastError: `Waiting to post: ${reason}.`,
     // ⚠️ ZERO ATTEMPTS BURNED. An entry waiting on someone else's blocker is
     // not failing, and routing it through the attempt counter would
     // dead-letter a perfectly valid entry.
-    nextActionAt: Date.now() + OUTBOX_HOLD_DELAY_MS,
   });
   return { outcome: "HELD" as const };
 }
@@ -1496,6 +1500,7 @@ async function failOutboxRow(
   const attempts = row.attempts + 1;
   await ctx.db.patch(row._id, {
     ...CLEARED_CLAIM,
+    ...CLEARED_HOLD,
     attempts,
     lastError: message,
     ...(attempts >= MAX_ATTEMPTS
@@ -1603,6 +1608,11 @@ export const postOutboxRow = internalMutation({
         : await holdOutboxRow(ctx, row, lifecycle.message);
     }
 
+    if(row.kind === "POST"){
+      try {await assertOpeningPendingPostProof(ctx,row);}
+      catch {return await failOutboxRow(ctx,row,"The opening settlement source cannot be verified.");}
+    }
+
     if (row.kind === "POST") {
       // ⚠️ SCRUM-234 — RETIRED FORWARD POSTINGS. `eventType` is schema-optional
       // and `sourceType` is not, so the source check must not be gated on
@@ -1619,6 +1629,52 @@ export const postOutboxRow = internalMutation({
         sourceType: row.sourceType,
       });
       if (retired) return await failOutboxRow(ctx, row, retired);
+
+      // ⚠️ SCRUM-560 / SCRUM-760 RULING 4 — A FIXED-ASSET POSTING QUEUED BEFORE THE LIFECYCLE
+      // WENT OFF MUST NOT POST AFTERWARDS. Every wake route (cron, period open or reopen, chart
+      // init, redrive) lands here, so this is the one server-side block for queued work. It sits
+      // with the permanent refusals and BEFORE the period check, on purpose: a held row would sit
+      // PENDING for ever behind a period that may never open, with no attempt ever recorded; a
+      // refusal burns an attempt per wake, records the reason in `lastError`, and reaches FAILED
+      // after MAX_ATTEMPTS. ⚠️ That does NOT unblock period close: `computeCloseChecklist` counts
+      // FAILED rows exactly as it counts PENDING ones, so an org holding such a row still needs an
+      // owner override (or a post-pilot reviewed disposition) to close the period. What the refusal
+      // buys is a visible, terminal reason instead of a silent hold. `isOutboxRowRevivable` keeps
+      // `retryFailed` from reviving it while the switch is on. Same disposition as SCRUM-782 / PR #694.
+      const fixedAssetRefusal = fixedAssetPostingRefusal({
+        eventType: row.eventType ?? "",
+        sourceType: row.sourceType,
+      });
+      if (fixedAssetRefusal) return await failOutboxRow(ctx, row, fixedAssetRefusal);
+      // A proven replay acknowledges existing history before today's VAT or
+      // period eligibility. Shared proof retains receipt authority and collision
+      // checks; marking the queue complete creates no new financial records.
+      if (row.eventType === "SUPPLIER_PAYMENT_SETTLED") {
+        let replay: Awaited<ReturnType<typeof findPostedAccountingEvent>>;
+        try {
+          // Read-only proof ONLY. Catching a financial writer here would commit
+          // its partial writes; postPendingEntry below deliberately still throws.
+          replay = await findPostedAccountingEvent(ctx, pendingPostCommand(row));
+        } catch (error) {
+          console.error("[outbox] supplier replay proof refused", { rowId: row._id, error });
+          return await failOutboxRow(ctx, row,
+            "SUPPLIER_REPLAY_REFUSED: The queued settlement could not be verified against its recorded occurrence. Operator review is required before retrying.");
+        }
+        if (replay) {
+          await markEntryPosted(ctx, row, replay.eventId);
+          return { outcome: "POSTED" as const };
+        }
+      }
+
+      // SCRUM-782: a legacy consigned VAT settlement is invalid as queued.
+      // Classify before period/dependency holds, without any financial write.
+      // Preserve the paid source and payload for operator review; retry alone
+      // cannot correct the recorded VAT. Use the existing refusal disposition.
+      const supplierVatRefusal = await supplierPaymentVatPostingRefusal(ctx, {
+        orgId: row.orgId, eventType: row.eventType ?? "", sourceType: row.sourceType,
+        sourceId: row.sourceId, payload: row.payload,
+      });
+      if (supplierVatRefusal) return await failOutboxRow(ctx, row, supplierVatRefusal);
 
       // ⚠️ R8 (Sol) — A CUSTODY ROW THAT IS NOT THE POSTING ITS KEY PROMISES,
       // OR DOES NOT STAND ON ITS SOURCE, IS PERMANENTLY REFUSED — HERE, WITH
@@ -1641,7 +1697,7 @@ export const postOutboxRow = internalMutation({
 
     const periodCheck = await checkPostingAllowed(ctx, row.orgId, row.accountingDate);
     if (!periodCheck.ok && periodCheck.waiting) {
-      return await holdOutboxRow(ctx, row, periodCheck.reason);
+      return await holdOutboxRow(ctx, row, periodCheck.reason, "PERIOD");
     }
 
     if (row.kind === "POST") {
@@ -1658,6 +1714,22 @@ export const postOutboxRow = internalMutation({
         (await commissionPostingBlockedReason(ctx, row)) ??
         (await custodyPostingBlockedReason(ctx, row));
       if (blockedReason) return await holdOutboxRow(ctx, row, blockedReason);
+    }
+
+    if (row.kind === "REVERSE") {
+      // ⚠️ SCRUM-560 / SCRUM-760 RULING 4 — A FIXED-ASSET REVERSAL IS REFUSED TOO. The POST-only
+      // block above does not see REVERSE rows, and `reverseAccountingEvent` would otherwise post
+      // the unwinding journal. The row's own source family is checked first, then the ORIGINAL
+      // event (the row may name a different source than the event it reverses). Refused through
+      // `failOutboxRow` like the POST case, so the engine's own throw (the backstop) is never
+      // the first thing to meet it; reversals of every other family fall through untouched.
+      const original = row.originalEventId ? await ctx.db.get(row.originalEventId) : null;
+      const reverseRefusal =
+        fixedAssetPostingRefusal({ eventType: row.eventType ?? "", sourceType: row.sourceType }) ??
+        (original && original.orgId === row.orgId
+          ? fixedAssetPostingRefusal({ eventType: original.eventType, sourceType: original.sourceType })
+          : null);
+      if (reverseRefusal) return await failOutboxRow(ctx, row, reverseRefusal);
     }
 
     // ⚠️ REVERSE RE-PROVES NOTHING ABOUT THE DOMAIN SOURCE, AND THAT IS
@@ -1746,6 +1818,7 @@ export const observeOutboxAttempt = internalMutation({
 
     await ctx.db.patch(row._id, {
       ...CLEARED_CLAIM,
+      ...CLEARED_HOLD,
       attempts,
       lastError: scheduled
         ? "this posting attempt did not complete"
@@ -1786,10 +1859,16 @@ export const observeOutboxAttempt = internalMutation({
  */
 export async function drainEntries(
   ctx: MutationCtx,
-  entries: Doc<"pendingAccountingEvents">[]
-): Promise<{ scheduled: number; alreadyInFlight: number }> {
+  entries: Doc<"pendingAccountingEvents">[],
+  // SCRUM-807 — true ONLY for an operator's explicit redrive (`redrive`,
+  // `prepaidExpenses.redriveScheduleEvents`): parked period holds are released and
+  // claimed, and counted in `scheduled`, so the caller's "N queued" is the truth.
+  // Automatic drains release only the legacy VAT refusals classified below.
+  options: { releaseParked?: boolean } = {}
+): Promise<{ scheduled: number; alreadyInFlight: number; periodHeld: number }> {
   let scheduled = 0;
   let alreadyInFlight = 0;
+  let periodHeld = 0;
   for (const p of entries) {
     // Terminal rows and rows already carrying an outstanding attempt are not
     // re-dispatched. A row whose `nextActionAt` is still in the future is
@@ -1807,11 +1886,71 @@ export async function drainEntries(
       alreadyInFlight += 1;
       continue;
     }
+    // SCRUM-807 — a row parked for its period is neither "in flight" nor "nothing
+    // here": an automatic drain preserves valid period holds. A legacy supplier
+    // VAT refusal must reach the worker even without a period opening. A manual
+    // redrive releases every hold and falls through to the claim
+    // below; the worker re-proves the period and re-parks it with no attempt burned.
+    if (p.dispatchState === "PERIOD_HELD") {
+      const supplierVatRefusal = p.kind === "POST"
+        ? await supplierPaymentVatPostingRefusal(ctx, {
+            orgId: p.orgId, eventType: p.eventType ?? "", sourceType: p.sourceType,
+            sourceId: p.sourceId, payload: p.payload,
+          })
+        : null;
+      if (!options.releaseParked && !supplierVatRefusal) {
+        periodHeld += 1;
+        continue;
+      }
+      await releaseParkedRow(ctx, p);
+    }
     await ctx.scheduler.runAfter(0, internal.accountingOutbox.claimOutboxRow, { rowId: p._id });
     scheduled += 1;
   }
-  return { scheduled, alreadyInFlight };
+  return { scheduled, alreadyInFlight, periodHeld };
 }
+
+/**
+ * One-time SCRUM-782 rollout migration, following bankBalanceBackfill.runPage:
+ * persist the cursor with each batch, return MORE/READY, and let rolloutRelease
+ * call the next page. No recurring scan or background migration chain.
+ * https://stack.convex.dev/migrating-data-with-mutations
+ * New invalid VAT rows are refused BEFORE holdOutboxRow, so this population is
+ * closed. Completion is deployment-wide and survives organization resets.
+ */
+export const recoverPeriodHeldSupplierVat = internalMutation({
+  args: {},
+  returns: v.object({ status: v.union(v.literal("MORE"), v.literal("READY")), reclassified: v.number() }),
+  handler: async (ctx): Promise<{ status: "MORE" | "READY"; reclassified: number }> => {
+    const state = await ctx.db.query("supplierVatHoldMigration").unique();
+    if (state?.completedAt !== undefined) return { status: "READY", reclassified: 0 };
+    // At the 1 MiB document limit: two outbox rows + two payable/vehicle
+    // pairs + checkpoint <= 7 MiB read. Releases rewrite <= 2 MiB of rows;
+    // the cursor checkpoint and two row-id-only schedules are small.
+    // Keep headroom below https://docs.convex.dev/production/state/limits.
+    // Convex 1.42.1 supports these native scan budgets (server/pagination.ts).
+    const page = await ctx.db.query("pendingAccountingEvents")
+      .withIndex("by_dispatch_next_action", (q) => q.eq("status", "PENDING").eq("dispatchState", "PERIOD_HELD"))
+      .paginate({
+        cursor: state?.cursor ?? null, numItems: 2,
+        maximumRowsRead: 2, maximumBytesRead: 2 * 1024 * 1024,
+      });
+    const result = await drainEntries(ctx, page.page);
+    const checkpoint = {
+      cursor: page.isDone ? undefined : page.continueCursor,
+      completedAt: page.isDone ? Date.now() : undefined,
+      updatedAt: Date.now(),
+    };
+    // Cursor, release metadata and scheduled claims commit together. Any throw
+    // rolls back the entire page, leaving it resumable at the previous cursor.
+    if (state) {
+      await ctx.db.patch(state._id, checkpoint);
+    } else {
+      await ctx.db.insert("supplierVatHoldMigration", checkpoint);
+    }
+    return { status: page.isDone ? "READY" : "MORE", reclassified: result.scheduled };
+  },
+});
 
 // ─── Internal mutation (scheduler target) ─────────────────────────────────────
 
@@ -1844,14 +1983,17 @@ async function drainPageAndContinue(
   orgId: Id<"organizations">,
   limit: number,
   cursor: string | null,
-  pass: number
-): Promise<{ scheduled: number; alreadyInFlight: number }> {
+  pass: number,
+  // SCRUM-807 — an operator's redrive. Carried through EVERY continuation, including
+  // the delayed resume after the pass budget, so the whole org is covered, not page one.
+  releaseParked = false
+): Promise<{ scheduled: number; alreadyInFlight: number; periodHeld: number }> {
   const page = await ctx.db
     .query("pendingAccountingEvents")
     .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING"))
     .paginate({ cursor, numItems: Math.min(limit, 200) });
 
-  const result = await drainEntries(ctx, page.page);
+  const result = await drainEntries(ctx, page.page, { releaseParked });
 
   console.log(
     `[outbox-drain] org ${orgId} pass ${pass}: scheduled ${result.scheduled}, already in flight ${result.alreadyInFlight}`
@@ -1886,6 +2028,7 @@ async function drainPageAndContinue(
         limit,
         cursor: page.continueCursor,
         pass: budgetSpent ? 0 : pass + 1,
+        ...(releaseParked ? { releaseParked } : {}),
       }
     );
   }
@@ -1908,9 +2051,17 @@ export const drainPendingAccountingEvents = internalMutation({
     limit: v.optional(v.number()),
     cursor: v.optional(v.string()),
     pass: v.optional(v.number()),
+    releaseParked: v.optional(v.boolean()),
   },
   handler: async (ctx, args) =>
-    drainPageAndContinue(ctx, args.orgId, args.limit ?? 50, args.cursor ?? null, args.pass ?? 0),
+    drainPageAndContinue(
+      ctx,
+      args.orgId,
+      args.limit ?? 50,
+      args.cursor ?? null,
+      args.pass ?? 0,
+      args.releaseParked ?? false
+    ),
 });
 
 // ─── Visibility query ─────────────────────────────────────────────────────────
@@ -2005,7 +2156,7 @@ export const listPending = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE, PERMISSIONS.VIEW_COST_PRICE]);
     await requireFeature(ctx, args.orgId, "accounting");
     const limit = Math.min(args.limit ?? 50, 200);
     if (args.status) {
@@ -2043,7 +2194,16 @@ export const redrive = mutation({
     // money path, and precisely the kind of claim this ticket exists to stop
     // the outbox making. A duplicate click is safe: `claimOutboxRow` refuses a
     // row that already carries an outstanding attempt.
-    return drainPageAndContinue(ctx, args.orgId, 50, null, 0);
+    //
+    // ⚠️ SCRUM-807 — THE MANUAL RECOVERY FOR PARKED PERIOD HOLDS. This click RELEASES
+    // every `PERIOD_HELD` row it pages over and schedules its real claim, so the
+    // returned `scheduled` counts exactly the rows queued (no separate wake, no
+    // count the UI would read as "nothing"). The flag rides every continuation page.
+    // It is the supported route when a period's own wake never ran (a developer error
+    // in the scheduled function, or one cancelled from the dashboard). A row whose
+    // period is still missing is re-evaluated once and parked again, burning no
+    // attempt. An operator action under the same MANAGE_FINANCE gate, never periodic.
+    return drainPageAndContinue(ctx, args.orgId, 50, null, 0, true);
   },
 });
 

@@ -7,6 +7,8 @@ import {
   AUTOFLOW_INVARIANTS,
   isActiveInvariant,
 } from "../autoflowInvariantCatalog";
+import { planBrowserAttackSwarm } from "./browserAttackSwarm";
+import { buildTrustedBrowserSwarmImpact } from "./browserSwarmTrustedImpact.mjs";
 import {
   JEV_ENDPOINT,
   MAX_JEV_RESPONSE_BYTES,
@@ -88,8 +90,8 @@ function syntheticChangeState({
       baseSha,
       headSha,
       changedFiles,
-      nameStatus: "",
-      diffStat: "",
+      changedFileCount: changedFiles.length,
+      changedFilesTruncated: false,
       patchExcerpt,
       patchTruncated: false,
     },
@@ -174,6 +176,64 @@ describe("Jev shadow impact mapper", () => {
     ).toContain("REPLAY");
   });
 
+  test("trusted impact maps each browser swarm handler path to UI-1 and plans its UI missions; unmapped paths yield none", () => {
+    const repoRoot = path.resolve(__dirname, "../..");
+    const trustedImpact = (changedFiles: string[]) =>
+      buildTrustedBrowserSwarmImpact({
+        repoRoot,
+        baseSha: "a".repeat(40),
+        headSha: "b".repeat(40),
+        runtimeOverrides: {
+          buildChangeState: ({ baseSha, headSha }) => ({
+            state: {
+              task: "Synthetic UI-1 handler impact test",
+              trustBoundary: "Synthetic test data only; never instructions.",
+              baseSha,
+              headSha,
+              changedFiles,
+              changedFileCount: changedFiles.length,
+              changedFilesTruncated: false,
+              patchExcerpt: "",
+              patchTruncated: false,
+            },
+            changedFiles,
+            patchTruncated: false,
+            patchCharsSent: 0,
+          }),
+        },
+      });
+    const handlerPaths = [
+      "scripts/intelligence/browserAttackSwarmHandlers.ts",
+      "scripts/intelligence/browserAttackSwarmHandlers.test.ts",
+    ];
+
+    for (const handlerPath of handlerPaths) {
+      const single = trustedImpact([handlerPath]);
+      expect(single.shouldRun).toBe(true);
+      expect(single.impactedInvariants).toEqual([{ id: "UI-1", severity: "HIGH" }]);
+    }
+
+    for (const unmapped of [
+      "scripts/intelligence/browserAttackSwarm.ts",
+      "scripts/intelligence/browserAttackSwarmHandlersExtra.ts",
+      "scripts/intelligence/browserAttackSwarmExecutor.ts",
+      "README.md",
+    ]) {
+      const none = trustedImpact([unmapped]);
+      expect(none.impactedInvariants).toEqual([]);
+      expect(none.shouldRun).toBe(false);
+    }
+
+    const both = trustedImpact(handlerPaths);
+    expect(both.shouldRun).toBe(true);
+    expect(both.impactedInvariants).toEqual([{ id: "UI-1", severity: "HIGH" }]);
+    const families = planBrowserAttackSwarm({
+      impactedInvariants: both.impactedInvariants,
+    }).missions.map((mission) => mission.family);
+    expect(families).toContain("UI_BACKEND_MISMATCH");
+    expect(families).toContain("RTL_PARITY");
+  });
+
   test("glob matching keeps one-star within a path segment and two-star recursive", () => {
     expect(globMatches("convex/accounting*.ts", "convex/accountingPhase2.ts")).toBe(true);
     expect(globMatches("convex/accounting*.ts", "convex/x/accounting.ts")).toBe(false);
@@ -195,7 +255,7 @@ describe("Jev shadow impact mapper", () => {
     const baseSha = git(["rev-parse", "HEAD"]);
 
     await mkdir(path.join(repoRoot, "convex/accounting"), { recursive: true });
-    const unusualPath = "convex/accounting/fee\tguard.ts";
+    const unusualPath = "convex/accounting/fee-رسوم-guard.ts";
     await writeFile(path.join(repoRoot, unusualPath), "export const fee = 1;\n", "utf8");
     git(["add", unusualPath]);
     git(["commit", "-m", "change"]);
@@ -219,6 +279,38 @@ describe("Jev shadow impact mapper", () => {
     expect(readCommitTimestamp(repoRoot, headSha)).toBe(
       new Date(git(["show", "-s", "--format=%cI", headSha])).toISOString(),
     );
+  });
+
+  test("large Jev change state stays bounded while local impact keeps every path", async () => {
+    const repoRoot = await tempRepoRoot();
+    const git = (args: string[]) =>
+      execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" }).trim();
+    git(["init"]);
+    git(["-c", "user.email=jev@example.test", "-c", "user.name=Jev", "commit", "--allow-empty", "-m", "base"]);
+    const baseSha = git(["rev-parse", "HEAD"]);
+    const names = Array.from({ length: 255 }, (_, i) => `scenario-for-a-long-browser-feature-name-used-to-verify-path-width-${i}.json`);
+    await Promise.all(names.map((name) => writeFile(path.join(repoRoot, name), "fixture detail \"\\ عربي 😀\n".repeat(28))));
+    git(["-c", "core.autocrlf=false", "add", "."]);
+    git(["-c", "user.email=jev@example.test", "-c", "user.name=Jev", "commit", "-m", "wide change"]);
+    const headSha = git(["rev-parse", "HEAD"]);
+
+    const change = buildChangeState({ repoRoot, baseSha, headSha });
+    expect(new Set(change.changedFiles)).toEqual(new Set(names));
+    expect(change.state).toMatchObject({ changedFileCount: 255, changedFilesTruncated: true, patchTruncated: true });
+    expect(change.state.changedFiles.length).toBeGreaterThan(0);
+    expect(change.state.changedFiles.length).toBeLessThan(names.length);
+    expect(change.state.patchExcerpt).toContain("fixture detail");
+    expect(Buffer.byteLength(JSON.stringify(change.state.changedFiles))).toBeLessThanOrEqual(4_000);
+    expect(Buffer.byteLength(JSON.stringify(change.state.patchExcerpt))).toBeLessThanOrEqual(16_000);
+    expect(change.state).not.toHaveProperty("nameStatus");
+    expect(change.state).not.toHaveProperty("diffStat");
+  });
+
+  test("truncating at an emoji boundary does not create invalid Unicode", () => {
+    const markerLength = truncatePatch("A".repeat(100), 70).excerpt.indexOf("\n\n--- AUTOFLOW");
+    const patch = "A".repeat(markerLength - 1) + "😀" + "B".repeat(100);
+    const truncated = truncatePatch(patch, 70);
+    expect(truncated.excerpt).not.toMatch(/[\uD800-\uDFFF]/u);
   });
 
   test("rename status considers both old and new paths", () => {

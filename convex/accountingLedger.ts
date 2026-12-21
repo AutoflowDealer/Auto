@@ -4,15 +4,46 @@ import { query } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
+// SCRUM-902: journal lines carry inventory and supplier-payable amounts, which are acquisition cost.
+import { STATEMENT_PERMISSIONS } from "./supplierStatement";
 import { postAccountingEvent } from "./accounting/postingEngine";
 import { reverseAccountingEvent } from "./accounting/reversals";
 import { RECEIPT_EVENT_TYPE, RECEIPT_SOURCE_TYPE } from "./accounting/receiptOccurrence";
 import { requireFeature } from "./subscriptions";
+import { addBalanceMinor } from "./utils/money";
 import { getCumulativeBalancesAsOf } from "./accounting/accountSnapshots";
+import { assertLegacyCollectionRefundAllowed } from "./utils/legacyCollectionRefundContainment";
+import {
+  buildJournalEntryDisplays, buildJournalLineDisplays,
+  type JournalEntryDisplay, type JournalLineDisplay,
+} from "./accounting/journalDisplay";
 
 import { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
+
+type DisplayedJournalEntry = Doc<"journalEntries"> & { display: JournalEntryDisplay | null };
+
+/**
+ * SCRUM-1013: attach read-time display facts (source family, event, typed note,
+ * banks, reversal links) to a page the caller already paginated. Display is
+ * secondary to the ledger itself, so a failure to build it is logged and the page
+ * is returned with `display: null` rather than withheld.
+ */
+async function withJournalDisplay(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  entries: Doc<"journalEntries">[],
+): Promise<DisplayedJournalEntry[]> {
+  try {
+    const displays = await buildJournalEntryDisplays(ctx, orgId, entries);
+    return entries.map((entry, index) => ({ ...entry, display: displays[index] ?? null }));
+  } catch (error) {
+    console.error("Journal display facts could not be built", error);
+    return entries.map((entry) => ({ ...entry, display: null }));
+  }
+}
 
 interface LedgerCursor {
   lineCursor: string | null;
@@ -83,7 +114,7 @@ export const listJournalEntries = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
 
     // Account filtering on the entry-level list is answered through the
@@ -164,7 +195,7 @@ export const listJournalEntries = query({
       const continueCursor = isDone || !currentCursor ? "" : currentCursor;
 
       return {
-        page: entries,
+        page: await withJournalDisplay(ctx, args.orgId, entries),
         isDone,
         continueCursor,
       };
@@ -177,7 +208,8 @@ export const listJournalEntries = query({
       : ctx.db
           .query("journalEntries")
           .withIndex("by_org_date", (q) => q.eq("orgId", args.orgId));
-    return await q.order("desc").paginate(args.paginationOpts);
+    const result = await q.order("desc").paginate(args.paginationOpts);
+    return { ...result, page: await withJournalDisplay(ctx, args.orgId, result.page) };
   },
 });
 
@@ -187,7 +219,7 @@ export const getJournalEntry = query({
     journalEntryId: v.id("journalEntries"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
     const entry = await ctx.db.get(args.journalEntryId);
     if (!entry || entry.orgId !== args.orgId) return null;
@@ -197,7 +229,22 @@ export const getJournalEntry = query({
       .collect();
     const event = entry.accountingEventId ? await ctx.db.get(entry.accountingEventId) : null;
     const period = entry.periodId ? await ctx.db.get(entry.periodId) : null;
-    return { entry, lines, event, period };
+    // SCRUM-1013: read-time display facts for the entry and its lines; history is not rewritten.
+    const [displayed] = await withJournalDisplay(ctx, args.orgId, [entry]);
+    const display = displayed?.display ?? null;
+    let lineDisplays: (JournalLineDisplay | null)[] = lines.map(() => null);
+    try {
+      lineDisplays = await buildJournalLineDisplays(ctx, args.orgId, display, lines);
+    } catch (error) {
+      console.error("Journal line display facts could not be built", error);
+    }
+    return {
+      entry,
+      lines: lines.map((line, index) => ({ ...line, display: lineDisplays[index] ?? null })),
+      event,
+      period,
+      display,
+    };
   },
 });
 
@@ -231,7 +278,8 @@ export const getAccountActivity = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    // SCRUM-902: any account can be the inventory or COGS account, so the activity of every account needs the cost permission.
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
 
     const account = await ctx.db.get(args.accountId);
@@ -283,8 +331,8 @@ export const getAccountActivity = query({
           (l._creationTime === firstLine._creationTime && l._id < firstLine._id)
         ) {
           const b = sameDatePrecedingBalances.get(l.currency) ?? { debitMinor: 0, creditMinor: 0 };
-          b.debitMinor += l.debitMinor;
-          b.creditMinor += l.creditMinor;
+          b.debitMinor = addBalanceMinor(b.debitMinor, l.debitMinor);
+          b.creditMinor = addBalanceMinor(b.creditMinor, l.creditMinor);
           sameDatePrecedingBalances.set(l.currency, b);
         }
       }
@@ -306,8 +354,8 @@ export const getAccountActivity = query({
 
       const sameDateB = sameDatePrecedingBalances.get(currency);
       if (sameDateB) {
-        debit += sameDateB.debitMinor;
-        credit += sameDateB.creditMinor;
+        debit = addBalanceMinor(debit, sameDateB.debitMinor);
+        credit = addBalanceMinor(credit, sameDateB.creditMinor);
       }
 
       runningByCurrency.set(currency, netOf(debit, credit));
@@ -317,11 +365,11 @@ export const getAccountActivity = query({
     const totalsByCurrency = new Map<string, { debitMinor: number; creditMinor: number }>();
     const linesWithBalance = page.map((l) => {
       const t = totalsByCurrency.get(l.currency) ?? { debitMinor: 0, creditMinor: 0 };
-      t.debitMinor += l.debitMinor;
-      t.creditMinor += l.creditMinor;
+      t.debitMinor = addBalanceMinor(t.debitMinor, l.debitMinor);
+      t.creditMinor = addBalanceMinor(t.creditMinor, l.creditMinor);
       totalsByCurrency.set(l.currency, t);
 
-      const running = (runningByCurrency.get(l.currency) ?? 0) + netOf(l.debitMinor, l.creditMinor);
+      const running = addBalanceMinor(runningByCurrency.get(l.currency) ?? 0, netOf(l.debitMinor, l.creditMinor));
       runningByCurrency.set(l.currency, running);
       return { ...l, runningBalanceMinor: running };
     });
@@ -366,7 +414,8 @@ export const listAccountingEvents = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    // SCRUM-902: event payloads carry costMinor and cogsMinor, so this reads like the journal readers.
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
 
     const limit = Math.min(args.limit ?? 50, 200);
@@ -420,6 +469,10 @@ export const post = internalMutation({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
     await requireFeature(ctx, args.orgId, "accounting");
+    // SCRUM-760 ruling 11: no NEW collection refund posting through this operator door. Refused
+    // before the engine is entered, so nothing is written. The outbox is deliberately not gated:
+    // a refund queued before the switch records a payout that already happened.
+    if (args.eventType === "COLLECTION_REFUND") assertLegacyCollectionRefundAllowed();
     return postAccountingEvent(ctx, { ...args, actorId: user._id });
   },
 });

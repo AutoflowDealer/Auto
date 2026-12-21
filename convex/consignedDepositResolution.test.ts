@@ -16,21 +16,80 @@
  * it can be nothing at all. So the treatment has to be stated.
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
-import { describe, expect, test, vi } from "vitest";
+import { dbSnapshot } from "../test-utils/dbSnapshot";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { SYSTEM_KEYS, DEFAULT_CHART } from "./utils/defaultChart";
 import { depositStatusForTreatment } from "./utils/depositHelpers";
 import type { Id } from "./_generated/dataModel";
+import { supplierIdInCtx } from "../test-utils/supplierFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
   checkTenantWriteLimit: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }),
 }));
 
+// SCRUM-801: the OTHER treatment is switched off for the pilot. The switch reads
+// the real constant (true) unless a block below turns it off to pin what OTHER
+// does once the pilot ends. The callers read it at the call site, so this
+// getter reaches every door.
+const pilot = vi.hoisted(() => ({ otherDisabled: true, onlyAfterSaleInsert: false, saleInserted: false, readsAfterInsert: 0 }));
+vi.mock("./utils/depositOtherContainment", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils/depositOtherContainment")>();
+  return {
+    ...actual,
+    get DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED() {
+      // onlyAfterSaleInsert: the switch reads on only once the sale row exists. Every door guard runs before the insert,
+      // so the single read that can fire is the one inside resolveReservationDeposits. `readsAfterInsert` proves it ran.
+      if (pilot.onlyAfterSaleInsert) {
+        if (pilot.saleInserted) pilot.readsAfterInsert += 1;
+        return pilot.saleInserted;
+      }
+      return pilot.otherDisabled;
+    },
+  };
+});
+
+// SCRUM-801: consumeRootForSale is the first call of applySaleCompletionSideEffects, which runs after the sale insert.
+vi.mock("./utils/commitmentWriters", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils/commitmentWriters")>();
+  return {
+    ...actual,
+    consumeRootForSale: ((...args: Parameters<typeof actual.consumeRootForSale>) => {
+      pilot.saleInserted = true;
+      return actual.consumeRootForSale(...args);
+    }) as typeof actual.consumeRootForSale,
+  };
+});
+
+// SCRUM-801: records every runWithIdempotency call, which is the first write
+// (the idempotency claim) of each completion door. Passthrough otherwise.
+const idempotency = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("./utils/idempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils/idempotency")>();
+  return {
+    ...actual,
+    runWithIdempotency: ((...args: Parameters<typeof actual.runWithIdempotency>) => {
+      idempotency.calls += 1;
+      return actual.runWithIdempotency(...args);
+    }) as typeof actual.runWithIdempotency,
+  };
+});
+
 const MODULE_GLOB = import.meta.glob("./**/*.*s");
 
 const PERMS = [
+  "confirm:finance_disbursement",
   "view:sales", "create:sales", "edit:sales",
   "view:vehicles", "create:vehicles", "edit:vehicles",
   "view:customers", "create:customers",
@@ -38,6 +97,10 @@ const PERMS = [
   "view:commissions", "manage:commissions",
   "view:deposits", "create:deposits", "manage:deposits",
   "approve:requests",
+  // SCRUM-886 round 10: the margin and no-recorded-cost deposit refusals name the stored supplier cost's position, so
+  // only a cost reader is told which one it is. The default actor here is a cost reader; the non-reader cases below
+  // build their own role.
+  "view:cost_price",
 ];
 
 const SALE_PRICE = 12_500;
@@ -159,21 +222,21 @@ async function seed(
     ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: tag })
   );
   const sourceType = opts.sourceType ?? "SOURCED";
-  const vehicleId = await t.run((ctx) =>
+  const vehicleId = await t.run(async (ctx) =>
     ctx.db.insert("vehicles", {
       orgId, vin: `VINDEP${tag}`, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
       status: "AVAILABLE",
       sourceType,
       ...(sourceType === "SOURCED"
-        ? { sourcedFromName: "Amman Importer Co", sourceCost: opts.sourceCost ?? SUPPLIER_ENTITLEMENT }
+        ? { sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, orgId, "Amman Importer Co"), sourceCost: opts.sourceCost ?? SUPPLIER_ENTITLEMENT }
         : { purchasePrice: SUPPLIER_ENTITLEMENT }),
     })
   );
 
   // The second car, when the test needs the split to be a decision.
   const secondVehicleId = opts.extraLine
-    ? await t.run((ctx) =>
+    ? await t.run(async (ctx) =>
         ctx.db.insert("vehicles", {
           orgId, vin: `VINDEP2${tag}`, make: "Toyota", model: "Corolla", year: 2024, mileage: 12,
           color: "Grey", fuelType: "Gas", transmission: "Auto", sellingPrice: opts.extraLine!.price,
@@ -182,7 +245,7 @@ async function seed(
           ...(opts.extraLine!.sourceType === "STOCK"
             ? { purchasePrice: opts.extraLine!.sourceCost ?? opts.extraLine!.price - MARGIN }
             : {
-                sourcedFromName: "Amman Importer Co",
+                sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, orgId, "Amman Importer Co"),
                 sourceCost: opts.extraLine!.sourceCost ?? opts.extraLine!.price - MARGIN,
               }),
         })
@@ -279,6 +342,31 @@ async function postedBySystemKey(
   });
 }
 
+/**
+ * What a refund must leave behind: a POSTED debit on the customer-deposit liability for the full amount, and a net of
+ * zero over every entry that was not voided (reversed entries counted). POSTED-only zero would also pass if the receipt
+ * were merely marked REVERSED, so the debit is asserted by itself.
+ */
+async function expectDepositRefundedInLedger(
+  t: ReturnType<typeof convexTestWithComponents>,
+  orgId: string,
+  amountMinor: number
+) {
+  const debits = await t.run(async (ctx) => {
+    const account = (await ctx.db.query("chartOfAccounts").collect()).find(
+      (a) => a.orgId === orgId && a.systemKey === SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY
+    );
+    const entries = (await ctx.db.query("journalEntries").collect()).filter((e) => e.orgId === orgId && e.status === "POSTED");
+    const lines = (await ctx.db.query("journalLines").collect()).filter(
+      (l) => l.accountId === account?._id && entries.some((e) => e._id === l.journalEntryId) && l.debitMinor > 0
+    );
+    return lines.map((l) => l.debitMinor);
+  });
+  expect(debits).toEqual([amountMinor]);
+  const net = await postedBySystemKey(t, orgId, { includeReversed: true });
+  expect(net[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(0);
+}
+
 type RefundMethod = "CASH" | "BANK_TRANSFER" | "PAYMENT_LINK" | "CARD" | "CHEQUE" | "OTHER";
 
 async function completeAs(
@@ -326,6 +414,101 @@ async function completeWith(
     ...(salePriceOverride === undefined ? {} : { salePrice: salePriceOverride }),
   });
 }
+
+/**
+ * SCRUM-886 round 10 (OWASP API3:2023: the outcome of a mutation is a read channel). Applying a deposit to the
+ * supplier settlement is refused when the deposit exceeds the dealership's margin (sale price less the stored supplier
+ * cost) or when no supplier cost is recorded. Both words reached the client in a ConvexError for any `create:sales`
+ * caller: the first confirms where the stored cost sits relative to the price, the second confirms its presence.
+ * A caller without `view:cost_price` now gets the same coded, amount-free refusal the shortfall refusal uses.
+ * Expected values are literals from the seed: a 1,000 deposit, a 12,500 price and a supplier cost of 12,150
+ * (a 350 margin).
+ */
+describe("SCRUM-886 round 10: a deposit refusal derived from the supplier cost names nothing to a non-reader", () => {
+  const COST_ACCESS_CODE = "CONSIGNED_SALE_NEEDS_COST_ACCESS";
+  const THIN_MARGIN_COST = SALE_PRICE - 350;
+  const NON_READER = SALES_ONLY_PERMS.filter((p) => p !== "view:cost_price");
+  const READER = [...NON_READER, "view:cost_price"];
+
+  async function refusalOf(promise: Promise<unknown>): Promise<{ code?: string; message: string } | null> {
+    try {
+      await promise;
+    } catch (error) {
+      const data = (error as { data?: unknown }).data;
+      if (typeof data === "object" && data !== null) {
+        const { code, message } = data as { code?: unknown; message?: unknown };
+        return { ...(typeof code === "string" ? { code } : {}), message: String(message) };
+      }
+      return { message: typeof data === "string" ? data : String((error as Error).message) };
+    }
+    return null;
+  }
+
+  const settleAgainstSupplier = (s: Awaited<ReturnType<typeof seed>>) =>
+    completeAs(s.asManager, s, "DIRECT_TO_SUPPLIER", { treatment: "APPLY_TO_TRANSACTION_SETTLEMENT" });
+
+  test("a deposit larger than the margin is refused with the coded message, which names no margin and no amount", async () => {
+    const s = await seed("r10Thin", { sourceCost: THIN_MARGIN_COST, managerPermissions: NON_READER });
+    const refusal = await refusalOf(settleAgainstSupplier(s));
+    expect(refusal?.code).toBe(COST_ACCESS_CODE);
+    expect(refusal?.message).not.toMatch(/margin/i);
+    expect(refusal?.message).not.toMatch(/\d/);
+  });
+
+  test("a car with no recorded supplier cost gets the identical refusal, so presence is not a signal either", async () => {
+    const thin = await seed("r10ThinB", { sourceCost: THIN_MARGIN_COST, managerPermissions: NON_READER });
+    const none = await seed("r10None", { sourceCost: 0, managerPermissions: NON_READER });
+    const expected = await refusalOf(settleAgainstSupplier(thin));
+    const actual = await refusalOf(settleAgainstSupplier(none));
+    expect(actual?.code).toBe(COST_ACCESS_CODE);
+    expect(actual).toEqual(expected);
+  });
+
+  test("the refusal writes nothing: the deposit is still held and no sale exists", async () => {
+    const s = await seed("r10Writes", { sourceCost: THIN_MARGIN_COST, managerPermissions: NON_READER });
+    await refusalOf(settleAgainstSupplier(s));
+    const deposit = await s.t.run((ctx) => ctx.db.get(s.depositId));
+    expect(deposit?.status).toBe("HELD");
+    expect(deposit?.holdActive).toBe(true);
+    expect((await s.t.run((ctx) => ctx.db.query("sales").take(10))).length).toBe(0);
+  });
+
+  test("control: a deposit refusal that is not derived from the supplier cost keeps its own sentence for a cost reader", async () => {
+    // THROUGH_DEALERSHIP, a 500 price against a 1,000 deposit and a 100 supplier cost: the deposit exceeds the customer's
+    // bill, which says nothing about the stored cost, so the specific sentence is kept. SCRUM-886 round 13: a caller
+    // without view:cost_price no longer reaches this refusal at all (the door refuses a SOURCED sale first, keyed on
+    // sourceType only), so the control runs as a reader; the non-reader half is the next test.
+    const s = await seed("r10Bill", { sourceCost: 100, managerPermissions: READER });
+    const refusal = await refusalOf(
+      completeAs(s.asManager, s, "THROUGH_DEALERSHIP", { treatment: "APPLY_TO_TRANSACTION_SETTLEMENT" }, { salePrice: BELOW_DEPOSIT })
+    );
+    expect(refusal?.code).toBeUndefined();
+    expect(refusal?.message).toMatch(/exceeds what the dealership billed/i);
+  });
+
+  test("round 13: the same request from a non-reader is refused at the door with the coded message, before the bill comparison", async () => {
+    const s = await seed("r10BillNR", { sourceCost: 100, managerPermissions: NON_READER });
+    const refusal = await refusalOf(
+      completeAs(s.asManager, s, "THROUGH_DEALERSHIP", { treatment: "APPLY_TO_TRANSACTION_SETTLEMENT" }, { salePrice: BELOW_DEPOSIT })
+    );
+    expect(refusal?.code).toBe(COST_ACCESS_CODE);
+    expect(refusal?.message).not.toMatch(/billed/i);
+  });
+
+  test("control: a view:cost_price holder still gets the margin sentence", async () => {
+    const s = await seed("r10ReadThin", { sourceCost: THIN_MARGIN_COST, managerPermissions: READER });
+    const refusal = await refusalOf(settleAgainstSupplier(s));
+    expect(refusal?.code).toBeUndefined();
+    expect(refusal?.message).toMatch(/exceeds the dealership's margin/i);
+  });
+
+  test("control: a view:cost_price holder still gets the no-recorded-cost sentence", async () => {
+    const s = await seed("r10ReadNone", { sourceCost: 0, managerPermissions: READER });
+    const refusal = await refusalOf(settleAgainstSupplier(s));
+    expect(refusal?.code).toBeUndefined();
+    expect(refusal?.message).toMatch(/no recorded supplier cost/i);
+  });
+});
 
 describe("the treatment taxonomy", () => {
   test("OTHER has no status, because it has no accounting outcome", () => {
@@ -764,6 +947,16 @@ describe("a quote-wide treatment on a quote whose lines are not all consigned", 
       depositResolution: { treatment: "APPLY_TO_TRANSACTION_SETTLEMENT" },
     });
     expect(saleIds).toHaveLength(2);
+    const dealScope = await s.t.run(async (ctx) => ({
+      sales: await Promise.all(saleIds.map((id) => ctx.db.get(id))),
+      deals: await ctx.db.query("commercialDeals")
+        .withIndex("by_org_quote", (q) => q.eq("orgId", s.orgId).eq("quoteId", s.quoteId)).take(2),
+    }));
+    expect(dealScope.deals).toHaveLength(1);
+    expect(dealScope.sales.map((sale) => sale?.dealId)).toEqual([
+      dealScope.deals[0]._id,
+      dealScope.deals[0]._id,
+    ]);
 
     // Each line's share went where that line's facts say it goes.
     const applications = await s.t.run(async (ctx) =>
@@ -988,6 +1181,14 @@ describe("REFUND_TO_CUSTOMER and FORFEITED keep every control they carry elsewhe
     expect(canonical).toHaveLength(1);
     expect(canonical[0]!.amountMinor).toBe(DEPOSIT * SCALE);
 
+    // SCRUM-264: the sale's date reaches paymentDate as a key from one screen and an instant from another,
+    // so the writer records it as a sale date, not as either.
+    const refundPayments = await s.t.run(async (ctx) =>
+      (await ctx.db.query("collectionPayments").collect()).filter((p) => p.orgId === s.orgId && p.direction === "OUT")
+    );
+    expect(refundPayments).toHaveLength(1);
+    expect(refundPayments[0]!.paymentDateKind).toBe("saleDate");
+
     const deposit = await s.t.run((ctx) => ctx.db.get(s.depositId));
     expect(deposit?.status).toBe("REFUNDED");
     expect(deposit?.resolutionTreatment).toBe("REFUND_TO_CUSTOMER");
@@ -1051,7 +1252,272 @@ describe("REFUND_TO_CUSTOMER and FORFEITED keep every control they carry elsewhe
   });
 });
 
-describe("OTHER", () => {
+/** Every row of every schema table, so a refusal can be shown to have written nothing. */
+const snapshotAllTables = (t: ReturnType<typeof convexTestWithComponents>) =>
+  dbSnapshot(t, Object.keys(schema.tables));
+
+describe("SCRUM-801: the OTHER treatment is refused while the pilot switch is on", () => {
+  test("the shipped switch is on", async () => {
+    const actual = await vi.importActual<typeof import("./utils/depositOtherContainment")>(
+      "./utils/depositOtherContainment"
+    );
+    expect(actual.DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED).toBe(true);
+  });
+
+  test("sales.create refuses OTHER with the pilot code and writes nothing", async () => {
+    const s = await seed("p801create");
+    const before = await snapshotAllTables(s.t);
+    await expect(
+      completeWith(s, "THROUGH_DEALERSHIP", {
+        treatment: "OTHER",
+        reason: "Transferred to a replacement deal per manager approval #114",
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    expect(await snapshotAllTables(s.t)).toEqual(before);
+  });
+
+  test("sales.completeFromQuote refuses OTHER with the pilot code and writes nothing", async () => {
+    const s = await seed("p801quote");
+    const before = await snapshotAllTables(s.t);
+    await expect(
+      s.asUser.mutation(api.sales.completeFromQuote, {
+        idempotencyKey: crypto.randomUUID(),
+        orgId: s.orgId,
+        quoteId: s.quoteId,
+        supplierSettlementRoute: "THROUGH_DEALERSHIP",
+        depositResolution: { treatment: "OTHER", reason: "Transferred to a replacement deal" },
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    expect(await snapshotAllTables(s.t)).toEqual(before);
+  });
+
+  test("sales.completeDraft refuses OTHER with the pilot code and writes nothing", async () => {
+    const s = await seed("p801draft");
+    // `createDraft` never names a quote (SCRUM-425), so a quote-linked draft is
+    // legacy data: link one directly, which is the only way a draft reaches
+    // the deposit resolution at completion.
+    const saleId = await s.asUser.mutation(api.sales.createDraft, {
+      orgId: s.orgId,
+      vehicleId: s.vehicleId,
+      customerId: s.customerId,
+      salespersonId: s.userId,
+      salePrice: SALE_PRICE,
+      saleDate: Date.now(),
+      supplierSettlementRoute: "THROUGH_DEALERSHIP",
+    });
+    await s.t.run((ctx) => ctx.db.patch(saleId, { quoteId: s.quoteId }));
+    const before = await snapshotAllTables(s.t);
+    await expect(
+      s.asUser.mutation(api.sales.completeDraft, {
+        orgId: s.orgId,
+        saleId,
+        idempotencyKey: crypto.randomUUID(),
+        depositResolution: { treatment: "OTHER", reason: "Transferred to a replacement deal" },
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    expect(await snapshotAllTables(s.t)).toEqual(before);
+  });
+
+  // convex-test rolls a throwing mutation back, so a snapshot alone cannot see a write that happened
+  // BEFORE the refusal. These cells record the writes themselves: the refusal must precede the first one.
+  describe("the refusal precedes the first write on every door", () => {
+    const WRITES = new Set(["insert", "patch", "replace", "delete"]);
+
+    test.each([
+      ["sales.create", "p801wCreate"],
+      ["sales.completeFromQuote", "p801wQuote"],
+      ["sales.completeDraft", "p801wDraft"],
+    ] as const)("%s refuses before its idempotency claim is written", async (door, tag) => {
+      const s = await seed(tag);
+      const depositResolution = { treatment: "OTHER" as const, reason: "Transferred to a replacement deal" };
+      let attempt: () => Promise<unknown>;
+      if (door === "sales.create") {
+        attempt = () => completeWith(s, "THROUGH_DEALERSHIP", depositResolution);
+      } else if (door === "sales.completeFromQuote") {
+        attempt = () =>
+          s.asUser.mutation(api.sales.completeFromQuote, {
+            idempotencyKey: crypto.randomUUID(), orgId: s.orgId, quoteId: s.quoteId,
+            supplierSettlementRoute: "THROUGH_DEALERSHIP", depositResolution,
+          });
+      } else {
+        const saleId = await s.asUser.mutation(api.sales.createDraft, {
+          orgId: s.orgId, vehicleId: s.vehicleId, customerId: s.customerId, salespersonId: s.userId,
+          salePrice: SALE_PRICE, saleDate: Date.now(), supplierSettlementRoute: "THROUGH_DEALERSHIP",
+        });
+        await s.t.run((ctx) => ctx.db.patch(saleId, { quoteId: s.quoteId }));
+        attempt = () =>
+          s.asUser.mutation(api.sales.completeDraft, {
+            orgId: s.orgId, saleId, idempotencyKey: crypto.randomUUID(), depositResolution,
+          });
+      }
+      const before = await snapshotAllTables(s.t);
+      const claimsBefore = idempotency.calls;
+      await expect(attempt()).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+      expect(idempotency.calls).toBe(claimsBefore);
+      expect(await snapshotAllTables(s.t)).toEqual(before);
+    });
+
+    // The shared completion entry points, called directly: a recording db shows no write ran before the refusal.
+    const recordingCtx = (ctx: { db: object }, writes: string[]) =>
+      new Proxy(ctx, {
+        get(target, prop, receiver) {
+          if (prop !== "db") return Reflect.get(target, prop, receiver);
+          return new Proxy(target.db, {
+            get(db, method) {
+              const value = Reflect.get(db, method) as unknown;
+              if (typeof method === "string" && WRITES.has(method)) {
+                return (...args: unknown[]) => {
+                  writes.push(method);
+                  return (value as (...a: unknown[]) => unknown).apply(db, args);
+                };
+              }
+              return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(db) : value;
+            },
+          });
+        },
+      }) as never;
+
+    test("completeSale refuses OTHER before any db write", async () => {
+      const s = await seed("p801wUtilSale");
+      const { completeSale } = await import("./utils/saleCompletion");
+      const writes: string[] = [];
+      await expect(
+        s.t.run((ctx) =>
+          completeSale(recordingCtx(ctx, writes), {
+            orgId: s.orgId, vehicleId: s.vehicleId, customerId: s.customerId, salespersonId: s.userId,
+            salePrice: SALE_PRICE, saleDate: Date.now(), status: "COMPLETED", quoteId: s.quoteId,
+            supplierSettlementRoute: "THROUGH_DEALERSHIP", actorId: s.userId,
+            depositResolution: { treatment: "OTHER", reason: "Transferred to a replacement deal" },
+          })
+        )
+      ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+      expect(writes).toEqual([]);
+    });
+
+    test("completeExistingSale refuses OTHER before any db write", async () => {
+      const s = await seed("p801wUtilDraft");
+      const saleId = await s.asUser.mutation(api.sales.createDraft, {
+        orgId: s.orgId, vehicleId: s.vehicleId, customerId: s.customerId, salespersonId: s.userId,
+        salePrice: SALE_PRICE, saleDate: Date.now(), supplierSettlementRoute: "THROUGH_DEALERSHIP",
+      });
+      await s.t.run((ctx) => ctx.db.patch(saleId, { quoteId: s.quoteId }));
+      const { completeExistingSale } = await import("./utils/saleCompletion");
+      const writes: string[] = [];
+      await expect(
+        s.t.run((ctx) =>
+          completeExistingSale(recordingCtx(ctx, writes), {
+            orgId: s.orgId, saleId, actorId: s.userId,
+            depositResolution: { treatment: "OTHER", reason: "Transferred to a replacement deal" },
+          })
+        )
+      ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+      expect(writes).toEqual([]);
+    });
+  });
+
+  test("the guard inside resolveReservationDeposits refuses OTHER on its own when every outer door guard is bypassed", async () => {
+    const s = await seed("p801chokePoint");
+    pilot.onlyAfterSaleInsert = true;
+    pilot.saleInserted = false;
+    pilot.readsAfterInsert = 0;
+    try {
+      const before = await snapshotAllTables(s.t);
+      await expect(
+        completeWith(s, "THROUGH_DEALERSHIP", { treatment: "OTHER", reason: "Transferred to a replacement deal" })
+      ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+      // The refusal came from a read made after the insert, i.e. from the guard inside resolveReservationDeposits.
+      expect(pilot.readsAfterInsert).toBeGreaterThanOrEqual(1);
+      expect(await snapshotAllTables(s.t)).toEqual(before);
+    } finally {
+      pilot.onlyAfterSaleInsert = false;
+      pilot.saleInserted = false;
+    }
+  });
+
+  test("a legacy deposit already recorded as OTHER can still be refunded by a second approver", async () => {
+    // Rows written before the switch: hold released, status still HELD, the liability still on the books.
+    const s = await seed("p801legacy", { instalments: [DEPOSIT] });
+    await s.t.run((ctx) =>
+      ctx.db.patch(s.depositId, { holdActive: false, resolutionTreatment: "OTHER", resolutionReason: "Legacy approval", resolvedBy: s.userId, resolvedAt: Date.now() })
+    );
+    expect((await postedBySystemKey(s.t, s.orgId))[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY]).toBe(-DEPOSIT * SCALE);
+    await s.asManager.mutation(api.deposits.release, {
+      orgId: s.orgId, depositId: s.depositId, resolution: "REFUNDED", refundMethod: "CASH", idempotencyKey: crypto.randomUUID(),
+    });
+    const deposit = await s.t.run((ctx) => ctx.db.get(s.depositId));
+    expect(deposit?.orgId).toBe(s.orgId);
+    expect(deposit?.status).toBe("REFUNDED");
+    expect((await postedBySystemKey(s.t, s.orgId))[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(0);
+    await expectDepositRefundedInLedger(s.t, s.orgId, DEPOSIT * SCALE);
+  });
+
+  test("the pilot refusal comes ahead of the missing-reason refusal", async () => {
+    const s = await seed("p801noReason");
+    await expect(
+      completeWith(s, "THROUGH_DEALERSHIP", { treatment: "OTHER" })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+  });
+
+  test("after OTHER is refused, a second approver can still refund the deposit", async () => {
+    // Recorded through deposits.create, so the receipt posts the customer-deposit liability this test then watches clear.
+    const s = await seed("p801thenRefund", { instalments: [DEPOSIT] });
+    expect((await postedBySystemKey(s.t, s.orgId))[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY]).toBe(-DEPOSIT * SCALE);
+    await expect(
+      completeAs(s.asManager, s, "THROUGH_DEALERSHIP", {
+        treatment: "OTHER",
+        reason: "Transferred to a replacement deal",
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+
+    await completeAs(s.asManager, s, "THROUGH_DEALERSHIP", {
+      treatment: "REFUND_TO_CUSTOMER",
+      refundMethod: "CASH",
+    });
+    const deposit = await s.t.run((ctx) => ctx.db.get(s.depositId));
+    expect(deposit?.orgId).toBe(s.orgId);
+    expect(deposit?.status).toBe("REFUNDED");
+    const posted = await postedBySystemKey(s.t, s.orgId);
+    expect(posted[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(0);
+    await expectDepositRefundedInLedger(s.t, s.orgId, DEPOSIT * SCALE);
+  });
+
+  test("a deal with no deposit that states OTHER is refused too: the refusal sits ahead of every read, so it does not depend on a deposit existing", async () => {
+    // Behaviour change from the first SCRUM-801 cut, which only refused once a deposit was resolved
+    // (and so completed this deal). The refusal now precedes the first write on every door, so it
+    // cannot wait to learn whether a deposit exists. finalizeDeal already refused the same way.
+    const s = await seed("p801noDeposit", { instalments: [] });
+    const before = await snapshotAllTables(s.t);
+    await expect(
+      completeWith(s, "THROUGH_DEALERSHIP", { treatment: "OTHER", reason: "Nothing held" })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    expect(await snapshotAllTables(s.t)).toEqual(before);
+    expect(await s.t.run((ctx) => ctx.db.query("sales").collect())).toHaveLength(0);
+  });
+
+  test("an unapplied deposit's message no longer offers the other treatment", async () => {
+    const s = await seed("p801message");
+    const attempt = completeWith(s, "THROUGH_DEALERSHIP", undefined, { salePriceOverride: BELOW_DEPOSIT });
+    await expect(attempt).rejects.toThrow(/larger than what the dealership billed the customer/i);
+    await expect(attempt).rejects.not.toThrow(/other treatment/i);
+  });
+});
+
+// The behaviour OTHER keeps for when the pilot switch is turned off.
+describe("OTHER, with the SCRUM-801 pilot switch off", () => {
+  beforeEach(() => {
+    pilot.otherDisabled = false;
+  });
+  afterEach(() => {
+    pilot.otherDisabled = true;
+  });
+
+  test("an unapplied deposit's message offers the other treatment", async () => {
+    const s = await seed("p801messageOff");
+    await expect(
+      completeWith(s, "THROUGH_DEALERSHIP", undefined, { salePriceOverride: BELOW_DEPOSIT })
+    ).rejects.toThrow(/an approved other treatment with a reason/i);
+  });
+
   test("requires a reason", async () => {
     const s = await seed("otherNoReason");
     await expect(

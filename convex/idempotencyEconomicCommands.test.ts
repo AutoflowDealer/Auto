@@ -14,6 +14,7 @@
  * independent surfaces rather than inferred from one.
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
+import { argIsOptional } from "../test-utils/idempotencyArgOptionality";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
@@ -24,6 +25,7 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const PERMISSIONS = [
+  "confirm:finance_disbursement",
   "create:expenses",
   "edit:expenses",
   "delete:expenses",
@@ -287,27 +289,6 @@ describe("SCRUM-57 — the identity is not optional at the trust boundary", () =
 });
 
 /**
- * Reads the REAL exported argument validator and reports whether
- * `idempotencyKey` is optional. Anything it cannot establish — module missing,
- * export missing, no `exportArgs`, no such field — throws rather than
- * returning a value, so an enumeration that has gone blind can never be
- * mistaken for a satisfied assertion.
- */
-function argIsOptional(mod: Record<string, unknown>, exportName: string): boolean {
-  const fn = mod[exportName] as { exportArgs?: () => string } | undefined;
-  if (!fn) throw new Error(`No export named ${exportName} — classification cannot be checked.`);
-  if (typeof fn.exportArgs !== "function") {
-    throw new Error(`${exportName} exposes no exportArgs() — classification cannot be checked.`);
-  }
-  const field = JSON.parse(fn.exportArgs()).value?.idempotencyKey;
-  if (!field) throw new Error(`${exportName} declares no idempotencyKey argument at all.`);
-  if (typeof field.optional !== "boolean") {
-    throw new Error(`${exportName}.idempotencyKey has no optionality flag to read.`);
-  }
-  return field.optional;
-}
-
-/**
  * ─── The fingerprint-completeness ratchet ───────────────────────────────────
  *
  * A fingerprint that is too NARROW is the dangerous direction: two materially
@@ -414,19 +395,27 @@ const REQUIRED_FINGERPRINT_FIELDS: Array<[string, string, string[]]> = [
   ],
   // Feeds settlementDeductedTotalMinor, so it changes the dealer remittance.
   [
-    "convex/financeDealCosts.ts",
+    "convex/utils/financeDealCosts/feeRecords.ts",
     "financeDealCosts.recordDealFee",
     ["deductedFromSettlement"],
   ],
   // The position selects the template whose deductedFromSettlement is copied
   // onto the line — so it, not the flag, is what changes the dealer remittance.
   [
-    "convex/financeDealCosts.ts",
+    "convex/utils/financeDealCosts/feeRecords.ts",
     "financeDealCosts.recordTemplateFeeActual",
     ["templateIndex"],
   ],
   // Selects the credit account in hookEmployeeAdvancePaid.
   ["convex/payroll.ts", "payroll.recordAdvance", ["method"]],
+  // Selects the credit account (cash on hand vs bank) a direct handover payment leaves.
+  // …and the amount the approver SAW: the same key for another figure is another intent.
+  // SCRUM-54: …and the physical bank a bank-method payment left.
+  ["convex/utils/financeDealCosts/directFeePayment.ts", "financeDealCosts.recordDirectFeePayment", ["method", "expectedAmountMinor", "bankAccountId"]],
+  // SCRUM-435: how the forward was paid selects the account it leaves, and the amount the payer saw is pinned.
+  ["convex/financeCompanyForward.ts", "financeCompanyForward.recordFinanceCompanyForward", ["method", "bankAccountId", "expectedAmountMinor"]],
+  ["convex/partnerEquity.ts", "partnerEquity.add", ["paymentMethod", "bankAccountId"]],
+  ["convex/partnerEquity.ts", "partnerEquity.recordEquityMovement", ["paymentMethod", "bankAccountId"]],
 ];
 
 describe("SCRUM-57 — fields whose omission was a reproduced defect stay hashed", () => {
@@ -444,264 +433,4 @@ describe("SCRUM-57 — fields whose omission was a reproduced defect stay hashed
       }
     }
   );
-});
-
-/**
- * ─── The classification ratchet ─────────────────────────────────────────────
- *
- * Every command classified ECONOMIC must expose a REQUIRED identity at the
- * trust boundary. This is the guard that catches the next one: adding a new
- * financial mutation with `v.optional(v.string())`, or quietly relaxing an
- * existing one, fails here rather than in production.
- *
- * The manifest is written out by hand deliberately. A test that discovered the
- * list by scanning for `runWithIdempotency` would pass vacuously the day
- * somebody writes an economic mutation that never calls it.
- *
- * ─── THE DENOMINATOR, stated explicitly (SCRUM-313 RC integration) ──────────
- *
- * The combined RC has THIRTY-TWO `runWithIdempotency` call sites, and they split:
- *
- *   31  economic: true   — every one listed below, identity + fingerprint
- *                          REQUIRED at the trust boundary
- *    1  economic: false  — `sales.createDraft`, and only that one
- *   ──
- *   32  total classified call sites
- *
- * (It was 30 = 29 + 1 until an owner finding showed `collections.createReceivable`
- * and `collections.createInstallmentPlan` emit real accounting events through
- * `hookReceivableCreated`. Both are now identity-guarded and listed below.)
- *
- * So "30 sites" and "29 protected" describe the same tree with no gap between
- * them. `sales.createDraft` is not an unprotected economic command; it is a
- * classified NON-economic one. Verified on this topology rather than inherited
- * from the artifact's judgement: it reaches `createDraftSale`, which calls
- * `prepareSaleCompletion(ctx, args, "DRAFT")` — a helper that performs NO
- * database writes at all — and then `insertSaleRecord(..., "PENDING")`, whose
- * only write is `ctx.db.insert("sales")`. It never calls
- * `applySaleCompletionSideEffects`, which is where the receivable, the vehicle
- * status change and the queued accounting event live. A draft commits nothing,
- * reserves nothing and posts nothing; `sales.completeDraft` is the economic
- * event and IS classified economic below.
- *
- * The set equality is asserted both ways by the ratchet, so this comment cannot
- * drift from the source: nothing may be economic in the code and absent here,
- * and nothing may be listed here without being economic in the code.
- */
-const ECONOMIC_COMMANDS: Record<string, string[]> = {
-  "./applications": [
-    "cancelApplication",
-    "finalizeDeal",
-    "confirmDisbursement",
-    "confirmSupplierDisbursement",
-    "amendSupplierDisbursementAdvice",
-  ],
-  "./collections": [
-    "recordPayment",
-    // ADDED during RC integration (SCRUM-313). SCRUM-218-C created this command
-    // AFTER SCRUM-57's artifact was authored, so the artifact's manifest could
-    // not have listed it. It relieves a receivable against a retained receipt
-    // and posts to the GL — an at-most-once effect on money — so it is
-    // classified ECONOMIC like every other command here. Without this entry the
-    // ratchet would have passed while the one genuinely new money command in
-    // the combined RC kept an optional identity.
-    "applyRetainedCredit",
-    // ADDED during RC integration (SCRUM-313) after an owner finding. These two
-    // were first disclosed as "write only a receivable row, no GL" — WRONG, and
-    // the error was reading `ctx.db.insert` calls instead of reading the helper.
-    // Both call `hookReceivableCreated`, which emits a real RECEIVABLE_CREATED
-    // event whose accounting key is `receivable_created_${receivableId}`. The id
-    // is minted per call, so a retry mints a new id, a new key and a SECOND
-    // journal that the downstream dedupe is structurally blind to.
-    //
-    // For the plan, the identity represents the WHOLE PLAN intent: a per-row
-    // identity would let a retry mint installments 13..24 under the first plan's
-    // name — a second plan wearing the first one's identity.
-    "createReceivable",
-    "createInstallmentPlan",
-    "clearCheque",
-    "returnClearedCheque",
-    "respondToApproval",
-    "submitCashierReconciliation",
-  ],
-  "./deposits": ["create", "release"],
-  // ADDED by the SCRUM-313 CENSUS (owner ruling: scope A, mechanism C). These six
-  // were outside the SCRUM-57 manifest because that manifest reasoned about
-  // `runWithIdempotency` callers, which was only ever a SUBSET of the commands
-  // that can move money. The census derives the population from the call graph
-  // in both directions instead; see scripts/economicCommandCensus.test.ts, which
-  // is now the release instrument and treats THIS manifest as a subset.
-  "./fixedAssets": ["capitalize"],
-  "./partnerEquity": ["add", "recordEquityMovement"],
-  "./vehicles": ["create", "createReservation"],
-  "./workOrders": ["create"],
-  "./expenses": ["create"],
-  "./financeDealCosts": [
-    "recordDealFee",
-    "recordTemplateFeeActual",
-    "openDealCustody",
-    "recordCustodyMovement",
-    "migrateLegacyCustodyToLedger",
-    "reconcileDealCustody",
-  ],
-  "./paymentIntents": ["create", "markSettled"],
-  "./payroll": ["recordAdvance", "recoverAdvance"],
-  "./prepaidExpenses": ["correctSchedule"],
-  "./sales": ["create", "completeFromQuote", "completeDraft", "markCommissionPaid"],
-  "./sourcingPayables": ["markPaid", "recordPartialPayment"],
-  "./supplierReceivables": ["recordReceipt"],
-  // ⚠️ `./transactions: ["add"]` was REMOVED during RC integration (SCRUM-313),
-  // and the removal is NOT a relaxation — it is a retirement, guarded below.
-  //
-  // SCRUM-53 retired `transactions.add` / `update` / `remove` to unconditional
-  // refusals. They take no economic arguments at all any more, so "does this
-  // command expose a required identity" has no subject: there is no command
-  // left to identify. Leaving the entry in place would have failed this ratchet
-  // forever on a mutation that can no longer move money.
-  //
-  // Deleting a manifest line is exactly the silent shrink this ratchet exists
-  // to prevent, so the obligation is not dropped — it is TRANSFERRED to
-  // "the retired legacy ledger writers stay retired" below. If anyone ever
-  // un-retires one of them, that test fails and the classification requirement
-  // is re-armed, rather than the command quietly re-entering the codebase with
-  // no identity and nothing watching.
-};
-
-describe("SCRUM-57 — classification ratchet", () => {
-  test("every classified economic command requires a command identity", async () => {
-    const offenders: string[] = [];
-    let checked = 0;
-
-    for (const [modulePath, exportNames] of Object.entries(ECONOMIC_COMMANDS)) {
-      const mod = (await import(modulePath)) as Record<string, unknown>;
-      for (const exportName of exportNames) {
-        // Throws if it cannot be established — never silently skipped.
-        if (argIsOptional(mod, exportName)) {
-          offenders.push(`${modulePath}#${exportName}`);
-        }
-        checked += 1;
-      }
-    }
-
-    expect(offenders).toEqual([]);
-    // The enumeration itself is asserted, so a manifest that silently shrank
-    // (or a loop that stopped early) fails instead of passing on zero work.
-    expect(checked).toBe(
-      Object.values(ECONOMIC_COMMANDS).reduce((n, list) => n + list.length, 0)
-    );
-    // RE-MEASURED on the combined RC (SCRUM-313), not adjusted arithmetically
-    // from the artifact's 29: −1 for the retired `transactions.add`, +1 for
-    // SCRUM-218-C's `collections.applyRetainedCredit`. The total returning to
-    // 29 is a COINCIDENCE of two independent changes, which is precisely why
-    // both are recorded above rather than netted into "unchanged".
-    //
-    // 31 -> 37 by the SCRUM-313 census: +6 commands the census found outside
-    // this manifest (fixedAssets.capitalize, partnerEquity.add /
-    // recordEquityMovement, vehicles.create / createReservation,
-    // workOrders.create). RE-MEASURED against the combined tree, never carried
-    // over because it happened to compile.
-    //
-    // 37 -> 38 by SCRUM-215 handover costs (PR #303):
-    // +financeDealCosts.recordTemplateFeeActual, the actual-only writer for a
-    // fee the finance company's frozen policy configures — runWithIdempotency
-    // with economic: true, the template POSITION in its fingerprint. Found by
-    // this ratchet on the full run at 6b98ada00, added here and to the census.
-    //
-    // 38 -> 40 by SCRUM-117 custody accounting:
-    // +financeDealCosts.migrateLegacyCustodyToLedger and
-    // +financeDealCosts.reconcileDealCustody. Both are explicit economic
-    // commands, so the idempotency manifest must measure them rather than
-    // letting the source-to-manifest equality fail only in the full CI run.
-    expect(checked).toBe(40);
-  });
-
-  /**
-   * The OTHER direction, and the one that makes the denominator above a fact
-   * rather than a claim in a comment.
-   *
-   * The test above walks manifest → source: every listed command must require
-   * an identity. That cannot detect the failure the owner asked about during
-   * RC integration (SCRUM-313) — a command marked `economic: true` in the code
-   * that nobody added to the manifest. It would simply never be looked at, and
-   * the ratchet would stay green while an economic command went unprotected.
-   *
-   * So this walks source → manifest and asserts the two sets are EQUAL. It also
-   * pins the non-economic side by name: a command may be `economic: false` only
-   * if it is `sales.createDraft`. Flipping any economic command to `false` to
-   * silence the ratchet fails here instead of passing quietly.
-   */
-  test("the manifest is exactly the set of economic commands in the source, both directions", async () => {
-    const { readFileSync, readdirSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const root = join(process.cwd(), "convex");
-
-    const economicInSource = new Set<string>();
-    const nonEconomicInSource = new Set<string>();
-
-    for (const file of readdirSync(root).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) {
-      const lines = readFileSync(join(root, file), "utf8").split(/\r?\n/);
-      lines.forEach((line, i) => {
-        if (line.trim() !== "return await runWithIdempotency(" && !/runWithIdempotency\($/.test(line.trim())) return;
-        let exportName: string | null = null;
-        for (let j = i; j >= 0; j--) {
-          const m = lines[j].match(/^export const (\w+)\s*=/);
-          if (m) { exportName = m[1]; break; }
-        }
-        let economic: string | null = null;
-        for (let j = i; j < Math.min(i + 16, lines.length); j++) {
-          const m = lines[j].match(/economic:\s*(true|false)/);
-          if (m) { economic = m[1]; break; }
-        }
-        // "cannot tell" is never the permissive branch on a money path.
-        expect(exportName, `could not resolve the export for a runWithIdempotency call in ${file}:${i + 1}`).not.toBeNull();
-        expect(economic, `${file}#${exportName} does not declare \`economic\``).not.toBeNull();
-        const key = `${file.replace(/\.ts$/, "")}.${exportName}`;
-        (economic === "true" ? economicInSource : nonEconomicInSource).add(key);
-      });
-    }
-
-    const manifestKeys = new Set(
-      Object.entries(ECONOMIC_COMMANDS).flatMap(([mod, names]) =>
-        names.map((n) => `${mod.replace("./", "")}.${n}`)
-      )
-    );
-
-    const missingFromManifest = [...economicInSource].filter((k) => !manifestKeys.has(k)).sort();
-    const missingFromSource = [...manifestKeys].filter((k) => !economicInSource.has(k)).sort();
-
-    expect(missingFromManifest, "economic in the source but UNPROTECTED by the manifest").toEqual([]);
-    expect(missingFromSource, "listed in the manifest but not economic in the source").toEqual([]);
-
-    // The denominator, asserted rather than described.
-    expect(economicInSource.size).toBe(40);
-    expect([...nonEconomicInSource].sort()).toEqual(["sales.createDraft"]);
-    expect(economicInSource.size + nonEconomicInSource.size).toBe(41);
-  });
-
-  /**
-   * The other half of removing `./transactions` from the manifest above.
-   *
-   * A deleted manifest line and a genuinely retired command look identical from
-   * inside this file. This test is what tells them apart: it holds only while
-   * the legacy ledger writers actually refuse. Restore any one of them to a
-   * working writer and this fails — which is the signal to put it back into
-   * ECONOMIC_COMMANDS with a required identity, not to delete this test.
-   */
-  test("the retired legacy ledger writers stay retired, so their classification cannot lapse silently", async () => {
-    const mod = (await import("./transactions")) as Record<string, unknown>;
-
-    for (const name of ["add", "update", "remove"] as const) {
-      const fn = mod[name] as { exportArgs?: () => string } | undefined;
-      expect(fn, `transactions.${name} must still exist to be provably retired`).toBeDefined();
-    }
-
-    // Not "it throws somewhere" — the refusal must be the WHOLE handler, which
-    // is what makes the command unable to move money regardless of arguments.
-    const { readFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const source = readFileSync(join(process.cwd(), "convex/transactions.ts"), "utf8");
-    for (const name of ["add", "update", "remove"] as const) {
-      expect(source).toContain(`refuseLegacyLedgerWrite("transactions.${name}")`);
-    }
-  });
 });

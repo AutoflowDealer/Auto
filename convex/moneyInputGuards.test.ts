@@ -11,6 +11,7 @@
  * Each case drives the real mutation and asserts nothing was written.
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
+import { supplierIdFor } from "../test-utils/supplierFixture";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
@@ -67,7 +68,9 @@ async function seed(t: any, suffix: string) {
 }
 
 describe("money entry points reject NaN", () => {
-  test("paymentIntents.create refuses a NaN amount", async () => {
+  // D-20: payment links are shut, so create refuses every request (NaN included)
+  // before it reads the amount. The NaN guard is unreachable until the pilot reopens.
+  test("paymentIntents.create refuses a NaN amount (shut by D-20)", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
     const ids = await seed(t, "pi");
 
@@ -79,7 +82,7 @@ describe("money entry points reject NaN", () => {
         amountMinor: NaN,
         currency: "JOD",
       })
-    ).rejects.toThrow(/invalid minor-unit/i);
+    ).rejects.toMatchObject({ data: { code: "PAYMENT_LINKS_DISABLED" } });
 
     const rows = await t.run((ctx: any) => ctx.db.query("paymentIntents").collect());
     expect(rows).toHaveLength(0);
@@ -92,7 +95,7 @@ describe("money entry points reject NaN", () => {
     await expect(
       ids.asOwner.mutation(api.vehicles.createSourced, {
         orgId: ids.orgId,
-        sourcedFromName: "العطيوي",
+        sourcedSupplierId: await supplierIdFor(t, ids.orgId, "العطيوي"),
         sourceCost: NaN,
         make: "Toyota",
         model: "Corolla",
@@ -110,6 +113,12 @@ describe("money entry points reject NaN", () => {
       ctx.db.query("vehicles").withIndex("by_org", (q: any) => q.eq("orgId", ids.orgId)).collect()
     );
     expect(rows).toHaveLength(1);
+    const effects = await t.run(async (ctx) => ({
+      edits: await ctx.db.query("vehicleEdits").collect(),
+      payables: await ctx.db.query("vehicleSupplierPayables").collect(),
+      events: await ctx.db.query("accountingEvents").collect(),
+    }));
+    expect(effects).toEqual({ edits: [], payables: [], events: [] });
   });
 
   test("workOrders.create refuses a NaN task cost instead of silently dropping the GL posting", async () => {
@@ -189,10 +198,10 @@ describe("money entry points reject NaN", () => {
         sellingPrice: 21000,
         status: "SOURCING",
         sourceType: "SOURCED",
-        sourcedFromName: "العطيوي",
+        sourcedSupplierId: await supplierIdFor(t, ids.orgId, "العطيوي"),
         sourceCost: NaN,
       })
-    ).rejects.toThrow(/sourceCost: Expected number, received nan/i);
+    ).rejects.toThrow(/sourceCost: Invalid input: expected number, received NaN/i);
 
     const rows = await t.run((ctx: any) =>
       ctx.db.query("vehicles").withIndex("by_org", (q: any) => q.eq("orgId", ids.orgId)).collect()
@@ -236,6 +245,7 @@ describe("money entry points reject NaN", () => {
       fuelType: "Petrol",
       transmission: "Automatic",
       sellingPrice,
+      sourceType: "STOCK",
     });
 
     await expect(

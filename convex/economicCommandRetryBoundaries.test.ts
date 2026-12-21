@@ -17,12 +17,17 @@
  * these guards exist for.
  */
 import { convexTestWithComponents, registerRateLimiter } from "../test-utils/convexTest";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 
 const MODULE_GLOB = import.meta.glob("./**/*.ts");
+
+// SCRUM-560: the fixed-asset lifecycle is OFF for the pilot; this file tests the retry boundary of
+// the lifecycle commands themselves, so it opens the switch (refusals: fixedAssetLifecycleContainment.scrum560.test.ts).
+vi.mock("./utils/fixedAssetLifecycleContainment", async (importOriginal) =>
+  (await import("../test-utils/fixedAssetLifecycleSwitch")).openFixedAssetLifecycle(await importOriginal()));
 
 async function freshOrg(suffix: string) {
   const t = convexTestWithComponents(schema, MODULE_GLOB);
@@ -113,6 +118,13 @@ describe("SCRUM-313 · identity-guarded creation commands survive a lost-respons
     };
     const first = await asAdmin.mutation(api.partnerEquity.add, args);
     const journals = await countJournals(t, orgId);
+    const stored = await t.run((ctx) => ctx.db.query("commandIdempotency")
+      .withIndex("by_org_operation_key", (q) => q.eq("orgId", orgId)
+        .eq("operation", "partnerEquity.add").eq("idempotencyKey", args.idempotencyKey)).unique());
+    expect(stored?.fingerprint).toBe(JSON.stringify({
+      partnerName: args.partnerName, openingContributionMinor: args.openingContributionMinor,
+      paymentMethod: args.paymentMethod,
+    }));
 
     const second = await asAdmin.mutation(api.partnerEquity.add, args);
 
@@ -154,12 +166,91 @@ describe("SCRUM-313 · identity-guarded creation commands survive a lost-respons
       paymentMethod: "CASH" as const,
     };
     const first = await asAdmin.mutation(api.partnerEquity.recordEquityMovement, args);
+    const stored = await t.run((ctx) => ctx.db.query("commandIdempotency")
+      .withIndex("by_org_operation_key", (q) => q.eq("orgId", orgId)
+        .eq("operation", "partnerEquity.recordEquityMovement").eq("idempotencyKey", args.idempotencyKey)).unique());
+    expect(stored?.fingerprint).toBe(JSON.stringify({
+      partnerId: args.partnerId.toString(), type: args.type,
+      amountMinor: args.amountMinor, paymentMethod: args.paymentMethod, occurredAt: null,
+    }));
     const second = await asAdmin.mutation(api.partnerEquity.recordEquityMovement, args);
 
     expect(second).toBe(first);
     // Exactly ONE new movement. The DRAW balance check is not a retry barrier —
     // a repeated draw of 100,000 against 1,000,000 would pass it twice.
     expect(await countRows(t, orgId, "partnerEquityTransactions")).toBe(before + 1);
+  });
+
+  test("partnerEquity.recordEquityMovement: a lost response after a full-balance draw replays the original result", async () => {
+    const { t, asAdmin, orgId } = await freshOrg("mv-full");
+    const partnerId = await asAdmin.mutation(api.partnerEquity.add, {
+      idempotencyKey: crypto.randomUUID(),
+      orgId,
+      partnerName: "Full Draw Partner",
+      openingContributionMinor: 1_000_000,
+      paymentMethod: "CASH",
+    });
+    const args = {
+      idempotencyKey: crypto.randomUUID(),
+      orgId,
+      partnerId,
+      type: "DRAW" as const,
+      amountMinor: 1_000_000,
+      paymentMethod: "CASH" as const,
+    };
+
+    const first = await asAdmin.mutation(api.partnerEquity.recordEquityMovement, args);
+    const journals = await countJournals(t, orgId);
+    const second = await asAdmin.mutation(api.partnerEquity.recordEquityMovement, args);
+
+    expect(second).toBe(first);
+    expect(await countRows(t, orgId, "partnerEquityTransactions")).toBe(2);
+    expect(await countJournals(t, orgId)).toBe(journals);
+  });
+
+  test("partnerEquity.recordEquityMovement: the same command key cannot switch physical banks", async () => {
+    const { t, asAdmin, orgId } = await freshOrg("mv-bank");
+    const bankArgs = { orgId, currency: "USD", openingBalanceMinor: 0, openingBalanceDate: Date.now(), isReconciliationTarget: true };
+    const bankA = await asAdmin.mutation(api.bankAccounts.create, { ...bankArgs, name: "Bank A" });
+    const bankB = await asAdmin.mutation(api.bankAccounts.create, { ...bankArgs, name: "Bank B" });
+    const partnerId = await asAdmin.mutation(api.partnerEquity.add, {
+      idempotencyKey: crypto.randomUUID(), orgId, partnerName: "Bank Retry Partner",
+      openingContributionMinor: 500_000, paymentMethod: "CASH",
+    });
+    const command = {
+      idempotencyKey: crypto.randomUUID(), orgId, partnerId,
+      type: "DRAW" as const, amountMinor: 100_000,
+      paymentMethod: "BANK_TRANSFER" as const, bankAccountId: bankA,
+    };
+    await asAdmin.mutation(api.partnerEquity.recordEquityMovement, command);
+    const journals = await countJournals(t, orgId);
+
+    await expect(asAdmin.mutation(api.partnerEquity.recordEquityMovement, {
+      ...command, bankAccountId: bankB,
+    })).rejects.toThrow(/Idempotency key reused with different request content/);
+    expect(await countRows(t, orgId, "partnerEquityTransactions")).toBe(2);
+    expect(await countJournals(t, orgId)).toBe(journals);
+  });
+
+  test("partnerEquity.recordEquityMovement: a completed draw replays after its bank is deactivated", async () => {
+    const { t, asAdmin, orgId } = await freshOrg("mv-closed-bank");
+    const bankAccountId = await asAdmin.mutation(api.bankAccounts.create, {
+      orgId, name: "Draw Bank", currency: "USD", openingBalanceMinor: 0,
+      openingBalanceDate: Date.now(), isReconciliationTarget: true,
+    });
+    const partnerId = await asAdmin.mutation(api.partnerEquity.add, {
+      idempotencyKey: crypto.randomUUID(), orgId, partnerName: "Draw Replay Partner",
+      openingContributionMinor: 200_000, paymentMethod: "CASH",
+    });
+    const args = {
+      idempotencyKey: crypto.randomUUID(), orgId, partnerId,
+      type: "DRAW" as const, amountMinor: 100_000,
+      paymentMethod: "BANK_TRANSFER" as const, bankAccountId,
+    };
+    const first = await asAdmin.mutation(api.partnerEquity.recordEquityMovement, args);
+    await asAdmin.mutation(api.bankAccounts.deactivate, { orgId, bankAccountId });
+    expect(await asAdmin.mutation(api.partnerEquity.recordEquityMovement, args)).toBe(first);
+    expect(await countRows(t, orgId, "partnerEquityTransactions")).toBe(2);
   });
 
   test("vehicles.create: a retry capitalizes ONE car, not two", async () => {
@@ -332,7 +423,10 @@ describe("SCRUM-313 · the STATE_GUARDED commands are proved, not asserted", () 
       vehicleId,
       newCost: 19_000,
       reason: "Supplier invoice error",
-      correctionType: "SUPPLIER_INVOICE_ERROR" as const,
+      // SCRUM-650: an AP-type correction on a cash car is refused (no payable exists), so the
+      // convergent-state mechanism is proved with a refund received into the original method.
+      correctionType: "CASH_REFUND" as const,
+      paymentMethod: "CASH" as const,
     };
     await asAdmin.mutation(api.vehicles.correctAcquisitionCost, correction);
     const journals = await countJournals(t, orgId);
@@ -346,7 +440,7 @@ describe("SCRUM-313 · the STATE_GUARDED commands are proved, not asserted", () 
     // produce.
     await expect(
       asAdmin.mutation(api.vehicles.correctAcquisitionCost, correction)
-    ).rejects.toThrow(/nothing to correct/);
+    ).rejects.toThrow(/COST_CORRECTION_NO_CHANGE/);
 
     // No second correction row and no second journal — the rollback held.
     expect(await countRows(t, orgId, "vehicleCostCorrections")).toBe(corrections);

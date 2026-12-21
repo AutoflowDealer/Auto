@@ -1,4 +1,5 @@
 import { makeFunctionReference, type FunctionReference } from "convex/server";
+import type { ExpenseCategory, NonPrepaidExpenseCategory } from "@autoflow/shared";
 
 export type MobilePaymentType = "CASH" | "FINANCE" | "EITHER";
 export type MobileMarketplacePaymentFilter = "CASH" | "FINANCE";
@@ -26,20 +27,12 @@ export type MobileTaskStatus = "PENDING" | "COMPLETED" | "CANCELLED";
 export type MobileTaskPriority = "HIGH" | "MEDIUM" | "LOW";
 export type MobileCommunicationMethod = "PHONE" | "EMAIL" | "FAX";
 export type MobileSaleStatus = "PENDING" | "COMPLETED" | "CANCELLED";
+/** What a stored sale can carry: LEASE stays here so a legacy row still types and renders. */
 export type MobileFinancingType = "CASH" | "FINANCED" | "LEASE";
-export type MobileExpenseCategory =
-  | "REPAIR"
-  | "MAINTENANCE"
-  | "INSPECTION"
-  | "REGISTRATION"
-  | "CLEANING"
-  | "MARKETING"
-  | "OFFICE"
-  | "RENT"
-  | "SALARIES"
-  | "UTILITIES"
-  | "INSURANCE"
-  | "OTHER";
+/** SCRUM-495: what a NEW sale may be created with. LEASE is retired and the server refuses it. */
+export type MobileOperatedFinancingType = Exclude<MobileFinancingType, "LEASE">;
+export type MobileExpenseCategory = ExpenseCategory;
+export type MobileCreatableExpenseCategory = NonPrepaidExpenseCategory;
 export type MobileExpenseStatus = "PENDING" | "PAID";
 export type MobilePaymentMethod =
   | "CASH"
@@ -63,6 +56,8 @@ export type MobileQuoteMode =
   | "MANUAL_FINANCE_COMPANY"
   | "INTERNAL_INSTALLMENT"
   | "LEASE";
+/** SCRUM-495: what a NEW quote may be saved with. The two retired modes stay in MobileQuoteMode for stored rows. */
+export type MobileOperatedQuoteMode = Exclude<MobileQuoteMode, "INTERNAL_INSTALLMENT" | "LEASE">;
 export type MobileLedgerType = "IN" | "OUT";
 export type MobileLedgerCategory =
   | "VEHICLE_SALE"
@@ -116,11 +111,15 @@ export interface MobileOrgSummary {
 
 export type MobileDashboardTimeRange = "DAY" | "MONTH" | "YEAR" | "ALL_TIME";
 
+/**
+ * A figure is `null` when the window it sums exceeded its read cap: it is
+ * UNAVAILABLE, never zero. Render an explicit marker, not a number.
+ */
 export interface MobileDashboardTrendPoint {
   name: string;
-  Revenue: number;
-  Profit: number;
-  Expenses: number;
+  Revenue: number | null;
+  Profit: number | null;
+  Expenses: number | null;
 }
 
 export interface MobileDashboardTeamTask {
@@ -137,8 +136,9 @@ export interface MobileDashboardStats {
   totalVehicles: number;
   availableVehicles: number;
   activeLeads: number;
-  salesThisMonth: number;
-  salesVolumeThisMonth: number;
+  /** `null` = unavailable: the dated sale window exceeded its read cap. */
+  salesThisMonth: number | null;
+  salesVolumeThisMonth: number | null;
   teamMembers: number;
   salesTrend: MobileDashboardTrendPoint[];
   /**
@@ -166,6 +166,11 @@ export interface MobileDashboardStats {
     turnover?: boolean;
     /** Same, for the profit figures. */
     profit?: boolean;
+    /**
+     * The current window's expense read exceeded its cap: the trend's
+     * Expenses, CashOut and Profit are `null` (unavailable), not zero.
+     */
+    expenses?: boolean;
   };
   taskStats: {
     total: number;
@@ -390,6 +395,10 @@ export interface MobileSale {
   vehicleId: string;
   customerId: string;
   salespersonId: string;
+  // SCRUM-447: present on a sale that belongs to a financed deal. Such a sale is
+  // cancelled from the deal screen, so the Cancel control is hidden for it.
+  applicationId?: string;
+  draftRevision?: number;
   salePrice: number;
   saleDate: number;
   status: MobileSaleStatus;
@@ -873,6 +882,12 @@ export interface MobileLandedCostItem {
   label: string;
   amount: number;
   paymentMethod?: MobileLandedCostPaymentMethod;
+  bankAccountId?: string;
+}
+
+export interface MobileAcquisitionBankOptions {
+  banks: Array<{ _id: string; name: string; currency: string }>;
+  truncated: boolean;
 }
 
 export interface MobileLandedCosts {
@@ -912,6 +927,19 @@ export interface MobileVehicleReservation {
 export interface MobileProfitApprovalCheck {
   status: "PENDING" | "APPROVED" | "REJECTED";
   requestedProfit: number;
+  minimumProfit?: number;
+}
+
+/**
+ * The server's verdict on selling a vehicle at a price (approvals:profitApprovalStatus). SCRUM-886:
+ * the vehicle readers no longer carry `minimumProfit` for a role without `view:cost_price`, so the
+ * wizard reads the minimum price uplift from this verdict, which the server computes for any
+ * caller who may view vehicles. `minimumProfit` is absent on VEHICLE_DELETED and INVALID.
+ */
+export interface MobileProfitApprovalVerdict {
+  status: "VEHICLE_DELETED" | "INVALID" | "NOT_REQUIRED" | "APPROVED" | "PENDING" | "REJECTED" | "REQUIRED";
+  margin?: number;
+  minimumProfit?: number;
 }
 
 export interface MobileQuote {
@@ -1473,6 +1501,7 @@ type DepositReleaseArgs = OrgScopedArgs & {
   depositId: string;
   resolution: "REFUNDED" | "FORFEITED";
   refundMethod?: MobileDepositMethod;
+  bankAccountId?: string;
   notes?: string;
   /** REQUIRED on the backend — see ExpenseCreateArgs. */
   idempotencyKey: string;
@@ -1482,6 +1511,7 @@ type ReservationCreateArgs = VehicleScopedArgs & {
   customerId: string;
   depositAmount?: number;
   depositMethod?: MobileDepositMethod;
+  depositBankAccountId?: string;
   expiresAt?: number;
   /**
    * REQUIRED, matching the backend contract (SCRUM-313). This façade is a
@@ -1653,6 +1683,9 @@ type VehicleCreateArgs = OrgScopedArgs & {
   sourceType?: MobileVehicleSourceType;
   sourcedFromName?: string;
   sourceCost?: number;
+  purchasePaymentMethod?: "CASH" | "BANK_TRANSFER" | "CHEQUE" | "CARD" | "ON_ACCOUNT";
+  purchaseSupplierName?: string;
+  bankAccountId?: string;
   notes?: string;
   imageIds?: string[];
   inspectionStatus?: MobileInspectionStatus;
@@ -1720,7 +1753,7 @@ type SaleDraftCreateArgs = OrgScopedArgs & {
   downPayment?: number;
   tradeInVehicleId?: string;
   tradeInValue?: number;
-  financingType?: MobileFinancingType;
+  financingType?: MobileOperatedFinancingType;
   loanAmount?: number;
   apr?: number;
   termMonths?: number;
@@ -1743,7 +1776,7 @@ type ExpenseCreateArgs = OrgScopedArgs & {
   amount: number;
   taxAmount?: number;
   date: number;
-  category: MobileExpenseCategory;
+  category: MobileCreatableExpenseCategory;
   status?: MobileExpenseStatus;
   vendor?: string;
   payerId?: string;
@@ -1783,10 +1816,12 @@ type OrgSettingsUpsertArgs = OrgScopedArgs & {
     minProfitAmount: number;
     commissionPct: number;
   }>;
-  commissionMode?: MobileCommissionMode;
   generatedLeadAutoAssignmentEnabled?: boolean;
   reservationHoldDays?: number;
 };
+
+// SCRUM-778: the commission mode changes only through orgSettings:setCommissionMode.
+type OrgSettingsSetCommissionModeArgs = OrgScopedArgs & { commissionMode: MobileCommissionMode };
 
 type PipelineStageUpdateArgs = OrgScopedArgs & {
   stageId: string;
@@ -1937,7 +1972,7 @@ export type QuoteSaveArgs = OrgScopedArgs & {
   vehicleId: string;
   companyId?: string;
   customerEligibilityStatusIds?: string[];
-  mode?: MobileQuoteMode;
+  mode?: MobileOperatedQuoteMode;
   leadId?: string;
   vehiclePrice: number;
   /** Dealer margin, checked server-side against the vehicle's minimumProfit. */
@@ -2235,7 +2270,7 @@ export const api = {
     ),
     completeDraft: makeFunctionReference<
       "mutation",
-      OrgScopedArgs & { saleId: string; idempotencyKey?: string },
+      OrgScopedArgs & { saleId: string; idempotencyKey?: string; expectedDraftRevision?: number },
       string
     >("sales:completeDraft"),
     completeFromQuote: makeFunctionReference<
@@ -2271,6 +2306,7 @@ export const api = {
   orgSettings: {
     get: makeFunctionReference<"query", OrgScopedArgs, MobileOrgSettings | null>("orgSettings:get"),
     upsert: makeFunctionReference<"mutation", OrgSettingsUpsertArgs, string>("orgSettings:upsert"),
+    setCommissionMode: makeFunctionReference<"mutation", OrgSettingsSetCommissionModeArgs, string>("orgSettings:setCommissionMode"),
   },
   orgPipelineStages: {
     list: makeFunctionReference<"query", OrgScopedArgs, MobilePipelineStage[]>(
@@ -2537,6 +2573,7 @@ export const api = {
         payableId: string;
         paymentNotes?: string;
         paymentMethod?: MobilePaymentMethod;
+        bankAccountId?: string;
         taxAmount?: number;
         idempotencyKey?: string;
       },
@@ -2657,7 +2694,15 @@ export const api = {
   deposits: {
     create: makeFunctionReference<
       "mutation",
-      OrgScopedArgs & { quoteId: string; amount: number; notes?: string; idempotencyKey?: string },
+      OrgScopedArgs & {
+        quoteId: string;
+        amount: number;
+        /** Required by the backend (SCRUM-444): the method picks the account debited. */
+        method?: MobileDepositMethod;
+        bankAccountId?: string;
+        notes?: string;
+        idempotencyKey?: string;
+      },
       string
     >("deposits:create"),
     listByVehicle: makeFunctionReference<
@@ -2665,7 +2710,16 @@ export const api = {
       VehicleScopedArgs,
       MobileVehicleDeposit[]
     >("deposits:listByVehicle"),
+    listRefundBankOptions: makeFunctionReference<"query", OrgScopedArgs & { currency?: string }, MobileAcquisitionBankOptions>("deposits:listRefundBankOptions"),
+    listReceiptBankOptions: makeFunctionReference<"query", OrgScopedArgs & { currency?: string }, MobileAcquisitionBankOptions>("deposits:listReceiptBankOptions"),
     release: makeFunctionReference<"mutation", DepositReleaseArgs, unknown>("deposits:release"),
+  },
+  depositRequests: {
+    request: makeFunctionReference<
+      "mutation",
+      OrgScopedArgs & { quoteId: string; amount: number; note?: string; idempotencyKey: string },
+      string
+    >("depositRequests:request"),
   },
   approvals: {
     checkPendingApproval: makeFunctionReference<
@@ -2673,6 +2727,11 @@ export const api = {
       OrgScopedArgs & { vehicleId: string },
       MobileProfitApprovalCheck | null
     >("approvals:checkPendingApproval"),
+    profitApprovalStatus: makeFunctionReference<
+      "query",
+      OrgScopedArgs & { vehicleId: string; salePrice: number },
+      MobileProfitApprovalVerdict | null
+    >("approvals:profitApprovalStatus"),
     requestProfitApproval: makeFunctionReference<
       "mutation",
       OrgScopedArgs & {
@@ -2882,6 +2941,11 @@ export const api = {
       VehicleScopedArgs,
       MobileLandedCosts | null
     >("vehicles:getLandedCosts"),
+    listAcquisitionBankOptions: makeFunctionReference<
+      "query",
+      OrgScopedArgs & { purpose: "CREATE" | "EDIT" },
+      MobileAcquisitionBankOptions
+    >("vehicles:listAcquisitionBankOptions"),
     upsertLandedCosts: makeFunctionReference<
       "mutation",
       VehicleScopedArgs & { items: MobileLandedCostItem[] },
@@ -3014,7 +3078,7 @@ export const api = {
     completeDraft: FunctionReference<
       "mutation",
       "public",
-      OrgScopedArgs & { saleId: string; idempotencyKey?: string },
+      OrgScopedArgs & { saleId: string; idempotencyKey?: string; expectedDraftRevision?: number },
       string
     >;
     completeFromQuote: FunctionReference<
@@ -3047,6 +3111,7 @@ export const api = {
   orgSettings: {
     get: FunctionReference<"query", "public", OrgScopedArgs, MobileOrgSettings | null>;
     upsert: FunctionReference<"mutation", "public", OrgSettingsUpsertArgs, string>;
+    setCommissionMode: FunctionReference<"mutation", "public", OrgSettingsSetCommissionModeArgs, string>;
   };
   orgPipelineStages: {
     list: FunctionReference<"query", "public", OrgScopedArgs, MobilePipelineStage[]>;
@@ -3316,11 +3381,28 @@ export const api = {
     create: FunctionReference<
       "mutation",
       "public",
-      OrgScopedArgs & { quoteId: string; amount: number; notes?: string; idempotencyKey?: string },
+      OrgScopedArgs & {
+        quoteId: string;
+        amount: number;
+        method?: MobileDepositMethod;
+        bankAccountId?: string;
+        notes?: string;
+        idempotencyKey?: string;
+      },
       string
     >;
     listByVehicle: FunctionReference<"query", "public", VehicleScopedArgs, MobileVehicleDeposit[]>;
+    listRefundBankOptions: FunctionReference<"query", "public", OrgScopedArgs & { currency?: string }, MobileAcquisitionBankOptions>;
+    listReceiptBankOptions: FunctionReference<"query", "public", OrgScopedArgs & { currency?: string }, MobileAcquisitionBankOptions>;
     release: FunctionReference<"mutation", "public", DepositReleaseArgs, unknown>;
+  };
+  depositRequests: {
+    request: FunctionReference<
+      "mutation",
+      "public",
+      OrgScopedArgs & { quoteId: string; amount: number; note?: string; idempotencyKey: string },
+      string
+    >;
   };
   applications: {
     createFromQuote: FunctionReference<
@@ -3342,6 +3424,12 @@ export const api = {
       "public",
       OrgScopedArgs & { vehicleId: string },
       MobileProfitApprovalCheck | null
+    >;
+    profitApprovalStatus: FunctionReference<
+      "query",
+      "public",
+      OrgScopedArgs & { vehicleId: string; salePrice: number },
+      MobileProfitApprovalVerdict | null
     >;
     requestProfitApproval: FunctionReference<
       "mutation",
@@ -3507,6 +3595,7 @@ export const api = {
     >;
     getRelations: FunctionReference<"query", "public", VehicleScopedArgs, MobileVehicleRelations>;
     getLandedCosts: FunctionReference<"query", "public", VehicleScopedArgs, MobileLandedCosts | null>;
+    listAcquisitionBankOptions: FunctionReference<"query", "public", OrgScopedArgs & { purpose: "CREATE" | "EDIT" }, MobileAcquisitionBankOptions>;
     upsertLandedCosts: FunctionReference<
       "mutation",
       "public",

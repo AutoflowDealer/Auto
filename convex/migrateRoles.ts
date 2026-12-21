@@ -1,11 +1,19 @@
-import { MutationCtx } from "./_generated/server";
+import { v } from "convex/values";
+import { MutationCtx, internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
-import { Doc } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import {
+  ACCOUNTANT_COMMISSIONS_MIGRATION,
+  ACCOUNTANT_TEMPLATE_BEFORE_COMMISSIONS,
   DEFAULT_ROLE_TEMPLATES,
+  LEGACY_PERMISSIONS,
   PERMISSIONS,
   SYSTEM_OWNER_ROLE_NAME,
+  completesSalesWithoutCostAccess,
+  isReservedRoleName,
   isSystemOwnerRole,
+  isUnqualifiedOwnerNamed,
+  needsOwnerFlagStamp,
   normalizeRoleName,
 } from "./utils/permissions";
 
@@ -18,6 +26,8 @@ export const fixExistingRoles = internalMutation({
     for (const role of roles) {
       // Find the corresponding template
       const template = DEFAULT_ROLE_TEMPLATES.find((t) => normalizeRoleName(t.name) === normalizeRoleName(role.name));
+      // SCRUM-413 S413B-3: never write an unqualified OWNER-named row (see isUnqualifiedOwnerNamed).
+      if (isUnqualifiedOwnerNamed(role)) continue;
       if (template) {
         // We only want to ensure VIEW_USERS is present for these specific roles
         // Or we can just sync the permissions entirely if they haven't been customized,
@@ -38,13 +48,15 @@ export const fixExistingRoles = internalMutation({
 
 /**
  * Shared by the capability-matching backfills below: patches a role with
- * whichever permissions from `toAdd` it's missing, and — for any OWNER-named
- * row — explicitly sets `isSystemOwnerRole: true` if unset. That flag matters
+ * whichever permissions from `toAdd` it's missing, and — for an OWNER-named row
+ * that ALREADY qualifies as the system owner (`isSystemOwnerRole`, evaluated
+ * before the write) — explicitly sets `isSystemOwnerRole: true`. An OWNER-named
+ * row that does not qualify is not written at all (SCRUM-413 S413B-3). That flag matters
  * beyond just the permissions array: `isSystemOwnerRole()`'s fallback check
  * (see utils/permissions.ts) requires the stored `permissions` array to
- * contain literally every currently-defined permission, so any row missing
- * the explicit flag fails closed on every future permission addition, not
- * just the one this particular backfill is fixing.
+ * contain the frozen pre-SCRUM-413 owner set, so a row missing the explicit
+ * flag depends on that legacy list forever. (It used to require every
+ * currently-defined permission, which failed closed on every addition.)
  */
 async function patchRoleIfNeeded(
   ctx: MutationCtx,
@@ -52,13 +64,17 @@ async function patchRoleIfNeeded(
   toAdd: Set<string>,
   updates: string[]
 ): Promise<boolean> {
+  // SCRUM-413 S413B-3: never write an unqualified OWNER-named row (see isUnqualifiedOwnerNamed).
+  if (isUnqualifiedOwnerNamed(role)) return false;
+  const ownerNamed = isReservedRoleName(role.name);
+
   const missing = [...toAdd].filter((p) => !role.permissions.includes(p));
-  const isStaleOwnerRow = normalizeRoleName(role.name) === SYSTEM_OWNER_ROLE_NAME && !role.isSystemOwnerRole;
+  const isStaleOwnerRow = ownerNamed && role.isSystemOwnerRole !== true;
   if (missing.length === 0 && !isStaleOwnerRow) return false;
 
   await ctx.db.patch(role._id, {
     permissions: [...role.permissions, ...missing],
-    ...(normalizeRoleName(role.name) === SYSTEM_OWNER_ROLE_NAME ? { isSystemOwnerRole: true } : {}),
+    ...(ownerNamed ? { isSystemOwnerRole: true } : {}),
   });
   updates.push(`${role.name} (${role.orgId}): +${missing.join(", ")}`);
   return true;
@@ -68,6 +84,10 @@ async function patchRoleIfNeeded(
  * One-time backfill for the new finance-application permissions (Phase 9 / PR #2).
  * Matches by existing capability rather than role name, since orgs can rename
  * roles (e.g. a "SALES" role renamed to "المبيعات" still has create:sales).
+ *
+ * SCRUM-896 R4-F1: `confirm:finance_disbursement` completes a sale (`SALE_COMPLETING_PERMISSIONS`), so the finance-capable grant
+ * adds it only to a role that already holds `view:cost_price` (any capability path, the owner included); otherwise it would
+ * store the state Rule 3 refuses and the per-deploy ACCOUNTANT backfill would then grant cost access. Its other grants are unchanged.
  */
 export const backfillFinanceApplicationPermissions = internalMutation({
   args: {},
@@ -87,11 +107,12 @@ export const backfillFinanceApplicationPermissions = internalMutation({
         toAdd.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
         toAdd.add(PERMISSIONS.VERIFY_FINANCE_DOCUMENTS);
       }
-      // Roles that already approve other requests get approval + finalization authority.
+      // Roles that already approve other requests get approval authority.
+      // (SCRUM-413: this backfill used to add finalize:financed_deal too; that
+      // permission is retired and no backfill may mint it.)
       if (has("approve:requests")) {
         toAdd.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
         toAdd.add(PERMISSIONS.APPROVE_FINANCE_APPLICATION);
-        toAdd.add(PERMISSIONS.FINALIZE_FINANCED_DEAL);
       }
       // Sales-capable roles can view/create applications for deals they work.
       if (has("create:sales")) {
@@ -107,11 +128,13 @@ export const backfillFinanceApplicationPermissions = internalMutation({
           PERMISSIONS.CREATE_FINANCE_APPLICATION,
           PERMISSIONS.REVIEW_FINANCE_APPLICATION,
           PERMISSIONS.APPROVE_FINANCE_APPLICATION,
-          PERMISSIONS.FINALIZE_FINANCED_DEAL,
           PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT,
           PERMISSIONS.VERIFY_FINANCE_DOCUMENTS,
         ].forEach((p) => toAdd.add(p));
       }
+
+      // SCRUM-896 R4-F1 (Rule 3): confirm:finance_disbursement completes a sale, so no path above may add it to a role without view:cost_price.
+      if (!has(PERMISSIONS.VIEW_COST_PRICE)) toAdd.delete(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
 
       if (await patchRoleIfNeeded(ctx, role, toAdd, updates)) updatedCount++;
     }
@@ -236,6 +259,109 @@ export const backfillAccountantExpensePermissions = internalMutation({
     }
 
     return { updatedCount, updates };
+  },
+});
+
+const accountantBackfillArgs = {
+  numItems: v.optional(v.number()),
+  cursor: v.optional(v.union(v.string(), v.null())),
+};
+
+const accountantBackfillResult = v.object({
+  updatedCount: v.number(),
+  updates: v.array(v.string()),
+  isDone: v.boolean(),
+  continueCursor: v.string(),
+});
+
+async function readAccountantRolePage(
+  ctx: MutationCtx,
+  args: { numItems?: number; cursor?: string | null },
+) {
+  const page = await ctx.db
+    .query("roles")
+    .paginate({ numItems: Math.min(Math.max(Math.floor(args.numItems ?? 100), 1), 500), cursor: args.cursor ?? null });
+  const accountant = normalizeRoleName("ACCOUNTANT");
+  const accountants = page.page.filter((role) => !role.isDeleted && normalizeRoleName(role.name) === accountant);
+  return { page, accountants };
+}
+
+/**
+ * SCRUM-886 round 13 (owner ruling comment 24358): the default ACCOUNTANT template gained `view:cost_price` because finalizing a
+ * SOURCED car's deal now needs it. A template change does not reach orgs that were seeded before it (`organizations.ts` seeds the
+ * templates once, at org creation, and `memberships.syncRolePermissionsToTemplate` runs only when an owner calls it), so this is the
+ * rollout for those orgs.
+ *
+ * Wired into the Deploy production rollout step (`scripts/rolloutRelease.mjs`, SCRUM-896, owner ruling SCRUM-886 c24372: after the
+ * deploy, automatically). The script calls it through the operator key, 100 roles per page, until `isDone`, and prints counts only:
+ * `updates` names roles and organizations, and the job log is public.
+ *
+ * Bounded and idempotent: one page of roles per call (`numItems`, default 100, at most 500; pass the returned `continueCursor`
+ * back until `isDone`), and a role that already holds the grant is not written, so a re-run resumes.
+ *
+ * A role is repaired only when BOTH hold:
+ * - its name normalizes to ACCOUNTANT (`ACCOUNTANT` and ` Accountant ` both match), because that is what the template seeded;
+ * - `completesSalesWithoutCostAccess(role.permissions)` is true: it holds a sale-completing permission and lacks `view:cost_price`,
+ *   exactly the combination the role-save rule and the completion doors refuse.
+ * Every other role is left alone: a renamed ACCOUNTANT, a role of any other name, a deleted row, and an ACCOUNTANT whose owner saved
+ * it without `view:cost_price` and without any sale-completing permission (a valid choice a recurring job must not undo). Because
+ * the role-save rule refuses the repaired combination, only a role stored before that rule can match, so the run is safe on every
+ * deploy. A role of another name in that state is not changed here: the completion door refuses it.
+ */
+export const backfillAccountantCostPriceAccess = internalMutation({
+  args: { ...accountantBackfillArgs },
+  returns: accountantBackfillResult,
+  handler: async (ctx, args) => {
+    const { page, accountants } = await readAccountantRolePage(ctx, args);
+    let updatedCount = 0;
+    const updates: string[] = [];
+
+    for (const role of accountants) {
+      // SCRUM-896 R1-F1: only the combination the role-save rule calls invalid (`completesSalesWithoutCostAccess`) is repaired.
+      if (!completesSalesWithoutCostAccess(role.permissions)) continue;
+      if (await patchRoleIfNeeded(ctx, role, new Set([PERMISSIONS.VIEW_COST_PRICE]), updates)) updatedCount++;
+    }
+
+    return { updatedCount, updates, isDone: page.isDone, continueCursor: page.continueCursor };
+  },
+});
+
+/**
+ * SCRUM-908 c24538: repair only the exact pre-change default ACCOUNTANT set, including cost access.
+ * Grant and provenance commit together; the final page also records deployment-wide completion.
+ * Completed migrations skip roles entirely, preserving later owner creations, renames and restrictions.
+ * Same bounded cursor contract as the cost-price repair. `updates` contains tenant identifiers and must not reach public logs.
+ */
+export const backfillAccountantCommissionsAccess = internalMutation({
+  args: { ...accountantBackfillArgs },
+  returns: accountantBackfillResult,
+  handler: async (ctx, args) => {
+    const completed = await ctx.db.query("roleMigrationRuns")
+      .withIndex("by_migration", (q) => q.eq("migration", ACCOUNTANT_COMMISSIONS_MIGRATION))
+      .unique();
+    if (completed) {
+      return { updatedCount: 0, updates: [], isDone: true, continueCursor: args.cursor ?? "" };
+    }
+    const { page, accountants } = await readAccountantRolePage(ctx, args);
+    const targets = accountants.filter((role) => {
+      if (isSystemOwnerRole(role) || role.appliedRoleMigrations?.includes(ACCOUNTANT_COMMISSIONS_MIGRATION)) return false;
+      const held = new Set(role.permissions);
+      if (role.permissions.length !== ACCOUNTANT_TEMPLATE_BEFORE_COMMISSIONS.length || held.size !== role.permissions.length) return false;
+      return ACCOUNTANT_TEMPLATE_BEFORE_COMMISSIONS.every((permission) => held.has(permission));
+    });
+    const updates = await Promise.all(targets.map(async (role) => {
+      await ctx.db.patch(role._id, {
+        permissions: [...role.permissions, PERMISSIONS.VIEW_COMMISSIONS],
+        appliedRoleMigrations: [...(role.appliedRoleMigrations ?? []), ACCOUNTANT_COMMISSIONS_MIGRATION],
+      });
+      return `${role.name} (${role.orgId}): +${PERMISSIONS.VIEW_COMMISSIONS}`;
+    }));
+
+    if (page.isDone) {
+      await ctx.db.insert("roleMigrationRuns", { migration: ACCOUNTANT_COMMISSIONS_MIGRATION, completedAt: Date.now() });
+    }
+
+    return { updatedCount: updates.length, updates, isDone: page.isDone, continueCursor: page.continueCursor };
   },
 });
 
@@ -386,5 +512,98 @@ export const backfillSeniorAccountantRole = internalMutation({
     }
 
     return { createdCount, created };
+  },
+});
+
+/** One stored role's part in the SCRUM-413 read-back report. */
+interface SplitDealAuthorityRecord {
+  roleId: Id<"roles">;
+  orgId: Id<"organizations">;
+  name: string;
+  /** Recognised as the owner by `isSystemOwnerRole` (flag, or the frozen fallback). */
+  ownerQualified: boolean;
+  /**
+   * An unflagged row that qualifies as the owner only through the frozen name
+   * fallback: it still needs the explicit flag (the template sync, or any
+   * backfill, stamps it). Reported only here.
+   */
+  stampOwnerFlag: boolean;
+  /** Named like the owner and NOT qualified (unflagged or explicit false): reported, never stamped. */
+  ownerFlagSkipped: boolean;
+  /** Still stores a retired permission string. Inert: no door reads it. */
+  carriesRetiredPermission: boolean;
+  /** Holds the route authority (`manage:supplier_settlement`). */
+  holdsRoute: boolean;
+  /** Holds the closed-deal cancel authority (`cancel:closed_deal`). */
+  holdsCancelClosed: boolean;
+}
+
+/**
+ * SCRUM-413, read-back report (DIAGNOSTIC ONLY — it writes nothing).
+ *
+ * PR-A used this to give stored roles the split deal authorities before the
+ * doors moved. The doors have moved (`manage:supplier_settlement` and
+ * `cancel:closed_deal`), `finalize:financed_deal` is retired, and no role
+ * writer or backfill grants authority implicitly any more — so there is
+ * nothing left to apply. What remains is the owner's inventory: which stored
+ * roles still carry the inert retired string, which hold each new authority,
+ * and which OWNER-named rows are unflagged and fail the frozen fallback.
+ *
+ * `ready` means ALL of: no stored role carries a retired permission string
+ * (`retiredCarriers`), no qualifying owner is still unflagged
+ * (`unstampedOwners`), and no unflagged OWNER-named row fails the frozen
+ * fallback (`unqualifiedOwnerNamed`). The retired string itself is inert (no
+ * door reads it), so that part is hygiene; the owner counts are about identity.
+ * Stamp-only rows are reported even when they carry no retired string. An
+ * OWNER-named row with an explicit `isSystemOwnerRole: false` does not qualify
+ * either, so it is counted in `unqualifiedOwnerNamed` (an owner-review item)
+ * and is never stamped.
+ */
+export const prepareSplitDealAuthorities = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const roles = await ctx.db.query("roles").collect();
+    const records: SplitDealAuthorityRecord[] = [];
+    let carriers = 0;
+    let unstampedOwners = 0;
+    let unqualifiedOwnerNamed = 0;
+
+    for (const role of roles) {
+      if (role.isDeleted) continue;
+      const held = new Set(role.permissions);
+      const ownerQualified = isSystemOwnerRole(role);
+      const stampOwnerFlag = needsOwnerFlagStamp(role);
+      const ownerFlagSkipped = isUnqualifiedOwnerNamed(role);
+      const carriesRetiredPermission = LEGACY_PERMISSIONS.some((permission) => held.has(permission));
+      const holdsRoute = held.has(PERMISSIONS.MANAGE_SUPPLIER_SETTLEMENT);
+      const holdsCancelClosed = held.has(PERMISSIONS.CANCEL_CLOSED_DEAL);
+      if (carriesRetiredPermission) carriers += 1;
+      if (stampOwnerFlag) unstampedOwners += 1;
+      if (ownerFlagSkipped) unqualifiedOwnerNamed += 1;
+
+      if (!carriesRetiredPermission && !stampOwnerFlag && !ownerFlagSkipped && !holdsRoute && !holdsCancelClosed) {
+        continue;
+      }
+
+      records.push({
+        roleId: role._id,
+        orgId: role.orgId,
+        name: role.name,
+        ownerQualified,
+        stampOwnerFlag,
+        ownerFlagSkipped,
+        carriesRetiredPermission,
+        holdsRoute,
+        holdsCancelClosed,
+      });
+    }
+
+    return {
+      ready: carriers === 0 && unstampedOwners === 0 && unqualifiedOwnerNamed === 0,
+      retiredCarriers: carriers,
+      unstampedOwners,
+      unqualifiedOwnerNamed,
+      records,
+    };
   },
 });

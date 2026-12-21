@@ -22,6 +22,9 @@
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
+
+// SCRUM-1057 part 3 (owner ruling c26401): manual journals are available; the pilot switch no longer exists.
+// This suite runs against the shipped build with nothing mocked.
 import schema from "./schema";
 import { api } from "./_generated/api";
 
@@ -138,6 +141,68 @@ async function seedDealer() {
     priorPeriod, currentPeriod, now,
   };
 }
+
+describe("SCRUM-54 — manual journals cannot create unbanked control lines", () => {
+  test("bank control cannot be configured for manual posting", async () => {
+    const s = await seedDealer();
+    const bank = (await s.asUser.query(api.chartOfAccounts.list, { orgId: s.orgId }))
+      .find((account) => account.systemKey === "BANK_ACCOUNT");
+    if (!bank) throw new Error("Bank control account missing from fixture");
+
+    await expect(s.asUser.mutation(api.chartOfAccounts.update, {
+      orgId: s.orgId, accountId: bank._id, allowManualPosting: true,
+    })).rejects.toThrow(/physical bank/i);
+    expect(await s.t.run((ctx) => ctx.db.get(bank._id))).toMatchObject({ allowManualPosting: false });
+  });
+
+  test("enabling manual posting on bank control cannot create an unbanked journal draft", async () => {
+    const s = await seedDealer();
+    const bank = (await s.asUser.query(api.chartOfAccounts.list, { orgId: s.orgId }))
+      .find((account) => account.systemKey === "BANK_ACCOUNT");
+    if (!bank) throw new Error("Bank control account missing from fixture");
+    // Simulate a persisted setting from before the chart-update guard.
+    await s.t.run((ctx) => ctx.db.patch(bank._id, { allowManualPosting: true }));
+
+    await expect(s.asUser.mutation(api.financialAudit.createManualJournal, {
+      orgId: s.orgId,
+      memo: "Unbanked manual debit",
+      lines: [
+        { accountId: bank._id, debitMinor: 50_000, creditMinor: 0 },
+        { accountId: s.manualAccounts[0]._id, debitMinor: 0, creditMinor: 50_000 },
+      ],
+      idempotencyKey: "scrum54-manual-bank-create",
+      accountingDate: s.declaredDate,
+    })).rejects.toThrow(/physical bank/i);
+    expect(await s.t.run((ctx) => ctx.db.query("manualJournalDrafts").collect())).toHaveLength(0);
+  });
+
+  test("approval refuses a persisted bank-control draft without physical bank identity", async () => {
+    const s = await seedDealer();
+    const bank = (await s.asUser.query(api.chartOfAccounts.list, { orgId: s.orgId }))
+      .find((account) => account.systemKey === "BANK_ACCOUNT");
+    if (!bank) throw new Error("Bank control account missing from fixture");
+    await s.t.run((ctx) => ctx.db.patch(bank._id, { allowManualPosting: true }));
+    const draftId = await s.t.run((ctx) => ctx.db.insert("manualJournalDrafts", {
+      orgId: s.orgId,
+      status: "PENDING_APPROVAL",
+      memo: "Older unbanked draft",
+      lines: [
+        { accountId: bank._id, debitMinor: 50_000, creditMinor: 0 },
+        { accountId: s.manualAccounts[0]._id, debitMinor: 0, creditMinor: 50_000 },
+      ],
+      accountingDate: s.declaredDate, currency: "JOD",
+      idempotencyKey: "scrum54-manual-bank-approve",
+      createdBy: s.userId,
+      createdAt: Date.now(),
+    }));
+
+    await expect(s.asReviewer.mutation(api.financialAudit.approveManualJournal, {
+      orgId: s.orgId, draftId,
+    })).rejects.toThrow(/physical bank/i);
+    expect(await s.t.run((ctx) => ctx.db.get(draftId))).toMatchObject({ status: "PENDING_APPROVAL" });
+    expect(await s.t.run((ctx) => ctx.db.query("journalEntries").collect())).toHaveLength(0);
+  });
+});
 
 describe("SCRUM-50 — a manual journal posts to its declared accounting date", () => {
   test("the journal entry carries the declared date, not the approval timestamp", async () => {
@@ -384,7 +449,7 @@ describe("SCRUM-50 — the declared date is validated, never guessed", () => {
         orgId: s.orgId,
         status: "PENDING_APPROVAL" as const,
         memo: "Pre-SCRUM-50 draft",
-        lines: s.lines,
+        lines: s.lines, currency: "JOD",
         idempotencyKey: "s50-legacy",
         createdBy: s.userId,
         createdAt: Date.now(),
@@ -508,7 +573,7 @@ describe("SCRUM-50 — the declared date is validated, never guessed", () => {
         status: "PENDING_APPROVAL" as const,
         memo: "Written past the Date domain",
         lines: s.lines,
-        accountingDate: 8_640_000_000_000_001,
+        accountingDate: 8_640_000_000_000_001, currency: "JOD",
         idempotencyKey: "s50-poisoned",
         createdBy: s.userId,
         createdAt: Date.now(),

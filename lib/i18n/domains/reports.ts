@@ -1,3 +1,23 @@
+import { defineBilingualMessages } from "../defineBilingualMessages";
+
+// SCRUM-1086: a balance sheet contra row (Partner Drawings, Accumulated Depreciation) is subtracted from its section
+const balanceSheetContraMessages = defineBilingualMessages({
+  BalanceSheetContraLess: ["Less:", "يُطرح:"],
+  BalanceSheetContraDeducted: ["deducted from the section total", "مطروح من مجموع القسم"],
+});
+
+// SCRUM-997 part D: the recognised pre-system result, shown beside (never inside) the sale-row totals
+const preSystemResultMessages = defineBilingualMessages({
+  ReportPreSystemResultTitle: ["Pre-system result (deals before AutoFlow)", "نتيجة ما قبل النظام (صفقات قبل استخدام أوتوفلو)"],
+  ReportPreSystemWindow: ["Deals from {start} to {end}", "صفقات من {start} إلى {end}"],
+  ReportPreSystemNetPeriod: ["Net profit for the period including pre-system result", "صافي ربح الفترة شاملاً نتيجة ما قبل النظام"],
+  ReportPreSystemNetOnlyNote: [
+    "Sales and cost of these deals are not shown; only their net result was entered.",
+    "لا تظهر مبيعات هذه الصفقات ولا تكلفتها؛ فقد أُدخلت نتيجتها الصافية فقط.",
+  ],
+  ReportPreSystemUnavailable: ["Pre-system result can't be shown for this period", "تعذّر عرض نتيجة ما قبل النظام لهذه الفترة"],
+});
+
 export const reportsEn = {
   // Tab labels
   SalesProfit: "Sales & Profit",
@@ -32,6 +52,19 @@ export const reportsEn = {
   TotalCosts: "Total Costs",
   TotalCost: "Total Cost",
   NetProfit: "Net Profit",
+  ReportUpdateRequired: "A report update is required before deal-page profit can be shown. These figures are unavailable until the backend update is deployed.",
+  ReportDealCosts: "Deal costs and reconciliation",
+  ProfitBeforeCommissionsSubtotal: "Net profit before commissions",
+  ReportRecognizedRevenue: "Recognized revenue",
+  ReportShowWorking: "Show working",
+  ReportEstimateBadge: "Estimate",
+  ReportEstimateNote: "Estimated: still awaiting settlement. Counted in the totals.",
+  ReportRangeTooLong: "Reports are limited to 366 days. Choose a shorter range.",
+  ReportRangeReversed: "The start date must not be after the end date.",
+  ReportRangeNotValid: "Enter a valid start date and end date.",
+  ReportLoadFailed: "The report could not be loaded. Try again.",
+  ReportTryAgain: "Try again",
+  ReportDealFiguresHint: "Profit is before commissions and includes fees and showroom expenses. Net after commissions matches the deal page. Revenue is recognized dealership revenue. Costs and reconciliation bridge that revenue to profit before commissions. Supplier car prices are deal volume, not dealership revenue.",
   TotalExpenses: "Total Expenses",
   TotalLeads: "Total Leads",
   WonLeads: "Won Leads",
@@ -75,9 +108,21 @@ export const reportsEn = {
   OperationalReportAllPosted: "Every expense in this period has posted to the ledger as a P&L expense, so this report and the Income Statement agree.",
   ResolveUnpostedEntries: "Resolve unposted entries",
   ProfitUnknownForSale:
-    "This sale was financed and settled directly with the supplier, and the amount the finance company actually paid him was not recorded on it, so what the dealership earned cannot be worked out.",
+    "The deal's profit before commissions is unavailable. Check its fee and vehicle-cost evidence or your access permissions on the deal page.",
   ProfitUnknownNotice:
-    "{count} sale(s) are excluded from revenue and profit above because what they earned could not be established. Those totals are therefore a minimum, not the full picture.",
+    "{count} sale(s) are excluded from revenue, costs and net profit because a complete figure in the report currency is unavailable. Totals cover the included rows only.",
+  // SCRUM-902: shown instead of the cost-bearing reports to a role that has view:reports but not view:cost_price.
+  ReportsCostAccessRequired:
+    "This report shows what each car cost and what it earned. Your role needs cost-price access as well as report access to see it. Ask an administrator to update your role.",
+  // SCRUM-902: shown above the transaction register to a role without view:cost_price, whose list omits car purchase rows.
+  RegisterCostRowsWithheld:
+    "Car purchase rows are not shown, and the totals below leave them out. Your role needs cost-price access as well as finance access to see them. Ask an administrator to update your role.",
+  // SCRUM-902: shown instead of the journal to a role that has view:finance but not view:cost_price.
+  LedgerCostAccessRequired:
+    "Journal entries show what each car cost. Your role needs cost-price access as well as finance access to see them. Ask an administrator to update your role.",
+  // SCRUM-902: shown instead of the trial balance, income statement and balance sheet to a role without view:cost_price.
+  FinancialStatementCostAccessRequired:
+    "This statement includes vehicle inventory and cost of goods sold. Your role needs cost-price access as well as finance access to see it. Ask an administrator to update your role.",
   PerformanceUnknownNotice:
     "{count} sale(s) could not have their earnings established, so the salespeople who made them are listed separately at the bottom and are not ranked. Their totals cover only the sales that are known.",
   /**
@@ -93,6 +138,9 @@ export const reportsEn = {
   NoExpensesFoundPeriod: "No expenses found in this period.",
   NoPerformanceData: "No performance data found in this period.",
   NoLeadMetrics: "No lead metrics found in this period.",
+
+  ...balanceSheetContraMessages.en,
+  ...preSystemResultMessages.en,
 };
 
 export const reportsAr = {
@@ -129,6 +177,19 @@ export const reportsAr = {
   TotalCosts: "إجمالي التكاليف",
   TotalCost: "إجمالي التكلفة",
   NetProfit: "صافي الربح",
+  ReportUpdateRequired: "يلزم تحديث التقرير قبل عرض ربح صفحة الصفقة. هذه الأرقام غير متاحة حتى نشر تحديث الخادم.",
+  ReportDealCosts: "تكاليف الصفقة وفروق المطابقة",
+  ProfitBeforeCommissionsSubtotal: "صافي الربح قبل العمولات",
+  ReportRecognizedRevenue: "الإيراد المعترف به",
+  ReportShowWorking: "عرض الاحتساب",
+  ReportEstimateBadge: "تقديري",
+  ReportEstimateNote: "تقديري: ما زال بانتظار التسوية. محسوب ضمن الإجماليات.",
+  ReportRangeTooLong: "التقارير محدودة بـ 366 يوماً. اختر نطاقاً أقصر.",
+  ReportRangeReversed: "يجب ألا يكون تاريخ البداية بعد تاريخ النهاية.",
+  ReportRangeNotValid: "أدخل تاريخ بداية وتاريخ نهاية صحيحين.",
+  ReportLoadFailed: "تعذر تحميل التقرير. حاول مرة أخرى.",
+  ReportTryAgain: "حاول مرة أخرى",
+  ReportDealFiguresHint: "الربح قبل العمولات ويشمل الرسوم ومصروفات المعرض. الصافي بعد العمولات يطابق صفحة الصفقة. الإيرادات هي إيرادات المعرض المعترف بها. تربط التكاليف وفروق المطابقة هذه الإيرادات بالربح قبل العمولات. أسعار سيارات الموردين تمثل حجم الصفقات وليست إيرادات المعرض.",
   TotalExpenses: "إجمالي المصروفات",
   TotalLeads: "إجمالي العملاء المحتملين",
   WonLeads: "العملاء المحتملون الذين تحولوا",
@@ -170,9 +231,17 @@ export const reportsAr = {
   OperationalReportAllPosted: "جميع مصروفات هذه الفترة مُرحّلة إلى دفتر الأستاذ كمصروف في قائمة الدخل، لذلك يتطابق هذا التقرير مع قائمة الدخل.",
   ResolveUnpostedEntries: "معالجة القيود غير المُرحّلة",
   ProfitUnknownForSale:
-    "هذه المركبة بيعت بالتمويل وتمت تسوية ثمنها مع المورّد مباشرة، ولم يُسجَّل عليها المبلغ الذي دفعته شركة التمويل له فعلياً، لذلك لا يمكن احتساب ما حققه المعرض منها.",
+    "ربح الصفقة قبل العمولات غير متاح. راجع مستندات الرسوم وتكلفة المركبة أو صلاحيات العرض في صفحة الصفقة.",
   ProfitUnknownNotice:
-    "تم استثناء {count} عملية بيع من الإيرادات والأرباح أعلاه لتعذُّر تحديد ما حققته. لذلك فإن هذه الإجماليات تمثّل الحد الأدنى وليست الصورة الكاملة.",
+    "تم استثناء {count} عملية بيع من الإيرادات والتكاليف وصافي الربح لعدم توفر رقم مكتمل بعملة التقرير. تشمل الإجماليات الصفوف المحتسبة فقط.",
+  ReportsCostAccessRequired:
+    "يعرض هذا التقرير تكلفة كل مركبة وما حققته من ربح. يحتاج دورك إلى صلاحية عرض سعر التكلفة إضافةً إلى صلاحية التقارير. اطلب من المسؤول تحديث دورك.",
+  RegisterCostRowsWithheld:
+    "لا تظهر صفوف شراء المركبات، وتستثنيها الإجماليات أدناه. يحتاج دورك إلى صلاحية عرض سعر التكلفة إضافةً إلى صلاحية المالية. اطلب من المسؤول تحديث دورك.",
+  LedgerCostAccessRequired:
+    "تعرض قيود اليومية تكلفة كل مركبة. يحتاج دورك إلى صلاحية عرض سعر التكلفة إضافةً إلى صلاحية المالية. اطلب من المسؤول تحديث دورك.",
+  FinancialStatementCostAccessRequired:
+    "يتضمن هذا الكشف مخزون المركبات وتكلفة البضاعة المباعة. يحتاج دورك إلى صلاحية عرض سعر التكلفة إضافةً إلى صلاحية المالية. اطلب من المسؤول تحديث دورك.",
   PerformanceUnknownNotice:
     "تعذّر تحديد ما حققته {count} عملية بيع، لذلك يظهر البائعون الذين نفّذوها في أسفل الجدول بشكل منفصل ولا يدخلون في الترتيب. الإجماليات الخاصة بهم تشمل المبيعات المعروفة فقط.",
   ProfitKnownOnly: "{count} غير محتسبة",
@@ -182,4 +251,7 @@ export const reportsAr = {
   NoExpensesFoundPeriod: "لم يتم العثور على مصروفات في هذه الفترة.",
   NoPerformanceData: "لم يتم العثور على بيانات أداء في هذه الفترة.",
   NoLeadMetrics: "لم يتم العثور على مقاييس عملاء محتملين في هذه الفترة.",
+
+  ...balanceSheetContraMessages.ar,
+  ...preSystemResultMessages.ar,
 };

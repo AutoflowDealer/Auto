@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { Id } from "@/convex/_generated/dataModel";
 import { RadioCardGroup } from "./RadioCardGroup";
 import { validateGapShares } from "@/lib/financingEconomics";
+import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +30,27 @@ import {
 export type GapMode = "CUSTOMER_ABSORBS" | "SPLIT" | "DEALER_ABSORBS";
 
 /**
+ * The supplier's contract entitlement the server offers a concession against
+ * (SCRUM-766 PR-C; `financingEconomics.supplierConcessionBasis`). Present only
+ * for a single-vehicle SOURCED deal; absent means NO supplier field is shown.
+ *
+ * The three figures are snapshotted when the dialog opens and sent back as the
+ * `observed*` arguments, so the server can refuse an allocation made against a
+ * supplier cost the operator never saw (a vehicle edited mid-dialog).
+ */
+export type SupplierConcessionBasis = {
+  entitlementMinor: number;
+  currency: string;
+  supplierName: string;
+  /**
+   * The supplier's ID, the identity the concession is agreed with. Sent back as
+   * `observedSupplierId` so the server refuses a concession observed for one
+   * supplier once the vehicle belongs to another, even one with the same name.
+   */
+  supplierId: Id<"suppliers">;
+};
+
+/**
  * One confirmation attempt: what the operator typed AND the figures they were
  * typing against.
  *
@@ -41,16 +64,21 @@ export type GapMode = "CUSTOMER_ABSORBS" | "SPLIT" | "DEALER_ABSORBS";
  * figure below comes from the snapshot.
  */
 type Attempt = {
-  rawAppraisalGapMinor: number;
+  shortfallMinor: number;
+  breakdown: { valuationMinor: number; termsMinor: number } | null;
+  grossLabel: boolean;
   submittedQuotationMinor: number | null;
   approvedPurchaseAmountMinor: number | null;
   economicsStamp: string | undefined;
+  supplierBasis: SupplierConcessionBasis | null;
 };
 
 /** What the operator typed, before it is anything the server would accept. */
 type Draft = {
   mode: GapMode;
   customerShare: string;
+  /** The supplier's concession; blank means none (it is optional, unlike a destination). */
+  supplier: string;
   cash: string;
   installments: string;
   toFinanceCompany: string;
@@ -60,6 +88,7 @@ type Draft = {
 const EMPTY: Draft = {
   mode: "CUSTOMER_ABSORBS",
   customerShare: "",
+  supplier: "",
   cash: "",
   installments: "",
   toFinanceCompany: "",
@@ -80,12 +109,16 @@ const EMPTY: Draft = {
  * not a decision.
  */
 function toMinor(value: string, factor: number): number | null {
-  const trimmed = value.trim();
-  if (trimmed === "") return null;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed < 0) return null;
-  const minor = Math.round(parsed * factor);
-  return Number.isSafeInteger(minor) ? minor : null;
+  // Exact, never rounded (SCRUM-605): a figure with more decimals than the
+  // currency holds is not a decision either. Negatives fail the parse.
+  const parsed = parseMajorToMinor(value, Math.round(Math.log10(factor)));
+  return parsed.ok ? parsed.minor : null;
+}
+
+/** Filled in, but finer than the currency — a different remedy from blank. */
+function isTooPrecise(value: string, factor: number): boolean {
+  const parsed = parseMajorToMinor(value, Math.round(Math.log10(factor)));
+  return !parsed.ok && parsed.problem === "TOO_PRECISE";
 }
 
 /**
@@ -107,10 +140,14 @@ function toMinor(value: string, factor: number): number | null {
 export function ResolveGapDialog({
   open,
   submitting,
-  rawAppraisalGapMinor,
+  shortfallMinor,
+  breakdown,
+  grossLabel,
+  allowFinanceCompany,
   submittedQuotationMinor,
   approvedPurchaseAmountMinor,
   economicsStamp,
+  supplierBasis = null,
   factor,
   money,
   t,
@@ -119,14 +156,30 @@ export function ResolveGapDialog({
 }: Readonly<{
   open: boolean;
   submitting: boolean;
-  /** The shortfall being settled, as the server currently states it. */
-  rawAppraisalGapMinor: number;
+  /** The NET shortfall being settled, as the server currently states it (SCRUM-766). */
+  shortfallMinor: number;
+  /** The two causes of the total; null when the server has none (manual approval). */
+  breakdown: { valuationMinor: number; termsMinor: number } | null;
+  /** True when the figure is the gross quotation-minus-approval, not a net one. */
+  grossLabel: boolean;
+  /**
+   * Whether the customer's part may be paid straight to the finance company.
+   * False for a manually recorded approval: its company never receives the
+   * shortfall (OR-12), so the box is not offered.
+   */
+  allowFinanceCompany: boolean;
   /** The quotation sent to the company — shown for context; null when withheld from this caller. */
   submittedQuotationMinor: number | null;
   /** What the company approved — shown for context; null when withheld from this caller. */
   approvedPurchaseAmountMinor: number | null;
   /** The revision those figures belong to; snapshotted alongside them. */
   economicsStamp: string | undefined;
+  /**
+   * Set only when the supplier may concede part of the shortfall (a SOURCED
+   * vehicle, owner ruling SCRUM-760 c23812 #3). Null/undefined: not eligible,
+   * and the dialog is exactly the customer/dealership dialog it always was.
+   */
+  supplierBasis?: SupplierConcessionBasis | null;
   /** Minor units per major unit, for the deal's own denomination. */
   factor: number;
   money: (minor: number) => string;
@@ -138,6 +191,11 @@ export function ResolveGapDialog({
     customerGapCashToDealerMinor: number;
     customerGapInstallmentToDealerMinor: number;
     customerGapToFinanceCompanyMinor: number;
+    /** Present only when a concession was entered (> 0); then the observed basis rides with it. */
+    supplierGapShareMinor?: number;
+    observedSupplierEntitlementMinor?: number;
+    observedSupplierName?: string;
+    observedSupplierId?: Id<"suppliers">;
     notes: string;
     economicsStamp: string | undefined;
   }) => Promise<void>;
@@ -157,22 +215,37 @@ export function ResolveGapDialog({
     setDraft(EMPTY);
     setError(null);
     setAttempt({
-      rawAppraisalGapMinor,
+      shortfallMinor,
+      breakdown,
+      grossLabel,
       submittedQuotationMinor,
       approvedPurchaseAmountMinor,
       economicsStamp,
+      supplierBasis,
     });
-  }, [open, rawAppraisalGapMinor, submittedQuotationMinor, approvedPurchaseAmountMinor, economicsStamp]);
+  }, [
+    open,
+    shortfallMinor,
+    breakdown,
+    grossLabel,
+    submittedQuotationMinor,
+    approvedPurchaseAmountMinor,
+    economicsStamp,
+    supplierBasis,
+  ]);
 
   // Before the first open there is no snapshot yet, and the live values are
   // correct in that window because nothing has been typed against them.
   const live: Attempt = attempt ?? {
-    rawAppraisalGapMinor,
+    shortfallMinor,
+    breakdown,
+    grossLabel,
     submittedQuotationMinor,
     approvedPurchaseAmountMinor,
     economicsStamp,
+    supplierBasis,
   };
-  const gapMinor = live.rawAppraisalGapMinor;
+  const gapMinor = live.shortfallMinor;
 
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
 
@@ -191,9 +264,50 @@ export function ResolveGapDialog({
         ? 0
         : toMinor(draft.customerShare, factor);
 
+  /**
+   * The supplier's concession (SCRUM-766 PR-C). Offered only where the server
+   * said the vehicle is SOURCED, and never when the customer covers it all.
+   * Unlike a destination, BLANK is a decision here: the concession is optional,
+   * and "none" is what an empty box means. A figure that is not a number the
+   * server could use is null, and blocks the button.
+   */
+  const offeredBasis = draft.mode !== "CUSTOMER_ABSORBS" ? live.supplierBasis : null;
+  const supplierOffered = offeredBasis !== null;
+  const supplierShareMinor = !supplierOffered
+    ? 0
+    : draft.supplier.trim() === ""
+      ? 0
+      : toMinor(draft.supplier, factor);
+  const supplierTooPrecise = supplierOffered && isTooPrecise(draft.supplier, factor);
+  // The supplier cannot concede its entire entitlement or more: the server
+  // refuses S >= E (the vehicle would be sourced for nothing).
+  const supplierTooLarge =
+    offeredBasis !== null &&
+    supplierShareMinor !== null &&
+    supplierShareMinor >= offeredBasis.entitlementMinor;
+
   // Derived, never typed. Entering one side and computing the other is what
-  // stops two boxes from disagreeing about a number that must sum exactly.
-  const dealerShareMinor = customerShareMinor === null ? null : gapMinor - customerShareMinor;
+  // stops two boxes from disagreeing about a number that must sum exactly. The
+  // dealership covers whatever neither the customer nor the supplier does.
+  const dealerShareMinor =
+    customerShareMinor === null || supplierShareMinor === null
+      ? null
+      : gapMinor - customerShareMinor - supplierShareMinor;
+
+  /**
+   * What the "customer pays nothing" option says. It follows the allocation being
+   * submitted, not the mode alone: with a supplier concession entered the dealership
+   * does NOT cover the whole difference (the server records SPLIT, or SUPPLIER_ABSORBS
+   * when the dealership's remainder is 0), so the original sentence would be false.
+   */
+  const noCustomerPartKeys =
+    draft.mode === "DEALER_ABSORBS" && supplierShareMinor !== null && supplierShareMinor > 0
+      ? {
+          label: "GapNoCustomerPart",
+          hint:
+            dealerShareMinor === 0 ? "GapNoCustomerPartHintSupplier" : "GapNoCustomerPartHintShared",
+        }
+      : { label: "GapDealerAbsorbs", hint: "GapDealerAbsorbsHint" };
 
   /**
    * Where the customer's part is paid.
@@ -206,10 +320,18 @@ export function ResolveGapDialog({
   const noCustomerPart = draft.mode === "DEALER_ABSORBS";
   const cashMinor = noCustomerPart ? 0 : toMinor(draft.cash, factor);
   const installmentsMinor = noCustomerPart ? 0 : toMinor(draft.installments, factor);
-  const toFinanceCompanyMinor = noCustomerPart ? 0 : toMinor(draft.toFinanceCompany, factor);
+  const toFinanceCompanyMinor =
+    noCustomerPart || !allowFinanceCompany ? 0 : toMinor(draft.toFinanceCompany, factor);
 
   const destinationsDecided =
     cashMinor !== null && installmentsMinor !== null && toFinanceCompanyMinor !== null;
+  // Only the boxes this mode actually reads.
+  const shareTooPrecise = draft.mode === "SPLIT" && isTooPrecise(draft.customerShare, factor);
+  const destinationTooPrecise =
+    !noCustomerPart &&
+    [draft.cash, draft.installments, ...(allowFinanceCompany ? [draft.toFinanceCompany] : [])].some((v) =>
+      isTooPrecise(v, factor)
+    );
 
   /**
    * ONE readiness verdict, consumed by both the message and the button.
@@ -221,10 +343,16 @@ export function ResolveGapDialog({
    */
   type Readiness =
     | "READY"
+    /** A figure is filled in with more decimals than the currency holds. */
+    | "TOO_PRECISE"
     /** Some destination box is still blank; blank is not a decision. */
     | "DESTINATIONS_INCOMPLETE"
     /** The customer share is not a usable number yet. */
     | "SHARE_MISSING"
+    /** The supplier's concession is filled in but is not a usable figure. */
+    | "SUPPLIER_INVALID"
+    /** The supplier's concession is not smaller than the entitlement it reduces. */
+    | "SUPPLIER_TOO_LARGE"
     /** A "split" giving the customer the whole gap IS customer-absorbs. */
     | "SPLIT_IS_WHOLE_GAP"
     /** A "split" leaving the customer nothing IS dealer-absorbs. */
@@ -233,7 +361,10 @@ export function ResolveGapDialog({
     | "ALLOCATION_MISMATCH";
 
   const verdict: Readiness = (() => {
+    if (shareTooPrecise || supplierTooPrecise) return "TOO_PRECISE";
+    if (supplierShareMinor === null) return "SUPPLIER_INVALID";
     if (customerShareMinor === null || dealerShareMinor === null) return "SHARE_MISSING";
+    if (supplierTooLarge) return "SUPPLIER_TOO_LARGE";
     if (draft.mode === "SPLIT") {
       // Checked BEFORE the arithmetic, because both endpoints reconcile
       // perfectly and would otherwise read as ready. The remedy is a different
@@ -241,6 +372,7 @@ export function ResolveGapDialog({
       if (customerShareMinor >= gapMinor) return "SPLIT_IS_WHOLE_GAP";
       if (customerShareMinor <= 0) return "SPLIT_LEAVES_CUSTOMER_NOTHING";
     }
+    if (destinationTooPrecise) return "TOO_PRECISE";
     if (!destinationsDecided) return "DESTINATIONS_INCOMPLETE";
     // The SHARED arithmetic, so the screen and the mutation cannot disagree
     // about what reconciles.
@@ -250,14 +382,18 @@ export function ResolveGapDialog({
       customerGapCashToDealerMinor: cashMinor,
       customerGapInstallmentToDealerMinor: installmentsMinor,
       customerGapToFinanceCompanyMinor: toFinanceCompanyMinor,
+      supplierGapShareMinor: supplierShareMinor,
     });
     return violations.length > 0 ? "ALLOCATION_MISMATCH" : "READY";
   })();
 
   /** What to say instead, so a disabled button is never unexplained. */
   const BLOCKED_REASON: Record<Exclude<Readiness, "READY">, string> = {
+    TOO_PRECISE: "AmountTooPrecise",
     DESTINATIONS_INCOMPLETE: "GapDestinationsIncomplete",
     SHARE_MISSING: "GapShareMissing",
+    SUPPLIER_INVALID: "GapSupplierInvalid",
+    SUPPLIER_TOO_LARGE: "GapSupplierTooLarge",
     SPLIT_IS_WHOLE_GAP: "GapSplitIsWholeGap",
     SPLIT_LEAVES_CUSTOMER_NOTHING: "GapSplitLeavesCustomerNothing",
     ALLOCATION_MISMATCH: "GapAllocationMismatch",
@@ -273,6 +409,7 @@ export function ResolveGapDialog({
       !canSubmit ||
       customerShareMinor === null ||
       dealerShareMinor === null ||
+      supplierShareMinor === null ||
       cashMinor === null ||
       installmentsMinor === null ||
       toFinanceCompanyMinor === null
@@ -287,6 +424,17 @@ export function ResolveGapDialog({
         customerGapCashToDealerMinor: cashMinor,
         customerGapInstallmentToDealerMinor: installmentsMinor,
         customerGapToFinanceCompanyMinor: toFinanceCompanyMinor,
+        // Only when a concession was actually entered: absence keeps the
+        // request byte-identical to a pre-PR-C one, and the observed basis is
+        // the one the dialog OPENED against (same rule as the stamp).
+        ...(supplierShareMinor > 0 && offeredBasis
+          ? {
+              supplierGapShareMinor: supplierShareMinor,
+              observedSupplierEntitlementMinor: offeredBasis.entitlementMinor,
+              observedSupplierName: offeredBasis.supplierName,
+              observedSupplierId: offeredBasis.supplierId,
+            }
+          : {}),
         notes: draft.notes.trim(),
         // The stamp the dialog was OPENED against, not whatever the deal says
         // now. Sending the live one would tell the server the operator had seen
@@ -339,7 +487,30 @@ export function ResolveGapDialog({
             <dd className="text-end font-semibold tabular-nums">
               <bdi data-testid="gap-amount">{money(gapMinor)}</bdi>
             </dd>
+            {/* The two causes, which always add up to the total above. Rows at
+                0 are left out: a cause that contributed nothing is noise. */}
+            {live.breakdown && live.breakdown.valuationMinor !== 0 && (
+              <>
+                <dt className="ps-3 text-muted-foreground">{t("GapShortfallFromValuation")}</dt>
+                <dd className="text-end tabular-nums text-muted-foreground">
+                  <bdi data-testid="gap-valuation">{money(live.breakdown.valuationMinor)}</bdi>
+                </dd>
+              </>
+            )}
+            {live.breakdown && live.breakdown.termsMinor !== 0 && (
+              <>
+                <dt className="ps-3 text-muted-foreground">{t("GapShortfallFromTerms")}</dt>
+                <dd className="text-end tabular-nums text-muted-foreground">
+                  <bdi data-testid="gap-terms">{money(live.breakdown.termsMinor)}</bdi>
+                </dd>
+              </>
+            )}
           </dl>
+          {live.grossLabel && (
+            <p className="text-xs text-muted-foreground" data-testid="gap-gross-note">
+              {t("GapShortfallGrossManual")}
+            </p>
+          )}
 
           <RadioCardGroup
             ariaLabel={t("ResolveGapWhoAbsorbs")}
@@ -359,8 +530,8 @@ export function ResolveGapDialog({
               },
               {
                 value: "DEALER_ABSORBS",
-                label: t("GapDealerAbsorbs"),
-                hint: t("GapDealerAbsorbsHint"),
+                label: t(noCustomerPartKeys.label),
+                hint: t(noCustomerPartKeys.hint),
               },
             ]}
           />
@@ -389,15 +560,56 @@ export function ResolveGapDialog({
             </div>
           )}
 
+          {/* The supplier's concession (SCRUM-766 PR-C). Only for a SOURCED
+              vehicle, and only where the dealership or the customer would
+              otherwise bear the shortfall. Optional: blank means none. The
+              entitlement shown is the one the server stated when the dialog
+              opened, and the same figure is sent back for the server to
+              re-check. */}
+          {offeredBasis && (
+            <div className="space-y-2" data-testid="gap-supplier">
+              <Label htmlFor="gap-supplier-concession">
+                {t("GapSupplierConcession")} — {offeredBasis.supplierName}
+              </Label>
+              <Input
+                id="gap-supplier-concession"
+                inputMode="decimal"
+                value={draft.supplier}
+                onChange={(event) => set({ supplier: event.target.value })}
+                className="tabular-nums"
+              />
+              <p className="text-xs text-muted-foreground">
+                {t("GapSupplierEntitlement")}{" "}
+                <span className="font-medium tabular-nums">
+                  <bdi data-testid="gap-supplier-entitlement">{money(offeredBasis.entitlementMinor)}</bdi>
+                </span>
+                {" · "}
+                {t("GapSupplierConcessionHint")}
+              </p>
+              {draft.mode === "DEALER_ABSORBS" && (
+                <p className="text-xs text-muted-foreground">
+                  {t("GapDealerShare")}{" "}
+                  <span className="font-medium tabular-nums">
+                    <bdi data-testid="gap-dealer-remainder">
+                      {dealerShareMinor !== null && dealerShareMinor >= 0 ? money(dealerShareMinor) : "—"}
+                    </bdi>
+                  </span>
+                </p>
+              )}
+            </div>
+          )}
+
           {/* The destinations. Three boxes rather than a guess, because these
               are three different accounting outcomes for the same money. Not
               shown when the customer has no part: there is nothing to place. */}
           {!noCustomerPart && (
             <fieldset className="space-y-3">
               <legend className="text-sm font-medium">{t("GapWhereCustomerPays")}</legend>
-              <p className="text-xs text-muted-foreground">{t("GapWhereCustomerPaysHint")}</p>
+              <p className="text-xs text-muted-foreground">
+                {t(allowFinanceCompany ? "GapWhereCustomerPaysHint" : "GapWhereCustomerPaysManualHint")}
+              </p>
 
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className={allowFinanceCompany ? "grid gap-3 sm:grid-cols-3" : "grid gap-3 sm:grid-cols-2"}>
                 <div className="space-y-1.5">
                   <Label htmlFor="gap-cash" className="text-xs">
                     {t("GapCashToDealer")}
@@ -422,18 +634,20 @@ export function ResolveGapDialog({
                     className="tabular-nums"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="gap-financier" className="text-xs">
-                    {t("GapToFinanceCompany")}
-                  </Label>
-                  <Input
-                    id="gap-financier"
-                    inputMode="decimal"
-                    value={draft.toFinanceCompany}
-                    onChange={(event) => set({ toFinanceCompany: event.target.value })}
-                    className="tabular-nums"
-                  />
-                </div>
+                {allowFinanceCompany && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="gap-financier" className="text-xs">
+                      {t("GapToFinanceCompany")}
+                    </Label>
+                    <Input
+                      id="gap-financier"
+                      inputMode="decimal"
+                      value={draft.toFinanceCompany}
+                      onChange={(event) => set({ toFinanceCompany: event.target.value })}
+                      className="tabular-nums"
+                    />
+                  </div>
+                )}
               </div>
             </fieldset>
           )}

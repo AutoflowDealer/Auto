@@ -17,8 +17,15 @@
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { DealCockpitData, FinanceDecisionWiring } from "./DealCockpit";
-import type { FinanceDecisionFacts } from "./FinanceCompanyDecisionCard";
+import {
+  FinanceCompanyDecisionCard,
+  decisionActionAvailability,
+  nextFinanceDecisionStep,
+  type FinanceDecisionCapabilities,
+  type FinanceDecisionFacts,
+} from "./FinanceCompanyDecisionCard";
 
 const language = vi.hoisted(() => ({ locale: "ar" as "ar" | "en" }));
 
@@ -51,6 +58,10 @@ vi.mock("@/components/accounting/AccountingTabShared", () => ({
 
 vi.mock("@/components/ui/sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
+}));
+vi.mock("convex/react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("convex/react")>(),
+  useQuery: () => undefined,
 }));
 
 import { DealCockpitView } from "./DealCockpit";
@@ -180,6 +191,7 @@ function cardButton(name: string): HTMLElement | undefined {
     .find((button) => button.closest('[role="dialog"]') === null);
 }
 
+/** SCRUM-613: the approval form requires the financing amount. */ const typeFinancing = (d: HTMLElement, major: number) => fireEvent.change(within(d).getByLabelText("ApprovedFinancingAmountLabel"), { target: { value: String(major) } });
 afterEach(() => {
   cleanup();
   language.locale = "ar";
@@ -476,6 +488,7 @@ describe("every unavailable action says why", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 13_000 * JOD,
         source: "MANUAL_ENTRY",
         overrideReason: undefined,
@@ -503,9 +516,136 @@ describe("every unavailable action says why", () => {
       })
     );
 
-    expect(screen.getByText("FinanceDecisionClosed")).toBeTruthy();
+    // The appraisal row and the approval row each say so — the appraisal row
+    // is the one the focus row asks about on this deal, so it may not go silent.
+    expect(screen.getAllByText("FinanceDecisionClosed")).toHaveLength(2);
     expect(cardButton("RecordQuotationAction")).toBeUndefined();
     expect(cardButton("RecordApprovedPurchaseAction")).toBeUndefined();
+    expect(cardButton("RecordAppraisalAction")).toBeUndefined();
+  });
+
+  test("a closed deal with no quotation says so on the quotation row too", () => {
+    renderCockpit(wiring({ facts: { closed: true } }));
+
+    // Quotation row and approval row; the appraisal row is not in play yet.
+    expect(screen.getAllByText("FinanceDecisionClosed")).toHaveLength(2);
+    expect(cardButton("RecordQuotationAction")).toBeUndefined();
+  });
+
+  test("a caller who cannot create applications is told who records the quotation", () => {
+    renderCockpit(wiring({ canRecordQuotation: false }));
+
+    expect(cardButton("RecordQuotationAction")).toBeUndefined();
+    expect(screen.getByText("QuotationNeedsPermission")).toBeTruthy();
+  });
+});
+
+/**
+ * SCRUM-417 — the focus row's step and the card read ONE reason table
+ * (`decisionActionAvailability`), so whenever the step withholds an action and
+ * names why, the card names the same reason. Swept over every combination of
+ * the facts and capabilities the table reads, on both stages the step serves.
+ */
+describe("the focus row and the card never give different reasons", () => {
+  const flags = [
+    "closed",
+    "ltvMissing",
+    "handedOver",
+    "quotationRecorded",
+    "appraisalRecorded",
+    "canRecordQuotation",
+    "canRecordApproval",
+    "canEstablishLtvPercent",
+    "canRecordAppraisal",
+    "isOwnDeal",
+  ] as const;
+  type Combination = Record<(typeof flags)[number], boolean>;
+  const combinations: Combination[] = Array.from({ length: 2 ** flags.length }, (_, bits) =>
+    Object.fromEntries(flags.map((flag, i) => [flag, (bits & (1 << i)) !== 0])) as Combination
+  );
+
+  test.each(["APPRAISAL", "APPROVED_PURCHASE"] as const)("on %s", (stage) => {
+    let reasonsChecked = 0;
+    for (const c of combinations) {
+      const facts: FinanceDecisionFacts = {
+        ...wiring().facts,
+        closed: c.closed,
+        ltvMissing: c.ltvMissing,
+        handedOver: c.handedOver,
+        submittedQuotationMinor: c.quotationRecorded ? 12_500 * JOD : null,
+        appraisalAmountMinor: c.appraisalRecorded ? 11_000 * JOD : null,
+      };
+      const caps: FinanceDecisionCapabilities = {
+        canRecordQuotation: c.canRecordQuotation,
+        canRecordApproval: c.canRecordApproval,
+        canEstablishLtvPercent: c.canEstablishLtvPercent,
+        canRecordAppraisal: c.canRecordAppraisal,
+        isOwnDeal: c.isOwnDeal,
+      };
+      const step = nextFinanceDecisionStep(facts, caps, stage);
+      if (!step.unavailableReasonKey) continue;
+      const html = renderToStaticMarkup(
+        <FinanceCompanyDecisionCard
+          facts={facts}
+          {...caps}
+          money={(minor) => String(minor)}
+          t={(key) => key}
+          onRecordQuotation={() => {}}
+          onRecordAppraisal={() => {}}
+          onRecordApproved={() => {}}
+          onCorrectApproved={() => {}}
+        />
+      );
+      expect(html, `${stage} ${JSON.stringify(c)}`).toContain(step.unavailableReasonKey);
+      reasonsChecked += 1;
+    }
+    // Not vacuous: most combinations withhold the step's action.
+    expect(reasonsChecked).toBeGreaterThan(500);
+  });
+});
+
+/**
+ * SCRUM417-R1 (Sonnet): a legacy row carries an approved amount and no
+ * quotation. The quotation is frozen by that approval — the server refuses to
+ * move it and directs the caller to reopen the approval — and the reason must
+ * say THAT, not the missing-rate sentence it used to borrow.
+ */
+describe("a legacy approval with no quotation names the approval, not the rate", () => {
+  const caps: FinanceDecisionCapabilities = {
+    canRecordQuotation: true,
+    canRecordApproval: true,
+    canEstablishLtvPercent: true,
+    canRecordAppraisal: true,
+    isOwnDeal: false,
+  };
+  const legacy: FinanceDecisionFacts = {
+    ...wiring().facts,
+    approvedPurchaseRecorded: true,
+    submittedQuotationMinor: null,
+    ltvMissing: false,
+  };
+
+  test("the reason table gives the frozen-quotation reason", () => {
+    expect(decisionActionAvailability(legacy, caps).quotation).toEqual({
+      available: false,
+      reasonKey: "ApprovedPurchaseFreezesQuotation",
+    });
+  });
+
+  test("the focus row's step carries the same reason, on both stages it serves", () => {
+    for (const stage of ["APPRAISAL", "APPROVED_PURCHASE"] as const) {
+      const step = nextFinanceDecisionStep(legacy, caps, stage);
+      expect(step.actionKey).toBe("RecordQuotationAction");
+      expect(step.unavailableReasonKey).toBe("ApprovedPurchaseFreezesQuotation");
+    }
+  });
+
+  test("CONTROL — a missing rate the caller cannot record still names the approver", () => {
+    const reason = decisionActionAvailability(
+      { ...legacy, ltvMissing: true },
+      { ...caps, canEstablishLtvPercent: false }
+    ).quotation.reasonKey;
+    expect(reason).toBe("DealPurchaseLtvNeedsApprover");
   });
 });
 
@@ -541,6 +681,83 @@ describe("the derived figures", () => {
     // Derived, therefore not editable: the card has no inputs at all.
     expect(document.querySelectorAll("input").length).toBe(0);
   });
+
+  test("funded + not financed reconcile to the approved amount when the first payment exceeds the unfinanced slice (SCRUM-613 F-19, owner option أ)", () => {
+    // Approved 12,000 at 90%, first payment 2,000: the stored unfinanced slice
+    // is 1,200 (approved − 90%), but the finance company lends only
+    // approved − first payment = 10,000, so 2,000 is not financed. Showing the
+    // stored 1,200 beside funded 10,000 summed to 11,200, not 12,000.
+    renderCockpit(
+      wiring({
+        currency: "USD",
+        facts: {
+          approvedPurchaseRecorded: true,
+          approvedPurchaseAmountMinor: 12_000 * 100,
+          submittedQuotationMinor: 12_000 * 100,
+          financeCompanyFundedPortionMinor: 10_000 * 100,
+          unfinancedPortionMinor: 1_200 * 100,
+          dealerContributionMinor: 0,
+          appliedLtvPercent: 90,
+          closed: false,
+        },
+      })
+    );
+
+    expect(screen.getByText("10,000 USD")).toBeTruthy();
+    const row = document.querySelector('[data-row-kind="unfinanced"] dd');
+    expect(row?.textContent).toBe("2,000 USD");
+    expect(screen.queryByText("1,200 USD")).toBeNull();
+  });
+
+  test("falls back to the stored unfinanced slice when the approved amount is not visible", () => {
+    renderCockpit(
+      wiring({
+        currency: "USD",
+        facts: {
+          approvedPurchaseRecorded: true,
+          approvedPurchaseAmountMinor: null,
+          submittedQuotationMinor: null,
+          financeCompanyFundedPortionMinor: 10_000 * 100,
+          unfinancedPortionMinor: 1_200 * 100,
+          dealerContributionMinor: 0,
+          appliedLtvPercent: 90,
+          closed: false,
+        },
+      })
+    );
+
+    expect(document.querySelector('[data-row-kind="unfinanced"] dd')?.textContent).toBe("1,200 USD");
+  });
+
+  test("CONTROL — an ordinary deal still shows the stored unfinanced slice, which equals approved − funded", () => {
+    renderCockpit(
+      wiring({
+        currency: "USD",
+        facts: {
+          approvedPurchaseRecorded: true,
+          approvedPurchaseAmountMinor: 12_500 * 100,
+          submittedQuotationMinor: 12_500 * 100,
+          financeCompanyFundedPortionMinor: 10_625 * 100,
+          unfinancedPortionMinor: 1_875 * 100,
+          dealerContributionMinor: 1_375 * 100,
+          appliedLtvPercent: 85,
+          closed: false,
+        },
+      })
+    );
+
+    expect(screen.getByText("10,625 USD")).toBeTruthy();
+    expect(document.querySelector('[data-row-kind="unfinanced"] dd')?.textContent).toBe("1,875 USD");
+  });
+
+  test("the applied LTV is not shown before there is a funded portion to apply it to (SCRUM-628 F-17)", () => {
+    // The rate is configured before any valuation or approved amount exists;
+    // on its own it reads as a figure the deal has not produced yet.
+    renderCockpit(wiring({ facts: { appliedLtvPercent: 90, financeCompanyFundedPortionMinor: null } }));
+
+    expect(screen.queryByText("DerivedAppliedLtv")).toBeNull();
+    expect(screen.queryByText("90%")).toBeNull();
+  });
 });
 
 describe("recording the submitted quotation", () => {
@@ -556,6 +773,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 12_500 * JOD,
         source: "SYSTEM_CALCULATED",
         overrideReason: undefined,
@@ -586,6 +804,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 13_000 * JOD,
         source: "CALCULATED_WITH_OVERRIDE",
         overrideReason: "اتُّفق عليه هاتفياً",
@@ -607,6 +826,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 11_500 * JOD,
         // Never SYSTEM_CALCULATED: the server refuses that label when the
         // solver never ran, and the refusal would name a rule the operator was
@@ -856,6 +1076,7 @@ describe("recording the submitted quotation", () => {
 
     await waitFor(() =>
       expect(onRecordQuotation).toHaveBeenCalledWith({
+        expectedEconomicsStamp: "v2|7",
         submittedQuotationMinor: 13_000 * JOD,
         source: "MANUAL_ENTRY",
         overrideReason: undefined,
@@ -1091,9 +1312,7 @@ describe("recording what the finance company approved", () => {
     expect(within(dialog).queryByRole("radio", { name: /BasisAppraisal/ })).toBeNull();
     expect(within(dialog).queryByRole("radio", { name: /BasisQuotationException/ })).toBeNull();
 
-    fireEvent.change(within(dialog).getByLabelText("ApprovedAmountLabel"), {
-      target: { value: "12000" },
-    });
+    fireEvent.change(within(dialog).getByLabelText("ApprovedAmountLabel"), { target: { value: "12000" } }); typeFinancing(dialog, 10_200);
     const submit = within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
 
@@ -1104,11 +1323,12 @@ describe("recording what the finance company approved", () => {
 
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith({
-        approvedAmountMinor: 12_000 * JOD,
+        kind: "approval",
+        approvedAmountMinor: 12_000 * JOD, approvedFinancingAmountMinor: 10_200 * JOD,
         basis: "MANUAL",
         appraisalId: undefined,
         notes: "اعتُمد بمبلغ 12,000",
-      })
+      }, "v2|7")
     );
   });
 
@@ -1132,7 +1352,7 @@ describe("recording what the finance company approved", () => {
     // The notes field is hidden under an appraisal basis, so text left behind
     // by a change of mind would be stored against an approval nobody wrote it
     // for.
-    fireEvent.click(within(dialog).getByRole("radio", { name: /BasisAppraisal/ }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: /BasisAppraisal/ })); typeFinancing(dialog, 10_030);
     fireEvent.click(within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" }));
 
     await waitFor(() => expect(onRecordApproved).toHaveBeenCalled());
@@ -1192,7 +1412,7 @@ describe("recording what the finance company approved", () => {
     );
 
     fireEvent.click(cardButton("RecordApprovedPurchaseAction")!);
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog"); typeFinancing(dialog, 10_030);
     fireEvent.click(within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" }));
 
     // The quotation dialog had this pinned and this one did not, though both
@@ -1221,16 +1441,17 @@ describe("recording what the finance company approved", () => {
 
     // The amount is the evidence, so it is not typed: an editable copy would
     // invite a figure the server is bound to refuse.
-    expect(within(dialog).queryByLabelText("ApprovedAmountLabel")).toBeNull();
+    expect(within(dialog).queryByLabelText("ApprovedAmountLabel")).toBeNull(); typeFinancing(dialog, 10_030);
     fireEvent.click(within(dialog).getByRole("button", { name: "RecordApprovedPurchaseAction" }));
 
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith({
-        approvedAmountMinor: 11_800 * JOD,
+        kind: "approval",
+        approvedAmountMinor: 11_800 * JOD, approvedFinancingAmountMinor: 10_030 * JOD,
         basis: "APPRAISAL",
         appraisalId: "appraisal_9",
         notes: undefined,
-      })
+      }, "v2|7")
     );
   });
 });
@@ -1292,7 +1513,7 @@ describe("a recorded approved amount can be corrected", () => {
   });
 
   test("reopening sends the reason, and lands on the recorder rather than an empty deal", async () => {
-    const onReopenApproved = vi.fn(noopAsync);
+    const onReopenApproved = vi.fn().mockResolvedValue("v2|8");
     renderCockpit(wiring({ facts: recorded, onReopenApproved }));
 
     fireEvent.click(cardButton("CorrectApprovedPurchaseAction")!);
@@ -1310,7 +1531,7 @@ describe("a recorded approved amount can be corrected", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "ReopenApprovedPurchaseAction" }));
 
     await waitFor(() =>
-      expect(onReopenApproved).toHaveBeenCalledWith({ reason: "entered as 150,000 by mistake" })
+      expect(onReopenApproved).toHaveBeenCalledWith({ reason: "entered as 150,000 by mistake", economicsStamp: "v2|7" })
     );
     // Reopening leaves the deal with no amount and handover blocked. Stopping
     // there would replace a wrong number with a missing one.
@@ -1336,7 +1557,7 @@ describe("an amount unlike the deal's own figures is questioned before it is rec
     });
     fireEvent.change(within(dialog).getByLabelText("BasisManualNotesLabel"), {
       target: { value: "what the company said" },
-    });
+    }); typeFinancing(dialog, Math.round(amountMajor * 0.85));
     return dialog;
   }
 
@@ -1357,7 +1578,8 @@ describe("an amount unlike the deal's own figures is questioned before it is rec
     fireEvent.click(within(dialog).getByRole("button", { name: "ApprovedAmountConfirmAction" }));
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith(
-        expect.objectContaining({ approvedAmountMinor: 150_000 * JOD, basis: "MANUAL" })
+        expect.objectContaining({ approvedAmountMinor: 150_000 * JOD, basis: "MANUAL" }),
+        "v2|7"
       )
     );
   });
@@ -1373,7 +1595,8 @@ describe("an amount unlike the deal's own figures is questioned before it is rec
 
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith(
-        expect.objectContaining({ approvedAmountMinor: 14_000 * JOD })
+        expect.objectContaining({ approvedAmountMinor: 14_000 * JOD }),
+        "v2|7"
       )
     );
     expect(screen.queryByText("ApprovedAmountFarFromEvidence")).toBeNull();
@@ -1434,7 +1657,7 @@ describe("the departure question is carried to the server, and retired when it s
     });
     fireEvent.change(within(dialog).getByLabelText("BasisManualNotesLabel"), {
       target: { value: "what the company said" },
-    });
+    }); typeFinancing(dialog, Math.round(dialogAmount * 0.85));
     return dialog;
   }
 
@@ -1450,7 +1673,8 @@ describe("the departure question is carried to the server, and retired when it s
     // being carried across — not a note about what the screen displayed.
     await waitFor(() =>
       expect(onRecordApproved).toHaveBeenCalledWith(
-        expect.objectContaining({ outlierAcknowledged: true })
+        expect.objectContaining({ outlierAcknowledged: true }),
+        "v2|7"
       )
     );
 
@@ -1464,7 +1688,8 @@ describe("the departure question is carried to the server, and retired when it s
     // guard: the flag must only ever answer a question that was asked.
     await waitFor(() =>
       expect(onOrdinary).toHaveBeenCalledWith(
-        expect.objectContaining({ outlierAcknowledged: undefined })
+        expect.objectContaining({ outlierAcknowledged: undefined }),
+        "v2|7"
       )
     );
   });
@@ -2002,6 +2227,39 @@ describe("the submitted quotation is prefilled from the calculation", () => {
   });
 
   /**
+   * SCRUM-605 (scenario F21): typing into a field the late prefill had just
+   * filled produced "21428.57213000". Rounded to the currency it EQUALLED the
+   * calculation, so it said "matches" and went on the record as
+   * SYSTEM_CALCULATED — a figure nobody typed, under a provenance nobody chose.
+   */
+  test("an entry with more decimals than the currency holds is refused, never rounded into a match", () => {
+    const onSubmit = vi.fn();
+    render(
+      <RecordSubmittedQuotationDialog
+        {...dialogProps({ calculation: { state: "AVAILABLE", minor: 21_428_572 }, onSubmit })}
+      />
+    );
+    expect(amountField().value).toBe("21428.572");
+    fireEvent.change(amountField(), { target: { value: "21428.57213000" } });
+
+    expect(screen.queryByText("QuotationMatchesCalculation")).toBeNull();
+    expect(submitButton().disabled).toBe(true);
+    fireEvent.click(submitButton());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByText("AmountTooPrecise")).toBeTruthy();
+
+    // Trailing zeros past the scale are the same figure, not extra precision.
+    fireEvent.change(amountField(), { target: { value: "21428.5720" } });
+    expect(screen.queryByText("AmountTooPrecise")).toBeNull();
+    fireEvent.click(submitButton());
+    expect(onSubmit).toHaveBeenCalledWith({
+      submittedQuotationMinor: 21_428_572,
+      source: "SYSTEM_CALCULATED",
+      overrideReason: undefined,
+    });
+  });
+
+  /**
    * Direction is asserted on the dialog element the component renders —
    * `DialogContent` sets `dir` from `useLanguage().isRtl` — in BOTH languages,
    * so the Arabic assertion can actually fail (Codex-high LOW on 229608039:
@@ -2023,5 +2281,44 @@ describe("the submitted quotation is prefilled from the calculation", () => {
     } finally {
       language.locale = "ar";
     }
+  });
+});
+
+
+/**
+ * SCRUM-373 D2. The server decides whether the quote's down payment may be
+ * applied; the screen offers the action only on that verdict, and sends only
+ * a reason — never an amount.
+ */
+describe("an approved deal whose first payment was recorded as zero", () => {
+  test("is not offered the correction unless the server says it would accept", () => {
+    renderCockpit(wiring({ firstPaymentCorrection: null }));
+    expect(screen.queryByText("ApplyQuoteFirstPaymentNotice", { exact: false })).toBeNull();
+    expect(screen.queryByRole("button", { name: "ApplyQuoteFirstPaymentAction" })).toBeNull();
+  });
+
+  test("shows the quote's figure and applies it with the operator's reason", async () => {
+    const onApplyQuoteFirstPayment = vi.fn(noopAsync);
+    renderCockpit(
+      wiring({ firstPaymentCorrection: {
+        quoteDownPaymentMinor: 500 * JOD,
+        economicsStamp: "rev-7",
+        onApply: onApplyQuoteFirstPayment,
+      } })
+    );
+
+    expect(screen.getByText("ApplyQuoteFirstPaymentNotice", { exact: false })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "ApplyQuoteFirstPaymentAction" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("500");
+
+    const submit = within(dialog).getByRole("button", { name: "ApplyQuoteFirstPaymentAction" });
+    expect(submit).toHaveProperty("disabled", true);
+    fireEvent.change(within(dialog).getByLabelText("ApplyQuoteFirstPaymentReasonLabel"), {
+      target: { value: "  dealer ruling  " },
+    });
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(onApplyQuoteFirstPayment).toHaveBeenCalledWith({ reason: "dealer ruling", economicsStamp: "rev-7" }));
   });
 });

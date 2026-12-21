@@ -1,12 +1,31 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { previewNameForRef } from "../e2ePreviewBootstrap.mjs";
 import {
   assembleTrustedBrowserSwarmRun,
   prepareTrustedBrowserSwarmRun,
 } from "./prepareTrustedBrowserSwarmRun.mjs";
+import { FORGED_MISSION_REFUSAL } from "./browserSwarmForgedMissionFixture";
+
+// Test seam: when `forge` is set, the planner hands run assembly one extra mission no handler judges. Planning
+// and assertBrowserSwarmMissionsExecutable stay the real implementations; the refusal is the real one.
+const seam = vi.hoisted(() => ({ forge: false }));
+vi.mock("./browserAttackSwarm.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./browserAttackSwarm")>();
+  const { FORGED_UNEXECUTABLE_MONEY_MISSION } = await import("./browserSwarmForgedMissionFixture");
+  return {
+    ...original,
+    planBrowserAttackSwarm: (...args: Parameters<typeof original.planBrowserAttackSwarm>) => {
+      const plan = original.planBrowserAttackSwarm(...args);
+      return seam.forge ? { ...plan, missions: [...plan.missions, FORGED_UNEXECUTABLE_MONEY_MISSION] } : plan;
+    },
+  };
+});
+afterEach(() => {
+  seam.forge = false;
+});
 
 const BASE_SHA = "a".repeat(40);
 const HEAD_SHA = "b".repeat(40);
@@ -48,16 +67,17 @@ function descriptor(overrides: Record<string, unknown> = {}) {
 function authority(overrides: Record<string, unknown> = {}) {
   return {
     version: 1,
-    authority: "CONVEX_CONTROL_PLANE_AUTHORIZE_PREVIEW",
+    authority: "LOCAL_SELF_HOSTED_CONVEX",
+    mode: "LOCAL_SELF_HOSTED",
     previewName: PREVIEW_NAME,
-    convexCloudUrl: "https://trusted-preview.convex.cloud",
-    deploymentName: "trusted-preview",
+    convexCloudUrl: "http://127.0.0.1:3210",
+    deploymentName: "autoflow-ci",
     ...overrides,
   };
 }
 
 function jev(
-  status: "LIVE" | "SKIPPED_NO_IMPACT" = "LIVE",
+  status: "LIVE" | "SKIPPED_NO_IMPACT" | "JEV_UNAVAILABLE" = "LIVE",
   overrides: Record<string, unknown> = {},
 ) {
   return {
@@ -113,12 +133,13 @@ function assemble(options: {
 }
 
 describe("trusted browser swarm run assembly", () => {
-  it("writes the trusted run artifact and GitHub outputs from bounded handoff files", async () => {
+  it.each(["LIVE", "JEV_UNAVAILABLE"] as const)("persists the %s result and trusted worker inputs", async (jevStatus) => {
     const repoRoot = await mkdtemp(path.join(tmpdir(), "autoflow-swarm-run-"));
     try {
       const artifactsDir = path.join(repoRoot, "artifacts");
       const descriptorPath = path.join(repoRoot, "descriptor.json");
       const githubOutput = path.join(repoRoot, "github-output.txt");
+      const githubSummary = path.join(repoRoot, "github-summary.md");
       await mkdir(artifactsDir, { recursive: true });
       await Promise.all([
         writeFile(
@@ -133,7 +154,7 @@ describe("trusted browser swarm run assembly", () => {
         ),
         writeFile(
           path.join(artifactsDir, "browser-swarm-jev-suggestions.json"),
-          JSON.stringify(jev()),
+          JSON.stringify(jev(jevStatus)),
           "utf8",
         ),
         writeFile(descriptorPath, JSON.stringify(descriptor()), "utf8"),
@@ -150,6 +171,7 @@ describe("trusted browser swarm run assembly", () => {
           BROWSER_SWARM_RUN_ID: RUN_ID,
           PREVIEW_DESCRIPTOR_PATH: descriptorPath,
           GITHUB_OUTPUT: githubOutput,
+          GITHUB_STEP_SUMMARY: githubSummary,
         },
       });
 
@@ -161,13 +183,17 @@ describe("trusted browser swarm run assembly", () => {
       );
       expect(persisted).toEqual(payload);
       expect(persisted.testedSha).toBe(TESTED_SHA);
+      expect(persisted.jevStatus).toBe(jevStatus);
+      expect(await readFile(githubSummary, "utf8")).toContain(jevStatus);
 
       const outputs = await readFile(githubOutput, "utf8");
       expect(outputs).toContain("should_run=true");
       expect(outputs).toContain('worker_matrix={"worker_index":[1,2]}');
       expect(outputs).toContain("tested_sha=" + TESTED_SHA);
       expect(outputs).toContain(
-        'jev_suggestions_json=[{"family":"UI_BACKEND_MISMATCH","probability":0.82}]',
+        jevStatus === "LIVE"
+          ? 'jev_suggestions_json=[{"family":"UI_BACKEND_MISMATCH","probability":0.82}]'
+          : "jev_suggestions_json=[]",
       );
       expect(outputs).toContain("preview_name=" + PREVIEW_NAME);
     } finally {
@@ -239,10 +265,8 @@ describe("trusted browser swarm run assembly", () => {
     });
     expect(payload.testedSha).toBe(TESTED_SHA);
     expect(payload.previewName).toBe(PREVIEW_NAME);
-    expect(payload.convexCloudUrl).toBe(
-      "https://trusted-preview.convex.cloud",
-    );
-    expect(payload.convexDeploymentName).toBe("trusted-preview");
+    expect(payload.convexCloudUrl).toBe("http://127.0.0.1:3210");
+    expect(payload.convexDeploymentName).toBe("autoflow-ci");
   });
 
   it("produces an explicit trusted no-op and does not admit Jev work when canonical impact is empty", () => {
@@ -262,19 +286,76 @@ describe("trusted browser swarm run assembly", () => {
     });
   });
 
-  it("preserves unsupported deterministic impact for the trusted worker planner to reject", () => {
+  // SCRUM-826: this used to PRESERVE unsupported impact for the attack workers
+  // to reject. Run 38224038549 shows what that cost: preview provisioning, an
+  // exact-SHA build and a full trusted E2E suite all ran before both workers
+  // refused at setup. The trusted plan now refuses it itself.
+  // No active mapping is unexecutable any more (the ACC-3 mapping was removed instead), so the refusal is reached through the
+  // planner seam above: a MONEY_BOUNDARY / UI_BACKEND_AUTHORITY mission that the family's handler does not judge.
+  it("refuses impact whose planned missions have no executable handler before workers are scheduled", () => {
+    seam.forge = true;
+    expect(() =>
+      assemble({ impactArtifact: impact([{ id: "ACC-1", severity: "CRITICAL" }]) }),
+    ).toThrow(FORGED_MISSION_REFUSAL);
+    // The same impact assembles once nothing unexecutable is planned: the refusal is the mission's, not the impact's.
+    seam.forge = false;
+    expect(assemble({ impactArtifact: impact([{ id: "ACC-1", severity: "CRITICAL" }]) }).workerCount).toBe(2);
+  });
+
+  it("assembles LIFE-1's MONEY_BOUNDARY / STATE_TRANSITION fee-void mission into the scheduled plan", () => {
     const payload = assemble({
-      impactArtifact: impact([
-        { id: "TEN-1", severity: "CRITICAL" },
-      ]),
+      impactArtifact: impact([{ id: "LIFE-1", severity: "CRITICAL" }]),
+      jevArtifact: jev("LIVE", { suggestions: [] }),
+    });
+    expect(payload.plannedMissions).toContainEqual({
+      id: "det::LIFE-1::MONEY_BOUNDARY",
+      family: "MONEY_BOUNDARY",
+      source: "DETERMINISTIC",
+      invariantIds: ["LIFE-1"],
+      oracle: "STATE_TRANSITION",
+      timeoutMs: 240_000,
+    });
+  });
+
+  it("assembles ACC-3's ACCOUNTING_DATE_BOUNDARY / STATE_TRANSITION mission into the scheduled plan", () => {
+    const payload = assemble({
+      impactArtifact: impact([{ id: "ACC-3", severity: "CRITICAL" }]),
+      jevArtifact: jev("LIVE", { suggestions: [] }),
+    });
+    expect(payload.plannedMissions).toEqual([
+      {
+        id: "det::ACC-3::ACCOUNTING_DATE_BOUNDARY",
+        family: "ACCOUNTING_DATE_BOUNDARY",
+        source: "DETERMINISTIC",
+        invariantIds: ["ACC-3"],
+        oracle: "STATE_TRANSITION",
+        timeoutMs: 180_000,
+      },
+    ]);
+  });
+
+  it("binds the executable mission plan to the trusted run evidence", () => {
+    const payload = assemble({
+      impactArtifact: impact([{ id: "ECON-2", severity: "CRITICAL" }]),
+      jevArtifact: jev("LIVE", { suggestions: [] }),
     });
 
-    expect(payload.shouldRun).toBe(true);
-    expect(payload.impactedInvariants).toEqual([
-      { id: "TEN-1", severity: "CRITICAL" },
+    expect(payload.plannedMissions).toEqual([
+      expect.objectContaining({
+        id: "det::ECON-2::DUPLICATE_SUBMIT",
+        family: "DUPLICATE_SUBMIT",
+        source: "DETERMINISTIC",
+        invariantIds: ["ECON-2"],
+        oracle: "IDEMPOTENCY_SINGLE_EFFECT",
+      }),
+      expect.objectContaining({
+        id: "det::ECON-2::MULTI_TAB_RACE",
+        family: "MULTI_TAB_RACE",
+        source: "DETERMINISTIC",
+        invariantIds: ["ECON-2"],
+        oracle: "IDEMPOTENCY_SINGLE_EFFECT",
+      }),
     ]);
-    expect(payload.workerCount).toBe(2);
-    expect(payload.workerMatrix).toEqual({ worker_index: [1, 2] });
   });
 
   it("refuses a candidate descriptor from a different exact head", () => {
@@ -333,6 +414,37 @@ describe("trusted browser swarm run assembly", () => {
         }),
       }),
     ).toThrow(/metadata/);
+    expect(() =>
+      assemble({ authorityArtifact: authority({ mode: "CLOUD_PREVIEW" }) }),
+    ).toThrow(/metadata/);
+  });
+
+  // SCRUM-892: the cloud authority shape (control-plane answer, convex.cloud
+  // URL) is no longer an accepted authority; only the exact local one is.
+  it.each([
+    ["the old cloud authority shape", {
+      authority: "CONVEX_CONTROL_PLANE_AUTHORIZE_PREVIEW",
+      mode: undefined,
+      convexCloudUrl: "https://trusted-preview.convex.cloud",
+      deploymentName: "trusted-preview",
+    }],
+    ["another loopback port", { convexCloudUrl: "http://127.0.0.1:3211" }],
+    ["the localhost name", { convexCloudUrl: "http://localhost:3210" }],
+    ["https on the local port", { convexCloudUrl: "https://127.0.0.1:3210" }],
+    ["a trailing slash", { convexCloudUrl: "http://127.0.0.1:3210/" }],
+    ["a different instance name", { deploymentName: "someone-else" }],
+  ])("refuses Convex authority that is %s", (_label, overrides) => {
+    expect(() => assemble({ authorityArtifact: authority(overrides) })).toThrow(/Convex authority/);
+  });
+
+  it("refuses Convex authority with an extra or a missing field", () => {
+    expect(() =>
+      assemble({ authorityArtifact: authority({ adminKey: "x" }) }),
+    ).toThrow(/unexpected or missing fields/);
+    const { mode: _mode, ...withoutMode } = authority();
+    expect(() => assemble({ authorityArtifact: withoutMode })).toThrow(
+      /unexpected or missing fields/,
+    );
   });
 
   it("refuses an impact artifact whose authority metadata is candidate-controlled", () => {
@@ -387,7 +499,15 @@ describe("trusted browser swarm run assembly", () => {
         impactArtifact: impact(),
         jevArtifact: jev("SKIPPED_NO_IMPACT"),
       }),
-    ).toThrow(/requires live trusted Jev/);
+    ).toThrow(/cannot omit the Jev availability result/);
+  });
+
+  it("refuses unavailable Jev evidence that claims an exploratory suggestion", () => {
+    expect(() => assemble({
+      jevArtifact: jev("JEV_UNAVAILABLE", {
+        suggestions: [{ family: "UI_BACKEND_MISMATCH", probability: 0.9 }],
+      }),
+    })).toThrow(/must contain no model output/);
   });
 
   it("refuses a forged shouldRun flag that contradicts deterministic impact", () => {

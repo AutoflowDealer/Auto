@@ -18,17 +18,32 @@
  */
 import * as applicationsModule from "./applications";
 import * as financingEconomicsModule from "./financingEconomics";
-import { convexTestWithComponents, registerHandover } from "../test-utils/convexTest";
+import { recordReconciledZeroCost, registerHandover, legacyFinancingMinor } from "../test-utils/convexTest";
+import { dbSnapshot } from "../test-utils/dbSnapshot";
+import { expectRetiredDealMode } from "../test-utils/retiredDealMode";
+import { payInvoice, seedSaleCompletedPosting } from "../test-utils/saleInvoiceFixtures";
+import { payForwardBeforeFinalize } from "../test-utils/financedDealFixture";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { SYSTEM_KEYS } from "./utils/defaultChart";
+import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
 import { financedSaleRecognitionDate } from "./utils/financedSaleRecognition";
 // The notification a recipient actually reads, rendered by the same function
 // every channel uses — asserting the stored row alone would not catch a
 // template whose placeholders are never filled.
 import { renderNotification } from "../lib/notifications/render";
+import { MARGIN, SCALE, SUPPLIER_ENTITLEMENT, VEHICLE_PRICE, runDeal, seedDealershipWith, type Seeded } from "../test-utils/financedConsignedSettlementHarness";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -41,123 +56,127 @@ vi.mock("./rateLimit", () => ({
   checkTenantWriteLimit: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }),
 }));
 
+// SCRUM-801: counts runWithIdempotency calls (the idempotency claim is a door's first write). Passthrough otherwise.
+const idempotency = vi.hoisted(() => ({ calls: 0 }));
+vi.mock("./utils/idempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils/idempotency")>();
+  return {
+    ...actual,
+    runWithIdempotency: ((...args: Parameters<typeof actual.runWithIdempotency>) => {
+      idempotency.calls += 1;
+      return actual.runWithIdempotency(...args);
+    }) as typeof actual.runWithIdempotency,
+  };
+});
+
 const MODULES = import.meta.glob("./**/*.ts");
+const seedDealership = (tag: string, opts: Parameters<typeof seedDealershipWith>[2] = {}) => seedDealershipWith(MODULES, tag, opts);
 
-const PERMS = [
-  "create:sales", "view:sales", "edit:sales",
-  "view:vehicles", "create:vehicles", "edit:vehicles",
-  "view:customers", "create:customers",
-  "approve:requests",
-  "view:finance_applications", "create:finance_application",
-  "review:finance_application", "approve:finance_application",
-  "finalize:financed_deal", "confirm:finance_disbursement",
-  "verify:finance_documents", "register:vehicle_handover",
-  "register:expected_payment",
-  "manage:finance", "view:finance",
-  "view:commissions", "manage:commissions",
-  // The sales reports read the same deals this file completes, and SCRUM-30
-  // requires them to agree with the ledger about what one earned.
-  "view:reports",
-];
-
-const VEHICLE_PRICE = 20_000;
-const SUPPLIER_ENTITLEMENT = 15_000;
-const MARGIN = VEHICLE_PRICE - SUPPLIER_ENTITLEMENT;
-/** JOD is a three-decimal currency, so a major unit is 1,000 minor units. */
-const SCALE = 1_000;
-
-type Route = "THROUGH_DEALERSHIP" | "DIRECT_TO_SUPPLIER";
+test("SCRUM-880: finalization preserves original supplier entitlement", async () => {
+  for (const sourceCost of [128.0005, 128.001]) {
+    const s = await seedDealership(`880-original-${sourceCost}`);
+    await s.t.run(ctx => ctx.db.patch(s.vehicleId, { sourceCost }));
+    let applicationId: Id<"financeApplications"> | undefined;
+    const stop = new Error("SCRUM-880 ready to finalize");
+    await runDeal(s, {
+      route: "THROUGH_DEALERSHIP", finalize: true,
+      beforeFinalize: async id => { applicationId = id; throw stop; },
+    }).catch(error => { if (error !== stop) throw error; });
+    if (!applicationId) throw new Error("Fixture did not reach finalization");
+    const readyApplicationId = applicationId;
+    await payForwardBeforeFinalize(s, s.asUser, readyApplicationId);
+    const snapshot = () => s.t.run(async ctx => ({
+      vehicle: await ctx.db.get(s.vehicleId), application: await ctx.db.get(readyApplicationId),
+      sales: await ctx.db.query("sales").collect(), payables: await ctx.db.query("vehicleSupplierPayables").collect(),
+      events: await ctx.db.query("accountingEvents").collect(), journals: await ctx.db.query("journalEntries").collect(),
+      lines: await ctx.db.query("journalLines").collect(), commands: await ctx.db.query("commandIdempotency").collect(),
+    }));
+    const before = await snapshot();
+    const finalize = () => s.asUser.mutation(api.applications.finalizeDeal, {
+      orgId: s.orgId, applicationId: readyApplicationId, idempotencyKey: "880-original-entitlement",
+    });
+    if (sourceCost === 128.0005) {
+      await expect(finalize()).rejects.toMatchObject({ data: { code: "SUPPLIER_AMOUNT_PRECISION" } });
+      expect(await snapshot()).toEqual(before);
+    } else {
+      await finalize();
+      const payable = (await s.asApprover.query(api.sourcingPayables.list, { orgId: s.orgId }))
+        .find(row => "vehicleId" in row && row.vehicleId === s.vehicleId);
+      expect(payable?.amountDue).toBe(128.001);
+      expect(payable?.settlementAmountMinor).toBe(128001);
+      if (!payable) throw new Error("Completion did not create a payable");
+      await s.asApprover.mutation(api.sourcingPayables.markPaid, {
+        orgId: s.orgId, payableId: payable._id, expectedSettlementAmountMinor: 128001,
+        idempotencyKey: "880-original-payment",
+      });
+      const credit = await s.t.run(async ctx => {
+        const event = (await ctx.db.query("accountingEvents").collect())
+          .find(row => row.sourceId === payable._id && row.eventType === "SUPPLIER_PAYMENT_SETTLED");
+        const cash = (await ctx.db.query("chartOfAccounts").collect()).find(row => row.systemKey === "CASH_ON_HAND");
+        if (!event?.journalEntryId || !cash) throw new Error("Payment did not post");
+        return (await ctx.db.query("journalLines").collect())
+          .find(row => row.journalEntryId === event.journalEntryId && row.accountId === cash._id)?.creditMinor;
+      });
+      expect(credit).toBe(128001);
+    }
+  }
+});
 
 /**
- * A dealership with a live chart and an open period, one consigned car, and a
- * finance company. `sourceType: SOURCED` is what makes the car legally the
- * supplier's; `sourceCost` is his entitlement.
+ * SCRUM-447 D4: `sales.update` now refuses to cancel a sale that belongs to a
+ * financed deal ("cancel this deal from the deal screen"), so no public door
+ * leaves an application CLOSED behind a CANCELLED sale any more. Several tests
+ * here need exactly that LEGACY state as their precondition (a deal cancelled
+ * through the old sales door). This reproduces it faithfully: the sale's
+ * application link is lifted for the duration of the cancel and restored, so
+ * the sale teardown runs exactly as it did and every later assertion sees the
+ * same rows. It is setup for legacy data, NOT a supported door.
  */
-async function seedDealership(tag: string, opts: { sourceType?: "STOCK" | "SOURCED" } = {}) {
-  const t = convexTestWithComponents(schema, MODULES);
-  const orgId = await t.run((ctx) =>
-    ctx.db.insert("organizations", { name: `Financed ${tag}`, createdAt: Date.now() })
-  );
-  await t.run((ctx) =>
-    ctx.db.insert("subscriptions", {
-      orgId, plan: "professional", status: "active", createdAt: Date.now(), updatedAt: Date.now(),
-    })
-  );
-  const userId = await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: `${tag}_user`, email: `${tag}@example.com`, name: "Deal User" })
-  );
-  const approverId = await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: `${tag}_appr`, email: `${tag}.appr@example.com`, name: "Approver" })
-  );
-  const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", { orgId, name: "Owner", permissions: PERMS })
-  );
-  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
-  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId: approverId, roleId }));
-  await t.run((ctx) =>
-    ctx.db.insert("orgSettings", {
-      orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH", "BANK_TRANSFER"],
-    })
-  );
-
-  const asUser = t.withIdentity({ subject: `${tag}_user`, clerkId: `${tag}_user` });
-  const asApprover = t.withIdentity({ subject: `${tag}_appr`, clerkId: `${tag}_appr` });
-
-  await asUser.mutation(api.chartOfAccounts.initialize, { orgId });
-  const fiscalYear = new Date().getUTCFullYear();
-  await asUser.mutation(api.accountingPeriods.create, {
-    orgId,
-    startDate: Date.UTC(fiscalYear, 0, 1),
-    endDate: Date.UTC(fiscalYear, 11, 31, 23, 59, 59, 999),
-    fiscalYear, periodNumber: 1,
+async function legacyCancelSaleThroughSalesDoor(s: Seeded, saleId: unknown) {
+  const id = saleId as Id<"sales">;
+  const applicationId = await s.t.run(async (ctx) => {
+    const sale = await ctx.db.get(id);
+    const link = sale?.applicationId;
+    await ctx.db.patch(id, { applicationId: undefined });
+    return link;
   });
-  const period = (await asUser.query(api.accountingPeriods.list, { orgId }))[0];
-  await asUser.mutation(api.accountingPeriods.open, { orgId, periodId: period._id });
-
-  const customerId = await t.run((ctx) =>
-    ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: tag })
-  );
-  const customerStatusId = await t.run((ctx) =>
-    ctx.db.insert("orgCustomerStatuses", {
-      orgId,
-      label: "Eligible",
-      isActive: true,
-      order: 1,
-    })
-  );
-  const sourceType = opts.sourceType ?? "SOURCED";
-  const vehicleId = await t.run((ctx) =>
-    ctx.db.insert("vehicles", {
-      orgId, vin: `VINFIN${tag}`, make: "Kia", model: "Sportage", year: 2024, mileage: 10,
-      color: "Blue", fuelType: "Gasoline", transmission: "Automatic",
-      sellingPrice: VEHICLE_PRICE, status: "AVAILABLE",
-      ...(sourceType === "SOURCED"
-        ? { sourceType: "SOURCED" as const, sourcedFromName: "Amman Importer Co", sourceCost: SUPPLIER_ENTITLEMENT }
-        : { sourceType: "STOCK" as const, purchasePrice: SUPPLIER_ENTITLEMENT }),
-    })
-  );
-  const companyId = await t.run((ctx) =>
-    ctx.db.insert("financeCompanies", {
-      orgId, name: "Jordan Auto Finance", profitRate: 5, maxTermMonths: 60,
-      gracePeriodMonths: 0, isActive: true, adminFees: 0, defaultLtvPercent: 100,
-    })
-  );
-
-  return {
-    t,
-    orgId,
-    userId,
-    approverId,
-    customerId,
-    customerStatusId,
-    vehicleId,
-    companyId,
-    asUser,
-    asApprover,
-  };
+  await s.asApprover.mutation(api.sales.update, {
+    orgId: s.orgId,
+    saleId: id,
+    status: "CANCELLED" as const,
+  });
+  await s.t.run((ctx) => ctx.db.patch(id, { applicationId }));
 }
 
-type Seeded = Awaited<ReturnType<typeof seedDealership>>;
+/**
+ * SCRUM-411 P2-01: a deal whose deposit and contribution were paid onward to the
+ * finance company before the sale cannot be cancelled while that payment is on the
+ * books (`cancelApplication` refuses until it is reversed or reported returned).
+ * Takes every live payment on the deal back through the real mutation, as a manager
+ * would, and returns how many it reversed. A no-op for a deal that never owed one,
+ * so it is safe before any cancellation.
+ */
+async function takeForwardBack(s: Seeded, applicationId: unknown): Promise<number> {
+  const live = (
+    await s.t.run((ctx) => ctx.db.query("financeCompanyForwards").collect())
+  ).filter(
+    (f) =>
+      f.orgId === s.orgId &&
+      f.applicationId === applicationId &&
+      f.reversedAt === undefined &&
+      f.reversalRequestedAt === undefined
+  );
+  for (const forward of live) {
+    await s.asUser.mutation(api.financeCompanyForward.reverseFinanceCompanyForward, {
+      orgId: s.orgId,
+      applicationId: applicationId as Id<"financeApplications">,
+      forwardId: forward._id,
+      reason: "Deal is being cancelled; the payment to the finance company is taken back.",
+      idempotencyKey: crypto.randomUUID(),
+    });
+  }
+  return live.length;
+}
 
 /**
  * Walks a deal to APPROVED and, unless told otherwise, finalizes it.
@@ -173,7 +192,8 @@ type Seeded = Awaited<ReturnType<typeof seedDealership>>;
  */
 async function settleShortfallAsDealerAbsorbs(s: Seeded, applicationId: Id<"financeApplications">) {
   const app = await s.t.run((ctx) => ctx.db.get(applicationId));
-  const gap = app?.rawAppraisalGapMinor;
+  // SCRUM-766: the amount to allocate is the NET shortfall, not the gross gap.
+  const gap = app?.netShortfallMinor ?? app?.rawAppraisalGapMinor;
   if (app === null || gap === undefined || !(gap > 0)) return;
   if (
     app.gapResolution === "CUSTOMER_ABSORBS" ||
@@ -194,255 +214,6 @@ async function settleShortfallAsDealerAbsorbs(s: Seeded, applicationId: Id<"fina
     customerGapInstallmentToDealerMinor: 0,
     customerGapToFinanceCompanyMinor: 0,
   });
-}
-
-async function runDeal(
-  s: Seeded,
-  opts: {
-    route?: Route;
-    downPayment?: number;
-    finalize?: boolean;
-    /**
-     * What the finance company approved, in major units. Direct route only —
-     * it is the amount that reaches the supplier. Defaults to the vehicle
-     * price, which is the shape every pre-existing expectation assumes.
-     */
-    approvedAmount?: number;
-    /** A reservation deposit (عربون) held on the quote before the deal closes. */
-    deposit?: number;
-    /**
-     * Who takes the deposit.
-     *
-     * `releaseHeldDeposit` refuses to let the person who took a deposit be the one
-     * who refunds or forfeits it, so a case that ends in a refund has to have
-     * been taken by somebody else — the same segregation a real dealership runs.
-     */
-    depositTakenBy?: "user" | "approver";
-    /** A deposit taken AFTER the route was chosen — the ordering the route-time guard cannot see. */
-    depositAfterRoute?: number;
-    /**
-     * Every mode but CONFIGURED_FINANCE_COMPANY is refused a `companyId` by
-     * `quotes.saveQuote`, so these are the shapes where "is there an external
-     * financier?" cannot be answered by looking at that field.
-     */
-    mode?:
-      | "CONFIGURED_FINANCE_COMPANY"
-      | "INTERNAL_INSTALLMENT"
-      | "MANUAL_FINANCE_COMPANY"
-      | "LEASE";
-    /** The manual financier's name, which is the only identity that mode has. */
-    manualProviderName?: string;
-    /**
-     * The legacy shape: `mode` is optional on both the quote and the
-     * application, and `saveQuote` explicitly permits a `companyId` without
-     * one. Rows written before the field existed look exactly like this.
-     */
-    omitMode?: boolean;
-    depositResolution?: {
-      treatment: "APPLY_TO_DEALER_AMOUNT" | "APPLY_TO_TRANSACTION_SETTLEMENT" | "REFUND_TO_CUSTOMER" | "FORFEITED" | "OTHER";
-      reason?: string;
-      refundMethod?: "CASH" | "BANK_TRANSFER" | "CHEQUE" | "CARD";
-    };
-    /** Runs after the route is chosen and before the vehicle goes out. */
-    beforeHandover?: (applicationId: Id<"financeApplications">) => Promise<void>;
-    /** The legal invoice's date — THE recognition date (`financedSaleRecognitionDate`). Defaults to now. */
-    legalInvoiceDate?: number;
-    /** Runs after every prerequisite is on the record and immediately before `finalizeDeal`. */
-    beforeFinalize?: (applicationId: Id<"financeApplications">) => Promise<void>;
-  } = {}
-) {
-  const downPayment = opts.downPayment ?? 0;
-  const mode = opts.mode ?? "CONFIGURED_FINANCE_COMPANY";
-  const quoteId = await s.asUser.mutation(api.quotes.saveQuote, {
-    orgId: s.orgId,
-    customerId: s.customerId,
-    vehicleId: s.vehicleId,
-    vehiclePrice: VEHICLE_PRICE,
-    downPayment,
-    termMonths: 48,
-    mode,
-    ...(mode === "CONFIGURED_FINANCE_COMPANY"
-      ? {
-          companyId: s.companyId,
-          customerEligibilityStatusIds: [s.customerStatusId],
-        }
-      : {}),
-    ...(mode === "MANUAL_FINANCE_COMPANY" && opts.manualProviderName !== undefined
-      ? { manualProviderName: opts.manualProviderName }
-      : {}),
-    ...(mode === "MANUAL_FINANCE_COMPANY" ? { manualAdminFees: 0 } : {}),
-    totalFinancedAmount: VEHICLE_PRICE - downPayment,
-  });
-
-  if (opts.deposit) {
-    const taker = opts.depositTakenBy === "approver" ? s.asApprover : s.asUser;
-    await taker.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
-      orgId: s.orgId,
-      quoteId,
-      amount: opts.deposit,
-    });
-  }
-
-  const applicationId = await s.asUser.mutation(api.applications.createFromQuote, {
-    orgId: s.orgId,
-    quoteId,
-  });
-  if (opts.omitMode) {
-    await s.t.run(async (ctx) => {
-      await ctx.db.patch(quoteId, { mode: undefined });
-      await ctx.db.patch(applicationId, { quoteModeAtSubmission: undefined });
-    });
-  }
-  await s.asUser.mutation(api.applications.updateStatus, {
-    orgId: s.orgId, applicationId, status: "UNDER_REVIEW",
-  });
-  await s.asApprover.mutation(api.applications.updateStatus, {
-    orgId: s.orgId, applicationId, status: "APPROVED",
-  });
-
-  if (opts.route) {
-    await s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
-      orgId: s.orgId, applicationId, route: opts.route,
-    });
-  }
-
-  if (opts.depositAfterRoute) {
-    await s.asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
-      orgId: s.orgId,
-      quoteId,
-      amount: opts.depositAfterRoute,
-    });
-  }
-
-  // A financed deal settled through the dealership now has to carry the figures
-  // its settlement posts from: what the company approved, and therefore what it
-  // will actually remit. Finalization refuses without them. Before SCRUM-192
-  // every fixture here relied on the legacy no-quotation carve-out and the deal
-  // posted from the customer's financing principal instead — which is the defect,
-  // not the baseline.
-  //
-  // Recorded here because handover seals the approved amount, and skipped when
-  // the caller drives its own: `approveDealerPurchaseAmount` refuses to change a
-  // recorded approval, so seeding one would make that path unreachable.
-  const throughRouteNeedsEconomics =
-    opts.finalize !== false &&
-    mode === "CONFIGURED_FINANCE_COMPANY" &&
-    !opts.omitMode &&
-    opts.route !== "DIRECT_TO_SUPPLIER";
-  if (throughRouteNeedsEconomics) {
-    const alreadyApproved = await s.t.run(async (ctx) => {
-      const app = await ctx.db.get(applicationId);
-      return app?.approvedDealerPurchaseAmountMinor !== undefined;
-    });
-    if (!alreadyApproved) {
-      await s.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
-        orgId: s.orgId,
-        applicationId,
-        submittedQuotationMinor: VEHICLE_PRICE * SCALE,
-        source: "MANUAL_ENTRY",
-      });
-      await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-        orgId: s.orgId,
-        applicationId,
-        approvedAmountMinor: VEHICLE_PRICE * SCALE,
-        basis: "MANUAL",
-        notes: "Approved at the quotation.",
-      });
-    }
-  }
-
-  // Anything that must be on the record BEFORE the vehicle goes out.
-  //
-  // Handover seals the approved amount: `approveDealerPurchaseAmount` now
-  // refuses to change a recorded one afterwards, as `reopenApproval` and
-  // `recordAppraisal` already did. A case that needs a CORRECTION on the record
-  // — an override history, say — has to make it while the door is still open,
-  // which is also the only order an operator could achieve.
-  await opts.beforeHandover?.(applicationId);
-
-  // The stamp of the economics as they stand at this moment, taken from the
-  // deal payload the way a real screen gets it. Read rather than assumed:
-  // `beforeHandover` may have recorded an approval, and most callers here have
-  // not, so the stamp differs between cases.
-  await registerHandover(s.asUser, api, s.orgId, applicationId);
-  await s.asUser.mutation(api.applications.registerExpectedPayment, {
-    orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
-  });
-
-  // The legal invoice the car was sold under, and the deal's costs settled and
-  // checked. Together they are what `classifyDealAccounting` requires, and
-  // classification is what finalization requires. The single cost line carries a
-  // zero actual and is NOT deducted from the settlement — the shape the refusal
-  // message itself suggests for a deal the dealership bore no costs on — so the
-  // remittance stays the whole approval and these tests keep testing the supplier.
-  if (throughRouteNeedsEconomics) {
-    await s.asUser.mutation(api.financeDealCosts.recordLegalInvoice, {
-      orgId: s.orgId,
-      applicationId,
-      legalInvoiceAmountMinor: VEHICLE_PRICE * SCALE,
-      legalInvoiceNumber: `INV-${applicationId}`,
-      legalInvoiceDate: opts.legalInvoiceDate ?? Date.now(),
-      issuedTo: "FINANCE_COMPANY",
-    });
-    const feeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, { expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(),
-      orgId: s.orgId,
-      applicationId,
-      feeType: "OTHER_CLOSING_EXPENSE",
-      paidBy: "DEALER",
-      paidTo: "OTHER",
-      accountingTreatment: "SELLING_EXPENSE",
-      deductedFromSettlement: false,
-      actualAmountMinor: 0,
-      description: "The dealership bore no closing costs on this deal.",
-    });
-    await s.asUser.mutation(api.financeDealCosts.reconcileDealFee, {
-      orgId: s.orgId, feeId, notes: "Nothing to match.",
-    });
-    await s.asUser.mutation(api.financeDealCosts.classifyDealAccounting, {
-      orgId: s.orgId,
-      applicationId,
-      notes: "Invoice and settlement advice on file.",
-    });
-  }
-
-  // On the direct route the finance company's APPROVED amount is what reaches
-  // the supplier, so the dealership's claim on him is measured from it and
-  // `finalizeDeal` refuses without one.
-  //
-  // Approved AT the vehicle price, which is what every expectation in this file
-  // was written against: with `approved === salePrice` the claim is
-  // `salePrice − entitlement`, exactly as before, so this records a fact that
-  // was previously implicit rather than changing any deal's economics. The case
-  // where they DIFFER is the one that matters, and it is exercised through the
-  // real writers — `recordSubmittedQuotation` then `approveDealerPurchaseAmount`
-  // — rather than from here, because that is the path a real deal takes.
-  //
-  // Only `approvedDealerPurchaseAmountMinor` is written. The funding split is
-  // deliberately left alone: `assertDealerEconomicsRecorded` requires it only
-  // once a quotation is recorded, and tests that care about the contribution set
-  // it themselves — including the one that proves an UNRECORDED contribution
-  // withholds the headline instead of assuming zero.
-  // AFTER the `finalize: false` return, deliberately. A caller that stops short
-  // of finalizing is one that intends to drive the economics itself through the
-  // real writers, and `recordSubmittedQuotation` refuses to run once an approval
-  // exists — so seeding one here would make that path unreachable.
-  if (opts.finalize === false) return { quoteId, applicationId, saleId: null };
-
-  if (opts.route === "DIRECT_TO_SUPPLIER") {
-    await s.t.run(async (ctx) => {
-      await ctx.db.patch(applicationId, {
-        approvedDealerPurchaseAmountMinor: (opts.approvedAmount ?? VEHICLE_PRICE) * SCALE,
-      });
-    });
-  }
-
-  await opts.beforeFinalize?.(applicationId);
-  const saleId = await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
-    orgId: s.orgId,
-    applicationId,
-    ...(opts.depositResolution ? { depositResolution: opts.depositResolution } : {}),
-  });
-  return { quoteId, applicationId, saleId };
 }
 
 /**
@@ -502,6 +273,40 @@ const supplierClaimsOf = (s: Seeded) =>
   );
 
 describe("recording which way a financed consigned deal settles", () => {
+  // SCRUM-1017 (owner ruling 2026-11-26): this test used to flip the route to
+  // THROUGH_DEALERSHIP AFTER handover and expect the CLOSE to refuse for the
+  // missing first-payment proof. That flip is exactly the D-000009 bypass, so it
+  // is now refused at the flip itself and the route stays direct; the proof is
+  // never owed on a deal that was handed over direct.
+  test("a handover made on the direct route cannot be switched to through afterwards, so the first-payment proof cannot be bypassed", async () => {
+    const s = await seedDealership("route-proof-after-handover");
+    const { applicationId } = await runDeal(s, {
+      route: "DIRECT_TO_SUPPLIER", downPayment: 3_000, finalize: false,
+      beforeHandover: async (applicationId) => {
+        await s.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+          orgId: s.orgId, applicationId, submittedQuotationMinor: VEHICLE_PRICE * SCALE, source: "MANUAL_ENTRY",
+        });
+        await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+          orgId: s.orgId, applicationId, approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, 100, 3_000 * SCALE),
+          basis: "MANUAL", notes: "Approved at the quotation.",
+        });
+      },
+    });
+    const target = { orgId: s.orgId, applicationId };
+    expect(await s.asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target)).toMatchObject({
+      proof: { status: "NOT_APPLICABLE" },
+    });
+    await expect(
+      s.asUser.mutation(api.applications.setSupplierSettlementRoute, { ...target, route: "THROUGH_DEALERSHIP" })
+    ).rejects.toThrow(/already been handed over/i);
+    expect(await s.t.run((ctx) => ctx.db.get(applicationId))).toMatchObject({
+      status: "APPROVED", supplierSettlementRoute: "DIRECT_TO_SUPPLIER",
+    });
+    expect(await s.asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target)).toMatchObject({
+      proof: { status: "NOT_APPLICABLE" },
+    });
+  });
+
   test("the route is refused on dealership stock, which has no supplier to settle with", async () => {
     const s = await seedDealership("stock1", { sourceType: "STOCK" });
     const { applicationId } = await runDeal(s, { finalize: false });
@@ -745,58 +550,73 @@ describe("THROUGH_DEALERSHIP is unchanged by any of this", () => {
  * that was wrong rather than by the shape of its fix.
  */
 describe("a reservation deposit on the direct route", () => {
-  test("the route is refused while the deposit is unresolved, at the point of choosing", async () => {
+  test("a held deposit does not refuse the route: plan v3 forwards it to the finance company", async () => {
     const s = await seedDealership("dep0");
-    const { applicationId } = await runDeal(s, { deposit: 3_000, finalize: false });
+    // SCRUM-1017: both routes are chosen BEFORE handover, the last point a route
+    // can still change.
+    await runDeal(s, {
+      deposit: 3_000, finalize: false,
+      beforeHandover: async (applicationId) => {
+        // SCRUM-407 c21033 / SCRUM-411: the route used to be refused while a deposit
+        // was held, because the direct route bills the customer nothing for the car
+        // and the deposit had nowhere to land. Plan v3 gives it somewhere: the
+        // deposit is discharged at the sale and owed onward to the finance company
+        // (H), exactly as on the through route. So the payer alone decides, and both
+        // the screen's answer and the server's answer are "yes".
+        const view = await s.asUser.query(api.applications.get, { orgId: s.orgId, applicationId });
+        expect(view?.canSettleDirectToSupplier).toBe(true);
 
-    // Refused HERE rather than at finalization. On this route the dealership
-    // bills the customer nothing for the car, so the deposit always exceeds
-    // what it billed — and the treatments available are genuinely constrained:
-    // applying it to the settlement is refused once it exceeds the margin
-    // (ordinary, since deposits run 5-10% of price and consignment margins are
-    // often smaller), and refunding needs a method, the deposit permission and
-    // a different approver from whoever took it.
-    //
-    // Failing closed where the operator is choosing leaves them somewhere to
-    // go. Failing at finalization left them holding a deal they could neither
-    // complete nor unwind — which is what an earlier version of this PR did.
-    await expect(
-      s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
-        orgId: s.orgId, applicationId, route: "DIRECT_TO_SUPPLIER",
-      })
-    ).rejects.toThrow(/reservation deposit/i);
+        await expect(
+          s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
+            orgId: s.orgId, applicationId, route: "DIRECT_TO_SUPPLIER",
+          })
+        ).resolves.toBeDefined();
 
-    // The other route is unaffected: the customer is billed the gross there, so
-    // the deposit is simply absorbed by what they owe.
-    await expect(
-      s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
-        orgId: s.orgId, applicationId, route: "THROUGH_DEALERSHIP",
-      })
-    ).resolves.toBeDefined();
+        // And the other route is unaffected.
+        await expect(
+          s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
+            orgId: s.orgId, applicationId, route: "THROUGH_DEALERSHIP",
+          })
+        ).resolves.toBeDefined();
+      },
+    });
   });
 
-  test("a deposit taken AFTER the route was chosen is refused at finalization, in the same terms", async () => {
+  test("a deposit taken AFTER the route was chosen is paid onward to the finance company and the deal finalizes", async () => {
     const s = await seedDealership("dep2");
 
-    // The route-time guard cannot see this ordering: at the moment the route was
-    // chosen there was no deposit to refuse. `deposits.create` needs only
-    // VIEW_SALES and the vehicle is RESERVED rather than SOLD, so nothing stops
-    // one being taken afterwards.
-    //
-    // Without the matching guard at finalization the operator hit
-    // `resolveReservationDeposits`, whose message names five treatments — and
-    // this PR deleted the only UI that could supply any of them. That is exactly
-    // the stranding the route-time refusal exists to prevent, reached by the
-    // other door.
-    await expect(
-      runDeal(s, { route: "DIRECT_TO_SUPPLIER", depositAfterRoute: 3_000 })
-      // Pinned to wording unique to the FINALIZATION refusal. Two looser
-      // regexes both pass for the wrong reason: `/reservation deposit/i` also
-      // matches the pre-existing `resolveReservationDeposits` message, so it
-      // passes without the guard at all; and `/resolve the deposit/i` also
-      // matches the route-time refusal, so it would pass if this test's
-      // deposit were ever created before the route instead of after.
-    ).rejects.toThrow(/then finalize/i);
+    // `deposits.create` needs only VIEW_SALES and the vehicle is RESERVED rather
+    // than SOLD, so a deposit can still be taken after the route was chosen. The
+    // down payment equals it, because the deposit may not exceed the customer's
+    // first payment (DEPOSIT_EXCEEDS_FIRST_PAYMENT). `runDeal` records the
+    // payment to the finance company (H) before it finalizes, as finalize requires.
+    const { applicationId, saleId } = await runDeal(s, {
+      route: "DIRECT_TO_SUPPLIER",
+      downPayment: 3_000,
+      depositAfterRoute: 3_000,
+    });
+    expect(saleId).toBeTruthy();
+
+    // One payment, for exactly the deposit; no contribution is recorded on this deal.
+    const forwards = (await s.t.run((ctx) => ctx.db.query("financeCompanyForwards").collect())).filter(
+      (row) => row.orgId === s.orgId && row.applicationId === applicationId
+    );
+    expect(forwards).toHaveLength(1);
+    expect(forwards[0]!.amountMinor).toBe(3_000 * SCALE);
+    expect(forwards[0]!.depositPortionMinor).toBe(3_000 * SCALE);
+    expect(forwards[0]!.contributionPortionMinor).toBe(0);
+
+    // The hold is consumed once, as consideration for the car.
+    const deposits = await s.t.run((ctx) => ctx.db.query("deposits").collect());
+    expect(deposits.some((d) => d.orgId === s.orgId && d.status === "HELD")).toBe(false);
+
+    // The sale owes the finance company H (Cr AP-Finance) and the payment cleared
+    // it (Dr AP-Finance), so the account nets to nothing; the company still owes
+    // the dealership nothing, because it paid the supplier.
+    const posted = await ledgerBySystemKey(s);
+    expect(posted[SYSTEM_KEYS.ACCOUNTS_PAYABLE_FINANCE_COMPANIES] ?? 0).toBe(0);
+    expect(posted[SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_FINANCE_COMPANIES] ?? 0).toBe(0);
+    expect(posted[SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS]).toBe(MARGIN * SCALE);
   });
 
   test("a deposit reduces what the financier owes, and never becomes customer debt", async () => {
@@ -821,7 +641,7 @@ describe("a reservation deposit on the direct route", () => {
 
     // 20,000 invoiced, 3,000 already held, so 17,000 left to come.
     const receivable = await financeReceivableOf(s, applicationId);
-    expect(receivable?.originalAmountMinor).toBe((VEHICLE_PRICE - 3_000) * SCALE);
+    expect(receivable?.originalAmountMinor).toBe(VEHICLE_PRICE * SCALE /* SCRUM-435: the company sends the FULL approved amount */);
 
     // The hold is consumed exactly once, and the application row records it.
     const deposits = await s.t.run((ctx) => ctx.db.query("deposits").collect());
@@ -974,6 +794,9 @@ describe("cancelling a direct-settled financed deal", () => {
     const s = await seedDealership("can1");
     const { applicationId } = await runDeal(s, { route: "DIRECT_TO_SUPPLIER" });
 
+    // SCRUM-411 P2-01: a payment onward to the finance company would block the cancel;
+    // this deal holds no deposit and owes none, so there is nothing to take back.
+    expect(await takeForwardBack(s, applicationId)).toBe(0);
     await s.asUser.mutation(api.applications.cancelApplication, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, applicationId, reason: "Customer withdrew",
     });
@@ -1058,7 +881,9 @@ describe("an external financier the deal does not name with a companyId", () => 
 describe("a lease, which is external but has no provider identity", () => {
   test("is asked the settlement route before finalizing", async () => {
     const s = await seedDealership("lease1");
-    await expect(runDeal(s, { mode: "LEASE" })).rejects.toThrow(/record the settlement route/i);
+    // SCRUM-495: a lease can no longer be finalized at all, so it is refused the retired-mode message
+    // before it is ever asked the route question (was: /record the settlement route/i).
+    await expectRetiredDealMode(runDeal(s, { mode: "LEASE" }));
   });
 
   test("is refused the direct route, naming the missing provider as the reason", async () => {
@@ -1072,10 +897,20 @@ describe("a lease, which is external but has no provider identity", () => {
     ).rejects.toThrow(/leasing provider is not recorded/i);
   });
 
-  test("finalizes normally once it is told to settle through the dealership", async () => {
+  test("is refused at finalization even once it is told to settle through the dealership", async () => {
     const s = await seedDealership("lease3");
-    const { saleId } = await runDeal(s, { mode: "LEASE", route: "THROUGH_DEALERSHIP" });
-    expect(saleId).toBeTruthy();
+    // SCRUM-495: was "finalizes normally once it is told to settle through the dealership". A lease can
+    // no longer be finalized, so the same fully-prepared deal (route chosen, reconciled cost evidence) is
+    // refused with the retired-mode message and closes nothing.
+    await expectRetiredDealMode(
+      runDeal(s, {
+        mode: "LEASE",
+        route: "THROUGH_DEALERSHIP",
+        beforeFinalize: (applicationId) => recordReconciledZeroCost(s.asUser, api, s.orgId, applicationId),
+      })
+    );
+    const sales = await s.t.run((ctx) => ctx.db.query("sales").collect());
+    expect(sales).toHaveLength(0);
   });
 });
 
@@ -1146,29 +981,38 @@ describe("the screen's answer and the server's answer are the same answer", () =
     { name: "a lease", opts: { mode: "LEASE" as const }, direct: false },
     { name: "an internal installment", opts: { mode: "INTERNAL_INSTALLMENT" as const }, direct: false },
     { name: "a legacy deal with no mode but a finance company", opts: { omitMode: true }, direct: true },
-    // The payer is not the only thing that refuses this route. A held عربون
-    // does too, because the direct route bills the customer nothing for the car
-    // and the deposit has nowhere to land — so a screen that asks only "who
-    // pays?" offers an option the server rejects.
-    { name: "a deal holding a reservation deposit", opts: { deposit: 3_000 }, direct: false },
+    // A held عربون no longer refuses this route: plan v3 forwards it to the
+    // finance company with the contribution, so the payer alone decides and the
+    // screen and the server both say yes.
+    { name: "a deal holding a reservation deposit", opts: { deposit: 3_000 }, direct: true },
   ];
 
   for (const [index, c] of cases.entries()) {
     test(`${c.name}: get() and setSupplierSettlementRoute agree`, async () => {
       const s = await seedDealership(`agree${index}`);
-      const { applicationId } = await runDeal(s, { ...c.opts, finalize: false });
+      // SCRUM-1017: the route is fixed once the vehicle is handed over, and
+      // `runDeal` hands over before it returns, so the comparison is made at the
+      // point a route can still be chosen: just before handover. A deal that
+      // `runDeal` returns early (no handover at all) is checked after it.
+      const check = async (applicationId: Id<"financeApplications">) => {
+        const view = await s.asUser.query(api.applications.get, { orgId: s.orgId, applicationId });
+        expect(view?.canSettleDirectToSupplier).toBe(c.direct);
 
-      const view = await s.asUser.query(api.applications.get, { orgId: s.orgId, applicationId });
-      expect(view?.canSettleDirectToSupplier).toBe(c.direct);
-
-      const attempt = s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
-        orgId: s.orgId, applicationId, route: "DIRECT_TO_SUPPLIER",
+        const attempt = s.asUser.mutation(api.applications.setSupplierSettlementRoute, {
+          orgId: s.orgId, applicationId, route: "DIRECT_TO_SUPPLIER",
+        });
+        if (c.direct) {
+          await expect(attempt).resolves.toBeDefined();
+        } else {
+          await expect(attempt).rejects.toThrow();
+        }
+      };
+      let checked = false;
+      const { applicationId } = await runDeal(s, {
+        ...c.opts, finalize: false,
+        beforeHandover: async (id) => { checked = true; await check(id); },
       });
-      if (c.direct) {
-        await expect(attempt).resolves.toBeDefined();
-      } else {
-        await expect(attempt).rejects.toThrow();
-      }
+      if (!checked) await check(applicationId);
     });
   }
 });
@@ -1312,7 +1156,7 @@ describe("the deal cockpit query", () => {
     const s = await seedDealership("cockpitDisputed");
     const { applicationId } = await runDeal(s, { route: "DIRECT_TO_SUPPLIER", finalize: true });
     const claim = (await supplierClaimsOf(s)).find((row) => row.status !== "CANCELLED")!;
-    await s.asUser.mutation(api.supplierReceivables.setDisputed, {
+    await s.asUser.mutation(api.supplierReceivables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       receivableId: claim._id,
       disputed: true,
@@ -1471,13 +1315,14 @@ describe("the deal cockpit query", () => {
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: APPROVED * SCALE,
+      approvedAmountMinor: APPROVED * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(APPROVED * SCALE, 90),
       basis: "MANUAL",
       notes: "Approved below the quotation.",
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
 
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
     await s.asUser.mutation(api.applications.confirmSupplierDisbursement, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
@@ -2545,11 +2390,7 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
     const first = await runDeal(s, { route: "DIRECT_TO_SUPPLIER", finalize: true });
 
     // Cancelled before any receipt, so the supplier-paid guard does not fire.
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: first.saleId as never,
-      status: "CANCELLED" as const,
-    });
+    await legacyCancelSaleThroughSalesDoor(s, first.saleId as never);
 
     // The financier leg of the DEAD deal is then closed. This ordering is the
     // reachable one: `sales.update` refuses to cancel a sale whose supplier
@@ -2691,6 +2532,91 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
   });
 
   /**
+   * SCRUM-571 D-43: the direct route has no settlement plan and so no gap, but the
+   * customer can still owe the dealership its own charges on the canonical invoice.
+   * That balance holds the deal open; paying it, with the sale's journal POSTED,
+   * releases it.
+   */
+  test("a direct-route deal is not settled while the customer's invoice is open (SCRUM-571 D-43)", async () => {
+    const s = await seedDealership("directCustomerOwes");
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.vehicleId as never, { sourceCost: VEHICLE_PRICE });
+    });
+    const { applicationId } = await runDeal(s, { route: "DIRECT_TO_SUPPLIER", finalize: true });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(applicationId, {
+        approvedDealerPurchaseAmountMinor: VEHICLE_PRICE * SCALE,
+        dealerContributionMinor: 0,
+      });
+    });
+    await s.asUser.mutation(api.applications.confirmSupplierDisbursement, { idempotencyKey: crypto.randomUUID(),
+      orgId: s.orgId,
+      applicationId,
+      disbursedAmountMinor: VEHICLE_PRICE * SCALE,
+    });
+    expect(stageOf(await cockpitOf(s, applicationId), "SETTLEMENT")).toBe("COMPLETE"); // control
+
+    // The customer owes 50 on the sale's invoice, and the sale's journal is POSTED.
+    const owed = 50 * SCALE;
+    const receivableId = await s.t.run(async (ctx) => {
+      const app = (await ctx.db.get(applicationId))!;
+      const sale = (await ctx.db.get(app.finalizedSaleId!))!;
+      await ctx.db.patch(sale.canonicalReceivableDocumentId!, { originalAmountMinor: owed, status: "OPEN" });
+      await seedSaleCompletedPosting(ctx, { orgId: s.orgId, saleId: sale._id, userId: s.userId });
+      return sale.canonicalReceivableDocumentId!;
+    });
+    expect(stageOf(await cockpitOf(s, applicationId), "SETTLEMENT")).not.toBe("COMPLETE");
+
+    await s.t.run((ctx) => payInvoice(ctx, { orgId: s.orgId, userId: s.userId, receivableId, amountMinor: owed }));
+    expect(stageOf(await cockpitOf(s, applicationId), "SETTLEMENT")).toBe("COMPLETE");
+  });
+
+  /**
+   * SCRUM-571 D-48, end to end through the REAL `finalizeDeal`: an organization with
+   * NO chart of accounts (Free/Starter) can never post its SALE_COMPLETED, so the
+   * sale snapshots `glPostingRequired: false` and the customer's paid invoice must
+   * read CLOSED — not UNKNOWN for want of a posting that cannot exist.
+   */
+  test("a no-chart organization's financed deal reads its paid customer invoice CLOSED (SCRUM-571 D-48)", async () => {
+    const s = await seedDealership("noChartFinalize", { chart: false });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(s.vehicleId as never, { sourceCost: VEHICLE_PRICE });
+    });
+    const { applicationId } = await runDeal(s, { route: "DIRECT_TO_SUPPLIER", finalize: true });
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(applicationId, {
+        approvedDealerPurchaseAmountMinor: VEHICLE_PRICE * SCALE,
+        dealerContributionMinor: 0,
+      });
+    });
+    await s.asUser.mutation(api.applications.confirmSupplierDisbursement, { idempotencyKey: crypto.randomUUID(),
+      orgId: s.orgId,
+      applicationId,
+      disbursedAmountMinor: VEHICLE_PRICE * SCALE,
+    });
+
+    // The premise: no chart, so the sale was completed with no ledger to post to.
+    const owed = 50 * SCALE;
+    const receivableId = await s.t.run(async (ctx) => {
+      const app = (await ctx.db.get(applicationId))!;
+      const sale = (await ctx.db.get(app.finalizedSaleId!))!;
+      expect(sale.glPostingRequired).toBe(false);
+      // A dealer charge, so the invoice is non-zero and the posting proof would matter.
+      await ctx.db.patch(sale.canonicalReceivableDocumentId!, { originalAmountMinor: owed, status: "OPEN" });
+      return sale.canonicalReceivableDocumentId!;
+    });
+    const open = await cockpitOf(s, applicationId);
+    expect(open!.customerInvoiceState).toBe("OPEN");
+    expect(stageOf(open, "SETTLEMENT")).not.toBe("COMPLETE");
+
+    await s.t.run((ctx) => payInvoice(ctx, { orgId: s.orgId, userId: s.userId, receivableId, amountMinor: owed }));
+    const paid = await cockpitOf(s, applicationId);
+    expect(paid!.customerInvoiceState).toBe("CLOSED");
+    expect(paid!.money!.customerInvoice).toEqual({ state: "CLOSED", outstandingMinor: 0, currency: "JOD" });
+    expect(stageOf(paid, "SETTLEMENT")).toBe("COMPLETE");
+  });
+
+  /**
    * OP-F3 follow-through. A stored amount this currency cannot represent must
    * mark ONE row unknown, not reject the query — `dealCockpit` is the whole
    * screen, and Convex accepts NaN as a `v.number()`, which the admin raw-JSON
@@ -2738,8 +2664,8 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
    * The cockpit made it worse rather than better: judging the same row in minor
    * units it reported the supplier SETTLED while the payables screen and the
    * aging report reported PARTIALLY_PAID forever. Two screens, one supplier,
-   * opposite answers about whether he had been paid. Both sides of the
-   * comparison now agree.
+   * opposite answers about whether he had been paid. New instalments now
+   * accumulate in integer minor units, so both readers see a canonical total.
    */
   test("a payable paid in instalments that do not sum exactly is settled on both surfaces", async () => {
     const s = await seedDealership("payableResidue");
@@ -2767,8 +2693,8 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
     }
 
     const after = await s.t.run(async (ctx) => await ctx.db.get(payable._id));
-    // The residue is real; what must not happen is treating it as a debt.
-    expect(after!.amountPaid).not.toBe(4.44);
+    // Persist the exact representable total; do not create a legacy residue.
+    expect(after!.amountPaid).toBe(4.44);
     expect(after!.status).toBe("PAID");
     // And the settled timestamp must exist on a row that reports itself settled.
     expect(after!.paidAt).toBeDefined();
@@ -2796,15 +2722,18 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
       )!
     );
 
+    const before = await s.t.run(async (ctx) => await ctx.db.get(payable._id));
     await expect(
       s.asApprover.mutation(api.sourcingPayables.recordPartialPayment, { idempotencyKey: crypto.randomUUID(),
         orgId: s.orgId,
         payableId: payable._id,
         amount: 0.0005,
       })
-      // Matched on the message: a bare `rejects.toThrow()` would also pass on an
-      // authorization or not-found failure, and prove nothing about the guard.
-    ).rejects.toThrow(/finer than the currency/i);
+      // Match the precision code so an authorization or not-found failure
+      // cannot stand in for the currency-scale guard.
+    ).rejects.toThrow(/SUPPLIER_AMOUNT_PRECISION/);
+    const after = await s.t.run(async (ctx) => await ctx.db.get(payable._id));
+    expect(after).toEqual(before);
   });
 
 
@@ -2890,11 +2819,7 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
         dealerContributionMinor: 0,
       });
     });
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: saleId as never,
-      status: "CANCELLED" as const,
-    });
+    await legacyCancelSaleThroughSalesDoor(s, saleId as never);
 
     const profit = (await cockpitOf(s, applicationId))!.money!.managementProfit;
     expect(profit.available).toBe(false);
@@ -2911,9 +2836,8 @@ describe("settlement derived from sale-time facts, in integer minor units", () =
    */
   test("a foreign-currency deposit is not summed into the customer's total", async () => {
     const s = await seedDealership("foreignDeposit");
-    // THROUGH_DEALERSHIP because the direct route refuses to be chosen while an
-    // unresolved reservation deposit is held — and the deposit is the point of
-    // this test. It is also the route the mockup depicts.
+    // THROUGH_DEALERSHIP: the route the mockup depicts, and the one this
+    // deposit-reading test was written against.
     const { applicationId } = await runDeal(s, {
       route: "THROUGH_DEALERSHIP",
       finalize: false,
@@ -2983,7 +2907,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: approvedAmount * SCALE,
+      approvedAmountMinor: approvedAmount * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(approvedAmount * SCALE, 100),
       basis: "MANUAL",
       notes: `Approved at ${approvedAmount}.`,
     });
@@ -3006,6 +2930,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
 
   test("a supplier paid exactly his entitlement owes nothing, and no claim is opened", async () => {
     const { s, applicationId } = await directDealApprovedAt("s30Exact", SUPPLIER_ENTITLEMENT);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
 
     // He received 15,000 and was owed 15,000. A claim for anything at all would
@@ -3022,6 +2947,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
   test("a supplier paid 3,000 above his entitlement owes exactly 3,000, not the 5,000 dealer margin", async () => {
     const APPROVED = 18_000;
     const { s, applicationId } = await directDealApprovedAt("s30Excess", APPROVED);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
 
     // The excess that genuinely reached him.
@@ -3054,6 +2980,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
         customerGapInstallmentToDealerMinor: 800 * SCALE,
       });
     });
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
 
     // Unmoved by the customer's payment. This is the case that shows the old
@@ -3081,6 +3008,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
   test("a dealership contribution moves its own profit, never the supplier's debt", async () => {
     const APPROVED = 18_000;
     const { s, applicationId } = await directDealApprovedAt("s30Contribution", APPROVED);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
 
     const before = await claimDueOf(s);
@@ -3111,6 +3039,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
   test("a receipt above the corrected claim is refused — the old claim was 2,000 larger", async () => {
     const APPROVED = 18_000;
     const { s, applicationId } = await directDealApprovedAt("s30Overpay", APPROVED);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
 
     const claim = (await supplierClaimsOf(s)).find((r) => r.status !== "CANCELLED")!;
@@ -3139,6 +3068,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
   test("a partial receipt leaves the remainder outstanding, against the corrected claim", async () => {
     const APPROVED = 18_000;
     const { s, applicationId } = await directDealApprovedAt("s30Partial", APPROVED);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
 
     const claim = (await supplierClaimsOf(s)).find((r) => r.status !== "CANCELLED")!;
@@ -3158,6 +3088,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
   test("cancelling the deal reverses the corrected claim in both the GL and the subledger", async () => {
     const APPROVED = 18_000;
     const { s, applicationId } = await directDealApprovedAt("s30Cancel", APPROVED);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     const saleId = await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -3168,11 +3099,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
       (APPROVED - SUPPLIER_ENTITLEMENT) * SCALE
     );
 
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: saleId as never,
-      status: "CANCELLED" as const,
-    });
+    await legacyCancelSaleThroughSalesDoor(s, saleId as never);
 
     // The subledger claim is withdrawn...
     const claims = await supplierClaimsOf(s);
@@ -3189,6 +3116,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
   test("the cockpit reports the same economic state the subledger and the GL hold", async () => {
     const APPROVED = 18_000;
     const { s, applicationId } = await directDealApprovedAt("s30Reconcile", APPROVED);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
     await s.asUser.mutation(api.applications.confirmSupplierDisbursement, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
@@ -3231,7 +3159,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
       s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: s.orgId,
         applicationId,
-        approvedAmountMinor: 14_000 * SCALE,
+        approvedAmountMinor: 14_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(14_000 * SCALE, 100),
         basis: "MANUAL",
         notes: "Below the supplier's entitlement.",
       })
@@ -3254,7 +3182,7 @@ describe("the supplier is never made debtor for money that did not reach him", (
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: 14_000 * SCALE,
+      approvedAmountMinor: 14_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(14_000 * SCALE, 100),
       basis: "MANUAL",
       notes: "Approved before the route was chosen.",
     });
@@ -3396,20 +3324,24 @@ describe("cancelling a deal whose financing evidence cannot be read", () => {
     ).rejects.toThrow(/isn't possible to confirm whether the finance company has already paid/i);
   });
 
-  test("a readable application with nothing paid still cancels normally", async () => {
+  test("a readable application with nothing paid is refused only by the financed-deal rule", async () => {
     // The control. Without it the three refusals above are equally satisfied by
     // a guard that refuses every cancellation, which would be its own defect.
     const s = await seedDealership("cancelReadableClean");
     const { saleId } = await runDeal(s, { route: "DIRECT_TO_SUPPLIER", finalize: true });
 
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: saleId as never,
-      status: "CANCELLED" as const,
-    });
+    // SCRUM-447 D4: the payment locks above pass, and the financed-deal refusal
+    // then applies — the sale is cancelled from the deal, never on its own.
+    await expect(
+      s.asApprover.mutation(api.sales.update, {
+        orgId: s.orgId,
+        saleId: saleId as never,
+        status: "CANCELLED" as const,
+      })
+    ).rejects.toThrow(/cancel this deal from the deal screen/i);
 
     const sale = (await s.t.run((ctx) => ctx.db.get(saleId as never))) as { status: string };
-    expect(sale.status).toBe("CANCELLED");
+    expect(sale.status).toBe("COMPLETED");
   });
 });
 
@@ -3451,7 +3383,7 @@ describe("the claim cannot be reopened through a second door", () => {
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: 18_000 * SCALE,
+      approvedAmountMinor: 18_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(18_000 * SCALE, 100),
       basis: "MANUAL",
       notes: "Approved in the deal's pinned currency.",
     });
@@ -3559,7 +3491,7 @@ describe("automatic commission is based on recognized earnings, not the commerci
   const RATE_PERCENT = 10;
 
   async function directDealCommissionedAt(tag: string, approvedAmount: number) {
-    const s = await seedDealership(tag);
+    const s = await seedDealership(tag, { commissionMode: "AUTO_MEMBER" });
     await s.t.run(async (ctx) => {
       await ctx.db.patch(s.companyId, { defaultLtvPercent: 100 });
       // The salesperson earns a straight percentage of the deal's margin.
@@ -3582,12 +3514,13 @@ describe("automatic commission is based on recognized earnings, not the commerci
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: approvedAmount * SCALE,
+      approvedAmountMinor: approvedAmount * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(approvedAmount * SCALE, 100),
       basis: "MANUAL",
       notes: `Approved at ${approvedAmount}.`,
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     const saleId = await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -3650,7 +3583,7 @@ describe("automatic commission is based on recognized earnings, not the commerci
     // collects the gross and the customer is contractually liable for the whole
     // sale price, so the spread over the entitlement genuinely IS recognized —
     // and this deal must be untouched by the change.
-    const s = await seedDealership("s30CommissionThrough");
+    const s = await seedDealership("s30CommissionThrough", { commissionMode: "AUTO_MEMBER" });
     await s.t.run(async (ctx) => {
       const membership = (await ctx.db.query("memberships").collect()).find(
         (m) => m.orgId === s.orgId && m.userId === s.userId
@@ -3702,12 +3635,13 @@ describe("the sales reports reconcile to the ledger on a financed direct deal", 
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: approvedAmount * SCALE,
+      approvedAmountMinor: approvedAmount * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(approvedAmount * SCALE, 100),
       basis: "MANUAL",
       notes: `Approved at ${approvedAmount}.`,
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
     return s;
   }
@@ -3721,6 +3655,7 @@ describe("the sales reports reconcile to the ledger on a financed direct deal", 
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     // What the ledger recognized.
     expect(report.totalProfit).toBe(3_000);
@@ -3742,6 +3677,7 @@ describe("the sales reports reconcile to the ledger on a financed direct deal", 
       orgId: s.orgId,
       ...range(),
     });
+    if (!perf) throw new Error("report withheld");
 
     const row = perf.find((r: { totalProfit: number }) => r.totalProfit !== 0) ?? perf[0];
     expect(row.totalProfit).toBe(3_000);
@@ -3759,6 +3695,7 @@ describe("the sales reports reconcile to the ledger on a financed direct deal", 
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
     expect(report.totalProfit).toBe(VEHICLE_PRICE - SUPPLIER_ENTITLEMENT);
   });
 });
@@ -3797,9 +3734,9 @@ describe("financed direct evidence that has gone missing fails closed", () => {
      * in which `recalculateCommission` is legitimately reachable later, because
      * nothing was computed and nothing was accrued.
      */
-    opts: { manualCommission?: boolean } = {}
+    opts: { manualCommission?: boolean; autoCommission?: boolean } = {}
   ) {
-    const s = await seedDealership(tag);
+    const s = await seedDealership(tag, { commissionMode: opts.autoCommission ? "AUTO_MEMBER" : undefined });
     await s.t.run(async (ctx) => {
       await ctx.db.patch(s.companyId, { defaultLtvPercent: 100 });
       const membership = (await ctx.db.query("memberships").collect()).find(
@@ -3826,12 +3763,13 @@ describe("financed direct evidence that has gone missing fails closed", () => {
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: approvedAmount * SCALE,
+      approvedAmountMinor: approvedAmount * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(approvedAmount * SCALE, 100),
       basis: "MANUAL",
       notes: `Approved at ${approvedAmount}.`,
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     const saleId = (await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -3976,13 +3914,14 @@ describe("financed direct evidence that has gone missing fails closed", () => {
    * contradiction: the home KPI said 5,000 and the P&L said 3,000 for the same
    * deal, in the same period.
    */
-  test("the dashboard and the sales report state the same profit for one deal", async () => {
-    const { s } = await financedDirectSale("s30DashAgrees", 18_000);
+  test("the report uses deal-page management net while the dashboard retains accounting margin", async () => {
+    const { s } = await financedDirectSale("s30DashAgrees", 18_000, { autoCommission: true });
 
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
     const dash = (await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId,
       timeRange: "ALL_TIME",
@@ -3995,6 +3934,7 @@ describe("financed direct evidence that has gone missing fails closed", () => {
 
     // The premise, asserted so this cannot pass by both being wrong together.
     expect(report.totalProfit).toBe(3_000);
+    expect(report.sales[0].netProfitAfterCommissions).toBe(2_700);
     expect(dashProfit).toBe(3_000);
     expect(dashRevenue).toBe(3_000);
     // Specifically not the commercial spread, which is what it published.
@@ -4007,7 +3947,9 @@ describe("financed direct evidence that has gone missing fails closed", () => {
     // dashboard was publishing a confident 5,000 for it.
     const { s, saleId } = await financedDirectSale("s30DashUnknown", 18_000);
     await s.t.run(async (ctx) => {
-      await ctx.db.patch(saleId, { consignedMarginMinor: undefined });
+      // Both records of the earning: the plan-v3 completion also freezes the
+      // ledger's own net, and a legacy row never carried it.
+      await ctx.db.patch(saleId, { consignedMarginMinor: undefined, financedNetRevenue: undefined });
     });
 
     const dash = (await s.asUser.query(api.dashboard.stats, {
@@ -4070,6 +4012,7 @@ describe("financed direct evidence that has gone missing fails closed", () => {
       await ctx.db.patch(saleId, {
         saleDate: Date.now() - FORTY_FIVE_DAYS,
         consignedMarginMinor: undefined,
+        financedNetRevenue: undefined,
       });
     });
 
@@ -4123,11 +4066,12 @@ describe("financed direct evidence that has gone missing fails closed", () => {
           supplierSettlementRoute: undefined,
           consignedMarginMinor: undefined,
           consignedMarginCurrency: undefined,
+          financedNetRevenue: undefined,
         } as never);
       }
 
       // The state the fallback is reached from: no recorded earning at all.
-      await ctx.db.patch(saleId, { consignedMarginMinor: undefined });
+      await ctx.db.patch(saleId, { consignedMarginMinor: undefined, financedNetRevenue: undefined });
     });
 
     // MONTH, deliberately, and not ALL_TIME: with no lower bound the query
@@ -4186,13 +4130,14 @@ describe("financed direct evidence that has gone missing fails closed", () => {
           supplierSettlementRoute: undefined,
           consignedMarginMinor: undefined,
           consignedMarginCurrency: undefined,
+          financedNetRevenue: undefined,
         } as never);
       };
 
       // The deal user: 1,000 of complete earnings, plus one deal whose earning
       // cannot be established at all.
       await ownedSale(1_000, s.userId, "A");
-      await ctx.db.patch(saleId, { consignedMarginMinor: undefined });
+      await ctx.db.patch(saleId, { consignedMarginMinor: undefined, financedNetRevenue: undefined });
       // The approver: 900, and every dinar of it accounted for.
       await ownedSale(900, s.approverId, "B");
 
@@ -4225,7 +4170,7 @@ describe("financed direct evidence that has gone missing fails closed", () => {
     // Approved AT the entitlement, so the honest commission is 0 and no accrual
     // was posted — which is exactly the state `recalculateCommission` exists to
     // repair, and therefore the state in which it is reachable at all.
-    const { s, saleId } = await financedDirectSale("s30Erased", SUPPLIER_ENTITLEMENT);
+    const { s, saleId } = await financedDirectSale("s30Erased", SUPPLIER_ENTITLEMENT, { autoCommission: true });
 
     await s.t.run(async (ctx) => {
       // What `/admin`'s raw-JSON editor does to a completed sale, and what every
@@ -4300,7 +4245,7 @@ describe("financed direct evidence that has gone missing fails closed", () => {
     // The rate is set AFTER completion, so the sale completes at a commission of
     // 0 and accrues nothing — which is the only state `recalculateCommission`
     // will act on, and the same state the financed case above is tested in.
-    const s = await seedDealership("s30CashDirect");
+    const s = await seedDealership("s30CashDirect", { commissionMode: "AUTO_MEMBER" });
 
     // Straight through sales.create rather than runDeal, which only builds
     // financed deals — and this is the one shape that must NOT be financed.
@@ -4345,21 +4290,23 @@ describe("financed direct evidence that has gone missing fails closed", () => {
     expect(sale.commissionAmount).toBe(500);
   });
 
-  test("the sales report withholds the profit it cannot establish instead of publishing 5,000", async () => {
-    const { s, saleId } = await financedDirectSale("s30ReportErased", 18_000);
+  test("the report excludes unknown revenue while its row matches the deal-page net backed by the live claim", async () => {
+    const { s, saleId } = await financedDirectSale("s30ReportErased", 18_000, { autoCommission: true });
     await s.t.run(async (ctx) => {
-      await ctx.db.patch(saleId, { consignedMarginMinor: undefined });
+      await ctx.db.patch(saleId, { consignedMarginMinor: undefined, financedNetRevenue: undefined });
     });
 
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     const row = report.sales.find((r: { _id: string }) => r._id === saleId)!;
     // UNKNOWN, and distinguishable from zero — a sale that earned nothing and a
     // sale whose earning is unknown are different answers to the owner.
-    expect(row.netProfit).toBeNull();
+    expect(row.netProfit).toBe(3_000);
+    expect(row.netProfitAfterCommissions).toBe(2_700);
     expect(row.recognizedRevenue).toBeNull();
     expect(row.netProfit).not.toBe(VEHICLE_PRICE - SUPPLIER_ENTITLEMENT);
 
@@ -4374,13 +4321,14 @@ describe("financed direct evidence that has gone missing fails closed", () => {
   test("salesperson performance does not rank a rep on an earning nobody can substantiate", async () => {
     const { s, saleId } = await financedDirectSale("s30PerfErased", 18_000);
     await s.t.run(async (ctx) => {
-      await ctx.db.patch(saleId, { consignedMarginMinor: undefined });
+      await ctx.db.patch(saleId, { consignedMarginMinor: undefined, financedNetRevenue: undefined });
     });
 
     const perf = await s.asUser.query(api.reports.getSalespersonPerformance, {
       orgId: s.orgId,
       ...range(),
     });
+    if (!perf) throw new Error("report withheld");
 
     const row = perf[0]!;
     expect(row.totalProfit).toBe(0);
@@ -4393,13 +4341,16 @@ describe("financed direct evidence that has gone missing fails closed", () => {
 
   test("an intact financed direct sale is unaffected by any of this", async () => {
     // The whole point of the guard is that it fires on absence and nothing else.
-    const { s } = await financedDirectSale("s30Intact", 18_000);
+    const { s } = await financedDirectSale("s30Intact", 18_000, { autoCommission: true });
 
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
+    // Base profit adds back the deal page's 300 commission.
     expect(report.totalProfit).toBe(3_000);
+    expect(report.sales[0].netProfitAfterCommissions).toBe(2_700);
     expect(report.unknownMarginSaleCount).toBe(0);
   });
 });
@@ -4444,12 +4395,13 @@ describe("a settlement advice that contradicts the approval", () => {
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: approvedAmount * SCALE,
+      approvedAmountMinor: approvedAmount * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(approvedAmount * SCALE, 100),
       basis: "MANUAL",
       notes: `Approved at ${approvedAmount}.`,
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     const saleId = await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -5017,7 +4969,7 @@ describe("a settlement advice that contradicts the approval", () => {
           await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
             orgId: s.orgId,
             applicationId: id,
-            approvedAmountMinor: amount * SCALE,
+            approvedAmountMinor: amount * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(amount * SCALE, 100),
             basis: "MANUAL",
             notes: `Approved at ${amount}.`,
           });
@@ -5026,6 +4978,7 @@ describe("a settlement advice that contradicts the approval", () => {
         await settleShortfallAsDealerAbsorbs(s, id);
       },
     });
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
     await s.asUser.mutation(api.applications.confirmSupplierDisbursement, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
@@ -5061,6 +5014,19 @@ describe("a settlement advice that contradicts the approval", () => {
     const detail = await s.asUser.query(api.applications.get, { orgId: s.orgId, applicationId });
     const cockpitView = await cockpit(s, applicationId);
     const log = await s.asUser.query(api.applications.getLog, { orgId: s.orgId, applicationId });
+    // SCRUM-407's closing-readiness verdict: served to this caller with every
+    // figure withheld and every reason replaced by a plain sentence.
+    const closingReadiness = await s.asUser.query(api.applications.getClosingReadiness, { orgId: s.orgId, applicationId });
+    expect(closingReadiness.moneyWithheld).toBe(true);
+    // SCRUM-54's receipt-bank picker is a public application query too, so it is scanned like the rest.
+    // This caller lacks confirm:finance_disbursement, so the door is expected to refuse; the refusal
+    // is scanned as the response, and a non-refusal would be scanned for leaks like any other payload.
+    const disbursementBankOptions = await s.asUser
+      .query(api.applications.listDisbursementBankOptions, { orgId: s.orgId, applicationId })
+      .catch((error: unknown) => ({ refusal: error instanceof Error ? error.message : String(error) }));
+    expect(disbursementBankOptions).toEqual({
+      refusal: expect.stringContaining("confirm:finance_disbursement"),
+    });
     const handoverToken = await s.asUser.query(api.applications.handoverStamp, {
       orgId: s.orgId,
       applicationId,
@@ -5077,6 +5043,32 @@ describe("a settlement advice that contradicts the approval", () => {
       api.financingEconomics.suggestQuotationForApplication,
       { orgId: s.orgId, applicationId }
     );
+    // SCRUM-404's creation-time preview. Its door is `quotes.get`'s
+    // (`view:customers`), which this sales-only fixture does not hold, so it
+    // refuses — and a refusal is swept like any other response.
+    const dealQuoteId = await s.t.run(
+      async (ctx) => (await ctx.db.get(applicationId as Id<"financeApplications">))!.quoteId
+    );
+    const creationPreview = await s.asUser
+      .query(api.financingEconomics.previewCreationQuotation, {
+        orgId: s.orgId,
+        quoteId: dealQuoteId,
+      })
+      .catch((error: unknown) => ({
+        refusal: error instanceof Error ? error.message : String(error),
+      }));
+
+    // SCRUM-766 PR-C: the supplier terms behind a supplier concession. Finance-tier
+    // (`view:finance`), which this sales-only fixture does not hold, so it refuses -
+    // and a refusal is swept like any other response.
+    const supplierConcessionBasisDoor = await s.asUser
+      .query(api.financingEconomics.supplierConcessionBasis, {
+        orgId: s.orgId,
+        applicationId,
+      })
+      .catch((error: unknown) => ({
+        refusal: error instanceof Error ? error.message : String(error),
+      }));
 
     // ANTI-VACUITY. Every door must have actually returned this deal. An empty
     // page or a null document contains no evidence for the trivial reason, and
@@ -5113,6 +5105,8 @@ describe("a settlement advice that contradicts the approval", () => {
       ["applications.get", detail],
       ["applications.dealCockpit", cockpitView],
       ["applications.getLog", log],
+      ["applications.getClosingReadiness", closingReadiness],
+      ["applications.listDisbursementBankOptions", disbursementBankOptions],
       // The handover stamp. It is issued from the UNREDACTED row and served to
       // any caller who may hand over, so it is exactly the kind of door this
       // scan exists for — and the first version of it did leak: the token
@@ -5123,6 +5117,8 @@ describe("a settlement advice that contradicts the approval", () => {
       ["financingEconomics.listNeedingReconciliation", queue],
       ["financingEconomics.suggestQuotationForApplication", quotation],
       ["financingEconomics.suggestQuotation", suggestion],
+      ["financingEconomics.previewCreationQuotation", creationPreview],
+      ["financingEconomics.supplierConcessionBasis", supplierConcessionBasisDoor],
     ];
 
     // COMPLETENESS, enforced rather than asserted in a comment. The list above
@@ -5199,6 +5195,10 @@ describe("a settlement advice that contradicts the approval", () => {
         // left this test green.
         "supplierDisbursementConfirmedAt",
         "supplierDisbursementConfirmedBy",
+        // SCRUM-766 PR-C: the supplier concession and the supplier terms it was agreed
+        // against are finance-tier, withheld from a sales-only caller on every door.
+        "supplierGapShareMinor",
+        "supplierGapBasis",
       ]) {
         expect(`${name} exposes ${field}: ${keysOf(response).has(field)}`).toBe(
           `${name} exposes ${field}: false`
@@ -5756,12 +5756,13 @@ describe("amending one field of a settlement advice", () => {
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: 18_000 * SCALE,
+      approvedAmountMinor: 18_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(18_000 * SCALE, 100),
       basis: "MANUAL",
       notes: "Approved at 18,000.",
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
     // The advice as it actually arrived: wrong amount, but a real cheque number
     // and a real date, both of which are the evidence.
@@ -5879,12 +5880,13 @@ describe("one recognized-earning rule, asked identically by every surface", () =
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: 18_000 * SCALE,
+      approvedAmountMinor: 18_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(18_000 * SCALE, 100),
       basis: "MANUAL",
       notes: "Approved at 18,000.",
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     const saleId = (await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -5926,13 +5928,14 @@ describe("one recognized-earning rule, asked identically by every surface", () =
       purchasePaymentMethod: "CASH",
     } as never);
 
-    await s.asUser.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId,
-      financingType: "FINANCED",
-    } as never);
-
+    // SCRUM-504: `sales.update` can no longer move a sale into FINANCED, so the draft completes as
+    // CASH and the completed row is then stamped with the legacy shape this test is about (a
+    // dealer-owned, direct-routed, FINANCED sale, as written before the refusal). The readers under
+    // test (dashboard, report) classify from the stored row, so the stamp is what they see.
     await s.asUser.mutation(api.sales.completeDraft, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, saleId } as never);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(saleId, { financingType: "FINANCED" });
+    });
 
     // The ranking tile is drawn only for a role that may see people at all, and
     // this file's default role does not carry it — without this the tile is
@@ -5959,6 +5962,7 @@ describe("one recognized-earning rule, asked identically by every surface", () =
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     // The ledger took the owned-stock path and the report agrees with it. The
     // premise, asserted so this cannot pass by both being wrong together.
@@ -6051,7 +6055,7 @@ describe("one recognized-earning rule, asked identically by every surface", () =
   test("a turnover shortened by an unknown earning says so on the flag the UI reads", async () => {
     const { s, saleId } = await financedDirectDeal("s30TurnFlag");
     await s.t.run(async (ctx) => {
-      await ctx.db.patch(saleId, { consignedMarginMinor: undefined });
+      await ctx.db.patch(saleId, { consignedMarginMinor: undefined, financedNetRevenue: undefined });
     });
 
     const dash = (await s.asUser.query(api.dashboard.stats, {
@@ -6068,7 +6072,7 @@ describe("one recognized-earning rule, asked identically by every surface", () =
    * the REPORT discard the margin the sale froze and publish the whole ticket
    * as the dealership's revenue and profit.
    */
-  test("a sale whose vehicle row is gone keeps the earning the sale itself recorded", async () => {
+  test("a sale whose vehicle row is gone withholds management net rather than inventing preparation evidence", async () => {
     const { s, saleId } = await financedDirectDeal("s30NoVehicle");
 
     await s.t.run(async (ctx) => {
@@ -6080,10 +6084,13 @@ describe("one recognized-earning rule, asked identically by every surface", () =
       orgId: s.orgId,
       ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     // 3,000 is what the GL, the supplier claim and the cockpit recognized.
-    expect(report.totalRevenue).toBe(3_000);
-    expect(report.totalProfit).toBe(3_000);
+    expect(report.totalRevenue).toBe(0);
+    expect(report.totalProfit).toBe(0);
+    expect(report.unknownMarginSaleCount).toBe(1);
+    expect(report.sales[0].profitUnavailableReason).toBe("PreparationExpensesUnreadable");
     // Specifically not the whole ticket against a cost basis that vanished
     // along with the vehicle.
     expect(report.totalRevenue).not.toBe(20_000);
@@ -6106,6 +6113,7 @@ describe("one recognized-earning rule, asked identically by every surface", () =
       orgId: s.orgId,
       ...range(),
     });
+    if (!before) throw new Error("report withheld");
     expect(before.totalSupplierSettlement).toBe(15_000);
 
     await s.t.run(async (ctx) => {
@@ -6117,6 +6125,7 @@ describe("one recognized-earning rule, asked identically by every surface", () =
       orgId: s.orgId,
       ...range(),
     });
+    if (!after) throw new Error("report withheld");
 
     // The entitlement the claim was raised against, unchanged by a later edit.
     expect(after.totalSupplierSettlement).toBe(15_000);
@@ -6196,12 +6205,13 @@ describe("one recognized-earning rule, asked identically by every surface", () =
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: 18_000 * SCALE,
+      approvedAmountMinor: 18_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(18_000 * SCALE, 100),
       basis: "MANUAL",
       notes: "Approved at 18,000.",
     });
     // SCRUM-116: approved below the quotation; the shortfall is the dealership's here.
     await settleShortfallAsDealerAbsorbs(s, applicationId);
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     await s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
     return { s, applicationId };
   }
@@ -6262,11 +6272,7 @@ describe("the deal cockpit's canonical sale destination", () => {
     // A different actor: `sales.update` refuses to let a salesperson approve the
     // cancellation of their own sale, which is a real separation-of-duties rule
     // and not something to work around with a direct patch.
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: saleId!,
-      status: "CANCELLED" as const,
-    });
+    await legacyCancelSaleThroughSalesDoor(s, saleId!);
     await s.asApprover.mutation(api.sales.softDelete, { orgId: s.orgId, saleId: saleId! });
 
     const view = await s.asUser.query(api.applications.dealCockpit, {
@@ -6354,7 +6360,9 @@ describe("SCRUM-42 — a lost vehicle must not turn an unpaid supplier into a se
 
     // What a half-finished `hardDeleteOrg` leaves behind: the supplier rows
     // removed before the vehicles, and the sale still standing.
-    const sale = await s.t.run(async (ctx) => await ctx.db.get(payable!.saleId!));
+    if(!payable || payable.origin === "OPENING" || !payable.saleId)throw new Error("Expected native consigned sale payable");
+    const nativeSaleId=payable.saleId;
+    const sale = await s.t.run(async (ctx) => await ctx.db.get(nativeSaleId));
     await s.t.run(async (ctx) => {
       await ctx.db.delete(payable!._id);
       await ctx.db.delete(sale!.vehicleId);
@@ -6588,10 +6596,13 @@ describe("deposit authority — whose money, and was it actually applied (c16213
     // version of this applied every held deposit on a planned sale regardless of
     // what the operator asked for, which would have silently consumed money
     // somebody had just decided to give back.
+    // SCRUM-411 P2-03: no first payment is agreed here (down payment 0). A refunded
+    // deposit on a deal whose agreed first payment it founded is refused instead
+    // (scrum411ForwardOrdering), because that payment would be funded by nothing.
     const { applicationId } = await runDeal(s, {
       route: "THROUGH_DEALERSHIP",
       deposit: 3_000,
-      downPayment: 3_000,
+      downPayment: 0,
       depositTakenBy: "approver",
       depositResolution: { treatment: "REFUND_TO_CUSTOMER", refundMethod: "CASH" },
     });
@@ -6621,6 +6632,7 @@ describe("deposit authority — whose money, and was it actually applied (c16213
 
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -6645,6 +6657,7 @@ describe("deposit authority — whose money, and was it actually applied (c16213
 
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -6666,6 +6679,7 @@ describe("deposit authority — whose money, and was it actually applied (c16213
 
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -6749,21 +6763,29 @@ describe("the closing matrix c16216 requires", () => {
 
     const after = await ledgerBySystemKey(s);
 
-    // Finalization moved no cash at all, by any tender.
-    for (const key of [
-      SYSTEM_KEYS.CASH_ON_HAND,
-      SYSTEM_KEYS.BANK_ACCOUNT,
-      SYSTEM_KEYS.CHEQUES_IN_HAND,
-    ]) {
+    // Finalization moved no cash at all, by any tender. The one movement since
+    // the snapshot is the SCRUM-411 P2-01 payment of the deposit onward to the
+    // finance company, recorded BEFORE the sale (by bank transfer in this
+    // harness): it leaves the bank, and nothing else.
+    const forwarded = (
+      await s.t.run((ctx) => ctx.db.query("financeCompanyForwards").collect())
+    )
+      .filter((f) => f.reversedAt === undefined)
+      .reduce((sum, f) => sum + f.amountMinor, 0);
+    expect(forwarded).toBeGreaterThanOrEqual(3_000 * SCALE);
+    for (const key of [SYSTEM_KEYS.CASH_ON_HAND, SYSTEM_KEYS.CHEQUES_IN_HAND]) {
       expect((after[key] ?? 0) - (atHandover![key] ?? 0)).toBe(0);
     }
+    expect((after[SYSTEM_KEYS.BANK_ACCOUNT] ?? 0) - (atHandover![SYSTEM_KEYS.BANK_ACCOUNT] ?? 0)).toBe(
+      -forwarded
+    );
 
     // What it did instead: released the liability, exactly to zero.
     expect(after[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(0);
 
     // And asked the company for the remainder rather than the whole invoice.
     const receivable = await financeReceivableOf(s, applicationId);
-    expect(receivable?.originalAmountMinor).toBe((VEHICLE_PRICE - 3_000) * SCALE);
+    expect(receivable?.originalAmountMinor).toBe(VEHICLE_PRICE * SCALE /* SCRUM-435: the company sends the FULL approved amount */);
   });
 
   test("a multi-vehicle quote cannot become a financed deal at all", async () => {
@@ -6841,6 +6863,7 @@ describe("the closing matrix c16216 requires", () => {
 
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -6872,6 +6895,12 @@ describe("the closing matrix c16216 requires", () => {
       downPayment: 3_000,
     });
 
+    // SCRUM-411 P2-01: the deposit was paid onward to the finance company before
+    // the sale, and `cancelApplication` refuses a deal with that payment on the
+    // books. Taking it back is its own reversal (not part of the sale's unwind),
+    // so it is done here and the entry count below starts after it.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
+
     const entriesBefore = await s.t.run((ctx) =>
       ctx.db.query("journalEntries").collect()
     );
@@ -6884,7 +6913,7 @@ describe("the closing matrix c16216 requires", () => {
     const atSale = await ledgerBySystemKey(s);
     expect(atSale[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(0);
     expect(atSale[SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_FINANCE_COMPANIES] ?? 0).toBe(
-      (VEHICLE_PRICE - 3_000) * SCALE
+      VEHICLE_PRICE * SCALE /* SCRUM-435: the company sends the FULL approved amount */
     );
 
     await s.asUser.mutation(api.applications.cancelApplication, { idempotencyKey: crypto.randomUUID(),
@@ -6986,7 +7015,7 @@ describe("the closing matrix c16216 requires", () => {
 
     // And the receivable was not re-opened at a different figure.
     const receivable = await financeReceivableOf(s, applicationId);
-    expect(receivable?.originalAmountMinor).toBe((VEHICLE_PRICE - 3_000) * SCALE);
+    expect(receivable?.originalAmountMinor).toBe(VEHICLE_PRICE * SCALE /* SCRUM-435: the company sends the FULL approved amount */);
   });
 
   test("a deposit belonging to another organization refuses before anything is written", async () => {
@@ -7000,6 +7029,7 @@ describe("the closing matrix c16216 requires", () => {
 
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -7042,6 +7072,7 @@ describe("the closing matrix c16216 requires", () => {
 
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -7068,6 +7099,7 @@ describe("the closing matrix c16216 requires", () => {
     // it twice across the window where the outbox has not drained.
     await expect(
       runDeal(s, {
+        historicalHandover: true,
         route: "THROUGH_DEALERSHIP",
         deposit: 3_000,
         downPayment: 3_000,
@@ -7119,10 +7151,11 @@ describe("the closing matrix c16216 requires", () => {
     // c16216 §6, and its wording correction. "Not H" is a statement about the
     // SETTLEMENT, not about the money sitting still: the refund runs its own
     // rule and really does pay out.
+    // No first payment is agreed (down payment 0): see the SCRUM-411 P2-03 note above.
     const { applicationId } = await runDeal(s, {
       route: "THROUGH_DEALERSHIP",
       deposit: 3_000,
-      downPayment: 3_000,
+      downPayment: 0,
       depositTakenBy: "approver",
       depositResolution: { treatment: "REFUND_TO_CUSTOMER", refundMethod: "CASH" },
     });
@@ -7158,10 +7191,11 @@ describe("the closing matrix c16216 requires", () => {
   test("a forfeited deposit leaves the financier owing everything, and becomes income exactly once", async () => {
     const s = await seedDealership("c16216forfeit");
 
+    // No first payment is agreed (down payment 0): see the SCRUM-411 P2-03 note above.
     const { applicationId } = await runDeal(s, {
       route: "THROUGH_DEALERSHIP",
       deposit: 3_000,
-      downPayment: 3_000,
+      downPayment: 0,
       depositTakenBy: "approver",
       depositResolution: { treatment: "FORFEITED" },
     });
@@ -7199,7 +7233,9 @@ describe("the closing matrix c16216 requires", () => {
         downPayment: 3_000,
         depositResolution: { treatment: "APPLY_TO_DEALER_AMOUNT" },
       })
-    ).rejects.toThrow(/exceeds what the dealership billed/i);
+    // SCRUM-435 (v2): refused earlier and in the owner's terms - the deposit is
+    // forwarded to the company, so it cannot be applied against the dealer's amount.
+    ).rejects.toThrow(/deposit is forwarded to the company/i);
 
     // Nothing written, and the deposit is still held for a real decision.
     const sales = await s.t.run((ctx) => ctx.db.query("sales").collect());
@@ -7211,6 +7247,71 @@ describe("the closing matrix c16216 requires", () => {
     // Still a liability, because no disposition has executed.
     const after = await ledgerBySystemKey(s);
     expect(after[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(-3_000 * SCALE);
+  });
+
+  test("SCRUM-801: finalizing with the OTHER treatment is refused during the pilot", async () => {
+    const s = await seedDealership("p801finalize");
+    // Taken immediately before finalizeDeal, after the deal has been built.
+    let before: Awaited<ReturnType<typeof dbSnapshot>> | undefined;
+    let claimsBefore: number | undefined;
+
+    // finalizeDeal is the third completion door. OTHER posts nothing and leaves
+    // the liability for a manual journal, which the pilot has switched off.
+    await expect(
+      runDeal(s, {
+        route: "THROUGH_DEALERSHIP",
+        deposit: 3_000,
+        downPayment: 3_000,
+        depositTakenBy: "approver",
+        depositResolution: { treatment: "OTHER", reason: "Transferred to a replacement deal" },
+        beforeFinalize: async () => {
+          before = await dbSnapshot(s.t, Object.keys(schema.tables));
+          claimsBefore = idempotency.calls;
+        },
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    // The refusal precedes the idempotency claim, which is finalizeDeal's first write. convex-test rolls a
+    // throwing mutation back, so the snapshot below cannot see a claim written ahead of the refusal; this can.
+    expect(claimsBefore).toBeDefined();
+    expect(idempotency.calls).toBe(claimsBefore);
+
+    const sales = (await s.t.run((ctx) => ctx.db.query("sales").collect())).filter((r) => r.orgId === s.orgId);
+    expect(sales).toHaveLength(0);
+    const deposits = (await s.t.run((ctx) => ctx.db.query("deposits").collect())).filter((r) => r.orgId === s.orgId);
+    expect(deposits).toHaveLength(1);
+    expect(deposits[0].status).toBe("HELD");
+    expect(deposits[0].holdActive).toBe(true);
+    // Every row of every table is unchanged, not only the three read above.
+    expect(before).toBeDefined();
+    expect(await dbSnapshot(s.t, Object.keys(schema.tables))).toEqual(before);
+    const after = await ledgerBySystemKey(s);
+    expect(after[SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY] ?? 0).toBe(-3_000 * SCALE);
+  });
+
+  test("SCRUM-801: finalizing with the OTHER treatment is refused even when the deal holds no deposit", async () => {
+    const s = await seedDealership("p801finalizeNoDep");
+    let before: Awaited<ReturnType<typeof dbSnapshot>> | undefined;
+    let claimsBefore: number | undefined;
+
+    await expect(
+      runDeal(s, {
+        route: "THROUGH_DEALERSHIP",
+        downPayment: 0,
+        depositResolution: { treatment: "OTHER", reason: "Nothing held" },
+        beforeFinalize: async () => {
+          before = await dbSnapshot(s.t, Object.keys(schema.tables));
+          claimsBefore = idempotency.calls;
+        },
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    expect(claimsBefore).toBeDefined();
+    expect(idempotency.calls).toBe(claimsBefore);
+    const deposits = (await s.t.run((ctx) => ctx.db.query("deposits").collect())).filter((r) => r.orgId === s.orgId);
+    expect(deposits).toHaveLength(0);
+    const sales = (await s.t.run((ctx) => ctx.db.query("sales").collect())).filter((r) => r.orgId === s.orgId);
+    expect(sales).toHaveLength(0);
+    expect(before).toBeDefined();
+    expect(await dbSnapshot(s.t, Object.keys(schema.tables))).toEqual(before);
   });
 });
 
@@ -7267,6 +7368,10 @@ describe("a reversal reads back the identity it was recorded under (Sonnet MAX)"
       })
     );
 
+    // The deposit's onward payment to the finance company is taken back first
+    // (a cancellation is refused while it is on the books). It is its own entry
+    // and event, so it cannot touch the decoy.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
     await s.asUser.mutation(api.applications.cancelApplication, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -7328,6 +7433,11 @@ describe("a deposit released inside a sale journal stays locked until that journ
       downPayment: 3_000,
     });
 
+    // The deposit's onward payment to the finance company is taken back while the
+    // period is still open: a cancellation is refused while it is on the books, and
+    // the refusal under test below is the period's, not that one.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
+
     // The sale posted while the period was open. Close it, so the cancellation's
     // reversal cannot post — the ordinary month-end shape, not an exotic one.
     await s.t.run(async (ctx) => {
@@ -7387,7 +7497,7 @@ describe("a deposit released inside a sale journal stays locked until that journ
       downPayment: 3_000,
       beforeHandover: async (appId) => {
         const app = await s.t.run((ctx) => ctx.db.get(appId));
-        await s.asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
+        await s.asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
           orgId: s.orgId,
           quoteId: app!.quoteId,
           amount: 1_000,
@@ -7399,6 +7509,10 @@ describe("a deposit released inside a sale journal stays locked until that journ
       ctx.db.query("depositApplications").collect()
     );
     expect(applicationsBefore.length).toBeGreaterThan(1);
+
+    // Taken back while the period is open; see the sibling test above. Two deposits
+    // are still one payment onward to the finance company.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
 
     await s.t.run(async (ctx) => {
       for (const period of await ctx.db.query("accountingPeriods").collect()) {
@@ -7443,6 +7557,11 @@ describe("a deposit released inside a sale journal stays locked until that journ
     // cancellation succeeds while doing nothing sale-owned. Catching a
     // destructive call is strictly worse than not making it, so the assertion
     // moved with the behaviour rather than being relaxed to fit it.
+    //
+    // SCRUM-411 P2-01: the deposit's onward payment to the finance company is
+    // taken back first (the period is still open); `cancelApplication` refuses
+    // while it is on the books, which is not what this test is about.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
     await s.t.run(async (ctx) => {
       for (const period of await ctx.db.query("accountingPeriods").collect()) {
         await ctx.db.patch(period._id, { status: "CLOSED" as const });
@@ -7482,6 +7601,10 @@ describe("a deposit released inside a sale journal stays locked until that journ
       deposit: 3_000,
       downPayment: 3_000,
     });
+
+    // The deposit's onward payment to the finance company is taken back while the
+    // period is open; a cancellation is refused while it is on the books.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
 
     // Refused while closed…
     await s.t.run(async (ctx) => {
@@ -7565,11 +7688,10 @@ describe("a stale finance application cannot tear down the sale that replaced it
       downPayment: 3_000,
     });
 
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: saleId!,
-      status: "CANCELLED" as const,
-    });
+    // SCRUM-411 P2-01: this deal holds no deposit, so nothing was paid onward to the
+    // finance company and there is nothing to take back before the later cancel.
+    expect(await takeForwardBack(s, applicationId)).toBe(0);
+    await legacyCancelSaleThroughSalesDoor(s, saleId!);
 
     // The precondition of the whole defect, asserted rather than assumed:
     // cancelling the sale does NOT cancel the application.
@@ -7684,11 +7806,10 @@ describe("a stale finance application cannot tear down the sale that replaced it
       downPayment: 3_000,
     });
 
-    await s.asApprover.mutation(api.sales.update, {
-      orgId: s.orgId,
-      saleId: saleId!,
-      status: "CANCELLED" as const,
-    });
+    // The deposit's onward payment to the finance company is taken back, so the
+    // later `cancelApplication` is not refused for it.
+    expect(await takeForwardBack(s, applicationId)).toBe(1);
+    await legacyCancelSaleThroughSalesDoor(s, saleId!);
 
     // Cancelling the sale reinstated the hold: that is the legitimate,
     // once-only restoration, and it is the state the replay must not repeat.
@@ -7765,6 +7886,8 @@ describe("a stale finance application cannot tear down the sale that replaced it
 
     // The positive control for the application door. A fix that simply stopped
     // tearing anything down would pass every test above and break the product.
+    // (This deal holds no deposit, so no payment onward to the finance company exists - SCRUM-411 P2-01.)
+    expect(await takeForwardBack(s, applicationId)).toBe(0);
     await s.asUser.mutation(api.applications.cancelApplication, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       applicationId,
@@ -7897,6 +8020,8 @@ describe("DIRECT_TO_SUPPLIER: the finance company's configured fees gate finaliz
     await recordActual(s, { applicationId, templateIndex: 1, feeType: "COMMISSION", actualAmountMinor: 0 });
     await plantLegacyClassified(s, applicationId);
 
+    // SCRUM-411 P2-01: a no-op unless a deposit or contribution is owed onward.
+    await payForwardBeforeFinalize(s, s.asUser, applicationId);
     const saleId = await finalize(s, applicationId);
     expect(saleId).toBeTruthy();
     const app = await s.t.run((ctx) => ctx.db.get(applicationId));
@@ -7934,22 +8059,20 @@ describe("finalization judges the deal's costs as they are NOW, never the stored
       orgId: s.orgId, applicationId, submittedQuotationMinor: VEHICLE_PRICE * SCALE, source: "MANUAL_ENTRY",
     });
     await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: VEHICLE_PRICE * SCALE, basis: "MANUAL", notes: "Approved at the quotation.",
+      orgId: s.orgId, applicationId, approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, 100), basis: "MANUAL", notes: "Approved at the quotation.",
     });
   };
-  /** The legal invoice and the classification, exactly as `runDeal` records them when it finalizes itself. */
+  /** A reconciled cost as `runDeal` records it, plus a legacy stamp the finalize door must ignore. */
   const invoiceAndClassify = async (s: Seeded, applicationId: Id<"financeApplications">) => {
-    await s.asUser.mutation(api.financeDealCosts.recordLegalInvoice, {
-      orgId: s.orgId, applicationId, legalInvoiceAmountMinor: VEHICLE_PRICE * SCALE,
-      legalInvoiceNumber: `INV-${applicationId}`, legalInvoiceDate: Date.now(), issuedTo: "FINANCE_COMPANY",
-    });
     const feeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, {
       expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId,
       feeType: "OTHER_CLOSING_EXPENSE", paidBy: "DEALER", paidTo: "OTHER", accountingTreatment: "SELLING_EXPENSE",
       deductedFromSettlement: false, actualAmountMinor: 0, description: "The dealership bore no closing costs on this deal.",
     });
-    await s.asUser.mutation(api.financeDealCosts.reconcileDealFee, { orgId: s.orgId, feeId, notes: "Nothing to match." });
-    await s.asUser.mutation(api.financeDealCosts.classifyDealAccounting, { orgId: s.orgId, applicationId, notes: "Invoice and settlement advice on file." });
+    await s.asUser.mutation(api.financeDealCosts.reconcileDealFee, { orgId: s.orgId, feeId, notes: "Nothing to match.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0 });
+    // A LEGACY stamp, planted raw: SCRUM-407 retired the command that wrote it,
+    // and these cases prove finalization never trusts one.
+    await s.t.run((ctx) => ctx.db.patch(applicationId, { accountingClassification: "CLASSIFIED" }));
     return feeId;
   };
   /** A through-dealership deal walked by the real writers to CLASSIFIED, one step short of finalizing. */
@@ -8009,12 +8132,11 @@ describe("finalization judges the deal's costs as they are NOW, never the stored
 
   test("a legacy deal stamped CLASSIFIED raw over an unchecked new line is refused; a line in another currency likewise", async () => {
     const a = await classifiedDeal("fin-legacy");
-    // A real new line clears the classification; the legacy shape is the stamp planted back over it.
+    // A real new line, unchecked; the legacy shape is the stamp planted over it.
     await a.s.asUser.mutation(api.financeDealCosts.recordDealFee, {
       expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: a.s.orgId, applicationId: a.applicationId,
       feeType: "LICENSING", paidBy: "DEALER", paidTo: "GOVERNMENT", accountingTreatment: "OWNERSHIP_TRANSFER_EXPENSE", actualAmountMinor: 90 * SCALE,
     });
-    expect((await a.s.t.run((ctx) => ctx.db.get(a.applicationId)))!.accountingClassification).not.toBe("CLASSIFIED");
     await a.s.t.run((ctx) => ctx.db.patch(a.applicationId, { accountingClassification: "CLASSIFIED" }));
     await expectRefusedWithNoFootprint(a.s, a.applicationId, /nobody has checked/);
 
@@ -8094,7 +8216,7 @@ describe("finalization judges the deal's costs as they are NOW, never the stored
           orgId: s.orgId, applicationId: id, templateIndex: 0, feeType: "APPRAISAL_FEE",
           expectedCurrency: "JOD", actualAmountMinor: 80 * SCALE, idempotencyKey: crypto.randomUUID(),
         });
-        await s.asUser.mutation(api.financeDealCosts.reconcileDealFee, { orgId: s.orgId, feeId, notes: "matched" });
+        await s.asUser.mutation(api.financeDealCosts.reconcileDealFee, { orgId: s.orgId, feeId, notes: "matched", expectedActualAmountMinor: 80 * SCALE, expectedActualEvidenceRevision: 0 });
       },
     });
     await invoiceAndClassify(s, applicationId);
@@ -8112,15 +8234,15 @@ describe("finalization judges the deal's costs as they are NOW, never the stored
 });
 
 /**
- * ONE recognition date (owner-proxy finding on f1cca, AF-80).
+ * ONE recognition date (owner-proxy finding on f1cca, AF-80; SCRUM-411).
  *
- * `legalInvoiceDate` has always been documented as "the date, which decides the
- * period revenue lands in", and `recordLegalInvoice` audits a date-only change
- * for exactly that reason — while `finalizeDeal` dated the sale at the wall
- * clock. `financedSaleRecognitionDate` is now the single rule, and these prove
- * the sale, its journal and its period follow the invoice, not the click.
+ * `financedSaleRecognitionDate` is the single rule. Plans v1/v2 followed the
+ * typed legal-invoice date; plan v3 (SCRUM-411) follows the evidenced vehicle
+ * HANDOVER, so no employee types the date revenue lands under. These prove the
+ * sale, its journal and its period follow the handover, not the click, and that
+ * a handover in a period nobody can post to is refused before anything is written.
  */
-describe("the legal invoice's date is THE recognition date", () => {
+describe("the vehicle handover date is THE recognition date", () => {
   const DAY = 24 * 60 * 60 * 1000;
 
   /**
@@ -8144,17 +8266,22 @@ describe("the legal invoice's date is THE recognition date", () => {
         ...(opts.closeEarlier ? { closedAt: Date.now(), closedBy: s.userId } : {}),
         createdAt: Date.now(),
       });
-      return { earlierPeriodId: earlier, currentPeriodId: seeded._id, invoiceDate: boundary - 5 * DAY };
+      return { earlierPeriodId: earlier, currentPeriodId: seeded._id, handoverDate: boundary - 5 * DAY };
     });
   }
 
-  test("an invoice dated in an earlier OPEN period recognizes the sale IN that period, on that date", async () => {
+  /** The handover as an evidenced server fact, moved the way a backdated handover would be. */
+  const handedOverOn = (s: Seeded, handoverDate: number) => async (applicationId: Id<"financeApplications">) => {
+    await s.t.run((ctx) => ctx.db.patch(applicationId, { vehicleHandoverAt: handoverDate }));
+  };
+
+  test("a handover dated in an earlier OPEN period recognizes the sale IN that period, on that date", async () => {
     const s = await seedDealership("recog-open", { sourceType: "STOCK" });
-    const { earlierPeriodId, invoiceDate } = await splitPeriods(s, { closeEarlier: false });
-    const { saleId } = await runDeal(s, { legalInvoiceDate: invoiceDate });
+    const { earlierPeriodId, handoverDate } = await splitPeriods(s, { closeEarlier: false });
+    const { saleId } = await runDeal(s, { beforeFinalize: handedOverOn(s, handoverDate) });
 
     const sale = await s.t.run((ctx) => ctx.db.get(saleId!));
-    expect(sale?.saleDate).toBe(invoiceDate);
+    expect(sale?.saleDate).toBe(handoverDate);
 
     const saleEntries = await s.t.run(async (ctx) =>
       (await ctx.db.query("journalEntries").collect()).filter(
@@ -8162,39 +8289,29 @@ describe("the legal invoice's date is THE recognition date", () => {
       )
     );
     expect(saleEntries).toHaveLength(1);
-    expect(saleEntries[0]?.accountingDate).toBe(invoiceDate);
+    expect(saleEntries[0]?.accountingDate).toBe(handoverDate);
     expect(saleEntries[0]?.periodId).toBe(earlierPeriodId);
     expect(saleEntries[0]?.status).toBe("POSTED");
-    // Revenue really landed: the legal invoice, in the invoice's own period.
+    // Revenue really landed, in the handover's own period.
     const ledger = await ledgerBySystemKey(s);
     expect(ledger[SYSTEM_KEYS.SALES_REVENUE]).toBe(-VEHICLE_PRICE * SCALE);
   });
 
-  test("an invoice dated in a CLOSED period queues the sale for THAT period rather than recognizing it today", async () => {
+  test("a handover dated in a CLOSED period REFUSES finalization before anything is written (no sale, no queued posting)", async () => {
     const s = await seedDealership("recog-closed", { sourceType: "STOCK" });
-    const { invoiceDate } = await splitPeriods(s, { closeEarlier: true });
-    const { saleId } = await runDeal(s, { legalInvoiceDate: invoiceDate });
+    const { handoverDate } = await splitPeriods(s, { closeEarlier: true });
+    await expect(runDeal(s, { beforeFinalize: handedOverOn(s, handoverDate) })).rejects.toThrow(/accounting period/i);
 
-    const sale = await s.t.run((ctx) => ctx.db.get(saleId!));
-    expect(sale?.saleDate).toBe(invoiceDate);
-
-    // Nothing posted into the open period under the sale's name, and the
-    // closed month was not written into either: the event waits in the
-    // outbox, dated to the invoice, for a human to reopen the period.
-    const saleEntries = await s.t.run(async (ctx) =>
-      (await ctx.db.query("journalEntries").collect()).filter(
-        (e) => e.orgId === s.orgId && e.sourceType === "sales" && e.sourceId === String(saleId)
-      )
-    );
-    expect(saleEntries).toEqual([]);
+    // Judged by readiness before any write: no sale exists, nothing waits in the
+    // outbox under the sale's name, and the closed month was never written into.
+    const sales = await s.t.run(async (ctx) => (await ctx.db.query("sales").collect()).filter((row) => row.orgId === s.orgId));
+    expect(sales).toEqual([]);
     const queued = await s.t.run(async (ctx) =>
       (await ctx.db.query("pendingAccountingEvents").collect()).filter(
-        (r) => r.orgId === s.orgId && r.kind === "POST" && r.idempotencyKey === `sale_completed_${saleId}`
+        (r) => r.orgId === s.orgId && r.idempotencyKey.startsWith("sale_completed_")
       )
     );
-    expect(queued).toHaveLength(1);
-    expect(queued[0]?.status).toBe("PENDING");
-    expect(queued[0]?.accountingDate).toBe(invoiceDate);
+    expect(queued).toEqual([]);
     const ledger = await ledgerBySystemKey(s);
     expect(ledger[SYSTEM_KEYS.SALES_REVENUE] ?? 0).toBe(0);
   });
@@ -8222,17 +8339,17 @@ describe("the legal invoice's date is THE recognition date", () => {
     expect(app?.legalInvoiceDate).toBeUndefined();
   });
 
-  test("a legacy invoice date that is not a usable timestamp REFUSES finalization rather than silently dating the sale today (Codex AF-CUST-08)", async () => {
+  test("a handover that is not a usable past instant REFUSES finalization rather than silently dating the sale today (Codex AF-CUST-08)", async () => {
     for (const bad of [-1, 1.5, Number.NaN, Date.now() + 3 * DAY]) {
       const s = await seedDealership(`recog-legacy-${String(bad).replace(/[^a-z0-9]/gi, "")}`, { sourceType: "STOCK" });
       await expect(
         runDeal(s, {
           beforeFinalize: async (applicationId) => {
             // Written around the validating writer, as a legacy or raw-edited row would be.
-            await s.t.run((ctx) => ctx.db.patch(applicationId, { legalInvoiceDate: bad }));
+            await s.t.run((ctx) => ctx.db.patch(applicationId, { vehicleHandoverAt: bad }));
           },
         })
-      ).rejects.toThrow(/legal invoice (date is not a real timestamp|is dated in the future)/);
+      ).rejects.toThrow(/handed over|handover/i);
       const sales = await s.t.run(async (ctx) => (await ctx.db.query("sales").collect()).filter((row) => row.orgId === s.orgId));
       expect(sales).toEqual([]);
       const ledger = await ledgerBySystemKey(s);
@@ -8240,13 +8357,20 @@ describe("the legal invoice's date is THE recognition date", () => {
     }
   });
 
-  test("the pure rule: absent falls back to finalization, present must be a real non-future instant", () => {
+  test("the pure rule: v1/v2 follow the invoice date (absent = finalization), v3 follows the handover", () => {
     const now = Date.now();
+    // Historical two-argument callers keep the invoice-date rule (default plan 2).
     expect(financedSaleRecognitionDate({ legalInvoiceDate: undefined }, now)).toBe(now);
     expect(financedSaleRecognitionDate({ legalInvoiceDate: now - DAY }, now)).toBe(now - DAY);
     expect(financedSaleRecognitionDate({ legalInvoiceDate: 0 }, now)).toBe(0);
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, now + 3 * DAY]) {
       expect(() => financedSaleRecognitionDate({ legalInvoiceDate: bad }, now)).toThrow();
+    }
+    // v3: the evidenced handover dates the sale; a typed invoice date never does.
+    expect(financedSaleRecognitionDate({ vehicleHandoverAt: now - 2 * DAY, legalInvoiceDate: now - DAY }, now, 3)).toBe(now - 2 * DAY);
+    expect(() => financedSaleRecognitionDate({ legalInvoiceDate: now - DAY }, now, 3)).toThrow(/handover/i);
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, now + 3 * DAY]) {
+      expect(() => financedSaleRecognitionDate({ vehicleHandoverAt: bad }, now, 3)).toThrow(/handover/i);
     }
   });
 
@@ -8265,3 +8389,320 @@ describe("the legal invoice's date is THE recognition date", () => {
     ).rejects.toThrow(/finalized/);
   });
 });
+
+/**
+ * SCRUM-407 Part 1 — accounting readiness is an AUTOMATIC check, and closing a
+ * financed deal is an accountant's act.
+ *
+ * The manual `classifyDealAccounting` stamp is retired: finalization re-derives
+ * readiness from the live rows on every route (custody included, which only
+ * the stamp's author used to check), stored economics follow every settlement-
+ * input fee change in the same transaction, and one read-only evaluator serves
+ * both the deal screen and the finalize door.
+ */
+describe("SCRUM-407: automatic closing readiness", () => {
+  const finalizeAs = (who: ReturnType<Seeded["t"]["withIdentity"]>, s: Seeded, applicationId: Id<"financeApplications">) =>
+    who.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId });
+  const openCustodyFor = (s: Seeded, applicationId: Id<"financeApplications">, issuedMinor: number) =>
+    s.asUser.mutation(api.financeDealCosts.openDealCustody, {
+      idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId, userId: s.approverId, issuedMinor, method: "CASH",
+    });
+  const salesOf = (s: Seeded) =>
+    s.t.run(async (ctx) => (await ctx.db.query("sales").collect()).filter((row) => row.orgId === s.orgId));
+  /** Any stamp a legacy run planted is removed: readiness must never read it. */
+  const clearStamp = (s: Seeded, applicationId: Id<"financeApplications">) =>
+    s.t.run((ctx) => ctx.db.patch(applicationId, { accountingClassification: "PENDING_CLASSIFICATION" }));
+  /** A member holding exactly one default role template's permissions. */
+  async function memberWithTemplate(s: Seeded, template: "SALES" | "ACCOUNTANT", tag: string) {
+    const permissions = DEFAULT_ROLE_TEMPLATES.find((role) => role.name === template)!.permissions;
+    const clerkId = `${tag}_${template.toLowerCase()}`;
+    await s.t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", { clerkId, email: `${clerkId}@example.com`, name: template });
+      const roleId = await ctx.db.insert("roles", { orgId: s.orgId, name: template, permissions });
+      await ctx.db.insert("memberships", { orgId: s.orgId, userId, roleId });
+    });
+    return s.t.withIdentity({ subject: clerkId, clerkId });
+  }
+
+  describe.each(["THROUGH_DEALERSHIP", "DIRECT_TO_SUPPLIER"] as const)("custody is settled before a %s deal closes", (route) => {
+    test("an OPEN custody record refuses finalization, and no sale is written", async () => {
+      const s = await seedDealership(`r407-open-${route}`);
+      await expect(
+        runDeal(s, {
+          route,
+          beforeFinalize: async (applicationId) => {
+            await openCustodyFor(s, applicationId, 700 * SCALE);
+            await clearStamp(s, applicationId);
+          },
+        })
+      ).rejects.toThrow(/custody record on this deal is still open/);
+      expect(await salesOf(s)).toEqual([]);
+    });
+
+    test("a CLOSED custody record that no longer balances refuses finalization", async () => {
+      const s = await seedDealership(`r407-unbal-${route}`);
+      await expect(
+        runDeal(s, {
+          route,
+          beforeFinalize: async (applicationId) => {
+            const custodyId = await openCustodyFor(s, applicationId, 700 * SCALE);
+            // Closed while the employee still holds the whole advance — the
+            // stored status says settled, the arithmetic does not.
+            await s.t.run((ctx) => ctx.db.patch(custodyId, { status: "RECONCILED", reconciledAt: Date.now(), reconciledBy: s.userId }));
+            await clearStamp(s, applicationId);
+          },
+        })
+      ).rejects.toThrow(/closed custody record on this deal no longer balances/);
+      expect(await salesOf(s)).toEqual([]);
+    });
+
+    test("a WRITTEN_OFF custody record does not block, and the deal closes without any stamp", async () => {
+      const s = await seedDealership(`r407-woff-${route}`);
+      const { saleId, applicationId } = await runDeal(s, {
+        route,
+        beforeFinalize: async (id) => {
+          const custodyId = await openCustodyFor(s, id, 700 * SCALE);
+          await s.asUser.mutation(api.financeDealCosts.reconcileDealCustody, {
+            orgId: s.orgId, custodyId, notes: "Counted.", writeOffReason: "Lost at the counter.", idempotencyKey: crypto.randomUUID(),
+          });
+          await clearStamp(s, id);
+        },
+      });
+      expect(saleId).toBeTruthy();
+      const app = (await s.t.run((ctx) => ctx.db.get(applicationId)))!;
+      expect(app.status).toBe("CLOSED");
+      expect(app.accountingClassification).toBe("PENDING_CLASSIFICATION");
+    });
+  });
+
+  test("a through-dealership deal finalizes with no CLASSIFIED stamp at all", async () => {
+    const s = await seedDealership("r407-nostamp");
+    const { saleId, applicationId } = await runDeal(s, {
+      route: "THROUGH_DEALERSHIP",
+      beforeFinalize: (id) => clearStamp(s, id),
+    });
+    expect(saleId).toBeTruthy();
+    expect((await s.t.run((ctx) => ctx.db.get(applicationId)))!.status).toBe("CLOSED");
+  });
+
+  test("a SALES-template member cannot finalize a financed deal; an ACCOUNTANT-template member can", async () => {
+    const through = await seedDealership("r407-perm2");
+    const salesMember = await memberWithTemplate(through, "SALES", "r407-perm2");
+    const accountantMember = await memberWithTemplate(through, "ACCOUNTANT", "r407-perm2");
+    let refusedAsSales: unknown = null;
+    const { saleId } = await runDeal(through, {
+      route: "THROUGH_DEALERSHIP",
+      beforeFinalize: async (id) => {
+        await clearStamp(through, id);
+        refusedAsSales = await finalizeAs(salesMember, through, id).then(() => null, (error: unknown) => error);
+        expect(await salesOf(through)).toEqual([]);
+        // SCRUM-411 P2-01: the payment to the finance company is on the books before
+        // the accountant closes the deal (a no-op when nothing is owed). Recorded only
+        // AFTER the SALES refusal above, which is judged before any forward check.
+        await payForwardBeforeFinalize(through, through.asUser, id);
+        await finalizeAs(accountantMember, through, id);
+      },
+    }).catch((error: unknown) => ({ saleId: error }));
+    expect(String(refusedAsSales)).toMatch(/confirm:finance_disbursement/);
+    // The accountant closed it inside the hook, so runDeal's own finalize replays the stored sale.
+    expect(typeof saleId).toBe("string");
+    expect(await salesOf(through)).toHaveLength(1);
+  });
+
+  describe("stored economics follow every settlement-input fee change, after the write", () => {
+    async function approvedDeal(tag: string, templates?: boolean) {
+      const s = await seedDealership(tag);
+      const { applicationId } = await runDeal(s, {
+        route: "THROUGH_DEALERSHIP",
+        finalize: false,
+        beforeHandover: async (id) => {
+          if (templates) {
+            const app = (await s.t.run((ctx) => ctx.db.get(id)))!;
+            await s.t.run((ctx) => ctx.db.patch(id, {
+              companyRuleSnapshot: {
+                ...app.companyRuleSnapshot!,
+                adminFees: undefined,
+                feeTemplates: [{
+                  feeType: "COMMISSION", description: "Commission", estimatedAmountMinor: 300 * SCALE, paidBy: "DEALER",
+                  paidTo: "FINANCE_COMPANY", includedInQuotation: false, deductedFromSettlement: true, refundable: false,
+                  accountingTreatment: "FINANCE_COMPANY_COMMISSION",
+                }],
+              },
+            }));
+          }
+          await s.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+            orgId: s.orgId, applicationId: id, submittedQuotationMinor: VEHICLE_PRICE * SCALE, source: "MANUAL_ENTRY",
+          });
+          await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+            orgId: s.orgId, applicationId: id, approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, 100), basis: "MANUAL", notes: "Approved at the quotation.",
+          });
+        },
+      });
+      const remittance = async () => (await s.t.run((ctx) => ctx.db.get(applicationId)))!.expectedDealerRemittanceMinor;
+      const base = await remittance();
+      expect(base).toBe(VEHICLE_PRICE * SCALE);
+      return { s, applicationId, remittance, base: base as number };
+    }
+
+    test("recordDealFee → recordActualFeeAmount → voidDealFee each leave the remittance at the NEW figure", async () => {
+      const { s, applicationId, remittance, base } = await approvedDeal("r407-econ");
+      const feeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, {
+        expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId,
+        feeType: "COMMISSION", paidBy: "DEALER", paidTo: "FINANCE_COMPANY", accountingTreatment: "FINANCE_COMPANY_COMMISSION",
+        deductedFromSettlement: true, actualAmountMinor: 300 * SCALE,
+      });
+      expect(await remittance()).toBe(base - 300 * SCALE);
+      await s.asUser.mutation(api.financeDealCosts.recordActualFeeAmount, {
+        orgId: s.orgId, feeId, actualAmountMinor: 250 * SCALE, expectedCurrency: "JOD",
+      });
+      expect(await remittance()).toBe(base - 250 * SCALE);
+      await s.asUser.mutation(api.financeDealCosts.voidDealFee, { orgId: s.orgId, feeId, reason: "Entered on the wrong deal." });
+      expect(await remittance()).toBe(base);
+    });
+
+    test("recordTemplateFeeActual on a deducted configured fee leaves the remittance at the NEW figure", async () => {
+      const { s, applicationId, remittance, base } = await approvedDeal("r407-econ-tpl", true);
+      await s.asUser.mutation(api.financeDealCosts.recordTemplateFeeActual, {
+        orgId: s.orgId, applicationId, templateIndex: 0, feeType: "COMMISSION",
+        expectedCurrency: "JOD", actualAmountMinor: 280 * SCALE, idempotencyKey: crypto.randomUUID(),
+      });
+      expect(await remittance()).toBe(base - 280 * SCALE);
+    });
+
+    test("re-recording the SAME amount still re-derives the economics, so drifted inputs still refuse the edit", async () => {
+      const { s, applicationId } = await approvedDeal("r407-econ-same");
+      const feeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, {
+        expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId,
+        feeType: "COMMISSION", paidBy: "DEALER", paidTo: "FINANCE_COMPANY", accountingTreatment: "FINANCE_COMPANY_COMMISSION",
+        deductedFromSettlement: true, actualAmountMinor: 300 * SCALE,
+      });
+      const otherFeeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, {
+        expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId,
+        feeType: "COMMISSION", paidBy: "DEALER", paidTo: "FINANCE_COMPANY", accountingTreatment: "FINANCE_COMPANY_COMMISSION",
+        deductedFromSettlement: true, actualAmountMinor: 50 * SCALE,
+      });
+      // Out-of-contract drift on a DIFFERENT line: only the recompute's currency proof can see it.
+      await s.t.run((ctx) => ctx.db.patch(otherFeeId, { currency: "USD" }));
+
+      await expect(s.asUser.mutation(api.financeDealCosts.recordActualFeeAmount, {
+        orgId: s.orgId, feeId, actualAmountMinor: 300 * SCALE, expectedCurrency: "JOD", receiptReference: "R-2",
+      })).rejects.toThrow(/USD/);
+      const fee = (await s.t.run((ctx) => ctx.db.get(feeId)))!;
+      expect(fee.receiptReference).not.toBe("R-2");
+    });
+
+    test("a deducted cost whose treatment has no account BLOCKS readiness — the screen never says READY for a plan that refuses", async () => {
+      const { s, applicationId } = await approvedDeal("r407-unmapped");
+      const feeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, {
+        expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId,
+        feeType: "COMMISSION", paidBy: "DEALER", paidTo: "FINANCE_COMPANY", accountingTreatment: "REFUNDABLE_DEPOSIT",
+        deductedFromSettlement: true, actualAmountMinor: 120 * SCALE,
+      });
+      await s.asUser.mutation(api.financeDealCosts.reconcileDealFee, { orgId: s.orgId, feeId, notes: "Matched.", expectedActualAmountMinor: 120 * SCALE, expectedActualEvidenceRevision: 0 });
+
+      const readiness = await s.asUser.query(api.applications.getClosingReadiness, { orgId: s.orgId, applicationId });
+      const costs = readiness.checks.find((check) => check.key === "COSTS_CLOSABLE");
+      expect(costs?.status).toBe("BLOCKED");
+      expect(costs?.reason).toMatch(/no account to post to/i);
+      expect(readiness.state).not.toBe("READY");
+      await expect(
+        s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId })
+      ).rejects.toThrow(/no account to post to/i);
+      // SCRUM-414: the finalize door's refusal names the same code the panel
+      // translates, alongside the English it has always carried.
+      expect(costs).toMatchObject({ reasonCode: "COSTS_TREATMENT_UNMAPPED", reasonParams: { treatment: "REFUNDABLE_DEPOSIT" } });
+      await expect(
+        s.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId })
+      ).rejects.toMatchObject({
+        data: expect.objectContaining({
+          code: "COSTS_TREATMENT_UNMAPPED",
+          params: expect.objectContaining({ treatment: "REFUNDABLE_DEPOSIT" }),
+          message: expect.stringMatching(/no account to post to/i),
+        }),
+      });
+    });
+  });
+
+  describe("the readiness query", () => {
+    test("reports UNAVAILABLE while the deal's settlement inputs are not recorded", async () => {
+      const s = await seedDealership("r407-q-unavail");
+      const { applicationId } = await runDeal(s, { route: "THROUGH_DEALERSHIP", finalize: false });
+      const readiness = await s.asUser.query(api.applications.getClosingReadiness, { orgId: s.orgId, applicationId });
+      expect(readiness.state).toBe("UNAVAILABLE");
+      const remittance = readiness.checks.find((check) => check.key === "REMITTANCE_KNOWN");
+      expect(remittance?.status).toBe("UNAVAILABLE");
+      expect(remittance?.reason).toMatch(/approved purchase amount/i);
+    });
+
+    test("names a blocking custody record, and withholds every figure from a viewer below the finance tier", async () => {
+      const s = await seedDealership("r407-q-redact");
+      const { applicationId } = await runDeal(s, {
+        route: "THROUGH_DEALERSHIP",
+        finalize: false,
+        beforeHandover: async (id) => {
+          await s.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+            orgId: s.orgId, applicationId: id, submittedQuotationMinor: VEHICLE_PRICE * SCALE, source: "MANUAL_ENTRY",
+          });
+          await s.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+            orgId: s.orgId, applicationId: id, approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, 100), basis: "MANUAL", notes: "Approved.",
+          });
+        },
+      });
+      await openCustodyFor(s, applicationId, 700 * SCALE);
+      // SCRUM-414: a reason whose params name currencies, so the redaction
+      // below has params to withhold.
+      const foreignFeeId = await s.asUser.mutation(api.financeDealCosts.recordDealFee, {
+        expectedCurrency: "JOD", idempotencyKey: crypto.randomUUID(), orgId: s.orgId, applicationId,
+        feeType: "LICENSING", paidBy: "DEALER", paidTo: "GOVERNMENT", accountingTreatment: "OWNERSHIP_TRANSFER_EXPENSE",
+        actualAmountMinor: 40 * SCALE,
+      });
+      await s.t.run((ctx) => ctx.db.patch(foreignFeeId, { currency: "USD" }));
+
+      const full = await s.asUser.query(api.applications.getClosingReadiness, { orgId: s.orgId, applicationId });
+      expect(full.state).toBe("BLOCKED");
+      expect(full.moneyWithheld).toBe(false);
+      expect(full.checks.find((check) => check.key === "CUSTODY_SETTLED")).toMatchObject({ status: "BLOCKED", reason: expect.stringMatching(/still open/) });
+
+      const viewerId = await s.t.run(async (ctx) => {
+        const userId = await ctx.db.insert("users", { clerkId: "r407-q-viewer", email: "r407v@example.com", name: "Viewer" });
+        const roleId = await ctx.db.insert("roles", { orgId: s.orgId, name: "VIEWER", permissions: ["view:finance_applications"] });
+        await ctx.db.insert("memberships", { orgId: s.orgId, userId, roleId });
+        return userId;
+      });
+      expect(viewerId).toBeTruthy();
+      const asViewer = s.t.withIdentity({ subject: "r407-q-viewer", clerkId: "r407-q-viewer" });
+      const redacted = await asViewer.query(api.applications.getClosingReadiness, { orgId: s.orgId, applicationId });
+      expect(redacted.state).toBe("BLOCKED");
+      expect(redacted.moneyWithheld).toBe(true);
+      // The same checks, the same verdicts — only the money-bearing detail is withheld.
+      expect(redacted.checks.map((check) => [check.key, check.status])).toEqual(full.checks.map((check) => [check.key, check.status]));
+      expect(JSON.stringify(redacted)).not.toContain(String(VEHICLE_PRICE * SCALE));
+
+      // SCRUM-414: the finance caller gets codes, with params where the reason
+      // has figures; below the tier every reason is the per-check WITHHELD code
+      // with NO params and none of the evaluator's diagnostic text.
+      expect(full.checks.find((check) => check.key === "CUSTODY_SETTLED")).toMatchObject({ reasonCode: "CUSTODY_OPEN" });
+      expect(full.checks.find((check) => check.key === "COSTS_CLOSABLE")).toMatchObject({
+        reasonCode: "COSTS_FOREIGN_CURRENCY", reasonParams: { count: 1, currency: "JOD" },
+      });
+      for (const check of redacted.checks) {
+        const original = full.checks.find((row) => row.key === check.key)!;
+        expect(check).not.toHaveProperty("reasonParams");
+        if (original.reason === null) {
+          expect(check.reasonCode).toBeNull();
+          continue;
+        }
+        expect(check.reasonCode).toBe(`WITHHELD_${check.key}`);
+        expect(check.reason).not.toBe(original.reason);
+      }
+      expect(JSON.stringify(redacted)).not.toMatch(/reasonParams|USD|JOD/);
+    });
+  });
+});
+
+// RT11-DOORS: historical lifecycle mechanics with the pilot doors explicitly open.
+// Shipped-state refusals and controls live in rt11DoorContainment.test.ts.
+vi.mock("./utils/rt11DoorContainment", async (importOriginal) =>
+  (await import("../test-utils/rt11DoorSwitches")).openRt11Doors(
+    await importOriginal<typeof import("./utils/rt11DoorContainment")>()
+  ));

@@ -92,13 +92,25 @@ async function seed() {
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: 12_500,
       status: "SOLD", sourceType: "SOURCED", sourcedFromName: "Amman Importer Co", sourceCost: 9_500,
     });
+    const supplierId = await ctx.db.insert("suppliers", {
+      orgId,
+      displayName: "Amman Importer Co",
+      displayNameKey: "amman importer co",
+      status: "ACTIVE",
+      version: 1,
+      origin: "MANUAL",
+      createdBy: userId,
+      createdAt: Date.now(),
+      updatedBy: userId,
+      updatedAt: Date.now(),
+    });
     const customerId = await ctx.db.insert("customers", { orgId, firstName: "A", lastName: "B" });
     const saleId = await ctx.db.insert("sales", {
       orgId, vehicleId, customerId, salespersonId: userId,
       salePrice: 12_500, saleDate: Date.now(), status: "COMPLETED",
     });
     const payableId = await ctx.db.insert("vehicleSupplierPayables", {
-      orgId, vehicleId, saleId, sourcedFromName: "Amman Importer Co",
+      orgId, vehicleId, saleId, sourcedFromName: "Amman Importer Co", supplierId,
       amountDue: 9_500, currency: "JOD", status: "DUE_ON_SALE",
       createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
     });
@@ -154,7 +166,7 @@ describe("recording instalments against a supplier", () => {
 
   test("a disputed payable cannot be settled by quietly paying it", async () => {
     const s = await seed();
-    await s.asUser.mutation(api.sourcingPayables.setDisputed, {
+    await s.asUser.mutation(api.sourcingPayables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, payableId: s.payableId, disputed: true,
       reason: "Supplier claims 9,800 against our agreed 9,500.",
     });
@@ -170,7 +182,7 @@ describe("recording instalments against a supplier", () => {
     const s = await seed();
     // It is the only record of why the supplier is not being paid.
     await expect(
-      s.asUser.mutation(api.sourcingPayables.setDisputed, {
+      s.asUser.mutation(api.sourcingPayables.setDisputed, { idempotencyKey: crypto.randomUUID(),
         orgId: s.orgId, payableId: s.payableId, disputed: true,
       })
     ).rejects.toThrow(/say what is disputed/i);
@@ -181,10 +193,10 @@ describe("recording instalments against a supplier", () => {
     await s.asUser.mutation(api.sourcingPayables.recordPartialPayment, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, payableId: s.payableId, amount: 4_000,
     });
-    await s.asUser.mutation(api.sourcingPayables.setDisputed, {
+    await s.asUser.mutation(api.sourcingPayables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, payableId: s.payableId, disputed: true, reason: "Balance queried.",
     });
-    await s.asUser.mutation(api.sourcingPayables.setDisputed, {
+    await s.asUser.mutation(api.sourcingPayables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, payableId: s.payableId, disputed: false,
     });
 
@@ -221,7 +233,7 @@ describe("recording instalments against a supplier", () => {
       })
     ).rejects.toThrow(/not found/i);
     await expect(
-      s.asUser.mutation(api.sourcingPayables.setDisputed, {
+      s.asUser.mutation(api.sourcingPayables.setDisputed, { idempotencyKey: crypto.randomUUID(),
         orgId: s.orgId, payableId: foreignPayableId, disputed: true, reason: "x",
       })
     ).rejects.toThrow(/not found/i);

@@ -1,3 +1,4 @@
+import { ALL_PERMISSIONS } from "@/convex/utils/permissions";
 /**
  * Who is offered "Settle supplier", decided at the CONTAINER.
  *
@@ -12,13 +13,14 @@
  * already defaults `canSettleSupplier` to `false`: a view-level test cannot
  * tell "the container wired the permission" from "the container forgot and the
  * default hid it". Rendering `DealCockpit` and `SaleDealCockpit` against a
- * controllable `usePermissions` is what catches the missing wire on either
- * path. The permission stub is shaped like the real hook — a list membership
- * check, OWNER short-circuit and all — so a test cannot pass by handing the
- * container a role name to pattern-match on.
+ * real permission hook with controllable SDK membership catches missing wires
+ * on either path. Qualified owners receive the server-resolved permission list;
+ * an OWNER display name alone grants no action.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderTree, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { OrgProvider } from "@/components/providers/OrgProvider";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -46,53 +48,68 @@ vi.mock("@/components/accounting/AccountingTabShared", () => ({
 
 const stubs = vi.hoisted(() => ({
   queryResults: new Map<string, unknown>(),
+  queryArgs: new Map<string, unknown>(),
   /**
    * The membership as the real `usePermissions` reads it: `undefined` while the
    * query is in flight, otherwise a role name and a flat permission list.
    */
-  membership: undefined as { roleName: string; permissions: string[] } | undefined,
+  membership: undefined as { roleName: string; isSystemOwnerRole?: boolean; permissions: string[] } | undefined,
 }));
 
-// The same predicate the real hook applies, over the stubbed membership —
-// nothing the containers could satisfy by reading a role name, except OWNER,
-// which the product itself grants everything to.
-vi.mock("@/hooks/use-permissions", () => ({
-  usePermissions: () => {
-    const membership = stubs.membership;
-    const isOwner = membership?.roleName === "OWNER";
-    return {
-      permissions: membership?.permissions ?? [],
-      isLoading: membership === undefined,
-      isOwner,
-      hasPermission: (permission: string) =>
-        isOwner || (membership?.permissions ?? []).includes(permission),
-      role: membership?.roleName,
-      membership,
-    };
-  },
-}));
-
+// Use the real permission hook; only the Convex SDK boundary is simulated.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-    useQuery: (reference: never) => stubs.queryResults.get(getFunctionName(reference)),
+    // The cockpit reads closing readiness through the non-throwing useQueries (SCRUM-414 R2).
+    useQueries: (queries: Record<string, { query: never }>) =>
+      Object.fromEntries(
+        Object.entries(queries).map(([key, { query }]) => [key, stubs.queryResults.get(getFunctionName(query))])
+      ),
+    useConvexAuth: () => ({ isAuthenticated: true }),
+    useQuery: (reference: never, args: unknown) => {
+      const name = getFunctionName(reference);
+      stubs.queryArgs.set(name, args);
+      if (name === "organizations:listMine") return [{ _id: "org1" }];
+      return name === "memberships:getMyMembership" ? stubs.membership : stubs.queryResults.get(name);
+    },
     useMutation: () => vi.fn(),
   };
 });
 
 vi.mock("next/navigation", () => ({
+  useParams: () => ({ orgId: "org1" }),
+  usePathname: () => "/org1/deals",
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 
-import { DealCockpit, SaleDealCockpit } from "./DealCockpit";
+import { DealCockpit } from "./DealCockpit";
+import { SaleDealCockpit } from "./SaleDealCockpit";
+
+test.each([false, true])("SCRUM-902 financed cost query requires cost grant=%s", granted => {
+  stubs.membership = { roleName: "Custom", permissions: ["view:sales", "view:finance_applications", "view:finance",
+    ...(granted ? ["view:cost_price"] : [])] };
+  stubs.queryResults.set("dealWorkspace:financedDealCockpit", financedDirectDeal());
+  render(<DealCockpit orgId={ORG} applicationId={APP} />);
+  expect(stubs.queryArgs.get("financeDealCosts:listDealCosts"))
+    .toEqual(granted ? { orgId: ORG, applicationId: APP } : "skip");
+});
 
 type FinancedDealCockpitData = Extract<DealCockpitData, { dealKind: "FINANCED" }>;
 type CashDealCockpitData = NonNullable<(typeof api.sales.dealCockpit)["_returnType"]>;
+
+function render(element: ReactElement) { return renderTree(element, { wrapper: OrgProvider }); }
 
 const ORG = "org1" as Id<"organizations">;
 const SALE = "sale_7731" as Id<"sales">;
 const APP = "app_2048" as Id<"financeApplications">;
 const SCALE = 1_000;
+/** SCRUM-766: a deal with no shortfall, as the server's money block states it. */
+const NO_SHORTFALL = {
+  method: "NONE" as const,
+  totalMinor: undefined,
+  valuationMinor: undefined,
+  termsMinor: undefined,
+};
 
 /** A supplier the dealership must collect the margin FROM: the settle-able position. */
 const SUPPLIER_OWES_MARGIN = {
@@ -137,11 +154,15 @@ function financedDirectDeal(): FinancedDealCockpitData {
       vin: "WVWZZZAUZLW901234",
       consigned: true,
       supplierName: "شركة عمّان للاستيراد",
+      profile: null,
     },
     salespersonName: "ليث العمري",
     financeCompanyName: "شركة التمويل الوطني",
     activeAppraisalProvider: null,
     stages: [{ key: "APPLICATION", state: "COMPLETE", authority: "DEALER" }],
+    forward: { planV2: false, applies: false, state: "NOT_DUE" as const, returnedExceptionOpen: false, onBooksForwardId: null, transferConfirmed: false, mayRecord: false, mayCancelFinalized: false },
+    disbursementReturn: { mayReturn: false, chequeId: null, lastReturnedChequeId: null },
+    pendingForwardSetOff: null,
     documents: [],
     timeline: [],
     money: {
@@ -152,9 +173,13 @@ function financedDirectDeal(): FinancedDealCockpitData {
       managementProfit: profit,
       expenses: { lines: [], actualTotalMinor: 0, awaitingActuals: 0 },
       parties: [SUPPLIER_OWES_MARGIN],
+      customerInvoice: { state: "NONE", outstandingMinor: null, currency: "JOD" },
       supplierReceipt: { actionable: true },
       appraisalGapMinor: undefined,
+      shortfall: NO_SHORTFALL,
+      forward: { dueMinor: 0, depositMinor: 0, approvalExcessMinor: 0, contributionMinor: 0, onBooksMinor: 0 },
     },
+    customerInvoiceState: "NONE",
     handoverEvidence: {
       approvedPurchaseAmountMinor: 12_500 * SCALE,
       financeCompanyFundedPortionMinor: 12_000 * SCALE,
@@ -165,10 +190,20 @@ function financedDirectDeal(): FinancedDealCockpitData {
     settlementAdviceDiscrepancy: null,
     settlementAdviceRequiresReconciliation: false,
     expectedPaymentRegistered: false,
+    chequeFaceUnrecorded: false,
+    unattestedChequeId: null,
+    chequePaymentRegistered: false,
+    expectedPaymentCorrectable: false,
+    expectedPaymentReRegistrable: false,
+    chequeNeedsCorrection: false,
+    chequeNeedsAccountingReview: false,
+    chequeFaceAttested: false,
     supplierSettlementRouteRequired: false,
     economicsRecorded: true,
     economicsStamp: "fixture-economics-stamp",
     pendingDepositResolution: false,
+    pendingDepositRequests: [],
+    firstPaymentCorrection: { block: "NOT_ZERO", quoteDownPaymentMinor: null },
   } satisfies FinancedDealCockpitData;
 }
 
@@ -190,6 +225,7 @@ function cashDirectDeal(): CashDealCockpitData {
       vin: "WVWZZZAUZLW901234",
       consigned: true,
       supplierName: "شركة عمّان للاستيراد",
+      profile: null,
     },
     salespersonName: "ليث العمري",
     financeCompanyName: "",
@@ -206,6 +242,7 @@ function cashDirectDeal(): CashDealCockpitData {
       currency: "JOD",
       settlesDirectToSupplier: true,
       routeKnown: true,
+      managementNetProfit: { available: false, reason: "CommissionsUnreadable" },
       profit: {
         available: true,
         basis: "ACCOUNTING_RESULT",
@@ -220,9 +257,12 @@ function cashDirectDeal(): CashDealCockpitData {
       },
       expenses: { lines: [], actualTotalMinor: 0, awaitingActuals: 0 },
       parties: [SUPPLIER_OWES_MARGIN],
+      customerInvoice: { state: "NONE", outstandingMinor: null, currency: "JOD" },
       supplierReceipt: { actionable: true },
       appraisalGapMinor: undefined,
+      shortfall: undefined,
     },
+    customerInvoiceState: "NONE",
   } satisfies CashDealCockpitData;
 }
 
@@ -237,14 +277,39 @@ const FINANCE_MANAGER = {
   permissions: [...FINANCE_READER.permissions, PERMISSIONS.MANAGE_FINANCE],
 };
 
+/**
+ * The MONEY PANEL's settle action. Since SCRUM-417 the cash SETTLEMENT step
+ * names the same action in the focus row too (it opens this same dialog), so
+ * the panel's own button is picked out explicitly; the focus row has its own
+ * suite (`DealCockpitWizard.test.tsx`).
+ */
 function settleButton() {
-  return screen.queryByRole("button", { name: "SettleSupplierAction" });
+  return (
+    screen
+      .queryAllByRole("button", { name: "SettleSupplierAction" })
+      .find((button) => !button.closest('[data-testid="deal-next-step"]')) ?? null
+  );
 }
 
 afterEach(() => {
   cleanup();
   stubs.queryResults.clear();
+  stubs.queryArgs.clear();
   stubs.membership = undefined;
+});
+
+test("supplier concession query is skipped without cost access and mounted with it (SCRUM-902)", () => {
+  const deal = financedDirectDeal();
+  stubs.queryResults.set("dealWorkspace:financedDealCockpit", {
+    ...deal, money: { ...deal.money, shortfall: { method: "NET", totalMinor: 850000, valuationMinor: 0, termsMinor: 850000 } },
+  });
+  stubs.membership = { roleName: "Custom", permissions: ["view:sales", "view:finance_applications", "view:finance"] };
+  const { rerender } = render(<DealCockpit orgId={ORG} applicationId={APP} />);
+  expect(stubs.queryArgs.get("financingEconomics:supplierConcessionBasis")).toBe("skip");
+  expect(screen.queryByTestId("gap-supplier-entitlement")).toBeNull();
+  stubs.membership.permissions.push("view:cost_price");
+  rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
+  expect(stubs.queryArgs.get("financingEconomics:supplierConcessionBasis")).toEqual({ orgId: ORG, applicationId: APP });
 });
 
 /** A supplier the dealership OWES (gross route): the state that offers no settlement. */
@@ -344,10 +409,14 @@ describe.each(PATHS)("$path offers the supplier settlement only to a caller who 
     expect(screen.getByText("SettleSupplierTitle")).toBeTruthy();
   });
 
-  test("an OWNER is granted the action by the product's own rule, not by a role-name match here", () => {
-    // OWNER's list is empty on purpose: the real hook short-circuits on the
-    // role, and that is the only role-based grant the containers may inherit.
-    stubs.membership = { roleName: "OWNER", permissions: [] };
+  test("an unqualified OWNER name does not grant supplier settlement", () => {
+    stubs.membership = { roleName: "OWNER", isSystemOwnerRole: false, permissions: [] };
+    mount();
+    expect(settleButton()).toBeNull();
+  });
+
+  test("a qualified owner receives the action through the resolved permission list", () => {
+    stubs.membership = { roleName: "OWNER", isSystemOwnerRole: true, permissions: [...ALL_PERMISSIONS] };
     mount();
     expect(settleButton()).not.toBeNull();
   });
@@ -447,7 +516,7 @@ describe.each(PATHS)("$path withholds the settlement on a DISPUTED claim, and sa
     tree.serveSupplierReceipt(DISPUTED);
     expect(screen.queryByText("SettleSupplierTitle")).toBeNull();
     expect(settleButton()).toBeNull();
-    expect(screen.getByText("SupplierClaimDisputedGuidance")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("SupplierClaimDisputedGuidance");
   });
 
   test("lifting the dispute restores the action without re-opening the form nobody re-requested", () => {
@@ -461,10 +530,64 @@ describe.each(PATHS)("$path withholds the settlement on a DISPUTED claim, and sa
   });
 
   test("a non-dispute refusal withholds the action silently, and MANAGE_FINANCE cannot override it", () => {
-    stubs.membership = { roleName: "OWNER", permissions: [] };
+    stubs.membership = { roleName: "OWNER", isSystemOwnerRole: true, permissions: [...ALL_PERMISSIONS] };
     const tree = mount();
     tree.serveSupplierReceipt({ actionable: false, reason: "CLAIM_NOT_OPEN" });
     expect(settleButton()).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+/**
+ * SCRUM-444 F3: a deposit request waiting on the deal is shown IN the cockpit,
+ * where an accountant finalizing the deal actually is. Deciders get the
+ * controls; everyone else gets a read-only line naming who has to act.
+ */
+describe("a pending deposit request on the financed cockpit", () => {
+  const pending = [
+    {
+      _id: "req_1" as Id<"depositRequests">,
+      amount: 1500,
+      currency: "JOD",
+      requestedBy: "user_1" as Id<"users">,
+      requestedAt: 1,
+    },
+  ];
+  const mountWithPending = () => {
+    stubs.queryResults.set("dealWorkspace:financedDealCockpit", {
+      ...financedDirectDeal(),
+      pendingDepositRequests: pending,
+    });
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+  };
+
+  test("a confirmer sees the request with confirm and reject at hand", () => {
+    stubs.membership = {
+      roleName: "Accountant",
+      permissions: [...FINANCE_READER.permissions, PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT],
+    };
+    mountWithPending();
+    expect(screen.getByTestId("deal-pending-deposit-requests")).toBeTruthy();
+    expect(screen.getByTestId("deposit-request-confirm-open")).toBeTruthy();
+    expect(screen.getByTestId("deposit-request-reject-open")).toBeTruthy();
+    expect(screen.queryByTestId("deal-pending-deposit-readonly")).toBeNull();
+  });
+
+  test("anyone else sees a read-only line and no controls", () => {
+    stubs.membership = FINANCE_READER;
+    mountWithPending();
+    expect(screen.getByTestId("deal-pending-deposit-requests")).toBeTruthy();
+    expect(screen.getByTestId("deal-pending-deposit-readonly")).toBeTruthy();
+    expect(screen.queryByTestId("deposit-request-confirm-open")).toBeNull();
+  });
+
+  test("no block at all when nothing is waiting", () => {
+    stubs.membership = FINANCE_READER;
+    stubs.queryResults.set("dealWorkspace:financedDealCockpit", {
+      ...financedDirectDeal(),
+      pendingDepositRequests: [],
+    });
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    expect(screen.queryByTestId("deal-pending-deposit-requests")).toBeNull();
   });
 });

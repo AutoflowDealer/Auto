@@ -143,7 +143,7 @@
  * is how an E2E suite starts proving that fixtures exist rather than that the
  * product works.
  */
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, convexToJson } from "convex/values";
 import { internalQuery } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
@@ -152,11 +152,182 @@ import { createOrganizationWithDefaultRoles } from "./organizations";
 import { DEFAULT_LEAD_SOURCES } from "./orgLeadSources";
 import { DEFAULT_STAGES } from "./orgPipelineStages";
 import { DEFAULT_SETTINGS } from "./orgSettings";
-import { PERMISSIONS, SYSTEM_OWNER_ROLE_NAME } from "./utils/permissions";
+import { DEFAULT_ROLE_TEMPLATES, PERMISSIONS, SYSTEM_OWNER_ROLE_NAME } from "./utils/permissions";
 import { DEFAULT_CHART } from "./utils/defaultChart";
+import { toPublicOrgSettings } from "./utils/orgSettingsProjection";
+import { requireOwnedRow } from "./utils/tenancy";
+import { beginResetGenerationPatch, orgResetState } from "./utils/orgResetGeneration";
+import { OPENING_CLEANUP_PAGE_BYTES, OPENING_CLEANUP_PAGE_ROWS } from "./utils/openingResetCleanup";
 
 /** Prefix on every error this module throws, so a CI log names the subsystem. */
 const ERR = "E2E_BOOTSTRAP";
+
+const cleanupFixtureIdentity = {
+  primaryClerkUserId: v.string(), approverClerkUserId: v.string(), expectedCloudUrl: v.string(),
+};
+type CleanupFixtureScope = {
+  orgId: Id<"organizations">; knownOrgIds: Id<"organizations">[];
+  primaryClerkUserId: string; approverClerkUserId: string; expectedCloudUrl: string;
+  deletionRequestId?: Id<"organizationDeletionRequests">;
+};
+
+/** Secondary rehearsal orgs are explicit; baseline describeSeat remains single-org only. */
+async function requireCleanupFixtureScope(ctx: QueryCtx | MutationCtx, args: CleanupFixtureScope) {
+  checkDeploymentIdentity(requireNonBlank(args.expectedCloudUrl, "expectedCloudUrl"));
+  const marker = await requireMarker(ctx);
+  if (!marker.orgId || !marker.bootstrappedAt || args.orgId === marker.orgId || args.knownOrgIds.length > 12) {
+    throw new ConvexError(`${ERR}: invalid cleanup fixture scope.`);
+  }
+  const known = new Set(args.knownOrgIds);
+  if (known.size !== args.knownOrgIds.length || !known.has(marker.orgId) || !known.has(args.orgId)) {
+    throw new ConvexError(`${ERR}: cleanup membership inventory is incomplete.`);
+  }
+  const primary = await findUserByClerkId(ctx, args.primaryClerkUserId);
+  const approver = await findUserByClerkId(ctx, args.approverClerkUserId);
+  if (!primary || !approver || primary._id === approver._id || primary.disabled || approver.disabled) {
+    throw new ConvexError(`${ERR}: cleanup requires the two active QA identities.`);
+  }
+  await requireCleanupMemberships(ctx, primary._id, marker.orgId, known, true);
+  await requireCleanupMemberships(ctx, approver._id, marker.orgId, known, false);
+  const org = await ctx.db.get(args.orgId);
+  const request = args.deletionRequestId
+    ? await requireOwnedRow(ctx, args.orgId, "organizationDeletionRequests", args.deletionRequestId) : null;
+  if (request && (request.requestedBy !== primary._id || !request.orgName.startsWith("QA TEST cleanup "))) {
+    throw new ConvexError(`${ERR}: cleanup deletion fixture belongs to another actor.`);
+  }
+  if (!org) {
+    if (request?.status !== "COMPLETED") throw new ConvexError(`${ERR}: cleanup organization is missing.`);
+    return { org, primary, approver, request };
+  }
+  if (!org.name.startsWith("QA TEST cleanup ") || org.createdAt < marker.bootstrappedAt) {
+    throw new ConvexError(`${ERR}: cleanup requires a newly created QA fixture.`);
+  }
+  if (!request) {
+    await requireCleanupOrgSeats(ctx, org._id, primary._id, approver._id);
+  } else if (org.deletionRequestId !== request._id || !org.suspended) {
+    throw new ConvexError(`${ERR}: cleanup deletion ownership is unavailable.`);
+  }
+  return { org, primary, approver, request };
+}
+
+async function requireCleanupOrgSeats(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">,
+  primaryId: Id<"users">, approverId: Id<"users">) {
+  const seats = await ctx.db.query("memberships").withIndex("by_org", q => q.eq("orgId", orgId)).take(3);
+  if (seats.length !== 2 || !seats.some(seat => seat.userId === primaryId) || !seats.some(seat => seat.userId === approverId)) {
+    throw new ConvexError(`${ERR}: cleanup fixture seats are not exact.`);
+  }
+  const owner = seats.find(seat => seat.userId === primaryId);
+  const role = owner ? await ctx.db.get(owner.roleId) : null;
+  if (!role?.isSystemOwnerRole || role.orgId !== orgId) throw new ConvexError(`${ERR}: cleanup fixture owner is unavailable.`);
+  const finance = seats.find(seat => seat.userId === approverId);
+  const financeRole = finance ? await ctx.db.get(finance.roleId) : null;
+  if (financeRole?.name !== "SENIOR_ACCOUNTANT" || financeRole.orgId !== orgId) throw new ConvexError(`${ERR}: cleanup fixture finance seat is unavailable.`);
+}
+
+async function cleanupFixtureDrafts(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
+  const drafts = await ctx.db.query("openingBalanceDrafts").withIndex("by_org", q => q.eq("orgId", orgId)).take(103);
+  if (drafts.length > 102) throw new ConvexError(`${ERR}: cleanup fixture history exceeds its bound.`);
+  return drafts;
+}
+
+async function requireAuthenticCleanupOpening(ctx: MutationCtx, orgId: Id<"organizations">, primaryId: Id<"users">) {
+  const drafts = await cleanupFixtureDrafts(ctx, orgId);
+  const posted = drafts.filter(draft => draft.status === "POSTED");
+  if (drafts.length !== 102 || posted.length !== 1 || drafts.slice(0, 101).some(draft => draft.status !== "REJECTED") || posted[0]._id !== drafts[101]._id || posted[0].createdBy !== primaryId) {
+    throw new ConvexError(`${ERR}: cleanup requires a late authentic opening after 101 rejected headers.`);
+  }
+  const journal = posted[0].journalEntryId ? await requireOwnedRow(ctx, orgId, "journalEntries", posted[0].journalEntryId) : null;
+  if (journal?.status !== "POSTED" || journal.category !== "OPENING_BALANCE") throw new ConvexError(`${ERR}: cleanup opening journal is unavailable.`);
+  const commission = await ctx.db.query("openingCommissionLiabilities").withIndex("by_org", q => q.eq("orgId", orgId)).take(2);
+  const recovery = await ctx.db.query("supplierCostRecoveries").withIndex("by_org", q => q.eq("orgId", orgId)).take(2);
+  if (commission.length !== 1 || recovery.length !== 1 || recovery[0].origin !== "OPENING" || commission[0].openingDraftId !== posted[0]._id || recovery[0].openingBalanceDraftId !== posted[0]._id) {
+    throw new ConvexError(`${ERR}: cleanup native sources are unavailable.`);
+  }
+  const results = posted[0].allocationResults ?? [];
+  if (commission[0].amountMinor !== 50000 || commission[0].paidMinor !== 0 || recovery[0].amountDueMinor !== 100000 || recovery[0].amountRecoveredMinor !== 0 ||
+      !results.some(result => result.kind === "EMPLOYEE_COMMISSION" && result.openingCommissionLiabilityId === commission[0]._id) ||
+      !results.some(result => result.kind === "SUPPLIER_RECOVERABLE" && result.recoveryId === recovery[0]._id)) {
+    throw new ConvexError(`${ERR}: cleanup native opening source identity or amount changed.`);
+  }
+  return drafts;
+}
+
+/**
+ * Memo length of an enlarged rejected header (SCRUM-892). Every row is the same size, so any OPENING_CLEANUP_PAGE_ROWS-row
+ * window, wherever the scan cursor sits, exceeds OPENING_CLEANUP_PAGE_BYTES with a 10 percent margin. Convex bills database
+ * I/O per byte and every observation and reset call re-reads these rows, so do not enlarge beyond what the cap needs.
+ */
+const CLEANUP_FIXTURE_LARGE_MEMO = "x".repeat(Math.ceil((OPENING_CLEANUP_PAGE_BYTES / OPENING_CLEANUP_PAGE_ROWS) * 1.1));
+
+/** Fixed historical preconditions only; never a general database editing surface. */
+export const prepareOpeningCleanupFixture = internalMutation({
+  args: { orgId: v.id("organizations"), knownOrgIds: v.array(v.id("organizations")),
+    deletionRequestId: v.optional(v.id("organizationDeletionRequests")), ...cleanupFixtureIdentity,
+    stage: v.union(v.literal("SEED_HISTORY"), v.literal("BEGIN_RESET"), v.literal("BEGIN_DELETION"), v.literal("ENLARGE_REFERENCE")), large: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const { org, primary } = await requireCleanupFixtureScope(ctx, args);
+    if (!org) throw new ConvexError(`${ERR}: cleanup fixture was already removed.`);
+    if (args.stage === "SEED_HISTORY") {
+      if ((await cleanupFixtureDrafts(ctx, org._id)).length || org.deletionRequestId || orgResetState(org).inProgress) throw new ConvexError(`${ERR}: cleanup fixture cannot be reused.`);
+      for (let index = 0; index < 101; index += 1) await ctx.db.insert("openingBalanceDrafts", {
+        orgId: org._id, status: "REJECTED", lines: [], asOfDate: Date.now(), createdBy: primary._id, createdAt: Date.now(),
+        memo: args.large ? CLEANUP_FIXTURE_LARGE_MEMO : "Synthetic retained rejected header",
+      });
+      return { seededRejectedHeaders: 101 };
+    }
+    const drafts = await requireAuthenticCleanupOpening(ctx, org._id, primary._id);
+    if (args.stage === "ENLARGE_REFERENCE") {
+      if (!org.suspended || !orgResetState(org).inProgress || !org.openingCleanupReferenceScan || org.openingCleanupReferenceScan.complete || org.openingCleanupPayableScan?.complete !== true) throw new ConvexError(`${ERR}: cleanup reference scan is not ready.`);
+      for (const draft of drafts.filter(draft => draft.status === "REJECTED")) await ctx.db.patch(draft._id, { memo: CLEANUP_FIXTURE_LARGE_MEMO });
+      return { enlargedRejectedHeaders: 101 };
+    }
+    if (org.deletionRequestId || orgResetState(org).inProgress) throw new ConvexError(`${ERR}: cleanup fixture already has a lifecycle owner.`);
+    // Historical adverse reference, using only the native source IDs just verified above.
+    await ctx.db.patch(drafts[0]._id, { allocationResults: drafts[101].allocationResults });
+    if (args.stage === "BEGIN_RESET") {
+      await ctx.db.patch(org._id, { ...beginResetGenerationPatch(org), suspended: true });
+      return { historicalResetPrepared: true };
+    }
+    const requestId = await ctx.db.insert("organizationDeletionRequests", { orgId: org._id, orgName: org.name,
+      requestedBy: primary._id, requestedAt: Date.now(), status: "RUNNING", startedAt: Date.now(), currentStepIndex: 0, deletedCounts: {} });
+    await ctx.db.patch(org._id, { suspended: true, deletionRequestedAt: Date.now(), deletionRequestId: requestId });
+    return { requestId, admission: "SYNTHETIC_HISTORICAL_RUNNING_REQUEST" };
+  },
+});
+
+/** Bounded snapshots omit volume padding and never probe a different pagination invocation. */
+export const observeOpeningCleanupFixture = internalQuery({
+  args: { orgId: v.id("organizations"), knownOrgIds: v.array(v.id("organizations")),
+    deletionRequestId: v.optional(v.id("organizationDeletionRequests")), ...cleanupFixtureIdentity },
+  handler: async (ctx, args) => {
+    const { org, request } = await requireCleanupFixtureScope(ctx, args);
+    const drafts = await cleanupFixtureDrafts(ctx, args.orgId);
+    const commissions = await ctx.db.query("openingCommissionLiabilities").withIndex("by_org", q => q.eq("orgId", args.orgId)).take(2);
+    const recoveries = await ctx.db.query("supplierCostRecoveries").withIndex("by_org", q => q.eq("orgId", args.orgId)).take(2);
+    if (commissions.length > 1 || recoveries.length > 1) throw new ConvexError(`${ERR}: cleanup source inventory exceeds its bound.`);
+    return { org: org ? { resetGeneration: org.financialResetGeneration, completedGeneration: org.financialResetCompletedGeneration,
+      payableScan: org.openingCleanupPayableScan, referenceScan: org.openingCleanupReferenceScan } : null,
+      request: request ? { id: request._id, status: request.status, step: request.currentStepIndex } : null,
+      drafts: drafts.map(draft => ({ id: draft._id, status: draft.status, results: draft.allocationResults ?? [] })),
+      commissions: commissions.map(row => ({ id: row._id, amountMinor: row.amountMinor, paidMinor: row.paidMinor })),
+      recoveries: recoveries.map(row => ({ id: row._id, amountMinor: row.amountDueMinor, paidMinor: row.amountRecoveredMinor })) };
+  },
+});
+
+async function requireCleanupMemberships(ctx: QueryCtx | MutationCtx, userId: Id<"users">,
+  baselineOrgId: Id<"organizations">, known: Set<Id<"organizations">>, primary: boolean) {
+  const seats = await ctx.db.query("memberships").withIndex("by_user", q => q.eq("userId", userId)).take(13);
+  if (seats.length > 12 || !seats.some(seat => seat.orgId === baselineOrgId)) throw new ConvexError(`${ERR}: cleanup QA baseline is unavailable.`);
+  for (const seat of seats) {
+    const role = await ctx.db.get(seat.roleId);
+    const owner = role?.name === SYSTEM_OWNER_ROLE_NAME && role.isSystemOwnerRole === true;
+    const expected = primary ? owner : seat.orgId === baselineOrgId ? role?.name === E2E_APPROVER_ROLE_NAME
+      : owner || role?.name === "SENIOR_ACCOUNTANT";
+    if (!known.has(seat.orgId) || !role || role.orgId !== seat.orgId || role.isDeleted || !expected) {
+      throw new ConvexError(`${ERR}: unexpected cleanup QA membership.`);
+    }
+  }
+}
 
 export const E2E_ORGANIZATION_NAME = "AutoFlow E2E QA Dealership";
 
@@ -884,6 +1055,56 @@ async function seedAccountingBaseline(
   }
 }
 
+/** Fixed idempotency key of the seeded legacy draft; the trusted E2E finds it by memo. */
+export const E2E_LEGACY_MANUAL_JOURNAL_KEY = "e2e-scrum795-legacy-pending-draft";
+export const E2E_LEGACY_MANUAL_JOURNAL_MEMO = "E2E legacy pending draft (SCRUM-795)";
+
+/**
+ * Stands in for a manual-journal draft written BEFORE the pilot switch, so the
+ * trusted E2E can prove on a REAL backend that `approveManualJournal` is refused
+ * (owner verification requirement, SCRUM-795 c22479). It runs only under the
+ * preview marker the bootstrap already requires, and is idempotent (fixed key, looked up first). SCRUM-1142: saved in the org currency.
+ */
+async function seedLegacyManualJournalDraft(
+  ctx: MutationCtx,
+  orgId: Id<"organizations">,
+  ownerUserId: Id<"users">
+): Promise<void> {
+  const existing = await ctx.db
+    .query("manualJournalDrafts")
+    .withIndex("by_org_idempotency", (q) =>
+      q.eq("orgId", orgId).eq("idempotencyKey", E2E_LEGACY_MANUAL_JOURNAL_KEY)
+    )
+    .first();
+  if (existing) return;
+
+  const accounts = await ctx.db
+    .query("chartOfAccounts")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId))
+    .take(500);
+  const manual = accounts.filter((a) => a.active && a.allowManualPosting === true);
+  if (manual.length < 2) {
+    throw new ConvexError(
+      `${ERR}: the seeded chart has fewer than two active manual-posting accounts, so the SCRUM-795 legacy draft cannot be seeded.`
+    );
+  }
+
+  await ctx.db.insert("manualJournalDrafts", {
+    orgId,
+    status: "PENDING_APPROVAL",
+    memo: E2E_LEGACY_MANUAL_JOURNAL_MEMO,
+    lines: [
+      { accountId: manual[0]._id, debitMinor: 10_000, creditMinor: 0 },
+      { accountId: manual[1]._id, debitMinor: 0, creditMinor: 10_000 },
+    ],
+    accountingDate: Date.UTC(2026, 7, 15),
+    currency: DEFAULT_SETTINGS.currency,
+    idempotencyKey: E2E_LEGACY_MANUAL_JOURNAL_KEY,
+    createdBy: ownerUserId,
+    createdAt: Date.now(),
+  });
+}
+
 // ─── The bootstrap ───────────────────────────────────────────────────────────
 
 /**
@@ -937,6 +1158,12 @@ export const bootstrapE2EOrganization = internalMutation({
     approver: identityValidator,
     /** The URL the browser will drive. Evidence, checked against this deployment's own. */
     expectedCloudUrl: v.optional(v.string()),
+    /**
+     * SCRUM-795: opt-in. Seeds one legacy PENDING_APPROVAL manual-journal draft.
+     * Absent/false seeds nothing, because a pending draft blocks period close
+     * and the accounting rehearsal must not inherit one.
+     */
+    seedLegacyManualJournalDraft: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const deploymentIdentity = checkDeploymentIdentity(args.expectedCloudUrl);
@@ -984,6 +1211,9 @@ export const bootstrapE2EOrganization = internalMutation({
 
     await seedOrgBaseline(ctx, orgId);
     await seedAccountingBaseline(ctx, orgId, primaryUser._id);
+    if (args.seedLegacyManualJournalDraft === true) {
+      await seedLegacyManualJournalDraft(ctx, orgId, primaryUser._id);
+    }
 
     await ctx.db.patch(marker._id, { orgId, bootstrappedAt: Date.now() });
 
@@ -1204,6 +1434,181 @@ export const assertE2EBootstrap = internalQuery({
       ),
       primary: { userId: primary.userId, roleName: primary.roleName },
       approver: { userId: approver.userId, roleName: approver.roleName },
+    };
+  },
+});
+
+// ─── Hunt seat re-roling (SCRUM-768, SCRUM-760 G8-C) ─────────────────────────
+
+const huntSeatResult = v.object({
+  userId: v.id("users"), membershipId: v.id("memberships"), roleId: v.id("roles"),
+  roleName: v.string(), permissions: v.array(v.string()), isSystemOwnerRole: v.boolean(),
+});
+
+async function readExactHuntSeat(ctx: QueryCtx, orgId: Id<"organizations">,
+  seat: SeatKey, clerkUserId: string, expectedRole: string) {
+  const template = DEFAULT_ROLE_TEMPLATES.find((role) => role.name === expectedRole);
+  if (!template) throw new ConvexError(`${ERR}: unsupported expected role.`);
+  const actual = await describeSeat(ctx, seat, requireNonBlank(clerkUserId, "clerkUserId"), orgId);
+  const memberships = await membershipsOf(ctx, actual.userId);
+  if (memberships.length !== 1) throw new ConvexError(`${ERR}: hunt seat must have exactly one membership.`);
+  const membership = memberships[0];
+  const role = await ctx.db.get(membership.roleId);
+  const expectedPermissions = new Set<string>(template.permissions);
+  const held = new Set(actual.permissions);
+  if (!role || role.isDeleted || role.orgId !== orgId || actual.roleName !== expectedRole ||
+      held.size !== actual.permissions.length || held.size !== expectedPermissions.size ||
+      [...held].some((permission) => !expectedPermissions.has(permission)) ||
+      Boolean(role.isSystemOwnerRole) !== (expectedRole === "OWNER")) {
+    throw new ConvexError(`${ERR}: hunt seat does not hold the exact expected role template.`);
+  }
+  return { ...actual, membershipId: membership._id, roleId: role._id,
+    isSystemOwnerRole: Boolean(role.isSystemOwnerRole) };
+}
+
+/** Final hunt fixture only: isolate the QA approver without exercising Team actions. */
+export const isolateHuntApprover = internalMutation({
+  args: { primaryClerkUserId: v.string(), approverClerkUserId: v.string(),
+    expectedApproverRole: v.string(), expectedCloudUrl: v.string() },
+  returns: v.object({ orgA: v.id("organizations"), orgB: v.id("organizations"), deploymentIdentity: v.string() }),
+  handler: async (ctx, args) => {
+    const deploymentIdentity = checkDeploymentIdentity(args.expectedCloudUrl);
+    const marker = await requireMarker(ctx);
+    if (!marker.orgId || !marker.bootstrappedAt) throw new ConvexError(`${ERR}: hunt preview was never seeded.`);
+    const orgA = marker.orgId;
+    const org = await ctx.db.get(orgA);
+    if (!org || org.suspended) throw new ConvexError(`${ERR}: hunt organization is missing or suspended.`);
+    const primary = await readExactHuntSeat(ctx, orgA, "primary", args.primaryClerkUserId, "OWNER");
+    const approver = await readExactHuntSeat(ctx, orgA, "approver", args.approverClerkUserId, args.expectedApproverRole);
+    if (primary.userId === approver.userId) throw new ConvexError(`${ERR}: two distinct hunt identities are required.`);
+    const orgB = await createOrganizationWithDefaultRoles(ctx, {
+      name: "AutoFlow E2E QA isolated second dealership", ownerUserId: approver.userId,
+    });
+    await ctx.db.delete(approver.membershipId);
+    return { orgA, orgB, deploymentIdentity };
+  },
+});
+
+/** Read exact product roles after re-roling; never substitutes for scripted finance preflight. */
+export const assertHuntSeats = internalQuery({
+  args: {
+    primaryClerkUserId: v.string(), approverClerkUserId: v.string(),
+    primaryRole: v.string(), approverRole: v.string(), expectedCloudUrl: v.string(),
+  },
+  returns: v.object({
+    orgId: v.id("organizations"), deploymentIdentity: v.string(),
+    primary: huntSeatResult, approver: huntSeatResult, settingsState: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const deploymentIdentity = checkDeploymentIdentity(args.expectedCloudUrl);
+    const marker = await requireMarker(ctx);
+    if (!marker.orgId || !marker.bootstrappedAt) throw new ConvexError(`${ERR}: hunt preview was never seeded.`);
+    const orgId = marker.orgId;
+    const org = await ctx.db.get(orgId);
+    if (!org || org.suspended) throw new ConvexError(`${ERR}: hunt organization is missing or suspended.`);
+    if (args.primaryClerkUserId === args.approverClerkUserId) {
+      throw new ConvexError(`${ERR}: hunt seats must be distinct identities.`);
+    }
+    const primary = await readExactHuntSeat(ctx, orgId, "primary", args.primaryClerkUserId, args.primaryRole);
+    const approver = await readExactHuntSeat(ctx, orgId, "approver", args.approverClerkUserId, args.approverRole);
+    if (primary.userId === approver.userId) throw new ConvexError(`${ERR}: hunt seats resolve to the same user.`);
+    const settings = await ctx.db.query("orgSettings").withIndex("by_org", (q) => q.eq("orgId", orgId)).unique();
+    if (!settings) throw new ConvexError(`${ERR}: hunt settings baseline is missing.`);
+    // Read-only preview proof for roles that cannot read orgSettings.get.
+    // Reuse its exact allowlist; credentials never enter this diagnostic.
+    const settingsState = JSON.stringify(convexToJson(toPublicOrgSettings(settings)));
+    return { orgId, deploymentIdentity, primary, approver, settingsState };
+  },
+});
+
+/**
+ * The roles a hunt seat can be moved to: exactly the dealership roles the
+ * product seeds.
+ *
+ * ⚠️ SUPER-ADMIN IS DELIBERATELY ABSENT. It is granted only by the
+ * deployment's `SUPER_ADMIN_EMAILS`, which `REAL_DEPLOYMENT_ENV_MARKERS` names
+ * as a sign of a real deployment. Setting it on the hunt preview would make
+ * every guard in this module refuse that preview (SCRUM-769).
+ *
+ * ⚠️ SUPPORT AGENT IS DELIBERATELY ABSENT. A real support agent holds ZERO org
+ * memberships (the dashboard routes to /support only then), and a seeded seat
+ * cannot shed its membership without deleting a row other rows may reference.
+ * Granting the agent row on top of a dealership role stacks both authorities
+ * and would record false access facts, so support needs its own identity.
+ */
+export const HUNT_SEAT_ROLES: string[] = DEFAULT_ROLE_TEMPLATES.map((template) => template.name);
+
+/**
+ * Moves one already-seeded hunt seat to another role on the disposable preview,
+ * so a manual hunt can cover every role with the two Clerk identities the
+ * bootstrap already seats.
+ *
+ * ⚠️ THE TARGET ROLE IS RESET TO ITS PRODUCT TEMPLATE. `bindMembership` widens
+ * the approver's role with `E2E_APPROVER_REQUIRED_PERMISSIONS` so the scripted
+ * suite can drive approvals. A hunt looking for ACCESS defects must see the
+ * permissions a real dealership's role has, so the role is reset here. The QA
+ * dealership's roles are preview-only rows; nothing outside this preview reads
+ * them.
+ *
+ * Same gates as the bootstrap: the deployment's identity matches the URL the
+ * workflow named, it declares itself a preview, it carries none of a real
+ * deployment's configuration, its marker vouches for it and records a seeded
+ * QA organization.
+ */
+export const setHuntSeatRole = internalMutation({
+  args: {
+    seat: v.union(v.literal("primary"), v.literal("approver")),
+    clerkUserId: v.string(),
+    role: v.string(),
+    expectedCloudUrl: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const deploymentIdentity = checkDeploymentIdentity(args.expectedCloudUrl);
+    const marker = await requireMarker(ctx);
+    if (!marker.orgId || !marker.bootstrappedAt) {
+      throw new ConvexError(
+        `${ERR}: this preview was never seeded, so there is no hunt seat to re-role. Run the bootstrap first.`
+      );
+    }
+    if (!HUNT_SEAT_ROLES.includes(args.role)) {
+      throw new ConvexError(
+        `${ERR}: "${args.role}" is not a hunt role. Allowed: ${HUNT_SEAT_ROLES.join(", ")}.`
+      );
+    }
+    const seat: SeatKey = args.seat;
+    const clerkUserId = requireNonBlank(args.clerkUserId, `${SEAT_LABEL[seat]} clerkUserId`);
+    const user = await findUserByClerkId(ctx, clerkUserId);
+    if (!user) {
+      throw new ConvexError(`${ERR}: ${SEAT_LABEL[seat]} has no user row on this preview; it was never seated.`);
+    }
+    const memberships = await membershipsOf(ctx, user._id);
+    const membership = memberships.find((m) => m.orgId === marker.orgId);
+    if (!membership || memberships.length !== 1) {
+      throw new ConvexError(
+        `${ERR}: ${SEAT_LABEL[seat]} must hold exactly one membership, in the QA organization. Refusing to re-role.`
+      );
+    }
+
+    const template = DEFAULT_ROLE_TEMPLATES.find((t) => t.name === args.role);
+    const role = await findRoleByName(ctx, marker.orgId, args.role);
+    if (!template || !role) {
+      throw new ConvexError(`${ERR}: the QA organization has no role named ${args.role}.`);
+    }
+    const templatePermissions = [...template.permissions];
+    const held = new Set<string>(role.permissions);
+    const differs =
+      held.size !== templatePermissions.length || templatePermissions.some((p) => !held.has(p));
+    if (differs) {
+      await ctx.db.patch(role._id, { permissions: templatePermissions });
+    }
+    if (membership.roleId !== role._id) {
+      await ctx.db.patch(membership._id, { roleId: role._id });
+    }
+    return {
+      deploymentIdentity,
+      seat,
+      role: role.name,
+      permissionsResetToTemplate: differs,
     };
   },
 });

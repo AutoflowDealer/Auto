@@ -1,5 +1,10 @@
 import { describe, test, expect } from "vitest";
 import {
+  classifyBankBackfillStep,
+  bankRebuildStopMessage,
+  bankRefusalMessage,
+  rebuildBankBalances,
+  renderBankRebuildSummary,
   PRODUCTION_CONFIRMATION,
   assertDeploymentIdentity,
   captureRunBaseline,
@@ -21,6 +26,7 @@ import {
   renderReleaseSummary,
   requireBoundProductionKeys,
   type CheckResult,
+  type Waiver,
   type OrgReport,
   type PlatformReport,
   type ReportWalk,
@@ -342,7 +348,10 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
     // with itself; the matcher would still refuse, but for a confusing reason.
     expect(required.size).toBe(policy.required.length);
 
-    for (const w of policy.waivers) {
+    // Annotated, not cast: with no waivers the file infers `never[]`, and a
+    // waiver added later must still be assignable to the guard's own shape.
+    const waivers: Waiver[] = policy.waivers;
+    for (const w of waivers) {
       // A waiver for something that is not required protects nothing and hides
       // the fact that the check was never gated.
       expect([...required], key(w)).toContain(key(w));
@@ -376,13 +385,11 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
   // waiver (2026-09-11 09:51). Asserted against the REAL policy, like
   // SCRUM-127 below, so that removing the entry — or excusing it — fails here.
   //
-  // ⚠️ accounting-rehearsal.yml has `pull_request` and `workflow_dispatch`
-  // triggers and NO `push`. A merge to main does not run it, so at main's tip
-  // this check is ABSENT until someone dispatches the workflow against that
-  // exact tip — and an absent required check is a refusal here, by design.
-  // The release procedure therefore includes that dispatch and verifies the
-  // run's recorded `REHEARSAL_TESTED_SHA` is main's tip. Inheriting the PR
-  // badge is exactly what this entry forbids.
+  // accounting-rehearsal.yml runs on `push` to main (SCRUM-1047), so the merge
+  // itself produces this check at main's tip. An absent required check is a
+  // refusal here, by design, and so is a second result at the same commit: the
+  // release procedure must NOT dispatch the workflow by hand at the tip.
+  // Inheriting the PR badge is exactly what this entry forbids.
   describe("the cloud rehearsal is a required deploy check with no waiver (SCRUM-313 F1a)", () => {
     const loadPolicy = async () => (await import("../.github/release-waivers.json")).default;
     const id = (c: { producer: string; name: string }) => `${c.producer}/${c.name}`;
@@ -408,7 +415,32 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       // move another one.
       expect(policy.required.map(id)).toContain("github-actions/playwright");
       expect(policy.required.map(id)).toContain("sonarqubecloud/SonarCloud Code Analysis");
-      expect(policy.waivers.map(id)).toEqual(["sonarqubecloud/SonarCloud Code Analysis"]);
+      // No waivers at all since SCRUM-128 removed the last one (Sonar).
+      expect(policy.waivers.map(id)).toEqual([]);
+    });
+
+    test("a definition-only rehearsal cannot replace exact-SHA cloud execution (SCRUM-762)", async () => {
+      const policy = await loadPolicy();
+      const name = "trusted-accounting-release-verdict";
+      expect(policy.required.map(id)).toContain(`github-actions/${name}`);
+      expect(policy.waivers.map(id)).not.toContain(`github-actions/${name}`);
+      for (const [label, results] of [
+        ["absent", observeAll(policy.required, {}, [name])],
+        ["skipped", observeAll(policy.required, { [name]: { conclusion: "skipped" } })],
+        ["red", observeAll(policy.required, { [name]: { conclusion: "failure" } })],
+        ["wrong producer", [
+          ...observeAll(policy.required, {}, [name]),
+          { producer: "commit-status", name, status: "completed", conclusion: "success" },
+        ]],
+        ["ambiguous retry", [
+          ...observeAll(policy.required),
+          { producer: "github-actions", name, status: "completed", conclusion: "failure" },
+        ]],
+      ] as const) {
+        const verdict = evaluateRequiredChecks({ required: policy.required, results: [...results], waivers: policy.waivers, now: NOW });
+        expect(verdict.ok, label).toBe(false);
+        expect(verdict.failures.join("\n"), label).toContain(`github-actions/${name}`);
+      }
     });
 
     for (const [label, over] of [
@@ -513,9 +545,9 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       const waived = policy.waivers.map(id);
 
       expect(waived).not.toContain("github-actions/dependency-audit");
-      // ⚠️ Not decoration. Removing this would be a DIFFERENT change resting on
-      // a different premise; this one must not have touched it.
-      expect(waived).toContain("sonarqubecloud/SonarCloud Code Analysis");
+      // The SonarCloud waiver was removed by SCRUM-128 once its own removal
+      // condition was met; it is asserted in that suite's describe block below.
+      expect(waived).not.toContain("sonarqubecloud/SonarCloud Code Analysis");
       // The playwright waiver was removed by SCRUM-143 + SCRUM-248 once its own
       // stated removal condition was met; it is now asserted in that suite's
       // own describe block below, against the same real policy.
@@ -588,9 +620,9 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       expect(verdict.failures).toEqual([]);
       expect(verdict.ok).toBe(true);
       expect(verdict.passed).toContain("github-actions/dependency-audit");
-      // SonarCloud stays WAIVED, and a waived check is never passing.
-      expect(verdict.passed).not.toContain("sonarqubecloud/SonarCloud Code Analysis");
-      expect(verdict.waived.map((w) => w.name).sort()).toEqual(["SonarCloud Code Analysis"]);
+      // Nothing is waived any more (SCRUM-128), so a green Sonar is PASSED.
+      expect(verdict.passed).toContain("sonarqubecloud/SonarCloud Code Analysis");
+      expect(verdict.waived).toEqual([]);
     });
   });
 
@@ -644,9 +676,8 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       // waiver" while gating on nothing at all — the same shape of nothing,
       // reached from the other side.
       expect(policy.required.map(id)).toContain("github-actions/playwright");
-      // ⚠️ Not decoration. SonarCloud (SCRUM-128) rests on a different premise
-      // and this change must not have touched it.
-      expect(waived).toContain("sonarqubecloud/SonarCloud Code Analysis");
+      // SonarCloud's waiver was removed separately by SCRUM-128 (describe below).
+      expect(waived).not.toContain("sonarqubecloud/SonarCloud Code Analysis");
     });
 
     test("REGRESSION: a FAILED playwright is a refusal, never a waived result", async () => {
@@ -738,6 +769,124 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       // would not notice.
       expect(verdict.passed).toContain("github-actions/playwright");
       expect(verdict.waived.map((w) => w.name)).not.toContain("playwright");
+    });
+  });
+
+  // ─── SCRUM-128: the SonarCloud quality gate is enforced ────────────────────
+  //
+  // The Sonar waiver existed because the quality gate was red on main
+  // (Security Rating on New Code: C) when this release gate was first built,
+  // and blocking every release on a pre-existing, repository-wide red was not
+  // a decision to make silently. Its own removal condition was "bring the
+  // rating back to A on main, then delete the waiver". Measured 2026-09-26 on
+  // SonarCloud's public API for branch=main: quality gate OK, new-code
+  // security / reliability / maintainability all A, coverage 87.8%.
+  //
+  // ⚠️ Same hazard as playwright above: `evaluateRequiredChecks` honours a
+  // live waiver before it reads the conclusion, so while that entry existed a
+  // RED quality gate was recorded as waived and authorised the release.
+  //
+  // ⚠️ The requirement is producer-bound to `sonarqubecloud`. The
+  // `github-actions` job that uploads the scan exits without waiting on the
+  // gate, so its success means "uploaded", not "passed" — it must never be
+  // able to stand in for the gate result.
+  //
+  // What this does NOT claim: the OVERALL ratings on main are still C (one
+  // vulnerability, one bug, both older than the 0.2.0 new-code baseline).
+  // The release gate evaluates the quality gate, which is new-code scoped;
+  // those two findings are SCRUM-382.
+  describe("a failed SonarCloud quality gate refuses the release (SCRUM-128)", () => {
+    const loadPolicy = async () => (await import("../.github/release-waivers.json")).default;
+    const id = (c: { producer: string; name: string }) => `${c.producer}/${c.name}`;
+    const SONAR = "sonarqubecloud/SonarCloud Code Analysis";
+    const SONAR_NAME = "SonarCloud Code Analysis";
+
+    const observeAll = (
+      required: { producer: string; name: string }[],
+      over: Record<string, string> = {},
+      omit: string[] = []
+    ): CheckResult[] =>
+      required
+        .filter((c) => !omit.includes(c.name))
+        .map((c) => ({
+          producer: c.producer,
+          name: c.name,
+          status: "completed",
+          conclusion: c.name in over ? over[c.name] : "success",
+        }));
+
+    test("the policy carries NO SonarCloud waiver, and the quality gate stays REQUIRED", async () => {
+      const policy = await loadPolicy();
+      expect(policy.waivers.map(id)).not.toContain(SONAR);
+      // Dropping the requirement rather than the waiver would satisfy "no
+      // waiver" while gating on nothing at all.
+      expect(policy.required.map(id)).toContain(SONAR);
+    });
+
+    test("REGRESSION: a FAILED quality gate is a refusal, never a waived result", async () => {
+      const policy = await loadPolicy();
+      const verdict = evaluateRequiredChecks({
+        required: policy.required,
+        results: observeAll(policy.required, { [SONAR_NAME]: "failure" }),
+        waivers: policy.waivers,
+        now: NOW,
+      });
+
+      expect(verdict.ok).toBe(false);
+      expect(verdict.failures.join("\n")).toMatch(/sonarqubecloud\/SonarCloud Code Analysis: "failure"/);
+      expect(verdict.waived.map((w) => w.name)).not.toContain(SONAR_NAME);
+      expect(verdict.passed).not.toContain(SONAR);
+    });
+
+    test("REGRESSION: an ABSENT quality gate is a refusal — a missing analysis is not a pass", async () => {
+      const policy = await loadPolicy();
+      const verdict = evaluateRequiredChecks({
+        required: policy.required,
+        results: observeAll(policy.required, {}, [SONAR_NAME]),
+        waivers: policy.waivers,
+        now: NOW,
+      });
+
+      expect(verdict.ok).toBe(false);
+      expect(verdict.failures.join("\n")).toMatch(
+        /sonarqubecloud\/SonarCloud Code Analysis: no result at this commit/
+      );
+    });
+
+    test("the upload job's success cannot stand in for the quality gate", async () => {
+      const policy = await loadPolicy();
+      const results = observeAll(policy.required, {}, [SONAR_NAME]);
+      results.push({ producer: "github-actions", name: "sonarcloud", status: "completed", conclusion: "success" });
+      results.push({ producer: "github-actions", name: SONAR_NAME, status: "completed", conclusion: "success" });
+
+      const verdict = evaluateRequiredChecks({
+        required: policy.required,
+        results,
+        waivers: policy.waivers,
+        now: NOW,
+      });
+
+      expect(verdict.ok).toBe(false);
+      expect(verdict.failures.join("\n")).toMatch(
+        /sonarqubecloud\/SonarCloud Code Analysis: no result at this commit from that producer/
+      );
+    });
+
+    test("a GREEN quality gate is reported as PASSED — not WAIVED", async () => {
+      const policy = await loadPolicy();
+      const verdict = evaluateRequiredChecks({
+        required: policy.required,
+        results: observeAll(policy.required),
+        waivers: policy.waivers,
+        now: NOW,
+      });
+
+      expect(verdict.failures).toEqual([]);
+      expect(verdict.ok).toBe(true);
+      // The assertion that fails if the waiver comes back: a re-added waiver
+      // moves Sonar from `passed` to `waived` while leaving `ok` true.
+      expect(verdict.passed).toContain(SONAR);
+      expect(verdict.waived).toEqual([]);
     });
   });
 });
@@ -1248,5 +1397,133 @@ describe("values headed for a URL or a log are bounded first", () => {
     const long = forLog("x".repeat(500));
     expect(long.length).toBeLessThan(140);
     expect(long.endsWith("…")).toBe(true);
+  });
+});
+
+describe("classifyBankBackfillStep (SCRUM-54 bank balance rebuild)", () => {
+  test("progress and completion are told apart", () => {
+    expect(classifyBankBackfillStep({ status: "MORE" })).toEqual({ kind: "more" });
+    expect(classifyBankBackfillStep({ status: "READY" })).toEqual({ kind: "ready" });
+  });
+
+  test("an org without a bank control account has nothing to rebuild", () => {
+    expect(classifyBankBackfillStep({ status: "UNAVAILABLE" })).toEqual({ kind: "notApplicable" });
+  });
+
+  test("a reset, refused history or unknown shape refuses with fixed text", () => {
+    for (const value of [
+      { status: "RESET_IN_PROGRESS" },
+      { status: "INCONSISTENT_HISTORY" },
+      { status: "SOMETHING_NEW", detail: "tenant secret" },
+      null,
+      "READY",
+      undefined,
+    ]) {
+      const step = classifyBankBackfillStep(value);
+      expect(step.kind).toBe("refused");
+      if (step.kind === "refused") expect(step.reason).not.toMatch(/tenant secret/);
+    }
+  });
+});
+
+describe("rebuildBankBalances (SCRUM-54 rollout phase)", () => {
+  const ok = (status: string) => ({ ok: true as const, value: { status } });
+  const run = (
+    runPage: (orgId: string) => { ok: true; value: unknown } | { ok: false; reason: string },
+    overrides: Partial<{ now: () => number; maxPages: number; timeoutMs: number }> = {},
+  ) => {
+    const lines: string[] = [];
+    const result = rebuildBankBalances({
+      orgs: [{ orgId: "org-a" }, { orgId: "org-b" }, { orgId: "org-c" }],
+      runPage,
+      now: overrides.now ?? (() => 0),
+      startedAt: 0,
+      timeoutMs: overrides.timeoutMs ?? 1_000,
+      maxPages: overrides.maxPages ?? 5,
+      log: (level, line) => lines.push(`${level}:${line}`),
+    });
+    return { result, lines };
+  };
+
+  test("pages each org to READY and counts orgs with no bank control account", () => {
+    const calls: string[] = [];
+    const { result } = run((orgId) => {
+      calls.push(orgId);
+      if (orgId === "org-a") return calls.filter((c) => c === "org-a").length < 3 ? ok("MORE") : ok("READY");
+      return orgId === "org-b" ? ok("READY") : ok("UNAVAILABLE");
+    });
+    expect(result).toEqual({ ready: 2, notApplicable: 1, refused: [] });
+    expect(calls).toEqual(["org-a", "org-a", "org-a", "org-b", "org-c"]);
+  });
+
+  test("a refused org, a reset and a failed call never stop the others", () => {
+    const { result, lines } = run((orgId) => {
+      if (orgId === "org-a") return ok("INCONSISTENT_HISTORY");
+      if (orgId === "org-b") return { ok: false, reason: "convex run exited 1." };
+      return ok("READY");
+    });
+    expect(result.ready).toBe(1);
+    expect(result.refused).toEqual([
+      expect.stringContaining(opaqueOrgRef("org-a")),
+      `${opaqueOrgRef("org-b")}: convex run exited 1.`,
+    ]);
+    expect(lines.join("\n")).not.toMatch(/\borg-[abc]\b/);
+  });
+
+  test("the deadline ends the whole phase and names where it stopped", () => {
+    const { result } = run(() => ok("MORE"), { now: (() => { let t = 0; return () => (t += 600); })() });
+    expect(result.stopped).toEqual({ kind: "deadline", ref: opaqueOrgRef("org-a") });
+  });
+
+  test("one deadline covers every org, so time spent on earlier orgs counts", () => {
+    let clock = 0;
+    const seen: string[] = [];
+    const { result } = run((orgId) => {
+      seen.push(orgId);
+      clock += 900;
+      return ok("READY");
+    }, { now: () => clock });
+    expect(seen).toEqual(["org-a", "org-b"]);
+    expect(result.ready).toBe(2);
+    expect(result.stopped).toEqual({ kind: "deadline", ref: opaqueOrgRef("org-c") });
+  });
+
+  test("the page cap ends the whole phase for an org that never finishes", () => {
+    let calls = 0;
+    const { result } = run(() => { calls += 1; return ok("MORE"); }, { maxPages: 3 });
+    expect(calls).toBe(3);
+    expect(result.stopped).toEqual({ kind: "pageCap", ref: opaqueOrgRef("org-a") });
+    expect(result.ready).toBe(0);
+  });
+
+  test("the summary reports counts, refusals and where a stop happened", () => {
+    expect(renderBankRebuildSummary({ ready: 2, notApplicable: 1, refused: [] }))
+      .toBe("2 organizations rebuilt, 1 without a bank control account, 0 refused.");
+    expect(renderBankRebuildSummary({ ready: 1, notApplicable: 0, refused: ["org-x: why"] }))
+      .toContain("- org-x: why");
+    expect(renderBankRebuildSummary({ ready: 1, notApplicable: 0, refused: ["org-x: why"], stopped: { kind: "deadline", ref: "org-y" } }))
+      .toMatch(/^Stopped at org-y: 1 organizations rebuilt before the deadline\.[\s\S]*- org-x: why/);
+    expect(renderBankRebuildSummary({ ready: 0, notApplicable: 0, refused: [], stopped: { kind: "pageCap", ref: "org-y" } }))
+      .toContain("at the page cap");
+  });
+});
+
+describe("bank rebuild failure messages (SCRUM-54 rollout phase)", () => {
+  const base = { ready: 1, notApplicable: 0, refused: [] as string[] };
+
+  test("a deadline or page-cap stop ends the run, naming only the opaque ref", () => {
+    expect(bankRebuildStopMessage({ ...base, stopped: { kind: "deadline", ref: "org-x" } }, 5))
+      .toMatch(/DEPLOYED.*did not finish within the deadline.*re-run resumes/);
+    expect(bankRebuildStopMessage({ ...base, stopped: { kind: "pageCap", ref: "org-x" } }, 5))
+      .toBe("Production is DEPLOYED, but org-x's bank balance rebuild exceeded 5 pages.");
+    expect(bankRebuildStopMessage(base, 5)).toBeNull();
+  });
+
+  test("a refusal fails a run whose Social Inbox verified, with the count only", () => {
+    expect(bankRefusalMessage(base)).toBeNull();
+    expect(bankRefusalMessage({ ...base, refused: ["org-x: why"] })).toMatch(/but 1 organization\(s\) refused/);
+    const message = bankRefusalMessage({ ...base, refused: ["org-x: why", "org-y: why"] });
+    expect(message).toMatch(/Social Inbox is verified, but 2 organization\(s\) refused/);
+    expect(message).not.toMatch(/org-x|why/);
   });
 });

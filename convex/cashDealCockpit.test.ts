@@ -10,6 +10,7 @@
  * whole design is shaped around.
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
+import { seedSaleInvoice } from "../test-utils/saleInvoiceFixtures";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
@@ -30,6 +31,8 @@ const FULL_PERMS = [
   "view:vehicles", "create:vehicles", "edit:vehicles",
   "view:customers", "create:customers",
   "manage:finance", "view:finance", "view:reports",
+  // SCRUM-902: the profit headline needs view:cost_price as well as view:finance.
+  "view:cost_price",
 ];
 
 /** Everything except `view:finance` — the salesperson who may not see margins. */
@@ -163,6 +166,35 @@ describe("who can open a cash deal at all", () => {
     expect(deal!.stages.length).toBeGreaterThan(0);
     // The money is withheld by the SERVER, not hidden by the component.
     expect(deal!.money).toBeNull();
+  });
+
+  test("only a draft editor receives the terms needed for cash correction", async () => {
+    const editor = await seed("draftterms-editor", ["view:sales", "edit:sales"]);
+    const viewer = await seed("draftterms-viewer", ["view:sales"]);
+    const saleDate = Date.UTC(2026, 7, 1);
+    const editorVehicle = await ownedVehicle(editor, "TERMS-EDITOR");
+    const editorDraft = await insertSale(editor, editorVehicle, { status: "PENDING", saleDate });
+    const completed = await insertSale(editor, editorVehicle);
+    const viewerDraft = await insertSale(viewer, await ownedVehicle(viewer, "TERMS-VIEWER"), { status: "PENDING", saleDate });
+
+    const edited = await editor.asUser.query(api.sales.dealCockpit, { orgId: editor.orgId, saleId: editorDraft });
+    expect(edited?.cashDraftTerms).toEqual({ salePrice: OWNED_PRICE, saleDate, draftRevision: 0 });
+    expect(edited?.money).toBeNull();
+    expect((await editor.asUser.query(api.sales.dealCockpit, { orgId: editor.orgId, saleId: completed }))?.cashDraftTerms).toBeUndefined();
+    expect((await viewer.asUser.query(api.sales.dealCockpit, { orgId: viewer.orgId, saleId: viewerDraft }))?.cashDraftTerms).toBeUndefined();
+  });
+
+  test("the vehicle card follows view:vehicles, not view:sales (PR #338)", async () => {
+    const denied = await seed("salesonly", ["view:sales"]);
+    const deniedSale = await insertSale(denied, await ownedVehicle(denied, "SALESONLY0000001"));
+    const deniedDeal = await denied.asUser.query(api.sales.dealCockpit, { orgId: denied.orgId, saleId: deniedSale });
+    expect(deniedDeal).not.toBeNull();
+    expect(deniedDeal!.vehicle?.profile).toBeNull();
+
+    const allowed = await seed("salesveh", ["view:sales", "view:vehicles"]);
+    const allowedSale = await insertSale(allowed, await ownedVehicle(allowed, "SALESVEH00000001"));
+    const allowedDeal = await allowed.asUser.query(api.sales.dealCockpit, { orgId: allowed.orgId, saleId: allowedSale });
+    expect(allowedDeal!.vehicle?.profile).not.toBeNull();
   });
 });
 
@@ -538,6 +570,13 @@ describe("the cash rail is shorter, and never permanently grey", () => {
     const s = await seed("done");
     const vehicleId = await ownedVehicle(s, "CASHDONE00000001");
     const saleId = await insertSale(s, vehicleId);
+    // SCRUM-571 D-43: finished also means the customer's invoice is paid and its posting stands.
+    await s.t.run((ctx) =>
+      seedSaleInvoice(ctx, {
+        orgId: s.orgId, saleId, userId: s.userId, customerId: s.customerId,
+        originalMinor: OWNED_PRICE * SCALE, posting: "POSTED",
+      })
+    );
 
     const deal = await s.asUser.query(api.sales.dealCockpit, { orgId: s.orgId, saleId });
 
@@ -594,6 +633,33 @@ describe("a consigned cash deal's supplier row, and UNKNOWN never reading as set
     expect(supplier!.position).toBe("UNKNOWN");
   });
 
+  test("SCRUM-902: a role without view:cost_price sees the supplier row and position but not its amount", async () => {
+    const s = await seed("supnocost", FULL_PERMS.filter((p) => p !== "view:cost_price"));
+    const vehicleId = await consignedVehicle(s, "SUPNOCOST0000001");
+    const saleId = await insertSale(s, vehicleId, {
+      salePrice: CONSIGNED_PRICE,
+      supplierSettlementRoute: "DIRECT_TO_SUPPLIER",
+      consignedMarginMinor: MARGIN * SCALE,
+      consignedSupplierEntitlementMinor: ENTITLEMENT * SCALE,
+      consignedMarginCurrency: "JOD",
+    });
+    await s.t.run((ctx) =>
+      ctx.db.insert("vehicleSupplierReceivables", {
+        orgId: s.orgId, vehicleId, saleId,
+        sourcedFromName: "Amman Importer Co",
+        amountDue: MARGIN, currency: "JOD", status: "OPEN",
+        createdBy: s.userId, createdAt: Date.now(), updatedAt: Date.now(),
+      })
+    );
+
+    const deal = await s.asUser.query(api.sales.dealCockpit, { orgId: s.orgId, saleId });
+    const supplier = deal!.money!.parties.find((party) => party.party === "SUPPLIER");
+
+    expect(supplier!.position).toBe("OWED_TO_DEALERSHIP");
+    expect(supplier!.amountMinor).toBeNull();
+    expect(JSON.stringify(deal!.money)).not.toContain(String(MARGIN * SCALE));
+  });
+
   test("an open claim shows the supplier owing the dealership its margin", async () => {
     const s = await seed("openclaim");
     const vehicleId = await consignedVehicle(s, "OPENCLAIM0000001");
@@ -637,17 +703,32 @@ describe("a consigned cash deal's supplier row, and UNKNOWN never reading as set
       consignedSupplierEntitlementMinor: ENTITLEMENT * SCALE,
       consignedMarginCurrency: "JOD",
     });
+    const supplierId = await s.t.run((ctx) =>
+      ctx.db.insert("suppliers", {
+        orgId: s.orgId,
+        displayName: "Amman Importer Co",
+        displayNameKey: "amman importer co",
+        status: "ACTIVE",
+        version: 1,
+        origin: "MANUAL",
+        createdBy: s.userId,
+        createdAt: Date.now(),
+        updatedBy: s.userId,
+        updatedAt: Date.now(),
+      })
+    );
     const receivableId = await s.t.run((ctx) =>
       ctx.db.insert("vehicleSupplierReceivables", {
         orgId: s.orgId, vehicleId, saleId,
         sourcedFromName: "Amman Importer Co",
+        supplierId,
         amountDue: MARGIN, currency: "JOD", status: "OPEN",
         createdBy: s.userId, createdAt: Date.now(), updatedAt: Date.now(),
       })
     );
     // Through the product's own door, not a status patch: the same transition
     // an operator makes while the cockpit is open.
-    await s.asUser.mutation(api.supplierReceivables.setDisputed, {
+    await s.asUser.mutation(api.supplierReceivables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       receivableId,
       disputed: true,
@@ -692,6 +773,10 @@ describe("a consigned cash deal's supplier row, and UNKNOWN never reading as set
         amountDue: MARGIN, amountReceived: MARGIN, currency: "JOD", status: "PAID",
         createdBy: s.userId, createdAt: Date.now(), updatedAt: Date.now(),
       })
+    );
+    // A DIRECT_TO_SUPPLIER sale bills the customer nothing for the car: a zero-value, paid invoice.
+    await s.t.run((ctx) =>
+      seedSaleInvoice(ctx, { orgId: s.orgId, saleId, userId: s.userId, customerId: s.customerId, originalMinor: 0 })
     );
 
     const deal = await s.asUser.query(api.sales.dealCockpit, { orgId: s.orgId, saleId });

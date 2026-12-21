@@ -21,6 +21,16 @@ import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
+import { supplierIdInCtx } from "../test-utils/supplierFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -80,14 +90,14 @@ async function seed(tag: string) {
 type Seeded = Awaited<ReturnType<typeof seed>>;
 
 async function vehicle(s: Seeded, tag: string, sourced: boolean) {
-  return await s.t.run((ctx) =>
+  return await s.t.run(async (ctx) =>
     ctx.db.insert("vehicles", {
       orgId: s.orgId, vin: `VINREV${tag}`, make: "Toyota", model: "Camry", year: 2024,
       mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
       sellingPrice: sourced ? SALE_PRICE : OWNED_PRICE,
       status: "AVAILABLE",
       ...(sourced
-        ? { sourceType: "SOURCED" as const, sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT }
+        ? { sourceType: "SOURCED" as const, sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT }
         : { sourceType: "STOCK" as const, purchasePrice: OWNED_COST }),
     })
   );
@@ -180,6 +190,7 @@ describe("a عربون is not revenue when the cash arrives", () => {
     const salePeriod = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...monthWindow(saleAt),
     });
+    if (!depositPeriod || !salePeriod) throw new Error("report withheld");
 
     // Nothing was earned when the money arrived.
     expect(depositPeriod.totalRevenue).toBe(0);
@@ -207,6 +218,7 @@ describe("a عربون is not revenue when the cash arrives", () => {
     const salePeriod = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...monthWindow(saleAt),
     });
+    if (!depositPeriod || !salePeriod) throw new Error("report withheld");
 
     expect(depositPeriod.totalRevenue).toBe(0);
     // The margin, whole — the supplier's share was never the dealership's, and
@@ -232,6 +244,7 @@ describe("a عربون is not revenue when the cash arrives", () => {
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...monthWindow(at),
     });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(OWNED_PRICE);
   });
 
@@ -247,6 +260,7 @@ describe("a عربون is not revenue when the cash arrives", () => {
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...monthWindow(at),
     });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(0);
   });
 });
@@ -334,7 +348,9 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await applyToSale(s, { depositId, vehicleId: v, saleId, amount: DEPOSIT, key: "k-a" });
 
     const jan = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(janAt) });
+    if (!jan) throw new Error("report withheld");
     const feb = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(febAt) });
+    if (!feb) throw new Error("report withheld");
 
     expect(jan.totalRevenue).toBe(0);
     expect(feb.totalRevenue).toBe(MARGIN);
@@ -367,7 +383,9 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await applyToSale(s, { depositId, vehicleId: v, saleId, amount: DEPOSIT, key: "k-b" });
 
     const jan = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(janAt) });
+    if (!jan) throw new Error("report withheld");
     const feb = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(febAt) });
+    if (!feb) throw new Error("report withheld");
 
     expect(jan.totalRevenue).toBe(0);
     expect(feb.totalRevenue).toBe(OWNED_PRICE);
@@ -386,6 +404,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await completedSale(s, v, OWNED_PRICE, at);
 
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(at) });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(DEPOSIT);
   });
 
@@ -396,6 +415,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await legacyDepositWithRow(s, { vehicleId: v, at, amount: DEPOSIT });
 
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(at) });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(DEPOSIT);
   });
 
@@ -406,6 +426,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await legacyDepositWithRow(s, { vehicleId: v, at, amount: DEPOSIT, status: "REFUNDED" });
 
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(at) });
+    if (!pl) throw new Error("report withheld");
     // Correcting it belongs to the follow-up historical PR, not to this path.
     expect(pl.totalRevenue).toBe(DEPOSIT);
   });
@@ -429,6 +450,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await applyToSale(s, { depositId, vehicleId: b, saleId: saleB, amount: 100, key: "k-f2" });
 
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(at) });
+    if (!pl) throw new Error("report withheld");
     // The receipt is one row; it leaves revenue once. Nothing goes negative.
     expect(pl.totalRevenue).toBe(0);
   });
@@ -452,6 +474,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     });
 
     const jan = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(janAt) });
+    if (!jan) throw new Error("report withheld");
     expect(jan.totalRevenue).toBe(0);
   });
 
@@ -474,6 +497,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await applyToSale(s, { depositId, vehicleId: v, saleId: saleId2, amount: DEPOSIT, key: "k-h2b" });
 
     const jan = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(janAt) });
+    if (!jan) throw new Error("report withheld");
     expect(jan.totalRevenue).toBe(0);
   });
 
@@ -488,6 +512,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     }
 
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(at) });
+    if (!pl) throw new Error("report withheld");
     // The receipt is one row: it leaves revenue once, and nothing subtracts it
     // a second time. Exclusion is set membership, not arithmetic.
     expect(pl.totalRevenue).toBe(0);
@@ -500,6 +525,7 @@ describe("a legacy عربون that a completed sale later takes over", () => {
     await depositReceipt(s, { vehicleId: v, at, amount: DEPOSIT });
 
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...monthWindow(at) });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(0);
   });
 });
@@ -520,6 +546,7 @@ describe("the back-book keeps the arithmetic it was written under", () => {
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...monthWindow(at),
     });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(DEPOSIT);
   });
 

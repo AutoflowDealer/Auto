@@ -52,12 +52,19 @@ import { composeCustomerGapToDealer, isMinorAmount, type DealProfit } from "./fi
  * between them (the sum would be corrupt).
  */
 export type RecordedCostsReason = "MIXED_DENOMINATION" | "UNSAFE_AMOUNT";
+/**
+ * Why the expected dealer-borne side is withheld. EXECUTION_FEE_UNCLASSIFIED
+ * (SCRUM-690 F-PNTR-1): the deal's frozen expected total disagrees with the
+ * finance company's execution fee, or which cost is that fee is ambiguous.
+ */
+export type ExpectedCostsReason = "NO_POLICY" | "MIXED_DENOMINATION" | "UNSAFE_AMOUNT" | "EXECUTION_FEE_UNCLASSIFIED";
 
 /** A party row exactly as `applications.dealCockpit` serves it. */
 export type ServedParty = Readonly<{
   party: "CUSTOMER" | "SUPPLIER" | "FINANCIER";
   position: "UNKNOWN" | "DEALERSHIP_HOLDS" | "NOT_INVOLVED" | "SETTLED" | "OWED_TO_DEALERSHIP" | "DEALERSHIP_OWES";
-  amountMinor: number;
+  /** null: withheld from a caller without view:cost_price (the SUPPLIER row only, SCRUM-902). */
+  amountMinor: number | null;
   currency: string;
 }>;
 
@@ -109,9 +116,19 @@ export type DealFinancialSummaryInputs = Readonly<{
     customerFirstPaymentMinor?: number;
     customerGapCashToDealerMinor?: number;
     customerGapInstallmentToDealerMinor?: number;
+    /** The CONFIRMED part of what the customer agreed to pay the finance company, the only part credited against the contribution. */
+    customerGapToFinanceCompanyAppliedMinor?: number;
+    /** What is still to be confirmed of the creditable part of that agreement: the deal's one balance. */
+    customerGapToFinanceCompanyUnconfirmedMinor?: number;
     dealerContributionSettlement?: "PAID_SEPARATELY" | "NETTED_FROM_REMITTANCE";
     /** What the financier is expected to remit to the dealership, as the economics froze it. */
     expectedDealerRemittanceMinor?: number;
+    /**
+     * What the financier actually remitted TO THE DEALERSHIP, as confirmed.
+     * The direct route records its own receipt in a separate field, so this is
+     * never a supplier disbursement; a returned cheque clears it.
+     */
+    disbursedAmountMinor?: number;
   }>;
   /**
    * The finance company's configured fees that the DEALERSHIP bears, as the
@@ -124,20 +141,20 @@ export type DealFinancialSummaryInputs = Readonly<{
     totalMinor: number | null;
     remainingMinor: number | null;
     /** Why both are null, when they are — a missing policy is not the only way. */
-    reason: "NO_POLICY" | "MIXED_DENOMINATION" | "UNSAFE_AMOUNT" | null;
+    reason: ExpectedCostsReason | null;
   }>;
 }>;
 
 /**
- * Which document the customer's price is read from, strongest first: the
- * legal invoice (the only figure revenue is ever posted from), then the
- * quotation actually SUBMITTED to the financier (a customer-facing document
- * the sales floor prefills from), then the dealership's internal target.
+ * Which document the customer's price is read from, strongest first: the legal
+ * invoice, the quotation SUBMITTED to the financier, then the internal target.
+ * SALE_PRICE is a completed cash sale's own price, replacing all three.
  */
 export type CustomerSalePriceBasis =
   | "LEGAL_INVOICE"
   | "SUBMITTED_QUOTATION"
-  | "TARGET_SELLING_AMOUNT";
+  | "TARGET_SELLING_AMOUNT"
+  | "SALE_PRICE";
 
 export type FinancierOutstanding =
   /** A canonical receivable exists; the balance is its outstanding, from the subledger. */
@@ -185,9 +202,32 @@ export type DealFinancialSummary = Readonly<{
     installmentMinor: number;
   }> | null;
   customerGapCashPlannedMinor: number | null;
+  /**
+   * The part of the customer's shortfall share they pay the finance company
+   * directly that is CONFIRMED paid and so credited against the contribution
+   * (SCRUM-766 PR-B): never dealership money, and already netted out of the
+   * planned contribution below. `0` when nothing was credited; `null` when the
+   * row carries no figure.
+   */
+  customerGapToFinanceCompanyPlannedMinor: number | null;
+  /**
+   * What is still to be confirmed of the part of the customer's payment to the
+   * finance company that could be credited: the deal's ONE stored balance, the
+   * same figure the closing gate and the payment card read. The planned
+   * contribution below still includes it, and the deal cannot close until it is
+   * confirmed. `0` when fully confirmed; `null` when the row carries no figure.
+   */
+  customerGapToFinanceCompanyUnconfirmedMinor: number | null;
   /** The customer's first payment as the economics froze it, whoever receives it. */
   customerFirstPaymentMinor: number | null;
   financier: Readonly<{
+    /**
+     * The confirmed remittance as `confirmDisbursement` recorded it — on v2
+     * deals the full approved amount (SCRUM-595 c21888), on legacy deals the
+     * net receivable — and null until one is confirmed. `fundedPortionMinor` is the financed
+     * slice of the approved amount, a breakdown, never the receipt (SCRUM-690).
+     */
+    receivedMinor: number | null;
     fundedPortionMinor: number | null;
     outstanding: FinancierOutstanding;
     dealerContributionSettlement?: "PAID_SEPARATELY" | "NETTED_FROM_REMITTANCE";
@@ -220,7 +260,7 @@ export type DealFinancialSummary = Readonly<{
     knownCommittedMinor: number | null;
     expectedCostsRemainingMinor: number | null;
     /** Why the expected side is unknown, when it is. */
-    expectedCostsReason: "NO_POLICY" | "MIXED_DENOMINATION" | "UNSAFE_AMOUNT" | null;
+    expectedCostsReason: ExpectedCostsReason | null;
     totalExpectedMinor: number | null;
     /** Why `knownCommitted`/`totalExpected` are withheld although their operands are known: the sum is not a safe integer. */
     aggregateReason: "UNSAFE_AMOUNT" | null;
@@ -251,7 +291,10 @@ export type SummaryMoneyField =
   | "customerPaidToDealer"
   | "customerGapPlanned"
   | "customerGapCashPlanned"
+  | "customerGapToFinanceCompanyPlanned"
+  | "customerGapToFinanceCompanyUnconfirmed"
   | "customerFirstPayment"
+  | "financierReceived"
   | "financierFundedPortion"
   | "financierOutstanding"
   | "supplierAmount"
@@ -349,7 +392,7 @@ export function deriveDealFinancialSummary(input: DealFinancialSummaryInputs): D
   // held deposit is the ONLY operand: it is the one figure here with a
   // receipt behind it.
   const heldDepositMinor =
-    customer !== undefined && customer.position !== "UNKNOWN" && customer.currency === currency
+    customer !== undefined && customer.position !== "UNKNOWN" && customer.currency === currency && customer.amountMinor !== null
       ? boundary.serve("customerPaidToDealer", customer.amountMinor)
       : null;
   const customerPaidToDealer =
@@ -389,7 +432,7 @@ export function deriveDealFinancialSummary(input: DealFinancialSummaryInputs): D
       : "THROUGH_DEALERSHIP";
 
   const supplierAmountMinor =
-    supplier === undefined || supplier.position === "UNKNOWN" || supplier.currency !== currency
+    supplier === undefined || supplier.position === "UNKNOWN" || supplier.currency !== currency || supplier.amountMinor === null
       ? null
       : boundary.serve("supplierAmount", supplier.amountMinor);
 
@@ -410,6 +453,14 @@ export function deriveDealFinancialSummary(input: DealFinancialSummaryInputs): D
     }
   }
 
+  const confirmedToFinanceCompany = boundary.serve("customerGapToFinanceCompanyPlanned", app.customerGapToFinanceCompanyAppliedMinor);
+  // The deal's ONE stored balance, as the closing gate and the payment card read it - never
+  // re-derived here from the agreement, which can exceed what is creditable.
+  const customerGapToFinanceCompanyUnconfirmedMinor = boundary.serve(
+    "customerGapToFinanceCompanyUnconfirmed",
+    app.customerGapToFinanceCompanyUnconfirmedMinor
+  );
+
   return {
     currency,
     customerSalePrice: customerSalePriceFor(app, boundary),
@@ -417,8 +468,11 @@ export function deriveDealFinancialSummary(input: DealFinancialSummaryInputs): D
     customerPaidToDealer,
     customerGapPlanned,
     customerGapCashPlannedMinor: boundary.serve("customerGapCashPlanned", app.customerGapCashToDealerMinor),
+    customerGapToFinanceCompanyPlannedMinor: confirmedToFinanceCompany,
+    customerGapToFinanceCompanyUnconfirmedMinor,
     customerFirstPaymentMinor: boundary.serve("customerFirstPayment", app.customerFirstPaymentMinor),
     financier: {
+      receivedMinor: boundary.serve("financierReceived", app.disbursedAmountMinor),
       fundedPortionMinor: boundary.serve("financierFundedPortion", app.financeCompanyFundedPortionMinor),
       outstanding: financierOutstandingFor(
         {

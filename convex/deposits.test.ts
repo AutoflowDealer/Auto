@@ -1,9 +1,19 @@
-import { convexTestWithComponents } from "../test-utils/convexTest";
-import { registerHandover } from "../test-utils/convexTest";
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
+import { convexTestWithComponents, registerHandover } from "../test-utils/convexTest";
+import { financedQuote } from "../test-utils/financedQuoteTerms";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -11,6 +21,7 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const PERMISSIONS = [
+  "view:cost_price", // listAccountingEvents payloads carry cost (SCRUM-902)
   "create:sales",
   "edit:sales",
   "view:sales",
@@ -80,6 +91,14 @@ async function setup() {
   return { t, orgId, userId, approverId, customerId, vehicleId, asUser, asApprover };
 }
 
+async function makeRefundBank(t: Awaited<ReturnType<typeof setup>>["t"], orgId: Id<"organizations">, userId: Id<"users">) {
+  return t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Deposit refund bank", currency: "JOD", openingBalanceMinor: 0,
+    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
+}
+
 async function makeQuote(t: any, asUser: any, orgId: any, customerId: any, vehicleId: any, leadId?: any) {
   return await asUser.mutation(api.quotes.saveQuote, {
     orgId,
@@ -107,6 +126,44 @@ async function openAccountingPeriod(asUser: any, orgId: any) {
 }
 
 describe("deposits.create", () => {
+  test("a bank-funded deposit requires a physical bank before any receipt is recorded", async () => {
+    const { t, orgId, customerId, vehicleId, asUser } = await setup();
+    const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
+
+    await expect(asUser.mutation(api.deposits.create, {
+      orgId, quoteId, amount: 1500, method: "BANK_TRANSFER", idempotencyKey: crypto.randomUUID(),
+    })).rejects.toThrow(/physical bank/i);
+
+    await t.run(async (ctx) => {
+      expect(await ctx.db.query("deposits").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).toHaveLength(0);
+      expect(await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).toHaveLength(0);
+      expect(await ctx.db.query("collectionPayments").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).toHaveLength(0);
+    });
+  });
+
+  test("a bank-funded deposit posts its physical bank on the journal debit", async () => {
+    const { t, orgId, userId, customerId, vehicleId, asUser } = await setup();
+    await openAccountingPeriod(asUser, orgId);
+    const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
+    const bankAccountId = await makeRefundBank(t, orgId, userId);
+
+    const depositId = await asUser.mutation(api.deposits.create, {
+      orgId, quoteId, amount: 1500, method: "BANK_TRANSFER", bankAccountId, idempotencyKey: crypto.randomUUID(),
+    });
+
+    const events = await asUser.query(api.accountingLedger.listAccountingEvents, {
+      orgId, sourceType: "deposits", sourceId: depositId.toString(),
+    });
+    const received = events.find((event) => event.eventType === "DEPOSIT_RECEIVED");
+    expect(received?.status).toBe("POSTED");
+    await t.run(async (ctx) => {
+      const bankLines = await ctx.db.query("journalLines")
+        .withIndex("by_org", (q) => q.eq("orgId", orgId)).collect();
+      expect(bankLines.filter((line) => line.bankAccountId === bankAccountId &&
+        line.debitMinor === 1_500_000)).toHaveLength(1);
+    });
+  });
+
   test("rejects OTHER as a deposit method", async () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
@@ -120,7 +177,7 @@ describe("deposits.create", () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
 
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
       orgId,
       quoteId,
       amount: 1500,
@@ -172,7 +229,7 @@ describe("deposits.create", () => {
     // second deposit did to the deal that already held the car.
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const quoteId1 = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId: quoteId1, amount: 1000 });
+    await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId: quoteId1, amount: 1000 });
 
     const customer2Id = await t.run((ctx) =>
       ctx.db.insert("customers", { orgId, firstName: "Omar", lastName: "Saleh" })
@@ -180,7 +237,7 @@ describe("deposits.create", () => {
     const quoteId2 = await makeQuote(t, asUser, orgId, customer2Id, vehicleId);
 
     await expect(
-      asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId: quoteId2, amount: 2000 })
+      asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId: quoteId2, amount: 2000 })
     ).rejects.toThrow(/already committed to another deal/i);
 
     await t.run(async (ctx) => {
@@ -201,11 +258,11 @@ describe("deposits.create", () => {
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
 
     await expect(
-      asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 0 })
+      asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 0 })
     ).rejects.toThrow(/greater than 0/i);
 
     await expect(
-      asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 0.0001 })
+      asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 0.0001 })
     ).rejects.toThrow(/decimal places|minor-unit/i);
   });
 
@@ -214,7 +271,7 @@ describe("deposits.create", () => {
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
 
     await expect(
-      asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
+      asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
         orgId,
         quoteId,
         amount: 100,
@@ -227,10 +284,10 @@ describe("deposits.create", () => {
     const { orgId, customerId, vehicleId, asUser } = await setup();
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
 
-    await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 21_000 });
+    await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 21_000 });
 
     await expect(
-      asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1_001 })
+      asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1_001 })
     ).rejects.toThrow(/cannot exceed the quote amount/i);
   });
 
@@ -238,7 +295,7 @@ describe("deposits.create", () => {
     const { orgId, customerId, vehicleId, asUser } = await setup();
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
 
-    await asUser.mutation(api.deposits.create, {
+    await asUser.mutation(api.deposits.create, { method: "CASH",
       orgId,
       quoteId,
       amount: 1000,
@@ -246,7 +303,7 @@ describe("deposits.create", () => {
     });
 
     await expect(
-      asUser.mutation(api.deposits.create, {
+      asUser.mutation(api.deposits.create, { method: "CASH",
         orgId,
         quoteId,
         amount: 1001,
@@ -260,7 +317,7 @@ describe("deposits.release", () => {
   test("REFUNDED releases the vehicle hold and books a reversing OUT transaction", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(), orgId, depositId, resolution: "REFUNDED", refundMethod: "CASH" });
 
@@ -289,6 +346,8 @@ describe("deposits.release", () => {
         .filter((q) => q.eq(q.field("direction"), "OUT"))
         .first();
       expect(refundPayment?.canonicalPaymentId).toBeTruthy();
+      // SCRUM-264: deposits.ts passes no date, so this is a real moment.
+      expect(refundPayment?.paymentDateKind).toBe("instant");
       const canonicalRefund = refundPayment?.canonicalPaymentId
         ? await ctx.db.get(refundPayment.canonicalPaymentId)
         : null;
@@ -300,7 +359,7 @@ describe("deposits.release", () => {
   test("rejects a refund with no refund method", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await expect(
       asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(), orgId, depositId, resolution: "REFUNDED" })
@@ -308,13 +367,14 @@ describe("deposits.release", () => {
   });
 
   test("a BANK_TRANSFER refund credits Bank Account, not Cash on Hand", async () => {
-    const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
+    const { t, orgId, userId, customerId, vehicleId, asUser, asApprover } = await setup();
     await openAccountingPeriod(asUser, orgId);
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
+    const bankAccountId = await makeRefundBank(t, orgId, userId);
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(),
-      orgId, depositId, resolution: "REFUNDED", refundMethod: "BANK_TRANSFER",
+      orgId, depositId, resolution: "REFUNDED", refundMethod: "BANK_TRANSFER", bankAccountId,
     });
 
     const bankAccount = await t.run((ctx) =>
@@ -336,17 +396,37 @@ describe("deposits.release", () => {
       ctx.db.query("journalLines").withIndex("by_journal_entry", (q) => q.eq("journalEntryId", event!.journalEntryId!)).collect()
     );
     expect(lines.find((l) => l.accountId === bankAccount!._id)?.creditMinor).toBe(1_500_000);
+    expect(lines.find((l) => l.accountId === bankAccount!._id)?.bankAccountId).toBe(bankAccountId);
     expect(lines.some((l) => l.accountId === cashOnHand!._id)).toBe(false);
   });
 
-  test("a PAYMENT_LINK refund credits Bank Account, not Cash on Hand", async () => {
+  test("a bank deposit refund with no physical bank leaves the deposit held and posts nothing", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     await openAccountingPeriod(asUser, orgId);
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, {
+      method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500,
+    });
+    await expect(asApprover.mutation(api.deposits.release, {
+      idempotencyKey: crypto.randomUUID(), orgId, depositId,
+      resolution: "REFUNDED", refundMethod: "BANK_TRANSFER",
+    })).rejects.toThrow(/Select the bank account/i);
+    expect((await t.run((ctx) => ctx.db.get(depositId)))?.status).toBe("HELD");
+    const refundEvents = await t.run((ctx) => ctx.db.query("accountingEvents")
+      .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "deposits").eq("sourceId", String(depositId)))
+      .collect());
+    expect(refundEvents.filter((event) => event.eventType === "DEPOSIT_REFUNDED")).toHaveLength(0);
+  });
 
+  test("a PAYMENT_LINK refund credits Bank Account, not Cash on Hand", async () => {
+    const { t, orgId, userId, customerId, vehicleId, asUser, asApprover } = await setup();
+    await openAccountingPeriod(asUser, orgId);
+    const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+
+    const bankAccountId = await makeRefundBank(t, orgId, userId);
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(),
-      orgId, depositId, resolution: "REFUNDED", refundMethod: "PAYMENT_LINK",
+      orgId, depositId, resolution: "REFUNDED", refundMethod: "PAYMENT_LINK", bankAccountId,
     });
 
     const bankAccount = await t.run((ctx) =>
@@ -367,13 +447,14 @@ describe("deposits.release", () => {
       ctx.db.query("journalLines").withIndex("by_journal_entry", (q) => q.eq("journalEntryId", event!.journalEntryId!)).collect()
     );
     expect(lines.find((l) => l.accountId === bankAccount!._id)?.creditMinor).toBe(1_500_000);
+    expect(lines.find((l) => l.accountId === bankAccount!._id)?.bankAccountId).toBe(bankAccountId);
     expect(lines.some((l) => l.accountId === cashOnHand!._id)).toBe(false);
   });
 
   test("rejects OTHER as a refund method", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await expect(
       asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(),
@@ -385,7 +466,7 @@ describe("deposits.release", () => {
   test("ledger enrichment uses each transaction's exact deposit link", async () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const firstQuoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const firstDepositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
+    const firstDepositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
       orgId,
       quoteId: firstQuoteId,
       amount: 1500,
@@ -419,7 +500,7 @@ describe("deposits.release", () => {
       })
     );
     const secondQuoteId = await makeQuote(t, asUser, orgId, secondCustomerId, secondVehicleId);
-    const secondDepositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(),
+    const secondDepositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
       orgId,
       quoteId: secondQuoteId,
       amount: 1500,
@@ -441,7 +522,7 @@ describe("deposits.release", () => {
   test("FORFEITED releases the hold without a reversing transaction", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(), orgId, depositId, resolution: "FORFEITED" });
 
@@ -465,7 +546,7 @@ describe("deposits.release", () => {
     const { orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     await openAccountingPeriod(asUser, orgId);
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(), orgId, depositId, resolution: "FORFEITED" });
 
@@ -484,7 +565,7 @@ describe("deposits.voidDeposit", () => {
   test("marks deposit VOIDED, releases vehicle hold, and soft-deletes the original IN transaction", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await asApprover.mutation(api.deposits.voidDeposit, {
       orgId,
@@ -525,7 +606,7 @@ describe("deposits.voidDeposit", () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     await openAccountingPeriod(asUser, orgId);
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await asApprover.mutation(api.deposits.voidDeposit, {
       orgId,
@@ -548,6 +629,8 @@ describe("deposits.voidDeposit", () => {
         .filter((q) => q.eq(q.field("reference"), `Deposit ${depositId}`))
         .unique();
       expect(mirrorPayment?.status).toBe("VOIDED");
+      // SCRUM-264: the deposit receipt is a real moment, not a calendar date.
+      expect(mirrorPayment?.paymentDateKind).toBe("instant");
       expect(mirrorPayment?.voidedBy).toBeTruthy();
     });
 
@@ -563,7 +646,7 @@ describe("deposits.voidDeposit", () => {
   test("rejects void on an already-resolved deposit", async () => {
     const { orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(), orgId, depositId, resolution: "REFUNDED", refundMethod: "CASH" });
 
@@ -575,12 +658,12 @@ describe("deposits.voidDeposit", () => {
   test("voided deposits are excluded from the cumulative deposit cap", async () => {
     const { orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(null, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 21000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 21000 });
 
     await asApprover.mutation(api.deposits.voidDeposit, { orgId, depositId });
 
     await expect(
-      asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 21000 })
+      asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 21000 })
     ).resolves.toBeDefined();
   });
 });
@@ -632,7 +715,7 @@ describe("deposits multi-vehicle holds", () => {
     const secondVehicleId = await makeSecondVehicle(t, orgId);
     const quoteId = await makeMultiVehicleQuote(t, asUser, orgId, customerId, vehicleId, secondVehicleId);
 
-    await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
+    await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
 
     await t.run(async (ctx) => {
       const primary = await ctx.db.get(vehicleId);
@@ -646,7 +729,7 @@ describe("deposits multi-vehicle holds", () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const secondVehicleId = await makeSecondVehicle(t, orgId);
     const quoteId = await makeMultiVehicleQuote(t, asUser, orgId, customerId, vehicleId, secondVehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
 
     await asApprover.mutation(api.deposits.release, { idempotencyKey: crypto.randomUUID(), orgId, depositId, resolution: "REFUNDED", refundMethod: "CASH" });
 
@@ -662,7 +745,7 @@ describe("deposits multi-vehicle holds", () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const secondVehicleId = await makeSecondVehicle(t, orgId);
     const quoteId = await makeMultiVehicleQuote(t, asUser, orgId, customerId, vehicleId, secondVehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
 
     await asApprover.mutation(api.deposits.voidDeposit, { orgId, depositId, reason: "test" });
 
@@ -678,7 +761,7 @@ describe("deposits multi-vehicle holds", () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const secondVehicleId = await makeSecondVehicle(t, orgId);
     const quoteId = await makeMultiVehicleQuote(t, asUser, orgId, customerId, vehicleId, secondVehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
 
     // A quote with more than one car cannot be finalized until somebody says
     // how its one deposit divides between them — the split is the customer's
@@ -710,7 +793,7 @@ describe("deposits multi-vehicle holds", () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const secondVehicleId = await makeSecondVehicle(t, orgId);
     const quoteId = await makeMultiVehicleQuote(t, asUser, orgId, customerId, vehicleId, secondVehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
     await asUser.mutation(api.deposits.allocateToVehicles, {
       orgId,
       quoteId,
@@ -728,9 +811,9 @@ describe("deposits multi-vehicle holds", () => {
     // This used to put every hold on the quote back on, from whichever
     // cancellation ran first — so cancelling car A re-reserved car B while B's
     // sale was still live. Now each share lands in RELEASED_AWAITING_DECISION
-    // and its car comes off hold: the money is not committed to anything until
-    // somebody says what happens to it, and the car is free to be sold to
-    // somebody else in the meantime.
+    // and its car comes off its sale. SCRUM-712: each share is also a PENDING
+    // disposition, so the car stays locked (RESERVED) until somebody refunds or
+    // forfeits that share — it is no longer free to be sold on again meanwhile.
     for (const saleId of saleIds) {
       await asApprover.mutation(api.sales.update, { orgId, saleId, status: "CANCELLED" });
     }
@@ -738,8 +821,8 @@ describe("deposits multi-vehicle holds", () => {
     await t.run(async (ctx) => {
       const primary = await ctx.db.get(vehicleId);
       const secondary = await ctx.db.get(secondVehicleId);
-      expect(primary?.status).toBe("AVAILABLE");
-      expect(secondary?.status).toBe("AVAILABLE");
+      expect(primary?.status).toBe("RESERVED");
+      expect(secondary?.status).toBe("RESERVED");
 
       // The money is back on the books as held — it was never refunded.
       const deposit = await ctx.db.get(depositId);
@@ -770,7 +853,7 @@ describe("deposits multi-vehicle holds", () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const secondVehicleId = await makeSecondVehicle(t, orgId);
     const quoteId = await makeMultiVehicleQuote(t, asUser, orgId, customerId, vehicleId, secondVehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 5000 });
 
     const secondaryDeposits = await asUser.query(api.deposits.listByVehicle, {
       orgId,
@@ -790,7 +873,7 @@ describe("sales.create resolves deposits", () => {
   test("a sale created from a quote resolves its deposit to APPLIED and excludes it from the sale transaction amount", async () => {
     const { t, orgId, userId, customerId, vehicleId, asUser } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 2000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 2000 });
 
     const saleId = await asUser.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -833,8 +916,8 @@ describe("sales.create resolves deposits", () => {
 describe("applications deposit hooks", () => {
   test("rejecting an application releases the vehicle hold but leaves the deposit HELD", async () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();
-    const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const quoteId = await financedQuote(t, asUser, { orgId, customerId, vehicleId, price: 22000 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     const applicationId = await asUser.mutation(api.applications.createFromQuote, { orgId, quoteId });
     await asUser.mutation(api.applications.updateStatus, { orgId, applicationId, status: "REJECTED" });
@@ -852,7 +935,7 @@ describe("applications deposit hooks", () => {
   test("finalizing a deal resolves the deposit to APPLIED", async () => {
     const { t, orgId, customerId, vehicleId, asUser, asApprover } = await setup();
     const quoteId = await makeQuote(t, asUser, orgId, customerId, vehicleId);
-    const depositId = await asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
+    const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId, quoteId, amount: 1500 });
 
     const applicationId = await asUser.mutation(api.applications.createFromQuote, { orgId, quoteId });
     await asUser.mutation(api.applications.updateStatus, { orgId, applicationId, status: "UNDER_REVIEW" });
@@ -864,6 +947,7 @@ describe("applications deposit hooks", () => {
       method: "CASH",
       expectedDate: Date.now(),
     });
+    await confirmCashNoCosts({ salesperson: asUser, approver: asApprover, api, orgId, applicationId });
     await asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId, applicationId });
 
     await t.run(async (ctx) => {
@@ -955,7 +1039,7 @@ describe("deposits.release · generation-aware command identity", () => {
     await openAccountingPeriod(s.asUser, s.orgId);
     const v2 = await secondVehicle(s.t, s.orgId);
     const quoteId = await multiVehicleQuote(s.asUser, s.orgId, s.customerId, s.vehicleId, v2);
-    const depositId = await s.asUser.mutation(api.deposits.create, {
+    const depositId = await s.asUser.mutation(api.deposits.create, { method: "CASH",
       idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId,
       quoteId,

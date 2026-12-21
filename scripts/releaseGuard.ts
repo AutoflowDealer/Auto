@@ -19,6 +19,9 @@
  * error text. See `opaqueOrgRef`.
  */
 import { createHash } from "node:crypto";
+import { isCount, parseCursorPage, walkCursorPages, type CursorPage, type WalkLimits } from "./releaseCursorPages.ts";
+import { SUPPLIER_LAUNCH_TABLES, SUPPLIER_LAUNCH_REASONS, SUPPLIER_LAUNCH_PAGE_SIZE,
+  emptySupplierLaunchCounts, type SupplierLaunchCounts, type SupplierLaunchTable } from "../convex/utils/supplierLaunchRegistry.ts";
 
 /** What the operator must type to confirm. Exact, and case-sensitive. */
 export const PRODUCTION_CONFIRMATION = "DEPLOY TO PRODUCTION";
@@ -1110,4 +1113,757 @@ export function renderReleaseSummary(input: {
   }
 
   return lines.join("\n");
+}
+
+// ─── Bank balance aggregate backfill (SCRUM-54) ─────────────────────────────
+
+export type BankBackfillStep =
+  | { kind: "ready" }
+  | { kind: "more" }
+  | { kind: "notApplicable" }
+  | { kind: "refused"; reason: string };
+
+/**
+ * Classifies one `bankBalanceBackfill:runPage` result.
+ *
+ * Bank balances read from per-org aggregate trees that a release must rebuild
+ * once for the current layout; until it does, every bank balance in that org
+ * reads as unavailable. `UNAVAILABLE` is an org with no bank control account,
+ * which has nothing to rebuild. Anything else that is not progress refuses:
+ * a reset in progress, a historical line the aggregate cannot accept, or a
+ * shape this script does not know. The reasons are fixed text, never the
+ * backend's, because this output is public.
+ */
+export function classifyBankBackfillStep(value: unknown): BankBackfillStep {
+  const status = typeof value === "object" && value !== null ? (value as { status?: unknown }).status : undefined;
+  switch (status) {
+    case "READY":
+      return { kind: "ready" };
+    case "MORE":
+      return { kind: "more" };
+    case "UNAVAILABLE":
+      return { kind: "notApplicable" };
+    case "RESET_IN_PROGRESS":
+      return { kind: "refused", reason: "the organization is being reset; re-run once the reset has finished" };
+    case "INCONSISTENT_HISTORY":
+      return {
+        kind: "refused",
+        reason: "a historical bank line was refused by the aggregate; its balance stays unavailable until that line is corrected",
+      };
+    default:
+      return { kind: "refused", reason: "the backfill returned a result this script does not recognise" };
+  }
+}
+
+export type BankRebuildResult = {
+  ready: number;
+  notApplicable: number;
+  /** `<opaque ref>: <fixed reason>` per org that refused; never backend text. */
+  refused: string[];
+  /** Set when the deadline or page cap ended the whole phase early. */
+  stopped?: { kind: "deadline" | "pageCap"; ref: string };
+};
+
+type BankRebuildInput = {
+  orgs: { orgId: string }[];
+  runPage: (orgId: string) => { ok: true; value: unknown } | { ok: false; reason: string };
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  maxPages: number;
+  log: (level: "info" | "error", line: string) => void;
+};
+
+/** How one organization's rebuild ended: a final step, or a stop for the whole phase. */
+type BankOrgOutcome =
+  | { kind: "ready"; pages: number }
+  | { kind: "notApplicable" }
+  | { kind: "refused"; reason: string }
+  | { kind: "deadline" | "pageCap" };
+
+function rebuildOneOrg(input: BankRebuildInput, orgId: string): BankOrgOutcome {
+  for (let pages = 0; ; ) {
+    if (input.now() - input.startedAt > input.timeoutMs) return { kind: "deadline" };
+    if (pages >= input.maxPages) return { kind: "pageCap" };
+    const page = input.runPage(orgId);
+    pages += 1;
+    const step: BankBackfillStep = page.ok
+      ? classifyBankBackfillStep(page.value)
+      : { kind: "refused", reason: page.reason };
+    if (step.kind === "ready") return { kind: "ready", pages };
+    if (step.kind !== "more") return step;
+  }
+}
+
+/**
+ * Rebuilds every organization's bank balance aggregates, one `runPage` call at
+ * a time, and never lets one organization keep the others from running.
+ *
+ * A refusal (bad history, a reset in progress, a failed call) is recorded and
+ * the loop moves on; only the deadline and the page cap end the whole phase.
+ * `runPage` is injected so this is testable without a deployment, and `log`
+ * receives only opaque refs and fixed text because its output is public.
+ */
+export function rebuildBankBalances(input: BankRebuildInput): BankRebuildResult {
+  const result: BankRebuildResult = { ready: 0, notApplicable: 0, refused: [] };
+  for (const org of input.orgs) {
+    const ref = opaqueOrgRef(org.orgId);
+    const outcome = rebuildOneOrg(input, org.orgId);
+    if (outcome.kind === "deadline" || outcome.kind === "pageCap") {
+      result.stopped = { kind: outcome.kind, ref };
+      return result;
+    }
+    if (outcome.kind === "refused") {
+      result.refused.push(`${ref}: ${outcome.reason}`);
+      input.log("error", `  ${ref}: refused (${outcome.reason})`);
+    } else if (outcome.kind === "ready") {
+      result.ready += 1;
+      input.log("info", `  ${ref}: ready after ${outcome.pages} page(s)`);
+    } else {
+      result.notApplicable += 1;
+      input.log("info", `  ${ref}: no bank control account`);
+    }
+  }
+  return result;
+}
+
+/** The "Bank balances" job-summary text for a finished or stopped rebuild. */
+export function renderBankRebuildSummary(result: BankRebuildResult): string {
+  const refusedLines = result.refused.map((line) => `- ${line}`).join("\n");
+  const list = result.refused.length > 0 ? `\n\n${refusedLines}` : "";
+  if (result.stopped) {
+    const why = result.stopped.kind === "deadline" ? "before the deadline" : "at the page cap";
+    return `Stopped at ${result.stopped.ref}: ${result.ready} organizations rebuilt ${why}.${list}`;
+  }
+  return (
+    `${result.ready} organizations rebuilt, ${result.notApplicable} without a bank control account, ` +
+    `${result.refused.length} refused.${list}`
+  );
+}
+
+/** Why the rebuild phase must end the run, or null when it may go on to verification. */
+export function bankRebuildStopMessage(result: BankRebuildResult, maxPages: number): string | null {
+  if (result.stopped?.kind === "deadline") {
+    return "Production is DEPLOYED, but the bank balance rebuild did not finish within the deadline. A re-run resumes it.";
+  }
+  if (result.stopped?.kind === "pageCap") {
+    return `Production is DEPLOYED, but ${result.stopped.ref}'s bank balance rebuild exceeded ${maxPages} pages.`;
+  }
+  return null;
+}
+
+/** Why a run whose Social Inbox verified must still fail, or null when no organization refused. */
+export function bankRefusalMessage(result: BankRebuildResult): string | null {
+  if (result.refused.length === 0) return null;
+  return (
+    `Production is DEPLOYED and the Social Inbox is verified, but ${result.refused.length} organization(s) ` +
+    `refused the bank balance rebuild; their bank balances stay unavailable. A re-run retries them.`
+  );
+}
+
+export type RegistryStep = { ok: true; value: unknown } | Refusal;
+const REGISTRY_DEPLOYED = "Production is DEPLOYED, but the supplier registry initialisation";
+/** The refusal names at most this many organizations by opaque ref; the count always covers all of them. */
+const MAX_LISTED_MISSING_REFS = 10;
+
+function parseBackfillPage(value: unknown): (CursorPage & { migrated: number }) | null {
+  const cursor = parseCursorPage(value);
+  const migrated = (value as { migrated?: unknown } | null)?.migrated;
+  return cursor && isCount(migrated) ? { ...cursor, migrated } : null;
+}
+
+function parseCoveragePage(value: unknown): (CursorPage & { checked: number; deleting: number; missing: string[] }) | null {
+  const cursor = parseCursorPage(value);
+  const { checked, deleting, missing } = (value ?? {}) as { checked?: unknown; deleting?: unknown; missing?: unknown };
+  if (!cursor || !isCount(checked) || !isCount(deleting)) return null;
+  if (!Array.isArray(missing) || !missing.every((id) => typeof id === "string")) return null;
+  return { ...cursor, checked, deleting, missing };
+}
+
+/**
+ * SCRUM-888: gives every live organization its `supplierRegistryState` row, then proves it.
+ * Without the row every supplier write refuses with REGISTRY_NOT_INITIALISED, so consigned
+ * (SOURCED) vehicle intake cannot start.
+ *
+ * Phase 1 drives `suppliers:backfillRegistry` one page per call (continueAutomatically: false, so
+ * this script, not the scheduler, observes completion). It is idempotent and skips organizations
+ * being deleted. Phase 2 walks `suppliers:registryCoverageForRelease` and refuses if any live
+ * organization is still missing a row. Organizations being deleted are reported, never refused
+ * (same rule as `ensureRegistryState`). Output is counts and opaque refs only.
+ */
+export function initialiseSupplierRegistry(
+  input: WalkLimits & {
+    backfillPage: (cursor: string | null) => RegistryStep;
+    verifyPage: (cursor: string | null) => RegistryStep;
+  },
+): { ok: true; created: number; checked: number; deleting: number } | Refusal {
+  const limits: WalkLimits = { now: input.now, startedAt: input.startedAt, timeoutMs: input.timeoutMs, maxPages: input.maxPages };
+
+  let created = 0;
+  const backfill = walkCursorPages(limits, REGISTRY_DEPLOYED, input.backfillPage, parseBackfillPage, (page) => {
+    created += page.migrated;
+  });
+  if (!backfill.ok) return backfill;
+
+  let checked = 0;
+  let deleting = 0;
+  const missing: string[] = [];
+  const verify = walkCursorPages(limits, REGISTRY_DEPLOYED, input.verifyPage, parseCoveragePage, (page) => {
+    checked += page.checked;
+    deleting += page.deleting;
+    missing.push(...page.missing.map(opaqueOrgRef));
+  });
+  if (!verify.ok) return verify;
+
+  if (missing.length > 0) {
+    // Every missing org is counted; only the first few refs are listed so the public log stays readable.
+    const listed = missing.slice(0, MAX_LISTED_MISSING_REFS).join(", ");
+    const more = missing.length - MAX_LISTED_MISSING_REFS;
+    return {
+      ok: false,
+      reason:
+        `${REGISTRY_DEPLOYED} is INCOMPLETE: ${missing.length} organization(s) still have no supplier registry ` +
+        `(${listed}${more > 0 ? `, and ${more} more` : ""}). Consigned intake stays blocked for them. A re-run retries.`,
+    };
+  }
+  return { ok: true, created, checked, deleting };
+}
+/** SCRUM-782: same serial, bounded rollout pattern as rebuildBankBalances.
+ * The backend persists its own cursor, so a failed CLI call can be retried
+ * without losing a committed page or trusting a cursor printed into public logs.
+ */
+export function recoverSupplierVatHolds(input: {
+  runPage: () => { ok: true; value: unknown } | Refusal;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  maxPages: number;
+}): { ok: true; pages: number; reclassified: number } | Refusal {
+  let reclassified = 0;
+  for (let pageNumber = 0; pageNumber < input.maxPages; pageNumber += 1) {
+    if (input.now() - input.startedAt > input.timeoutMs) {
+      return { ok: false, reason: "Production is DEPLOYED, but the supplier VAT hold migration reached the rollout deadline. A re-run resumes it." };
+    }
+    const result = input.runPage();
+    if (!result.ok) {
+      return { ok: false, reason: "Production is DEPLOYED, but the supplier VAT hold migration call failed. See backend logs; a re-run resumes it." };
+    }
+    const page = result.value;
+    if (typeof page !== "object" || page === null ||
+        !("status" in page) || (page.status !== "READY" && page.status !== "MORE") ||
+        !("reclassified" in page) || typeof page.reclassified !== "number" ||
+        !Number.isSafeInteger(page.reclassified) || page.reclassified < 0 || page.reclassified > 100) {
+      return { ok: false, reason: "Production is DEPLOYED, but the supplier VAT hold migration returned an unrecognised result." };
+    }
+    reclassified += page.reclassified;
+    if (page.status === "READY") return { ok: true, pages: pageNumber + 1, reclassified };
+  }
+  return { ok: false, reason: "Production is DEPLOYED, but the supplier VAT hold migration reached its page cap. A re-run resumes it." };
+}
+
+/**
+ * SCRUM-896 (owner ruling SCRUM-886 c24372): after a production deploy, gives `view:cost_price` to every stored, non-deleted role
+ * named ACCOUNTANT that holds a sale-completing permission without it (`completesSalesWithoutCostAccess`), which SOURCED sale
+ * completion now requires. Without it, an organization seeded before the template change has an accountant who is refused at
+ * every SOURCED completion door. Other ACCOUNTANT roles are left alone.
+ *
+ * Drives `migrateRoles:backfillAccountantCostPriceAccess` one page per call, passing `continueCursor` back until `isDone`.
+ * The mutation is idempotent (a role already holding the grant is not written), so a re-run resumes rather than restarts.
+ * A page can be short or empty before `isDone` (Convex does not promise a full page), so only `isDone` ends the walk, and
+ * only a cursor that comes back unchanged is treated as stuck.
+ *
+ * ⚠️ PUBLIC OUTPUT. The page's `updates` array holds one line per patched role: its name and its organization id. It is
+ * checked for shape and length and never copied, and no refusal reason here contains any backend text.
+ */
+export function backfillAccountantCostPriceAccessRollout(input: {
+  runPage: (cursor: string | null) => { ok: true; value: unknown } | Refusal;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  maxPages: number;
+  /** The `numItems` the script asks the backend for; a page can never report more updates than this. */
+  pageSize: number;
+}): { ok: true; pages: number; updated: number } | Refusal {
+  const limits: WalkLimits = { now: input.now, startedAt: input.startedAt, timeoutMs: input.timeoutMs, maxPages: input.maxPages };
+  let pages = 0;
+  let updated = 0;
+  const walk = walkCursorPages(
+    limits,
+    "Production is DEPLOYED, but the ACCOUNTANT cost-price backfill",
+    input.runPage,
+    (value) => parseRolePermissionBackfillPage(value, input.pageSize),
+    (page) => {
+      pages += 1;
+      updated += page.updatedCount;
+    },
+  );
+  return walk.ok ? { ok: true, pages, updated } : walk;
+}
+
+/** SCRUM-896: grant `view:cost_price` to stored ACCOUNTANT roles (owner ruling SCRUM-886 c24372). */
+export const ACCOUNTANT_COST_PRICE_BACKFILL_FN = "migrateRoles:backfillAccountantCostPriceAccess";
+/** The backend clamps a page to 1..500 roles; 100 is its default. */
+export const ACCOUNTANT_COST_PRICE_PAGE_SIZE = 100;
+/** 100 roles per page, so this bounds one deployment at 1,000,000 role rows. */
+export const MAX_ACCOUNTANT_COST_PRICE_PAGES = 10_000;
+
+const SOURCED_MIRROR_DEPLOYED = "Production is DEPLOYED, but the SOURCED cost mirror repair";
+const SOURCED_MIRROR_PAGE_SIZE = 25;
+type SourcedMirrorCounts = { scanned: number; updated: number; skippedLocked: number; skippedInvalid: number };
+
+function parseSourcedMirrorPage(value: unknown): (CursorPage & SourcedMirrorCounts) | null {
+  const cursor = parseCursorPage(value);
+  if (!cursor || typeof cursor.continueCursor !== "string") return null;
+  const counts = value as Partial<SourcedMirrorCounts>;
+  const { scanned, updated, skippedLocked, skippedInvalid } = counts;
+  if (!isCount(scanned) || scanned > SOURCED_MIRROR_PAGE_SIZE ||
+      !isCount(updated) || !isCount(skippedLocked) || !isCount(skippedInvalid)) return null;
+  if (updated + skippedLocked + skippedInvalid > scanned) return null;
+  return { ...cursor, scanned, updated, skippedLocked, skippedInvalid };
+}
+
+/** SCRUM-907: use the shared deadline/cursor checks and never echo backend text. */
+export function backfillSourcedCostMirrorRollout(input: WalkLimits & {
+  runPage: (cursor: string | null) => RegistryStep;
+}): ({ ok: true; pages: number } & SourcedMirrorCounts) | Refusal {
+  const totals = { pages: 0, scanned: 0, updated: 0, skippedLocked: 0, skippedInvalid: 0 };
+  const walk = walkCursorPages(input, SOURCED_MIRROR_DEPLOYED, input.runPage, parseSourcedMirrorPage, page => {
+    totals.pages += 1;
+    totals.scanned += page.scanned;
+    totals.updated += page.updated;
+    totals.skippedLocked += page.skippedLocked;
+    totals.skippedInvalid += page.skippedInvalid;
+  });
+  if (!walk.ok) return walk;
+  return { ok: true, ...totals };
+}
+
+/** Keep the CLI arguments and public summary in tested TypeScript, as in phase 2e. */
+export function runSourcedCostMirrorPhase(input: {
+  convex: (args: string[]) => RegistryStep;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+}): { ok: true; summary: string } | Refusal {
+  const result = backfillSourcedCostMirrorRollout({
+    ...input,
+    maxPages: 10_000,
+    runPage: cursor => input.convex(["run", "vehicles:backfillSourcedCostMirror", JSON.stringify({ cursor, numItems: SOURCED_MIRROR_PAGE_SIZE })]),
+  });
+  if (!result.ok) return result;
+  return { ok: true, summary: `Checked ${result.scanned} vehicles in ${result.pages} page call(s); repaired ${result.updated} SOURCED cost mirrors; locked ${result.skippedLocked}; invalid ${result.skippedInvalid}.` };
+}
+
+/**
+ * SCRUM-896: the whole ACCOUNTANT cost-price phase of the rollout, minus the CLI. `rolloutRelease.mjs` is a top-level script
+ * that no test executes in-process (coverage does not follow a child process), so it keeps only the phase skeleton (log,
+ * one call to this, publish the summary) and no branch of its own. The function name, page size, page cap, `numItems`
+ * argument, public summary text and the refusal branch live here, where tests execute them.
+ *
+ * `convex` is the script's CLI runner (the operator key, internal functions only). `fail` is the script's own `fail`, which
+ * prints, writes the job summary and exits 1; on a refusal it is called once with the cursor walker's reason, which never
+ * contains backend text. If a `fail` ever returned, this still throws rather than hand back a summary. The returned summary
+ * is counts and the phase label only: it never names a role or an organization.
+ */
+export function runAccountantCostPricePhase(input: {
+  convex: (args: string[]) => { ok: true; value: unknown } | Refusal;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  fail: (reason: string) => never;
+}): string {
+  const walk = backfillAccountantCostPriceAccessRollout({
+    runPage: (cursor) =>
+      input.convex([
+        "run",
+        ACCOUNTANT_COST_PRICE_BACKFILL_FN,
+        JSON.stringify({ cursor, numItems: ACCOUNTANT_COST_PRICE_PAGE_SIZE }),
+      ]),
+    now: input.now,
+    startedAt: input.startedAt,
+    timeoutMs: input.timeoutMs,
+    maxPages: MAX_ACCOUNTANT_COST_PRICE_PAGES,
+    pageSize: ACCOUNTANT_COST_PRICE_PAGE_SIZE,
+  });
+  if (!walk.ok) {
+    input.fail(walk.reason);
+    throw new Error("The ACCOUNTANT cost-price phase refused and its fail handler returned.");
+  }
+  return (
+    `${walk.updated} stored ACCOUNTANT roles granted view:cost_price in ${walk.pages} page call(s). ` +
+    `Only roles named ACCOUNTANT that could complete a sale without view:cost_price were changed; every other role is untouched.`
+  );
+}
+/** SCRUM-908: same bounded, private-detail page contract as the cost-price repair. */
+export function runAccountantCommissionsPhase(input: Parameters<typeof runAccountantCostPricePhase>[0] & {
+  log: (message: string) => void;
+}): string {
+  input.log("Granting view:commissions to unmarked default ACCOUNTANT roles…");
+  let pages = 0;
+  let updated = 0;
+  const walk = walkCursorPages(
+    { now: input.now, startedAt: input.startedAt, timeoutMs: input.timeoutMs, maxPages: MAX_ACCOUNTANT_COST_PRICE_PAGES },
+    "Production is DEPLOYED, but the ACCOUNTANT commissions backfill",
+    (cursor) => input.convex(["run", "migrateRoles:backfillAccountantCommissionsAccess", JSON.stringify({ cursor, numItems: ACCOUNTANT_COST_PRICE_PAGE_SIZE })]),
+    (value) => parseRolePermissionBackfillPage(value, ACCOUNTANT_COST_PRICE_PAGE_SIZE),
+    (page) => {
+      pages += 1;
+      updated += page.updatedCount;
+    },
+  );
+  if (!walk.ok) {
+    input.fail(walk.reason);
+    throw new Error("The ACCOUNTANT commissions phase refused and its fail handler returned.");
+  }
+  const summary = `${updated} stored ACCOUNTANT roles granted view:commissions in ${pages} page call(s). Only unmarked roles matching the exact pre-change ACCOUNTANT template were changed.`;
+  input.log(`  ${summary}`);
+  return summary;
+}
+
+function parseRolePermissionBackfillPage(
+  value: unknown,
+  pageSize: number,
+): (CursorPage & { updatedCount: number }) | null {
+  const cursor = parseCursorPage(value);
+  // The backend always returns a string cursor, including on the last page; `null` is not a recognised answer here.
+  if (!cursor || typeof cursor.continueCursor !== "string") return null;
+  const { updatedCount, updates } = value as { updatedCount?: unknown; updates?: unknown };
+  if (!isCount(updatedCount) || updatedCount > pageSize) return null;
+  // One `updates` line per patched role (patchRoleIfNeeded pushes exactly when it returns true), so the two agree.
+  if (!Array.isArray(updates) || updates.length !== updatedCount) return null;
+  return { ...cursor, updatedCount };
+}
+
+// ─── Deal number backfill (SCRUM-808) ───────────────────────────────────────
+
+/** SCRUM-808: number the deals created before deal numbers existed (docs/adr/2026-11-04-per-organization-deal-number.md). */
+export const DEAL_NUMBER_BACKFILL_FN = "dealNumberBackfill:runPage";
+/** Rows of EACH deal table per call; the backend clamps a page to 1..200 and defaults to 100. */
+export const DEAL_NUMBER_PAGE_SIZE = 100;
+/** Up to 200 rows per page (100 of each table), so this bounds one deployment at 2,000,000 deal rows. */
+export const MAX_DEAL_NUMBER_PAGES = 10_000;
+
+/**
+ * SCRUM-808: pages `dealNumberBackfill:runPage` until the backend reports `isDone`. The mutation reads only rows that
+ * have no number yet and allocates from each organization's counter, so a re-run resumes and a finished walk answers in
+ * one empty page. Counts only: the page carries no organization or deal identifier, and none is ever printed.
+ */
+export function backfillDealNumbersRollout(input: {
+  runPage: (cursor: string | null) => { ok: true; value: unknown } | Refusal;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  maxPages: number;
+  /** The `numItems` the script asks for; a page reads at most this many rows of each of the two tables. */
+  pageSize: number;
+}): { ok: true; pages: number; numbered: number } | Refusal {
+  const limits: WalkLimits = { now: input.now, startedAt: input.startedAt, timeoutMs: input.timeoutMs, maxPages: input.maxPages };
+  let pages = 0;
+  let numbered = 0;
+  const walk = walkCursorPages(
+    limits,
+    "Production is DEPLOYED, but the deal number backfill",
+    input.runPage,
+    (value) => parseDealNumberPage(value, input.pageSize),
+    (page) => {
+      pages += 1;
+      numbered += page.numberedCount;
+    },
+  );
+  return walk.ok ? { ok: true, pages, numbered } : walk;
+}
+
+/**
+ * SCRUM-808: the whole deal number phase of the rollout, minus the CLI, for the same reason as
+ * `runAccountantCostPricePhase`: the script cannot be executed under coverage, so the function name, page size, page cap,
+ * summary text and refusal branch live here. `fail` is the script's own; it is called once on a refusal.
+ */
+export function runDealNumberBackfillPhase(input: {
+  convex: (args: string[]) => { ok: true; value: unknown } | Refusal;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  fail: (reason: string) => never;
+}): string {
+  const walk = backfillDealNumbersRollout({
+    runPage: (cursor) =>
+      input.convex(["run", DEAL_NUMBER_BACKFILL_FN, JSON.stringify({ cursor, numItems: DEAL_NUMBER_PAGE_SIZE })]),
+    now: input.now,
+    startedAt: input.startedAt,
+    timeoutMs: input.timeoutMs,
+    maxPages: MAX_DEAL_NUMBER_PAGES,
+    pageSize: DEAL_NUMBER_PAGE_SIZE,
+  });
+  if (!walk.ok) {
+    input.fail(walk.reason);
+    throw new Error("The deal number phase refused and its fail handler returned.");
+  }
+  return `${walk.numbered} existing deal rows given a deal number in ${walk.pages} page call(s). Rows that already had one are untouched.`;
+}
+
+function parseDealNumberPage(value: unknown, pageSize: number): (CursorPage & { numberedCount: number }) | null {
+  const cursor = parseCursorPage(value);
+  if (!cursor || typeof cursor.continueCursor !== "string") return null;
+  const { numberedCount, checkedCount } = value as { numberedCount?: unknown; checkedCount?: unknown };
+  // Two tables, at most `pageSize` rows of each.
+  if (!isCount(checkedCount) || checkedCount > 2 * pageSize) return null;
+  if (!isCount(numberedCount) || numberedCount > checkedCount) return null;
+  return { ...cursor, numberedCount };
+}
+
+// ─── Supplier identity repair and counts-only check (SCRUM-868 P3) ──────────
+
+/** The row kinds the repair walks, in order. Each is one paginated scan per organization. */
+export const SUPPLIER_IDENTITY_REPAIR_PHASES = ["PAYABLES", "RECEIVABLES", "RECOVERIES", "CONCESSIONS"] as const;
+/** The counts-only check walks the same rows again, plus SOURCED vehicles that carry no supplier link. */
+export const SUPPLIER_IDENTITY_COUNT_PHASES = [...SUPPLIER_IDENTITY_REPAIR_PHASES, "VEHICLES"] as const;
+
+export type SupplierIdentityRepairPhase = (typeof SUPPLIER_IDENTITY_REPAIR_PHASES)[number];
+export type SupplierIdentityCountPhase = (typeof SUPPLIER_IDENTITY_COUNT_PHASES)[number];
+
+export type SupplierIdentityRunResult = { ok: true; value: unknown } | Refusal;
+
+export type SupplierIdentityInput = {
+  orgs: { orgId: string }[];
+  /** One `supplierIdentityRepair:repairPage` call. Writes; idempotent. */
+  repair: (args: {
+    orgId: string;
+    phase: SupplierIdentityRepairPhase;
+    cursor: string | null;
+    numItems: number;
+  }) => SupplierIdentityRunResult;
+  /** One `supplierIdentityRepair:countPage` call. Read-only. */
+  count: (args: {
+    orgId: string;
+    phase: SupplierIdentityCountPhase;
+    cursor: string | null;
+    numItems: number;
+  }) => SupplierIdentityRunResult;
+  now: () => number;
+  startedAt: number;
+  timeoutMs: number;
+  /** Per organization and phase; stops a cursor that never finishes. */
+  maxPagesPerPhase: number;
+  pageSize: number;
+};
+
+export type SupplierIdentityOutcome =
+  /** Both passes ran to the end. `outstanding` is empty only when nothing is left for a door to refuse. */
+  | { ok: true; orgs: number; repaired: number; pages: number; outstanding: string[] }
+  /** The phase could not finish or could not be trusted; nothing about the counts is known. */
+  | { ok: false; reason: string };
+
+type SupplierIdentityPage = { more: boolean; cursor: string | null; repaired: number; unresolved: number };
+
+/**
+ * Reads one page result strictly. Anything this script does not recognise is a refusal, never zero:
+ * a count that cannot be read must not be mistaken for a count of nothing left to fix.
+ */
+function readSupplierIdentityPage(value: unknown, kind: "repair" | "count"): SupplierIdentityPage | null {
+  if (typeof value !== "object" || value === null) return null;
+  const page = value as Record<string, unknown>;
+  if (page.status !== "MORE" && page.status !== "READY") return null;
+  if (!isCount(page.examined) || !isCount(page.unresolved)) return null;
+  const repaired = kind === "repair" ? page.repaired : 0;
+  if (!isCount(repaired)) return null;
+  const more = page.status === "MORE";
+  if (more && (typeof page.cursor !== "string" || page.cursor === "")) return null;
+  if (!more && page.cursor !== null) return null;
+  return {
+    more,
+    cursor: more ? (page.cursor as string) : null,
+    repaired,
+    unresolved: page.unresolved,
+  };
+}
+
+type PhaseWalk =
+  | { ok: true; repaired: number; unresolved: number; pages: number }
+  | { ok: false; reason: string };
+
+const IDENTITY_STOP = "Production is DEPLOYED, but the supplier identity repair";
+
+/**
+ * Walks one organization's rows of one kind to the end. The cursor comes back from the backend and is
+ * carried only in memory, never printed. A page that returns the cursor it was given would loop forever,
+ * so that is a refusal as well as the page cap.
+ */
+function walkIdentityPhase(
+  input: SupplierIdentityInput,
+  call: (cursor: string | null) => SupplierIdentityRunResult,
+  kind: "repair" | "count",
+  ref: string,
+  label: string,
+): PhaseWalk {
+  let cursor: string | null = null;
+  let repaired = 0;
+  let unresolved = 0;
+  for (let pages = 1; pages <= input.maxPagesPerPhase; pages += 1) {
+    if (input.now() - input.startedAt > input.timeoutMs) {
+      return { ok: false, reason: `${IDENTITY_STOP} reached the rollout deadline at ${ref}. A re-run resumes it.` };
+    }
+    const result = call(cursor);
+    if (!result.ok) {
+      return { ok: false, reason: `${IDENTITY_STOP} ${kind} call failed at ${ref} (${label}). See backend logs; a re-run resumes it.` };
+    }
+    const page = readSupplierIdentityPage(result.value, kind);
+    if (page === null) {
+      return { ok: false, reason: `${IDENTITY_STOP} ${kind} returned a result this script does not recognise at ${ref} (${label}).` };
+    }
+    repaired += page.repaired;
+    unresolved += page.unresolved;
+    if (!page.more) return { ok: true, repaired, unresolved, pages };
+    if (page.cursor === cursor) {
+      return { ok: false, reason: `${IDENTITY_STOP} ${kind} stopped advancing at ${ref} (${label}).` };
+    }
+    cursor = page.cursor;
+  }
+  return { ok: false, reason: `${IDENTITY_STOP} ${kind} reached its page cap at ${ref} (${label}).` };
+}
+
+/**
+ * The post-deploy supplier identity phase. Two passes over every organization, serially:
+ *
+ *   1. REPAIR gives each id-less P2-era row the supplier id of its vehicle's frozen link when the row's
+ *      stored name matches that supplier (see `convex/utils/supplierIdentityRepair.ts`). Idempotent.
+ *   2. CHECK re-counts from the data, independently of what the repair reported: id-less native money
+ *      rows, held concessions whose basis has no supplier id, SOURCED vehicles with no supplier link.
+ *
+ * It fails closed. A call that fails, a result it cannot read, the deadline, or a page cap is a refusal
+ * (`ok: false`); a clean pass with leftover rows is `ok: true` with `outstanding` listing them, which the
+ * caller turns into a failed release. Output is public, so `outstanding` carries only an opaque
+ * organization ref and counts, never a name, an id or backend text.
+ */
+export function repairAndVerifySupplierIdentity(input: SupplierIdentityInput): SupplierIdentityOutcome {
+  let repaired = 0;
+  let pages = 0;
+
+  for (const org of input.orgs) {
+    const ref = opaqueOrgRef(org.orgId);
+    for (const phase of SUPPLIER_IDENTITY_REPAIR_PHASES) {
+      const walk = walkIdentityPhase(
+        input,
+        (cursor) => input.repair({ orgId: org.orgId, phase, cursor, numItems: input.pageSize }),
+        "repair",
+        ref,
+        phase,
+      );
+      if (!walk.ok) return walk;
+      repaired += walk.repaired;
+      pages += walk.pages;
+    }
+  }
+
+  const outstanding: string[] = [];
+  for (const org of input.orgs) {
+    const ref = opaqueOrgRef(org.orgId);
+    const left: string[] = [];
+    for (const phase of SUPPLIER_IDENTITY_COUNT_PHASES) {
+      const walk = walkIdentityPhase(
+        input,
+        (cursor) => input.count({ orgId: org.orgId, phase, cursor, numItems: input.pageSize }),
+        "count",
+        ref,
+        phase,
+      );
+      if (!walk.ok) return walk;
+      pages += walk.pages;
+      if (walk.unresolved > 0) left.push(`${phase}=${walk.unresolved}`);
+    }
+    if (left.length > 0) outstanding.push(`${ref}: ${left.join(", ")}`);
+  }
+
+  return { ok: true, orgs: input.orgs.length, repaired, pages, outstanding };
+}
+
+/** The "Supplier identity" job-summary text. Counts and opaque refs only. */
+export function renderSupplierIdentitySummary(outcome: SupplierIdentityOutcome): string {
+  if (!outcome.ok) return outcome.reason;
+  const base = `${outcome.repaired} rows bound to their vehicle's supplier across ${outcome.orgs} organization(s) in ${outcome.pages} page call(s).`;
+  if (outcome.outstanding.length === 0) {
+    return `${base} The counts-only check found nothing left for a settlement door to refuse.`;
+  }
+  const list = outcome.outstanding.map((line) => `- ${line}`).join("\n");
+  return `${base} The counts-only check still found rows that stay refused:\n\n${list}`;
+}
+
+/** Why a run must fail after the repair, or null when the check found nothing outstanding. */
+export function supplierIdentityRefusalMessage(outcome: SupplierIdentityOutcome): string | null {
+  if (!outcome.ok) return outcome.reason;
+  if (outcome.outstanding.length === 0) return null;
+  return (
+    `Production is DEPLOYED, but ${outcome.outstanding.length} organization(s) still hold supplier rows with no ` +
+    `supplier identity (counts in the job summary). Their settlement stays refused. Resolve them, then re-run.`
+  );
+}
+
+// SCRUM-868 P7: read-only launch evidence, using the same pager as the release repairs.
+type LaunchInput = WalkLimits & { runPage: (args: { table: SupplierLaunchTable; cursor: string | null }) => RegistryStep };
+type LaunchCounts = Record<string, SupplierLaunchCounts>;
+type LaunchResult = { ok: true; counts: LaunchCounts } |
+  { ok: false; code: "SUPPLIER_EVIDENCE_UNAVAILABLE" } |
+  { ok: false; code: "SUPPLIER_IDENTITY_UNRESOLVED"; counts: LaunchCounts };
+const LAUNCH_UNAVAILABLE = { ok: false, code: "SUPPLIER_EVIDENCE_UNAVAILABLE" } as const;
+
+function parseLaunchCounts(value: unknown, examined: number): SupplierLaunchCounts | null {
+  if (typeof value !== "object" || value === null || Object.keys(value).length !== SUPPLIER_LAUNCH_REASONS.length) return null;
+  const raw = value as Record<string, unknown>;
+  const counts = emptySupplierLaunchCounts();
+  for (const reason of SUPPLIER_LAUNCH_REASONS) {
+    const count = raw[reason];
+    if (!isCount(count) || count > examined) return null;
+    counts[reason] = count;
+  }
+  return counts;
+}
+function parseLaunchPage(value: unknown): (CursorPage & { counts: SupplierLaunchCounts }) | null {
+  if (typeof value !== "object" || value === null || Object.keys(value).length !== 4) return null;
+  const raw = value as Record<string, unknown>;
+  if (raw.status !== "READY" && raw.status !== "MORE") return null;
+  if (!isCount(raw.examined) || raw.examined > SUPPLIER_LAUNCH_PAGE_SIZE) return null;
+  const isDone = raw.status === "READY";
+  if (isDone && raw.cursor !== null) return null;
+  if (!isDone && (typeof raw.cursor !== "string" || raw.cursor === "")) return null;
+  const cursor = parseCursorPage({ isDone, continueCursor: raw.cursor });
+  const counts = parseLaunchCounts(raw.counts, raw.examined);
+  return cursor && counts ? { ...cursor, counts } : null;
+}
+
+/** A partial, failed or unparseable census is never a zero census. */
+export function verifySupplierLaunchEvidence(input: LaunchInput): LaunchResult {
+  if (!Number.isSafeInteger(input.maxPages) || input.maxPages < 1 || !Number.isFinite(input.timeoutMs) || input.timeoutMs <= 0) return LAUNCH_UNAVAILABLE;
+  const counts: LaunchCounts = {};
+  try {
+    for (const table of SUPPLIER_LAUNCH_TABLES) {
+      const total = emptySupplierLaunchCounts();
+      const walk = walkCursorPages({ ...input, refuseAtDeadline: true }, "Supplier launch evidence", cursor => input.runPage({ table, cursor }), parseLaunchPage, page => {
+        for (const reason of SUPPLIER_LAUNCH_REASONS) {
+          const sum = total[reason] + page.counts[reason];
+          if (!Number.isSafeInteger(sum)) throw new Error("Supplier count overflow");
+          total[reason] = sum;
+        }
+      });
+      if (!walk.ok) return LAUNCH_UNAVAILABLE;
+      counts[table] = total;
+    }
+    if (Object.values(counts).some(reasons => Object.values(reasons).some(value => value > 0))) {
+      return { ok: false, code: "SUPPLIER_IDENTITY_UNRESOLVED", counts };
+    }
+    return { ok: true, counts };
+  } catch { return LAUNCH_UNAVAILABLE; }
+}
+
+export function runSupplierLaunchEvidencePhase(input: {
+  convex: (args: string[]) => RegistryStep;
+  now: () => number; startedAt: number; timeoutMs: number;
+  fail: (reason: string) => never;
+}): string {
+  const evidence = verifySupplierLaunchEvidence({ ...input, maxPages: 100_000,
+    runPage: args => input.convex(["run", "supplierLaunchEvidence:scanPage", JSON.stringify(args)]),
+  });
+  if (!evidence.ok) {
+    const measured = "counts" in evidence ? ` Counts: ${JSON.stringify(evidence.counts)}` : "";
+    input.fail(`Production is DEPLOYED, but INCOMPLETE: supplier launch evidence ${evidence.code}.${measured}`);
+  }
+  return `P7 launch census: ${JSON.stringify(evidence.counts)}`;
 }

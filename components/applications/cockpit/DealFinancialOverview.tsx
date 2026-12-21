@@ -1,6 +1,7 @@
 "use client";
 
 import type { api } from "@/convex/_generated/api";
+import { Fact } from "./DealOverviewFact";
 
 /** The overview payload exactly as `dealOverview.financedDealOverview` serves it. */
 export type FinancedDealOverviewData = NonNullable<
@@ -13,50 +14,11 @@ export type DealerPreparationData = NonNullable<FinancedDealOverviewData["dealer
 type Formatter = (minor: number, currency: string) => string;
 type T = (key: string) => string;
 
-/**
- * One overview fact as a ROW: the label at the start with its one quiet note
- * beneath, the served figure at the end, LTR-isolated and tabular. A row
- * rather than a tile because the money column is a third of the screen and a
- * two-column tile grid wrapped every Arabic label under its own figure. A
- * `null` figure is a dash with the reason under the label — never a zero.
- */
-function Fact({
-  label,
-  value,
-  note,
-  emphasis,
-  testId,
-}: Readonly<{
-  label: string;
-  /** Already formatted; `null` renders a dash and the note says why. */
-  value: string | null;
-  note?: string;
-  emphasis?: boolean;
-  testId: string;
-}>) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5" data-testid={testId}>
-      <dt className={`min-w-0 text-sm ${emphasis ? "font-medium" : "text-muted-foreground"}`}>
-        {label}
-        {note && <span className="block text-xs font-normal text-muted-foreground">{note}</span>}
-      </dt>
-      <dd className="shrink-0 whitespace-nowrap">
-        {value === null ? (
-          <span className="text-sm text-muted-foreground">—</span>
-        ) : (
-          <bdi dir="ltr" className={`tabular-nums ${emphasis ? "text-base font-semibold" : "text-sm font-medium"}`}>
-            {value}
-          </bdi>
-        )}
-      </dd>
-    </div>
-  );
-}
-
 const BASIS_KEY: Record<NonNullable<FinancialSummaryData["customerSalePrice"]>["basis"], string> = {
   LEGAL_INVOICE: "OverviewBasisLegalInvoice",
   TARGET_SELLING_AMOUNT: "OverviewBasisTargetSelling",
   SUBMITTED_QUOTATION: "OverviewBasisSubmittedQuotation",
+  SALE_PRICE: "OverviewBasisSalePrice",
 };
 
 /**
@@ -69,14 +31,27 @@ const BASIS_KEY: Record<NonNullable<FinancialSummaryData["customerSalePrice"]>["
 export function DealFinancialOverview({
   summary,
   money,
+  setOffMinor = null,
   t,
-}: Readonly<{ summary: FinancialSummaryData; money: Formatter; t: T }>) {
+}: Readonly<{ summary: FinancialSummaryData; money: Formatter; setOffMinor?: number | null; t: T }>) {
   const cur = summary.currency;
+  // SCRUM-1068 D11: part of the purchase amount was settled by set-off (no cash); the received note says so,
+  // its amount isolated left to right like every figure on the screen.
+  const setOffNote =
+    setOffMinor !== null && setOffMinor > 0 ? (
+      <>
+        {` · ${t("OverviewFinancierSetOffNote")}: `}
+        <bdi dir="ltr" data-testid="overview-financier-set-off">{money(setOffMinor, cur)}</bdi>
+      </>
+    ) : null;
   const m = (minor: number | null): string | null => (minor === null ? null : money(minor, cur));
   // A figure the server WITHHELD because the stored value could not be read
   // is a different fact from one never recorded, and says so. Older payloads
   // carry no list; nothing is then unreadable by this reading.
   const unreadable = new Set((summary.unreadable ?? []).map((entry) => entry.field));
+  // SCRUM-690: a backend that predates the received figure omits the key;
+  // absent is "no confirmed remittance", never a row.
+  const received = summary.financier.receivedMinor ?? null;
   const absentNote = (field: (typeof summary.unreadable)[number]["field"]): string =>
     unreadable.has(field) ? t("OverviewAmountUnreadable") : t("NotRecorded");
 
@@ -133,6 +108,9 @@ export function DealFinancialOverview({
     supplier.consigned === false ? money(0, cur) : supplier.amountMinor === null ? null : money(supplier.amountMinor, cur);
   const supplierNote = ((): string => {
     if (supplier.consigned === false) return t("OverviewSupplierOwned");
+    if (supplier.amountMinor === null && !summary.profit.available && summary.profit.reason === "CostAccessRequired") {
+      return t("CostAmountWithheld");
+    }
     const route =
       supplier.route === "DIRECT_TO_SUPPLIER"
         ? t("OverviewRouteDirect")
@@ -173,6 +151,7 @@ export function DealFinancialOverview({
     NO_POLICY: t("OverviewNoPolicy"),
     MIXED_DENOMINATION: t("OverviewExpectedMixedDenomination"),
     UNSAFE_AMOUNT: t("OverviewExpectedUnreadable"),
+    EXECUTION_FEE_UNCLASSIFIED: t("OverviewExpectedFeeUnclassified"),
   }[outlay.expectedCostsReason ?? "NO_POLICY"];
 
   return (
@@ -202,6 +181,7 @@ export function DealFinancialOverview({
           testId="overview-customer-paid"
           label={t("OverviewCustomerPaid")}
           value={m(summary.customerPaidToDealer?.totalMinor ?? null)}
+          tone="in"
           note={
             summary.customerPaidToDealer
               ? t("OverviewCustomerPaidNote")
@@ -236,17 +216,53 @@ export function DealFinancialOverview({
             note={summary.customerGapCashPlannedMinor === null ? t("OverviewAmountUnreadable") : t("OverviewGapCashPlannedNote")}
           />
         )}
+        {((summary.customerGapToFinanceCompanyPlannedMinor ?? 0) > 0 ||
+          unreadable.has("customerGapToFinanceCompanyPlanned")) && (
+          <Fact
+            testId="overview-gap-finance-company-planned"
+            label={t("OverviewGapToFinanceCompanyPlanned")}
+            value={m(summary.customerGapToFinanceCompanyPlannedMinor)}
+            note={
+              summary.customerGapToFinanceCompanyPlannedMinor === null
+                ? t("OverviewAmountUnreadable")
+                : t("OverviewGapToFinanceCompanyPlannedNote")
+            }
+          />
+        )}
+        {(summary.customerGapToFinanceCompanyUnconfirmedMinor ?? 0) > 0 && (
+          <Fact
+            testId="overview-gap-finance-company-unconfirmed"
+            label={t("OverviewGapToFinanceCompanyUnconfirmed")}
+            value={m(summary.customerGapToFinanceCompanyUnconfirmedMinor)}
+            note={t("OverviewGapToFinanceCompanyUnconfirmedNote")}
+          />
+        )}
         <Fact
           testId="overview-first-payment"
           label={t("OverviewCustomerFirstPayment")}
           value={m(summary.customerFirstPaymentMinor)}
           note={summary.customerFirstPaymentMinor === null ? absentNote("customerFirstPayment") : undefined}
         />
+        {/* SCRUM-690: the confirmed remittance is the receipt; the funded
+            portion below is only the financed slice of the approved amount. */}
+        {(received !== null || unreadable.has("financierReceived")) && (
+          <Fact
+            testId="overview-financier-received"
+            label={t("OverviewFinancierReceived")}
+            value={m(received)}
+            tone="in"
+            note={received === null ? t("OverviewAmountUnreadable") : <>{t("OverviewFinancierReceivedNote")}{setOffNote}</>}
+          />
+        )}
         <Fact
           testId="overview-financier"
           label={t("OverviewFinancierFunds")}
           value={m(summary.financier.fundedPortionMinor)}
-          note={summary.financier.fundedPortionMinor === null ? absentNote("financierFundedPortion") : undefined}
+          note={
+            summary.financier.fundedPortionMinor === null
+              ? absentNote("financierFundedPortion")
+              : t("OverviewFinancierFundedNote")
+          }
         />
         <Fact
           testId="overview-financier-balance"
@@ -258,18 +274,21 @@ export function DealFinancialOverview({
           testId="overview-dealer-contribution"
           label={t("OverviewDealerContribution")}
           value={m(outlay.plannedContributionMinor)}
+          tone="dealer"
           note={outlay.plannedContributionMinor === null ? absentNote("plannedContribution") : t("OverviewDealerContributionNote")}
         />
         <Fact
           testId="overview-costs"
           label={t("OverviewCostsToDate")}
           value={m(outlay.recordedCostsMinor)}
+          tone="out"
           note={recordedNote}
         />
         <Fact
           testId="overview-known-committed"
           label={t("OverviewKnownCommitted")}
           value={m(outlay.knownCommittedMinor)}
+          tone="out"
           note={
             outlay.knownCommittedMinor !== null
               ? t("OverviewKnownCommittedNote")
@@ -282,12 +301,14 @@ export function DealFinancialOverview({
           testId="overview-expected-remaining"
           label={t("OverviewCostsExpectedRemaining")}
           value={m(outlay.expectedCostsRemainingMinor)}
+          tone="out"
           note={outlay.expectedCostsRemainingMinor === null ? expectedUnknownNote : undefined}
         />
         <Fact
           testId="overview-dealer-paid"
           label={t("OverviewDealerPaidTotal")}
           value={m(outlay.totalExpectedMinor)}
+          tone="out"
           note={
             outlay.totalExpectedMinor !== null
               ? t("OverviewDealerPaidNote")
@@ -312,6 +333,7 @@ export function DealFinancialOverview({
               : t("OverviewNetProfit")
           }
           value={summary.profit.available ? money(summary.profit.amountMinor, cur) : null}
+          tone={summary.profit.available ? (summary.profit.amountMinor < 0 ? "loss" : summary.profit.amountMinor > 0 ? "profit" : undefined) : undefined}
           note={summary.profit.available ? undefined : t("ProfitNotCalculable")}
           emphasis
         />

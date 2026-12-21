@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import { httpRouter } from "convex/server";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { collectTextParts } from "./utils/metaText";
+import { collectTextParts, senderMessageText } from "./utils/metaText";
 import { Webhook } from "svix";
 import { Id } from "./_generated/dataModel";
 import { getValidatedEnv } from "./utils/env";
@@ -10,6 +10,7 @@ import { verifyPaymentWebhook } from "./utils/paymentWebhook";
 import { rateLimiter } from "./rateLimit";
 import { normalizedWebsiteHost } from "./websiteConfig";
 import { isLikelyBot } from "./utils/userAgent";
+import { INSTAGRAM_ACCOUNT_IN_USE_MESSAGE } from "./socialIntegrations";
 
 const http = httpRouter();
 const WEBHOOK_RAW_PAYLOAD_MAX_CHARS = 700_000;
@@ -254,11 +255,9 @@ function metaMessageText(messagingEvent: unknown): string | undefined {
   if (!messagingEvent || typeof messagingEvent !== "object") return undefined;
   const event = messagingEvent as Record<string, unknown>;
   const message = event.message as Record<string, unknown> | undefined;
-  const parts: string[] = [];
-  collectTextParts(message, parts);
+  const parts = collectTextParts(message);
   collectTextParts(event.referral, parts);
-  const combined = parts.join(" ").trim();
-  return combined || undefined;
+  return optionalString(parts.join(" "));
 }
 
 function facebookMessageMediaId(messagingEvent: unknown): string | undefined {
@@ -455,10 +454,7 @@ async function processMetaMessagingWebhook<T extends { messageId?: string }>(
   return new Response(null, { status: 200 });
 }
 
-http.route({
-  path: "/load-test/health",
-  method: "GET",
-  handler: httpAction(async (_ctx, request) => {
+function loadTestHealthResponse(request: Request): Response {
     try {
       const env = getValidatedEnv();
       if (!env.LOAD_TEST_SECRET) {
@@ -488,7 +484,12 @@ http.route({
         500,
       );
     }
-  }),
+}
+
+http.route({
+  path: "/load-test/health",
+  method: "GET",
+  handler: httpAction((_ctx, request) => Promise.resolve(loadTestHealthResponse(request))),
 });
 
 http.route({
@@ -843,10 +844,7 @@ http.route({
 //   GET  https://<convex-site>/marketplace-whatsapp-webhook  (verification)
 //   POST https://<convex-site>/marketplace-whatsapp-webhook  (incoming messages)
 
-http.route({
-  path: "/marketplace-whatsapp-webhook",
-  method: "GET",
-  handler: httpAction(async (_ctx, request) => {
+function marketplaceWhatsappChallenge(request: Request): Response {
     const url = new URL(request.url);
     const hub = parseHubChallengeParams(url);
 
@@ -866,7 +864,12 @@ http.route({
     }
 
     return new Response(hub.challenge, { status: 200 });
-  }),
+}
+
+http.route({
+  path: "/marketplace-whatsapp-webhook",
+  method: "GET",
+  handler: httpAction((_ctx, request) => Promise.resolve(marketplaceWhatsappChallenge(request))),
 });
 
 type MarketplaceWhatsAppMessage = {
@@ -969,8 +972,12 @@ http.route({
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // An account held by another org is the dealer's to resolve — say so,
+      // rather than inviting a retry that can never succeed (SCRUM-622).
       const userMessage =
-        "Instagram connection failed. Please try again later.";
+        err instanceof ConvexError && err.data === INSTAGRAM_ACCOUNT_IN_USE_MESSAGE
+          ? INSTAGRAM_ACCOUNT_IN_USE_MESSAGE
+          : "Instagram connection failed. Please try again later.";
       await ctx.runMutation(internal.adminSystem.logWebhookEvent, {
         source: "instagram-oauth",
         status: "error",
@@ -1093,29 +1100,21 @@ http.route({
 // orgId is resolved per-event by reverse-looking-up the IG business account
 // ID Meta includes in every payload against orgSettings.
 
+function metaWebhookChallenge(request: Request, tokenKey: "INSTAGRAM_WEBHOOK_VERIFY_TOKEN" | "FACEBOOK_WEBHOOK_VERIFY_TOKEN"): Response {
+  const url = new URL(request.url);
+  const mode = url.searchParams.get("hub.mode");
+  const token = url.searchParams.get("hub.verify_token");
+  const challenge = url.searchParams.get("hub.challenge");
+  if (mode !== "subscribe" || !token || !challenge) return new Response("Bad request", { status: 400 });
+  const env = getValidatedEnv();
+  if (!env[tokenKey] || env[tokenKey] !== token) return new Response("Forbidden", { status: 403 });
+  return new Response(challenge, { status: 200 });
+}
+
 http.route({
   path: "/instagram-webhook",
   method: "GET",
-  handler: httpAction(async (ctx, request) => {
-    const url = new URL(request.url);
-    const mode = url.searchParams.get("hub.mode");
-    const token = url.searchParams.get("hub.verify_token");
-    const challenge = url.searchParams.get("hub.challenge");
-
-    if (mode !== "subscribe" || !token || !challenge) {
-      return new Response("Bad request", { status: 400 });
-    }
-
-    const env = getValidatedEnv();
-    if (
-      !env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN ||
-      env.INSTAGRAM_WEBHOOK_VERIFY_TOKEN !== token
-    ) {
-      return new Response("Forbidden", { status: 403 });
-    }
-
-    return new Response(challenge, { status: 200 });
-  }),
+  handler: httpAction((_ctx, request) => Promise.resolve(metaWebhookChallenge(request, "INSTAGRAM_WEBHOOK_VERIFY_TOKEN"))),
 });
 
 http.route({
@@ -1179,12 +1178,24 @@ http.route({
         continue;
       }
 
-      const settings = await ctx.runQuery(
+      const { settings, ambiguous } = await ctx.runQuery(
         internal.instagramEngagement.getSettingsByInstagramAccountId,
         {
           instagramBusinessAccountId: igAccountId,
         },
       );
+      if (ambiguous) {
+        // Connected to more than one org (SCRUM-622): never guess the tenant.
+        // Acknowledged like an unrecognized account, but recorded, so the
+        // drop is visible. The row names the account only; it is not linked
+        // to the stored payload, so it does not by itself enable a replay.
+        await ctx.runMutation(internal.adminSystem.logWebhookEvent, {
+          source: "instagram",
+          status: "error",
+          summary: `Instagram account ${igAccountId} is connected to more than one org; entry skipped`,
+        });
+        continue;
+      }
       if (!settings) {
         // Unrecognized account (not connected to any org, or already
         // disconnected) — acknowledge so Meta doesn't retry forever.
@@ -1320,6 +1331,7 @@ http.route({
               ),
               senderInstagramId: senderId,
               text: messageText,
+              senderText: senderMessageText(messagingEvent),
             },
           );
           if (result?.shouldAutoReply && result.replyText) {
@@ -1415,6 +1427,7 @@ http.route({
       await ctx.runAction(internal.facebookIntegrations.exchangeCodeForToken, {
         orgId: stateRecord.orgId,
         code,
+        attemptStartedAt: stateRecord.createdAt,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1543,26 +1556,7 @@ http.route({
 http.route({
   path: "/facebook-webhook",
   method: "GET",
-  handler: httpAction(async (ctx, request) => {
-    const url = new URL(request.url);
-    const mode = url.searchParams.get("hub.mode");
-    const token = url.searchParams.get("hub.verify_token");
-    const challenge = url.searchParams.get("hub.challenge");
-
-    if (mode !== "subscribe" || !token || !challenge) {
-      return new Response("Bad request", { status: 400 });
-    }
-
-    const env = getValidatedEnv();
-    if (
-      !env.FACEBOOK_WEBHOOK_VERIFY_TOKEN ||
-      env.FACEBOOK_WEBHOOK_VERIFY_TOKEN !== token
-    ) {
-      return new Response("Forbidden", { status: 403 });
-    }
-
-    return new Response(challenge, { status: 200 });
-  }),
+  handler: httpAction((_ctx, request) => Promise.resolve(metaWebhookChallenge(request, "FACEBOOK_WEBHOOK_VERIFY_TOKEN"))),
 });
 
 http.route({
@@ -1627,12 +1621,24 @@ http.route({
         continue;
       }
 
-      const settings = await ctx.runQuery(
+      const { settings, ambiguous } = await ctx.runQuery(
         internal.facebookEngagement.getSettingsByFacebookPageId,
         {
           facebookPageId: pageId,
         },
       );
+      if (ambiguous) {
+        // Connected to more than one org (SCRUM-622): never guess the tenant.
+        // Acknowledged like an unrecognized Page, but recorded, so the drop is
+        // visible. The row names the Page only; it is not linked to the stored
+        // payload, so it does not by itself enable a replay.
+        await ctx.runMutation(internal.adminSystem.logWebhookEvent, {
+          source: "facebook",
+          status: "error",
+          summary: `Facebook Page ${pageId} is connected to more than one org; entry skipped`,
+        });
+        continue;
+      }
       if (!settings) {
         // Unrecognized Page (not connected to any org, or already
         // disconnected) — acknowledge so Meta doesn't retry forever.
@@ -1771,6 +1777,7 @@ http.route({
               ),
               senderFacebookId: senderId,
               text: messageText,
+              senderText: senderMessageText(messagingEvent),
               mediaId,
               sourceSurface,
             },
@@ -1868,7 +1875,7 @@ http.route({
 
       if (verification.value.kind === "settled") {
         const settlement = verification.value;
-        await ctx.runMutation(internal.paymentIntents.settleByExternalId, {
+        const outcome = await ctx.runMutation(internal.paymentIntents.settleByExternalId, {
           provider: settlement.provider,
           externalId: settlement.externalId,
           amountMinor: settlement.amountMinor,
@@ -1879,6 +1886,20 @@ http.route({
           ...(settlement.providerEventType ? { providerEventType: settlement.providerEventType } : {}),
           ...(settlement.providerAccountId ? { providerAccountId: settlement.providerAccountId } : {}),
         });
+        // SCRUM-571 D-8: 200 only for an outcome that is durable. SETTLED and
+        // ALREADY_SETTLED are a settlement; HELD names its unmatched-funds row.
+        // Anything else is not acknowledged: the throw is caught below and
+        // answered 500, so the provider retries.
+        switch (outcome.kind) {
+          case "SETTLED":
+          case "ALREADY_SETTLED":
+          case "HELD":
+            break;
+          default: {
+            const unexpected: never = outcome;
+            throw new Error(`[payment-webhook] unexpected settlement outcome: ${JSON.stringify(unexpected)}`);
+          }
+        }
       }
 
       return new Response(JSON.stringify({ ok: true }), {
@@ -1992,7 +2013,7 @@ function referrerHostFrom(referrerUrl: string | undefined): string | undefined {
 http.route({
   path: "/site-events",
   method: "OPTIONS",
-  handler: httpAction(async () => siteEventsNoContent()),
+  handler: httpAction(() => Promise.resolve(siteEventsNoContent())),
 });
 
 http.route({

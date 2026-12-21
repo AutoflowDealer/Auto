@@ -3,9 +3,10 @@ import { query, internalQuery, MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { Id } from "./_generated/dataModel";
 import { requireTenantAuth, requireOwner, requireOrCreateAuthenticatedUser } from "./utils/tenancy";
-import { PERMISSIONS, DEFAULT_ROLE_TEMPLATES, SYSTEM_OWNER_ROLE_NAME } from "./utils/permissions";
+import { PERMISSIONS, DEFAULT_ROLE_TEMPLATES, SYSTEM_OWNER_ROLE_NAME, ACCOUNTANT_COMMISSIONS_MIGRATION } from "./utils/permissions";
 import { notifyManagers, getActorName } from "./utils/notifications";
 import { throwAppError, AppErrorCode } from "./utils/errors";
+import { ensureRegistryState } from "./utils/supplierRegistry";
 import {
   SOCIAL_CONVERSATION_GENERATION,
   SOCIAL_PLATFORMS,
@@ -133,6 +134,11 @@ export async function createOrganizationWithDefaultRoles(
     await ctx.db.insert("socialMaterializationState", { ...materializationStamp, platform });
   }
 
+  // SCRUM-868 S1: the supplier registry lock document. Every supplier write refuses
+  // REGISTRY_NOT_INITIALISED without it, so a dealership must be born with it. Organizations
+  // that predate this are covered by `internal.suppliers.backfillRegistry`.
+  await ensureRegistryState(ctx, orgId);
+
   // Seed default roles for the new organization
   let ownerRoleId = null;
   for (const template of DEFAULT_ROLE_TEMPLATES) {
@@ -141,6 +147,8 @@ export async function createOrganizationWithDefaultRoles(
       name: template.name,
       permissions: [...template.permissions],
       isSystemOwnerRole: template.name === SYSTEM_OWNER_ROLE_NAME,
+      // Record the default grant so a later owner restriction survives the rollout backfill.
+      ...(template.name === "ACCOUNTANT" ? { appliedRoleMigrations: [ACCOUNTANT_COMMISSIONS_MIGRATION] } : {}),
     });
     if (template.name === SYSTEM_OWNER_ROLE_NAME) {
       ownerRoleId = roleId;

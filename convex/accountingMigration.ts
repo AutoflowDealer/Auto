@@ -1,3 +1,4 @@
+import { canReadVehicleCost } from "./utils/vehicleCostVisibility";
 /**
  * Phase 6 — Migration audit tooling
  *
@@ -18,7 +19,7 @@ import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import { Id } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import { QueryCtx, MutationCtx } from "./_generated/server";
 import { requireTenantAuth, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
@@ -31,6 +32,8 @@ import { auditLog } from "./financialAudit";
 import { computeVehicleCapitalizedCost, CAPITALIZABLE_EXPENSE_CATEGORIES } from "./utils/vehicleCost";
 import { getOpenPeriodForDate } from "./accountingPeriods";
 import { hasVehicleAcquisitionAccountingExposure } from "./vehicles";
+import { listOpeningStockEvidence, openingVehicleEvidence } from "./utils/openingVehicleBasis";
+import { assertFixedAssetLifecycleAllowed } from "./utils/fixedAssetLifecycleContainment";
 
 // ─── Snapshot / classification helpers ───────────────────────────────────────
 
@@ -348,6 +351,8 @@ export const backfillFixedAssetMinorUnits = mutation({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    // SCRUM-560: it writes fixed-asset rows, so it is part of the lifecycle that is off for the pilot.
+    assertFixedAssetLifecycleAllowed();
     const currency = await getOrgCurrency(ctx, args.orgId);
 
     const assets = await ctx.db
@@ -473,7 +478,7 @@ export const backfillVehicleInventoryOpeningBalances = mutation({
     cursor: v.optional(v.union(v.string(), v.null())),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
     await requireFeature(ctx, args.orgId, "accounting");
 
     const dryRun = args.dryRun !== false;
@@ -495,6 +500,8 @@ export const backfillVehicleInventoryOpeningBalances = mutation({
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .paginate({ numItems: limit, cursor: args.cursor ?? null });
     const vehicles = page.page.filter((v) => !v.isDeleted && v.status !== "SOLD" && v.sourceType !== "SOURCED");
+    const openingStockVehicleIds = new Set((await listOpeningStockEvidence(ctx, args.orgId))
+      .map((row) => String(row.vehicleId)));
 
     // A vehicle's landedCostTotal can already include amounts a separate,
     // already-posted VEHICLE_LANDED_COST_CAPITALIZED event covered (landed
@@ -502,11 +509,13 @@ export const backfillVehicleInventoryOpeningBalances = mutation({
     // once here rather than per vehicle so a large backfill run doesn't
     // re-scan the same event list once per vehicle.
     const postedLandedCostDeltaByVehicle = new Map<string, number>();
-    const postedLandedCostEvents = await ctx.db
-      .query("accountingEvents")
-      .withIndex("by_org_eventType", (q) => q.eq("orgId", args.orgId).eq("eventType", "VEHICLE_LANDED_COST_CAPITALIZED"))
-      .filter((q) => q.eq(q.field("status"), "POSTED"))
-      .collect();
+    // SCRUM-555: index read + in-memory narrowing (convex-lint cleanup, behaviour-preserving).
+    const postedLandedCostEvents = (
+      await ctx.db
+        .query("accountingEvents")
+        .withIndex("by_org_eventType", (q) => q.eq("orgId", args.orgId).eq("eventType", "VEHICLE_LANDED_COST_CAPITALIZED"))
+        .collect()
+    ).filter((e) => e.status === "POSTED");
     for (const event of postedLandedCostEvents) {
       const payload = event.payload as { vehicleId?: string; deltaMinor?: number } | undefined;
       if (!payload?.vehicleId || typeof payload.deltaMinor !== "number") continue;
@@ -526,15 +535,22 @@ export const backfillVehicleInventoryOpeningBalances = mutation({
     }> = [];
 
     for (const vehicle of vehicles) {
-      const alreadyPosted = await ctx.db
+      if (openingStockVehicleIds.has(String(vehicle._id))) {
+        results.push({ vehicleId: String(vehicle._id), action: "NEEDS_REVIEW", reason: "opening_stock_bound_to_cutover" });
+        continue;
+      }
+      // SCRUM-555: index read + in-memory narrowing (convex-lint cleanup, behaviour-preserving).
+      let alreadyPosted: Doc<"accountingEvents"> | null = null;
+      for await (const event of ctx.db
         .query("accountingEvents")
         .withIndex("by_org_source", (q) =>
           q.eq("orgId", args.orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle._id.toString())
-        )
-        .filter((q) =>
-          q.or(q.eq(q.field("eventType"), "VEHICLE_ACQUIRED"), q.eq(q.field("eventType"), "VEHICLE_INVENTORY_OPENING_BALANCE"))
-        )
-        .first();
+        )) {
+        if (event.eventType === "VEHICLE_ACQUIRED" || event.eventType === "VEHICLE_INVENTORY_OPENING_BALANCE") {
+          alreadyPosted = event;
+          break;
+        }
+      }
       if (alreadyPosted) {
         results.push({ vehicleId: vehicle._id.toString(), action: "SKIP", reason: "already_posted" });
         continue;
@@ -581,14 +597,18 @@ export const backfillVehicleInventoryOpeningBalances = mutation({
 
         const netAmount = expense.amount - (expense.taxAmount ?? 0);
 
-        const postedEvent = await ctx.db
+        // SCRUM-555: index read + in-memory narrowing (convex-lint cleanup, behaviour-preserving).
+        let postedEvent: Doc<"accountingEvents"> | null = null;
+        for await (const event of ctx.db
           .query("accountingEvents")
           .withIndex("by_org_source", (q) =>
             q.eq("orgId", args.orgId).eq("sourceType", "expenses").eq("sourceId", expense._id.toString())
-          )
-          .filter((q) => q.eq(q.field("eventType"), "EXPENSE_POSTED"))
-          .filter((q) => q.eq(q.field("status"), "POSTED"))
-          .first();
+          )) {
+          if (event.eventType === "EXPENSE_POSTED" && event.status === "POSTED") {
+            postedEvent = event;
+            break;
+          }
+        }
         const pendingPost = postedEvent
           ? null
           : await ctx.db
@@ -679,9 +699,12 @@ export const backfillVehicleInventoryOpeningBalances = mutation({
     const needsReview = results.filter((r) => r.action === "NEEDS_REVIEW").length;
     const skipped = results.filter((r) => r.action === "SKIP").length;
     const failed = results.filter((r) => r.action === "FAILED").length;
+    const visibleResults: typeof results = canReadVehicleCost(role)
+      ? results
+      : results.map(({ amountMinor: _cost, reason: _reason, ...visible }) => visible);
 
     return {
-      dryRun, posted, wouldPost, needsReview, skipped, failed, results,
+      dryRun, posted, wouldPost, needsReview, skipped, failed, results: visibleResults,
       nextCursor: page.continueCursor,
       isDone: page.isDone,
     };
@@ -710,6 +733,9 @@ export const postVehicleOpeningBalanceForVehicle = internalMutation({
     actorId: v.id("users"),
   },
   handler: async (ctx, args) => {
+    if (await openingVehicleEvidence(ctx, args.orgId, args.vehicleId)) {
+      throw new ConvexError("Opening stock cannot be capitalized again by the inventory backfill.");
+    }
     const now = Date.now();
     if (args.baseAmountMinor > 0) {
       await postAccountingEvent(ctx, {

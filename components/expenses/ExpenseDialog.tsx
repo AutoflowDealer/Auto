@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -9,6 +9,7 @@ import { api } from "@/convex/_generated/api";
 import { Doc, Id } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { toast } from "@/components/ui/sonner";
 import {
   Dialog,
@@ -37,23 +38,34 @@ import {
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
+import { CostBearerSelect } from "@/components/expenses/CostBearerSelect";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
-
+import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
+import { SupplierSelect } from "@/components/suppliers/SupplierSelect";
 import { expenseSchema, ExpenseFormValues, ExpenseDialogProps } from "./expense.schema";
+import { newExpenseFormValues } from "./newExpenseFormValues";
+import { ExpenseAssistantNotice, focusAssistantNotice } from "./ExpenseAssistantNotice";
 
 /** One create-expense intent per dialog session. */
 const CREATE_EXPENSE_INTENT = "create-expense";
 
-export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProps) {
+export function ExpenseDialog({ open, onOpenChange, expense, assistantProposal }: ExpenseDialogProps) {
   const commandId = useCommandIdentity();
+  const uncertainSubmission = useRef<ExpenseFormValues | null>(null);
+  const lastOfferedBank = useRef<{ id: string; name: string; currency: string } | null>(null);
   // Closing the dialog ends the intent. Without this, reopening it to record a
   // DIFFERENT expense would reuse the previous identity and be refused as a
   // fingerprint conflict instead of recording a new one.
   useEffect(() => {
-    if (!open) commandId.retire(CREATE_EXPENSE_INTENT);
+    if (!open) {
+      commandId.retire(CREATE_EXPENSE_INTENT);
+      uncertainSubmission.current = null;
+      lastOfferedBank.current = null;
+    }
   }, [open, commandId]);
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
+  const money = useMoneyDisplay();
 
   const availableVehicles = useQuery(
     api.vehicles.listAll,
@@ -79,18 +91,53 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
       category: "OTHER",
       vehicleId: "none",
       status: "PAID",
-      vendor: "",
+      vendor: "", vendorSupplierId: "",
       payerId: "none",
       paymentMethod: "CASH",
+      bankAccountId: "",
       notes: "",
       isPrepaid: false,
       amortizationMonths: undefined,
       amortizationStartDate: "",
+      costBearer: "SHOWROOM",
     },
   });
   const paymentStatus = form.watch("status");
+  const paymentMethod = form.watch("paymentMethod");
+  const bankAccountId = form.watch("bankAccountId") ?? "";
+  const needsBank = paymentStatus === "PAID" && paymentMethod !== "CASH";
+  const bankOptions = useQuery(
+    api.expenses.listPaymentBankOptions,
+    needsBank && activeOrgId ? { orgId: activeOrgId } : "skip"
+  );
+  const offeredBank = bankOptions?.banks.find((bank) => bank._id === bankAccountId);
+  useEffect(() => {
+    if (offeredBank) {
+      lastOfferedBank.current = { id: offeredBank._id, name: offeredBank.name, currency: offeredBank.currency };
+    }
+  }, [offeredBank]);
   const isPrepaid = form.watch("isPrepaid");
   const expenseDateValue = form.watch("date");
+  const selectedVehicleId = form.watch("vehicleId");
+  const costBearer = form.watch("costBearer");
+
+  // SCRUM-389: the bearer choice exists only for a supplier's (SOURCED) car.
+  // An existing supplier-borne expense keeps showing it even if its car is no
+  // longer in the AVAILABLE list this dialog loads.
+  const selectedVehicle = availableVehicles?.find((v: Doc<"vehicles">) => v._id === selectedVehicleId);
+  const showCostBearer = selectedVehicle?.sourceType === "SOURCED" || expense?.costBearer === "SUPPLIER";
+  // Immutable once PAID — the server refuses the change; the control says so first.
+  const paidExpenseLocked = !!expense && (expense.status ?? "PAID") === "PAID";
+  // The server resolves this link again. An unavailable vehicle also cannot
+  // prove a supplier here, including older pending expenses outside this list.
+  const supplierIdentityUnavailable = !selectedVehicle?.sourcedSupplierId;
+  const isSupplierBorne = showCostBearer && costBearer === "SUPPLIER";
+
+  useEffect(() => {
+    if (!showCostBearer && form.getValues("costBearer") !== "SHOWROOM") {
+      form.setValue("costBearer", "SHOWROOM");
+    }
+  }, [showCostBearer, form]);
 
   useEffect(() => {
     if (expense && open) {
@@ -103,38 +150,41 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
         category: expense.category as any,
         vehicleId: expense.vehicleId || "none",
         status: expense.status || "PAID",
-        vendor: expense.vendor || "",
+        vendor: expense.vendor || "", vendorSupplierId: expense.vendorSupplierId ?? "",
         payerId: expense.payerId || "none",
         paymentMethod: (expense.paymentMethod || "CASH") as PaymentMethod,
+        bankAccountId: expense.bankAccountId ?? "",
         notes: expense.notes || "",
         isPrepaid: expense.isPrepaid ?? false,
         amortizationMonths: expense.amortizationMonths ?? undefined,
         amortizationStartDate: expense.amortizationStartDate
           ? new Date(expense.amortizationStartDate).toISOString().split('T')[0]
           : "",
+        costBearer: expense.costBearer ?? "SHOWROOM",
       });
     } else if (open && !expense) {
-      form.reset({
-        title: "",
-        amount: 0,
-        taxAmount: 0,
-        date: new Date().toISOString().split('T')[0],
-        category: "OTHER",
-        vehicleId: "none",
-        status: "PAID",
-        vendor: "",
-        payerId: "none",
-        paymentMethod: "CASH",
-        notes: "",
-        isPrepaid: false,
-        amortizationMonths: undefined,
-        amortizationStartDate: "",
-      });
+      // The create defaults; a form opened from the assistant starts from its proposal (SCRUM-1039).
+      form.reset(newExpenseFormValues(assistantProposal));
     }
-  }, [expense, open, form]);
+  }, [expense, open, form, assistantProposal]);
 
   const onSubmit = async (values: ExpenseFormValues) => {
     if (!activeOrgId) return;
+    if (uncertainSubmission.current && JSON.stringify(values) !== JSON.stringify(uncertainSubmission.current)) {
+      toast.error(t("ExpenseRetrySameDetails" as any));
+      return;
+    }
+    const retryingUncertainSubmission = uncertainSubmission.current !== null;
+    const bankPayment = values.status === "PAID" && values.paymentMethod !== "CASH";
+    const unchangedPaidExpense = !!expense && (expense.status ?? "PAID") === "PAID" &&
+      values.paymentMethod === (expense.paymentMethod ?? "CASH") &&
+      (values.bankAccountId ?? "") === (expense.bankAccountId ?? "");
+    const canUseBank = bankOptions !== undefined && bankOptions.truncated !== true &&
+      bankOptions.banks.some((bank) => bank._id === values.bankAccountId);
+    if (bankPayment && !unchangedPaidExpense && !retryingUncertainSubmission && (!values.bankAccountId || !canUseBank)) {
+      toast.error(t("ServerError_EXPENSE_BANK_INVALID" as any));
+      return;
+    }
     setIsSubmitting(true);
     try {
       const parsedDate = new Date(values.date).getTime();
@@ -160,18 +210,27 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
           expenseId: expense._id,
           title: values.title,
           amount: values.amount,
-          taxAmount: values.taxAmount || undefined,
-          date: parsedDate,
+          // 0 must reach the server: omitting it keeps the stored VAT, which
+          // blocks switching a PENDING expense to a SUPPLIER bearer.
+          taxAmount: values.taxAmount ?? 0,
+          date: values.date === new Date(expense.date).toISOString().split("T")[0] ? undefined : parsedDate,
           category: values.category as any,
-          vehicleId: parsedVehicleId === undefined ? null : parsedVehicleId,
+          vehicleId: parsedVehicleId === expense.vehicleId ? undefined : parsedVehicleId ?? null,
           status: values.status,
-          vendor: values.vendor,
+          vendor: values.vendor, vendorSupplierId: isSupplierBorne && values.vendorSupplierId ? values.vendorSupplierId as Id<"suppliers"> : undefined,
           payerId: parsedPayerId === undefined ? null : parsedPayerId,
-          paymentMethod: values.status === "PAID" ? values.paymentMethod : undefined,
+          paymentMethod: values.status === "PAID" && !unchangedPaidExpense ? values.paymentMethod : undefined,
+          bankAccountId: unchangedPaidExpense ? undefined : bankPayment ? values.bankAccountId as Id<"bankAccounts"> : null,
           notes: values.notes,
           isPrepaid: values.isPrepaid ?? false,
           amortizationMonths: values.isPrepaid ? values.amortizationMonths : undefined,
           amortizationStartDate: parsedAmortizationStartDate,
+          // Sent only when it actually changes, so an ordinary edit of a paid
+          // expense never trips the bearer's immutability.
+          costBearer:
+            (values.costBearer ?? "SHOWROOM") !== (expense.costBearer ?? "SHOWROOM")
+              ? values.costBearer
+              : undefined,
         });
         toast.success(t("ExpenseUpdatedSuccess" as any));
       } else {
@@ -188,21 +247,31 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
           category: values.category as any,
           vehicleId: parsedVehicleId,
           status: values.status,
-          vendor: values.vendor,
+          vendor: values.vendor, vendorSupplierId: isSupplierBorne && values.vendorSupplierId ? values.vendorSupplierId as Id<"suppliers"> : undefined,
           payerId: parsedPayerId,
           paymentMethod: values.status === "PAID" ? values.paymentMethod : undefined,
+          bankAccountId: bankPayment ? values.bankAccountId as Id<"bankAccounts"> : undefined,
           notes: values.notes,
           isPrepaid: values.isPrepaid ?? false,
           amortizationMonths: values.isPrepaid ? values.amortizationMonths : undefined,
           // create's schema has no concept of "clearing" a field that doesn't
           // exist yet — null only means something on update.
           amortizationStartDate: parsedAmortizationStartDate ?? undefined,
+          costBearer: isSupplierBorne ? "SUPPLIER" : undefined,
         });
         toast.success(t("ExpenseRecordedSuccess" as any));
       }
       onOpenChange(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("ExpenseSaveFail" as any));
+      if (isConvexError(error)) {
+        if (!expense) {
+          commandId.retire(CREATE_EXPENSE_INTENT);
+        }
+        uncertainSubmission.current = null;
+      } else {
+        uncertainSubmission.current = values;
+      }
+      toast.error(getLocalizedErrorMessage(error, t));
     } finally {
       setIsSubmitting(false);
     }
@@ -210,13 +279,14 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="max-w-xl max-h-[90dvh] overflow-y-auto" onOpenAutoFocus={!expense && assistantProposal ? focusAssistantNotice : undefined}>
         <DialogHeader>
           <DialogTitle>{expense ? t("EditExpense" as any) : t("RecordExpense" as any)}</DialogTitle>
           <DialogDescription>
             {expense
               ? t("UpdateExpenseDetails" as any)
               : t("LogNewExpense" as any)}
+            {!expense && assistantProposal && <ExpenseAssistantNotice proposal={assistantProposal} />}
           </DialogDescription>
         </DialogHeader>
 
@@ -242,7 +312,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                 name="amount"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t("AmountUSD" as any)} <span className="text-red-500">*</span></FormLabel>
+                    <FormLabel>{t("Amount" as any)} ({money.label}) <span className="text-red-500">*</span></FormLabel>
                     <FormControl>
                       <Input type="number" step="0.01" placeholder="250" {...field} />
                     </FormControl>
@@ -258,7 +328,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                   <FormItem>
                     <FormLabel>{t("VatAmount" as any)} ({t("Optional" as any)})</FormLabel>
                     <FormControl>
-                      <Input type="number" step="0.01" placeholder="0" {...field} />
+                      <Input type="number" step="0.01" placeholder="0" disabled={isSupplierBorne} {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -334,6 +404,39 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                 )}
               />
 
+              {showCostBearer && (
+                <FormField
+                  control={form.control}
+                  name="costBearer"
+                  render={({ field }) => (
+                    <FormItem className="md:col-span-2">
+                      <FormLabel>{t("CostBearerLabel" as any)}</FormLabel>
+                      <CostBearerSelect
+                        t={t}
+                        testId="expense-cost-bearer"
+                        value={field.value ?? "SHOWROOM"}
+                        disabled={paidExpenseLocked}
+                        supplierDisabled={supplierIdentityUnavailable}
+                        onValueChange={(value) => {
+                          field.onChange(value);
+                          // A supplier-borne cost carries no VAT and is never
+                          // prepaid; clear both rather than let the server refuse.
+                          if (value === "SUPPLIER") {
+                            form.setValue("taxAmount", 0);
+                            form.setValue("isPrepaid", false);
+                            form.setValue("amortizationMonths", undefined);
+                          }
+                        }}
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {costBearerHint(t, paidExpenseLocked, supplierIdentityUnavailable, isSupplierBorne)}
+                      </p>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+
               <FormField
                 control={form.control}
                 name="status"
@@ -356,6 +459,9 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                 )}
               />
 
+              {isSupplierBorne ? (
+                <ExpensePartyFields form={form} orgId={activeOrgId} locked={paidExpenseLocked} bearerName={selectedVehicle?.sourcedFromName} />
+              ) : (
               <FormField
                 control={form.control}
                 name="vendor"
@@ -370,6 +476,8 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                 )}
               />
 
+              )}
+
               {paymentStatus === "PAID" && (
                 <FormField
                   control={form.control}
@@ -378,12 +486,68 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                     <FormItem>
                       <FormLabel>{t("PaymentMethodLabel" as any)}</FormLabel>
                       <FormControl>
-                        <PaymentMethodSelect
-                          t={t as any}
-                          value={field.value as PaymentMethod}
-                          onValueChange={field.onChange}
-                        />
+                        {paidExpenseLocked ? (
+                          <p className="rounded-md border border-input px-3 py-2 text-sm">
+                            {t(`PaymentMethod_${field.value}` as any)}
+                          </p>
+                        ) : (
+                          <PaymentMethodSelect
+                            t={t as any}
+                            value={field.value as PaymentMethod}
+                            onValueChange={field.onChange}
+                          />
+                        )}
                       </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+
+              {needsBank && paidExpenseLocked && (
+                <div className="md:col-span-2 space-y-1">
+                  <p className="text-sm font-medium">{t("ExpenseBankLabel" as any)}</p>
+                  <p className="text-sm" role="status">
+                    {offeredBank
+                      ? <><bdi>{offeredBank.name}</bdi> · {offeredBank.currency}</>
+                      : t(expense?.bankAccountId ? "ExpenseBankPreviouslyRecorded" as any : "ExpenseBankHistoricalMissing" as any)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{t("ExpenseBankLocked" as any)}</p>
+                </div>
+              )}
+
+              {needsBank && !paidExpenseLocked && (
+                <FormField
+                  control={form.control}
+                  name="bankAccountId"
+                  render={({ field }) => (
+                    <FormItem className="md:col-span-2">
+                      <FormLabel>{t("ExpenseBankLabel" as any)}</FormLabel>
+                      <Select
+                        value={offeredBank?._id ?? ""}
+                        onValueChange={field.onChange}
+                        disabled={bankOptions === undefined || bankOptions.truncated || bankOptions.banks.length === 0 || isSubmitting}
+                      >
+                        <FormControl>
+                          <SelectTrigger aria-label={t("ExpenseBankLabel" as any)}>
+                            <SelectValue placeholder={t("ExpenseBankChoose" as any)} />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {(bankOptions?.banks ?? []).map((bank) => (
+                            <SelectItem key={bank._id} value={bank._id}>
+                              <bdi>{bank.name}</bdi> · {bank.currency}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {bankOptions?.truncated && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{t("ExpenseBankTooMany" as any)}</p>}
+                      {uncertainSubmission.current?.bankAccountId === bankAccountId && !offeredBank && lastOfferedBank.current?.id === bankAccountId && (
+                        <p role="status" className="text-xs text-muted-foreground">
+                          {t("ExpenseRetryBank" as any)} <bdi>{lastOfferedBank.current.name}</bdi> · {lastOfferedBank.current.currency}
+                        </p>
+                      )}
+                      {bankOptions && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{t("ExpenseBankUnavailable" as any)}</p>}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -414,7 +578,7 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
                 )}
               />
 
-              {paymentStatus === "PAID" && (
+              {paymentStatus === "PAID" && !isSupplierBorne && (
                 <div className="md:col-span-2 rounded-md border p-3 space-y-3">
                   <FormField
                     control={form.control}
@@ -512,5 +676,65 @@ export function ExpenseDialog({ open, onOpenChange, expense }: ExpenseDialogProp
         </Form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The hint under the cost-bearer control, in priority order: paid lock, missing supplier link, supplier-borne. */
+function costBearerHint(
+  t: (key: any) => string,
+  paidExpenseLocked: boolean,
+  supplierIdentityUnavailable: boolean,
+  isSupplierBorne: boolean,
+): string | null {
+  if (paidExpenseLocked) return t("CostBearerLockedHint");
+  if (supplierIdentityUnavailable) return t("CostBearerSupplierLinkRequired");
+  if (isSupplierBorne) return t("CostBearerSupplierHint");
+  return null;
+}
+
+function ExpensePartyFields({ form, orgId, locked, bearerName }: Readonly<{
+  form: ReturnType<typeof useForm<ExpenseFormValues>>;
+  orgId: Id<"organizations"> | null | undefined;
+  locked: boolean;
+  bearerName: string | undefined;
+}>) {
+  const { t } = useLanguage();
+  return (
+    <FormField
+      control={form.control}
+      name="vendorSupplierId"
+      render={({ field }) => (
+        <FormItem className="md:col-span-2">
+          <FormLabel>{t("ExpenseServicePayee")}</FormLabel>
+          <FormControl>
+            <SupplierSelect
+              orgId={orgId}
+              value={field.value}
+              valueLabel={form.getValues("vendor")}
+              onChange={party => {
+                field.onChange(party.id);
+                form.setValue("vendor", party.displayName);
+              }}
+              disabled={locked}
+              ariaLabel={t("ExpenseServicePayee")}
+            />
+          </FormControl>
+          <ExpenseBearerField name={bearerName} />
+          <p className="text-xs text-muted-foreground">{t("ExpenseBearerExplanation")}</p>
+          {locked && <p className="text-xs text-muted-foreground">{t("ExpensePayeeLocked")}</p>}
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+}
+
+function ExpenseBearerField({ name }: Readonly<{ name: string | undefined }>) {
+  const { t } = useLanguage();
+  return (
+    <label className="block space-y-2">
+      <span className="text-sm font-medium">{t("ExpenseBearerSupplier")}</span>
+      <Input readOnly value={name || t("ExpenseBearerUnavailable")} />
+    </label>
   );
 }

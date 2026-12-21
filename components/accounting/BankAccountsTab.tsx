@@ -8,20 +8,23 @@ import { PERMISSIONS } from "@/convex/utils/permissions";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useCurrency } from "@/hooks/useCurrency";
-import { useCurrencyFormatter } from "@/hooks/useCurrencyFormatter";
 import { usePermissions } from "@/hooks/use-permissions";
 import { toast } from "@/components/ui/sonner";
-import { errorMessage, LoadingAccountingState, scaleForCurrency } from "./AccountingTabShared";
+import { errorMessage, LoadingAccountingState } from "./AccountingTabShared";
 import { BankAccountsTable } from "./bankAccounts/BankAccountsTable";
+import { BankLateOpeningPanel } from "./bankAccounts/BankLateOpeningPanel";
+import { BankOpeningReconciliationPanel } from "./bankAccounts/BankOpeningReconciliationPanel";
 import { CreateBankAccountDialog } from "./bankAccounts/CreateBankAccountDialog";
+import { BankTransfersPanel } from "./bankAccounts/BankTransfersPanel";
 import { ReconciliationPanel } from "./bankAccounts/ReconciliationPanel";
+import { formatMinorAmount } from "./reports/FinancialReportShared";
+import { parseKnownCurrencyMinor } from "./setup/openingMoneyInput";
 import { dateInputToMs, defaultCreateBankAccountForm, type CreateBankAccountFormState } from "./bankAccounts/types";
 
 export function BankAccountsTab() {
   const { activeOrgId } = useOrg();
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
   const { code: orgCurrency } = useCurrency();
-  const formatCurrency = useCurrencyFormatter();
   const { hasPermission, isLoading: permissionsLoading } = usePermissions();
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState<CreateBankAccountFormState>(defaultCreateBankAccountForm(orgCurrency));
@@ -29,10 +32,24 @@ export function BankAccountsTab() {
 
   const accounts = useQuery(api.bankAccounts.list, activeOrgId ? { orgId: activeOrgId } : "skip");
   const bookBalance = useQuery(api.bankAccounts.getBookBalance, activeOrgId ? { orgId: activeOrgId } : "skip");
+  const openingReconciliation = useQuery(api.bankAccounts.openingReconciliation, activeOrgId ? { orgId: activeOrgId } : "skip");
 
   const createAccount = useMutation(api.bankAccounts.create);
   const setReconciliationTarget = useMutation(api.bankAccounts.setReconciliationTarget);
   const deactivateAccount = useMutation(api.bankAccounts.deactivate);
+
+  // Each bank states its own currency, so an amount is formatted with that currency and its own minor-unit precision
+  // (ISO 4217: JOD 3, USD 2), through the repo's minor-unit formatter. The numbering system is pinned to latn
+  // (ECMA-402 `-u-nu-latn`) so Arabic keeps Western digits. A currency whose scale AutoFlow cannot vouch for shows a
+  // dash, never a guessed scale.
+  const moneyLocale = locale === "ar" ? "ar-u-nu-latn" : "en-US";
+  const formatBankMinor = (minor: number, currency: string) => {
+    try {
+      return formatMinorAmount(minor, currency, moneyLocale);
+    } catch {
+      return "—";
+    }
+  };
 
   const canManageFinance = !permissionsLoading && hasPermission(PERMISSIONS.MANAGE_FINANCE);
 
@@ -53,8 +70,6 @@ export function BankAccountsTab() {
     await runAction(
       "create",
       async () => {
-        const scale = scaleForCurrency(form.currency);
-        const factor = Math.pow(10, scale);
         await createAccount({
           orgId: activeOrgId,
           name: form.name.trim(),
@@ -62,7 +77,7 @@ export function BankAccountsTab() {
           iban: form.iban.trim() || undefined,
           accountNumber: form.accountNumber.trim() || undefined,
           currency: form.currency,
-          openingBalanceMinor: Math.round(Number(form.openingBalance || "0") * factor),
+          openingBalanceMinor: requireStatementMinor(form, t("BankStatementAmountInvalid")),
           openingBalanceDate: dateInputToMs(form.openingBalanceDate),
           isReconciliationTarget: form.isReconciliationTarget,
           notes: form.notes.trim() || undefined,
@@ -98,12 +113,31 @@ export function BankAccountsTab() {
 
       {bookBalance && (
         <div className="rounded-md border border-border bg-muted/50 p-4">
-          <p className="text-sm text-muted-foreground">{t("BookBalanceFor" as any)}: <strong>{bookBalance.name}</strong></p>
-          <p className="text-2xl font-semibold text-foreground">
-            {formatCurrency(bookBalance.balanceMinor / Math.pow(10, scaleForCurrency(bookBalance.currency)))}
-          </p>
+          <p className="text-sm text-muted-foreground">{t("BookBalanceFor" as any)}: <strong>{bookBalance.name ?? ""}</strong></p>
+          {bookBalance.balanceMinor === null || bookBalance.currency === null ? (
+            <p className="text-sm text-foreground" role="status">
+              {t(
+                bookBalance.status === "BALANCE_HISTORY_INCOMPLETE"
+                  ? "BookBalanceUnavailableHistoryIncomplete"
+                  : "BookBalanceUnavailableNoBankAttribution"
+              )}
+            </p>
+          ) : (
+            <p className="text-2xl font-semibold text-foreground">
+              {formatBankMinor(bookBalance.balanceMinor, bookBalance.currency)}
+            </p>
+          )}
         </div>
       )}
+
+      {openingReconciliation && (
+        <BankOpeningReconciliationPanel
+          reconciliation={openingReconciliation}
+          formatMinor={formatBankMinor}
+        />
+      )}
+
+      {canManageFinance && <BankLateOpeningPanel key={activeOrgId} orgId={activeOrgId} formatMinor={formatBankMinor} />}
 
       <BankAccountsTable
         accounts={accounts}
@@ -126,7 +160,9 @@ export function BankAccountsTab() {
         }
       />
 
-      {bookBalance && (
+      <BankTransfersPanel key={activeOrgId} orgId={activeOrgId} accounts={accounts} canManageFinance={canManageFinance} />
+
+      {bookBalance && bookBalance.bankAccountId && bookBalance.currency && (
         <ReconciliationPanel
           orgId={activeOrgId}
           bankAccountId={bookBalance.bankAccountId}
@@ -136,4 +172,12 @@ export function BankAccountsTab() {
       )}
     </div>
   );
+}
+
+function requireStatementMinor(form: CreateBankAccountFormState, invalidAmountMessage: string): number {
+  const stated = form.openingBalance.trim() || "0";
+  const negative = stated.startsWith("-");
+  const minor = parseKnownCurrencyMinor(negative ? stated.slice(1) : stated, form.currency);
+  if (minor === null) throw new Error(invalidAmountMessage);
+  return negative ? -minor : minor;
 }

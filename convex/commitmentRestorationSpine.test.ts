@@ -1,3 +1,4 @@
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
 /**
  * SCRUM-208 PHASE 3 — THE PRODUCTION RESTORATION SPINE, END TO END.
  *
@@ -27,12 +28,10 @@ import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
-import {
-  hasLiveCommitmentBasis,
-  releaseRootIfNoLiveBasis,
-  resolveOwnership,
-  settleAuthorityAfterReversal,
-} from "./commitments";
+import { hasLiveCommitmentBasis } from "./utils/commitments/liveBasis";
+import { releaseRootIfNoLiveBasis } from "./utils/commitmentWriters";
+import { resolveOwnership } from "./utils/commitments/ownership";
+import { settleAuthorityAfterReversal } from "./utils/commitments/authorityAfterReversal";
 import { settleSources } from "../test-utils/authorityWork";
 import { completeDeferredReversal } from "./utils/depositApplications";
 import {
@@ -41,6 +40,15 @@ import {
   hasCanonicalDepositHold,
   requireDecisionContext,
 } from "./utils/commitmentKernel";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -56,6 +64,7 @@ const PERMISSIONS = [
   "approve:requests",
   "manage:finance",
   "view:finance",
+  "view:cost_price",
   // S.4b reopens a closed month so a deferred reversal can finally post.
   // Deliberately a separate permission in production — MANAGE_FINANCE alone
   // does not grant it, because reopening un-does a close's own protections.
@@ -67,7 +76,9 @@ const PERMISSIONS = [
   "create:finance_application",
   "review:finance_application",
   "approve:finance_application",
-  "finalize:financed_deal",
+  "manage:supplier_settlement",
+  "cancel:closed_deal",
+  "confirm:finance_disbursement",
   "verify:finance_documents",
   "register:vehicle_handover",
   "register:expected_payment",
@@ -172,7 +183,7 @@ async function quoteFor(seed: Seed, customerId: Id<"customers">, vehicles: Array
 }
 
 const depositOn = async (seed: Seed, quoteId: Id<"quotes">, amount: number) =>
-  await seed.asUser.mutation(api.deposits.create, { idempotencyKey: crypto.randomUUID(), orgId: seed.orgId, quoteId, amount });
+  await seed.asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(), orgId: seed.orgId, quoteId, amount });
 
 const directSale = async (
   seed: Seed,
@@ -852,6 +863,7 @@ describe("S.4 an organization without the canonical authority", () => {
       method: "CASH" as const,
       expectedDate: Date.now() + 86_400_000,
     });
+    await confirmCashNoCosts({ salesperson: seed.asUser, approver: seed.asManager, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId: seed.orgId,
       applicationId,

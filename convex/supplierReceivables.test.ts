@@ -16,6 +16,16 @@ import schema from "./schema";
 import { api } from "./_generated/api";
 import { SYSTEM_KEYS } from "./utils/defaultChart";
 import { supplierReceivableView } from "./supplierReceivables";
+import { settleScheduledOnly, withFrozenScheduler } from "../test-utils/outboxWork";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -34,6 +44,9 @@ const PERMS = [
   "manage:finance", "view:finance",
   "view:commissions", "manage:commissions",
   "approve:requests",
+  "create:expenses",
+  // SCRUM-886 round 13: completing a SOURCED sale needs cost access.
+  "view:cost_price",
 ];
 
 const SALE_PRICE = 12_500;
@@ -41,7 +54,7 @@ const ENTITLEMENT = 9_500;
 const MARGIN = SALE_PRICE - ENTITLEMENT;
 const SCALE = 1000;
 
-async function seed(tag: string) {
+async function seed(tag: string, withOpening = false) {
   const t = convexTestWithComponents(schema, MODULE_GLOB);
   const orgId = await t.run((ctx) =>
     ctx.db.insert("organizations", { name: `SR ${tag}`, createdAt: Date.now() })
@@ -71,6 +84,11 @@ async function seed(tag: string) {
   const asUser = t.withIdentity({ subject: `${tag}_u`, clerkId: `${tag}_u` });
   const asManager = t.withIdentity({ subject: `${tag}_m`, clerkId: `${tag}_m` });
   await asUser.mutation(api.chartOfAccounts.initialize, { orgId });
+  const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Supplier collections", currency: "JOD", openingBalanceMinor: 0,
+    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
 
   const fiscalYear = new Date().getUTCFullYear();
   await asUser.mutation(api.accountingPeriods.create, {
@@ -82,14 +100,41 @@ async function seed(tag: string) {
   const period = (await asUser.query(api.accountingPeriods.list, { orgId }))[0];
   await asUser.mutation(api.accountingPeriods.open, { orgId, periodId: period._id });
 
+  if (withOpening) {
+    await t.run(ctx => ctx.db.patch(roleId, { isSystemOwnerRole: true }));
+    const accounts = await asUser.query(api.chartOfAccounts.list, { orgId });
+    const retained = accounts.find(account => account.systemKey === "RETAINED_EARNINGS");
+    if (!retained) throw new Error("Missing retained earnings fixture");
+    const accountId = await asUser.mutation(api.chartOfAccounts.create, { orgId, code: "2998", name: "Synthetic opening payable",
+      type: "LIABILITY", normalBalance: "CREDIT", isControlAccount: true, allowManualPosting: false });
+    await asUser.mutation(api.accountingCutover.postOpeningBalanceDirect, { orgId, expectedCurrency: "JOD", asOfDate: Date.UTC(fiscalYear, 0, 1),
+      lines: [{ accountId: retained._id, debitMinor: 30_000, creditMinor: 0 }, { accountId, debitMinor: 0, creditMinor: 30_000 }],
+      allocations: [{ kind: "OTHER_PAYABLE", rowKey: "dated-payable", accountId, amountMinor: 30_000, counterpartyName: "Synthetic creditor", title: "Synthetic obligation" }] });
+  }
+
   const customerId = await t.run((ctx) =>
     ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: tag })
+  );
+  const supplierId = await t.run((ctx) =>
+    ctx.db.insert("suppliers", {
+      orgId,
+      displayName: "Amman Importer Co",
+      displayNameKey: "amman importer co",
+      status: "ACTIVE",
+      version: 1,
+      origin: "MANUAL",
+      createdBy: userId,
+      createdAt: Date.now(),
+      updatedBy: userId,
+      updatedAt: Date.now(),
+    })
   );
   const vehicleId = await t.run((ctx) =>
     ctx.db.insert("vehicles", {
       orgId, vin: `VINSR${tag}`, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
       status: "AVAILABLE", sourceType: "SOURCED",
+      sourcedSupplierId: supplierId,
       sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
     })
   );
@@ -104,8 +149,75 @@ async function seed(tag: string) {
     ctx.db.query("vehicleSupplierReceivables").collect()
   ))[0]!;
 
-  return { t, orgId, userId, asUser, asManager, customerId, vehicleId, saleId, receivable };
+  return { t, orgId, userId, bankAccountId, asUser, asManager, customerId, supplierId, vehicleId, saleId, receivable };
 }
+
+test("shared supplier control refuses DIRECT commission even after its row is deleted or a recovery offset hides it", () => withFrozenScheduler(async () => {
+  const s = await seed("closure-shared", true);
+  await settleScheduledOnly(s.t, s.orgId);
+  const before = await s.t.run(async ctx => ({ lines: await ctx.db.query("journalLines").collect(), journals: await ctx.db.query("journalEntries").collect() }));
+  expect(before.lines.some(line => line.debitMinor === 3_000_000)).toBe(true);
+  const check = () => s.asUser.query(api.accountingReports.supplierRecoverablesReconciliation, { orgId: s.orgId });
+  expect(await check()).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "SOURCE_FAMILY_UNSUPPORTED", isReconciled: false, currencies: [], byCurrency: {}, unexplainedOpeningDifference: null });
+  const checklistArgs = { orgId: s.orgId, periodId: (await s.asUser.query(api.accountingPeriods.list, { orgId: s.orgId }))[0]._id };
+  expect((await s.asUser.query(api.accountingPeriods.closeChecklist, checklistArgs)).warnings).toContain(
+    "Supplier recoverables reconciliation could not be completed: the control account includes source families outside supplier cost recoveries. Reconcile the whole control account manually.");
+  await s.t.run(async ctx => {
+    await ctx.db.delete(s.receivable._id);
+    await ctx.db.insert("supplierCostRecoveries", { orgId: s.orgId, origin: "OPENING", openingBalanceDraftId: (await ctx.db.query("openingBalanceDrafts").first())!._id,
+      openingRowKey: "synthetic-offset", title: "Synthetic offset tamper", purpose: "CLAIM", sourcedFromName: "Synthetic supplier",
+      amountDueMinor: 3_000_000, amountRecoveredMinor: 0, receiptSeq: 0, currency: "JOD", status: "OPEN", createdBy: s.userId, createdAt: Date.now(), updatedAt: Date.now() });
+  });
+  expect(await check()).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "SOURCE_FAMILY_UNSUPPORTED", isReconciled: false });
+  const checklist = await s.asUser.query(api.accountingPeriods.closeChecklist, checklistArgs);
+  expect(checklist.warnings.some(warning => warning.startsWith("Unexplained opening-balance reconciliation difference: supplier recoverables"))).toBe(false);
+  expect(await s.t.run(async ctx => ({ lines: await ctx.db.query("journalLines").collect(), journals: await ctx.db.query("journalEntries").collect() }))).toEqual(before);
+}));
+
+test("later native payable cannot conceal a cancelled opening at a historical cutoff", () => withFrozenScheduler(async () => {
+  const year = new Date().getUTCFullYear();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(year, 5, 1));
+  try {
+    const s = await seed("closure-payable", true);
+    await settleScheduledOnly(s.t, s.orgId);
+    await s.t.run(async ctx => {
+      const opening = (await ctx.db.query("vehicleSupplierPayables").collect()).find(row => row.origin === "OPENING");
+      if (!opening) throw new Error("Missing opening payable fixture");
+      await ctx.db.patch(opening._id, { status: "CANCELLED" });
+    });
+    clock.mockReturnValue(Date.UTC(year, 5, 10));
+    const vehicleId = await s.t.run(ctx => ctx.db.insert("vehicles", { orgId: s.orgId, vin: "VINLATERPAYABLE", make: "Toyota", model: "Camry", year: 2024,
+      mileage: 0, color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: 35, status: "AVAILABLE", sourceType: "SOURCED", sourcedSupplierId: s.supplierId, sourcedFromName: "Synthetic supplier", sourceCost: 30 }));
+    const saleId = await s.asUser.mutation(api.sales.create, { orgId: s.orgId, vehicleId, customerId: s.customerId, salespersonId: s.userId,
+      salePrice: 35, saleDate: Date.now(), status: "COMPLETED", supplierSettlementRoute: "THROUGH_DEALERSHIP", idempotencyKey: "later-payable" });
+    await settleScheduledOnly(s.t, s.orgId);
+    clock.mockReturnValue(Date.UTC(year, 5, 20));
+    const args = { orgId: s.orgId, toDate: Date.UTC(year, 5, 5) };
+    expect(await s.asUser.query(api.accountingReports.supplierPayablesReconciliation, args)).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "POST_CUTOFF_ACTIVITY", isReconciled: false });
+    expect((await s.asUser.query(api.accountingReports.supplierPayablesReconciliation, { orgId: s.orgId })).byCurrency.JOD.discrepancyMinor).toBe(30_000);
+    const payable = await s.t.run(ctx => ctx.db.query("vehicleSupplierPayables").withIndex("by_sale", q => q.eq("saleId", saleId)).unique());
+    if (!payable) throw new Error("Missing native payable fixture");
+    await s.asUser.mutation(api.sourcingPayables.markPaid, { orgId: s.orgId, payableId: payable._id, idempotencyKey: "later-native-payment" });
+    await settleScheduledOnly(s.t, s.orgId);
+    expect(await s.asUser.query(api.accountingReports.supplierPayablesReconciliation, { orgId: s.orgId, toDate: Date.UTC(year, 5, 15) })).toMatchObject({ status: "UNAVAILABLE", unavailableReason: "POST_CUTOFF_ACTIVITY", isReconciled: false });
+  } finally { clock.mockRestore(); }
+}));
+
+test("a cancelled DIRECT sale still refuses unsupported supplier family after its GL nets to zero", () => withFrozenScheduler(async () => {
+  const s = await seed("closure-reversed", true);
+  await settleScheduledOnly(s.t, s.orgId);
+  await s.asManager.mutation(api.sales.update, { orgId: s.orgId, saleId: s.saleId, status: "CANCELLED" });
+  await settleScheduledOnly(s.t, s.orgId);
+  const before = await s.t.run(async ctx => ({ lines: await ctx.db.query("journalLines").collect(), journals: await ctx.db.query("journalEntries").collect() }));
+  expect(before.journals.some(journal => journal.status === "REVERSED")).toBe(true);
+  const account = await s.t.run(ctx => ctx.db.query("chartOfAccounts").withIndex("by_org_systemKey", q => q.eq("orgId", s.orgId).eq("systemKey", "RECEIVABLE_FROM_SUPPLIERS")).unique());
+  expect(account).not.toBeNull();
+  expect(before.lines.filter(line => line.accountId === account?._id).reduce((total, line) => total + line.debitMinor - line.creditMinor, 0)).toBe(0);
+  expect(await s.asUser.query(api.accountingReports.supplierRecoverablesReconciliation, { orgId: s.orgId })).toMatchObject({
+    status: "UNAVAILABLE", unavailableReason: "SOURCE_FAMILY_UNSUPPORTED", isReconciled: false, unexplainedOpeningDifference: null,
+  });
+  expect(await s.t.run(async ctx => ({ lines: await ctx.db.query("journalLines").collect(), journals: await ctx.db.query("journalEntries").collect() }))).toEqual(before);
+}));
 
 /** Net movement per system key across the org's posted ledger. */
 async function ledger(
@@ -135,6 +247,64 @@ async function ledger(
 }
 
 describe("the claim a direct-settled sale opens", () => {
+  test("a bank-funded supplier collection without a physical bank refuses without changing books or claim", async () => {
+    const s = await seed("bank-required");
+    const before = await s.t.run(async (ctx) => ({
+      claim: await ctx.db.get(s.receivable._id),
+      events: (await ctx.db.query("accountingEvents").collect()).length,
+      journals: (await ctx.db.query("journalEntries").collect()).length,
+    }));
+    await expect(s.asUser.mutation(api.supplierReceivables.recordReceipt, {
+      orgId: s.orgId, receivableId: s.receivable._id, amount: 100,
+      receiptMethod: "BANK_TRANSFER", idempotencyKey: "missing-bank",
+    })).rejects.toThrow(/bank account/i);
+    expect(await s.t.run(async (ctx) => ({
+      claim: await ctx.db.get(s.receivable._id),
+      events: (await ctx.db.query("accountingEvents").collect()).length,
+      journals: (await ctx.db.query("journalEntries").collect()).length,
+    }))).toEqual(before);
+  });
+
+  test("bank choices are claim-currency scoped and an inactive or foreign bank is refused", async () => {
+    const s = await seed("bank-guards");
+    const options = await s.asUser.query(api.supplierReceivables.listReceiptBankOptions, {
+      orgId: s.orgId, receivableId: s.receivable._id,
+    });
+    expect(options).toMatchObject({ truncated: false, banks: [{ _id: s.bankAccountId, currency: "JOD" }] });
+    await s.t.run((ctx) => ctx.db.patch(s.bankAccountId, { isActive: false }));
+    await expect(s.asUser.mutation(api.supplierReceivables.recordReceipt, {
+      orgId: s.orgId, receivableId: s.receivable._id, amount: 100,
+      receiptMethod: "BANK_TRANSFER", bankAccountId: s.bankAccountId, idempotencyKey: "inactive-bank",
+    })).rejects.toThrow(/inactive/);
+    const otherOrgId = await s.t.run((ctx) => ctx.db.insert("organizations", { name: "Other supplier bank org", createdAt: Date.now() }));
+    const foreignBankId = await s.t.run((ctx) => ctx.db.insert("bankAccounts", {
+      orgId: otherOrgId, name: "Foreign", currency: "JOD", openingBalanceMinor: 0,
+      openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+      createdBy: s.userId, createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    await expect(s.asUser.mutation(api.supplierReceivables.recordReceipt, {
+      orgId: s.orgId, receivableId: s.receivable._id, amount: 100,
+      receiptMethod: "BANK_TRANSFER", bankAccountId: foreignBankId, idempotencyKey: "foreign-bank",
+    })).rejects.toThrow(/not found in this organization/i);
+    expect((await s.t.run((ctx) => ctx.db.get(s.receivable._id)))?.amountReceived).toBeUndefined();
+  });
+
+  test("cash rejects a bank selection, and a cheque is refused (no custody lifecycle in the pilot)", async () => {
+    const s = await seed("cheque-direction");
+    await expect(s.asUser.mutation(api.supplierReceivables.recordReceipt, {
+      orgId: s.orgId, receivableId: s.receivable._id, amount: 100,
+      receiptMethod: "CASH", bankAccountId: s.bankAccountId, idempotencyKey: "cash-with-bank",
+    })).rejects.toThrow(/does not post to a bank/);
+    // SCRUM-869 F1: this used to post Dr cheques-in-hand with no postDatedCheques row. The coded refusal
+    // and its no-write proof live in supplierSettlementContainment.test.ts; here the ledger just stays empty.
+    await expect(s.asUser.mutation(api.supplierReceivables.recordReceipt, {
+      orgId: s.orgId, receivableId: s.receivable._id, amount: 100,
+      receiptMethod: "CHEQUE", idempotencyKey: "cheque-received",
+    })).rejects.toThrow(/cash or by bank transfer/i);
+    const gl = await ledger(s.t, s.orgId);
+    expect(gl[SYSTEM_KEYS.CHEQUES_IN_HAND] ?? 0).toBe(0);
+    expect(gl[SYSTEM_KEYS.BANK_ACCOUNT] ?? 0).toBe(0);
+  });
   test("records which deal the margin is owed on, not just that it is owed", async () => {
     const s = await seed("open");
     expect(s.receivable.saleId).toBe(s.saleId);
@@ -156,6 +326,7 @@ describe("the claim a direct-settled sale opens", () => {
         orgId: s.orgId, vin: "VINSRTHRU2", make: "Kia", model: "Rio", year: 2023, mileage: 5,
         color: "Red", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
         status: "AVAILABLE", sourceType: "SOURCED",
+        sourcedSupplierId: s.supplierId,
         sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
       })
     );
@@ -173,7 +344,7 @@ describe("the claim a direct-settled sale opens", () => {
     const payables = await s.t.run((ctx) =>
       ctx.db.query("vehicleSupplierPayables").collect()
     );
-    expect(payables.filter((p) => p.saleId === saleId)).toHaveLength(1);
+    expect(payables.filter((p) => p.origin !== "OPENING" && p.saleId === saleId)).toHaveLength(1);
   });
 });
 
@@ -185,6 +356,7 @@ describe("collecting it", () => {
       receivableId: s.receivable._id,
       amount: 1_000,
       receiptMethod: "BANK_TRANSFER",
+      bankAccountId: s.bankAccountId,
       receiptReference: "TRF-99120",
     });
 
@@ -201,6 +373,14 @@ describe("collecting it", () => {
     const row = await s.t.run((ctx) => ctx.db.get(s.receivable._id));
     expect(row?.receiptReference).toBe("TRF-99120");
     expect(row?.receiptMethod).toBe("BANK_TRANSFER");
+    expect(row?.receiptBankAccountId).toBe(s.bankAccountId);
+    const bankLines = await s.t.run(async (ctx) => {
+      const control = await ctx.db.query("chartOfAccounts").withIndex("by_org_systemKey", (q) =>
+        q.eq("orgId", s.orgId).eq("systemKey", SYSTEM_KEYS.BANK_ACCOUNT)).unique();
+      return (await ctx.db.query("journalLines").collect()).filter((line) => line.accountId === control?._id);
+    });
+    expect(bankLines).toHaveLength(1);
+    expect(bankLines[0]).toMatchObject({ bankAccountId: s.bankAccountId, debitMinor: 1_000 * SCALE });
   });
 
   test("instalments accumulate and the last one settles the claim to zero", async () => {
@@ -274,7 +454,7 @@ describe("collecting it", () => {
 describe("disputes", () => {
   test("a disputed claim refuses money until the dispute is lifted", async () => {
     const s = await seed("dispute");
-    await s.asUser.mutation(api.supplierReceivables.setDisputed, {
+    await s.asUser.mutation(api.supplierReceivables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, receivableId: s.receivable._id, disputed: true,
       reason: "Supplier says the agreed margin was 2,500",
     });
@@ -287,7 +467,7 @@ describe("disputes", () => {
 
     // Lifting it returns the claim to what the money says, not to a remembered
     // status that could have drifted.
-    await s.asUser.mutation(api.supplierReceivables.setDisputed, {
+    await s.asUser.mutation(api.supplierReceivables.setDisputed, { idempotencyKey: crypto.randomUUID(),
       orgId: s.orgId, receivableId: s.receivable._id, disputed: false,
     });
     const row = await s.t.run((ctx) => ctx.db.get(s.receivable._id));
@@ -298,7 +478,7 @@ describe("disputes", () => {
   test("a dispute must say what is disputed", async () => {
     const s = await seed("disputeNoReason");
     await expect(
-      s.asUser.mutation(api.supplierReceivables.setDisputed, {
+      s.asUser.mutation(api.supplierReceivables.setDisputed, { idempotencyKey: crypto.randomUUID(),
         orgId: s.orgId, receivableId: s.receivable._id, disputed: true,
       })
     ).rejects.toThrow(/say what is disputed/i);
@@ -350,10 +530,34 @@ describe("what a supplier still owes", () => {
     expect(summary.totalReceived).toBe(1_000);
     expect(summary.totalOutstanding).toBe(MARGIN - 1_000);
     expect(summary.bySupplier).toEqual([
-      { sourcedFromName: "Amman Importer Co", outstanding: MARGIN - 1_000, claims: 1 },
+      { supplierId: s.supplierId, sourcedFromName: "Amman Importer Co", snapshots: ["Amman Importer Co"], outstanding: MARGIN - 1_000, claims: 1 },
     ]);
 
     // And it reconciles with the ledger account it summarizes.
+    const gl = await ledger(s.t, s.orgId);
+    expect(gl[SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS]).toBe(summary.totalOutstanding * SCALE);
+  });
+
+  test("it sums BOTH subledgers of the account: margin claims and supplier-borne costs (SCRUM-389)", async () => {
+    const s = await seed("summary-both");
+    await s.asUser.mutation(api.supplierReceivables.recordReceipt, { idempotencyKey: crypto.randomUUID(),
+      orgId: s.orgId, receivableId: s.receivable._id, amount: 1_000, receiptMethod: "CASH",
+    });
+    const SUPPLIER_COST = 300;
+    await s.asUser.mutation(api.expenses.create, {
+      orgId: s.orgId, vehicleId: s.vehicleId, title: "Transport, borne by the supplier",
+      amount: SUPPLIER_COST, date: Date.now() - 60_000, category: "TRANSPORT", status: "PAID",
+      paymentMethod: "CASH", costBearer: "SUPPLIER", vendorSupplierId: s.supplierId, idempotencyKey: crypto.randomUUID(),
+    });
+
+    const summary = await s.asUser.query(api.supplierReceivables.outstandingSummary, { orgId: s.orgId });
+    expect(summary.complete).toBe(true);
+    expect(summary.totalOutstanding).toBe(MARGIN - 1_000 + SUPPLIER_COST);
+    expect(summary.costRecoveryOutstanding).toBe(SUPPLIER_COST);
+    expect(summary.bySupplier).toEqual([
+      { supplierId: s.supplierId, sourcedFromName: "Amman Importer Co", snapshots: ["Amman Importer Co"], outstanding: MARGIN - 1_000 + SUPPLIER_COST, claims: 2 },
+    ]);
+
     const gl = await ledger(s.t, s.orgId);
     expect(gl[SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS]).toBe(summary.totalOutstanding * SCALE);
   });
@@ -389,7 +593,7 @@ describe("tenancy", () => {
       })
     ).rejects.toThrow(/not found/i);
     await expect(
-      asOther.mutation(api.supplierReceivables.setDisputed, {
+      asOther.mutation(api.supplierReceivables.setDisputed, { idempotencyKey: crypto.randomUUID(),
         orgId: otherOrgId, receivableId: a.receivable._id, disputed: true, reason: "not mine",
       })
     ).rejects.toThrow(/not found/i);
@@ -399,7 +603,7 @@ describe("tenancy", () => {
     expect(row?.status).toBe("OPEN");
     expect(row?.amountReceived).toBeUndefined();
     const list = await asOther.query(api.supplierReceivables.list, { orgId: otherOrgId });
-    expect(list).toHaveLength(0);
+    expect(list).toEqual({ complete: true, items: [] });
   });
 });
 
@@ -414,6 +618,7 @@ describe("a deposit applied to the settlement", () => {
         orgId: base.orgId, vin: "VINSRDEP2", make: "Toyota", model: "Yaris", year: 2024, mileage: 8,
         color: "Grey", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
         status: "AVAILABLE", sourceType: "SOURCED",
+        sourcedSupplierId: base.supplierId,
         sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
       })
     );

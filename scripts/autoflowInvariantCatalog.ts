@@ -98,6 +98,7 @@ export interface InvariantDefinition {
 }
 
 const SCRUM_342 = "SCRUM-342";
+const SCRUM_742 = "SCRUM-742";
 const RUNTIME_EVIDENCE: readonly EvidenceMechanism[] = ["EXECUTION", "PREVIEW"];
 const ANY_EXECUTABLE_EVIDENCE: readonly EvidenceMechanism[] = [
   "EXECUTION",
@@ -282,7 +283,7 @@ const WORKFLOW_EVIDENCE_CONTRACTS: Readonly<
     trigger: "workflow_run",
     jobId: "rehearsal",
     runsOn: "ubuntu-latest",
-    stepName: "Run cloud accounting rehearsal from trusted main",
+    stepName: "Run local accounting rehearsal from trusted main",
   },
 };
 
@@ -297,11 +298,15 @@ const required = (
   acceptedEvidence: readonly EvidenceMechanism[] = RUNTIME_EVIDENCE
 ): ProofRequirement => ({ obligation, status: "REQUIRED", acceptedEvidence });
 
-const deferred = (obligation: ProofObligation, reason: string): ProofRequirement => ({
+const deferred = (
+  obligation: ProofObligation,
+  reason: string,
+  tracking: string = SCRUM_342
+): ProofRequirement => ({
   obligation,
   status: "DEFERRED",
   reason,
-  tracking: SCRUM_342,
+  tracking,
 });
 
 const notApplicable = (obligation: ProofObligation, reason: string): ProofRequirement => ({
@@ -387,7 +392,7 @@ const MANDATORY_OBLIGATION_FLOORS: Readonly<
 > = {
   "TEN-1": ["NEGATIVE", "TENANCY", "MUTATION", "BOUNDARY"],
   "AUTH-1": ["NEGATIVE", "AUTHORIZATION", "MUTATION"],
-  "ECON-1": ["REPLAY", "MUTATION", "CONCURRENCY", "REVERSAL", "RECONCILIATION"],
+  "ECON-1": ["REPLAY", "MUTATION", "CONCURRENCY", "REVERSAL", "RECONCILIATION", "BOUNDARY"],
   "ECON-2": [
     "REPLAY",
     "NEGATIVE",
@@ -562,9 +567,9 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
     id: "ECON-1",
     title: "Economic command classification",
     severity: "CRITICAL",
-    state: "ENFORCED",
+    state: "PARTIAL",
     statement:
-      "Every public mutation that can reach a money-bearing sink must have exactly one explicit replay-safety classification in the economic-command census.",
+      "Every public mutation or action that can reach a money-bearing sink must have exactly one explicit replay-safety classification in the economic-command census.",
     sourceAreas: ["convex/**", "scripts/economicCommandCensus.ts"],
     profile: profile({ economicImpact: "INDIRECT" }),
     requirements: [
@@ -582,12 +587,17 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
         "RECONCILIATION",
         "This invariant does not assert a subledger or GL balance."
       ),
+      deferred(
+        "BOUNDARY",
+        "The census resolves imported calls and internal.*/api.* function references from public mutations and actions, but not httpAction route handlers, namespace/default imports, re-exports, function values passed uncalled, function references held in a variable, or public mutations built by a custom builder wrapper; SCRUM-742 closes those with an AST resolver.",
+        SCRUM_742
+      ),
     ],
     proofs: proofSet("ECON-1", [
       structural(
         "scripts/economicCommandCensus.test.ts",
         ["MUTATION"],
-        "Source-complete command-to-money-sink census with pinned analyzer blind spots and a classification ratchet."
+        "Command-to-money-sink census over imported calls and Convex function references (regex call graph), seeded from public mutations and actions, with pinned analyzer blind spots, a classification ratchet, and a SCRUM-742 tripwire for the known uncovered call shapes; not yet source-complete (SCRUM-742)."
       ),
       execution(
         "convex/idempotencyEconomicCommands.test.ts",
@@ -595,8 +605,9 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
         "Execution checks for one-intent/one-economic-effect and fingerprint completeness on identity-guarded commands."
       ),
     ]),
+    tracking: SCRUM_742,
     evidenceBoundary:
-      "This proves the exact census/classification contract and representative execution semantics. It does not mean every classification mechanism is automatically correct for every possible runtime interleaving.",
+      "This proves the classification contract for the population the analyzer can see, and representative execution semantics. The population is bounded by the analyzer's resolution forms (see the deferred BOUNDARY obligation): it is not yet an exact contract over every entrypoint, and it does not mean every classification mechanism is correct for every runtime interleaving. ENFORCED returns only when SCRUM-742 has landed and the measured population matches an independent enumeration.",
   },
   {
     id: "ECON-2",
@@ -646,7 +657,15 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
     state: "PARTIAL",
     statement:
       "Every posted economic event must produce zero or one semantically correct balanced journal entry; balancing alone is insufficient if wrong accounts or amounts offset each other.",
-    sourceAreas: ["convex/accounting/**", "convex/accounting*.ts", "convex/utils/saleCompletion.ts"],
+    sourceAreas: [
+      "convex/accounting/**",
+      "convex/accounting*.ts",
+      "convex/utils/saleCompletion.ts",
+      // SCRUM-350: the financed owned-stock sale swarm mission (attack, oracle and their tests) judges ECONOMIC_AUTHORITY.
+      "scripts/intelligence/browserSwarmMoneyBoundary*",
+      // The seed steps this scenario shares with the consignment and fee-void scenarios (and their test).
+      "scripts/intelligence/browserSwarmSeedHelpers*",
+    ],
     profile: profile({
       economicImpact: "DIRECT",
       concurrency: "UNKNOWN",
@@ -756,7 +775,13 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
     state: "ENFORCED",
     statement:
       "Manual journals must post using the declared accounting date, and ordinary posting into a closed accounting period must be rejected.",
-    sourceAreas: ["convex/financialAudit.ts", "convex/accountingPeriods.ts", "components/accounting/**"],
+    sourceAreas: [
+      "convex/financialAudit.ts",
+      "convex/accountingPeriods.ts", "convex/utils/accountingDate.ts",
+      "components/accounting/**",
+      // SCRUM-849 / SCRUM-795: the accounting-date swarm mission (attack, oracle and their tests) judges STATE_TRANSITION. It now covers only the accepted create door (one pending draft, nothing posted); the date and closed-period rules are proven by the backend tests below.
+      "scripts/intelligence/browserSwarmAccountingDate*",
+    ],
     profile: profile({ economicImpact: "INDIRECT" }),
     requirements: [
       required("POSITIVE"),
@@ -792,7 +817,7 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
       ),
     ]),
     evidenceBoundary:
-      "This exact manual-journal and ordinary-posting period contract is executed. Specialized reopen, migration, and opening-balance policies have separate rules and are not implied by this invariant.",
+      "This exact manual-journal and ordinary-posting period contract is executed. The manual-journal proof (convex/manualJournalAccountingDate.test.ts) runs against the shipped build with nothing mocked: manual journals are available (owner ruling SCRUM-1057 c26401, the pilot switch is gone), so this proves behaviour reachable in the pilot build. Specialized reopen, migration, and opening-balance policies have separate rules and are not implied by this invariant.",
   },
   {
     id: "CONS-1",
@@ -801,7 +826,19 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
     state: "PARTIAL",
     statement:
       "A SOURCED or consigned vehicle remains agent-basis rather than dealership-owned inventory, and its sale economics must preserve supplier settlement and dealership margin without inventing ownership or tax treatment.",
-    sourceAreas: ["convex/utils/vehicleOwnership.ts", "convex/utils/financingEconomics.ts", "convex/accounting/**"],
+    sourceAreas: [
+      "convex/utils/vehicleOwnership.ts",
+      "convex/utils/financingEconomics.ts",
+      "convex/accounting/**",
+      // SCRUM-350: the consignment scenario seeds through these steps (and their test), shared with the ACC-1 and LIFE-1 scenarios.
+      "scripts/intelligence/browserSwarmSeedHelpers*",
+      // SCRUM-350: the consignment browser mission (attack, oracle and their tests), so an edit to it schedules it.
+      "scripts/intelligence/browserSwarmConsignment*",
+      // SCRUM-350 / SCRUM-761: the consigned-sale backend regression and its two library records, named by family
+      // rather than the whole money directory so an unrelated money scenario does not schedule this mission.
+      "convex/scrum350Cons1V3PriceBasis.test.ts",
+      "regression/scenarios/money/financed-v3-consigned-sale-*.scenario.json",
+    ],
     profile: profile({
       economicImpact: "DIRECT",
       concurrency: "NOT_APPLICABLE",
@@ -855,7 +892,18 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
     state: "PARTIAL",
     statement:
       "Cancellation, void, return, reopen, or reversal of an economic lifecycle must unwind effects owned by that lifecycle without erasing independent surviving obligations.",
-    sourceAreas: ["convex/sales.ts", "convex/collections.ts", "convex/financeDealCosts.ts", "convex/commitments.ts"],
+    sourceAreas: [
+      "convex/sales.ts",
+      "convex/collections.ts", "convex/collections/**",
+      "convex/financeDealCosts.ts",
+      "convex/utils/financeDealCosts/**",
+      "convex/utils/handoverFeeProjection.ts",
+      "convex/commitments.ts", "convex/utils/commitments/**", "convex/utils/commitmentWriters.ts",
+      // SCRUM-350 fee-void isolates its posting, shares its dispatcher with ACC-1, and shares seeds with financed and consigned sales.
+      "scripts/intelligence/browserSwarmFeeVoid*",
+      "scripts/intelligence/browserSwarmMoneyBoundaryAttack.ts",
+      "scripts/intelligence/browserSwarmSeedHelpers*",
+    ],
     profile: profile({
       economicImpact: "DIRECT",
       concurrency: "UNKNOWN",
@@ -1012,7 +1060,14 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
     state: "ENFORCED",
     statement:
       "The Unified Deal and transitional Review surfaces must call the same canonical backend commands for migrated actions; no duplicate deal mutation namespace or V2 economic path may be introduced.",
-    sourceAreas: ["components/applications/**", "scripts/reviewActionParity.test.ts"],
+    sourceAreas: [
+      "components/applications/**",
+      "scripts/reviewActionParity.test.ts",
+      // SCRUM-350/#594 bridge: exact paths only, so UI mismatch handler edits
+      // schedule UI-1 missions; shared handler changes need broader mapping later.
+      "scripts/intelligence/browserAttackSwarmHandlers.ts",
+      "scripts/intelligence/browserAttackSwarmHandlers.test.ts",
+    ],
     profile: profile({ economicImpact: "INDIRECT" }),
     requirements: [
       required("POSITIVE"),
@@ -1056,6 +1111,9 @@ type ActiveTestRegistration = {
   kind: "test" | "it" | "describe";
   title: string;
   callback?: ts.ArrowFunction | ts.FunctionExpression;
+  // `.each` on this call or on any enclosing describe: the title is registered
+  // once but runs once per table row, so an empty table runs nothing.
+  parameterized: boolean;
 };
 
 const DISALLOWED_EVIDENCE_MODIFIERS = new Set([
@@ -1139,6 +1197,7 @@ function registrationFromCall(
     kind: signature.root as ActiveTestRegistration["kind"],
     title: first.text,
     callback,
+    parameterized: signature.modifiers.includes("each"),
   };
 }
 
@@ -1155,7 +1214,10 @@ function collectActiveTestRegistrations(
   );
   const registrations: ActiveTestRegistration[] = [];
 
-  const scanStatements = (statements: readonly ts.Statement[]): void => {
+  const scanStatements = (
+    statements: readonly ts.Statement[],
+    insideParameterized: boolean
+  ): void => {
     for (const statement of statements) {
       if (
         !ts.isExpressionStatement(statement) ||
@@ -1164,10 +1226,14 @@ function collectActiveTestRegistrations(
         continue;
       }
 
-      const registration = registrationFromCall(statement.expression);
-      if (!registration) {
+      const found = registrationFromCall(statement.expression);
+      if (!found) {
         continue;
       }
+      const registration = {
+        ...found,
+        parameterized: found.parameterized || insideParameterized,
+      };
 
       registrations.push(registration);
 
@@ -1176,12 +1242,15 @@ function collectActiveTestRegistrations(
         registration.callback &&
         ts.isBlock(registration.callback.body)
       ) {
-        scanStatements(registration.callback.body.statements);
+        scanStatements(
+          registration.callback.body.statements,
+          registration.parameterized
+        );
       }
     }
   };
 
-  scanStatements(file.statements);
+  scanStatements(file.statements, false);
   return registrations;
 }
 
@@ -1202,6 +1271,20 @@ function registrationIdentifiers(
 
   visit(registration.callback.body);
   return identifiers;
+}
+
+/**
+ * Active `it`/`test` registrations in a test source, for the review-evidence
+ * validator (scripts/intelligence/reviewEvidence.mjs). Same parser and same
+ * skip/todo/only rules as the proof markers; `describe` blocks are omitted.
+ */
+export function listActiveTestRegistrations(
+  source: string,
+  scriptKind: ts.ScriptKind = ts.ScriptKind.TS
+): readonly { title: string; parameterized: boolean }[] {
+  return collectActiveTestRegistrations(source, scriptKind)
+    .filter((registration) => registration.kind !== "describe")
+    .map(({ title, parameterized }) => ({ title, parameterized }));
 }
 
 export function sourceHasActiveTestMarker(

@@ -1,15 +1,19 @@
+import { projectCustomerDeposits } from "./utils/customerDepositProjection";
 import { v, ConvexError } from "convex/values";
 import { query, QueryCtx } from "./_generated/server";
 import { mutation, socialBulkMutation } from "./functions";
 import { Doc, Id } from "./_generated/dataModel";
 import { paginationOptsValidator } from "convex/server";
-import { requireTenantAuth } from "./utils/tenancy";
-import { PERMISSIONS } from "./utils/permissions";
+import { requireTenantAuth, sameOrgOrNull, createOrgUserReader } from "./utils/tenancy";
+import { projectOptionalVehicleForRole } from "./utils/vehicleCostVisibility";
+import { projectSaleRow } from "./utils/saleRowProjection";
+import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { notifyManagers, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
 import { validateInput } from "./utils/validation";
 import { CreateCustomerSchema, UpdateCustomerSchema } from "./validations/customers";
 import { normalizePhone, namesSimilar } from "./utils/dedup";
+import { assertNoHeldOpeningDeposits } from "./utils/openingRefundAuthority";
 
 const CUSTOMER_SELECTOR_LIMIT = 50;
 const RECENT_CUSTOMER_SEARCH_WINDOW = 200;
@@ -229,9 +233,11 @@ export const list = query({
       .filter((q) => q.neq(q.field("isDeleted"), true))
       .paginate(args.paginationOpts);
 
+    // SCRUM-811: `createdBy` is a stored id; the creator is named only when a membership ties them to this org.
+    const readOrgUser = createOrgUserReader(ctx, args.orgId);
     const page = await Promise.all(
       pageResult.page.map(async (customer) => {
-        const createdByUser = customer.createdBy ? await ctx.db.get(customer.createdBy) : null;
+        const createdByUser = await readOrgUser(customer.createdBy);
         return {
           ...customer,
           createdByName: createdByUser?.name ?? createdByUser?.email ?? null,
@@ -611,6 +617,8 @@ export const softDelete = mutation({
       throw new ConvexError("Customer not found in this organization.");
     }
 
+    await assertNoHeldOpeningDeposits(ctx, args.orgId, args.customerId);
+
     // Check for associated leads
     const lead = await ctx.db
       .query("leads")
@@ -651,13 +659,16 @@ export const softDelete = mutation({
   },
 });
 
+/** How many of a customer's deposits one `getRelations` call returns; `depositsTruncated` says when more exist. */
+const CUSTOMER_DEPOSITS_PAGE = 100;
+
 export const getRelations = query({
   args: {
     orgId: v.id("organizations"),
     customerId: v.id("customers"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_CUSTOMERS]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_CUSTOMERS]);
 
     // 1. Fetch Sales
     const sales = await ctx.db
@@ -666,12 +677,17 @@ export const getRelations = query({
       .filter((q) => q.eq(q.field("customerId"), args.customerId))
       .collect();
 
+    // SCRUM-811: every vehicle, company and user below is joined by a STORED id. Each is returned only when it
+    // provably belongs to this org (the document's own orgId, or a membership for a user); otherwise the
+    // neutral fallback already used for a missing document applies. See sameOrgOrNull / createOrgUserReader.
+    const readOrgUser = createOrgUserReader(ctx, args.orgId);
+
     const enrichedSales = await Promise.all(
       sales.map(async (sale) => {
-        const vehicle = await ctx.db.get(sale.vehicleId);
-        const salesperson = await ctx.db.get(sale.salespersonId);
+        const vehicle = sameOrgOrNull(await ctx.db.get(sale.vehicleId), args.orgId);
+        const salesperson = await readOrgUser(sale.salespersonId);
         return {
-          ...sale,
+          ...projectSaleRow(sale, role),
           vehicleDesc: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Unknown",
           salespersonName: salesperson && "name" in salesperson ? salesperson.name : "Unknown",
         };
@@ -687,8 +703,8 @@ export const getRelations = query({
 
     const enrichedLeads = await Promise.all(
       leads.map(async (lead) => {
-        const vehicle = lead.vehicleId ? await ctx.db.get(lead.vehicleId) : null;
-        const assignedUser = lead.assignedUserId ? await ctx.db.get(lead.assignedUserId) : null;
+        const vehicle = lead.vehicleId ? sameOrgOrNull(await ctx.db.get(lead.vehicleId), args.orgId) : null;
+        const assignedUser = await readOrgUser(lead.assignedUserId);
         return {
           ...lead,
           vehicleDesc: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Any",
@@ -706,7 +722,7 @@ export const getRelations = query({
 
     const enrichedTasks = await Promise.all(
       tasks.map(async (task) => {
-        const assignedUser = await ctx.db.get(task.assignedTo);
+        const assignedUser = await readOrgUser(task.assignedTo);
         return {
           ...task,
           assignedUserName: assignedUser && "name" in assignedUser ? assignedUser.name : "Unknown",
@@ -723,24 +739,49 @@ export const getRelations = query({
 
     const enrichedQuotes = await Promise.all(
       quotes.map(async (quote) => {
-        const vehicle = await ctx.db.get(quote.vehicleId);
-        const company = quote.companyId ? await ctx.db.get(quote.companyId) : null;
-        const createdByUser = await ctx.db.get(quote.createdBy);
+        const vehicle = sameOrgOrNull(await ctx.db.get(quote.vehicleId), args.orgId);
+        const company = quote.companyId ? sameOrgOrNull(await ctx.db.get(quote.companyId), args.orgId) : null;
+        const createdByUser = await readOrgUser(quote.createdBy);
+        // A quote with no company is a cash deal; one that names a company which is not this org's reads as unknown.
+        const companyName = quote.companyId ? (company?.name ?? "Unknown") : "Cash Deal";
         return {
           ...quote,
-          vehicle: vehicle ?? null,
+          // Same-org is not enough: the car's cost stays behind `view:cost_price` (OWASP API3:2023).
+          vehicle: projectOptionalVehicleForRole(vehicle, role),
           vehicleDesc: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Unknown",
-          companyName: company ? company.name : "Cash Deal",
+          companyName,
           createdByUserName: createdByUser && "name" in createdByUser ? createdByUser.name : "Unknown",
         };
       })
     );
+
+    // 5. Current deposits (SCRUM-858 c23884, native-screen visibility). `deposits.listByVehicle` is keyed
+    // by car, so an opening security deposit and a reservation that names no VIN never reach it; the
+    // customer's own record is where they are read. One indexed, bounded page (newest first), scoped to
+    // this organization and customer; deleted rows are not current. Gated on VIEW_SALES, the permission
+    // `deposits.quoteAllocation` and the deposit manager on this same screen already require, so a role
+    // that may see customers but not sales sees no deposit amounts.
+    const mayViewDeposits = isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_SALES);
+    const depositPage = mayViewDeposits
+      ? await ctx.db
+          .query("deposits")
+          .withIndex("by_org_customer", (q) => q.eq("orgId", args.orgId).eq("customerId", args.customerId))
+          .order("desc")
+          .take(CUSTOMER_DEPOSITS_PAGE + 1)
+      : [];
+    // `depositsTruncated` is "a 101st row exists", read before deleted rows are dropped, so it can
+    // over-report by one page edge when that extra row is a deleted deposit. It never under-reports.
+    // Excluding deleted rows in the index scan would be unbounded (the index has no isDeleted component),
+    // so the cheap, bounded, honest choice is to keep the flag a "might be more" notice.
+    const deposits = await projectCustomerDeposits(ctx, args.orgId, depositPage.slice(0, CUSTOMER_DEPOSITS_PAGE));
 
     return {
       sales: enrichedSales.sort((a, b) => b.saleDate - a.saleDate),
       leads: enrichedLeads.sort((a, b) => b._creationTime - a._creationTime),
       tasks: enrichedTasks.sort((a, b) => a.dueDate - b.dueDate),
       quotes: enrichedQuotes.sort((a, b) => b.createdAt - a.createdAt),
+      deposits,
+      depositsTruncated: depositPage.length > CUSTOMER_DEPOSITS_PAGE,
     };
   },
 });

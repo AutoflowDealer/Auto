@@ -24,6 +24,7 @@ import { RESET_TABLES_FOR_TEST, CHILD_TABLES_FOR_TEST } from "../convex/orgFinan
  * three financing tables went missing.
  */
 const RETAINED_BY_DESIGN: Record<string, string> = {
+  journalReportEligibility: "retained ledger index completeness and backfill evidence; owner forbids record cleanup (SCRUM-807)",
   // The platform's own deletion trail. Deleting it with the org would erase the
   // record that the deletion happened, which is the one row that must outlive
   // it.
@@ -34,6 +35,7 @@ const RETAINED_BY_DESIGN: Record<string, string> = {
   // no audit, leaving the organization half-deleted. It must outlive the org it
   // is deleting.
   organizationDeletionRequests: "the deletion driver's own state row",
+  taskAlarmDeliveries: "owner requires alarm delivery history to survive; terminal deliveries are never retried",
   // SCRUM-143. An attestation about the DEPLOYMENT, not tenant data — it says
   // "this is a disposable E2E preview", and it carries an `orgId` only as a
   // pointer to whatever dealership the seed created here.
@@ -44,6 +46,11 @@ const RETAINED_BY_DESIGN: Record<string, string> = {
   // somebody had just chosen to empty. Retained, the dangling pointer makes the
   // next bootstrap REFUSE and say so, which is the fail-closed direction.
   e2ePreviewBootstrap: "a deployment-level E2E preview attestation, not tenant data",
+  // SCRUM-807. The retained business record of the weekly proof email: which
+  // dealer was sent which frozen report, and what the provider answered. Run
+  // history is kept whole (owner ruling: no history deletion); the delivery
+  // rows are the audit trail of an email that left the platform.
+  marketplaceWeeklyReportDeliveries: "weekly proof email send history, retained on purpose (SCRUM-807)",
 };
 
 /**
@@ -71,8 +78,6 @@ const KNOWN_UNCOVERED_PRE_EXISTING: readonly string[] = [
   "cashMovements",
   "dealerProductDeferrals",
   "depositVehicleHolds",
-  "employeeAdvanceRecoveries",
-  "employeeAdvances",
   "employeeCompensation",
   "exchangeRates",
   "fixedAssetEvents",
@@ -86,7 +91,6 @@ const KNOWN_UNCOVERED_PRE_EXISTING: readonly string[] = [
   "marketplaceWeeklyReportSends",
   "marketplaceWhatsAppFlows",
   "membershipOffboardingJobs",
-  "openingBalanceDrafts",
   "partnerEquityTransactions",
   "paymentVouchers",
   "payrollItems",
@@ -203,7 +207,7 @@ describe("organization hard-delete coverage", () => {
     expect(unknown).toEqual([]);
   });
 
-  test("the financial reset knows about every storage field it has to delete", () => {
+  test("the financial reset pins every deleted or deliberately retained storage field", () => {
     // The reset sweeps blobs by a hardcoded field name. `expenses`,
     // `paymentVouchers`, `receivableDocuments` and `postDatedCheques` are all in
     // its table list and are plausible attachment carriers — the day one gains a
@@ -229,6 +233,11 @@ describe("organization hard-delete coverage", () => {
     ).toEqual({
       financeAppraisals: ["documentStorageIds"],
       financeDealFees: ["documentStorageIds"],
+      // SCRUM-565 ADR retains newly covered blobs: tenant ownership/sharing is unproven.
+      vehicles: ["imageIds"],
+      vehicleEdits: ["payload"],
+      vehicleOwnershipConversions: ["documentStorageIds"],
+      socialPosts: ["imageStorageIds"],
     });
   });
 

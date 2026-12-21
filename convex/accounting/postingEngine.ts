@@ -1,3 +1,6 @@
+import { assertOpeningPostingProof } from "../utils/openingPostingProof";
+import { requireOpeningSettlementBasis, type OpeningSettlementReader } from "../utils/openingSettlementBasis";
+import { isRemainingOpeningKind } from "../utils/openingAccountPolicy";
 // ⚠️ SCRUM-302 — imported FIRST, deliberately. `utils/orgLifecycle` and
 // `utils/webhookLog` are leaves: neither imports anything from this
 // application. Appended at the END of an import block, the binding was
@@ -7,22 +10,30 @@
 // app edges is safe to initialize before anything that can participate in
 // a cycle, so it goes above every local import.
 import { assertOrgEconomicallyActive } from "../utils/orgLifecycle";
+import {
+  fixedAssetPostingRefusal,
+  refuseFixedAssetLifecycle,
+} from "../utils/fixedAssetLifecycleContainment";
+import { supplierPayableVatReclassAllowed } from "../utils/vehicleOwnership";
 import { ConvexError } from "convex/values";
 import { Id } from "../_generated/dataModel";
 import { MutationCtx } from "../_generated/server";
-import { assertPostingAllowed } from "../accountingPeriods";
+import { assertPostingAllowed } from "../utils/postingPeriod";
 import { resolveSystemAccount } from "../chartOfAccounts";
 import { scaleForCurrency, assertValidMinorAmount } from "../utils/money";
-import { SystemKey } from "../utils/defaultChart";
+import { SYSTEM_KEYS } from "../utils/defaultChart";
 import {
   applyPostingRule,
   validateBalance,
   simplePayloadHash,
   ALL_EVENT_TYPES,
-  LineSpec,
 } from "./postingRules";
-import { auditLog } from "../financialAudit";
+import { auditLog } from "../utils/financialAuditWriter";
 import { incrementAccountSnapshot } from "./accountSnapshots";
+import { requireEventPosting } from "./postingHooks";
+import { resolveAccountIdLines } from "./manualJournalProof";
+import { MANUAL_JOURNAL_EVENT } from "../utils/manualJournalPayload";
+import { retiredPostingRefusal } from "./retiredPostings";
 import {
   ReceiptOccurrenceIdentity,
   assertOccurrenceAuthorizes,
@@ -78,91 +89,7 @@ export interface PostResult {
   skipped?: boolean;
 }
 
-/**
- * Event types that may never post again, whatever queued or called them.
- *
- * SCRUM-51 retired the Claims lifecycle: it opened finance-company
- * receivables with no originating GL debit and then credited them. The rules
- * themselves (`ruleClaimSettled`, `ruleClaimWrittenOff`) are deliberately
- * LEFT IN PLACE — they are how a historical, already-posted claim event is
- * still described when something reads it back. What is removed is the
- * ability to post a NEW one.
- */
-const RETIRED_EVENT_TYPES = new Set<string>(["CLAIM_SETTLED", "CLAIM_WRITTEN_OFF"]);
-
-/**
- * Source families that may no longer ORIGINATE a forward accounting occurrence.
- *
- * `transactions` is the legacy cashbook projection. Under the clean-slate v2
- * model it is not an accounting source authority: the owning domain workflow
- * posts under its own source identity, and the legacy row is a projection of
- * that, not a second economic event.
- *
- * SCRUM-234 retired `accountingMigration.migrateUnpostedTransactions`, the only
- * production function that ever minted one. Retiring the CALLER is not the same
- * as retiring the AUTHORITY, and the difference is exactly what a repository
- * scan cannot enforce: `postAccountingEvent` takes a caller-supplied
- * `sourceType`, `accountingLedger.post` exposes it as a free-form `v.string()`,
- * and the outbox forwards a stored one on redrive. Two successive static guards
- * over the source tree failed to close that, in ten separate ways, because a
- * textual scan certifies recognition rather than authority. This is the
- * authority boundary, and it is the same one SCRUM-51 chose for retired EVENT
- * types directly above — the single place every posting path must pass.
- *
- * SCOPE, deliberately narrow:
- *
- *   - It refuses the creation of a NEW forward occurrence only. Reading,
- *     auditing and linking historical `transactions`-sourced events is
- *     untouched, and so are the rules that describe them.
- *   - `reverseAccountingEvent` does NOT route through this function — it writes
- *     its own event and journal rows directly (see the standing note in
- *     `postingRules.ts` beside JOURNAL_REVERSAL). A historical reversal is
- *     therefore unaffected, which is intended: reversing a legacy event is not
- *     minting a new forward one.
- *
- * A queued POST that reaches this refuses, is marked failed by the drain's own
- * error handling and eventually dead-letters — the same disposition, and for
- * the same reason, as a retired event type: it will never become postable, so
- * retrying forever would misrepresent what is waiting.
- */
-const RETIRED_SOURCE_TYPES = new Set<string>(["transactions"]);
-
-/**
- * The single runtime definition of "this forward posting is permanently
- * retired", shared by the engine and the outbox.
- *
- * Extracted because the outbox needs the SAME answer EARLIER than the engine
- * can give it. `drainEntries` classifies temporary holds — no open period, a
- * prepaid/payroll/commission dependency not yet posted — before it calls the
- * engine at all, and a held entry `continue`s without consuming an attempt.
- * A retired posting caught by one of those guards would therefore sit PENDING
- * forever: never posted (correct) but never dead-lettered either, blocking
- * period close with a row no operator action can ever resolve.
- *
- * That was a real defect, reproduced: a `transactions`-sourced
- * PREPAID_EXPENSE_AMORTIZED with no schedule reference survived ten redrives
- * at `attempts: 0`. The controls isolate it to guard ORDERING rather than the
- * fixture — the same event under a modern source is held identically, and the
- * same source under an event with no hold guard reaches the engine and
- * dead-letters as intended.
- *
- * Returning the reason string rather than a boolean keeps one wording for both
- * call sites, so the message an operator reads in `lastError` is the message
- * the engine would have thrown.
- */
-export function retiredPostingRefusal(cmd: { eventType: string; sourceType: string }): string | null {
-  if (RETIRED_EVENT_TYPES.has(cmd.eventType)) {
-    return `The ${cmd.eventType} accounting event is retired and can no longer post. Finance-company receivables are originated and settled through the Finance Application, which is the only authority for them.`;
-  }
-  if (RETIRED_SOURCE_TYPES.has(cmd.sourceType)) {
-    return (
-      `The "${cmd.sourceType}" accounting source is retired and can no longer originate an accounting event (SCRUM-234). ` +
-      "The legacy cashbook is a projection, not an accounting authority: the owning domain workflow posts under its own source identity. " +
-      "Historical events already sourced this way remain readable and reversible."
-    );
-  }
-  return null;
-}
+export { retiredPostingRefusal } from "./retiredPostings";
 
 /**
  * SCRUM-249 — a generic posting ingress may not claim the reserved receipt
@@ -186,10 +113,8 @@ export function proveReservedReceiptAuthority(
     isReservedReceiptTuple(cmd.eventType, cmd.sourceType) ||
     isReservedReceiptKey(cmd.idempotencyKey);
   if (!reserved) {
-    // An authority carried on a non-reserved command would mean the tuple and
-    // the identity disagree, which `assertOccurrenceAuthorizes` would catch —
-    // but reaching here at all is a programming error, not a caller's, so say
-    // so rather than letting it look like a refused attack.
+    // An authority on a non-reserved command means the tuple and the identity disagree. Reaching here
+    // is a programming error, not a caller's: say so rather than look like a refused attack.
     if (cmd.receiptAuthority) {
       throw new Error(
         `receipt occurrence authority supplied for a non-reserved posting ` +
@@ -317,11 +242,8 @@ export function assertExistingRowIsSameOccurrence(
     divergent.push(`currency ${String(existing.currency)} != ${cmd.currency}`);
   }
   if (existing.accountingDate !== cmd.accountingDate) {
-    // Says what it KNOWS. An earlier wording called this "(different period)",
-    // which this function cannot establish — it has not resolved a period, and
-    // two timestamps milliseconds apart produced that message during testing.
-    // A different accounting date MAY select a different period; the refusal
-    // reports the fact and leaves the inference to the reader.
+    // Says what it KNOWS: no period has been resolved here, so the refusal reports the
+    // differing date and does not claim a "different period".
     divergent.push(`accountingDate ${String(existing.accountingDate)} != ${cmd.accountingDate}`);
   }
   if (existing.occurredAt !== cmd.occurredAt) {
@@ -356,7 +278,7 @@ export function assertExistingRowIsSameOccurrence(
   }
   if (divergent.length > 0) {
     throw new ConvexError(
-      `Refusing to absorb a reserved receipt occurrence into a conflicting existing row ` +
+      `Refusing to absorb ${cmd.eventType === "SUPPLIER_PAYMENT_SETTLED" ? "a supplier settlement" : "a reserved receipt occurrence"} into a conflicting existing row ` +
         `under idempotency key "${cmd.idempotencyKey}" (SCRUM-249): ${divergent.join("; ")}. ` +
         "A shared key is not evidence that two postings are the same economic fact, and " +
         "returning the earlier one would report them as equivalent."
@@ -364,10 +286,139 @@ export function assertExistingRowIsSameOccurrence(
   }
 }
 
+/**
+ * SCRUM-782: stored supplier tax is not evidence of reclaimable VAT. Re-prove
+ * the payable's ownership before posting, including payloads queued before
+ * SCRUM-781. Shared with the outbox so a refusal consumes its bounded retry
+ * budget instead of parking forever behind a missing period.
+ */
+export async function supplierPaymentVatPostingRefusal(
+  ctx: MutationCtx,
+  cmd: Pick<PostCommand, "orgId" | "eventType" | "sourceType" | "sourceId"> & { payload?: unknown }
+): Promise<string | null> {
+  if (cmd.eventType !== "SUPPLIER_PAYMENT_SETTLED") return null;
+  const payload = cmd.payload;
+  if (!payload || typeof payload !== "object" || !("taxMinor" in payload)) return null;
+  const taxMinor = payload.taxMinor;
+  if (taxMinor === undefined || taxMinor === 0) return null;
+  const refusal = "Supplier settlement VAT cannot be verified as reclaimable. Nothing was posted; operator review and correction are required before retrying.";
+  if (typeof taxMinor !== "number" || !Number.isSafeInteger(taxMinor) || taxMinor < 0) return refusal;
+  const payableId = ctx.db.normalizeId("vehicleSupplierPayables", cmd.sourceId);
+  if (
+    cmd.sourceType !== "vehicleSupplierPayables" || !payableId ||
+    !("payableId" in payload) || payload.payableId !== cmd.sourceId
+  ) return refusal;
+  const payable = await ctx.db.get(payableId);
+  if (!payable || payable.orgId !== cmd.orgId || !("vehicleId" in payable)) return refusal;
+  const vehicle = await ctx.db.get(payable.vehicleId);
+  return supplierPayableVatReclassAllowed(payable, vehicle?.orgId === cmd.orgId ? vehicle : null)
+    ? null
+    : refusal;
+}
+
+/** Read-only replay proof. Callers establish lifecycle and opening authority first. */
+export async function findPostedAccountingEvent(ctx: MutationCtx, cmd: PostCommand): Promise<PostResult | null> {
+  // ⚠️ 1c. THE RESERVED RECEIPT OCCURRENCE IS PROVEN HERE — SCRUM-249.
+  //
+  // Placed BEFORE every idempotency lookup below, and that ordering is the
+  // whole point rather than a detail. The defect was never "a caller can choose
+  // a bad key"; it was that the key is compared before anything else, so
+  // whoever reaches a key first owns the occurrence and the certified payload
+  // is never compared to what is already there. A guard placed after the
+  // `alreadyPosted` short-circuit would run only in the cases that had already
+  // gone wrong.
+  //
+  // It also sits before `assertPostingAllowed`, the posting rules and every
+  // insert, so a refusal costs zero journal, event, journal line, snapshot or
+  // outbox row — measured, not assumed (SCRUM-249 §1 R2).
+  //
+  // Authority is a runtime capability minted in `receiptOccurrence`, so the
+  // registered generic ingress cannot produce one; the outbox drain, which
+  // holds no in-process value, re-establishes it from its persisted row through
+  // the one sanctioned rehydration door.
+  const reservedAuthority = proveReservedReceiptAuthority(cmd);
+
+  // 2. Validate currency
+  scaleForCurrency(cmd.currency.toUpperCase());
+
+  // Reserved receipts and supplier settlements require the same occurrence and
+  // economics before acknowledging a replay. Other families keep their existing
+  // replay contract. `simplePayloadHash` canonicalizes before hashing,
+  // so a payload that round-tripped through the outbox row hashes identically
+  // to the one the producer built.
+  const compareOccurrence = reservedAuthority || cmd.eventType === "SUPPLIER_PAYMENT_SETTLED";
+  const replayPayloadHash = compareOccurrence ? await simplePayloadHash(cmd.payload) : "";
+
+  // 3. Idempotency: check for existing event with same key
+  const existingByKey = await ctx.db
+    .query("accountingEvents")
+    .withIndex("by_org_idempotency", (q) =>
+      q.eq("orgId", cmd.orgId).eq("idempotencyKey", cmd.idempotencyKey)
+    )
+    .unique();
+
+  if (existingByKey) {
+    // SCRUM-515: a forward post is never satisfied by a reversal row. General
+    // key tuple-identity checking for other families is out of scope (SCRUM-544).
+    if (existingByKey.eventType === "JOURNAL_REVERSAL") {
+      throw new Error(
+        `Idempotency key "${cmd.idempotencyKey}" is held by reversal event ${existingByKey._id}; ` +
+          `a forward ${cmd.eventType} post cannot be satisfied by a JOURNAL_REVERSAL (SCRUM-515).`
+      );
+    }
+    if (existingByKey.status === "POSTED" && existingByKey.journalEntryId) {
+      // The key found something. For a receipt or supplier settlement, prove it is the
+      // SAME occurrence with the SAME economics before reporting equivalence.
+      if (compareOccurrence) {
+        assertExistingRowIsSameOccurrence(existingByKey, cmd, replayPayloadHash);
+      }
+      return {
+        eventId: existingByKey._id,
+        journalEntryId: existingByKey.journalEntryId,
+        alreadyPosted: true,
+      };
+    }
+    if (existingByKey.status === "REVERSED") {
+      throw new ConvexError("This accounting event has already been reversed and cannot be reposted.");
+    }
+  }
+
+  // 4. Check for duplicate event by source identity
+  const existingBySource = await ctx.db
+    .query("accountingEvents")
+    .withIndex("by_org_event_source_version", (q) =>
+      q
+        .eq("orgId", cmd.orgId)
+        .eq("eventType", cmd.eventType)
+        .eq("sourceType", cmd.sourceType)
+        .eq("sourceId", cmd.sourceId)
+        .eq("eventVersion", cmd.eventVersion)
+    )
+    .unique();
+
+  if (existingBySource && existingBySource.status === "POSTED" && existingBySource.journalEntryId) {
+    // Same occurrence by construction here — the index range IS the tuple — so
+    // only the economics can still differ. A repost of one receipt with a
+    // different split is not the same fact, whichever index found it.
+    if (compareOccurrence) {
+      assertExistingRowIsSameOccurrence(existingBySource, cmd, replayPayloadHash);
+    }
+    return {
+      eventId: existingBySource._id,
+      journalEntryId: existingBySource.journalEntryId,
+      alreadyPosted: true,
+    };
+  }
+
+  return null;
+}
+
 export async function postAccountingEvent(
   ctx: MutationCtx,
-  cmd: PostCommand
+  cmd: PostCommand,
+  suppliedOpeningReader?:OpeningSettlementReader,
 ): Promise<PostResult> {
+  const openingReader=await assertOpeningPostingProof(ctx,cmd,suppliedOpeningReader);
   // 1. Validate event type is known
   if (!ALL_EVENT_TYPES.has(cmd.eventType)) {
     throw new ConvexError(`Unknown event type: ${cmd.eventType}`);
@@ -402,6 +453,19 @@ export async function postAccountingEvent(
     throw new ConvexError(retired);
   }
 
+  // ⚠️ SCRUM-560 / SCRUM-760 RULING 4 — FIXED-ASSET POSTINGS ARE REFUSED HERE TOO, WHILE THE
+  // PILOT SWITCH IS ON. The domain doors (`fixedAssets.*`), the monthly cron and the outbox
+  // worker each refuse earlier, but `internal.accountingLedger.post` and every workflow hook
+  // reach this function directly, so the engine is the one seam no fixed-asset event can
+  // bypass. Same placement and reasoning as the retired refusal above: before currency
+  // handling and the idempotency probe, so a refused command writes nothing, even for a caller
+  // that catches and continues. Throws the coded `FIXED_ASSET_LIFECYCLE_DISABLED` refusal. The
+  // outbox worker classifies the same event earlier and dead-letters it through `failOutboxRow`
+  // without entering here, so a queued row is never double-handled.
+  if (fixedAssetPostingRefusal(cmd)) {
+    refuseFixedAssetLifecycle("FIXED_ASSET_LIFECYCLE_DISABLED");
+  }
+
   // ⚠️ ORGANIZATION LIFECYCLE IS REFUSED HERE FOR THE SAME REASON — SCRUM-302.
   //
   // `requireTenantAuth` already refuses a suspended organization, but it is an
@@ -421,88 +485,15 @@ export async function postAccountingEvent(
   // held according to whether the refusal can ever be lifted.
   await assertOrgEconomicallyActive(ctx, cmd.orgId);
 
-  // ⚠️ 1c. THE RESERVED RECEIPT OCCURRENCE IS PROVEN HERE — SCRUM-249.
-  //
-  // Placed BEFORE every idempotency lookup below, and that ordering is the
-  // whole point rather than a detail. The defect was never "a caller can choose
-  // a bad key"; it was that the key is compared before anything else, so
-  // whoever reaches a key first owns the occurrence and the certified payload
-  // is never compared to what is already there. A guard placed after the
-  // `alreadyPosted` short-circuit would run only in the cases that had already
-  // gone wrong.
-  //
-  // It also sits before `assertPostingAllowed`, the posting rules and every
-  // insert, so a refusal costs zero journal, event, journal line, snapshot or
-  // outbox row — measured, not assumed (SCRUM-249 §1 R2).
-  //
-  // Authority is a runtime capability minted in `receiptOccurrence`, so the
-  // registered generic ingress cannot produce one; the outbox drain, which
-  // holds no in-process value, re-establishes it from its persisted row through
-  // the one sanctioned rehydration door.
-  const reservedAuthority = proveReservedReceiptAuthority(cmd);
+  const replay = await findPostedAccountingEvent(ctx, cmd);
+  if (replay) return replay;
 
-  // 2. Validate currency
+  await requireEventPosting(ctx, cmd);
+  const supplierVatRefusal = await supplierPaymentVatPostingRefusal(ctx, cmd);
+  if (supplierVatRefusal) throw new ConvexError(supplierVatRefusal);
+
   const currency = cmd.currency.toUpperCase();
   const scale = scaleForCurrency(currency);
-
-  // Computed early ONLY for the reserved comparison below — the general path
-  // still hashes at step 9. `simplePayloadHash` canonicalizes before hashing,
-  // so a payload that round-tripped through the outbox row hashes identically
-  // to the one the producer built.
-  const reservedPayloadHash = reservedAuthority ? await simplePayloadHash(cmd.payload) : "";
-
-  // 3. Idempotency: check for existing event with same key
-  const existingByKey = await ctx.db
-    .query("accountingEvents")
-    .withIndex("by_org_idempotency", (q) =>
-      q.eq("orgId", cmd.orgId).eq("idempotencyKey", cmd.idempotencyKey)
-    )
-    .unique();
-
-  if (existingByKey) {
-    if (existingByKey.status === "POSTED" && existingByKey.journalEntryId) {
-      // The key found something. For the reserved occurrence, prove it is the
-      // SAME occurrence with the SAME economics before reporting equivalence.
-      if (reservedAuthority) {
-        assertExistingRowIsSameOccurrence(existingByKey, cmd, reservedPayloadHash);
-      }
-      return {
-        eventId: existingByKey._id,
-        journalEntryId: existingByKey.journalEntryId,
-        alreadyPosted: true,
-      };
-    }
-    if (existingByKey.status === "REVERSED") {
-      throw new ConvexError("This accounting event has already been reversed and cannot be reposted.");
-    }
-  }
-
-  // 4. Check for duplicate event by source identity
-  const existingBySource = await ctx.db
-    .query("accountingEvents")
-    .withIndex("by_org_event_source_version", (q) =>
-      q
-        .eq("orgId", cmd.orgId)
-        .eq("eventType", cmd.eventType)
-        .eq("sourceType", cmd.sourceType)
-        .eq("sourceId", cmd.sourceId)
-        .eq("eventVersion", cmd.eventVersion)
-    )
-    .unique();
-
-  if (existingBySource && existingBySource.status === "POSTED" && existingBySource.journalEntryId) {
-    // Same occurrence by construction here — the index range IS the tuple — so
-    // only the economics can still differ. A repost of one receipt with a
-    // different split is not the same fact, whichever index found it.
-    if (reservedAuthority) {
-      assertExistingRowIsSameOccurrence(existingBySource, cmd, reservedPayloadHash);
-    }
-    return {
-      eventId: existingBySource._id,
-      journalEntryId: existingBySource.journalEntryId,
-      alreadyPosted: true,
-    };
-  }
 
   // 5. Validate accounting period
   const periodId = await assertPostingAllowed(ctx, cmd.orgId, cmd.accountingDate);
@@ -544,13 +535,50 @@ export async function postAccountingEvent(
     );
   }
 
-  // 7. Validate balance before resolving accounts
+  // Verify physical bank attribution before any posting write (a caller that catches the refusal leaves no unattributed line).
+  // SCRUM-1057: account-id lines (manual journal only) are proven to belong to the org and be active; the bank check keys on the resolved system key.
+  const accountIdLines = await resolveAccountIdLines(ctx, cmd, ruleResult.lines);
+  const bankIds = new Map<number, Id<"bankAccounts">>(); // H3: lines store the loaded row's own id, never the payload spelling
+  for (const [lineIdx, spec] of ruleResult.lines.entries()) {
+    if ((accountIdLines.get(lineIdx)?.systemKey ?? spec.accountSystemKey) !== SYSTEM_KEYS.BANK_ACCOUNT) {
+      if (spec.bankAccountId !== undefined) {
+        throw new ConvexError("A non-bank journal line cannot name a physical bank account.");
+      }
+      continue;
+    }
+    const bankId = spec.bankAccountId && ctx.db.normalizeId("bankAccounts", spec.bankAccountId);
+    if (!bankId) {
+      throw new ConvexError("A bank posting requires its physical bank account. Nothing was posted.");
+    }
+    const bank = await ctx.db.get("bankAccounts", bankId);
+    if (!bank || bank.orgId !== cmd.orgId || bank.currency.toUpperCase() !== currency) {
+      throw new ConvexError("The bank posting's physical account cannot be verified. Nothing was posted.");
+    }
+    bankIds.set(lineIdx, bank._id);
+  }
+
   validateBalance(ruleResult.lines);
 
-  // 8. Resolve account IDs from system keys and validate amounts
   const resolvedLines = await Promise.all(
     ruleResult.lines.map(async (spec, idx) => {
-      const accountId = await resolveSystemAccount(ctx, cmd.orgId, spec.accountSystemKey);
+      let accountId:Id<"chartOfAccounts">;
+      if(spec.openingSource){
+        if(spec.accountSystemKey !== undefined)throw new ConvexError("An opening source cannot override a native account.");
+        const draftId=ctx.db.normalizeId("openingBalanceDrafts",spec.openingSource.draftId);
+        const draft=draftId?await openingReader.parent(draftId):null;
+        const row=draft?.allocations?.find(row=>row.rowKey===spec.openingSource?.rowKey);
+        if(!draftId || !row || !isRemainingOpeningKind(row.kind))throw new ConvexError("The opening posting control cannot be verified.");
+        const basis=await requireOpeningSettlementBasis(ctx,cmd.orgId,{draftId,rowKey:row.rowKey},row.kind,openingReader);
+        if(basis.kind!=="AVAILABLE")throw new ConvexError("The opening posting control cannot be verified.");
+        accountId=basis.accountId;
+      }else if(spec.accountId!==undefined){
+        const proven=accountIdLines.get(idx);
+        if(!proven)throw new ConvexError("The posting account cannot be verified.");
+        accountId=proven._id;
+      }else{
+        if(!spec.accountSystemKey)throw new ConvexError("The posting account cannot be verified.");
+        accountId=await resolveSystemAccount(ctx,cmd.orgId,spec.accountSystemKey);
+      }
       assertValidMinorAmount(spec.debitMinor, `line ${idx + 1} debit`);
       assertValidMinorAmount(spec.creditMinor, `line ${idx + 1} credit`);
       return { ...spec, accountId, lineNumber: idx + 1 };
@@ -559,7 +587,7 @@ export async function postAccountingEvent(
 
   // 9. Create accounting event record
   const now = Date.now();
-  const payloadHash = reservedAuthority ? reservedPayloadHash : await simplePayloadHash(cmd.payload);
+  const payloadHash = await simplePayloadHash(cmd.payload);
 
   const eventId = await ctx.db.insert("accountingEvents", {
     orgId: cmd.orgId,
@@ -602,9 +630,9 @@ export async function postAccountingEvent(
   const journalNumber = `JE-${journalEntryId.toString().replace(/[^a-z0-9]/gi, "").slice(-10).toUpperCase()}`;
   await ctx.db.patch(journalEntryId, { journalNumber });
 
-  // 11. Create journal lines atomically, keeping each account's running
-  // balance snapshot (GL Phase 18) synchronously up to date so reports never
-  // need to re-scan this org's full posting history.
+  // 11. Create journal lines atomically, keeping each account's running balance snapshot (GL Phase 18) up to date in the same mutation.
+  // SCRUM-1057 3a: only a manual journal that passed requireEventPosting above is marked; never read from the payload.
+  const manual = cmd.eventType === MANUAL_JOURNAL_EVENT;
   for (const l of resolvedLines) {
     await ctx.db.insert("journalLines", {
       orgId: cmd.orgId,
@@ -620,7 +648,12 @@ export async function postAccountingEvent(
       vehicleId: (l.vehicleId || undefined) as Id<"vehicles"> | undefined,
       customerId: (l.customerId || undefined) as Id<"customers"> | undefined,
       salespersonId: (l.salespersonId || undefined) as Id<"users"> | undefined,
+      financeCompanyId: (l.financeCompanyId || undefined) as Id<"financeCompanies"> | undefined,
+      // SCRUM-27: a manual finance company's name, so its lines are attributable.
+      payerNameSnapshot: l.payerNameSnapshot || undefined,
+      bankAccountId: bankIds.get(l.lineNumber - 1),
       description: l.description,
+      ...(manual ? { manualJournal: true as const } : {}),
     });
     await incrementAccountSnapshot(ctx, {
       orgId: cmd.orgId,
@@ -629,6 +662,7 @@ export async function postAccountingEvent(
       periodId,
       debitMinor: l.debitMinor,
       creditMinor: l.creditMinor,
+      manual,
     });
   }
 

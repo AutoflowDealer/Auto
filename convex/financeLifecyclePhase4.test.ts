@@ -1,9 +1,20 @@
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { registerHandover } from "../test-utils/convexTest";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
+import { insertReceiptBank } from "../test-utils/financedDealFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 const MODULE_GLOB = import.meta.glob("./**/*.*s");
 
@@ -87,6 +98,7 @@ async function seedFinanceLifecycleDealer(tag = "fl4") {
       orgId,
       name: "Approver",
       permissions: [
+        "approve:requests",
         FINANCE_LIFECYCLE_PERMISSIONS.VIEW,
         FINANCE_LIFECYCLE_PERMISSIONS.REVIEW,
         FINANCE_LIFECYCLE_PERMISSIONS.APPROVE,
@@ -107,6 +119,8 @@ async function seedFinanceLifecycleDealer(tag = "fl4") {
       permissions: [
         FINANCE_LIFECYCLE_PERMISSIONS.VIEW,
         FINANCE_LIFECYCLE_PERMISSIONS.FINALIZE,
+        // SCRUM-407: finalizing a financed deal is an accountant's act.
+        FINANCE_LIFECYCLE_PERMISSIONS.CONFIRM_DISBURSEMENT,
         FINANCE_LIFECYCLE_PERMISSIONS.REGISTER_HANDOVER,
         FINANCE_LIFECYCLE_PERMISSIONS.REGISTER_EXPECTED_PAYMENT,
       ],
@@ -353,8 +367,8 @@ describe("Finance lifecycle Phase 4", () => {
     ).rejects.toThrow(/approve:finance_application/);
   });
 
-  test("finalizeDeal requires FINALIZE_FINANCED_DEAL permission", async () => {
-    const { t, orgId, salespersonId, customerId, asLimitedUser, asFinalizer } =
+  test("finalizeDeal requires CONFIRM_FINANCE_DISBURSEMENT permission (SCRUM-407: accountants only)", async () => {
+    const { t, orgId, salespersonId, customerId, asLimitedUser, asFinalizer, asSalesperson, asApprover } =
       await seedFinanceLifecycleDealer("finalize");
     const { applicationId } = await seedFinanceApplication(t, {
       orgId,
@@ -365,7 +379,7 @@ describe("Finance lifecycle Phase 4", () => {
 
     await expect(
       asLimitedUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId, applicationId })
-    ).rejects.toThrow(/finalize:financed_deal/);
+    ).rejects.toThrow(/confirm:finance_disbursement/);
 
     await registerHandover(asFinalizer, api, orgId, applicationId);
     await asFinalizer.mutation(api.applications.registerExpectedPayment, {
@@ -375,6 +389,7 @@ describe("Finance lifecycle Phase 4", () => {
       expectedDate: Date.now(),
     });
 
+    await confirmCashNoCosts({ salesperson: asSalesperson, approver: asApprover, api, orgId, applicationId });
     const saleId = await asFinalizer.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(),
       orgId,
       applicationId,
@@ -413,10 +428,16 @@ describe("Finance lifecycle Phase 4", () => {
       })
     ).rejects.toThrow(/confirm:finance_disbursement/);
 
+    // SCRUM-447 B1: confirming consumes a registered tender.
+    await t.run((ctx) =>
+      ctx.db.patch(applicationId, { expectedPaymentMethod: "BANK_TRANSFER", expectedPaymentDate: Date.now() })
+    );
     await asAccountant.mutation(api.applications.confirmDisbursement, { idempotencyKey: crypto.randomUUID(),
       orgId,
       applicationId,
       disbursedAmountMinor: 20_000_000,
+      // SCRUM-54: a BANK_TRANSFER receipt names the physical bank (JOD, the receivable's currency).
+      bankAccountId: await insertReceiptBank({ t, orgId, owner: { userId: salespersonId } }),
     });
 
     const app = await t.run((ctx) => ctx.db.get(applicationId));

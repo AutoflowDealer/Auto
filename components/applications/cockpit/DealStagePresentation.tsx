@@ -2,6 +2,28 @@ import { AlertTriangle, Ban, Check, CircleDot, Minus } from "lucide-react";
 import type { api } from "@/convex/_generated/api";
 
 /**
+ * The workflow enum is not user-facing copy. Rendered raw, the badge said
+ * "APPROVED" and the timeline said "PENDING_DOCS" on an otherwise fully Arabic
+ * screen — visible the moment it was rendered, and invisible to every test.
+ */
+const STATUS_LABEL: Record<string, string> = {
+  /** CASH only — `sales.status`, a different enum from the application's. */
+  PENDING: "SaleStatusPending",
+  COMPLETED: "SaleStatusCompleted",
+  DRAFT: "Draft",
+  PENDING_DOCS: "PendingDocs",
+  UNDER_REVIEW: "UnderReview",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+  CLOSED: "Closed",
+  CANCELLED: "Cancelled",
+};
+
+export function dealStatusLabelKey(status: string): string {
+  return STATUS_LABEL[status] ?? status;
+}
+
+/**
  * The cockpit's server-shaped read model, whichever query produced it.
  *
  * Pinned to the queries' return types rather than transcribed, so a field the
@@ -31,6 +53,7 @@ export const STAGE_STATE_KEY: Record<DealStageState, string> = {
   BLOCKED: "StageStateBlocked",
   PENDING: "StageStatePending",
   STOPPED: "StageStateStopped",
+  NOT_APPLICABLE: "StageStateNotApplicable",
 };
 
 /**
@@ -48,6 +71,10 @@ export const STAGE_NODE_CLASS: Record<DealStageState, string> = {
   COMPLETE: "border-border bg-card text-muted-foreground",
   PENDING: "border-border bg-card text-muted-foreground",
   STOPPED: "border-dashed border-border bg-card text-muted-foreground",
+  // Proven not to happen on this deal: quieter than PENDING (no fill, dotted
+  // ring, dimmer foreground) and never the success or the warning colour --
+  // nobody is claiming money arrived, and nobody is waiting on anything.
+  NOT_APPLICABLE: "border-dotted border-border bg-transparent text-muted-foreground/70",
 };
 
 const LIVE_STAGE_STATE: Record<DealStageState, boolean> = {
@@ -56,7 +83,19 @@ const LIVE_STAGE_STATE: Record<DealStageState, boolean> = {
   COMPLETE: false,
   PENDING: false,
   STOPPED: false,
+  NOT_APPLICABLE: false,
 };
+
+/**
+ * Whether the stage is over for the purpose of "is this deal finished".
+ * NOT_APPLICABLE counts: a stage the server PROVED will never happen is not
+ * outstanding work, so it must not hold a finished deal on the full rail. It is
+ * still not COMPLETE, and nothing that reads recorded evidence may treat it as
+ * such.
+ */
+export function isFinishedStageState(state: DealStageState): boolean {
+  return state === "COMPLETE" || state === "NOT_APPLICABLE";
+}
 
 /** Whether the state is the one the deal is ON — the node the eye must land on. */
 export function isLiveStageState(state: DealStageState): boolean {
@@ -66,6 +105,8 @@ export function isLiveStageState(state: DealStageState): boolean {
 const STAGE_NODE_GLYPH: Record<DealStageState, React.ReactNode | null> = {
   COMPLETE: <Check className="h-3.5 w-3.5" aria-hidden />,
   STOPPED: <Minus className="h-3.5 w-3.5" aria-hidden />,
+  // A dash reads as "skipped"; a crossed circle would read as "refused".
+  NOT_APPLICABLE: <Minus className="h-3.5 w-3.5" aria-hidden />,
   CURRENT: null,
   BLOCKED: null,
   PENDING: null,
@@ -80,6 +121,34 @@ export function stageNodeContent(state: DealStageState, index: number): React.Re
 }
 
 /**
+ * Each stage's i18n key. One map for every screen that names a stage — the
+ * cockpit's rail and focus row, and the Deals list's current-step column — so
+ * a step is never called two things.
+ */
+export const STAGE_LABEL_KEY: Record<string, string> = {
+  /** CASH only — the cash rail's anchor stage. */
+  SALE_AGREED: "StageSaleAgreed",
+  APPLICATION: "StageApplication",
+  CREDIT_DECISION: "StageCreditDecision",
+  APPRAISAL: "StageAppraisal",
+  GAP_RESOLUTION: "StageGapResolution",
+  APPROVED_PURCHASE: "StageApprovedPurchase",
+  DELIVERY_ACTIONS: "StageDeliveryActions",
+  /**
+   * The stage the backend already emits and this build is the first to name.
+   *
+   * Until now the map had no entry, so the rail fell through to `t(rawKey)` —
+   * covered only by a transitional dictionary entry under the raw key. This
+   * entry is what makes that crutch unnecessary going forward; it is
+   * deliberately NOT the signal to delete it — see the note on `DISBURSEMENT`
+   * in `lib/i18n/domains/sales.ts`.
+   */
+  DISBURSEMENT: "StageDisbursement",
+  HANDOVER: "StageHandover",
+  SETTLEMENT: "StageSettlement",
+};
+
+/**
  * The focus row's icon per state. Keyed rather than tested with a ternary
  * chain: the chain drew three SonarCloud findings, and its final `else`
  * silently absorbed any state it did not name.
@@ -90,4 +159,5 @@ export const STAGE_ICON: Record<DealStageState, React.ReactNode> = {
   BLOCKED: <AlertTriangle className="h-4 w-4 text-amber-600" />,
   CURRENT: <CircleDot className="h-4 w-4 text-primary" />,
   PENDING: <Minus className="h-4 w-4 text-muted-foreground/60" />,
+  NOT_APPLICABLE: <Minus className="h-4 w-4 text-muted-foreground/60" />,
 };

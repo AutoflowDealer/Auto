@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { DealCockpitData } from "./DealCockpit";
+import { commonAr, commonEn } from "@/lib/i18n/domains/common";
 
 const language = vi.hoisted(() => ({ locale: "ar" as "ar" | "en" }));
 
@@ -17,7 +18,7 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
     // Identity `t` so a MISSING translation shows up as its key rather than
     // silently rendering something plausible.
-    t: (key: string) => key,
+    t: (key: string) => rt11.disabled ? ((language.locale === "en" ? commonEn : commonAr) as Record<string, string>)[key] ?? key : key,
     isRtl: language.locale === "ar",
     locale: language.locale,
   }),
@@ -39,6 +40,10 @@ vi.mock("@/hooks/useCurrency", () => ({
 // defect the scale tests exist to catch.
 vi.mock("@/components/accounting/AccountingTabShared", () => ({
   scaleForCurrency: (code: string) => (code === "USD" ? 2 : 3),
+}));
+vi.mock("convex/react", async (importOriginal) => ({
+  ...await importOriginal<typeof import("convex/react")>(),
+  useQuery: () => undefined,
 }));
 
 import { DealCockpitView } from "./DealCockpit";
@@ -153,7 +158,13 @@ function dealFixture(overrides: Record<string, unknown> = {}): DealCockpitData {
 }
 
 function renderCockpit(deal: DealCockpitData | null | undefined = dealFixture()) {
-  return render(<DealCockpitView deal={deal} onRecordSupplierReceipt={async () => {}} />);
+  const view = render(<DealCockpitView deal={deal} onRecordSupplierReceipt={async () => {}} />);
+  // The rest of the deal sits behind "Deal details", `hidden` (out of the
+  // accessibility tree) while collapsed; these tests read what is in it, so
+  // they open it the way an operator does.
+  const toggle = screen.queryByTestId("deal-details-toggle");
+  if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  return view;
 }
 
 /**
@@ -241,7 +252,8 @@ describe("a corrupt moment in the header or essentials never loses the screen", 
     const header = screen.getByTestId("deal-header");
     expect(header.textContent).toContain("DealCockpitTitle");
     expect(header.textContent).toContain("LastUpdated: —");
-    expect(screen.getByText("DealOwner").parentElement?.textContent).toContain("—");
+    // Both copies of the identity strip (desktop + phone) say the same thing.
+    for (const owner of screen.getAllByText("DealOwner")) expect(owner.parentElement?.textContent).toContain("—");
     // The rest of the screen is intact, not a blank error boundary.
     expect(screen.getByText(/2,410/)).toBeTruthy();
   });
@@ -249,7 +261,7 @@ describe("a corrupt moment in the header or essentials never loses the screen", 
   test("a corrupt updatedAt alone is guarded too, without touching a valid createdAt", () => {
     renderCockpit(dealFixture({ updatedAt: Number.NaN }));
     expect(screen.getByTestId("deal-header").textContent).toContain("LastUpdated: —");
-    expect(screen.getByText("DealOwner").parentElement?.textContent).toMatch(/Jul 2026/);
+    for (const owner of screen.getAllByText("DealOwner")) expect(owner.parentElement?.textContent).toMatch(/يوليو 2026/);
   });
 });
 
@@ -303,17 +315,15 @@ describe("the headline figure", () => {
  * One screen now shows two genuinely different kinds of money. A financed
  * deal's headline is a MANAGEMENT figure built on a spread that appears on no
  * invoice — it must always carry its qualifier and must never be posted. A cash
- * deal's is an ordinary accounting result that reconciles to the GL — stamping
- * "estimated, never posted" on it would be a false statement about a real
- * accounting figure, and it is the failure this whole polymorphic design exists
- * to prevent.
+ * deal's management net deducts showroom expenses and commissions from the
+ * accounting margin. It is not an estimate and does not claim GL reconciliation.
  *
  * These assert the qualifier's PRESENCE on one and its ABSENCE on the other, in
  * both directions, because a test that only checked the financed side would pass
  * happily against a screen that badged everything.
  */
 function cashDealFixture(overrides: Record<string, unknown> = {}): DealCockpitData {
-  return dealFixture({
+  const fixture = dealFixture({
     dealKind: "CASH",
     dealRef: "sale_7731",
     applicationId: null,
@@ -366,6 +376,32 @@ function cashDealFixture(overrides: Record<string, unknown> = {}): DealCockpitDa
     },
     ...overrides,
   });
+  if (fixture.money !== null) {
+    const profit = fixture.money.profit;
+    if (profit.available && profit.basis !== "ACCOUNTING_RESULT") {
+      throw new Error("Cash fixture requires an accounting margin");
+    }
+    // These scenarios have recorded zero showroom expenses and commissions.
+    // Keep each override's lines and refusal reason in the new server field.
+    fixture.money = {
+      ...fixture.money,
+      managementNetProfit: profit.available
+        ? {
+            available: true,
+            basis: "MANAGEMENT_NET",
+            amountMinor: profit.amountMinor,
+            currency: profit.currency,
+            postable: false,
+            lines: [
+              ...profit.lines,
+              { key: "PREPARATION_EXPENSES", sign: -1, amountMinor: 0 },
+              { key: "COMMISSIONS", sign: -1, amountMinor: 0 },
+            ],
+          }
+        : profit,
+    };
+  }
+  return fixture;
 }
 
 describe("a cash headline and a financed headline cannot be confused", () => {
@@ -375,7 +411,7 @@ describe("a cash headline and a financed headline cannot be confused", () => {
     expect(screen.getByText("ManagementFigureNote")).toBeTruthy();
   });
 
-  test("the CASH headline carries NO estimate badge and NO management-figure note", () => {
+  test("the CASH management net carries NO estimate badge and does carry its management-figure note", () => {
     renderCockpit(cashDealFixture());
 
     // The amount is still shown — this is not "the figure is withheld".
@@ -383,11 +419,10 @@ describe("a cash headline and a financed headline cannot be confused", () => {
     // fixture, and the point here is that the headline renders at all.
     expect(screen.getAllByText(/3,000/).length).toBeGreaterThan(0);
 
-    // ...but nothing on the screen may describe it as an estimate or as a
-    // number that is never posted. It is a real accounting result.
+    // Cash net is a management figure without a financing estimate badge.
     expect(screen.queryByText("ProfitEstimatedAwaitingSettlement")).toBeNull();
     expect(screen.queryByText("ProfitActualUnpostable")).toBeNull();
-    expect(screen.queryByText("ManagementFigureNote")).toBeNull();
+    expect(screen.getByText("ManagementFigureNote")).toBeTruthy();
   });
 
   test("a cash deal whose earnings were never recorded refuses rather than showing zero", () => {
@@ -456,7 +491,7 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
   function summaryTile(labelKey: string): string | null {
     const label = screen
       .queryAllByText(labelKey)
-      .find((el) => el.tagName === "P" && el.closest("details") === null);
+      .find((el) => el.tagName === "P" && el.closest("details, [hidden]") === null);
     return label?.parentElement?.textContent ?? null;
   }
 
@@ -538,7 +573,7 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
     );
     const tiles = screen
       .getAllByText(/^Line/)
-      .filter((el) => el.tagName === "P" && el.closest("details") === null)
+      .filter((el) => el.tagName === "P" && el.closest("details, [hidden]") === null)
       .map((el) => el.textContent);
     expect(tiles).toEqual([
       "LineApprovedPurchase",
@@ -589,7 +624,7 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
     ];
     // Tiles: one per line, server order, zeros spelled with their sign.
     const tiles = Array.from(container.querySelectorAll("p"))
-      .filter((el) => served.includes(el.textContent ?? "") && el.closest("details") === null)
+      .filter((el) => served.includes(el.textContent ?? "") && el.closest("details, [hidden]") === null)
       .map((el) => el.textContent);
     expect(tiles).toEqual(served);
     expect(summaryTile("LineCustomerPlannedToDealer")).toMatch(/LineCustomerPlannedToDealer0 د\.أ/);
@@ -702,17 +737,22 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
     expect(screen.getByRole("heading", { name: "DealPartiesHeading" })).toBeTruthy();
   });
 
-  test("an available accounting result with NO lines says the breakdown is unavailable, never 'not recorded'", () => {
+  test("an available management net with NO lines says the breakdown is unavailable, never 'not recorded'", () => {
     // The headline is real and served; only its working is absent. "Not
     // recorded" would claim the sale price was never entered.
-    renderCockpit(
-      cashDealFixture({
-        money: {
-          ...cashDealFixture().money,
-          profit: { ...cashDealFixture().money!.profit, lines: [] },
-        },
-      })
-    );
+    const deal = cashDealFixture();
+    if (deal.money === null || !("managementNetProfit" in deal.money)) {
+      throw new Error("Cash fixture requires management net");
+    }
+    deal.money.managementNetProfit = {
+      available: true,
+      basis: "MANAGEMENT_NET",
+      amountMinor: 3_000 * SCALE,
+      currency: "JOD",
+      postable: false,
+      lines: [],
+    };
+    renderCockpit(deal);
     expect(screen.getAllByText(/3,000/).length).toBeGreaterThan(0);
     expect(screen.getAllByText("ProfitBreakdownUnavailable").length).toBeGreaterThan(0);
     expect(screen.queryByText("NotRecorded")).toBeNull();
@@ -810,8 +850,10 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
       expect(summaryTile("LineSalePrice")).toMatch(/LineSalePrice20,000 د\.أ/);
       expect(screen.queryByText("ProfitBreakdownUnavailable")).toBeNull();
       // The tile selector the unavailable cases assert EMPTY does find tiles
-      // when there are some: three line tiles and the supplier's party tile.
-      expect(moneyTiles(container)).toHaveLength(4);
+      // when there are some: five line tiles and the supplier's party tile.
+      expect(moneyTiles(container)).toHaveLength(6);
+      expect(summaryTile("LinePreparationExpenses")).toMatch(/− 0 د\.أ/);
+      expect(summaryTile("DealCommissionsTotal")).toMatch(/− 0 د\.أ/);
     });
   });
 
@@ -1644,8 +1686,11 @@ describe("the current stage has exactly one working surface, beneath the rail", 
       />
     );
 
-    // Rail node + panel heading, and nothing else names the stage.
-    expect(screen.getAllByText("StageHandover")).toHaveLength(2);
+    // Rail node + panel heading, and nothing else names the stage -- bar the
+    // phone-only "Step N of M" bar (O4), which is the rail folded, not a third card.
+    expect(
+      screen.getAllByText("StageHandover").filter((node) => !node.closest('[data-testid="deal-mobile-stepbar"]'))
+    ).toHaveLength(2);
     expect(screen.queryByText("NextStepHeading")).toBeNull();
     // The rail marks exactly the stage the panel is working.
     const rail = screen.getByTestId("deal-stage-rail");
@@ -1655,8 +1700,8 @@ describe("the current stage has exactly one working surface, beneath the rail", 
     const focus = screen.getByTestId("deal-next-step");
     expect(focus.textContent).toContain("StageHandover");
     expect(focus.textContent).toContain("RegisterHandoverAction");
-    // The rail is a readout: no button lives on it.
-    expect(rail.querySelector("button")).toBeNull();
+    // UX4 (O3): each node is a real button that selects a step to LOOK at.
+    expect(rail.querySelectorAll("button").length).toBeGreaterThan(0);
     // Exactly one recommended CTA on the whole screen.
     expect(screen.getAllByRole("button", { name: "RegisterHandoverAction" })).toHaveLength(1);
   });
@@ -1703,25 +1748,25 @@ describe("the current stage has exactly one working surface, beneath the rail", 
     );
     // The ACCESSIBLE NAME of each node carries label, state, owner and
     // blocker — asserted through the role, not by scraping text content.
-    const items = within(screen.getByTestId("deal-stage-rail")).getAllByRole("listitem");
+    const items = within(screen.getByTestId("deal-stage-rail")).getAllByRole("button");
     expect(items).toHaveLength(4);
     expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("listitem", {
+      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
         name: /StageApplication.*StageStateComplete.*StageOwnerDealership/,
       })
     ).toBeTruthy();
     expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("listitem", {
+      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
         name: /StageCreditDecision.*StageStateBlocked.*StageOwnerFinanceCompany.*BlockerAwaitingCreditDecision/,
       })
     ).toBeTruthy();
     expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("listitem", {
+      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
         name: /StageHandover.*StageStatePending.*StageOwnerDealership/,
       })
     ).toBeTruthy();
     expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("listitem", {
+      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
         name: /StageSettlement.*StageStateStopped/,
       })
     ).toBeTruthy();
@@ -1832,6 +1877,19 @@ describe("the live step leads to the documents it is waiting on", () => {
     expect(screen.queryByTestId("deal-go-to-documents")).toBeNull();
   });
 
+  // SCRUM-417 UX1 (S3): the container's verdict on whether THIS caller can act
+  // on documents. False withholds the passive link; true (and absent) keeps it.
+  test("no link when the container says the caller cannot act on documents", () => {
+    render(<DealCockpitView deal={dealFixture()} documentsActionable={false} onRecordSupplierReceipt={async () => {}} />);
+    expect(screen.getByTestId("deal-next-step").textContent).toContain("BlockerDocumentsIncomplete");
+    expect(screen.queryByTestId("deal-go-to-documents")).toBeNull();
+  });
+
+  test("CONTROL -- the link stays when the caller can act on documents", () => {
+    render(<DealCockpitView deal={dealFixture()} documentsActionable onRecordSupplierReceipt={async () => {}} />);
+    expect(screen.getByTestId("deal-go-to-documents")).toBeTruthy();
+  });
+
   test("no link, and no tabs, when the deal has no documents to go to", () => {
     renderCockpit(dealFixture({ documents: [] }));
     expect(screen.queryByTestId("deal-lower-tabs")).toBeNull();
@@ -1860,13 +1918,39 @@ describe("last updated on a phone", () => {
     );
     expect(headerStamp?.className).toMatch(/(^|\s)hidden(\s|$)/);
     expect(headerStamp?.className).toContain("sm:inline");
-    const cell = screen.getByTestId("deal-essentials-last-updated");
+    // The phone copy of the strip is the one visible below md; scope to it.
+    const cell = within(screen.getByTestId("deal-identity-mobile")).getByTestId("deal-essentials-last-updated");
     expect(cell.className).toContain("sm:hidden");
-    expect(cell.textContent).toMatch(/LastUpdated.*Aug 2026/);
+    expect(cell.textContent).toMatch(/LastUpdated.*أغسطس 2026/);
   });
 
   test("the essentials copy keeps the calm dash for a corrupt moment", () => {
     renderCockpit(dealFixture({ createdAt: Number.NaN, updatedAt: undefined }));
-    expect(screen.getByTestId("deal-essentials-last-updated").textContent).toContain("—");
+    expect(
+      within(screen.getByTestId("deal-identity-mobile")).getByTestId("deal-essentials-last-updated").textContent
+    ).toContain("—");
   });
+});
+
+
+// Historical UI mechanics keep these doors open; RT11 tests below use the REAL shipped switch.
+const rt11 = vi.hoisted(() => ({ disabled: false }));
+vi.mock("@/convex/utils/rt11DoorContainment", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/convex/utils/rt11DoorContainment")>();
+  return { ...original, isRt11DoorDisabled: (code: import("@/convex/utils/rt11DoorContainment").Rt11DoorCode) => rt11.disabled && original.isRt11DoorDisabled(code) };
+});
+afterEach(() => { rt11.disabled = false; });
+
+test("RT11 supplier advice correction stays disabled with a localized reason", () => {
+  rt11.disabled = true;
+  for (const locale of ["en", "ar"] as const) {
+    language.locale = locale;
+    render(<DealCockpitView deal={dealFixture({ settlementAdviceDiscrepancy: DISCREPANCY })} canCorrectAdvice onCorrectSettlementAdvice={async () => {}} onRecordSupplierReceipt={async () => {}} />);
+    const button = screen.getByRole("button", { name: "CorrectSettlementAdvice" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText((locale === "en" ? commonEn : commonAr).ServerError_SUPPLIER_ADVICE_AMENDMENT_PILOT_DISABLED)).toBeTruthy();
+    fireEvent.click(button);
+    expect(screen.queryByLabelText("SettlementAdviceAmountLabel")).toBeNull();
+    cleanup();
+  }
 });

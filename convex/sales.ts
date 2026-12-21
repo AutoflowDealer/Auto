@@ -1,10 +1,13 @@
+import { cashAccountingProfit } from "./utils/cashDealFigures";
 import { v, ConvexError } from "convex/values";
+import { assertRt11DoorAllowed } from "./utils/rt11DoorContainment";
 import { query, MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { Doc, Id, TableNames } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import { paginationOptsValidator } from "convex/server";
-import { requireTenantAuth } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
+import { canReadVehicleCost, projectOptionalVehicleForRole } from "./utils/vehicleCostVisibility";
 import { notifyManagers, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
 import { validateInput } from "./utils/validation";
@@ -17,41 +20,73 @@ import {
   consignedSettlementRouteValidator,
   isConsignedAgentSale,
   recordedConsignedMargin,
+  recordedFinancedConsideration,
+  recordedFinancedNetRevenue,
   recordedSupplierEntitlement,
   recordedSupplierGrossReceipt,
   saleIsAgentSale,
 } from "./utils/vehicleOwnership";
 import {
-  deriveAccountingProfit,
   deriveCashDealStages,
   obligationFromRow,
   positionForObligation,
   supplierReceiptActionability,
+  pricingSnapshotsEqual,
+  settlementIsComplete,
+  type CockpitShortfall,
   type ObligationState,
   type SupplierClaimStatus,
 } from "./utils/financingEconomics";
-import { deriveCommissionStatus, isCommissionOwed } from "./utils/commission";
+import { resolveCustomerInvoicePosition, toCockpitCustomerInvoice, type CustomerInvoicePosition } from "./utils/customerInvoiceObligation";
+import { deriveCommissionStatus } from "./utils/commission";
+import { commissionPage, makeDocCache } from "./utils/saleCommissionPage";
+import { getSaleDetail } from "./utils/saleDetail";
+import { projectSaleRow } from "./utils/saleRowProjection";
 import { auditLog } from "./financialAudit";
-import { completeExistingSale, completeSale, completeSalesForLineItems, computeAutoCommissionAmount, createDraftSale, CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN } from "./utils/saleCompletion";
+import { writeAuditLog } from "./utils/auditLog";
+import { effectiveCommissionMode, isAutoCommissionMode } from "./utils/commissionMode";
+import { classifySaleTimeCredits, customerBilledLinesMinor, sumBilledLinesMinor } from "./utils/saleBilling";
+import { assertActorMayCompleteConsignedSale, completeExistingSale, completeSale, completeSalesForLineItems, computeAutoCommissionAmount, createDraftSale, financedMarginOf, CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN, COMMISSION_BASE_UNUSABLE_RECALC_CODE, type CommissionBase } from "./utils/saleCompletion";
 import { cancelCompletedSaleOperationalRecords } from "./utils/saleCancellation";
+import { assertNoSaleLinkedLegacyReceivable } from "./utils/saleDebtContainment";
+import { isForwardPlanVersion, planVersionOf } from "./utils/financedSalePostingPlan";
+import { deriveForwardState, forwardCancelRefusal } from "./utils/financeCompanyForward";
 import { runWithIdempotency } from "./utils/idempotency";
+import { assertStoredDraftDealIdentity } from "./utils/quotedCommercialDeal";
+import { DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED, refuseDepositOtherTreatment } from "./utils/depositOtherContainment";
+import { assertCashDraftCarriesNoExtras, assertCashSaleCarriesNoExtras } from "./utils/cashSalePilotGate";
 import { assertDifferentActors } from "./utils/financialGuards";
 import { throwAppError, AppErrorCode } from "./utils/errors";
+import { assertCustomerCreditPayoutAllowed } from "./utils/customerCreditPayoutContainment";
+import { saleHasActiveDealUnwind } from "./utils/dealUnwindGuard";
+import { commissionHeldForUnsettledBalance } from "./utils/commissionBalanceHold";
+import { billOfSaleUnavailable, type BillOfSaleEconomics } from "./utils/billOfSaleTypes";
+import { DEAL_UNWIND_MESSAGES } from "./utils/dealUnwindMessages";
+import { assertFinancedSaleHasDeal, assertOperatedDealMode } from "./utils/dealModes";
 import { getOrgCurrency, hookCommissionAccrued, hookCommissionAdjusted, hookCommissionPaid, hookSaleCancelled, isPostableNow, reverseCommissionForSale, commissionAccountingDate, commissionAccrualStrandedReason, commissionEntriesOutstandingStatus, hasCommissionAccrual, recognizedCommissionMinor, safeAdjustmentSeq, MAX_COMMISSION_ADJUSTMENTS } from "./accounting/workflowHooks";
 import { normalizePaymentMethod, paymentMethodValidator } from "./utils/paymentMethods";
 import { depositMethodValidator } from "./utils/depositRecording";
 import {
   toMinorUnits,
   fromMinorUnits,
+  isValidMinorAmount,
   assertFiniteNumber,
-  toMinorSameCurrencyOrUndefined,
+  assertMajorAmountRepresentable,
   outstandingMinorFromMajor,
 } from "./utils/money";
 import { allocatedDepositForVehicle } from "./utils/depositAllocation";
+import { pendingDepositResolution, resolveSettlement } from "./applications";
 import { planDepositSettlementApplication } from "./utils/depositSettlementPlan";
 import { checkPostingAllowed } from "./accountingPeriods";
-import { hasVerifiedFinancingApplication } from "./utils/financingProvenance";
+import { applicationProvesFinancing, hasVerifiedFinancingApplication } from "./utils/financingProvenance";
 import { assertFinancedDepositsSurviveParentReversal } from "./utils/depositApplications";
+import { projectDealVehicleProfile } from "./utils/dealVehicleProfile";
+import { planSaleInvoiceReceiptReversal } from "./accounting/invoiceReceiptActivation";
+import { assertCashDraftHasNoAccountingHistory, assertCashDraftRevision, cashDraftCorrectionReason, isStandaloneCashDraft, validateCashDraftIdentity } from "./utils/cashDraftCorrection";
+import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
+import { disposeActiveSaleInvoiceReceipts } from "./accounting/invoiceReceiptDisposition";
+import { withDealManagementCosts } from "./utils/dealManagementNet";
+import { loadProfitCommissions, loadShowroomExpenses } from "./utils/dealProfitReads";
 
 // ─── Validators ──────────────────────────────────────────────────────────────
 
@@ -88,9 +123,35 @@ const depositResolutionValidator = v.object({
   // Required for REFUND_TO_CUSTOMER: the deposit's own recorded method may be
   // OTHER, which the release path refuses because it cannot be paid out.
   refundMethod: v.optional(depositMethodValidator),
+  bankAccountId: v.optional(v.id("bankAccounts")),
 });
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
+
+/** Read-only customer-credit evidence for the completed cash-sale cancel form. */
+export const cancellationReceiptStatus = query({
+  args: { orgId: v.id("organizations"), saleId: v.id("sales") },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    const sale = await requireOwnedRow(ctx, args.orgId, "sales", args.saleId);
+    if (sale.isDeleted || sale.status !== "COMPLETED" || sale.applicationId) {
+      return { customerReceiptMinor: 0, currency: null, blocked: true };
+    }
+    try {
+      const plan = await planSaleInvoiceReceiptReversal(ctx, args.orgId, sale);
+      const currencies = new Set(plan.applications.map((row) => row.application.currency.toUpperCase()));
+      if (currencies.size > 1) return { customerReceiptMinor: 0, currency: null, blocked: true };
+      return {
+        customerReceiptMinor: plan.totalMinor,
+        currency: plan.applications[0]?.application.currency ?? null,
+        blocked: false,
+      };
+    } catch (error) {
+      console.error("Could not preview sale cancellation receipt state", error);
+      return { customerReceiptMinor: 0, currency: null, blocked: true };
+    }
+  },
+});
 
 /**
  * Lists all sales for an organization, hydrated with related data.
@@ -103,39 +164,60 @@ export const list = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
 
-    let pageResult;
-
-    if (args.salespersonId) {
-      pageResult = await ctx.db
-        .query("sales")
-        .withIndex("by_org_salesperson", (q) =>
-          q.eq("orgId", args.orgId).eq("salespersonId", args.salespersonId!)
-        )
-        .filter((q) => q.neq(q.field("isDeleted"), true))
-        .paginate(args.paginationOpts);
-    } else {
-      pageResult = await ctx.db
-        .query("sales")
-        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-        .filter((q) => q.neq(q.field("isDeleted"), true))
-        .paginate(args.paginationOpts);
-    }
+    const salespersonId = args.salespersonId;
+    // Native paginate over the isDeleted index keeps reactive page ends pinned.
+    // Newest first, like the Deals page that reads it (SCRUM-603). Inside the
+    // `.lt("isDeleted", true)` range isDeleted is unset for every live sale
+    // because the schema forbids `false` (D-28). So descending index order is
+    // creation order.
+    const pageResult = await (salespersonId
+      ? ctx.db
+          .query("sales")
+          .withIndex("by_org_salesperson_deleted", (q) =>
+            q.eq("orgId", args.orgId).eq("salespersonId", salespersonId).lt("isDeleted", true)
+          )
+      : ctx.db
+          .query("sales")
+          .withIndex("by_org_deleted", (q) => q.eq("orgId", args.orgId).lt("isDeleted", true))
+    )
+      .order("desc")
+      .paginate(args.paginationOpts);
 
     const page = await Promise.all(
       pageResult.page.map(async (sale) => {
-        // Fetch the three hydration reads together — they are independent, and
-        // awaiting them in sequence made each row cost three round trips
+        // Fetch the four hydration reads together — they are independent, and
+        // awaiting them in sequence made each row cost four round trips
         // instead of one.
-        const [vehicle, customer, salesperson] = await Promise.all([
+        const [vehicle, customer, salesperson, application] = await Promise.all([
           ctx.db.get(sale.vehicleId),
           ctx.db.get(sale.customerId),
           ctx.db.get(sale.salespersonId),
+          sale.applicationId ? ctx.db.get(sale.applicationId) : null,
         ]);
+        // The Deals page pages sales and applications independently, newest
+        // first, so a recently finalized deal can arrive as this sale while its
+        // older application sits on a page not yet loaded. The queue state is
+        // the APPLICATION's (an unpaid financier receipt, a held deposit), so
+        // the sale carries the facts that rule reads (Codex SCRUM-603-1). Only
+        // from this org's own application.
+        const linkedApplication =
+          application && application.orgId === args.orgId
+            ? {
+                status: application.status,
+                companyId: application.companyId,
+                disbursedAt: application.disbursedAt,
+                supplierSettlementRoute: application.supplierSettlementRoute,
+                hasPendingDepositResolution: await pendingDepositResolution(ctx, application),
+              }
+            : undefined;
 
         return {
-          ...sale,
+          // Allowlist projection (SCRUM-766 PR-C, ACC-10): the supplier concession is a
+          // FINANCE-tier figure and `view:sales` alone must not carry it.
+          ...projectSaleRow(sale, role),
+          linkedApplication,
           vehicleSummary: vehicle
             ? `${vehicle.year} ${vehicle.make} ${vehicle.model}`
             : "Unknown",
@@ -147,7 +229,7 @@ export const list = query({
         };
       })
     );
-    
+
     return { ...pageResult, page };
   },
 });
@@ -161,6 +243,41 @@ export const get = query({
     saleId: v.id("sales"),
   },
   handler: async (ctx, args) => {
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+
+    const sale = await requireOwnedRow(ctx, args.orgId, "sales", args.saleId).catch((error: unknown) => {
+      if (!(error instanceof ConvexError)) throw error;
+      throwAppError(AppErrorCode.SALE_NOT_FOUND, "Sale not found in this organization.");
+    });
+    if (sale.isDeleted) {
+      throwAppError(AppErrorCode.SALE_NOT_FOUND, "Sale not found in this organization.");
+    }
+
+    return getSaleDetail(ctx, sale, role);
+  },
+});
+
+/**
+ * SCRUM-258 / SCRUM-504. The ONLY source of the totals printed on a Bill of Sale.
+ *
+ * Invariant: every figure comes from server-authoritative sale/customer
+ * economics — for CASH the ledger receivable and its ledger-backed credits, for
+ * FINANCED the customer's server-priced quote snapshot — and never from a
+ * caller-supplied value (`sales.loanAmount`, `sales.downPayment`, `apr`) and never
+ * from a finance-approval-tier amount (G, gap, allocation, funding composition,
+ * or anything on the finance application beyond identity/linkage). When no
+ * authoritative source exists the answer is UNAVAILABLE, never a number and
+ * never 0.
+ *
+ * A pure query: it writes nothing and repairs nothing. Missing or inconsistent
+ * data fails closed.
+ */
+export const getBillOfSaleEconomics = query({
+  args: {
+    orgId: v.id("organizations"),
+    saleId: v.id("sales"),
+  },
+  handler: async (ctx, args): Promise<BillOfSaleEconomics> => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
 
     const sale = await ctx.db.get(args.saleId);
@@ -168,17 +285,152 @@ export const get = query({
       throwAppError(AppErrorCode.SALE_NOT_FOUND, "Sale not found in this organization.");
     }
 
-    const vehicle = await ctx.db.get(sale.vehicleId);
-    const customer = await ctx.db.get(sale.customerId);
-    const salesperson = await ctx.db.get(sale.salespersonId);
+    // A pending or cancelled sale has no official figures.
+    if (sale.status !== "COMPLETED") return billOfSaleUnavailable("NOT_COMPLETED");
+
+    const isCash =
+      sale.financingType === "CASH" ||
+      (sale.financingType === undefined && sale.applicationId === undefined);
+
+    if (isCash) {
+      if (!sale.canonicalReceivableDocumentId) return billOfSaleUnavailable("NO_RECEIVABLE");
+      const receivable = await ctx.db.get(sale.canonicalReceivableDocumentId);
+      if (
+        !receivable ||
+        receivable.orgId !== sale.orgId ||
+        receivable.sourceType !== "sales" ||
+        receivable.sourceId !== sale._id ||
+        !isValidMinorAmount(receivable.originalAmountMinor)
+      ) {
+        return billOfSaleUnavailable("NO_RECEIVABLE");
+      }
+      const currency = receivable.currency;
+      if (currency !== (await getOrgCurrency(ctx, sale.orgId))) {
+        return billOfSaleUnavailable("CURRENCY_MISMATCH");
+      }
+
+      // The itemisation is the completion's own billing rule applied to the
+      // stored sale row, and it must foot to the ledger receivable. On a
+      // consigned direct-to-supplier sale the vehicle is NOT billed, so printing
+      // the sale price above a ledger total would not foot.
+      const vehicle = await ctx.db.get(sale.vehicleId);
+      if (!vehicle) {
+        console.error(`getBillOfSaleEconomics: vehicle missing for sale ${sale._id}`);
+        return billOfSaleUnavailable("DOES_NOT_FOOT");
+      }
+      const lines = customerBilledLinesMinor({
+        salePrice: sale.salePrice,
+        taxAmount: sale.taxAmount,
+        dealerFees: sale.dealerFees,
+        warrantySold: sale.warrantySold,
+        gapSold: sale.gapSold,
+        currency,
+        isSourced: vehicle.sourceType === "SOURCED",
+        settlementRoute: consignedSettlementRoute(sale),
+      });
+      if (sumBilledLinesMinor(lines) !== receivable.originalAmountMinor) {
+        console.error(`getBillOfSaleEconomics: cash itemisation does not foot for sale ${sale._id}`);
+        return billOfSaleUnavailable("DOES_NOT_FOOT");
+      }
+
+      // Credits come from the LEDGER allocations, never the sale row.
+      const credits = await classifySaleTimeCredits(ctx, sale, receivable);
+      if (!credits.ok) return billOfSaleUnavailable(credits.reason);
+
+      const balanceDueMinor = receivable.originalAmountMinor - credits.tradeInMinor - credits.depositsMinor;
+      if (!Number.isSafeInteger(balanceDueMinor) || balanceDueMinor < 0) {
+        console.error(`getBillOfSaleEconomics: negative balance for sale ${sale._id}`);
+        return billOfSaleUnavailable("NEGATIVE_BALANCE");
+      }
+
+      const major = (minor: number) => fromMinorUnits(minor, currency);
+      return {
+        kind: "CASH",
+        currency,
+        vehicle: major(lines.vehicle),
+        taxes: major(lines.taxes),
+        dealerFees: major(lines.dealerFees),
+        warranty: major(lines.warranty),
+        gap: major(lines.gap),
+        vehicleSettledWithSupplier: lines.vehicleSettledWithSupplier,
+        totalBilled: major(receivable.originalAmountMinor),
+        tradeInCredit: major(credits.tradeInMinor),
+        depositsApplied: major(credits.depositsMinor),
+        balanceDue: major(balanceDueMinor),
+      };
+    }
+
+    if (sale.financingType !== "FINANCED") return billOfSaleUnavailable("NOT_SUPPORTED");
+
+    // FINANCED. The application is read for IDENTITY and LINKAGE only.
+    if (!sale.applicationId || !sale.quoteId) return billOfSaleUnavailable("LINK_MISMATCH");
+    const application = await ctx.db.get(sale.applicationId);
+    if (application === null || !applicationProvesFinancing(application, sale)) {
+      return billOfSaleUnavailable("LINK_MISMATCH");
+    }
+    if (application.quoteId !== sale.quoteId) return billOfSaleUnavailable("LINK_MISMATCH");
+
+    const quote = await ctx.db.get(application.quoteId);
+    if (!quote || quote.orgId !== sale.orgId) return billOfSaleUnavailable("LINK_MISMATCH");
+
+    if ((quote.vehicleItems?.length ?? 0) > 1) return billOfSaleUnavailable("MULTI_VEHICLE");
+    if (quote.vehicleId !== sale.vehicleId) return billOfSaleUnavailable("VEHICLE_MISMATCH");
+
+    // SCRUM-258 S258-01. The printed figures come from the snapshot FROZEN on the
+    // finance application (`financeApplications` is a financial table: the
+    // generic admin edit is refused). `quotes` is a financial table too (SCRUM-528), so the quote
+    // copy is only a cross-check, a backstop against direct-DB drift: any disagreement is UNAVAILABLE.
+    const snapshot = application.customerQuotePricingSnapshot;
+    if (!snapshot) return billOfSaleUnavailable("NO_PRICING_SNAPSHOT");
+    if (!pricingSnapshotsEqual(snapshot, quote.customerQuotePricingSnapshot)) {
+      console.error(`getBillOfSaleEconomics: quote snapshot disagrees with the application for sale ${sale._id}`);
+      return billOfSaleUnavailable("SNAPSHOT_MISMATCH");
+    }
+
+    const orgCurrency = await getOrgCurrency(ctx, sale.orgId);
+    if (snapshot.currency !== orgCurrency) return billOfSaleUnavailable("CURRENCY_MISMATCH");
+
+    const figures = [
+      snapshot.vehiclePrice,
+      snapshot.downPayment,
+      snapshot.executionFees,
+      snapshot.commission,
+      snapshot.totalFinancedAmount,
+      snapshot.termMonths,
+    ];
+    if (!figures.every((n) => Number.isFinite(n))) return billOfSaleUnavailable("NO_PRICING_SNAPSHOT");
+
+    // Same rule as `calculateUnifiedMurabaha`: when the commission is carried in
+    // the debt it is added flat to the contract value, NOT to the financed base.
+    const capitalisedCommission = snapshot.includesCommissionInDebt ? 0 : snapshot.commission;
+    const footed =
+      snapshot.vehiclePrice - snapshot.downPayment + snapshot.executionFees + capitalisedCommission;
+    if (Math.abs(footed - snapshot.totalFinancedAmount) > 0.005) {
+      console.error(
+        `getBillOfSaleEconomics: itemisation does not foot for sale ${sale._id} (${footed} vs ${snapshot.totalFinancedAmount})`
+      );
+      return billOfSaleUnavailable("DOES_NOT_FOOT");
+    }
+
+    // A manual finance company quote with no stated rate priced at 0 by default:
+    // that 0 is an absence, not a rate, and must never print as "0%". Read from the
+    // application's frozen copy (mode and manual rate at submission), never the
+    // mutable quote. Fail-safe: an unknown mode hides the rate rather than print it.
+    const rateNotStated =
+      application.quoteModeAtSubmission === undefined ||
+      (application.quoteModeAtSubmission === "MANUAL_FINANCE_COMPANY" &&
+        application.manualFinanceSnapshot?.profitRate === undefined);
 
     return {
-      ...sale,
-      vehicle,
-      customer,
-      salesperson: salesperson
-        ? { _id: salesperson._id, name: salesperson.name, email: salesperson.email }
-        : null,
+      kind: "FINANCED",
+      currency: snapshot.currency,
+      vehiclePrice: snapshot.vehiclePrice,
+      downPayment: snapshot.downPayment,
+      executionFees: snapshot.executionFees,
+      capitalisedCommission,
+      amountFinanced: snapshot.totalFinancedAmount,
+      termMonths: snapshot.termMonths,
+      flatAnnualProfitRatePercent: rateNotStated ? null : snapshot.profitRate,
     };
   },
 });
@@ -223,7 +475,7 @@ export const getSaleTrail = query({
     saleId: v.id("sales"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
 
     const sale = await ctx.db.get(args.saleId);
     if (!sale || sale.isDeleted || sale.orgId !== args.orgId) {
@@ -295,8 +547,8 @@ export const getSaleTrail = query({
     const commissionPaidByUser = sale.commissionPaidBy ? await ctx.db.get(sale.commissionPaidBy) : null;
 
     return {
-      sale,
-      vehicle,
+      sale: projectSaleRow(sale, role),
+      vehicle: projectOptionalVehicleForRole(vehicle, role),
       customer,
       salespersonName: salesperson?.name ?? salesperson?.email ?? "Unknown",
       lead: lead ? { _id: lead._id, stage: lead.stage } : null,
@@ -309,8 +561,16 @@ export const getSaleTrail = query({
       commissionJournalEntry: commissionJournalEntry
         ? { _id: commissionJournalEntry._id, journalNumber: commissionJournalEntry.journalNumber, postedAt: commissionJournalEntry.postedAt, status: commissionJournalEntry.status }
         : null,
+      // SCRUM-886: on a THROUGH_DEALERSHIP consigned sale `amountDue` IS the supplier entitlement (the
+      // vehicle's frozen cost), so the amount is COST tier like `consignedSupplierEntitlementMinor`: absent,
+      // never zeroed, for a caller without view:cost_price. Who is owed and the status are not cost.
       supplierPayable: supplierPayable
-        ? { amountDue: supplierPayable.amountDue, currency: supplierPayable.currency, status: supplierPayable.status, sourcedFromName: supplierPayable.sourcedFromName }
+        ? {
+            ...(canReadVehicleCost(role) ? { amountDue: supplierPayable.amountDue } : {}),
+            currency: supplierPayable.currency,
+            status: supplierPayable.status,
+            sourcedFromName: supplierPayable.sourcedFromName,
+          }
         : null,
       commissionPaidByName: commissionPaidByUser?.name ?? commissionPaidByUser?.email ?? null,
     };
@@ -340,6 +600,9 @@ export const create = mutation({
     tradeInVehicleId: v.optional(v.id("vehicles")),
     tradeInValue: v.optional(v.number()),
     financingType: v.optional(v.union(v.literal("CASH"), v.literal("FINANCED"), v.literal("LEASE"))),
+    // loanAmount (SCRUM-258 phase 1): still accepted and stored exactly as before, but DISPLAY-DEAD. Nothing prints it
+    // (the Bill of Sale reads sales.getBillOfSaleEconomics) and the client no longer sends it. Phase 2 (follow-up) refuses it.
+    // The other two declarations below refer to this note.
     loanAmount: v.optional(v.number()),
     apr: v.optional(v.number()),
     termMonths: v.optional(v.number()),
@@ -356,12 +619,31 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.CREATE_SALES]);
 
+    // SCRUM-886 round 13: completing a SOURCED car's sale needs view:cost_price. The FIRST decision after auth: it depends only on
+    // the car's sourceType and the actor's role, so no refusal below can answer for a caller who may not read vehicle cost.
+    await assertActorMayCompleteConsignedSale(ctx, { orgId: args.orgId, actorId: user._id, vehicleIds: [args.vehicleId] });
+
+    // SCRUM-801: OTHER leaves the liability for a manual journal, which the pilot has switched off.
+    // Refused after auth and ahead of the rate limiter, validation and the idempotency claim.
+    if (args.depositResolution?.treatment === "OTHER" && DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED) {
+      refuseDepositOtherTreatment();
+    }
+
+    // SCRUM-802 (owner ruling 2026-10-19): a CASH sale carrying tax, fees, a warranty or GAP is not offered in the
+    // pilot. After tenant auth, before the rate limit, any write and `runWithIdempotency`.
+    assertCashSaleCarriesNoExtras(args);
+
     const statusLimit = await checkTenantWriteLimit(ctx, "create", args.orgId);
     if (!statusLimit.ok) {
       throwAppError(AppErrorCode.RATE_LIMIT_EXCEEDED, `Rate limit exceeded. Try again in ${Math.ceil(statusLimit.retryAfter / 1000)}s`);
     }
 
     validateInput(CreateSaleSchema, args);
+
+    // SCRUM-495 (OR-7): LEASE is no longer a financing type a sale may be recorded
+    // in. The validators stay wide so a legacy row still parses; the refusal is
+    // here, before any write.
+    assertOperatedDealMode(args.financingType);
 
     return await runWithIdempotency(
       ctx,
@@ -444,6 +726,27 @@ export const completeFromQuote = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.CREATE_SALES]);
 
+    // SCRUM-886 round 13: as `create`, for EVERY line of the quote, before any line is touched. A quote that cannot be read here is
+    // left to the door's own refusal below.
+    const quoteForCostAccess = await ctx.db.get(args.quoteId);
+    if (quoteForCostAccess && quoteForCostAccess.orgId === args.orgId) {
+      const lines = quoteForCostAccess.vehicleItems ?? [{ vehicleId: quoteForCostAccess.vehicleId }];
+      await assertActorMayCompleteConsignedSale(ctx, {
+        orgId: args.orgId,
+        actorId: user._id,
+        vehicleIds: lines.map((line) => line.vehicleId),
+      });
+    }
+
+    // SCRUM-801: OTHER leaves the liability for a manual journal, which the pilot has switched off.
+    // Refused after auth and ahead of the rate limiter and the idempotency claim, so it precedes the first write.
+    if (args.depositResolution?.treatment === "OTHER" && DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED) {
+      refuseDepositOtherTreatment();
+    }
+
+    // SCRUM-802: no early extras check here by construction. A quote carries no tax, fee, warranty or GAP and this door
+    // passes none to `completeSalesForLineItems`; if that ever changes, `completeSale` (the choke point) refuses it, and
+    // convex/scrum802CashSaleExtras.test.ts pins both facts.
     const statusLimit = await checkTenantWriteLimit(ctx, "create", args.orgId);
     if (!statusLimit.ok) {
       throwAppError(AppErrorCode.RATE_LIMIT_EXCEEDED, `Rate limit exceeded. Try again in ${Math.ceil(statusLimit.retryAfter / 1000)}s`);
@@ -516,7 +819,10 @@ export const createDraft = mutation({
     salePrice: v.number(),
     saleDate: v.number(),
     status: v.optional(v.literal("PENDING")),
-    quoteId: v.optional(v.id("quotes")),
+    // No `quoteId` (SCRUM-425, owner ruling c21131): a draft never names a
+    // quote. A quote-linked draft let a second door name the same car and left
+    // a stale PENDING row beside the quote's COMPLETED sale. (A direct
+    // COMPLETED sale through `create` may still carry quote lineage.)
     taxRate: v.optional(v.number()),
     taxAmount: v.optional(v.number()),
     dealerFees: v.optional(v.number()),
@@ -524,6 +830,7 @@ export const createDraft = mutation({
     tradeInVehicleId: v.optional(v.id("vehicles")),
     tradeInValue: v.optional(v.number()),
     financingType: v.optional(v.union(v.literal("CASH"), v.literal("FINANCED"), v.literal("LEASE"))),
+    // loanAmount: display-dead, see the note at sales.create's args.
     loanAmount: v.optional(v.number()),
     apr: v.optional(v.number()),
     termMonths: v.optional(v.number()),
@@ -546,6 +853,10 @@ export const createDraft = mutation({
     }
 
     validateInput(CreateDraftSaleSchema, args);
+
+    // SCRUM-495 (OR-7): as `create` — a draft in a retired financing type could
+    // only ever be a dead end, so it is not created.
+    assertOperatedDealMode(args.financingType);
 
     return await runWithIdempotency(
       ctx,
@@ -570,9 +881,30 @@ export const completeDraft = mutation({
     saleId: v.id("sales"),
     depositResolution: v.optional(depositResolutionValidator),
     idempotencyKey: v.string(),
+    expectedDraftRevision: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.CREATE_SALES]);
+
+    // SCRUM-886 round 13: as `create`, for the draft's car. A draft that cannot be read here is left to the door's own refusal.
+    const draftForCostAccess = await ctx.db.get(args.saleId);
+    if (draftForCostAccess && draftForCostAccess.orgId === args.orgId) {
+      await assertActorMayCompleteConsignedSale(ctx, {
+        orgId: args.orgId,
+        actorId: user._id,
+        vehicleIds: [draftForCostAccess.vehicleId],
+      });
+    }
+
+    // SCRUM-801: OTHER leaves the liability for a manual journal, which the pilot has switched off.
+    // Refused after auth and ahead of the rate limiter and the idempotency claim, so it precedes the first write.
+    if (args.depositResolution?.treatment === "OTHER" && DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED) {
+      refuseDepositOtherTreatment();
+    }
+
+    // SCRUM-802 and SCRUM-455: refuse conflicting stored deal links and cash extras before claiming the command.
+    await assertCashDraftCarriesNoExtras(ctx, args.orgId, args.saleId);
+    await assertStoredDraftDealIdentity(ctx, draftForCostAccess, args.orgId);
 
     const statusLimit = await checkTenantWriteLimit(ctx, "standardApi", args.orgId);
     if (!statusLimit.ok) {
@@ -592,13 +924,17 @@ export const completeDraft = mutation({
         fingerprint: JSON.stringify({
           saleId: args.saleId,
           depositResolution: args.depositResolution ?? null,
+          expectedDraftRevision: args.expectedDraftRevision,
         }),
       },
       async () => {
-        // SCRUM-195 M3, DOOR 3. A draft commits nothing, so the barrier
-        // belongs at completion — and `completeExistingSale` rebuilds the
-        // completion args from the draft row and passes them through the same
-        // shared boundary. Nothing door-specific is needed here.
+        // Keep the legacy request shape for untouched drafts and legacy replays.
+        if (draftForCostAccess?.orgId === args.orgId && !draftForCostAccess.isDeleted &&
+          isStandaloneCashDraft(draftForCostAccess) &&
+          (args.expectedDraftRevision !== undefined || draftForCostAccess.draftRevision !== undefined)) {
+          assertCashDraftRevision(draftForCostAccess, args.expectedDraftRevision);
+        }
+        // SCRUM-195 M3. Run the shared completion checks on the stored draft.
         return await completeExistingSale(ctx, {
           orgId: args.orgId,
           saleId: args.saleId,
@@ -611,10 +947,7 @@ export const completeDraft = mutation({
   },
 });
 
-/**
- * Updates a sale's details (e.g. price correction, status change).
- * If status changes to CANCELLED, restores the vehicle to AVAILABLE.
- */
+/** Updates the sale's current terms or runs the applicable cancellation workflow. */
 export const update = mutation({
   args: {
     orgId: v.id("organizations"),
@@ -629,6 +962,7 @@ export const update = mutation({
     tradeInVehicleId: v.optional(v.id("vehicles")),
     tradeInValue: v.optional(v.number()),
     financingType: v.optional(v.union(v.literal("CASH"), v.literal("FINANCED"), v.literal("LEASE"))),
+    // loanAmount: display-dead, see the note at sales.create's args.
     loanAmount: v.optional(v.number()),
     apr: v.optional(v.number()),
     termMonths: v.optional(v.number()),
@@ -639,6 +973,17 @@ export const update = mutation({
     gapCost: v.optional(v.number()),
     gapTermMonths: v.optional(v.number()),
     supplierSettlementRoute: v.optional(supplierSettlementRouteValidator),
+    customerPaymentDisposition: v.optional(v.union(v.literal("REFUND"), v.literal("RETAIN_CREDIT"))),
+    customerRefundAmountMinor: v.optional(v.number()),
+    customerRefundMethod: v.optional(v.union(v.literal("BANK_TRANSFER"), v.literal("CASH"))),
+    customerRefundBankAccountId: v.optional(v.id("bankAccounts")),
+    customerRefundReference: v.optional(v.string()),
+    customerRefundedAt: v.optional(v.number()),
+    expectedDraftRevision: v.optional(v.number()),
+    draftCorrection: v.optional(v.object({
+      expectedRevision: v.number(), reason: v.string(),
+      customerId: v.optional(v.id("customers")), vehicleId: v.optional(v.id("vehicles")),
+    })),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_SALES]);
@@ -650,9 +995,19 @@ export const update = mutation({
 
     validateInput(UpdateSaleSchema, args);
 
-    const sale = await ctx.db.get(args.saleId);
-    if (!sale || sale.isDeleted || sale.orgId !== args.orgId) {
+    const sale = await requireOwnedRow(ctx, args.orgId, "sales", args.saleId);
+    if (sale.isDeleted) {
       throwAppError(AppErrorCode.SALE_NOT_FOUND, "Sale not found in this organization.");
+    }
+    // SCRUM-495 (OR-7): refuse only a change INTO a retired financing type, so a legacy
+    // LEASE draft stays editable and cancellable even if a client (mobile, an older
+    // web build) resends the stored LEASE: a legacy row is never a dead end.
+    if (args.financingType !== undefined && args.financingType !== sale.financingType) {
+      assertOperatedDealMode(args.financingType);
+      // SCRUM-504: an EARLY, user-facing refusal. The enforcement point is prepareSaleCompletion, which every
+      // completion door passes. A change INTO FINANCED needs the deal behind it. A legacy FINANCED draft may
+      // still be changed to CASH, cancelled or deleted, and a resend of its stored value is not a change.
+      assertFinancedSaleHasDeal(args.financingType, sale.applicationId);
     }
     if (args.status === "COMPLETED" && sale.status !== "COMPLETED") {
       throwAppError(
@@ -661,6 +1016,13 @@ export const update = mutation({
       );
     }
     const isCancellingCompletedSale = args.status === "CANCELLED" && sale.status === "COMPLETED";
+    const customerDispositionProvided = args.customerPaymentDisposition !== undefined ||
+      args.customerRefundAmountMinor !== undefined || args.customerRefundMethod !== undefined ||
+      args.customerRefundBankAccountId !== undefined ||
+      args.customerRefundReference !== undefined || args.customerRefundedAt !== undefined;
+    if (customerDispositionProvided && !isCancellingCompletedSale) {
+      throwAppError(AppErrorCode.VALIDATION_FAILED, "Customer receipt disposition requires cancellation of a completed sale.");
+    }
     const hasCompletedSaleFinancialChange =
       args.salePrice !== undefined ||
       args.saleDate !== undefined ||
@@ -714,7 +1076,15 @@ export const update = mutation({
       );
     }
 
-    const patch: Record<string, unknown> = {};
+    // SCRUM-811: an owned sale does not make a caller-supplied trade-in ours.
+    // Check the reference even at zero value, before persisting metadata.
+    if (args.tradeInVehicleId !== undefined) {
+      const tradeIn = await requireOwnedRow(ctx, args.orgId, "vehicles", args.tradeInVehicleId,
+        "Trade-in vehicle not found in this organization.");
+      if (tradeIn.isDeleted) throw new ConvexError("Trade-in vehicle not found in this organization.");
+    }
+
+    const patch: Partial<Doc<"sales">> = {};
     if (args.salePrice !== undefined) patch.salePrice = args.salePrice;
     if (args.saleDate !== undefined) patch.saleDate = args.saleDate;
     if (args.status !== undefined) patch.status = args.status;
@@ -735,6 +1105,50 @@ export const update = mutation({
     if (args.gapSold !== undefined) patch.gapSold = args.gapSold;
     if (args.gapCost !== undefined) patch.gapCost = args.gapCost;
     if (args.gapTermMonths !== undefined) patch.gapTermMonths = args.gapTermMonths;
+
+    const standaloneCashDraft = isStandaloneCashDraft(sale);
+    if (args.draftCorrection && !standaloneCashDraft) {
+      throw new ConvexError("Only a standalone pending cash sale can have its terms corrected here.");
+    }
+    const dedicatedReason = args.draftCorrection && cashDraftCorrectionReason(args.draftCorrection, patch);
+    if (args.draftCorrection) {
+      assertCashDraftRevision(sale, args.draftCorrection.expectedRevision);
+      const permissions = [
+        ...(args.draftCorrection.customerId !== undefined ? [PERMISSIONS.VIEW_CUSTOMERS] : []),
+        ...(args.draftCorrection.vehicleId !== undefined ? [PERMISSIONS.VIEW_VEHICLES] : []),
+      ];
+      if (permissions.length > 0) await requireTenantAuth(ctx, args.orgId, permissions);
+      Object.assign(patch, await validateCashDraftIdentity(ctx, sale, args.draftCorrection));
+    }
+    const draftChanged = sale.status === "PENDING" &&
+      (Object.keys(patch) as (keyof Doc<"sales">)[]).some((field) => patch[field] !== sale[field]);
+    if (args.draftCorrection && !draftChanged) return;
+    const termsChanged = standaloneCashDraft &&
+      ((patch.salePrice !== undefined && patch.salePrice !== sale.salePrice) ||
+        (patch.saleDate !== undefined && patch.saleDate !== sale.saleDate) ||
+        patch.customerId !== undefined || patch.vehicleId !== undefined);
+    const reason = termsChanged ? dedicatedReason ?? "Updated the pending cash sale in Sales." : undefined;
+    if (termsChanged) {
+      await assertCashDraftHasNoAccountingHistory(ctx, sale);
+      assertCashDraftRevision(sale, args.draftCorrection?.expectedRevision ?? args.expectedDraftRevision);
+      if (patch.saleDate !== undefined && (!Number.isSafeInteger(patch.saleDate) || patch.saleDate < 0)) {
+        throw new ConvexError("Give a valid sale date.");
+      }
+      const correctedPrice = patch.salePrice ?? sale.salePrice;
+      assertMajorAmountRepresentable(correctedPrice, await getOrgCurrency(ctx, args.orgId), "Sale price");
+      if ((patch.downPayment ?? sale.downPayment ?? 0) > correctedPrice) {
+        throw new ConvexError("The corrected price cannot be less than the recorded down payment.");
+      }
+    } else if (sale.status === "PENDING" && args.expectedDraftRevision !== undefined) {
+      assertCashDraftRevision(sale, args.expectedDraftRevision);
+    }
+    if (draftChanged) {
+      const revision = (sale.draftRevision ?? 0) + 1;
+      if (!Number.isSafeInteger(revision) || revision < 1) {
+        throw new ConvexError("This draft's revision could not be verified.");
+      }
+      patch.draftRevision = revision;
+    }
 
     if (args.status === "CANCELLED" && sale.status !== "CANCELLED") {
       await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
@@ -770,6 +1184,21 @@ export const update = mutation({
           );
         }
         {
+          // SCRUM-435: a v2 deal has payments held by the finance company. This door
+          // applies the SAME manager gate and the SAME forward proof as
+          // `cancelApplication`, so it is never a way round them.
+          if (isForwardPlanVersion(planVersionOf(app))) {
+            try {
+              await requireTenantAuth(ctx, args.orgId, [
+                PERMISSIONS.CANCEL_CLOSED_DEAL,
+                PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT,
+              ]);
+            } catch {
+              throw new ConvexError("A manager cancels a finalized deal.");
+            }
+            const forwardBlock = forwardCancelRefusal(await deriveForwardState(ctx, app));
+            if (forwardBlock !== null) throwAppError(forwardBlock.code, forwardBlock.message);
+          }
           if (app.disbursedAt) {
             throw new ConvexError(
               "The finance company has already paid the dealership on this deal, so it can't be cancelled from here. Void it through a manual accounting correction instead."
@@ -798,6 +1227,18 @@ export const update = mutation({
         }
       }
 
+      // SCRUM-447 D4: AFTER the payment locks above (which stay as defence in
+      // depth and keep their specific refusals). A financed deal is cancelled
+      // from the deal, where its finance-company cheque is resolved with it;
+      // cancelling only the sale would leave that cheque live on a dead deal.
+      // Cash sales are unchanged.
+      if (sale.applicationId) {
+        throwAppError(
+          AppErrorCode.VALIDATION_FAILED,
+          "This sale belongs to a financed deal — cancel this deal from the deal screen."
+        );
+      }
+
       const cancellationDate = Date.now();
       // Only a sale that actually COMPLETED has operational records to reverse.
       // This branch used to run for any non-CANCELLED sale, which included
@@ -809,7 +1250,56 @@ export const update = mutation({
       // margin. Cancelling a draft is now just a status change, which is the
       // correct semantics for work that was never done.
       if (sale.status === "COMPLETED") {
-        // ⚠️ THE PARENT REVERSAL RUNS FIRST, AND ITS OUTCOME IS A GATE.
+        const invoicePlan = await planSaleInvoiceReceiptReversal(ctx, args.orgId, sale);
+        if (invoicePlan.totalMinor > 0) {
+          await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+        }
+        // SCRUM-724 / SCRUM-795 c22479 + Sol Q7: the customer REFUND disposition is a
+        // new payout. Refuse it at this door before any validation hint or write,
+        // after the MANAGE_FINANCE check above; the shared helper refuses too.
+        if ((args.customerPaymentDisposition === "REFUND" && invoicePlan.totalMinor > 0) ||
+            [args.customerRefundAmountMinor, args.customerRefundMethod,
+              args.customerRefundBankAccountId, args.customerRefundReference, args.customerRefundedAt].some((value) => value !== undefined)) {
+          assertCustomerCreditPayoutAllowed();
+        }
+        if (invoicePlan.totalMinor > 0 && !args.customerPaymentDisposition) {
+          throwAppError(AppErrorCode.VALIDATION_FAILED, "Choose whether to refund or retain the customer's invoice credit.");
+        }
+        if (invoicePlan.totalMinor === 0 && customerDispositionProvided) {
+          throwAppError(AppErrorCode.VALIDATION_FAILED, "This sale has no active customer invoice credit to dispose.");
+        }
+        const refundFields = [args.customerRefundAmountMinor, args.customerRefundMethod,
+          args.customerRefundReference, args.customerRefundedAt];
+        const allRefundFields = refundFields.every((value) => value !== undefined);
+        if (refundFields.some((value) => value !== undefined) && !allRefundFields) {
+          throwAppError(AppErrorCode.VALIDATION_FAILED, "Customer payout amount, method, date and reference are required together.");
+        }
+        const refundReference = args.customerRefundReference?.trim();
+        if (refundReference !== undefined && (refundReference.length === 0 || refundReference.length > 120)) {
+          throwAppError(AppErrorCode.VALIDATION_FAILED, "Provide a customer payout reference of at most 120 characters.");
+        }
+        if (args.customerRefundedAt !== undefined &&
+            (!Number.isSafeInteger(args.customerRefundedAt) || args.customerRefundedAt > cancellationDate || args.customerRefundedAt < 0)) {
+          throwAppError(AppErrorCode.VALIDATION_FAILED, "Provide a valid customer payout date that is not in the future.");
+        }
+        await disposeActiveSaleInvoiceReceipts(ctx, {
+          orgId: args.orgId,
+          applications: invoicePlan.applications,
+          disposition: args.customerPaymentDisposition ?? "RETAIN_CREDIT",
+          payout: allRefundFields ? {
+            amountMinor: args.customerRefundAmountMinor!,
+            method: args.customerRefundMethod!,
+            bankAccountId: args.customerRefundBankAccountId,
+            reference: refundReference!,
+            paidAt: args.customerRefundedAt!,
+          } : undefined,
+          actorId: user._id,
+          reason: "Cash sale cancelled: customer receipt disposition",
+          now: cancellationDate,
+        });
+        // The receipt disposition above and this parent reversal are one
+        // transaction. The parent outcome gates every operational reinstatement
+        // below; any refusal rolls the customer payout back as well.
         //
         // Operational reinstatement used to run first and hand the deposit
         // back before anyone knew whether the sale's journal had actually
@@ -866,11 +1356,35 @@ export const update = mutation({
           actorId: user._id,
           reversalDate: cancellationDate,
         });
+      } else {
+        // SCRUM-571 T2: a sale exit refuses while a sale-linked legacy receivable exists.
+        await assertNoSaleLinkedLegacyReceivable(ctx, args.orgId, args.saleId);
       }
     }
 
     if (Object.keys(patch).length > 0) {
       await ctx.db.patch(args.saleId, patch);
+      if (reason) {
+        await writeAuditLog(ctx, user, {
+          action: "CORRECT_CASH_DRAFT_TERMS",
+          targetTable: "sales",
+          targetId: args.saleId,
+          orgId: args.orgId,
+          before: {
+            salePrice: sale.salePrice, saleDate: sale.saleDate, draftRevision: sale.draftRevision ?? 0,
+            ...(patch.customerId === undefined ? {} : { customerId: sale.customerId }),
+            ...(patch.vehicleId === undefined ? {} : { vehicleId: sale.vehicleId }),
+          },
+          after: {
+            salePrice: patch.salePrice ?? sale.salePrice,
+            saleDate: patch.saleDate ?? sale.saleDate,
+            ...(patch.customerId === undefined ? {} : { customerId: patch.customerId }),
+            ...(patch.vehicleId === undefined ? {} : { vehicleId: patch.vehicleId }),
+            draftRevision: patch.draftRevision,
+            reason,
+          },
+        });
+      }
     }
 
     if (Object.keys(patch).length > 0) {
@@ -882,6 +1396,9 @@ export const update = mutation({
         { actorName },
         { link: `/${args.orgId}/sales?highlightId=${args.saleId}` }
       );
+    }
+    if (sale.status === "PENDING" && args.expectedDraftRevision !== undefined) {
+      return { draftRevision: patch.draftRevision ?? sale.draftRevision ?? 0 };
     }
   },
 });
@@ -928,6 +1445,9 @@ export const softDelete = mutation({
       throwAppError(AppErrorCode.SALE_ALREADY_COMPLETED, "Cannot delete a completed sale. Cancel it first.");
     }
 
+    // SCRUM-571 T2: a sale exit refuses while a sale-linked legacy receivable exists.
+    await assertNoSaleLinkedLegacyReceivable(ctx, args.orgId, args.saleId);
+
     await ctx.db.patch(args.saleId, {
       isDeleted: true,
       deletedAt: Date.now(),
@@ -947,23 +1467,6 @@ export const softDelete = mutation({
 // ─── Commission Queries & Mutations ──────────────────────────────────────────
 
 /**
- * Caches the in-flight promise rather than the resolved document. The hydration
- * loop runs its rows concurrently, so a cache that only records the value after
- * its own `await` is populated too late to prevent any of the duplicate reads it
- * exists for.
- */
-function makeDocCache<T extends TableNames>(ctx: QueryCtx) {
-  const cache = new Map<string, Promise<Doc<T> | null>>();
-  return (id: Id<T>): Promise<Doc<T> | null> => {
-    const hit = cache.get(id);
-    if (hit) return hit;
-    const pending = ctx.db.get(id);
-    cache.set(id, pending);
-    return pending;
-  };
-}
-
-/**
  * "unpaid" keeps its original meaning — everything not yet settled, which
  * includes the not-yet-decided rows. "not_set" is a strictly narrower view of
  * the same set (the manager's review queue), not a replacement for it.
@@ -971,195 +1474,6 @@ function makeDocCache<T extends TableNames>(ctx: QueryCtx) {
 const commissionStatusFilter = v.optional(
   v.union(v.literal("paid"), v.literal("unpaid"), v.literal("not_set"))
 );
-
-async function commissionPage(
-  ctx: QueryCtx,
-  args: {
-    orgId: Id<"organizations">;
-    salespersonId?: Id<"users">;
-    paidStatus?: "paid" | "unpaid" | "not_set";
-  },
-  paginationOpts: { numItems: number; cursor: string | null }
-) {
-  const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_COMMISSIONS]);
-
-    // Without MANAGE_COMMISSIONS, a salesperson can only see their own
-    // commissions — ignore whatever salespersonId was requested and force
-    // it to the caller, regardless of org-wide view requested via "all".
-    const canViewAll = role.permissions.includes(PERMISSIONS.MANAGE_COMMISSIONS);
-    const salespersonId = canViewAll ? args.salespersonId : user._id;
-
-    // In an automatic mode, a completed sale whose vehicle has no recorded cost
-    // basis earns 0 commission (see C3 in saleCompletion). Surface those rows
-    // too — flagged — so a manager notices the missing cost and can fix it.
-    const orgSettings = await ctx.db
-      .query("orgSettings")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .unique();
-    const mode = orgSettings?.commissionMode ?? "AUTO_MEMBER";
-    const isAutoMode = mode === "AUTO_MEMBER" || mode === "AUTO_TIERS";
-    // MANUAL mode has no calculator: an amount only ever exists because somebody
-    // typed it on this page. Listing only sales that already carry one is a
-    // closed loop — the first amount can never be entered. So in MANUAL mode
-    // every completed sale is listed, and the ones still undecided are the work
-    // queue rather than an absence of records.
-    const isManualMode = mode === "MANUAL";
-
-    // Paginated on the sale-date index, newest first. A page reads a fixed
-    // number of DOCUMENTS, not "however many it takes to find N matches" — the
-    // difference matters most in the steady state a diligent manager creates,
-    // where the review queue is empty and a match-counting scan would read the
-    // dealership's entire history every time they open the page.
-    //
-    // The candidate rules run in JS rather than through `.filter()` so the page
-    // size stays the read budget. A page may therefore come back short, or
-    // empty, while more pages remain; that is what `isDone` is for.
-    const salesQuery = salespersonId
-      ? ctx.db
-          .query("sales")
-          .withIndex("by_org_salesperson_saleDate", (q) =>
-            q.eq("orgId", args.orgId).eq("salespersonId", salespersonId)
-          )
-      : ctx.db.query("sales").withIndex("by_org_saleDate", (q) => q.eq("orgId", args.orgId));
-
-    const pageResult = await salesQuery.order("desc").paginate(paginationOpts);
-
-    const candidates = pageResult.page.filter((sale) => {
-      if (sale.isDeleted) return false;
-      const isVoid = sale.status === "CANCELLED" && (sale.commissionAmount ?? 0) > 0;
-      const isCandidate =
-        isCommissionOwed(sale) ||
-        (sale.status === "COMPLETED" && sale.commissionPaidAt != null) ||
-        // A cancelled sale keeps its amount as history. It is listed so the
-        // record does not silently vanish, but it owes nothing — every total,
-        // every action and the unpaid filter below exclude it.
-        isVoid ||
-        (isAutoMode && sale.status === "COMPLETED" && sale.commissionAmount == null) ||
-        (isManualMode && sale.status === "COMPLETED");
-      if (!isCandidate) return false;
-      // "unpaid" means still settleable and not yet settled; "not_set" narrows
-      // that to the rows awaiting a decision.
-      if (args.paidStatus === "paid" && sale.commissionPaidAt == null) return false;
-      if (args.paidStatus === "unpaid" && (sale.commissionPaidAt != null || isVoid)) return false;
-      if (
-        args.paidStatus === "not_set" &&
-        (sale.commissionPaidAt != null || sale.commissionAmount != null || isVoid)
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-    const getVehicle = makeDocCache<"vehicles">(ctx);
-    const getCustomer = makeDocCache<"customers">(ctx);
-    const getUser = makeDocCache<"users">(ctx);
-
-    const hydrated = await Promise.all(
-      candidates.map(async (sale) => {
-        const vehicle = await getVehicle(sale.vehicleId);
-        // Only ever flag a sale whose commission was NEVER computed
-        // (commissionAmount == null). A sale that already carries a real
-        // commission — even if the vehicle's cost is later cleared — keeps its
-        // amount and its Pay action and must not be pulled back into remediation.
-        const missingPurchaseCost =
-          isAutoMode &&
-          sale.status === "COMPLETED" &&
-          sale.commissionAmount == null &&
-          (!vehicle || !vehicleHasCostBasis(vehicle));
-        // The follow-up state to missingPurchaseCost: the cost has since been
-        // fixed on the vehicle, but this sale completed while it was missing so
-        // its commission was never computed (commissionAmount == null — AUTO
-        // completion always stores a number, even 0, when a cost basis exists).
-        // Surfaced so a manager can run recalculateCommission on it.
-        const needsRecalculation =
-          isAutoMode &&
-          sale.status === "COMPLETED" &&
-          sale.commissionPaidAt == null &&
-          sale.commissionAmount == null &&
-          vehicle != null &&
-          vehicleHasCostBasis(vehicle);
-        return { sale, vehicle, missingPurchaseCost, needsRecalculation };
-      })
-    );
-
-    // Include sales that still owe a commission, the ones already settled, the
-    // flagged AUTO fix-up rows, and (MANUAL) every completed sale so the
-    // undecided ones are reachable at all.
-    const listed = hydrated.filter(
-      (h) =>
-        isCommissionOwed(h.sale) ||
-        (h.sale.status === "COMPLETED" && h.sale.commissionPaidAt != null) ||
-        (h.sale.status === "CANCELLED" && (h.sale.commissionAmount ?? 0) > 0) ||
-        h.missingPurchaseCost ||
-        h.needsRecalculation ||
-        (isManualMode && h.sale.status === "COMPLETED")
-    );
-
-    // Payroll only ever sweeps commissions for members who are still ACTIVE
-    // (collectUnpaidCommissions), and approval hard-rejects a run containing an
-    // offboarded one. Opening the manual entry point makes it possible to enter
-    // an amount for someone who has left, which would then sit as "pending"
-    // forever with no error anywhere.
-    //
-    // Built as the set payroll actually uses rather than "memberships carrying
-    // an offboardingStatus": finalizeMembershipOffboardingJob DELETES the
-    // membership once removal succeeds, so testing for the in-progress flag
-    // would report a fully-departed salesperson as fine — precisely the case
-    // where payroll will never pay them. Absent from the set is the condition.
-    // See PR 3 for actually settling them.
-    // Looked up per distinct salesperson ON THIS PAGE rather than by collecting
-    // the org's whole membership table: the page itself reads a bounded number
-    // of sale documents, so a full scan here would be the only unbounded read
-    // left on the path — and a caller walking N pages would repeat it N times.
-    const pageSalespersonIds = [...new Set(listed.map((h) => h.sale.salespersonId))];
-    const offboardedSalespersonIds = new Set(
-      (
-        await Promise.all(
-          pageSalespersonIds.map(async (userId) => {
-            const membership = await ctx.db
-              .query("memberships")
-              .withIndex("by_org_user", (q) => q.eq("orgId", args.orgId).eq("userId", userId))
-              .unique();
-            // Absent counts as offboarded: the finalizer DELETES the row once
-            // external removal succeeds, which is exactly when payroll stops
-            // paying them.
-            return membership && !membership.offboardingStatus ? null : (userId as string);
-          })
-        )
-      ).filter((id): id is string => id !== null)
-    );
-
-    const page = await Promise.all(
-      listed.map(async ({ sale, vehicle, missingPurchaseCost, needsRecalculation }) => {
-        const customer = await getCustomer(sale.customerId);
-        const salesperson = await getUser(sale.salespersonId);
-        const paidBy = sale.commissionPaidBy ? await getUser(sale.commissionPaidBy) : null;
-        // Whether an edit is worth OFFERING — not a guarantee that it will be
-        // accepted. An amount already on the books is no longer refused (it is
-        // corrected with an adjusting entry), but setCommissionAmount still
-        // rejects a change whose entries have not posted yet, and no query
-        // result can be authoritative about that: the outbox can drain, or a
-        // period close can land, between this render and the click. The
-        // mutation is the authority; the client surfaces its reason.
-        const canSetAmount =
-          isManualMode && sale.status === "COMPLETED" && sale.commissionPaidAt == null;
-        return {
-          ...sale,
-          vehicleSummary: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Unknown",
-          customerName: customer ? `${customer.firstName} ${customer.lastName}` : "Unknown",
-          salespersonName: salesperson?.name ?? salesperson?.email ?? "Unknown",
-          paidByName: paidBy?.name ?? paidBy?.email ?? null,
-          missingPurchaseCost,
-          needsRecalculation,
-          commissionStatus: deriveCommissionStatus(sale),
-          canSetAmount,
-          salespersonOffboarded: offboardedSalespersonIds.has(sale.salespersonId),
-        };
-      })
-    );
-
-  return { ...pageResult, page };
-}
 
 /**
  * The paginated contract. A page reads a fixed number of sale DOCUMENTS and
@@ -1203,26 +1517,27 @@ export const listCommissions = query({
     // answer — and a shipped bundle has no cursor to look past it. A slow
     // response is what these clients already had; a silently incomplete one is
     // new, invisible, and unfixable from their side.
-    const sales = salespersonId
+    //
+    // Deleted rows excluded after the indexed read.
+    const indexed = salespersonId
       ? await ctx.db
           .query("sales")
           .withIndex("by_org_salesperson", (q) =>
             q.eq("orgId", args.orgId).eq("salespersonId", salespersonId)
           )
-          .filter((q) => q.neq(q.field("isDeleted"), true))
           .collect()
       : await ctx.db
           .query("sales")
           .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-          .filter((q) => q.neq(q.field("isDeleted"), true))
           .collect();
+    const sales = indexed.filter((sale) => sale.isDeleted !== true);
 
     const orgSettings = await ctx.db
       .query("orgSettings")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .unique();
-    const mode = orgSettings?.commissionMode ?? "AUTO_MEMBER";
-    const isAutoMode = mode === "AUTO_MEMBER" || mode === "AUTO_TIERS";
+    const mode = effectiveCommissionMode(orgSettings);
+    const isAutoMode = isAutoCommissionMode(mode);
 
     // The pre-pagination predicate, unchanged: a positive commission, or an
     // AUTO completed sale whose commission was never computed.
@@ -1232,9 +1547,9 @@ export const listCommissions = query({
         (isAutoMode && sale.status === "COMPLETED" && sale.commissionAmount == null)
     );
 
-    const getVehicle = makeDocCache<"vehicles">(ctx);
-    const getCustomer = makeDocCache<"customers">(ctx);
-    const getUser = makeDocCache<"users">(ctx);
+    const getVehicle = makeDocCache<"vehicles">((id) => ctx.db.get("vehicles", id));
+    const getCustomer = makeDocCache<"customers">((id) => ctx.db.get("customers", id));
+    const getUser = makeDocCache<"users">((id) => ctx.db.get("users", id));
 
     const hydrated = await Promise.all(
       candidates.map(async (sale) => {
@@ -1279,7 +1594,7 @@ export const listCommissions = query({
         const salesperson = await getUser(sale.salespersonId);
         const paidBy = sale.commissionPaidBy ? await getUser(sale.commissionPaidBy) : null;
         return {
-          ...sale,
+          ...projectSaleRow(sale, role),
           vehicleSummary: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Unknown",
           customerName: customer ? `${customer.firstName} ${customer.lastName}` : "Unknown",
           salespersonName: salesperson?.name ?? salesperson?.email ?? "Unknown",
@@ -1429,15 +1744,27 @@ async function assertCommissionRecognitionMatches(
   }
 }
 
+/** Eligible physical banks for a direct commission payment; names only. */
+export const listCommissionBankOptions = query({
+  args: { orgId: v.id("organizations") },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_COMMISSIONS]);
+    return await listEligibleBanks(ctx, args.orgId, await getOrgCurrency(ctx, args.orgId));
+  },
+});
+
 export const markCommissionPaid = mutation({
   args: {
     orgId: v.id("organizations"),
     saleId: v.id("sales"),
     paymentMethod: v.optional(paymentMethodValidator),
+    bankAccountId: v.optional(v.id("bankAccounts")),
     idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_COMMISSIONS]);
+    await requireOwnedRow(ctx, args.orgId, "sales", args.saleId, "Sale not found.");
+    assertRt11DoorAllowed("DIRECT_COMMISSION_PAYOUT_PILOT_DISABLED");
     const paymentMethod = normalizePaymentMethod(args.paymentMethod);
 
     return await runWithIdempotency(
@@ -1448,7 +1775,10 @@ export const markCommissionPaid = mutation({
         economic: true,
         idempotencyKey: args.idempotencyKey,
         actorId: user._id,
-        fingerprint: JSON.stringify({ saleId: args.saleId, paymentMethod }),
+        fingerprint: JSON.stringify({
+          saleId: args.saleId, paymentMethod,
+          ...(args.bankAccountId ? { bankAccountId: args.bankAccountId } : {}),
+        }),
       },
       async () => {
         const sale = await ctx.db.get(args.saleId);
@@ -1461,8 +1791,28 @@ export const markCommissionPaid = mutation({
         if (sale.status !== "COMPLETED") {
           throwAppError(AppErrorCode.VALIDATION_FAILED, "Only completed sale commissions can be paid.");
         }
+        // SCRUM-693 D1: a deal being unwound is about to reverse this commission.
+        if (await saleHasActiveDealUnwind(ctx, args.orgId, sale._id)) {
+          throwAppError(AppErrorCode.DEAL_UNWIND_ACTIVE, DEAL_UNWIND_MESSAGES.DEAL_UNWIND_ACTIVE);
+        }
+        // SCRUM-968: a balance sale's commission is payable only once its customer invoice is settled.
+        if (await commissionHeldForUnsettledBalance(ctx, sale)) {
+          throwAppError(AppErrorCode.VALIDATION_FAILED, "This sale's customer invoice is not settled yet, so its commission cannot be paid. Nothing has been changed.");
+        }
         if (sale.commissionAmount == null || sale.commissionAmount <= 0) {
           throwAppError(AppErrorCode.VALIDATION_FAILED, "This sale has no commission amount to pay.");
+        }
+        if (paymentMethod !== "CASH") {
+          await requireActiveBankInCurrency(ctx, {
+            orgId: args.orgId,
+            bankAccountId: args.bankAccountId,
+            currency: await getOrgCurrency(ctx, args.orgId),
+            missingMessage: "Select the physical bank account used to pay this commission.",
+            currencySubject: "commission payment",
+            errorCode: AppErrorCode.COMMISSION_BANK_INVALID,
+          });
+        } else if (args.bankAccountId) {
+          throwAppError(AppErrorCode.COMMISSION_BANK_INVALID, "A cash commission cannot name a bank account.");
         }
         // Only when the accrual is genuinely absent. The safety-net accrual
         // below is dated to the sale, so for a sale that never accrued, a closed
@@ -1501,6 +1851,7 @@ export const markCommissionPaid = mutation({
           commissionPaidAt: now,
           commissionPaidBy: user._id,
           commissionPaymentMethod: paymentMethod,
+          commissionBankAccountId: args.bankAccountId,
           commissionPaymentIdempotencyKey: args.idempotencyKey,
         });
         const currency = await getOrgCurrency(ctx, args.orgId);
@@ -1533,6 +1884,7 @@ export const markCommissionPaid = mutation({
           amountMinor,
           currency,
           paymentMethod,
+          bankAccountId: args.bankAccountId,
           actorId: user._id,
           occurredAt: now,
         });
@@ -1610,7 +1962,7 @@ export const setCommissionAmount = mutation({
         .query("orgSettings")
         .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
         .unique();
-      const mode = orgSettings?.commissionMode ?? "AUTO_MEMBER";
+      const mode = effectiveCommissionMode(orgSettings);
 
       // AUTO-mode commissions are derived from the org's rules, so a completed
       // sale's amount is not hand-editable — changing it would silently diverge
@@ -1790,8 +2142,8 @@ export const setCommissionAmount = mutation({
         resourceId: args.saleId,
         description:
           sale.commissionAmount == null
-            ? `Commission set to ${args.commissionAmount}`
-            : `Commission changed from ${sale.commissionAmount} to ${args.commissionAmount}`,
+            ? "Commission amount set."
+            : "Commission amount changed.",
         before: { commissionAmount: sale.commissionAmount ?? null },
         // The journalled delta and its sequence, not just the new amount: an
         // auditor reconciling the GL against the decision trail needs the
@@ -1851,8 +2203,8 @@ export const recalculateCommission = mutation({
         .query("orgSettings")
         .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
         .unique();
-      const mode = orgSettings?.commissionMode ?? "AUTO_MEMBER";
-      if (mode !== "AUTO_MEMBER" && mode !== "AUTO_TIERS") {
+      const mode = effectiveCommissionMode(orgSettings);
+      if (!isAutoCommissionMode(mode)) {
         throwAppError(
           AppErrorCode.VALIDATION_FAILED,
           "Recalculation only applies to automatic commission modes. Set the amount directly in manual mode."
@@ -1899,7 +2251,23 @@ export const recalculateCommission = mutation({
        */
       const marginCurrency = sale.consignedMarginCurrency;
       const frozenMarginMinor = sale.consignedMarginMinor;
-      const frozenRecognizedEarnings =
+      // SCRUM-766 PR-C: a financed consigned sale on a server-derived plan froze its commission
+      // basis M = K - E_eff - contra as `financedNetRevenue` at completion, and the commission
+      // was worked out from that same figure. Recalculation reads it back (never below 0) so the
+      // two cannot drift; a stored figure that is corrupt or in another currency is refused,
+      // never silently replaced by the older margin. Absent keeps the margin path below.
+      const frozenNet = sale.financedNetRevenue;
+      let frozenNetEarnings: number | undefined;
+      if (isConsignedAgentSale(vehicle) && frozenNet !== undefined) {
+        if (
+          !Number.isSafeInteger(frozenNet.minor) ||
+          frozenNet.currency !== (await getOrgCurrency(ctx, args.orgId))
+        ) {
+          throw new ConvexError(CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN);
+        }
+        frozenNetEarnings = fromMinorUnits(Math.max(0, frozenNet.minor), frozenNet.currency);
+      }
+      const frozenMarginEarnings =
         isConsignedAgentSale(vehicle) &&
         frozenMarginMinor !== undefined &&
         Number.isFinite(frozenMarginMinor) &&
@@ -1907,14 +2275,18 @@ export const recalculateCommission = mutation({
         marginCurrency === (await getOrgCurrency(ctx, args.orgId))
           ? fromMinorUnits(frozenMarginMinor, marginCurrency)
           : undefined;
+      const frozenRecognizedEarnings = frozenNetEarnings ?? frozenMarginEarnings;
 
       // Fail closed rather than fall back to the vehicle. A financed direct
       // sale whose frozen margin is absent, corrupt or in another currency is
       // the one shape where re-deriving is most wrong — the sale price is not
       // what the supplier received and the live cost is not what he was owed —
       // so the commission is left exactly as it is and the mutation rolls back.
+      // SCRUM-766 PR-C: judged on the recorded MARGIN, not on the new net figure, so a financed
+      // direct sale whose margin record is gone still refuses even though its frozen net
+      // revenue survives; two independent records must both be intact (fail closed).
       if (
-        frozenRecognizedEarnings === undefined &&
+        frozenMarginEarnings === undefined &&
         isConsignedAgentSale(vehicle) &&
         !dealershipCollectsGross(
           consignedSettlementRoute({ supplierSettlementRoute: sale.supplierSettlementRoute })
@@ -1924,10 +2296,29 @@ export const recalculateCommission = mutation({
         throw new ConvexError(CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN);
       }
 
+      // SCRUM-390 (OR-5): a dealer-owned sale that froze G and C at finalize is
+      // recalculated from THOSE values only - never from the application, whose
+      // approval or letter can move afterwards. Absent (any other sale) keeps
+      // salePrice - cost. A partial or foreign-currency record is refused rather
+      // than silently falling back to the old base.
+      let financedMargin: CommissionBase | undefined;
+      if (sale.commissionBase && !isConsignedAgentSale(vehicle)) {
+        const margin = financedMarginOf(sale.commissionBase, orgSettings?.currency ?? "JOD");
+        if (!margin) {
+          throw new ConvexError({
+            code: COMMISSION_BASE_UNUSABLE_RECALC_CODE,
+            message:
+              "This sale's recorded commissionable margin is in a different currency from the organization's or holds an unusable amount, so a commission cannot be worked out. Have the deal's figures corrected before recalculating; the existing commission has been left untouched.",
+          });
+        }
+        financedMargin = margin;
+      }
+
       const amount = await computeAutoCommissionAmount(ctx, {
         salePrice: sale.salePrice,
         vehicle,
         frozenRecognizedEarnings,
+        financedMargin,
         commissionMode: mode,
         memberCommissionRate: membership?.commissionRate,
         commissionTiers: orgSettings?.commissionTiers ?? [],
@@ -2147,11 +2538,14 @@ export const consignedSalePreview = query({
     // cost-bearing answer is withheld by returning null, exactly as
     // dashboard.stats withholds its profit figures.
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    // SCRUM-902: the supplier entitlement is the car's acquisition cost, so view:cost_price is required as well as
+    // one of the finance-side grants (SCRUM-886 / ACC-10). Completing a SOURCED sale already needs it.
     const canSeeCost =
       isSystemOwnerRole(role) ||
-      [PERMISSIONS.VIEW_EXPENSES, PERMISSIONS.VIEW_REPORTS, PERMISSIONS.VIEW_FINANCE].some((p) =>
-        role.permissions.includes(p)
-      );
+      (role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE) &&
+        [PERMISSIONS.VIEW_EXPENSES, PERMISSIONS.VIEW_REPORTS, PERMISSIONS.VIEW_FINANCE].some((p) =>
+          role.permissions.includes(p)
+        ));
     if (!canSeeCost) return null;
 
     const vehicle = await ctx.db.get(args.vehicleId);
@@ -2300,6 +2694,9 @@ export const dealCockpit = query({
       ctx.db.get(sale.customerId),
       ctx.db.get(sale.salespersonId),
     ]);
+    const canViewVehicles =
+      isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES);
+    const vehicleProfile = await projectDealVehicleProfile(ctx, vehicle, args.orgId, canViewVehicles);
 
     // The currency the sale FROZE in when it is consigned, falling back to the
     // org's. Not the org's current setting on a consigned row: that field is what
@@ -2338,6 +2735,7 @@ export const dealCockpit = query({
       recordedMargin: recordedConsignedMargin(sale),
       recordedSupplierEntitlement: recordedSupplierEntitlement(sale),
       recordedSupplierGrossReceipt: recordedSupplierGrossReceipt(sale),
+      recordedConsideration: recordedFinancedConsideration(sale),
       // The FACTS, not a pre-derived boolean: `saleIsAgentSale` asks the one
       // admissibility derivation itself, so this screen cannot reach a
       // different verdict than `saleEconomics` does about the same sale.
@@ -2415,8 +2813,25 @@ export const dealCockpit = query({
 
     // A cancelled sale's obligations were cancelled with it, so the rail must not
     // sit blocked on a settlement that will never happen.
-    const settlementComplete =
-      dealCancelled || supplierObligation === "CLOSED" || supplierObligation === "NONE";
+    // D-43: a completed sale is not settled while the customer's invoice has a balance,
+    // judged by the same predicate the financed cockpit uses. A draft has no invoice yet.
+    const customerPosition: CustomerInvoicePosition =
+      sale.status === "COMPLETED"
+        ? await resolveCustomerInvoicePosition(ctx, sale, { orgId: args.orgId, currency })
+        : { state: "NONE", outstandingMinor: null };
+    let settlementComplete: boolean;
+    if (sale.applicationId) {
+      const app = await ctx.db.get(sale.applicationId);
+      settlementComplete =
+        applicationProvesFinancing(app, sale) &&
+        app !== null &&
+        sale.status === "COMPLETED" &&
+        (await resolveSettlement(ctx, app)).moneySettled;
+    } else {
+      settlementComplete =
+        dealCancelled ||
+        settlementIsComplete({ financier: "NONE", supplier: supplierObligation, customer: customerPosition.state });
+    }
 
     const stages = deriveCashDealStages({
       saleStatus: sale.status,
@@ -2566,7 +2981,19 @@ export const dealCockpit = query({
       financingApplicationId,
       /** The id whose tail the header shows. */
       dealRef: sale._id as string,
+      /** SCRUM-808: the shareable per-organization number, absent until the deploy backfill reaches an older deal. */
+      ...(sale.dealNumber === undefined ? {} : { dealNumber: sale.dealNumber }),
       saleId: sale._id,
+      ...(isStandaloneCashDraft(sale) &&
+        (isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.EDIT_SALES))
+        ? { cashDraftTerms: {
+          ...(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_CUSTOMERS)
+            ? { orgId: sale.orgId, customerId: sale.customerId } : {}),
+          ...(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES)
+            ? { orgId: sale.orgId, vehicleId: sale.vehicleId } : {}),
+          salePrice: sale.salePrice, saleDate: sale.saleDate, draftRevision: sale.draftRevision ?? 0,
+        } }
+        : {}),
       /** Absent, not empty: a cash deal has no finance application. */
       applicationId: null,
       status: sale.status,
@@ -2588,6 +3015,8 @@ export const dealCockpit = query({
         vin: vehicle.vin,
         consigned,
         supplierName: vehicle.sourcedFromName,
+        /** SCRUM-372 vehicle card. Allowlisted — see `projectDealVehicleProfile`. */
+        profile: vehicleProfile,
       },
       salespersonName: actorName,
       /** Empty on a cash deal, and the view renders no financier row at all. */
@@ -2598,6 +3027,11 @@ export const dealCockpit = query({
        */
       settlementAdviceRequiresReconciliation: false,
       settlementAdviceDiscrepancy: null,
+      /**
+       * SCRUM-571 (D-48): the QUALITATIVE state of the customer's invoice, for every
+       * caller. The amount rides in `money.customerInvoice` for `view:finance` only.
+       */
+      customerInvoiceState: customerPosition.state,
       stages,
       /**
        * Empty, and the view hides the card rather than showing an empty one. The
@@ -2621,6 +3055,14 @@ export const dealCockpit = query({
     if (!canSeeMoney || financingApplicationId) return { ...base, money: null };
 
     const capitalizedCost = vehicle ? await computeVehicleCapitalizedCost(ctx, vehicle) : 0;
+    const showroomExpenses = await loadShowroomExpenses(ctx, {
+      vehicle: vehicle?.orgId === args.orgId ? vehicle : null,
+      currency, orgCurrency: await getOrgCurrency(ctx, args.orgId),
+    });
+    const commissions = await loadProfitCommissions(ctx, {
+      orgId: args.orgId, saleId: sale._id, currency,
+      mayReadCommissions: isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COMMISSIONS),
+    });
     // The SAME call the sales report makes, with the same recorded inputs. Not a
     // re-derivation: `salePrice - cost` is the wrong answer on a consigned direct
     // row, and this is the one function that already knows that.
@@ -2630,8 +3072,10 @@ export const dealCockpit = query({
       capitalizedCost,
       supplierSettlementRoute: sale.supplierSettlementRoute,
       recordedMargin: recordedConsignedMargin(sale),
+      recordedNetRevenue: recordedFinancedNetRevenue(sale, await getOrgCurrency(ctx, sale.orgId)),
       recordedSupplierEntitlement: recordedSupplierEntitlement(sale),
       recordedSupplierGrossReceipt: recordedSupplierGrossReceipt(sale),
+      recordedConsideration: recordedFinancedConsideration(sale),
       // Always false on this screen in practice — `money` is already null for a
       // sale that HAS an application, because its real screen is the
       // application-keyed one. Passed rather than hardcoded so the two can never
@@ -2641,20 +3085,6 @@ export const dealCockpit = query({
       externallyFinanced:
         sale.financingType === "FINANCED" || sale.financingType === "LEASE",
     });
-
-    // Major to minor happens HERE and only here. `saleEconomics` works in MAJOR
-    // units — `recordedConsignedMargin` converts on the way in — while the screen
-    // renders minor. `toMinorSameCurrencyOrUndefined` is used rather than
-    // `toMinorUnits` because it refuses NaN and overflow instead of throwing, and
-    // a throw inside a query blanks the whole screen over one corrupt row.
-    const marginMinor =
-      economics.dealershipMargin === null
-        ? null
-        : (toMinorSameCurrencyOrUndefined(economics.dealershipMargin, currency, currency) ?? null);
-    const entitlementMinor =
-      economics.supplierSettlement === null
-        ? null
-        : (toMinorSameCurrencyOrUndefined(economics.supplierSettlement, currency, currency) ?? null);
 
     const parties = consigned
       ? [
@@ -2668,13 +3098,16 @@ export const dealCockpit = query({
               // margin back on the other.
               collectsGross ? "DEALERSHIP_OWES" : "OWED_TO_DEALERSHIP"
             ),
-            amountMinor: supplierOutstandingMinor ?? 0,
+            amountMinor: canReadVehicleCost(role) ? (supplierOutstandingMinor ?? 0) : null,
             currency,
             reference: supplierReference,
             receivableId: supplierReceivableId,
           },
         ]
       : [];
+
+    // Preserve the ledger-reconciling result; the headline is management net below.
+    const accountingProfit = cashAccountingProfit({ sale, economics, currency });
 
     return {
       ...base,
@@ -2688,41 +3121,16 @@ export const dealCockpit = query({
          * about.
          */
         routeKnown: true,
-        profit: deriveAccountingProfit({
-          dealCancelled,
-          // A PENDING draft has posted nothing, so it has no journal to call
-          // this figure postable against.
-          saleCompleted: sale.status === "COMPLETED",
-          /**
-           * The financed DIRECT route with no application behind it.
-           *
-           * Reached only by rows that predate the write-path guard, and their
-           * frozen margin may be the sale-price spread — a figure that reaches
-           * no party on this route. Nothing on the row can prove what the
-           * financier approved, so the headline is withheld rather than guessed.
-           * A row WITH an application never gets here: `money` is already null
-           * for those, because its deal screen is the application-keyed one.
-           */
-          financedDirectWithoutApproval:
-            consigned && externallyFinanced && !collectsGross && !financingApplicationId,
-          dealershipMarginMinor: marginMinor,
-          // `?? null`, never `?? 0`. An amount that could not be READ is not an
-          // amount of nought, and these two used to be `?? 0` — which printed
-          // "Sale price: 0.000" beside a valid headline whenever a corrupt price
-          // sat on a sale whose margin was frozen independently.
-          salePriceMinor:
-            toMinorSameCurrencyOrUndefined(sale.salePrice, currency, currency) ?? null,
-          recognizedCostMinor:
-            toMinorSameCurrencyOrUndefined(economics.recognizedCost, currency, currency) ?? null,
-          supplierEntitlementMinor: consigned ? entitlementMinor : null,
-          currency,
-        }),
+        profit: canReadVehicleCost(role)
+          ? accountingProfit
+          : { available: false as const, reason: "CostAccessRequired" as const },
+        managementNetProfit: canReadVehicleCost(role)
+          ? withDealManagementCosts({ profit: accountingProfit, showroomExpenses, commissions })
+          : { available: false as const, reason: "CostAccessRequired" as const },
         /**
-         * Empty, and honestly so. Vehicle expenses are already inside
-         * `capitalizedCost` and therefore already inside the margin above;
-         * listing them again as a separate deduction would show the owner a cost
-         * subtracted twice. The financed screen's expense lines are FEE records
-         * on the application, which a cash sale does not have.
+         * Cash has no financed fee records. Car expenses appear as their own
+         * deduction in managementNetProfit; capitalized costs remain in the
+         * accounting margin's basis and are not subtracted twice.
          */
         expenses: {
           lines: [] as Array<{
@@ -2735,6 +3143,12 @@ export const dealCockpit = query({
           awaitingActuals: 0,
         },
         parties,
+        /**
+         * SCRUM-571 (D-48): what the customer still owes on the sale's canonical
+         * invoice, from the same read the settlement obligation was judged on.
+         * `outstandingMinor` is null unless the invoice is proven (OPEN or CLOSED).
+         */
+        customerInvoice: toCockpitCustomerInvoice(customerPosition, currency),
         /**
          * Same authority as the financed screen: the row says what is owed,
          * this says whether a receipt may be recorded against it NOW. A
@@ -2751,6 +3165,8 @@ export const dealCockpit = query({
           obligation: supplierObligation,
         }),
         appraisalGapMinor: undefined as number | undefined,
+        // SCRUM-766: a sale-keyed cash read has no application, so no shortfall.
+        shortfall: undefined as CockpitShortfall | undefined,
       },
     };
   },

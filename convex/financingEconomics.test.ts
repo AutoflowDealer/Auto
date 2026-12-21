@@ -1,5 +1,6 @@
 import { TestConvex as ConvexTestInstance } from "convex-test";
-import { convexTestWithComponents } from "../test-utils/convexTest";
+import { convexTestWithComponents, recordReconciledZeroCost, legacyFinancingMinor } from "../test-utils/convexTest";
+import { recordFirstPaymentForHandover } from "../test-utils/firstPaymentEvidenceFixture";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
@@ -7,6 +8,12 @@ import { Id } from "./_generated/dataModel";
 import { ALL_PERMISSIONS, DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
 import { PERMISSIONS } from "./utils/permissions";
 import { economicsStamp } from "./utils/financingEconomics";
+import { recomputeEconomicsForApplication } from "./financingEconomics";
+import {
+  FIRST_PAYMENT_CORRECTION_REFUSALS,
+  FIRST_PAYMENT_NOT_RECORDED_REASON,
+  type FirstPaymentCorrectionBlock,
+} from "./utils/firstPaymentCorrection";
 
 type TestConvex = ConvexTestInstance<typeof schema>;
 type AuthenticatedTestConvex = ReturnType<TestConvex["withIdentity"]>;
@@ -78,6 +85,7 @@ async function seedDealer(
     allowsQuotationAboveAppraisal: boolean;
     lowerAppraisalTolerancePercent: number;
     minimumCustomerFirstPaymentMinor: number;
+    ltvBasis: "INDEPENDENT_APPRAISAL";
   }> = {},
   suffix = "1"
 ): Promise<Seed> {
@@ -169,6 +177,12 @@ async function seedDealer(
       : {}),
   });
 
+  // SCRUM-766: createCompany/updateCompany now refuse the retired appraisal
+  // bases, so the legacy row shape these tests exercise is written directly.
+  if (companyRules.ltvBasis !== undefined) {
+    await t.run((ctx) => ctx.db.patch(companyId, { ltvBasis: companyRules.ltvBasis }));
+  }
+
   return {
     t,
     orgId,
@@ -181,6 +195,14 @@ async function seedDealer(
     asUser,
     asApprover,
   };
+}
+
+/** Writes a retired LTV basis straight onto the company row (the API now refuses it). */
+async function setLegacyLtvBasis(
+  seed: Seed,
+  ltvBasis: "INDEPENDENT_APPRAISAL" | "LOWER_OF_APPRAISAL_AND_QUOTATION"
+): Promise<void> {
+  await seed.t.run((ctx) => ctx.db.patch(seed.companyId, { ltvBasis }));
 }
 
 /** Creates the quote and the application the economics hang off. */
@@ -235,6 +257,7 @@ async function recordManualBaseline(
   await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
     orgId: seed.orgId,
     applicationId,
+    expectedEconomicsStamp: await servedStamp(seed, applicationId),
     submittedQuotationMinor: jod(DEAL.quotation),
     source: "MANUAL_ENTRY",
     targetSellingAmountMinor: jod(DEAL.targetSelling),
@@ -319,7 +342,7 @@ describe("base approval — the confirmed deal", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -467,6 +490,18 @@ describe("base approval — the confirmed deal", () => {
     const repaired = await readApp(seed, applicationId);
     expect(repaired.estimatedDealerBorneExpensesMinor).toBe(jod(140));
     expect(repaired.estimatedClosingExpensesMinor).toBe(jod(140));
+    // SCRUM-394: filling an unknown first payment moves a figure a held confirmation depends on,
+    // so the revision advances (once) and a stamp read before the repair no longer matches.
+    expect(repaired.customerFirstPaymentMinor).toBeDefined();
+    expect(repaired.economicsRevision).toBe(1);
+    // A repair that finds nothing missing writes nothing and must not advance it again.
+    await seed.asUser.mutation(api.applications.repairQuoteEconomicsLineage, {
+      orgId: seed.orgId,
+      applicationId,
+      expectedCurrency: "JOD",
+      dryRun: false,
+    });
+    expect((await readApp(seed, applicationId)).economicsRevision).toBe(1);
 
     await seed.t.run((ctx) =>
       ctx.db.patch(applicationId, {
@@ -502,7 +537,7 @@ describe("lower appraisal", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -532,7 +567,7 @@ describe("lower appraisal", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_000),
+        approvedAmountMinor: jod(12_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_000), 85),
         basis: "APPRAISAL",
       })
     ).rejects.toThrow(/must equal it/i);
@@ -558,7 +593,7 @@ describe("financing-company exception", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "QUOTATION_EXCEPTION",
       notes: "Company accepted the quotation under its 10% tolerance.",
     });
@@ -596,7 +631,7 @@ describe("financing-company exception", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_500),
+        approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
         basis: "QUOTATION_EXCEPTION",
       })
     ).rejects.toThrow(/outside .* tolerance of 5%/i);
@@ -618,7 +653,7 @@ describe("financing-company exception", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_500),
+        approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
         basis: "QUOTATION_EXCEPTION",
       })
     ).rejects.toThrow(/does not accept the submitted quotation/i);
@@ -646,7 +681,7 @@ describe("appraisal integrity", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_500),
+        approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
         basis: "APPRAISAL",
         appraisalId: estimateId,
       })
@@ -784,7 +819,7 @@ describe("a manually named approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_200),
+      approvedAmountMinor: jod(12_200), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_200), 85),
       basis: "MANUAL",
       notes: "Approved at 12,200 by the branch credit officer, over the phone.",
     });
@@ -834,8 +869,8 @@ describe("a manually named approval", () => {
       maxFinancingLTV: 85,
       defaultLtvPercent: 85,
       customerFirstPaymentOffsetsUnfinancedShare: true,
-      ltvBasis: "INDEPENDENT_APPRAISAL",
     });
+    await setLegacyLtvBasis(seed, "INDEPENDENT_APPRAISAL");
 
     const applicationId = await createApplication(seed);
     await recordBaselineQuotation(seed, applicationId);
@@ -850,7 +885,7 @@ describe("a manually named approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_200),
+      approvedAmountMinor: jod(12_200), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_200), 85),
       basis: "MANUAL",
       notes: "Approved at 12,200 by the branch credit officer, over the phone.",
     });
@@ -861,7 +896,10 @@ describe("a manually named approval", () => {
     // ...and the funding split is still computable, because the company's rule
     // needs the appraisal as its base and one is on file.
     expect(after.financeCompanyFundedPortionMinor).not.toBeUndefined();
-    expect(after.needsFinancingReconciliation).not.toBe(true);
+    // SCRUM-766 (owner c22425): the appraisal is not a second money authority -
+    // the shortfall is measured on the approved amount like any other company's.
+    expect(after.netShortfallMethod).toBe("NET");
+    expect(after.financingReconciliationReason ?? "").not.toContain("lends against the appraisal");
 
     const appraisals = await seed.t.run((ctx) =>
       ctx.db
@@ -905,7 +943,7 @@ describe("a manually named approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_200),
+      approvedAmountMinor: jod(12_200), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_200), 85),
       basis: "MANUAL",
       appraisalId,
       notes: "Approved above their own appraisal, which is on file.",
@@ -945,11 +983,129 @@ describe("appraisal and approval interaction", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
     return { seed, applicationId };
   }
+
+  test("a reopened financed deal with an agreed first payment cannot register an unchecked handover", async () => {
+    const { seed, applicationId } = await seedGappedDeal();
+    const target = { orgId: seed.orgId, applicationId };
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { submittedQuotationMinor: undefined }));
+    await seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      ...target, reason: "Company withdrew its approval.",
+    });
+    const reopened = await readApp(seed, applicationId);
+    expect(reopened).toMatchObject({ status: "APPROVED", customerFirstPaymentMinor: jod(DEAL.customerFirstPayment) });
+    expect(reopened.approvedDealerPurchaseAmountMinor).toBeUndefined();
+    await expect(seed.asUser.mutation(api.applications.registerVehicleHandover, {
+      ...target, economicsStamp: await servedStamp(seed, applicationId),
+    })).rejects.toThrow(/FIRST_PAYMENT_PROOF_UNAVAILABLE/);
+    expect((await readApp(seed, applicationId)).vehicleHandoverAt).toBeUndefined();
+  });
+
+  test("handover requires posted dealership receipts and timely finance-company confirmation", async () => {
+    const { seed, applicationId } = await seedGappedDeal();
+    const { asApprover, asUser, orgId, t } = seed;
+    const target = { orgId, applicationId };
+    await asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+      ...target,
+      economicsStamp: await servedStamp(seed, applicationId),
+      ...allocation(0, 850),
+    });
+    const app = await readApp(seed, applicationId);
+    const economicsStamp = await asUser.query(api.applications.handoverStamp, target);
+    await expect(asUser.mutation(api.applications.registerVehicleHandover, {
+      ...target,
+      economicsStamp: economicsStamp ?? undefined,
+    })).rejects.toThrow(/FIRST_PAYMENT_PROOF_MISSING/);
+    expect((await readApp(seed, applicationId)).vehicleHandoverAt).toBeUndefined();
+
+    await t.run((ctx) => ctx.db.insert("subscriptions", {
+      orgId, plan: "professional", status: "active", createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    await asApprover.mutation(api.chartOfAccounts.initialize, { orgId });
+    const year = new Date().getUTCFullYear();
+    await asApprover.mutation(api.accountingPeriods.create, {
+      orgId,
+      startDate: Date.UTC(year, 0, 1),
+      endDate: Date.UTC(year + 1, 0, 1) - 1,
+      fiscalYear: year,
+      periodNumber: 1,
+    });
+    const [period] = await asApprover.query(api.accountingPeriods.list, { orgId });
+    await asApprover.mutation(api.accountingPeriods.open, { orgId, periodId: period._id });
+    await asApprover.mutation(api.deposits.create, {
+      orgId,
+      quoteId: app.quoteId,
+      amount: 200,
+      method: "CASH",
+      idempotencyKey: "scrum-635-quote-deposit",
+    });
+    expect(await asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target)).toMatchObject({
+      proof: { status: "BLOCKED", heldMinor: jod(200), directMinor: 0 },
+    });
+    const proof = {
+      ...target,
+      amountMinor: jod(DEAL.customerFirstPayment - 200),
+      paidAt: Date.now(),
+      reference: "Company receipt 635",
+      kind: "RECEIPT" as const,
+      idempotencyKey: "scrum-635-company-evidence",
+    };
+    await expect(asUser.mutation(api.customerFinanceCompanyPayments.confirmFirstPayment, proof)).rejects.toThrow(/manager or the dealership owner/);
+    const paymentId = await asApprover.mutation(api.customerFinanceCompanyPayments.confirmFirstPayment, proof);
+    await expect(asApprover.mutation(api.customerFinanceCompanyPayments.confirmFirstPayment, proof)).resolves.toBe(paymentId);
+    expect(await asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target)).toMatchObject({
+      proof: { status: "READY", heldMinor: jod(200), directMinor: proof.amountMinor },
+    });
+    expect(await asApprover.query(api.customerFinanceCompanyPayments.listPayments, target)).toEqual([]);
+    expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(app.dealerContributionMinor);
+
+    await asUser.mutation(api.applications.registerVehicleHandover, {
+      ...target,
+      economicsStamp: economicsStamp ?? undefined,
+    });
+    expect((await readApp(seed, applicationId)).firstPaymentEvidenceChecked).toBe(true);
+    await asUser.mutation(api.applications.registerExpectedPayment, {
+      ...target, method: "BANK_TRANSFER", expectedDate: Date.now(),
+    });
+    await recordReconciledZeroCost(asApprover, api, orgId, applicationId);
+    // History imported from before this handover. Neither row is payment proof for this deal.
+    await t.run(async (ctx) => {
+      for (const status of ["REFUNDED", "FORFEITED"] as const) {
+        await ctx.db.insert("deposits", {
+          orgId, quoteId: app.quoteId, customerId: app.customerId, vehicleId: app.vehicleId,
+          amount: 25, amountMinor: jod(25), currency: "JOD", status, holdActive: false,
+          releasedAmountMinor: jod(25), createdBy: seed.userId, createdAt: app.createdAt,
+        });
+      }
+    });
+    expect(await asApprover.query(api.financeCompanyForward.preFinalizeForwardStatus, target)).toMatchObject({
+      state: "UNPAID", money: { depositMinor: jod(200) },
+    });
+    await asApprover.mutation(api.customerFinanceCompanyPayments.voidFirstPayment, {
+      ...target, paymentId, reason: "The finance company withdrew its confirmation.",
+    });
+    await expect(asApprover.mutation(api.customerFinanceCompanyPayments.confirmFirstPayment, {
+      ...proof, idempotencyKey: "scrum-635-late-proof",
+    })).rejects.toThrow(/before vehicle handover/);
+    expect(await asApprover.query(api.applications.getClosingReadiness, target)).toMatchObject({
+      checks: expect.arrayContaining([
+        expect.objectContaining({ key: "FIRST_PAYMENT_RECEIVED", status: "BLOCKED", reasonCode: "FIRST_PAYMENT_PROOF_MISSING" }),
+      ]),
+    });
+    await expect(asApprover.mutation(api.applications.finalizeDeal, {
+      ...target, idempotencyKey: "scrum-635-refused-finalize",
+    })).rejects.toThrow(/FIRST_PAYMENT_PROOF_MISSING/);
+    expect((await readApp(seed, applicationId)).finalizedSaleId).toBeUndefined();
+    await asApprover.mutation(api.applications.cancelApplication, {
+      ...target, reason: "The financing company withdrew the evidence. Reverse the handover.",
+      idempotencyKey: "scrum-635-cancel-withdrawn-proof",
+    });
+    expect((await readApp(seed, applicationId)).status).toBe("CANCELLED");
+  });
 
   test("a dealer estimate does not supersede the finance company's appraisal", async () => {
     const seed = await seedDealer();
@@ -978,7 +1134,7 @@ describe("appraisal and approval interaction", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
     expect((await readApp(seed, applicationId)).approvedPurchaseBasis).toBe("APPRAISAL");
@@ -1018,7 +1174,7 @@ describe("appraisal and approval interaction", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -1073,7 +1229,7 @@ describe("appraisal and approval interaction", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "QUOTATION_EXCEPTION",
       notes: "Accepted under tolerance.",
     });
@@ -1083,7 +1239,7 @@ describe("appraisal and approval interaction", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -1124,7 +1280,7 @@ describe("appraisal and approval interaction", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_500),
+        approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
         basis: "QUOTATION_EXCEPTION",
         appraisalId: staleId,
       })
@@ -1139,7 +1295,7 @@ describe("appraisal and approval interaction", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_800),
+      approvedAmountMinor: jod(11_800), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_800), 85),
       basis: "MANUAL",
       notes: "Negotiated directly with the branch manager.",
     });
@@ -1167,8 +1323,8 @@ describe("incomplete economics", () => {
       isActive: true,
       maxFinancingLTV: 85,
       defaultLtvPercent: 85,
-      ltvBasis: "INDEPENDENT_APPRAISAL",
     });
+    await setLegacyLtvBasis(seed, "INDEPENDENT_APPRAISAL");
 
     const applicationId = await createApplication(seed);
     await recordBaselineQuotation(seed, applicationId);
@@ -1179,7 +1335,7 @@ describe("incomplete economics", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "MANUAL",
       notes: "Agreed directly with the branch manager.",
     });
@@ -1205,14 +1361,14 @@ describe("incomplete economics", () => {
       isActive: true,
       maxFinancingLTV: 85,
       defaultLtvPercent: 85,
-      ltvBasis: "INDEPENDENT_APPRAISAL",
     });
+    await setLegacyLtvBasis(seed, "INDEPENDENT_APPRAISAL");
     const applicationId = await createApplication(seed);
     await recordBaselineQuotation(seed, applicationId);
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "MANUAL",
       notes: "Agreed directly with the branch manager.",
     });
@@ -1268,7 +1424,7 @@ describe("incomplete economics", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_500),
+        approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
         basis: "APPRAISAL",
         appliedLtvPercent: 0.0000004,
       })
@@ -1317,11 +1473,48 @@ describe("reopening an approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
     return { seed, applicationId };
   }
+
+  // SCRUM-703: recordSubmittedQuotation writes customerFirstPaymentMinor with no
+  // bump of its own and relies on recomputeAndPatchEconomics, which returns early
+  // until an approval exists. The source scan excuses it on that basis
+  // (REVIEWED_EXCEPTIONS), so the invariant is pinned here: on an APPROVED deal a
+  // changed quotation either refuses and changes nothing, or advances the stamp.
+  // It may never succeed and leave a held confirmation comparing equal.
+  test("a changed quotation on an approved deal never leaves the economics stamp untouched", async () => {
+    const { seed, applicationId } = await seedApproved();
+    const before = await readApp(seed, applicationId);
+
+    // The control that keeps this write from moving a held confirmation is the
+    // approved-refusal precondition, so the test asserts THAT refusal by message:
+    // an unrelated throw (auth, args, a typo) must not pass it. If the
+    // precondition is ever relaxed this fails, and the write must then advance
+    // the revision on its own.
+    let refusal: unknown;
+    try {
+      await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+        orgId: seed.orgId,
+        applicationId,
+        submittedQuotationMinor: jod(DEAL.quotation + 100),
+        source: "MANUAL_ENTRY",
+        customerFirstPaymentMinor: jod(DEAL.customerFirstPayment + 50),
+      });
+    } catch (error) {
+      refusal = error;
+    }
+
+    expect(String((refusal as Error | undefined)?.message ?? refusal)).toContain(
+      "The finance company has already approved a purchase amount"
+    );
+    const after = await readApp(seed, applicationId);
+    expect(after.economicsRevision).toBe(before.economicsRevision);
+    expect(after.customerFirstPaymentMinor).toBe(before.customerFirstPaymentMinor);
+    expect(after.submittedQuotationMinor).toBe(before.submittedQuotationMinor);
+  });
 
   test("withdraws the approval so the quotation can change, without faking an appraisal", async () => {
     const { seed, applicationId } = await seedApproved();
@@ -1352,6 +1545,7 @@ describe("reopening an approval", () => {
     expect(reopened.handoverStatus).toBe("BLOCKED");
 
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(11_800),
@@ -1359,6 +1553,64 @@ describe("reopening an approval", () => {
       overrideReason: "Withdrawing and resubmitting lower.",
     });
     expect((await readApp(seed, applicationId)).submittedQuotationMinor).toBe(jod(11_800));
+  });
+
+  test("SCRUM-966 refuses to withdraw a newer approval from an older correction form", async () => {
+    const { seed, applicationId } = await seedApproved();
+    const ids = { orgId: seed.orgId, applicationId };
+    const reviewed = await seed.asApprover.query(api.applications.get, ids);
+    if (!reviewed?.economicsStamp) throw new Error("The review did not have an economics stamp.");
+
+    const correction = { ...ids, reason: "Correct the quotation already on file", economicsStamp: reviewed.economicsStamp };
+    await seed.asApprover.mutation(api.financingEconomics.reopenApproval, correction);
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      ...ids, approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85), basis: "APPRAISAL",
+    });
+    const current = await readApp(seed, applicationId);
+
+    await expect(seed.asApprover.mutation(api.financingEconomics.reopenApproval, correction))
+      .rejects.toThrow(/changed since you opened/i);
+    expect(await readApp(seed, applicationId)).toEqual(current);
+  });
+
+  test("SCRUM-966 refuses stale replacement of a quotation saved after approval withdrawal", async () => {
+    const { seed, applicationId } = await seedApproved();
+    const target = { orgId: seed.orgId, applicationId };
+    const before = await servedStamp(seed, applicationId);
+    const reopened = await seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      ...target, reason: "Correct the quotation already on file", economicsStamp: before,
+    });
+    expect(reopened).toEqual({ applicationId, economicsStamp: await servedStamp(seed, applicationId) });
+    const expectedEconomicsStamp = await servedStamp(seed, applicationId);
+    await recordManualBaseline(seed, applicationId);
+
+    const current = await readApp(seed, applicationId);
+    await expect(seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      ...target, submittedQuotationMinor: jod(12_600), source: "MANUAL_ENTRY",
+    })).rejects.toThrow(/changed since you opened/i);
+    await expect(seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      ...target, submittedQuotationMinor: jod(12_600), source: "MANUAL_ENTRY", expectedEconomicsStamp,
+    })).rejects.toThrow(/changed since you opened/i);
+    await expect(seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      ...target, approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85), basis: "APPRAISAL", expectedEconomicsStamp,
+    })).rejects.toThrow(/changed since you opened/i);
+    expect(await readApp(seed, applicationId)).toEqual(current);
+  });
+
+  test("SCRUM-966 rejects edits to a stopped approval and its appraisal", async () => {
+    const { seed, applicationId } = await seedApproved();
+    const target = { orgId: seed.orgId, applicationId };
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { status: "REJECTED" }));
+    const rejected = await readApp(seed, applicationId);
+
+    await expect(seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      ...target, reason: "Replace quote", economicsStamp: await servedStamp(seed, applicationId),
+    })).rejects.toThrow(/closed|rejected/i);
+    await expect(seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      ...target, appraisalAmountMinor: jod(12_000), providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(), reappraisalReason: "Another appraisal",
+    })).rejects.toThrow(/closed|rejected/i);
+    expect(await readApp(seed, applicationId)).toEqual(rejected);
   });
 
   test("requires a reason, and refuses once the vehicle has gone out", async () => {
@@ -1389,7 +1641,7 @@ describe("reopening an approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_800),
+      approvedAmountMinor: jod(11_800), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_800), 85),
       basis: "MANUAL",
       notes: "Negotiated directly.",
     });
@@ -1422,7 +1674,7 @@ describe("reopening an approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_000),
+      approvedAmountMinor: jod(11_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_000), 85),
       basis: "APPRAISAL",
     });
 
@@ -1447,7 +1699,7 @@ describe("reopening an approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "MANUAL",
       notes: "Renegotiated verbally with the branch.",
     });
@@ -1474,7 +1726,7 @@ describe("reopening an approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 80),
       basis: "APPRAISAL",
       appliedLtvPercent: 80,
     });
@@ -1525,7 +1777,7 @@ describe("reopening an approval", () => {
       .mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(11_500),
+        approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
         basis: "APPRAISAL",
       });
 
@@ -1553,7 +1805,7 @@ describe("reopening an approval", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -1578,7 +1830,7 @@ describe("reopening an approval", () => {
       seed.asUser.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(11_800),
+        approvedAmountMinor: jod(11_800), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_800), 85),
         basis: "MANUAL",
         notes: "Approving my own deal.",
       })
@@ -1615,7 +1867,7 @@ describe("reconciliation queue", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -1979,6 +2231,7 @@ describe("LTV configuration", () => {
      * made it false — so no screen ever sends the argument this now refuses.
      */
     await asSales.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(13_400),
@@ -2040,10 +2293,10 @@ describe("LTV configuration", () => {
       isActive: true,
       maxFinancingLTV: 85,
       defaultLtvPercent: 85,
-      ltvBasis: "INDEPENDENT_APPRAISAL",
       allowsQuotationAboveAppraisal: true,
       lowerAppraisalTolerancePercent: 10,
     });
+    await setLegacyLtvBasis(seed, "INDEPENDENT_APPRAISAL");
 
     const applicationId = await createApplication(seed);
     await recordBaselineQuotation(seed, applicationId);
@@ -2057,7 +2310,7 @@ describe("LTV configuration", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85), // old basis: 85% of the 11,500 appraisal
       basis: "QUOTATION_EXCEPTION",
       notes: "Accepted under tolerance, but funded against the appraisal.",
     });
@@ -2116,6 +2369,7 @@ describe("overrides and audit", () => {
 
     // Byte-identical, by a different permitted user.
     await seed.asApprover.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2196,6 +2450,7 @@ describe("overrides and audit", () => {
     // and those feed the derived economics. Comparing only the four headline
     // fields let that through with no row and no new stamp.
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(13_000),
@@ -2585,6 +2840,7 @@ describe("overrides and audit", () => {
     await recordBaselineQuotation(seed, applicationId);
 
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(13_000),
@@ -2630,6 +2886,7 @@ describe("overrides and audit", () => {
     // and timestamp, and replaces the calculation snapshot — none of which has
     // a history table. Keying the audit on the amount alone recorded none of it.
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(13_200),
@@ -2686,6 +2943,7 @@ describe("overrides and audit", () => {
     // equal to the DRIFTED net figure. The only thing that moves is the selling
     // amount, from 10,500 to 11,000, and the patch below overwrites it.
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2733,6 +2991,7 @@ describe("overrides and audit", () => {
     );
 
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2786,6 +3045,7 @@ describe("overrides and audit", () => {
     // entirely. Everything else is held identical.
     const newExpenses = jod(900);
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2822,6 +3082,7 @@ describe("overrides and audit", () => {
     // figure moves. The gate has to notice that, or a persisted number changes
     // with no audit row at all.
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2858,6 +3119,7 @@ describe("overrides and audit", () => {
     await recordManualBaseline(seed, applicationId);
 
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2891,6 +3153,7 @@ describe("overrides and audit", () => {
     await recordManualBaseline(seed, applicationId);
 
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(DEAL.quotation),
@@ -2918,6 +3181,7 @@ describe("overrides and audit", () => {
     // the whole point of the mode is that it names where the number came from.
     // The behaviour under test is unchanged: no reason given, still audited.
     await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      expectedEconomicsStamp: await servedStamp(seed, applicationId),
       orgId: seed.orgId,
       applicationId,
       submittedQuotationMinor: jod(9_000),
@@ -2948,7 +3212,7 @@ describe("overrides and audit", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "APPRAISAL",
     });
 
@@ -2972,7 +3236,7 @@ describe("overrides and audit", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(11_800),
+        approvedAmountMinor: jod(11_800), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_800), 85),
         basis: "MANUAL",
       })
     ).rejects.toThrow(/must record why/i);
@@ -3015,7 +3279,7 @@ describe("rule snapshots", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "QUOTATION_EXCEPTION",
       notes: "Approved under the terms in force when the deal was submitted.",
     });
@@ -3720,7 +3984,7 @@ describe("the correction workflow's guards are enforced by the server", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_800),
+      approvedAmountMinor: jod(11_800), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_800), 85),
       basis: "MANUAL",
       notes: "Negotiated directly.",
     });
@@ -3758,7 +4022,7 @@ describe("the correction workflow's guards are enforced by the server", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(125_000),
+        approvedAmountMinor: jod(125_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(125_000), 85),
         basis: "MANUAL",
         notes: "Done",
       })
@@ -3783,7 +4047,7 @@ describe("the correction workflow's guards are enforced by the server", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(125_000),
+      approvedAmountMinor: jod(125_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(125_000), 85),
       basis: "MANUAL",
       notes: "Confirmed by the company in writing.",
       outlierAcknowledged: true,
@@ -3806,7 +4070,7 @@ describe("the correction workflow's guards are enforced by the server", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(18_750),
+      approvedAmountMinor: jod(18_750), approvedFinancingAmountMinor: legacyFinancingMinor(jod(18_750), 85),
       basis: "MANUAL",
       notes: "Negotiated up; no appraisal on this deal.",
     });
@@ -3835,7 +4099,7 @@ describe("the correction workflow's guards are enforced by the server", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(40_000),
+      approvedAmountMinor: jod(40_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(40_000), 85),
       basis: "MANUAL",
       notes: "Matched their own appraisal.",
     });
@@ -3903,7 +4167,7 @@ describe("the appraisal the anomaly verdict is judged against", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(90_000),
+      approvedAmountMinor: jod(90_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(90_000), 85),
       basis: "MANUAL",
       notes: "Matches the current appraisal.",
     });
@@ -3924,7 +4188,7 @@ describe("the appraisal the anomaly verdict is judged against", () => {
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(125_000),
+        approvedAmountMinor: jod(125_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(125_000), 85),
         basis: "MANUAL",
         notes: "Done",
       })
@@ -3936,7 +4200,7 @@ describe("the appraisal the anomaly verdict is judged against", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(125_000),
+      approvedAmountMinor: jod(125_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(125_000), 85),
       basis: "MANUAL",
       notes: "Confirmed by the company.",
       outlierAcknowledged: true,
@@ -3992,7 +4256,7 @@ describe("handover seals the approved amount, and the amount that was verified",
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
     await seed.t.run((ctx) => ctx.db.patch(applicationId, { status: "APPROVED" }));
@@ -4004,7 +4268,7 @@ describe("handover seals the approved amount, and the amount that was verified",
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(1_000, 0, { cash: 1_000 }),
+      ...allocation(850, 0, { cash: 850 }),
     });
     return { seed, applicationId };
   }
@@ -4029,6 +4293,7 @@ describe("handover seals the approved amount, and the amount that was verified",
 
   async function approvedAndHandedOver() {
     const { seed, applicationId } = await approvedDeal();
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
       orgId: seed.orgId,
       applicationId,
@@ -4036,6 +4301,163 @@ describe("handover seals the approved amount, and the amount that was verified",
     });
     return { seed, applicationId };
   }
+
+  async function deliveredWithoutShortfall() {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await recordBaselineQuotation(seed, applicationId);
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(DEAL.quotation), approvedFinancingAmountMinor: legacyFinancingMinor(jod(DEAL.quotation), 85, (await readApp(seed, applicationId)).customerFirstPaymentMinor ?? 0),
+      basis: "MANUAL",
+      notes: "Original financing company confirmation",
+    });
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { status: "APPROVED" }));
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
+    await seed.asUser.mutation(api.applications.registerVehicleHandover, {
+      orgId: seed.orgId,
+      applicationId,
+      notes: "Original delivery",
+      economicsStamp: await stampFrom(seed, applicationId),
+    });
+    return { seed, applicationId };
+  }
+
+  test("a documented post-handover approval correction preserves the original handover and any timely proof", async () => {
+    const { seed, applicationId } = await deliveredWithoutShortfall();
+    const original = await readApp(seed, applicationId);
+    const target = { orgId: seed.orgId, applicationId };
+    const originalProof = await seed.asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target);
+    const offer = await seed.asApprover.query(api.financingEconomics.getEconomics, target);
+    expect(offer.deliveredApprovalCorrection).toEqual({
+      currentAmountMinor: jod(DEAL.quotation),
+      economicsStamp: expect.any(String),
+    });
+    expect((await seed.asUser.query(api.financingEconomics.getEconomics, target)).deliveredApprovalCorrection).toBeNull();
+    const input = {
+      ...target,
+      approvedAmountMinor: jod(12_600), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_600), 85),
+      basis: "MANUAL" as const,
+      notes: "Finance company corrected the approved amount",
+      deliveredDealCorrection: {
+        economicsStamp: offer.deliveredApprovalCorrection!.economicsStamp,
+        confirmationReference: "FIN-CORR-19",
+      },
+    };
+
+    await expect(seed.asUser.mutation(api.financingEconomics.approveDealerPurchaseAmount, input))
+      .rejects.toThrow(/own application/i);
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, input);
+
+    const corrected = await readApp(seed, applicationId);
+    expect(corrected).toMatchObject({
+      _id: applicationId,
+      dealNumber: original?.dealNumber,
+      quoteId: original?.quoteId,
+      customerId: original?.customerId,
+      vehicleId: original?.vehicleId,
+      companyId: original?.companyId,
+      vehicleHandoverAt: original?.vehicleHandoverAt,
+      vehicleHandoverBy: seed.userId,
+      vehicleHandoverNotes: "Original delivery",
+      firstPaymentEvidenceChecked: true,
+      customerFirstPaymentMinor: jod(DEAL.customerFirstPayment),
+      approvedDealerPurchaseAmountMinor: jod(12_600),
+      approvedPurchaseApprovedBy: seed.approverId,
+      approvedPurchaseCorrectedAfterHandoverAt: expect.any(Number),
+    });
+    expect(await seed.asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target)).toEqual(originalProof);
+    const readiness = await seed.asApprover.query(api.applications.getClosingReadiness, target);
+    expect(readiness.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "FIRST_PAYMENT_RECEIVED", status: "READY" }),
+      expect.objectContaining({ key: "COSTS_CLOSABLE", status: "BLOCKED" }),
+    ]));
+    await expect(seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+      ...target, economicsStamp: await stampFrom(seed, applicationId, seed.asApprover),
+      ...allocation(0, 0),
+    })).rejects.toThrow(/figures are sealed/i);
+    await expect(seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, input))
+      .rejects.toThrow(/figures changed/i);
+    const history = await seed.t.run((ctx) => ctx.db.query("financeApplicationOverrides")
+      .withIndex("by_application", (q) => q.eq("applicationId", applicationId)).collect());
+    expect(history.filter((row) => row.field === "approvedDealerPurchaseAmountMinor")).toEqual([
+      expect.objectContaining({
+        previousValue: expect.stringContaining(String(jod(DEAL.quotation))),
+        newValue: expect.stringContaining(String(jod(12_600))),
+        reason: expect.stringContaining("FIN-CORR-19"),
+        changedBy: seed.approverId,
+      }),
+    ]);
+  });
+
+  test("a withdrawn first-payment confirmation invalidates a delivered approval correction even from a current form", async () => {
+    const { seed, applicationId } = await deliveredWithoutShortfall();
+    const target = { orgId: seed.orgId, applicationId };
+    const offer = await seed.asApprover.query(api.financingEconomics.getEconomics, target);
+    const { records } = await seed.asApprover.query(api.customerFinanceCompanyPayments.firstPayment, target);
+    await seed.asApprover.mutation(api.customerFinanceCompanyPayments.voidFirstPayment, {
+      ...target, paymentId: records[0]._id, reason: "Company withdrew the confirmation",
+    });
+
+    await expect(seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      ...target, approvedAmountMinor: jod(12_600), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_600), 85), basis: "MANUAL", notes: "Corrected letter",
+      deliveredDealCorrection: {
+        economicsStamp: offer.deliveredApprovalCorrection!.economicsStamp, confirmationReference: "FIN-CORR-21",
+      },
+    })).rejects.toThrow(/verify the original first payment/i);
+    expect((await seed.asApprover.query(api.financingEconomics.getEconomics, target)).deliveredApprovalCorrection).toBeNull();
+    expect((await readApp(seed, applicationId))?.approvedDealerPurchaseAmountMinor).toBe(jod(DEAL.quotation));
+  });
+
+  test("a historically delivered deal without a frozen quotation cannot offer a new approval correction", async () => {
+    const { seed, applicationId } = await deliveredWithoutShortfall();
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { quotationCalculationSnapshot: undefined }));
+    const target = { orgId: seed.orgId, applicationId };
+    const available = await seed.asApprover.query(api.financingEconomics.getEconomics, target);
+    expect(available.deliveredApprovalCorrection).toBeNull();
+  });
+
+  test("expected payment registered after opening the correction form blocks the write", async () => {
+    const { seed, applicationId } = await deliveredWithoutShortfall();
+    const target = { orgId: seed.orgId, applicationId };
+    const offer = await seed.asApprover.query(api.financingEconomics.getEconomics, target);
+    await seed.asUser.mutation(api.applications.registerExpectedPayment, {
+      ...target, method: "BANK_TRANSFER", expectedDate: Date.now(),
+    });
+
+    await expect(seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      ...target, approvedAmountMinor: jod(12_600), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_600), 85), basis: "MANUAL", notes: "Corrected letter",
+      deliveredDealCorrection: {
+        economicsStamp: offer.deliveredApprovalCorrection!.economicsStamp, confirmationReference: "FIN-CORR-22",
+      },
+    })).rejects.toThrow(/payment already recorded/i);
+    expect((await seed.asApprover.query(api.financingEconomics.getEconomics, target)).deliveredApprovalCorrection).toBeNull();
+    expect((await readApp(seed, applicationId))?.approvedDealerPurchaseAmountMinor).toBe(jod(DEAL.quotation));
+  });
+
+  test("a delivered-deal approval correction that opens a shortfall rolls back all writes", async () => {
+    const { seed, applicationId } = await deliveredWithoutShortfall();
+    const original = await readApp(seed, applicationId);
+    const args = {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(12_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_000), 85),
+      basis: "MANUAL" as const,
+      notes: "Finance company reduced its approval",
+      deliveredDealCorrection: {
+        economicsStamp: await stampFrom(seed, applicationId, seed.asApprover),
+        confirmationReference: "FIN-CORR-20",
+      },
+    };
+
+    await expect(seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, args))
+      .rejects.toThrow(/shortfall/i);
+    expect(await readApp(seed, applicationId)).toEqual(original);
+    const history = await seed.t.run((ctx) => ctx.db.query("financeApplicationOverrides")
+      .withIndex("by_application", (q) => q.eq("applicationId", applicationId)).collect());
+    expect(history.some((row) => row.reason.includes("FIN-CORR-20"))).toBe(false);
+  });
 
   test("no approval can be recorded once the vehicle has gone out", async () => {
     const { seed, applicationId } = await approvedAndHandedOver();
@@ -4047,7 +4469,7 @@ describe("handover seals the approved amount, and the amount that was verified",
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(14_000),
+        approvedAmountMinor: jod(14_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(14_000), 85),
         basis: "MANUAL",
         notes: "Company revised it upward after delivery.",
       })
@@ -4071,7 +4493,7 @@ describe("handover seals the approved amount, and the amount that was verified",
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_750),
+      approvedAmountMinor: jod(12_750), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_750), 85),
       basis: "MANUAL",
       notes: "Revised before delivery.",
     });
@@ -4091,6 +4513,7 @@ describe("handover seals the approved amount, and the amount that was verified",
     const stillOpen = await readApp(seed, applicationId);
     expect(stillOpen?.vehicleHandoverAt).toBeUndefined();
 
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
       orgId: seed.orgId,
       applicationId,
@@ -4245,7 +4668,7 @@ describe("handover seals the approved amount, and the amount that was verified",
     const seed = await seedDealer();
     const applicationId = await createApplication(seed);
     await seed.t.run((ctx) =>
-      ctx.db.patch(applicationId, { status: "APPROVED", economicsCurrency: undefined })
+      ctx.db.patch(applicationId, { status: "APPROVED", economicsCurrency: undefined, customerFirstPaymentMinor: undefined })
     );
 
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
@@ -4303,7 +4726,7 @@ describe("handover seals the approved amount, and the amount that was verified",
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(12_000),
+        approvedAmountMinor: jod(12_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_000), 85),
         basis: "MANUAL",
       })
     ).rejects.toThrow();
@@ -4351,7 +4774,7 @@ describe("handover seals the approved amount, and the amount that was verified",
       seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: seed.orgId,
         applicationId,
-        approvedAmountMinor: jod(11_500),
+        approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
         basis: "MANUAL",
       })
     ).rejects.toThrow(/currency|recognise/i);
@@ -4515,31 +4938,6 @@ describe("handover seals the approved amount, and the amount that was verified",
 
 
   /**
-   * A caller with EXACTLY the permissions named, so the visibility question is
-   * asked of a real role rather than of a convenient one.
-   */
-  async function callerWith(
-    seed: Seed,
-    tag: string,
-    permissions: string[]
-  ): Promise<AuthenticatedTestConvex> {
-    const userId = await seed.t.run((ctx) =>
-      ctx.db.insert("users", {
-        clerkId: `handover_${tag}`,
-        email: `${tag}@example.com`,
-        name: tag,
-      })
-    );
-    const roleId = await seed.t.run((ctx) =>
-      ctx.db.insert("roles", { orgId: seed.orgId, name: tag, permissions })
-    );
-    await seed.t.run((ctx) =>
-      ctx.db.insert("memberships", { orgId: seed.orgId, userId, roleId })
-    );
-    return seed.t.withIdentity({ subject: `handover_${tag}` });
-  }
-
-  /**
    * The bypass CX-9 named — asked of the DEFAULT role rather than a convenient
    * custom one, and asked by QUERYING the surface the operator really uses.
    *
@@ -4641,6 +5039,7 @@ describe("handover seals the approved amount, and the amount that was verified",
       // No role is asked for something it cannot get: the stamp comes off the
       // caller's OWN payload, so a redacted caller is neither exempt nor stuck.
       // This is the direction that dead-ended `confirm:finance_disbursement`.
+      await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
       await as.mutation(api.applications.registerVehicleHandover, {
         orgId: seed.orgId,
         applicationId,
@@ -4689,7 +5088,7 @@ async function seedGappedDeal(suffix = "1") {
   await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
     orgId: seed.orgId,
     applicationId,
-    approvedAmountMinor: jod(11_500),
+    approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
     basis: "APPRAISAL",
   });
   // `status` and the credit dimension are stored separately; `updateStatus`
@@ -4716,6 +5115,8 @@ async function gapFields(seed: Seed, applicationId: Id<"financeApplications">) {
   return {
     gapResolution: app.gapResolution,
     rawAppraisalGapMinor: app.rawAppraisalGapMinor,
+    netShortfallMethod: app.netShortfallMethod,
+    netShortfallMinor: app.netShortfallMinor,
     customerGapShareMinor: app.customerGapShareMinor,
     dealerGapShareMinor: app.dealerGapShareMinor,
     customerGapCashToDealerMinor: app.customerGapCashToDealerMinor,
@@ -4757,10 +5158,16 @@ describe("resolving the appraisal gap", () => {
     expect(await servedStamp(seed, applicationId)).toBe(economicsStamp(app));
   });
 
-  test("12,500 quoted / 11,500 approved is a 1,000 gap the rail is blocked on", async () => {
+  test("12,500 quoted / 11,500 approved at 85% is an 850 NET shortfall (gross 1,000) the rail is blocked on", async () => {
     const { seed, applicationId } = await seedGappedDeal();
     const before = await gapFields(seed, applicationId);
+    // The gross figure stays for display/audit; the NET shortfall is what is split.
     expect(before.rawAppraisalGapMinor).toBe(jod(1_000));
+    const row = await readApp(seed, applicationId);
+    expect(row.netShortfallMethod).toBe("NET");
+    expect(row.netShortfallMinor).toBe(jod(850));
+    expect(row.valuationShortfallMinor).toBe(jod(850));
+    expect(row.financingTermsShortfallMinor).toBe(0);
     expect(before.gapResolution).toBe("PENDING_NEGOTIATION");
     const cockpit = await seed.asApprover.query(api.applications.dealCockpit, {
       orgId: seed.orgId,
@@ -4818,13 +5225,13 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(1_000, 0, { cash: 600, installments: 300, financeCompany: 100 }),
+      ...allocation(850, 0, { cash: 550, installments: 300 }),
     });
 
     const after = await profitOf();
-    expect(after.amountMinor - before.amountMinor).toBe(jod(900));
+    expect(after.amountMinor - before.amountMinor).toBe(jod(850));
     const directLine = after.lines.find((line) => line.key === "CUSTOMER_PLANNED_TO_DEALER");
-    expect(directLine?.amountMinor).toBe(jod(900));
+    expect(directLine?.amountMinor).toBe(jod(850));
     expect(before.lines.find((line) => line.key === "CUSTOMER_PLANNED_TO_DEALER")?.amountMinor).toBe(0);
   });
 
@@ -4835,13 +5242,13 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: stamp,
-      ...allocation(1_000, 0, { cash: 1_000 }),
+      ...allocation(850, 0, { cash: 850 }),
     });
     const after = await gapFields(seed, applicationId);
     expect(after.gapResolution).toBe("CUSTOMER_ABSORBS");
-    expect(after.customerGapShareMinor).toBe(jod(1_000));
+    expect(after.customerGapShareMinor).toBe(jod(850));
     expect(after.dealerGapShareMinor).toBe(0);
-    expect(after.customerGapCashToDealerMinor).toBe(jod(1_000));
+    expect(after.customerGapCashToDealerMinor).toBe(jod(850));
     expect(after.customerGapInstallmentToDealerMinor).toBe(0);
     expect(after.customerGapToFinanceCompanyMinor).toBe(0);
     expect(after.gapResolvedBy).toBe(seed.approverId);
@@ -4851,7 +5258,7 @@ describe("resolving the appraisal gap", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].previousValue).toBe("PENDING_NEGOTIATION");
     expect(rows[0].newValue).toContain("CUSTOMER_ABSORBS");
-    expect(rows[0].newValue).toContain(`against a raw gap of ${jod(1_000)}`);
+    expect(rows[0].newValue).toContain(`against a net shortfall of ${jod(850)}`);
     // The stage advances: no longer the blocked step.
     const cockpit = await seed.asApprover.query(api.applications.dealCockpit, {
       orgId: seed.orgId,
@@ -4866,12 +5273,12 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(0, 1_000),
+      ...allocation(0, 850),
     });
     const after = await gapFields(seed, applicationId);
     expect(after.gapResolution).toBe("DEALER_ABSORBS");
     expect(after.customerGapShareMinor).toBe(0);
-    expect(after.dealerGapShareMinor).toBe(jod(1_000));
+    expect(after.dealerGapShareMinor).toBe(jod(850));
     expect(after.customerGapCashToDealerMinor).toBe(0);
   });
 
@@ -4881,40 +5288,40 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(600, 400, { installments: 600 }),
+      ...allocation(500, 350, { installments: 500 }),
       notes: "  agreed by phone  ",
     });
     const after = await gapFields(seed, applicationId);
     expect(after.gapResolution).toBe("SPLIT");
-    expect(after.customerGapShareMinor).toBe(jod(600));
-    expect(after.dealerGapShareMinor).toBe(jod(400));
-    expect(after.customerGapInstallmentToDealerMinor).toBe(jod(600));
+    expect(after.customerGapShareMinor).toBe(jod(500));
+    expect(after.dealerGapShareMinor).toBe(jod(350));
+    expect(after.customerGapInstallmentToDealerMinor).toBe(jod(500));
     expect(after.gapResolutionNotes).toBe("agreed by phone");
     expect((await overrideRows(seed, applicationId))[0].reason).toBe("agreed by phone");
   });
 
-  test("the customer's part can be split across all three destinations, and each is kept distinct", async () => {
+  test("the customer's part can be split across cash and instalments to the dealership, each kept distinct", async () => {
     const { seed, applicationId } = await seedGappedDeal();
     await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(1_000, 0, { cash: 300, installments: 500, financeCompany: 200 }),
+      ...allocation(850, 0, { cash: 300, installments: 550 }),
     });
     const after = await gapFields(seed, applicationId);
     expect(after.gapResolution).toBe("CUSTOMER_ABSORBS");
     expect(after.customerGapCashToDealerMinor).toBe(jod(300));
-    expect(after.customerGapInstallmentToDealerMinor).toBe(jod(500));
-    expect(after.customerGapToFinanceCompanyMinor).toBe(jod(200));
+    expect(after.customerGapInstallmentToDealerMinor).toBe(jod(550));
+    expect(after.customerGapToFinanceCompanyMinor).toBe(0);
   });
 
   test.each([
-    ["shares short of the gap", allocation(500, 400, { cash: 500 }), /must equal the raw appraisal gap/i],
-    ["shares over the gap", allocation(700, 400, { cash: 700 }), /must equal the raw appraisal gap/i],
-    ["destinations short of the customer's part", allocation(1_000, 0, { cash: 900 }), /must equal the customer's gap share/i],
-    ["destinations over the customer's part", allocation(1_000, 0, { cash: 900, financeCompany: 200 }), /must equal the customer's gap share/i],
+    ["shares short of the gap", allocation(500, 300, { cash: 500 }), /must equal the shortfall/i],
+    ["shares over the gap", allocation(700, 400, { cash: 700 }), /must equal the shortfall/i],
+    ["destinations short of the customer's part", allocation(850, 0, { cash: 750 }), /must equal the customer's gap share/i],
+    ["destinations over the customer's part", allocation(850, 0, { cash: 700, installments: 250 }), /must equal the customer's gap share/i],
     ["a negative amount", allocation(1_200, -200, { cash: 1_200 }), /non-negative integer/i],
-    ["a fractional amount", { ...allocation(1_000, 0, { cash: 1_000 }), customerGapCashToDealerMinor: jod(1_000) + 0.5 }, /non-negative integer/i],
+    ["a fractional amount", { ...allocation(850, 0, { cash: 850 }), customerGapCashToDealerMinor: jod(850) + 0.5 }, /non-negative integer/i],
   ])("%s is refused with nothing persisted", async (_label, alloc, message) => {
     const { seed, applicationId } = await seedGappedDeal();
     const before = await gapFields(seed, applicationId);
@@ -4939,7 +5346,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: "v2|999",
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow(/figures changed/i);
     expect(await gapFields(seed, applicationId)).toEqual(before);
@@ -4959,7 +5366,7 @@ describe("resolving the appraisal gap", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "APPRAISAL",
     });
     await seed.t.run((ctx) =>
@@ -4983,7 +5390,7 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(1_000, 0, { cash: 1_000 }),
+      ...allocation(850, 0, { cash: 850 }),
     });
     const settled = await gapFields(seed, applicationId);
     await expect(
@@ -4991,7 +5398,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: await servedStamp(seed, applicationId),
-        ...allocation(0, 1_000),
+        ...allocation(0, 850),
       })
     ).rejects.toThrow(/already been agreed/i);
     expect(await gapFields(seed, applicationId)).toEqual(settled);
@@ -5003,7 +5410,7 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(1_000, 0, { cash: 1_000 }),
+      ...allocation(850, 0, { cash: 850 }),
     });
     const staleStamp = await servedStamp(seed, applicationId);
 
@@ -5019,7 +5426,7 @@ describe("resolving the appraisal gap", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_000),
+      approvedAmountMinor: jod(11_000), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_000), 85),
       basis: "APPRAISAL",
     });
     await seed.t.run((ctx) =>
@@ -5027,7 +5434,10 @@ describe("resolving the appraisal gap", () => {
     );
 
     const reopened = await gapFields(seed, applicationId);
+    // Gross 1,500 on the screen; the amount the parties split is the NET 1,275
+    // (12,500 → 11,000 at 85% lending).
     expect(reopened.rawAppraisalGapMinor).toBe(jod(1_500));
+    expect(reopened.netShortfallMinor).toBe(jod(1_275));
     expect(reopened.gapResolution).toBe("PENDING_NEGOTIATION");
     expect(reopened.customerGapShareMinor).toBeUndefined();
     expect(reopened.customerGapCashToDealerMinor).toBeUndefined();
@@ -5039,15 +5449,15 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: staleStamp,
-        ...allocation(1_500, 0, { cash: 1_500 }),
+        ...allocation(1_275, 0, { cash: 1_275 }),
       })
     ).rejects.toThrow(/figures changed/i);
-    // …a fresh one does, against the NEW gap.
+    // …a fresh one does, against the NEW shortfall.
     await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(500, 1_000, { cash: 500 }),
+      ...allocation(500, 775, { cash: 500 }),
     });
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("SPLIT");
   });
@@ -5062,7 +5472,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: await servedStamp(seed, applicationId),
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow(/your own application/i);
   });
@@ -5090,7 +5500,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: stamp,
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow();
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("PENDING_NEGOTIATION");
@@ -5104,7 +5514,7 @@ describe("resolving the appraisal gap", () => {
         orgId: other.orgId,
         applicationId,
         economicsStamp: "v2|1",
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow();
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("PENDING_NEGOTIATION");
@@ -5122,25 +5532,16 @@ describe("resolving the appraisal gap", () => {
    * stranded (unable to settle, refused at finalization, `reopenApproval`
    * sealed), so it is let through, told apart by the approval's own timestamp
    * being no earlier than the handover's (equality is ambiguous and admitted;
-   * see the next case). The first keeps the seal. The recovery is
-   * driven through the REAL writers below — handover first, then the approval —
-   * so the timestamps are the ones production writes, not patched ones.
+   * see the next case). The first keeps the seal. The fixture starts with a
+   * historical handover. Current writers record the approval and settle its gap.
    */
   test("a gap created by the first approval recorded after handover can still be settled, and finalization then gets past the gate", async () => {
     const seed = await seedDealer();
     const applicationId = await createApplication(seed);
-    await seed.t.run((ctx) =>
-      ctx.db.patch(applicationId, { status: "APPROVED", creditDecision: "APPROVED" })
-    );
-    // No quotation yet, so the gate has nothing to hold: the legacy carve-out.
-    await seed.asUser.mutation(api.applications.registerVehicleHandover, {
-      orgId: seed.orgId,
-      applicationId,
-      economicsStamp: (await seed.asUser.query(api.applications.handoverStamp, {
-        orgId: seed.orgId,
-        applicationId,
-      })) as string,
-    });
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, {
+      status: "APPROVED", creditDecision: "APPROVED", handoverStatus: "HANDED_OVER",
+      vehicleHandoverAt: Date.now() - 1_000, vehicleHandoverBy: seed.userId,
+    }));
     const handedOverAt = (await readApp(seed, applicationId)).vehicleHandoverAt;
     expect(handedOverAt).toBeTypeOf("number");
 
@@ -5156,7 +5557,7 @@ describe("resolving the appraisal gap", () => {
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(11_500),
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
       basis: "APPRAISAL",
     });
     await seed.t.run((ctx) =>
@@ -5176,15 +5577,16 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(0, 1_000),
+      ...allocation(0, 850),
     });
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("DEALER_ABSORBS");
 
     // Past the SCRUM-116 gate now. This fixture carries no legal invoice and
-    // no accounting classification, so finalization must stop at THAT later
-    // precondition — the one the gate used to stand in front of — and not at
-    // the gap. Asserted on the refusal it does give, so a gate that still fired
-    // (or a finalization that quietly went through) both fail here.
+    // no itemized costs, so finalization must stop at THAT later precondition —
+    // the automatic closing readiness (SCRUM-407), which replaced the manual
+    // classification the gate used to stand in front of — and not at the gap.
+    // Asserted on the refusal it does give, so a gate that still fired (or a
+    // finalization that quietly went through) both fail here.
     let refusal: unknown;
     try {
       await seed.asUser.mutation(api.applications.finalizeDeal, {
@@ -5198,7 +5600,7 @@ describe("resolving the appraisal gap", () => {
     expect(refusal).toBeInstanceOf(Error);
     const message = String((refusal as Error).message);
     expect(message).not.toMatch(/appraisal gap/i);
-    expect(message).toMatch(/classif/i);
+    expect(message).toMatch(/No costs are itemized on this deal/i);
   });
 
   test("an approval and a handover in the SAME millisecond are admitted to the exception, ambiguity and all", async () => {
@@ -5217,7 +5619,7 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(0, 1_000),
+      ...allocation(0, 850),
     });
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("DEALER_ABSORBS");
   });
@@ -5239,7 +5641,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: await servedStamp(seed, applicationId),
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow(/sealed/i);
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("PENDING_NEGOTIATION");
@@ -5251,8 +5653,9 @@ describe("resolving the appraisal gap", () => {
       orgId: seed.orgId,
       applicationId,
       economicsStamp: await servedStamp(seed, applicationId),
-      ...allocation(1_000, 0, { cash: 1_000 }),
+      ...allocation(850, 0, { cash: 850 }),
     });
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
       orgId: seed.orgId,
       applicationId,
@@ -5269,7 +5672,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: await servedStamp(seed, applicationId),
-        ...allocation(0, 1_000),
+        ...allocation(0, 850),
       })
     ).rejects.toThrow(/sealed|already been agreed/i);
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("CUSTOMER_ABSORBS");
@@ -5297,7 +5700,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: await servedStamp(seed, applicationId),
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow(/closed/i);
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("PENDING_NEGOTIATION");
@@ -5311,7 +5714,7 @@ describe("resolving the appraisal gap", () => {
         orgId: seed.orgId,
         applicationId,
         economicsStamp: await servedStamp(seed, applicationId),
-        ...allocation(1_000, 0, { cash: 1_000 }),
+        ...allocation(850, 0, { cash: 850 }),
       })
     ).rejects.toThrow(/approved application/i);
     expect((await gapFields(seed, applicationId)).gapResolution).toBe("PENDING_NEGOTIATION");
@@ -5399,9 +5802,9 @@ describe("advancing a deal whose appraisal gap is unsettled (SCRUM-116)", () => 
   });
 
   test.each([
-    { resolution: "CUSTOMER_ABSORBS", split: allocation(1_000, 0, { cash: 1_000 }) },
-    { resolution: "DEALER_ABSORBS", split: allocation(0, 1_000) },
-    { resolution: "SPLIT", split: allocation(600, 400, { cash: 100, installments: 500 }) },
+    { resolution: "CUSTOMER_ABSORBS", split: allocation(850, 0, { cash: 850 }) },
+    { resolution: "DEALER_ABSORBS", split: allocation(0, 850) },
+    { resolution: "SPLIT", split: allocation(450, 400, { cash: 100, installments: 350 }) },
   ])("once the gap is settled as $resolution, handover proceeds", async ({ resolution, split }) => {
     const { seed, applicationId } = await seedGappedDeal();
     await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
@@ -5412,6 +5815,7 @@ describe("advancing a deal whose appraisal gap is unsettled (SCRUM-116)", () => 
     });
     expect((await gapFields(seed, applicationId)).gapResolution).toBe(resolution);
 
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
       orgId: seed.orgId,
       applicationId,
@@ -5434,7 +5838,7 @@ describe("advancing a deal whose appraisal gap is unsettled (SCRUM-116)", () => 
     await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: seed.orgId,
       applicationId,
-      approvedAmountMinor: jod(12_500),
+      approvedAmountMinor: jod(12_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(12_500), 85),
       basis: "APPRAISAL",
     });
     await seed.t.run((ctx) =>
@@ -5444,6 +5848,7 @@ describe("advancing a deal whose appraisal gap is unsettled (SCRUM-116)", () => 
     expect(before.rawAppraisalGapMinor).toBe(0);
     expect(before.gapResolution).toBe("NOT_REQUIRED");
 
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
       orgId: seed.orgId,
       applicationId,
@@ -5458,9 +5863,17 @@ describe("advancing a deal whose appraisal gap is unsettled (SCRUM-116)", () => 
     // worked out and no resolution was ever written. The gate has nothing to
     // refuse on and must not invent a shortfall.
     await seed.t.run((ctx) =>
-      ctx.db.patch(applicationId, { rawAppraisalGapMinor: undefined, gapResolution: undefined })
+      ctx.db.patch(applicationId, {
+        rawAppraisalGapMinor: undefined,
+        netShortfallMethod: undefined,
+        netShortfallMinor: undefined,
+        valuationShortfallMinor: undefined,
+        financingTermsShortfallMinor: undefined,
+        gapResolution: undefined,
+      })
     );
 
+    await recordFirstPaymentForHandover({ verifier: seed.asApprover, api, orgId: seed.orgId, applicationId });
     await seed.asUser.mutation(api.applications.registerVehicleHandover, {
       orgId: seed.orgId,
       applicationId,
@@ -5481,5 +5894,1433 @@ describe("advancing a deal whose appraisal gap is unsettled (SCRUM-116)", () => 
       })
     ).rejects.toThrow(/appraisal gap/i);
     expect((await readApp(seed, applicationId)).vehicleHandoverAt).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+/**
+ * SCRUM-373 — an absent first payment is UNKNOWN, never zero.
+ *
+ * Every case starts from the legacy shape production actually holds: an
+ * application whose `customerFirstPaymentMinor` was never written. The happy
+ * path (createFromQuote seeds it) cannot reach the fallback these guard, so the
+ * field is cleared by hand to reproduce the rows that were zeroed.
+ */
+describe("the customer's first payment is never assumed to be zero (SCRUM-373)", () => {
+  async function legacyApplication(
+    seed: Seed,
+    options: { quoteDownPaymentMajor?: number; quoteDeleted?: boolean } = {}
+  ): Promise<Id<"financeApplications">> {
+    const applicationId = await createApplication(seed);
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      if (!app?.quoteId) throw new Error("fixture: application has no quote");
+      if (options.quoteDownPaymentMajor !== undefined) {
+        await ctx.db.patch(app.quoteId, { downPayment: options.quoteDownPaymentMajor });
+      }
+      if (options.quoteDeleted) await ctx.db.delete(app.quoteId);
+      await ctx.db.patch(applicationId, { customerFirstPaymentMinor: undefined });
+    });
+    return applicationId;
+  }
+
+  async function recordWithoutFirstPayment(
+    seed: Seed,
+    applicationId: Id<"financeApplications">
+  ): Promise<void> {
+    await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      orgId: seed.orgId,
+      applicationId,
+      submittedQuotationMinor: jod(DEAL.quotation),
+      source: "MANUAL_ENTRY",
+      targetSellingAmountMinor: jod(DEAL.targetSelling),
+      estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+    });
+  }
+
+  async function approveAtQuotation(
+    seed: Seed,
+    applicationId: Id<"financeApplications">
+  ): Promise<void> {
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(DEAL.quotation),
+      providerType: "FINANCE_COMPANY",
+      providerName: "Jordan Finance Appraisals",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(DEAL.quotation), approvedFinancingAmountMinor: legacyFinancingMinor(jod(DEAL.quotation), 85, (await readApp(seed, applicationId)).customerFirstPaymentMinor ?? 0),
+      basis: "APPRAISAL",
+    });
+  }
+
+  async function firstPaymentOverrides(seed: Seed, applicationId: Id<"financeApplications">) {
+    return await seed.t.run(async (ctx) =>
+      (await ctx.db.query("financeApplicationOverrides").collect()).filter(
+        (row) => row.applicationId === applicationId && row.field === "customerFirstPaymentMinor"
+      )
+    );
+  }
+
+  test("a legacy row takes its first payment from the originating quote, audited, not zero", async () => {
+    const seed = await seedDealer();
+    const applicationId = await legacyApplication(seed);
+
+    await recordWithoutFirstPayment(seed, applicationId);
+
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(jod(DEAL.customerFirstPayment));
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentMinor).toBe(
+      jod(DEAL.customerFirstPayment)
+    );
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentSource).toBe("QUOTE_SEED");
+
+    const audit = await firstPaymentOverrides(seed, applicationId);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.newValue).toBe(String(jod(DEAL.customerFirstPayment)));
+    expect(audit[0]?.reason).toMatch(/seeded from the originating quote/i);
+
+    // …and the split that follows is the dealer's confirmed 1,375, not 1,875.
+    await approveAtQuotation(seed, applicationId);
+    const approved = await readApp(seed, applicationId);
+    expect(approved.dealerContributionMinor).toBe(jod(1_375));
+    expect(approved.financeCompanyFundedPortionMinor).toBe(jod(10_625));
+  });
+
+  test("with no first payment and no quote left to take it from, recording the quotation is refused", async () => {
+    const seed = await seedDealer();
+    const applicationId = await legacyApplication(seed, { quoteDeleted: true });
+
+    await expect(recordWithoutFirstPayment(seed, applicationId)).rejects.toThrow(
+      /first payment is not recorded/i
+    );
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBeUndefined();
+    expect(app.submittedQuotationMinor).toBeUndefined();
+
+    // The screen's suggestion answers "unavailable" rather than solving with 0.
+    const suggestion = await seed.asUser.query(
+      api.financingEconomics.suggestQuotationForApplication,
+      { orgId: seed.orgId, applicationId }
+    );
+    expect(suggestion.available).toBe(false);
+  });
+
+  test("a quote owned by another organization is never a seed", async () => {
+    const seed = await seedDealer();
+    const applicationId = await legacyApplication(seed);
+    await seed.t.run(async (ctx) => {
+      const otherOrgId = await ctx.db.insert("organizations", {
+        name: "Another Dealer",
+        createdAt: Date.now(),
+      });
+      const app = await ctx.db.get(applicationId);
+      if (!app) throw new Error("fixture: application vanished");
+      await ctx.db.patch(app.quoteId, { orgId: otherOrgId });
+    });
+
+    await expect(recordWithoutFirstPayment(seed, applicationId)).rejects.toThrow(
+      /first payment is not recorded/i
+    );
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBeUndefined();
+    expect(await firstPaymentOverrides(seed, applicationId)).toHaveLength(0);
+  });
+
+  test("a legacy quote whose down payment overflows minor units is an unknown seed, not an overflow error", async () => {
+    // Saving a quote refuses this amount today; a row written before that check,
+    // or edited by hand, still holds it (CodeRabbit on PR #339).
+    const seed = await seedDealer();
+    const applicationId = await legacyApplication(seed, { quoteDownPaymentMajor: 1e16 });
+
+    await expect(recordWithoutFirstPayment(seed, applicationId)).rejects.toThrow(
+      /first payment is not recorded/i
+    );
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBeUndefined();
+    expect(await firstPaymentOverrides(seed, applicationId)).toHaveLength(0);
+  });
+
+  test("an explicit zero is honoured as a fact and is not replaced by the quote", async () => {
+    const seed = await seedDealer();
+    const applicationId = await legacyApplication(seed);
+
+    await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      orgId: seed.orgId,
+      applicationId,
+      submittedQuotationMinor: jod(DEAL.quotation),
+      source: "MANUAL_ENTRY",
+      targetSellingAmountMinor: jod(DEAL.targetSelling),
+      estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+      customerFirstPaymentMinor: 0,
+    });
+
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(0);
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentSource).toBe("EXPLICIT");
+    expect(await firstPaymentOverrides(seed, applicationId)).toHaveLength(0);
+  });
+
+  test("a stored first payment is used as stored and labelled so", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+
+    await recordWithoutFirstPayment(seed, applicationId);
+
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(jod(DEAL.customerFirstPayment));
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentSource).toBe("STORED");
+    expect(await firstPaymentOverrides(seed, applicationId)).toHaveLength(0);
+  });
+
+  test("an explicit zero replaces a stored nonzero first payment (CodeRabbit on PR #339)", async () => {
+    // The correction path: a wrongly stored value is overridden by what the
+    // operator records, never kept because something is already on the row.
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBe(
+      jod(DEAL.customerFirstPayment)
+    );
+
+    await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      orgId: seed.orgId,
+      applicationId,
+      submittedQuotationMinor: jod(DEAL.quotation),
+      source: "MANUAL_ENTRY",
+      targetSellingAmountMinor: jod(DEAL.targetSelling),
+      estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+      customerFirstPaymentMinor: 0,
+    });
+
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(0);
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentMinor).toBe(0);
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentSource).toBe("EXPLICIT");
+  });
+
+  test("a seeded payment above the unfinanced slice lowers the funded portion (capped path)", async () => {
+    const seed = await seedDealer();
+    const applicationId = await legacyApplication(seed, { quoteDownPaymentMajor: 2_500 });
+
+    await recordWithoutFirstPayment(seed, applicationId);
+    await approveAtQuotation(seed, applicationId);
+
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(jod(2_500));
+    // approved 12,500 · max fundable 10,625 · customer 2,500 → funded 10,000, dealer 0
+    expect(app.financeCompanyFundedPortionMinor).toBe(jod(10_000));
+    expect(app.dealerContributionMinor).toBe(0);
+  });
+
+  test("a recompute over an unknown first payment withholds the split instead of deriving it from zero", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await recordManualBaseline(seed, applicationId);
+    // A payment that is absent by the time the deal is approved.
+    await seed.t.run((ctx) =>
+      ctx.db.patch(applicationId, { customerFirstPaymentMinor: undefined })
+    );
+
+    await approveAtQuotation(seed, applicationId);
+
+    const app = await readApp(seed, applicationId);
+    expect(app.dealerContributionMinor).toBeUndefined();
+    expect(app.financeCompanyFundedPortionMinor).toBeUndefined();
+    expect(app.needsFinancingReconciliation).toBe(true);
+    expect(app.financingReconciliationReason).toMatch(/first payment is not recorded/i);
+  });
+});
+
+
+/**
+ * A caller with EXACTLY the permissions named, so the visibility question is
+ * asked of a real role rather than of a convenient one.
+ */
+async function callerWith(
+  seed: Seed,
+  tag: string,
+  permissions: string[]
+): Promise<AuthenticatedTestConvex> {
+  const userId = await seed.t.run((ctx) =>
+    ctx.db.insert("users", {
+      clerkId: `handover_${tag}`,
+      email: `${tag}@example.com`,
+      name: tag,
+    })
+  );
+  const roleId = await seed.t.run((ctx) =>
+    ctx.db.insert("roles", { orgId: seed.orgId, name: tag, permissions })
+  );
+  await seed.t.run((ctx) =>
+    ctx.db.insert("memberships", { orgId: seed.orgId, userId, roleId })
+  );
+  return seed.t.withIdentity({ subject: `handover_${tag}` });
+}
+
+describe("applying the quote's down payment to an approved zero first payment (SCRUM-373 D2)", () => {
+  const MONEY_TABLES = [
+    "accountingEvents",
+    "pendingAccountingEvents",
+    "journalEntries",
+    "journalLines",
+    "canonicalPayments",
+    "paymentAllocations",
+    "receiptMovements",
+    "receiptApplications",
+    "collectionPayments",
+    "receivables",
+    "transactions",
+  ] as const;
+
+  /** An approved deal whose first payment was recorded as a confident zero — the production shape. */
+  async function zeroedApprovedDeal(
+    options: { quoteDownPaymentMajor?: number; suffix?: string; lendsAgainstAppraisal?: boolean } = {}
+  ): Promise<{ seed: Seed; applicationId: Id<"financeApplications"> }> {
+    const seed = await seedDealer(
+      options.lendsAgainstAppraisal ? { ltvBasis: "INDEPENDENT_APPRAISAL" } : {},
+      options.suffix ?? "1"
+    );
+    const applicationId = await createApplication(seed);
+    if (options.quoteDownPaymentMajor !== undefined) {
+      await seed.t.run(async (ctx) => {
+        const app = await ctx.db.get(applicationId);
+        if (!app) throw new Error("fixture: application vanished");
+        await ctx.db.patch(app.quoteId, { downPayment: options.quoteDownPaymentMajor });
+      });
+    }
+    await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      orgId: seed.orgId,
+      applicationId,
+      submittedQuotationMinor: jod(DEAL.quotation),
+      source: "MANUAL_ENTRY",
+      targetSellingAmountMinor: jod(DEAL.targetSelling),
+      estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+      customerFirstPaymentMinor: 0,
+    });
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(DEAL.quotation),
+      providerType: "FINANCE_COMPANY",
+      providerName: "Jordan Finance Appraisals",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(DEAL.quotation), approvedFinancingAmountMinor: legacyFinancingMinor(jod(DEAL.quotation), 85, (await readApp(seed, applicationId)).customerFirstPaymentMinor ?? 0),
+      basis: "APPRAISAL",
+    });
+    return { seed, applicationId };
+  }
+
+  async function apply(
+    seed: Seed,
+    applicationId: Id<"financeApplications">,
+    as: AuthenticatedTestConvex = seed.asApprover,
+    reason = "Dealer ruling 2026-09-27: first payment is the quote's down payment"
+  ) {
+    return await as.mutation(api.financingEconomics.applyQuoteFirstPayment, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      reason,
+    });
+  }
+
+  async function cockpitCapability(
+    seed: Seed,
+    applicationId: Id<"financeApplications">,
+    as: AuthenticatedTestConvex = seed.asApprover
+  ) {
+    const cockpit = await as.query(api.applications.dealCockpit, { orgId: seed.orgId, applicationId });
+    if (!cockpit) throw new Error("cockpit not served");
+    return cockpit.firstPaymentCorrection;
+  }
+
+  async function moneyRowCounts(seed: Seed): Promise<Record<string, number>> {
+    return await seed.t.run(async (ctx) => {
+      const counts: Record<string, number> = {};
+      for (const table of MONEY_TABLES) counts[table] = (await ctx.db.query(table).collect()).length;
+      return counts;
+    });
+  }
+
+  async function firstPaymentAudit(seed: Seed, applicationId: Id<"financeApplications">) {
+    return await seed.t.run(async (ctx) =>
+      (await ctx.db.query("financeApplicationOverrides").collect()).filter(
+        (row) => row.applicationId === applicationId && row.field === "customerFirstPaymentMinor"
+      )
+    );
+  }
+
+  test("the zeroed deal takes the quote's down payment and the split follows (1,375, not 1,875)", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    const before = await readApp(seed, applicationId);
+    expect(before.customerFirstPaymentMinor).toBe(0);
+    expect(before.dealerContributionMinor).toBe(jod(1_875));
+    expect((await cockpitCapability(seed, applicationId))?.block).toBeNull();
+
+    const counts = await moneyRowCounts(seed);
+    await apply(seed, applicationId);
+
+    const after = await readApp(seed, applicationId);
+    expect(after.customerFirstPaymentMinor).toBe(jod(DEAL.customerFirstPayment));
+    expect(after.dealerContributionMinor).toBe(jod(1_375));
+    expect(after.financeCompanyFundedPortionMinor).toBe(jod(10_625));
+    expect(after.approvedDealerPurchaseAmountMinor).toBe(before.approvedDealerPurchaseAmountMinor);
+    expect(after.economicsRevision ?? 0).toBeGreaterThan(before.economicsRevision ?? 0);
+    // A financing term only: no cash, receipt, receivable or journal appears.
+    expect(await moneyRowCounts(seed)).toEqual(counts);
+
+    const audit = await firstPaymentAudit(seed, applicationId);
+    const applied = audit.find((row) => row.reason.includes("originating quote's down payment"));
+    expect(applied?.previousValue).toBe("0");
+    expect(applied?.newValue).toBe(String(jod(DEAL.customerFirstPayment)));
+    expect(applied?.reason).toMatch(/Dealer ruling 2026-09-27/);
+
+    // Nothing left to correct, and the screen agrees.
+    expect((await cockpitCapability(seed, applicationId))?.block).toBe("NOT_ZERO");
+  });
+
+  test("a correction the recompute cannot re-split is refused and changes nothing", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal({ lendsAgainstAppraisal: true });
+    const before = await readApp(seed, applicationId);
+    expect(before.unfinancedPortionMinor).not.toBeUndefined();
+    // Orphan the basis appraisal: the stored split survives, a recompute cannot.
+    await seed.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("financeAppraisals").collect()) await ctx.db.delete(row._id);
+    });
+    expect((await cockpitCapability(seed, applicationId))?.block).toBeNull();
+    const counts = await moneyRowCounts(seed);
+
+    await expect(apply(seed, applicationId)).rejects.toThrow("could not be recomputed");
+
+    const after = await readApp(seed, applicationId);
+    expect(after.customerFirstPaymentMinor).toBe(0);
+    expect(after.unfinancedPortionMinor).toBe(before.unfinancedPortionMinor);
+    expect(after.economicsRevision).toBe(before.economicsRevision);
+    expect(await firstPaymentAudit(seed, applicationId)).toHaveLength(0);
+    expect(await moneyRowCounts(seed)).toEqual(counts);
+  });
+
+  test("a finance company named like the stale sentence keeps its reason intact", async () => {
+    // Sol, round 2: a company whose name IS the sentence writes a reason that
+    // begins with it. That is not a stale first-payment reason and must survive.
+    const companyReason = `${FIRST_PAYMENT_NOT_RECORDED_REASON} keeps the customer's payment rather than passing it through.`;
+    for (const [suffix, reason] of [
+      ["start", companyReason],
+      ["quoted", `Company "${FIRST_PAYMENT_NOT_RECORDED_REASON}" retains customer funds. ${FIRST_PAYMENT_NOT_RECORDED_REASON}`],
+    ] as const) {
+      const { seed, applicationId } = await zeroedApprovedDeal({ suffix });
+      await seed.t.run((ctx) =>
+        ctx.db.patch(applicationId, { needsFinancingReconciliation: true, financingReconciliationReason: reason })
+      );
+
+      await apply(seed, applicationId);
+
+      const after = await readApp(seed, applicationId);
+      expect(after.financingReconciliationReason).toBe(reason);
+      expect(after.needsFinancingReconciliation).toBe(true);
+    }
+  });
+  test("a quote down payment exactly equal to the unfinanced portion is accepted", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    const app = await readApp(seed, applicationId);
+    const unfinancedMinor = app.unfinancedPortionMinor;
+    if (unfinancedMinor === undefined) throw new Error("fixture: no split");
+    // The quote is read when the correction runs, so it can be moved to the edge now.
+    await seed.t.run((ctx) => ctx.db.patch(app.quoteId, { downPayment: unfinancedMinor / jod(1) }));
+    expect((await cockpitCapability(seed, applicationId))?.block).toBeNull();
+
+    await apply(seed, applicationId);
+
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBe(unfinancedMinor);
+  });
+  // SCRUM-407: the manual classification is retired and nothing reads a stored
+  // stamp any more, so correcting the first payment no longer withdraws one —
+  // a legacy stamp is inert, left as it was, and no withdrawal is audited.
+  test("a legacy CLASSIFIED stamp is left inert: nothing is withdrawn or audited", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { accountingClassification: "CLASSIFIED" }));
+
+    await apply(seed, applicationId);
+
+    expect((await readApp(seed, applicationId)).accountingClassification).toBe("CLASSIFIED");
+    const withdrawn = await seed.t.run(async (ctx) =>
+      (await ctx.db.query("financeApplicationOverrides").collect()).filter(
+        (row) => row.applicationId === applicationId && row.field === "accountingClassification"
+      )
+    );
+    expect(withdrawn).toHaveLength(0);
+  });
+
+  test("a longer reason is left whole, flag raised: no text surgery on another reason", async () => {
+    const other = "Legacy migration: check the approval basis.";
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    await seed.t.run((ctx) =>
+      ctx.db.patch(applicationId, {
+        needsFinancingReconciliation: true,
+        financingReconciliationReason: `${other} The customer's first payment is not recorded on this deal. Record it before relying on the funding split.`,
+      })
+    );
+
+    await apply(seed, applicationId);
+
+    const app = await readApp(seed, applicationId);
+    expect(app.financingReconciliationReason).toBe(`${other} ${FIRST_PAYMENT_NOT_RECORDED_REASON}`);
+    expect(app.needsFinancingReconciliation).toBe(true);
+  });
+
+  test("a stale first-payment reason that was the only one clears the flag", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    await seed.t.run((ctx) =>
+      ctx.db.patch(applicationId, {
+        needsFinancingReconciliation: true,
+        financingReconciliationReason:
+          "The customer's first payment is not recorded on this deal. Record it before relying on the funding split.",
+      })
+    );
+
+    await apply(seed, applicationId);
+
+    const app = await readApp(seed, applicationId);
+    expect(app.financingReconciliationReason).toBeUndefined();
+    expect(app.needsFinancingReconciliation).toBe(false);
+  });
+
+  test("the application's own salesperson is refused, and the screen says so", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    expect((await cockpitCapability(seed, applicationId, seed.asUser))?.block).toBe("OWN_APPLICATION");
+    await expect(apply(seed, applicationId, seed.asUser)).rejects.toThrow(/your own application/i);
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBe(0);
+  });
+
+  test("each permission is required; a caller without finance visibility is not even shown the figure", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    const sales = await addSalesUser(seed);
+    expect(await cockpitCapability(seed, applicationId, sales)).toBeNull();
+    await expect(apply(seed, applicationId, sales)).rejects.toThrow(/Missing required permissions/i);
+
+    for (const [clerk, permissions] of [
+      ["fp_view_only", [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_FINANCE]],
+      ["fp_approve_only", [PERMISSIONS.VIEW_SALES, PERMISSIONS.APPROVE_FINANCE_APPLICATION]],
+    ] as const) {
+      const caller = await callerWith(seed, clerk, [...permissions]);
+      await expect(apply(seed, applicationId, caller)).rejects.toThrow(/Missing required permissions/i);
+    }
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBe(0);
+  });
+
+  /**
+   * CodeRabbit, PR #349: the cockpit renders this action inside the finance
+   * decision card, which is served by `getEconomics` and so needs
+   * VIEW_FINANCE_APPLICATIONS. A role holding everything else was offered the
+   * correction by the server and never shown it. Offer and acceptance follow
+   * one permission list, so that role is refused at both doors.
+   */
+  test("a role that cannot see the finance decision card is neither offered nor accepted", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    const caller = await callerWith(seed, "fp_no_applications", [
+      PERMISSIONS.VIEW_SALES,
+      PERMISSIONS.VIEW_FINANCE,
+      PERMISSIONS.APPROVE_FINANCE_APPLICATION,
+    ]);
+
+    expect((await cockpitCapability(seed, applicationId, caller))?.block).toBe("NOT_PERMITTED");
+    await expect(apply(seed, applicationId, caller)).rejects.toThrow(/Missing required permissions/i);
+    expect((await readApp(seed, applicationId)).customerFirstPaymentMinor).toBe(0);
+  });
+
+  test("a blank reason is refused on the server", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    await expect(apply(seed, applicationId, seed.asApprover, "   ")).rejects.toThrow(/must record why/i);
+  });
+
+  test("a confirmation taken against figures that have since moved is refused", async () => {
+    const { seed, applicationId } = await zeroedApprovedDeal();
+    const stale = await servedStamp(seed, applicationId);
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      await ctx.db.patch(applicationId, { economicsRevision: (app?.economicsRevision ?? 0) + 1 });
+    });
+    await expect(
+      seed.asApprover.mutation(api.financingEconomics.applyQuoteFirstPayment, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: stale,
+        reason: "retry",
+      })
+    ).rejects.toThrow(/changed since you opened it/i);
+  });
+
+  /**
+   * Every refusal state, driven through BOTH doors: the cockpit names a block
+   * and the mutation refuses with exactly that block's message, so the screen
+   * cannot offer what the server refuses.
+   */
+  const REFUSALS: Array<{
+    name: string;
+    block: string;
+    quoteDownPaymentMajor?: number;
+    mutate?: (seed: Seed, applicationId: Id<"financeApplications">) => Promise<void>;
+  }> = [
+    {
+      name: "handed over",
+      block: "HANDED_OVER",
+      mutate: (seed, id) => seed.t.run((ctx) => ctx.db.patch(id, { vehicleHandoverAt: Date.now() })),
+    },
+    {
+      name: "cancelled",
+      block: "TERMINAL",
+      mutate: (seed, id) => seed.t.run((ctx) => ctx.db.patch(id, { status: "CANCELLED" })),
+    },
+    {
+      name: "closed",
+      block: "TERMINAL",
+      mutate: (seed, id) => seed.t.run((ctx) => ctx.db.patch(id, { status: "CLOSED" })),
+    },
+    {
+      name: "not yet approved",
+      block: "NOT_APPROVED",
+      mutate: (seed, id) =>
+        seed.t.run((ctx) => ctx.db.patch(id, { approvedDealerPurchaseAmountMinor: undefined })),
+    },
+    {
+      name: "a nonzero stored payment",
+      block: "NOT_ZERO",
+      mutate: (seed, id) => seed.t.run((ctx) => ctx.db.patch(id, { customerFirstPaymentMinor: 1 })),
+    },
+    {
+      name: "an unknown stored payment",
+      block: "NOT_ZERO",
+      mutate: (seed, id) =>
+        seed.t.run((ctx) => ctx.db.patch(id, { customerFirstPaymentMinor: undefined })),
+    },
+    { name: "a zero quote down payment", block: "NO_QUOTE_DOWN_PAYMENT", quoteDownPaymentMajor: 0 },
+    {
+      name: "a deleted quote",
+      block: "NO_QUOTE_DOWN_PAYMENT",
+      mutate: (seed, id) =>
+        seed.t.run(async (ctx) => {
+          const app = await ctx.db.get(id);
+          if (app) await ctx.db.delete(app.quoteId);
+        }),
+    },
+    {
+      name: "a quote owned by another organization",
+      block: "NO_QUOTE_DOWN_PAYMENT",
+      mutate: (seed, id) =>
+        seed.t.run(async (ctx) => {
+          const app = await ctx.db.get(id);
+          const otherOrgId = await ctx.db.insert("organizations", { name: "Other", createdAt: Date.now() });
+          if (app) await ctx.db.patch(app.quoteId, { orgId: otherOrgId });
+        }),
+    },
+    {
+      name: "an unknown funding split",
+      block: "SPLIT_UNKNOWN",
+      mutate: (seed, id) => seed.t.run((ctx) => ctx.db.patch(id, { unfinancedPortionMinor: undefined })),
+    },
+    { name: "a down payment above the unfinanced portion", block: "EXCEEDS_UNFINANCED", quoteDownPaymentMajor: 2_500 },
+  ];
+
+  for (const refusal of REFUSALS) {
+    test(`refused: ${refusal.name} — the cockpit and the mutation agree`, async () => {
+      const { seed, applicationId } = await zeroedApprovedDeal({
+        quoteDownPaymentMajor: refusal.quoteDownPaymentMajor,
+      });
+      await refusal.mutate?.(seed, applicationId);
+      const before = await readApp(seed, applicationId);
+      const counts = await moneyRowCounts(seed);
+
+      const capability = await cockpitCapability(seed, applicationId);
+      expect(capability?.block).not.toBeNull();
+      expect(capability?.block).toBe(refusal.block);
+      await expect(apply(seed, applicationId)).rejects.toThrow(
+        FIRST_PAYMENT_CORRECTION_REFUSALS[refusal.block as FirstPaymentCorrectionBlock]
+      );
+
+      const after = await readApp(seed, applicationId);
+      expect(after.customerFirstPaymentMinor).toBe(before.customerFirstPaymentMinor);
+      expect(after.economicsRevision).toBe(before.economicsRevision);
+      expect(await moneyRowCounts(seed)).toEqual(counts);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// SCRUM-766 PR-A — the NET shortfall: frozen quote baseline, each side's own
+// first payment, and the fail-closed UNAVAILABLE state (owner rulings c22413)
+// ---------------------------------------------------------------------------
+
+describe("the net shortfall's baseline and sides (SCRUM-766)", () => {
+  /** Quote at `quotationMajor`, optionally move the first payment, then approve `approvedMajor`. */
+  async function approvedWith(options: {
+    companyRules?: Parameters<typeof seedDealer>[0];
+    quotationMajor?: number;
+    firstPaymentAtApprovalMajor?: number;
+    approvedMajor: number;
+    appliedLtvPercent?: number;
+    /** A deal whose quotation terms were never frozen (nothing to measure against). */
+    withoutQuotationSnapshot?: boolean;
+  }) {
+    const seed = await seedDealer(options.companyRules ?? {});
+    const applicationId = await createApplication(seed);
+    if (options.quotationMajor === undefined) {
+      await recordBaselineQuotation(seed, applicationId);
+    } else {
+      await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+        orgId: seed.orgId,
+        applicationId,
+        submittedQuotationMinor: jod(options.quotationMajor),
+        source: "MANUAL_ENTRY",
+        targetSellingAmountMinor: jod(DEAL.targetSelling),
+        estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+        customerFirstPaymentMinor: jod(DEAL.customerFirstPayment),
+      });
+    }
+    if (options.firstPaymentAtApprovalMajor !== undefined) {
+      await seed.t.run((ctx) =>
+        ctx.db.patch(applicationId, {
+          customerFirstPaymentMinor: jod(options.firstPaymentAtApprovalMajor as number),
+        })
+      );
+    }
+    if (options.withoutQuotationSnapshot) {
+      await seed.t.run((ctx) =>
+        ctx.db.patch(applicationId, { quotationCalculationSnapshot: undefined })
+      );
+    }
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(options.approvedMajor),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(options.approvedMajor), approvedFinancingAmountMinor: legacyFinancingMinor(jod(options.approvedMajor), options.appliedLtvPercent ?? options.companyRules?.defaultLtvPercent ?? 85, (await readApp(seed, applicationId)).customerFirstPaymentMinor ?? 0),
+      basis: "APPRAISAL",
+      ...(options.appliedLtvPercent !== undefined
+        ? { appliedLtvPercent: options.appliedLtvPercent }
+        : {}),
+    });
+    await seed.t.run((ctx) =>
+      ctx.db.patch(applicationId, { status: "APPROVED", creditDecision: "APPROVED" })
+    );
+    return { seed, applicationId };
+  }
+
+  test("85% quoted, approved at 80%: a 1,425 total, 850 valuation + 575 financing terms", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500, appliedLtvPercent: 80 });
+    const app = await readApp(seed, applicationId);
+    expect(app.netShortfallMethod).toBe("NET");
+    expect(app.netShortfallMinor).toBe(jod(1_425));
+    expect(app.valuationShortfallMinor).toBe(jod(850));
+    expect(app.financingTermsShortfallMinor).toBe(jod(575));
+    // The breakdown always adds up to the figure the parties split.
+    expect(app.valuationShortfallMinor! + app.financingTermsShortfallMinor!).toBe(app.netShortfallMinor);
+    // …and the gross figure the display keeps is a different, larger-or-equal number.
+    expect(app.rawAppraisalGapMinor).toBe(jod(1_000));
+  });
+
+  test("the quote-time LTV is the one frozen in the quotation, not whatever the company default is now", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await recordBaselineQuotation(seed, applicationId);
+    // The company changes its default AFTER the quotation was frozen at 85%.
+    await seed.t.run((ctx) => ctx.db.patch(seed.companyId, { defaultLtvPercent: 70 }));
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(11_500),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 80),
+      basis: "APPRAISAL",
+      appliedLtvPercent: 80,
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.quotationCalculationSnapshot?.appliedLtvPercent).toBe(85);
+    expect(app.netShortfallMinor).toBe(jod(1_425));
+  });
+
+  test("each side uses its OWN first payment: 500 at the quote, 800 at the approval is a 550 shortfall", async () => {
+    const { seed, applicationId } = await approvedWith({
+      approvedMajor: 11_500,
+      firstPaymentAtApprovalMajor: 800,
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.netShortfallMethod).toBe("NET");
+    expect(app.netShortfallMinor).toBe(jod(550));
+  });
+
+  test("a binding first payment caps what is financed: 12,000 -> 11,000 at 90%, first payment 500 -> 1,500 is 300", async () => {
+    const { seed, applicationId } = await approvedWith({
+      companyRules: { defaultLtvPercent: 90, maxFinancingLTV: 90 },
+      quotationMajor: 12_000,
+      firstPaymentAtApprovalMajor: 1_500,
+      approvedMajor: 11_000,
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.netShortfallMethod).toBe("NET");
+    expect(app.netShortfallMinor).toBe(jod(300));
+  });
+
+  test("an appraisal-basis company is measured on the approved amount like any other: 12,500 -> 11,500 at 85% is 850, not UNAVAILABLE (owner c22425)", async () => {
+    const { seed, applicationId } = await approvedWith({
+      companyRules: { ltvBasis: "INDEPENDENT_APPRAISAL" },
+      approvedMajor: 11_500,
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.netShortfallMethod).toBe("NET");
+    expect(app.netShortfallMinor).toBe(jod(850));
+  });
+
+  test("a deal whose quotation terms were never frozen has an UNAVAILABLE shortfall: fails closed at the gate, the resolver and the cockpit", async () => {
+    const { seed, applicationId } = await approvedWith({
+      withoutQuotationSnapshot: true,
+      approvedMajor: 11_500,
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.netShortfallMethod).toBe("UNAVAILABLE");
+    expect(app.netShortfallMinor).toBeUndefined();
+    expect(app.valuationShortfallMinor).toBeUndefined();
+
+    // The handover gate: an unmeasurable shortfall is not a zero one.
+    await expect(
+      seed.asUser.mutation(api.applications.registerVehicleHandover, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: (await seed.asUser.query(api.applications.handoverStamp, {
+          orgId: seed.orgId,
+          applicationId,
+        })) as string,
+      })
+    ).rejects.toThrow(/could not be worked out/i);
+    expect((await readApp(seed, applicationId)).vehicleHandoverAt).toBeUndefined();
+
+    // The resolver cannot be driven against an unknown total either.
+    await expect(
+      seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(850, 0, { cash: 850 }),
+      })
+    ).rejects.toThrow();
+    expect((await readApp(seed, applicationId)).gapResolution).not.toBe("CUSTOMER_ABSORBS");
+
+    // The screen is told it is unavailable, not given a zero.
+    const cockpit = await seed.asApprover.query(api.applications.dealCockpit, {
+      orgId: seed.orgId,
+      applicationId,
+    });
+    expect(cockpit?.money?.shortfall?.method).toBe("UNAVAILABLE");
+    expect(cockpit?.money?.shortfall?.totalMinor).toBeUndefined();
+    expect(cockpit?.stages.find((s) => s.key === "APPROVED_PURCHASE")?.state).toBe("BLOCKED");
+  });
+
+  test("re-approving before handover clears a settled split and reopens the negotiation against the NEW shortfall", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      ...allocation(850, 0, { cash: 850 }),
+    });
+    expect((await readApp(seed, applicationId)).gapResolution).toBe("CUSTOMER_ABSORBS");
+
+    // Re-approving with a different term is a supported path before handover.
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 80),
+      basis: "APPRAISAL",
+      appliedLtvPercent: 80,
+    });
+    const after = await readApp(seed, applicationId);
+    expect(after.netShortfallMinor).toBe(jod(1_425));
+    expect(after.gapResolution).toBe("PENDING_NEGOTIATION");
+    expect(after.customerGapShareMinor).toBeUndefined();
+    expect(after.customerGapCashToDealerMinor).toBeUndefined();
+    expect(after.gapResolvedAt).toBeUndefined();
+  });
+
+  // SCRUM-766 PR-B (owner ruling): money the customer pays the finance company
+  // directly toward the net shortfall is the customer's part, and once it is CONFIRMED
+  // it REDUCES the showroom's contribution one for one. The agreement alone does not:
+  // it is a promise, and the dealership still owes the full contribution until the
+  // payment is evidenced. Hand-computed on the 12,500 deal
+  // (target 10,500, first payment 500, 85%, supplier 9,500, expenses 625),
+  // approved 11,500: funded 9,775 + first payment 500 + contribution 1,225 = 11,500.
+  // Net shortfall 850. Customer 400 to the finance company, showroom covers 450:
+  //   agreed only: contribution 1,225, profit 11,500 + 0 - 9,500 - 1,225 - 625 = 150
+  //   confirmed:   contribution 1,225 - 400 = 825
+  //                profit 11,500 + 0 - 9,500 - 825 - 625 = 550  (1,000 base - the showroom's 450)
+  describe("the customer pays part of the shortfall to the finance company (SCRUM-766 PR-B)", () => {
+    /** Records that the customer really paid the finance company `major` (the evidence). */
+    const confirmToCompany = async (seed: Seed, applicationId: Id<"financeApplications">, major: number) =>
+      seed.asApprover.mutation(api.customerFinanceCompanyPayments.confirmPayment, {
+        orgId: seed.orgId,
+        applicationId,
+        amountMinor: jod(major),
+        paidAt: Date.now() - 1_000,
+        reference: "TRF-FC-1",
+        idempotencyKey: crypto.randomUUID(),
+      });
+    const withSupplier = async (seed: Seed) =>
+      seed.t.run((ctx) =>
+        ctx.db.insert("vehicleSupplierPayables", {
+          orgId: seed.orgId,
+          vehicleId: seed.vehicleId,
+          sourcedFromName: "Amman Importer Co",
+          amountDue: 9_500,
+          currency: "JOD",
+          status: "DUE_ON_SALE",
+          createdBy: seed.userId,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        })
+      );
+    const cockpitProfit = async (seed: Seed, applicationId: Id<"financeApplications">) => {
+      const cockpit = await seed.asUser.query(api.applications.dealCockpit, {
+        orgId: seed.orgId,
+        applicationId,
+      });
+      const profit = cockpit?.money?.profit;
+      if (!profit || !profit.available) {
+        throw new Error(`profit not available: ${JSON.stringify(profit)}`);
+      }
+      return profit;
+    };
+
+    test("400 agreed leaves the showroom 1,225 and the profit 150; confirmed it is 825 and 550", async () => {
+      const { seed, applicationId } = await seedGappedDeal();
+      await withSupplier(seed);
+      expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(jod(1_225));
+      await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(400, 450, { financeCompany: 400 }),
+      });
+      const agreed = await readApp(seed, applicationId);
+      expect(agreed.gapResolution).toBe("SPLIT");
+      expect(agreed.customerGapToFinanceCompanyMinor).toBe(jod(400));
+      // A promise is not a payment: nothing is credited, and the profit is the unreduced one.
+      expect(agreed.dealerContributionMinor).toBe(jod(1_225));
+      expect((await cockpitProfit(seed, applicationId)).amountMinor).toBe(jod(150));
+      await confirmToCompany(seed, applicationId, 400);
+      const after = await readApp(seed, applicationId);
+      expect(after.dealerContributionMinor).toBe(jod(825));
+      const profit = await cockpitProfit(seed, applicationId);
+      expect(profit.amountMinor).toBe(jod(550));
+      // Nothing was paid to the dealership: the finance-company part is not dealer income.
+      expect(profit.lines.find((line) => line.key === "CUSTOMER_PLANNED_TO_DEALER")?.amountMinor).toBe(0);
+      expect(profit.lines.find((line) => line.key === "DEALER_CONTRIBUTION")?.amountMinor).toBe(jod(825));
+      // The net shortfall itself is untouched by how it is paid.
+      expect(after.netShortfallMinor).toBe(jod(850));
+    });
+
+    test("a mixed customer part reduces the contribution by the finance-company part only", async () => {
+      const { seed, applicationId } = await seedGappedDeal();
+      await withSupplier(seed);
+      // Customer 600: 400 to the finance company, 200 cash to us. Showroom 250.
+      // Once the 400 is confirmed: contribution 1,225 - 400 = 825; profit 11,500 + 200 - 9,500 - 825 - 625 = 750.
+      await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(600, 250, { cash: 200, financeCompany: 400 }),
+      });
+      expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(jod(1_225));
+      await confirmToCompany(seed, applicationId, 400);
+      expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(jod(825));
+      expect((await cockpitProfit(seed, applicationId)).amountMinor).toBe(jod(750));
+    });
+
+    test("the whole shortfall can be paid to the finance company", async () => {
+      const { seed, applicationId } = await seedGappedDeal();
+      await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(850, 0, { financeCompany: 850 }),
+      });
+      const agreed = await readApp(seed, applicationId);
+      expect(agreed.gapResolution).toBe("CUSTOMER_ABSORBS");
+      expect(agreed.dealerContributionMinor).toBe(jod(1_225));
+      await confirmToCompany(seed, applicationId, 850);
+      expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(jod(375));
+    });
+
+    test("a payment to the finance company larger than the contribution it replaces is refused with nothing persisted", async () => {
+      // Quotation 12,500 / approved 5,000 at 85%: funded 4,250, first payment 500,
+      // contribution 250. The net shortfall (about 7,000) is far above it, so a
+      // customer part routed wholly to the finance company would overpay it.
+      const { seed, applicationId } = await approvedWith({ approvedMajor: 5_000 });
+      const row = await readApp(seed, applicationId);
+      expect(row.dealerContributionMinor).toBe(jod(250));
+      const shortfall = row.netShortfallMinor as number;
+      const before = await gapFields(seed, applicationId);
+      await expect(
+        seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+          orgId: seed.orgId,
+          applicationId,
+          economicsStamp: await servedStamp(seed, applicationId),
+          customerGapShareMinor: shortfall,
+          dealerGapShareMinor: 0,
+          customerGapCashToDealerMinor: 0,
+          customerGapInstallmentToDealerMinor: 0,
+          customerGapToFinanceCompanyMinor: shortfall,
+        })
+      ).rejects.toThrow(/more than the dealership would have contributed/i);
+      expect(await gapFields(seed, applicationId)).toEqual(before);
+      expect(await overrideRows(seed, applicationId)).toHaveLength(0);
+    });
+
+    test("re-approving at a different amount voids the split and restores the full contribution", async () => {
+      const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+      await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(400, 450, { financeCompany: 400 }),
+      });
+      await confirmToCompany(seed, applicationId, 400);
+      expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(jod(825));
+      // Re-approved at 80%: funded 9,200, first payment 500, contribution 1,800;
+      // the shortfall is now 1,425. The agreement was against 850, so it is void -
+      // and so is the 400 credited by it, although the evidence row stays on record:
+      // 1,800, not 1,400 and not 825.
+      await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+        orgId: seed.orgId,
+        applicationId,
+        approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 80),
+        basis: "APPRAISAL",
+        appliedLtvPercent: 80,
+      });
+      const after = await readApp(seed, applicationId);
+      expect(after.netShortfallMinor).toBe(jod(1_425));
+      expect(after.gapResolution).toBe("PENDING_NEGOTIATION");
+      expect(after.customerGapToFinanceCompanyMinor).toBeUndefined();
+      expect(after.dealerContributionMinor).toBe(jod(1_800));
+    });
+
+    test("a correction that leaves the shortfall at 850 but shrinks the contribution below the 400 voids the agreement instead of leaving a refusable one", async () => {
+      const { seed, applicationId } = await seedGappedDeal();
+      await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(400, 450, { financeCompany: 400 }),
+      });
+      // First payment 1,500 on both sides (quote 12,500 at 85%: contribution 375;
+      // approved 11,500: funded 9,775, contribution 225): the shortfall is
+      // (12,500 - 375) - (11,500 - 225) = 850 still, but 225 < 400.
+      await seed.t.run((ctx) =>
+        ctx.db.patch(applicationId, {
+          customerFirstPaymentMinor: jod(1_500),
+          quoteFirstPaymentCorrectedMinor: jod(1_500),
+        })
+      );
+      await seed.t.run((ctx) => recomputeEconomicsForApplication(ctx, applicationId));
+      const after = await readApp(seed, applicationId);
+      expect(after.netShortfallMinor).toBe(jod(850));
+      expect(after.gapResolution).toBe("PENDING_NEGOTIATION");
+      expect(after.customerGapToFinanceCompanyMinor).toBeUndefined();
+      expect(after.customerGapToFinanceCompanyAppliedMinor).toBe(0);
+      expect(after.dealerContributionMinor).toBe(jod(225));
+    });
+
+    test("a recompute that moves nothing keeps the reduced contribution, never subtracting twice", async () => {
+      const { seed, applicationId } = await seedGappedDeal();
+      await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(400, 450, { financeCompany: 400 }),
+      });
+      await confirmToCompany(seed, applicationId, 400);
+      await seed.t.run((ctx) => recomputeEconomicsForApplication(ctx, applicationId));
+      expect((await readApp(seed, applicationId)).dealerContributionMinor).toBe(jod(825));
+    });
+  });
+
+  // Review F1/R1 (Opus + Codex, both blocking): withdrawing the approval left the
+  // NET fields behind, so `shortfallState` kept reporting a total for a deal with
+  // no approval and the resolver would split it. Invariant: the persisted net
+  // shortfall exists only while the approval it was measured against exists.
+  const NET_FIELDS = [
+    "netShortfallMethod",
+    "netShortfallMinor",
+    "valuationShortfallMinor",
+    "financingTermsShortfallMinor",
+  ] as const;
+
+  test("reopening the approval clears the whole net shortfall and the resolver refuses without an approval", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    expect((await readApp(seed, applicationId)).netShortfallMinor).toBe(jod(850));
+
+    await seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      orgId: seed.orgId,
+      applicationId,
+      reason: "Company withdrew its offer.",
+    });
+
+    const reopened = await readApp(seed, applicationId);
+    for (const field of NET_FIELDS) expect(reopened[field], field).toBeUndefined();
+
+    await expect(
+      seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(850, 0, { cash: 850 }),
+      })
+    ).rejects.toThrow();
+    expect((await readApp(seed, applicationId)).gapResolution).toBeUndefined();
+  });
+
+  test("recording a superseding appraisal clears the whole net shortfall too", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    expect((await readApp(seed, applicationId)).netShortfallMinor).toBe(jod(850));
+
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(11_000),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+      reappraisalReason: "Company re-inspected the vehicle.",
+    });
+
+    const after = await readApp(seed, applicationId);
+    expect(after.approvedDealerPurchaseAmountMinor).toBeUndefined();
+    for (const field of NET_FIELDS) expect(after[field], field).toBeUndefined();
+  });
+
+  // Review F2 (Opus): the shared recompute re-ran the approval-time transition,
+  // which treats FAILED as "reopen". A cost recorded on a rejected/cancelled deal
+  // would flip "negotiation failed" back to PENDING_NEGOTIATION with nothing moved.
+  test("a recompute that moves nothing leaves a FAILED negotiation FAILED", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { gapResolution: "FAILED" }));
+
+    await seed.t.run((ctx) => recomputeEconomicsForApplication(ctx, applicationId));
+
+    const after = await readApp(seed, applicationId);
+    expect(after.netShortfallMinor).toBe(jod(850));
+    expect(after.gapResolution).toBe("FAILED");
+  });
+
+  // CodeRabbit #2 (validated): applyQuoteFirstPayment corrects a recorded-as-zero
+  // first payment to the quote's down payment. The zero was a recording error, not
+  // a quoted figure, so the frozen quote-side baseline must carry the corrected
+  // value too - else the correction itself reads as a financing-term change and
+  // shifts the shortfall by the first-payment delta (350 instead of 850 here).
+  test("correcting a zeroed first payment moves both sides of the shortfall together", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      if (!app) throw new Error("fixture: application vanished");
+      await ctx.db.patch(app.quoteId, { downPayment: 500 });
+    });
+    await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      orgId: seed.orgId,
+      applicationId,
+      submittedQuotationMinor: jod(DEAL.quotation),
+      source: "MANUAL_ENTRY",
+      targetSellingAmountMinor: jod(DEAL.targetSelling),
+      estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+      customerFirstPaymentMinor: 0,
+    });
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(11_500),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
+      basis: "APPRAISAL",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.applyQuoteFirstPayment, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      reason: "Dealer ruling: first payment is the quote's down payment",
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(jod(500));
+    // The snapshot stays as the quotation was priced; the correction is its own field.
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentMinor).toBe(0);
+    expect(app.quoteFirstPaymentCorrectedMinor).toBe(jod(500));
+    // Same as a deal quoted with a 500 first payment and approved at 11,500.
+    expect(app.netShortfallMinor).toBe(jod(850));
+  });
+
+  // Codex R4 (validated): a quotation recorded after a first-payment correction is a
+  // new snapshot, even when the amount, source and reason match the old one. The
+  // correction belonged to the previous snapshot and must not outlive it.
+  test("re-recording the quotation after a correction supersedes the corrected baseline", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      if (!app) throw new Error("fixture: application vanished");
+      await ctx.db.patch(app.quoteId, { downPayment: 500 });
+    });
+    const record = async (customerFirstPaymentMinor: number) =>
+      seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+        expectedEconomicsStamp: await servedStamp(seed, applicationId),
+        orgId: seed.orgId,
+        applicationId,
+        submittedQuotationMinor: jod(DEAL.quotation),
+        source: "MANUAL_ENTRY",
+        targetSellingAmountMinor: jod(DEAL.targetSelling),
+        estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+        customerFirstPaymentMinor,
+      });
+    await record(0);
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(11_500),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
+      basis: "APPRAISAL",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.applyQuoteFirstPayment, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      reason: "Dealer ruling: first payment is the quote's down payment",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      orgId: seed.orgId,
+      applicationId,
+      reason: "Company withdrew its offer; resubmitting.",
+    });
+    await record(jod(500));
+    const app = await readApp(seed, applicationId);
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentMinor).toBe(jod(500));
+    expect(app.quoteFirstPaymentCorrectedMinor).toBeUndefined();
+    // Codex R5: the re-record's change trace names the retired correction instead
+    // of two identical sides and an empty "changed:" list.
+    const trace = await seed.t.run(async (ctx) =>
+      (await ctx.db.query("financeApplicationOverrides").collect()).filter(
+        (row) => row.applicationId === applicationId && row.field === "submittedQuotationMinor"
+      )
+    );
+    const last = trace[trace.length - 1];
+    expect(last).toBeDefined();
+    expect(last.previousValue).not.toBe(last.newValue);
+    expect(last.reason).toMatch(/quote baseline first payment/);
+  });
+
+  // Codex R1 (validated): a SYSTEM_CALCULATED quotation IS the solver's output at
+  // the first payment it was recorded with. Rewriting that input afterwards would
+  // leave a snapshot claiming a first payment the calculated figure never used, so
+  // the baseline is left as priced and the first-payment delta stays a visible term.
+  test("correcting a zeroed first payment leaves a system-calculated baseline as priced", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      if (!app) throw new Error("fixture: application vanished");
+      await ctx.db.patch(app.quoteId, { downPayment: 500 });
+    });
+    await seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+      orgId: seed.orgId,
+      applicationId,
+      submittedQuotationMinor: jod(DEAL.quotation),
+      source: "MANUAL_ENTRY",
+      targetSellingAmountMinor: jod(DEAL.targetSelling),
+      estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+      customerFirstPaymentMinor: 0,
+    });
+    // Stand-in for a quotation the solver produced at first payment 0.
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      if (!app?.quotationCalculationSnapshot) throw new Error("fixture: no snapshot");
+      await ctx.db.patch(applicationId, {
+        quotationCalculationSnapshot: { ...app.quotationCalculationSnapshot, mode: "SYSTEM_CALCULATED" },
+      });
+    });
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(11_500),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
+      basis: "APPRAISAL",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.applyQuoteFirstPayment, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      reason: "Dealer ruling: first payment is the quote's down payment",
+    });
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(jod(500));
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentMinor).toBe(0);
+    expect(app.quoteFirstPaymentCorrectedMinor).toBeUndefined();
+    // The only money behaviour this mode changes: the first-payment delta stays in
+    // the shortfall (solver quote at 0 vs 9,775 + 500 actually funded) - Opus F1.
+    expect(app.netShortfallMinor).toBe(jod(350));
+  });
+
+  // Opus F2: an explicit re-record at zero after a correction clears it, so the
+  // quote side matches the snapshot and the application again.
+  test("re-recording at zero after a correction clears the corrected baseline", async () => {
+    const seed = await seedDealer();
+    const applicationId = await createApplication(seed);
+    await seed.t.run(async (ctx) => {
+      const app = await ctx.db.get(applicationId);
+      if (!app) throw new Error("fixture: application vanished");
+      await ctx.db.patch(app.quoteId, { downPayment: 500 });
+    });
+    const record = async () =>
+      seed.asUser.mutation(api.financingEconomics.recordSubmittedQuotation, {
+        expectedEconomicsStamp: await servedStamp(seed, applicationId),
+        orgId: seed.orgId,
+        applicationId,
+        submittedQuotationMinor: jod(DEAL.quotation),
+        source: "MANUAL_ENTRY",
+        targetSellingAmountMinor: jod(DEAL.targetSelling),
+        estimatedDealerBorneExpensesMinor: jod(DEAL.exampleDealerBorneExpenses),
+        customerFirstPaymentMinor: 0,
+      });
+    await record();
+    await seed.asUser.mutation(api.financingEconomics.recordAppraisal, {
+      orgId: seed.orgId,
+      applicationId,
+      appraisalAmountMinor: jod(11_500),
+      providerType: "FINANCE_COMPANY",
+      appraisedAt: Date.now(),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
+      basis: "APPRAISAL",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.applyQuoteFirstPayment, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      reason: "Dealer ruling: first payment is the quote's down payment",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      orgId: seed.orgId,
+      applicationId,
+      reason: "Company withdrew its offer; resubmitting.",
+    });
+    await record();
+    const app = await readApp(seed, applicationId);
+    expect(app.customerFirstPaymentMinor).toBe(0);
+    expect(app.quotationCalculationSnapshot?.customerFirstPaymentMinor).toBe(0);
+    expect(app.quoteFirstPaymentCorrectedMinor).toBeUndefined();
+  });
+
+  // Opus L1: the resolver's own guard, independent of the clearing writers. A stale
+  // NET total with no standing approval must still be refused, by that message.
+  test("the resolver refuses a stale net shortfall when no approval stands", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    await seed.t.run((ctx) =>
+      ctx.db.patch(applicationId, { approvedDealerPurchaseAmountMinor: undefined })
+    );
+    await expect(
+      seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+        orgId: seed.orgId,
+        applicationId,
+        economicsStamp: await servedStamp(seed, applicationId),
+        ...allocation(850, 0, { cash: 850 }),
+      })
+    ).rejects.toThrow(/no standing finance-company approval/i);
+    expect((await readApp(seed, applicationId)).gapResolution).not.toBe("CUSTOMER_ABSORBS");
+  });
+
+  // Opus L2: re-approving is now the only path that reopens a FAILED negotiation.
+  test("re-approving a FAILED negotiation reopens it", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    await seed.t.run((ctx) => ctx.db.patch(applicationId, { gapResolution: "FAILED" }));
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
+      basis: "APPRAISAL",
+    });
+    expect((await readApp(seed, applicationId)).gapResolution).toBe("PENDING_NEGOTIATION");
+  });
+
+  // Review F3 (Opus): two reasons raised by one recompute must both survive.
+  test("an unknown remittance and an unavailable shortfall are both kept in the reconciliation reason", async () => {
+    const { seed, applicationId } = await approvedWith({
+      withoutQuotationSnapshot: true,
+      approvedMajor: 11_500,
+    });
+    // The company keeps the customer's payment, and nothing records where it went.
+    await seed.t.run((ctx) =>
+      ctx.db.patch(applicationId, { customerContributionSettlement: "RETAINED_BY_COMPANY" })
+    );
+    await seed.t.run((ctx) => recomputeEconomicsForApplication(ctx, applicationId));
+    const app = await readApp(seed, applicationId);
+    expect(app.netShortfallMethod).toBe("UNAVAILABLE");
+    expect(app.needsFinancingReconciliation).toBe(true);
+    expect(app.financingReconciliationReason ?? "").toMatch(/keeps the customer/i);
+    expect(app.financingReconciliationReason ?? "").toMatch(/quotation/i);
+  });
+
+  test("a stale split never survives a reopen-and-reapprove at the same total", async () => {
+    const { seed, applicationId } = await approvedWith({ approvedMajor: 11_500 });
+    await seed.asApprover.mutation(api.financingEconomics.resolveAppraisalGap, {
+      orgId: seed.orgId,
+      applicationId,
+      economicsStamp: await servedStamp(seed, applicationId),
+      ...allocation(850, 0, { cash: 850 }),
+    });
+    await seed.asApprover.mutation(api.financingEconomics.reopenApproval, {
+      orgId: seed.orgId,
+      applicationId,
+      reason: "Company withdrew its offer.",
+    });
+    await seed.asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: seed.orgId,
+      applicationId,
+      approvedAmountMinor: jod(11_500), approvedFinancingAmountMinor: legacyFinancingMinor(jod(11_500), 85),
+      basis: "APPRAISAL",
+    });
+    const after = await readApp(seed, applicationId);
+    expect(after.netShortfallMinor).toBe(jod(850));
+    // The earlier agreement belonged to the withdrawn approval.
+    expect(after.gapResolution).toBe("PENDING_NEGOTIATION");
+    expect(after.customerGapShareMinor).toBeUndefined();
   });
 });

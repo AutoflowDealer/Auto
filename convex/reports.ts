@@ -1,14 +1,17 @@
+import { reportContributionFor, MAX_REPORT_SALES, type ReportDealFigures } from "./utils/reportDealFigures";
+import { loadReportFigures } from "./utils/reportFigures";
+import { readLivePreSystemRows, REPORT_PRE_SYSTEM_READS, reportPreSystemResult } from "./utils/reportPreSystemResult";
 import { v, ConvexError } from "convex/values";
+import { resolvePrepaidScheduleSource } from "./utils/openingPrepaidBasis";
 import { query, QueryCtx } from "./_generated/server";
 import { Id, Doc } from "./_generated/dataModel";
 import { requireTenantAuth } from "./utils/tenancy";
+import { projectSaleRow } from "./utils/saleRowProjection";
 import { grossTransactionValueForTransaction } from "./utils/grossTransactionValue";
 import { PERMISSIONS } from "./utils/permissions";
-import { rateLimiter } from "./rateLimit";
 import {
   computeAmortizationInfo,
   amortizationInfoFromScheduleProgress,
-  recognizedAmountInRange,
   recognizedAmountInRangeWithReversal,
   PREPAID_LOOKBACK_MS,
 } from "./utils/expenseAmortization";
@@ -18,45 +21,27 @@ import {
   queuedEntryCountsInRange,
   type RecognitionState,
 } from "./utils/prepaidRecognitionEvents";
-import {
-  saleEconomics,
-  recordedConsignedMargin,
-  recordedSupplierEntitlement,
-  recordedSupplierGrossReceipt,
-} from "./utils/vehicleOwnership";
-import { computeVehicleCapitalizedCost } from "./utils/vehicleCost";
+
+import { isShowroomBorne } from "./utils/costBearer";
 import { getOrgCurrency } from "./accounting/workflowHooks";
-import { verifiedFinancingApplicationSaleIds } from "./utils/financingProvenance";
+import { fromMinorUnits } from "./utils/money";
+import { reportRowWorking } from "./utils/reportRowWorking";
+import { assertReportRange } from "./utils/reportRangeGuard";
+import { isSystemOwnerRole } from "./utils/permissions";
 
-/*
- * `recordedConsignedMargin` and `recordedSupplierEntitlement` moved to
- * `utils/vehicleOwnership.ts` for SCRUM-29, unchanged, and are imported above.
- * The deal screen reads the same frozen figures this report reads, so opening a
- * deal cannot show a different profit from the one the report totalled. Their
- * full reasoning — the raw-JSON-editor threat model, why the READER guards a
- * value the write path cannot produce, and why `NaN` is the dangerous case —
- * travelled with them.
- */
-
-/** Longest span an interactive report may request. */
-const MAX_REPORT_RANGE_MS = 366 * 24 * 60 * 60 * 1000;
-
-/**
- * Interactive reports collect their whole result set, so an unbounded or
- * inverted range is both a correctness bug (silently empty results) and a cost
- * one. Reject rather than clamp: a caller asking for ten years should be told,
- * not quietly handed one.
- */
-function assertReportRange(startDate: number, endDate: number): void {
-  if (!Number.isFinite(startDate) || !Number.isFinite(endDate)) {
-    throw new ConvexError("Report start and end dates must be valid timestamps.");
+function commissionReportContribution(
+  figure: ReportDealFigures,
+  contribution: ReturnType<typeof reportContributionFor>,
+  orgCurrency: string
+): { totalCommissions: number; totalNetProfitAfterCommissions: number; commissionIncompleteSaleCount: number } {
+  if (!contribution.available || !figure.profit.available || figure.commissionsTotal === null) {
+    return { totalCommissions: 0, totalNetProfitAfterCommissions: 0, commissionIncompleteSaleCount: 1 };
   }
-  if (startDate > endDate) {
-    throw new ConvexError("Report start date must not be after the end date.");
-  }
-  if (endDate - startDate > MAX_REPORT_RANGE_MS) {
-    throw new ConvexError("Interactive reports are limited to 366 days. Narrow the range.");
-  }
+  return {
+    totalCommissions: figure.commissionsTotal,
+    totalNetProfitAfterCommissions: fromMinorUnits(figure.profit.amountMinor, orgCurrency),
+    commissionIncompleteSaleCount: 0,
+  };
 }
 
 export const getSalesAndProfitReport = query({
@@ -66,14 +51,20 @@ export const getSalesAndProfitReport = query({
     endDate: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
-
-    const rateStatus = await rateLimiter.check(ctx, "heavyRead");
-    if (!rateStatus.ok) {
-      throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(rateStatus.retryAfter / 1000)}s`);
-    }
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
+    // SCRUM-902: per-sale cost and profit are acquisition-cost figures. Withheld as a whole (null), never zeroed, and
+    // never thrown: the reports screen subscribes to this query while it loads.
+    if (!(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE))) return null;
+    // Employees' pay is not part of view:reports.
+    const canSeeCommissions =
+      isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COMMISSIONS);
 
     assertReportRange(args.startDate, args.endDate);
+
+    // SCRUM-997: the live recognitions are read first and declared in the call budget below, so the per-sale reads
+    // can never be admitted on a count that leaves these out. A reader without finance view makes no such read.
+    const preSystemRead = await readLivePreSystemRows(ctx, args.orgId, role);
+    const preSystemCalls = preSystemRead.kind === "ROWS" ? REPORT_PRE_SYSTEM_READS : 0;
 
     // Both bounds belong in the index range. With only `gte(startDate)` indexed
     // and `lte(endDate)` in .filter(), the scan was proportional to everything
@@ -93,7 +84,7 @@ export const getSalesAndProfitReport = query({
           q.neq(q.field("isDeleted"), true)
         )
       )
-      .collect();
+      .take(MAX_REPORT_SALES + 1);
 
     let totalRevenue = 0;
     let totalCost = 0;
@@ -104,142 +95,81 @@ export const getSalesAndProfitReport = query({
     let totalGrossTransactionValue = 0;
     let totalSupplierSettlement = 0;
     let agentSaleCount = 0;
-    // Sales whose earning could not be established (financed, settled directly
-    // with the supplier, and missing the margin the completion should have
-    // frozen). They are excluded from every profit figure below and reported as
-    // a count, because an understated total presented as complete is the same
-    // failure as an overstated one.
+    // Rows lacking complete revenue and profit before commissions in the report currency
+    // are excluded from all three cards and disclosed together.
     let unknownMarginSaleCount = 0;
     let unknownSupplierSettlementSaleCount = 0;
 
-    const vehicleIds = Array.from(new Set(salesInDateRange.map(s => s.vehicleId)));
-    const vehicles = await Promise.all(vehicleIds.map(id => ctx.db.get(id)));
-    const vehicleMap = new Map(
-      vehicles.filter((v): v is NonNullable<typeof v> => v !== null).map(v => [v._id, v])
-    );
-
-    // Fetch expenses only for vehicles that appear in this date range
-    const expensesByVehicle = new Map<string, any[]>();
-    await Promise.all(
-      vehicleIds.map(async (vehicleId) => {
-        const exps = await ctx.db
-          .query("expenses")
-          .withIndex("by_org_vehicle", (q) =>
-            q.eq("orgId", args.orgId).eq("vehicleId", vehicleId)
-          )
-          .collect();
-        expensesByVehicle.set(vehicleId, exps);
-      })
-    );
-
-    // Single authoritative cost basis — same function the GL (SALE_COMPLETED
-    // costMinor) and commission calculation use, so this report can no longer
-    // disagree with them about a vehicle's margin. vehicleExpenses stays a
-    // broader "all expenses logged against this vehicle" figure for display
-    // (it can include non-capitalizable categories like marketing), separate
-    // from the authoritative cost/profit below.
-    const capitalizedCostByVehicle = new Map<string, number>();
-    await Promise.all(
-      Array.from(vehicleMap.values()).map(async (vehicle) => {
-        capitalizedCostByVehicle.set(vehicle._id, await computeVehicleCapitalizedCost(ctx, vehicle));
-      })
-    );
-
-    // Provenance for every sale in the window, resolved ONCE. `saleEconomics`
-    // needs to know the financing application is real, not merely referenced;
-    // doing that per sale inside the map would be an N+1 read on a
-    // live-subscribed report.
-    const verifiedFinancing = await verifiedFinancingApplicationSaleIds(ctx, salesInDateRange);
-
-    const enrichedSales = salesInDateRange.map((sale) => {
-      const vehicle = vehicleMap.get(sale.vehicleId);
-      const expenses = expensesByVehicle.get(sale.vehicleId) ?? [];
-
-      const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
-      const cost = capitalizedCostByVehicle.get(sale.vehicleId) ?? 0;
-      const economics = saleEconomics({
-        salePrice: sale.salePrice,
-        vehicle: vehicle ?? null,
-        capitalizedCost: cost,
-        supplierSettlementRoute: sale.supplierSettlementRoute,
-        // The margin the sale froze at completion, so this report agrees with
-        // the GL and the P&L about what the deal earned. On a financed DIRECT
-        // deal re-deriving it from the sale price overstates by
-        // salePrice - approved, which is money that reaches no party.
-        recordedMargin: recordedConsignedMargin(sale),
-        recordedSupplierEntitlement: recordedSupplierEntitlement(sale),
-        recordedSupplierGrossReceipt: recordedSupplierGrossReceipt(sale),
-        // The application that approved what the financier would pay. A frozen
-        // receipt proves its amount, not its provenance — see the field's note.
-        // PROVEN, not merely referenced: a Convex id carries no referential
-        // integrity, so `!== undefined` accepted deleted, cross-tenant and
-        // unrelated applications alike.
-        hasFinancingApplication: verifiedFinancing.has(sale._id),
-        externallyFinanced:
-          sale.financingType === "FINANCED" || sale.financingType === "LEASE",
-      });
-
-      // A financed direct row with no recorded margin earns UNKNOWN, not zero
-      // and not the sale-price spread. It is left out of the totals and counted,
-      // so the owner is told the report is incomplete rather than being handed a
-      // confident figure built on a number the ledger never recognized.
-      // Counted SEPARATELY, not folded together. Each counter names the totals
-      // it actually qualifies: folding the settlement into the margin counter
-      // made the margin counter's own contract false — it is documented as
-      // counting rows left out of `totalRevenue` and `totalProfit`, and a row
-      // with a known margin and an unknown entitlement is in both of those.
-      // Telling an owner their profit is a floor when it is exact is a smaller
-      // error than the reverse, but it is still a false statement.
-      if (economics.dealershipMargin === null) unknownMarginSaleCount += 1;
+    const { figures, orgCurrency } = await loadReportFigures(ctx, {
+      orgId: args.orgId, sales: salesInDateRange, callsAlreadySpent: 5 + preSystemCalls,
+    });
+    let totalCommissions = 0;
+    let totalNetProfitAfterCommissions = 0;
+    let commissionIncompleteSaleCount = 0;
+    const enrichedSales = figures.map((figure) => {
+      const { sale, vehicle, economics, profit, profitBeforeCommissions, currency } = figure;
+      const contribution = reportContributionFor(figure, orgCurrency);
+      const included = contribution.available;
+      const netProfit = profitBeforeCommissions.available ? fromMinorUnits(profitBeforeCommissions.amountMinor, currency) : null;
+      const recognizedRevenue = contribution.available ? fromMinorUnits(contribution.revenueMinor, orgCurrency) : null;
+      // Reconciliation between recognized revenue and management profit before commissions.
+      // Labelled as costs AND reconciliation, not as actual cash spending.
+      const totalDealCost = contribution.available ? fromMinorUnits(contribution.costMinor, orgCurrency) : null;
+      if (!included) unknownMarginSaleCount += 1;
       if (economics.supplierSettlement === null) unknownSupplierSettlementSaleCount += 1;
-      totalRevenue += economics.recognizedRevenue ?? 0;
-      totalCost += economics.recognizedCost;
-      // Unchanged by the agent split, and deliberately so: price less cost is
-      // the same number either way, which is exactly why restating a consigned
-      // sale moves turnover and cost of sales but never profit.
-      totalProfit += economics.dealershipMargin ?? 0;
+      totalRevenue += recognizedRevenue ?? 0;
+      totalCost += totalDealCost ?? 0;
+      if (contribution.available) totalProfit += fromMinorUnits(contribution.netMinor, orgCurrency);
       totalGrossTransactionValue += economics.grossTransactionValue;
-      // Excluded rather than guessed, exactly as `totalProfit` treats an
-      // unknown margin: this total is a floor when the count above is non-zero.
       totalSupplierSettlement += economics.supplierSettlement ?? 0;
       if (economics.isAgentSale) agentSaleCount += 1;
-
+      if (canSeeCommissions) {
+        const commissions = commissionReportContribution(figure, contribution, orgCurrency);
+        totalCommissions += commissions.totalCommissions;
+        totalNetProfitAfterCommissions += commissions.totalNetProfitAfterCommissions;
+        commissionIncompleteSaleCount += commissions.commissionIncompleteSaleCount;
+      }
       return {
-        ...sale,
-        vehicleMake: vehicle?.make,
-        vehicleModel: vehicle?.model,
-        vehicleYear: vehicle?.year,
-        vehicleVin: vehicle?.vin,
-        vehicleCost: cost,
-        vehicleExpenses: totalExpenses,
-        totalCost: economics.recognizedCost,
-        netProfit: economics.dealershipMargin,
-        isAgentSale: economics.isAgentSale,
-        settlementRoute: economics.settlementRoute,
+        ...projectSaleRow(sale, role),
+        salePrice: figure.salePrice,
+        salePriceUnavailableReason: figure.salePriceUnavailableReason,
+        currency,
+        commissionsTotal: canSeeCommissions ? figure.commissionsTotal : null,
+        commissionPending: canSeeCommissions && figure.commissionPending,
+        netProfitAfterCommissions: canSeeCommissions && profit.available ? fromMinorUnits(profit.amountMinor, currency) : null,
+        profitUnavailableReason: profitBeforeCommissions.available ? null : profitBeforeCommissions.reason,
+        ...reportRowWorking(figure, role),
+        includedInTotals: included,
+        vehicleMake: vehicle?.make, vehicleModel: vehicle?.model,
+        vehicleYear: vehicle?.year, vehicleVin: vehicle?.vin,
+        vehicleCost: figure.vehicleCost,
+        totalCost: totalDealCost,
+        netProfit,
+        isAgentSale: economics.isAgentSale, settlementRoute: economics.settlementRoute,
         grossTransactionValue: economics.grossTransactionValue,
         supplierSettlement: economics.supplierSettlement,
-        recognizedRevenue: economics.recognizedRevenue,
+        recognizedRevenue,
       };
     });
 
     enrichedSales.sort((a, b) => b.saleDate - a.saleDate);
 
     return {
+      figureBasis: "DEAL_MANAGEMENT_NET_V2" as const,
       // Turnover. Excludes the gross of every consigned sale — the dealership
       // never owned those cars and may recognize only its margin on them.
       totalRevenue,
       totalCost,
       totalProfit,
-      // The deal volume the dealership actually handled, agent sales at full
-      // ticket. Equals totalRevenue when nothing consigned was sold.
+      // Recorded commercial deal volume, separate from customer invoice price
+      // and recognized dealership revenue.
       totalGrossTransactionValue,
       // What of that gross belongs to suppliers and never was the dealership's.
       totalSupplierSettlement,
       agentSaleCount,
       /**
-       * How many sales in this range were left out of `totalRevenue` and
-       * `totalProfit` because what they earned is unknown. Non-zero means these
-       * totals are a floor, not the answer.
+       * Rows left out of revenue, costs and profit. These totals describe the
+       * included rows only; an excluded deal might make a loss.
        */
       unknownMarginSaleCount,
       /**
@@ -250,7 +180,20 @@ export const getSalesAndProfitReport = query({
        * the two made the counter above claim exclusions it had not made.
        */
       unknownSupplierSettlementSaleCount,
+      /**
+       * Commissions bridge base profit to management net. Null when the caller lacks view:commissions. The two totals
+       * cover only the sales whose margin and commission are both known, and
+       * `commissionIncompleteSaleCount` says how many were left out.
+       */
+      totalCommissions: canSeeCommissions ? totalCommissions : null,
+      totalNetProfitAfterCommissions: canSeeCommissions ? totalNetProfitAfterCommissions : null,
+      commissionIncompleteSaleCount: canSeeCommissions ? commissionIncompleteSaleCount : null,
       sales: enrichedSales,
+      /**
+       * SCRUM-997 (owner ruling 2026-11-30): the recognised pre-system result of the period, beside the sale rows and
+       * never inside them. It is not part of totalRevenue, totalCost or totalProfit.
+       */
+      preSystemResult: reportPreSystemResult(preSystemRead, { startDate: args.startDate, endDate: args.endDate, orgCurrency }),
     };
   },
 });
@@ -260,12 +203,9 @@ export const getInventoryReport = query({
     orgId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
-
-    const rateStatus = await rateLimiter.check(ctx, "heavyRead");
-    if (!rateStatus.ok) {
-      throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(rateStatus.retryAfter / 1000)}s`);
-    }
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
+    // SCRUM-902: purchase price, sourceCost and total investment per vehicle are acquisition cost. See the sales report.
+    if (!(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE))) return null;
 
     // Fetch AVAILABLE, RESERVED and SOURCING vehicles via index — avoids
     // scanning sold/archived. SOURCING is included so special-order cars appear
@@ -327,8 +267,9 @@ export const getInventoryReport = query({
       // Deleted and reversed expenses are not part of a vehicle's cost. The
       // previous sum took every row, so a mistake that was deleted or reversed
       // still inflated reported inventory investment.
+      // Supplier-borne costs (SCRUM-389) are a receivable, not investment.
       const expenses = (expensesByVehicle.get(vehicle._id) ?? []).filter(
-        (exp) => exp.isDeleted !== true && exp.reversedAt == null
+        (exp) => exp.isDeleted !== true && exp.reversedAt == null && isShowroomBorne(exp)
       );
       const totalExpenses = expenses.reduce((sum, exp) => sum + exp.amount, 0);
 
@@ -459,12 +400,9 @@ export const getExpensesReport = query({
     endDate: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
-
-    const rateStatus = await rateLimiter.check(ctx, "heavyRead");
-    if (!rateStatus.ok) {
-      throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(rateStatus.retryAfter / 1000)}s`);
-    }
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
+    // SCRUM-902: vehicle-linked expenses are landed cost per car. Withheld as a whole (null), as the sales report is.
+    if (!(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE))) return null;
 
     // The net-of-VAT fallback (a prepaid expense with no schedule row yet) is
     // computed on the same integer minor-unit basis as the GL (see
@@ -507,7 +445,14 @@ export const getExpensesReport = query({
       .query("prepaidExpenseSchedules")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .collect();
-    const scheduleByExpenseId = new Map(schedules.map((s) => [s.expenseId, s]));
+    const scheduleByExpenseId = new Map(schedules.flatMap((schedule) =>
+      schedule.kind === "OPENING" ? [] : [[schedule.expenseId, schedule] as const]));
+    const openingSources = new Map<string, { title: string; basisDate: number }>();
+    for (const schedule of schedules) {
+      const source = await resolvePrepaidScheduleSource(ctx, args.orgId, schedule._id);
+      if (source.kind === "UNAVAILABLE") throw new ConvexError(source.reason);
+      if (source.kind === "OPENING") openingSources.set(schedule._id, source);
+    }
     const recognitionEvents = await loadOrgPrepaidRecognitionByMonth(ctx, args.orgId, args.startDate, args.endDate);
     const unpostedExpenseDebits = await loadUnpostedExpenseDebitStates(ctx, args.orgId);
 
@@ -534,6 +479,7 @@ export const getExpensesReport = query({
     const priorById = new Map<Id<"expenses">, Doc<"expenses">>();
 
     for (const schedule of schedules) {
+      if (schedule.kind === "OPENING") continue;
       if (inRangeIds.has(schedule.expenseId)) continue;
       // `=== 0`, not `<= 0`: a window holding only this schedule's reversal nets
       // negative and still has to report that credit.
@@ -587,7 +533,9 @@ export const getExpensesReport = query({
       priorById.set(exp._id, exp);
     }
 
-    const allExpenses: Doc<"expenses">[] = [...expensesInDateRange, ...priorById.values()];
+    // SCRUM-389: a supplier-borne cost posts Dr Receivable from Suppliers, not
+    // an expense account, so the ledger this report mirrors never holds it.
+    const allExpenses: Doc<"expenses">[] = [...expensesInDateRange, ...priorById.values()].filter(isShowroomBorne);
 
     let totalExpenses = 0;
 
@@ -670,6 +618,7 @@ export const getExpensesReport = query({
 
       return {
         ...exp,
+        sourceKind: "EXPENSE" as const,
         vehicleDesc,
         recognizedAmount,
         postedAmount,
@@ -683,7 +632,31 @@ export const getExpensesReport = query({
       };
     });
 
-    enrichedExpenses.sort((a, b) => b.date - a.date);
+    // Opening recognition has a real schedule/event source, never a fabricated
+    // paid expense. Keep its identity explicit in the shared report row union.
+    const openingExpenses = schedules.flatMap((schedule) => {
+      const source = openingSources.get(schedule._id);
+      if (!source) return [];
+      const recognizedAmount = recognizedAmountInRangeFromEvents(recognitionEvents, schedule._id, args.startDate, args.endDate, schedule.currency);
+      const counts = queuedEntryCountsInRange(recognitionEvents, schedule._id, args.startDate, args.endDate);
+      if (recognizedAmount === 0 && counts.pending === 0 && counts.failed === 0) return [];
+      const postedAmount = recognizedAmountInRangeFromEvents(recognitionEvents, schedule._id, args.startDate, args.endDate, schedule.currency, "posted");
+      const pendingAmount = recognizedAmountInRangeFromEvents(recognitionEvents, schedule._id, args.startDate, args.endDate, schedule.currency, "pending");
+      const failedAmount = recognizedAmountInRangeFromEvents(recognitionEvents, schedule._id, args.startDate, args.endDate, schedule.currency, "failed");
+      totalExpenses += recognizedAmount;
+      totalPosted += postedAmount;
+      totalPending += pendingAmount;
+      totalFailed += failedAmount;
+      pendingEntryCount += counts.pending;
+      failedEntryCount += counts.failed;
+      return [{ sourceKind: "OPENING" as const, _id: schedule._id, title: source.title,
+        notes: source.title, category: schedule.expenseSystemKey, date: source.basisDate,
+        currency: schedule.currency, amount: fromMinorUnits(schedule.totalMinor, schedule.currency),
+        vehicleDesc: "General", recognizedAmount, postedAmount, pendingAmount, failedAmount,
+        capitalizedAmount: 0, glState: glStateFor({ postedAmount, capitalizedAmount: 0, pendingCount: counts.pending, failedCount: counts.failed }),
+        amortization: amortizationInfoFromScheduleProgress(schedule) }];
+    });
+    const reportExpenses = [...enrichedExpenses, ...openingExpenses].sort((a, b) => b.date - a.date);
 
     return {
       // The operational figure — what the schedules and expense rows say
@@ -704,7 +677,7 @@ export const getExpensesReport = query({
       pendingEntryCount,
       failedEntryCount,
       hasUnpostedEntries: pendingEntryCount + failedEntryCount > 0,
-      expenses: enrichedExpenses,
+      expenses: reportExpenses,
     };
   },
 });
@@ -716,12 +689,11 @@ export const getSalespersonPerformance = query({
     endDate: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
-
-    const rateStatus = await rateLimiter.check(ctx, "heavyRead");
-    if (!rateStatus.ok) {
-      throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(rateStatus.retryAfter / 1000)}s`);
-    }
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
+    // SCRUM-902: per-rep profit is revenue less acquisition cost. Withheld as a whole (null), as the sales report is.
+    if (!(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE))) return null;
+    const canSeeCommissions =
+      isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COMMISSIONS);
 
     assertReportRange(args.startDate, args.endDate);
 
@@ -743,9 +715,9 @@ export const getSalespersonPerformance = query({
           q.neq(q.field("isDeleted"), true)
         )
       )
-      .collect();
+      .take(MAX_REPORT_SALES + 1);
 
-    const salesBySalesperson: Record<string, any[]> = {};
+    const salesBySalesperson: Record<string, Doc<"sales">[]> = {};
     for (const sale of salesInDateRange) {
       if (sale.salespersonId) {
         if (!salesBySalesperson[sale.salespersonId]) {
@@ -755,29 +727,13 @@ export const getSalespersonPerformance = query({
       }
     }
 
-    const vehicleIds = Array.from(new Set(salesInDateRange.map(s => s.vehicleId)));
-    const vehicles = await Promise.all(vehicleIds.map(id => ctx.db.get(id)));
-    const vehicleMap = new Map(
-      vehicles.filter((v): v is NonNullable<typeof v> => v !== null).map(v => [v._id, v])
-    );
-
-    // Single authoritative cost basis — same function the GL and commission
-    // calculation use (see getSalesAndProfitReport above).
-    const capitalizedCostByVehicle = new Map<string, number>();
-    await Promise.all(
-      Array.from(vehicleMap.values()).map(async (vehicle) => {
-        capitalizedCostByVehicle.set(vehicle._id, await computeVehicleCapitalizedCost(ctx, vehicle));
-      })
-    );
-
-    const userIds = Array.from(new Set(Object.keys(salesBySalesperson))) as Id<"users">[];
-    const users = await Promise.all(userIds.map(id => ctx.db.get(id)));
-    const userMap = new Map(
-      users.filter((u): u is NonNullable<typeof u> => u !== null).map(u => [u._id, u])
-    );
-
-    // Same one-pass provenance resolution as the profit report above.
-    const verifiedFinancing = await verifiedFinancingApplicationSaleIds(ctx, salesInDateRange);
+    const userIds = Object.keys(salesBySalesperson) as Id<"users">[];
+    const users = await Promise.all(userIds.map((id) => ctx.db.get(id)));
+    const userMap = new Map(users.flatMap((user) => user ? [[user._id, user] as const] : []));
+    const { figures, orgCurrency } = await loadReportFigures(ctx, {
+      orgId: args.orgId, sales: salesInDateRange, callsAlreadySpent: 5 + userIds.length,
+    });
+    const figuresBySale = new Map(figures.map((figure) => [figure.sale._id, figure]));
 
     const result = Object.entries(salesBySalesperson).map(([userId, userSales]) => {
       let totalRevenue = 0;
@@ -786,39 +742,37 @@ export const getSalespersonPerformance = query({
       // Same rule as getSalesAndProfitReport: a rep is never ranked on an
       // earning nobody can substantiate, and never on an implicit zero either.
       let unknownMarginSaleCount = 0;
+      // Employee commissions on the rep's deals (display only). Sales whose
+      // margin or salesperson commission is unknown are counted, not zeroed.
+      let totalCommissions = 0;
+      let totalNetProfitAfterCommissions = 0;
+      let commissionIncompleteSaleCount = 0;
 
       const user = userMap.get(userId as Id<"users">);
       const userName = (user && "name" in user ? user.name : null) ?? "Unknown";
 
       for (const sale of userSales) {
-        const cost = capitalizedCostByVehicle.get(sale.vehicleId) ?? 0;
-        const economics = saleEconomics({
-          salePrice: sale.salePrice,
-          vehicle: vehicleMap.get(sale.vehicleId) ?? null,
-          capitalizedCost: cost,
-          supplierSettlementRoute: sale.supplierSettlementRoute,
-          // As above: the margin the sale recorded, so a rep is ranked on what
-          // the dealership actually earned rather than on a spread that
-          // includes money no party paid.
-          recordedMargin: recordedConsignedMargin(sale),
-          recordedSupplierEntitlement: recordedSupplierEntitlement(sale),
-          recordedSupplierGrossReceipt: recordedSupplierGrossReceipt(sale),
-          hasFinancingApplication: verifiedFinancing.has(sale._id),
-          externallyFinanced:
-            sale.financingType === "FINANCED" || sale.financingType === "LEASE",
-        });
-
-        if (economics.dealershipMargin === null) unknownMarginSaleCount += 1;
-        // Same exclusion as getSalesAndProfitReport: a rep who sold a consigned
-        // car did not turn over its sticker price. Ranking on that would rank
-        // them above someone who sold twice the margin on owned stock.
-        totalRevenue += economics.recognizedRevenue ?? 0;
-        totalProfit += economics.dealershipMargin ?? 0;
+        const figure = figuresBySale.get(sale._id);
+        if (!figure) throw new Error("Missing report sale figure");
+        const { economics } = figure;
+        const contribution = reportContributionFor(figure, orgCurrency);
+        if (!contribution.available) unknownMarginSaleCount += 1;
+        else {
+          totalRevenue += fromMinorUnits(contribution.revenueMinor, orgCurrency);
+          totalProfit += fromMinorUnits(contribution.netMinor, orgCurrency);
+        }
         totalGrossTransactionValue += economics.grossTransactionValue;
+        if (canSeeCommissions) {
+          const commissions = commissionReportContribution(figure, contribution, orgCurrency);
+          totalCommissions += commissions.totalCommissions;
+          totalNetProfitAfterCommissions += commissions.totalNetProfitAfterCommissions;
+          commissionIncompleteSaleCount += commissions.commissionIncompleteSaleCount;
+        }
       }
 
       return {
         userId,
+        figureBasis: "DEAL_MANAGEMENT_NET_V2" as const,
         userName,
         vehiclesSold: userSales.length,
         totalRevenue,
@@ -836,6 +790,9 @@ export const getSalespersonPerformance = query({
          * table shows them side by side as one complete statement.
          */
         marginComplete: unknownMarginSaleCount === 0,
+        totalCommissions: canSeeCommissions ? totalCommissions : null,
+        totalNetProfitAfterCommissions: canSeeCommissions ? totalNetProfitAfterCommissions : null,
+        commissionIncompleteSaleCount: canSeeCommissions ? commissionIncompleteSaleCount : null,
       };
     });
 
@@ -865,11 +822,6 @@ export const getLeadConversionReport = query({
   },
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
-
-    const rateStatus = await rateLimiter.check(ctx, "heavyRead");
-    if (!rateStatus.ok) {
-      throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(rateStatus.retryAfter / 1000)}s`);
-    }
 
     // No compound index on creationTime — scan up to 50 000 rows and filter
     // in memory. The response includes a `truncated` flag so the UI can warn
@@ -932,6 +884,228 @@ export const getLeadConversionReport = query({
   },
 });
 
+async function journalAccountType(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  accountId: Id<"chartOfAccounts">,
+  accountTypes: Map<Id<"chartOfAccounts">, string>
+): Promise<string> {
+  const cached = accountTypes.get(accountId);
+  if (cached !== undefined) return cached;
+  const account = await ctx.db.get(accountId);
+  if (!account || account.orgId !== orgId) {
+    throw new ConvexError("Financial report is unavailable because a journal account is missing.");
+  }
+  accountTypes.set(accountId, account.type);
+  return account.type;
+}
+
+async function readForfeitureJournalLines(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  event: Doc<"accountingEvents">,
+  errorMessage: string
+): Promise<Doc<"journalLines">[]> {
+  const entry = event.journalEntryId ? await ctx.db.get(event.journalEntryId) : null;
+  if (
+    !entry || entry.orgId !== orgId || entry.accountingEventId !== event._id ||
+    entry.accountingDate !== event.accountingDate ||
+    (entry.status !== "POSTED" && entry.status !== "REVERSED")
+  ) {
+    throw new ConvexError(errorMessage);
+  }
+  return ctx.db.query("journalLines")
+    .withIndex("by_journal_entry", (q) => q.eq("journalEntryId", entry._id))
+    .collect();
+}
+
+/** Read forfeiture income from posted journals, including dated reversals. */
+async function readDepositForfeitureIncome(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  startDate: number,
+  endDate: number
+) {
+  const [forfeitures, reversals] = await Promise.all(
+    (["DEPOSIT_FORFEITED", "JOURNAL_REVERSAL"] as const).map((eventType) =>
+      ctx.db.query("accountingEvents")
+        .withIndex("by_org_eventType_date", (q) =>
+          q.eq("orgId", orgId).eq("eventType", eventType)
+            .gte("accountingDate", startDate).lte("accountingDate", endDate)
+        )
+        .collect()
+    )
+  );
+  const accountTypes = new Map<Id<"chartOfAccounts">, string>();
+  const minorByCurrency = new Map<string, number>();
+  for (const event of [...forfeitures, ...reversals]) {
+    if (event.status !== "POSTED" && event.status !== "REVERSED") continue;
+
+    // A reversal of a reversal remains part of the same economic lineage.
+    // Resolve it through immutable event links, not the account's CURRENT
+    // systemKey: chart repair can clear that key on historical account rows.
+    let original = event;
+    const seen = new Set<Id<"accountingEvents">>();
+    for (let depth = 0; depth < 32; depth++) {
+      if (original.eventType !== "JOURNAL_REVERSAL") break;
+      if (!original.reversalOfEventId || seen.has(original._id)) {
+        throw new ConvexError("Financial report is unavailable because reversal history is incomplete.");
+      }
+      seen.add(original._id);
+      const parent = await ctx.db.get(original.reversalOfEventId);
+      if (!parent || parent.orgId !== orgId) {
+        throw new ConvexError("Financial report is unavailable because reversal history is incomplete.");
+      }
+      original = parent;
+    }
+    if (original.eventType === "JOURNAL_REVERSAL") {
+      throw new ConvexError("Financial report is unavailable because reversal history is incomplete.");
+    }
+    if (original.eventType !== "DEPOSIT_FORFEITED") continue;
+
+    const lines = await readForfeitureJournalLines(
+      ctx, orgId, event, "Financial report is unavailable because a posted journal is incomplete."
+    );
+    let incomeLines = 0;
+    for (const line of lines) {
+      if (line.orgId !== orgId || line.accountingDate !== event.accountingDate || line.currency !== event.currency) {
+        throw new ConvexError("Financial report is unavailable because a posted journal is inconsistent.");
+      }
+      const accountType = await journalAccountType(ctx, orgId, line.accountId, accountTypes);
+      if (accountType !== "OTHER_INCOME") continue;
+      incomeLines++;
+      minorByCurrency.set(
+        line.currency,
+        (minorByCurrency.get(line.currency) ?? 0) + line.creditMinor - line.debitMinor
+      );
+    }
+    if (incomeLines === 0) {
+      throw new ConvexError("Financial report is unavailable because forfeiture income was not posted.");
+    }
+  }
+  const orgCurrency = await getOrgCurrency(ctx, orgId);
+  return {
+    amount: fromMinorUnits(minorByCurrency.get(orgCurrency) ?? 0, orgCurrency),
+    byCurrency: [...minorByCurrency]
+      .map(([currency, amountMinor]) => ({ currency, amount: fromMinorUnits(amountMinor, currency) }))
+      .sort((a, b) => a.currency.localeCompare(b.currency)),
+  };
+}
+
+async function verifyLegacyForfeitureJournal(
+  ctx: QueryCtx,
+  args: {
+    orgId: Id<"organizations">;
+    depositId: string;
+    sourceType: "deposits" | "depositVehicleHolds";
+    sourceId: string;
+    event: Doc<"accountingEvents">;
+    accountTypes: Map<Id<"chartOfAccounts">, string>;
+  }
+): Promise<void> {
+  const { orgId, depositId, sourceType, sourceId, event, accountTypes } = args;
+  const payload = event.payload as { depositId?: unknown; holdId?: unknown } | null;
+  const validSource = payload?.depositId === depositId &&
+    (sourceType === "deposits" || payload?.holdId === sourceId);
+  if (!validSource) {
+    throw new ConvexError("Financial report is unavailable because forfeiture history is incomplete.");
+  }
+  const lines = await readForfeitureJournalLines(
+    ctx, orgId, event, "Financial report is unavailable because forfeiture history is incomplete."
+  );
+  let hasPostedIncome = false;
+  for (const line of lines) {
+    if (line.orgId !== orgId || line.accountingDate !== event.accountingDate || line.currency !== event.currency) {
+      throw new ConvexError("Financial report is unavailable because forfeiture history is inconsistent.");
+    }
+    const accountType = await journalAccountType(ctx, orgId, line.accountId, accountTypes);
+    if (accountType === "OTHER_INCOME" && line.creditMinor > line.debitMinor) {
+      hasPostedIncome = true;
+    }
+  }
+  if (!hasPostedIncome) {
+    throw new ConvexError("Financial report is unavailable because forfeiture income was not posted.");
+  }
+}
+
+/** A posted forfeiture also takes a linked legacy receipt out of turnover. */
+async function readLegacyDepositsTakenOverByForfeiture(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  depositIds: Set<string>
+): Promise<Set<string>> {
+  const takenOver = new Set<string>();
+  if (depositIds.size === 0) return takenOver;
+  // The source index answers only for linked receipts in this window. A
+  // whole-org forfeiture scan would grow on every report, even for one old row.
+  // Bounds fail closed before a partial answer. A normal annual report can
+  // contain more than 128 historical receipts even when none was forfeited;
+  // keep that ordinary case available while bounding source lookups.
+  if (depositIds.size > 512) {
+    throw new ConvexError("Financial report is unavailable because legacy receipt history is too large.");
+  }
+  let sourceQueries = 0;
+  let verifiedJournals = 0;
+  const accountTypes = new Map<Id<"chartOfAccounts">, string>();
+  const hasPostedForfeiture = async (
+    depositId: string,
+    sourceType: "deposits" | "depositVehicleHolds",
+    sourceId: string
+  ) => {
+    if (++sourceQueries > 2048) {
+      throw new ConvexError("Financial report is unavailable because legacy receipt history is too large.");
+    }
+    const events = await ctx.db.query("accountingEvents")
+      .withIndex("by_org_event_source_version", (q) =>
+        q.eq("orgId", orgId).eq("eventType", "DEPOSIT_FORFEITED")
+          .eq("sourceType", sourceType).eq("sourceId", sourceId)
+      )
+      .take(33);
+    if (events.length > 32) {
+      throw new ConvexError("Financial report is unavailable because forfeiture history is too large.");
+    }
+    let posted = false;
+    for (const event of events) {
+      if (event.status !== "POSTED" && event.status !== "REVERSED") continue;
+      if (++verifiedJournals > 256) {
+        throw new ConvexError("Financial report is unavailable because forfeiture history is too large.");
+      }
+      await verifyLegacyForfeitureJournal(ctx, {
+        orgId, depositId, sourceType, sourceId, event, accountTypes,
+      });
+      posted = true;
+    }
+    return posted;
+  };
+  for (const rawId of depositIds) {
+    const depositId = ctx.db.normalizeId("deposits", rawId);
+    if (!depositId) continue;
+    if (await hasPostedForfeiture(rawId, "deposits", rawId)) {
+      takenOver.add(rawId);
+      continue;
+    }
+    if (++sourceQueries > 2048) {
+      throw new ConvexError("Financial report is unavailable because legacy receipt history is too large.");
+    }
+    const holds = await ctx.db.query("depositVehicleHolds")
+      .withIndex("by_deposit", (q) => q.eq("depositId", depositId))
+      .take(65);
+    if (holds.length > 64) {
+      throw new ConvexError("Financial report is unavailable because deposit hold history is too large.");
+    }
+    for (const hold of holds) {
+      if (hold.orgId !== orgId) {
+        throw new ConvexError("Financial report is unavailable because deposit hold history is inconsistent.");
+      }
+      if (await hasPostedForfeiture(rawId, "depositVehicleHolds", hold._id.toString())) {
+        takenOver.add(rawId);
+        break;
+      }
+    }
+  }
+  return takenOver;
+}
+
 export const getProfitAndLoss = query({
   args: {
     orgId: v.id("organizations"),
@@ -939,12 +1113,10 @@ export const getProfitAndLoss = query({
     endDate: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
-
-    const rateStatus = await rateLimiter.check(ctx, "heavyRead");
-    if (!rateStatus.ok) {
-      throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(rateStatus.retryAfter / 1000)}s`);
-    }
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_REPORTS]);
+    // SCRUM-902: cost of goods sold and gross profit are acquisition-cost figures. Withheld as a whole (null), never
+    // zeroed, and never thrown, like the sibling reports above.
+    if (!(isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE))) return null;
 
     // Use index range — avoids collecting ALL org transactions
     const txInDateRange = await ctx.db
@@ -1021,20 +1193,26 @@ export const getProfitAndLoss = query({
         // is a liability, a refund is not revenue, and a re-application means
         // that sale recognises its own full revenue.
         //
-        // Forfeiture is the known gap, and is stated here rather than implied.
-        // Forfeited income belongs to the forfeiture event and never to the
-        // original receipt's date — but THIS report does not surface it. The
-        // GL does: `postingRules` credits DEPOSIT_FORFEITURE_INCOME on the
-        // forfeiture date. The forfeiture path in `utils/depositHelpers` writes
-        // no `transactions` row, so a forfeited deposit is revenue in the GL
-        // and absent from this ledger-derived P&L. Before this change it was
-        // revenue on the receipt's date — mis-dated, but present in the annual
-        // total; now the annual total is short by it. Deliberately not fixed
-        // here: inventing a posting inside a read-time compatibility path is
-        // how the original defect happened. Tracked as reporting follow-up.
+        // Forfeiture is dated to its own posted journal below. The deposit
+        // receipt remains excluded from turnover even after disposition.
         legacyDepositsTakenOverBySale.add(app.depositId);
       }
     }
+
+    // A direct forfeiture has no depositApplication row. Its posted journal
+    // takes over the same linked receipt, even when the two dates fall in
+    // different reporting windows. A later reversal restores the liability;
+    // it does not make the original cash receipt earned turnover.
+    const linkedLegacyReceiptIds = new Set(
+      txInDateRange
+        .filter((tx) => tx.type === "IN" && !tx.isDeleted && tx.category === "DEPOSIT" &&
+          tx.excludedFromRevenue !== true && tx.depositId &&
+          !legacyDepositsTakenOverBySale.has(tx.depositId))
+        .map((tx) => tx.depositId!.toString())
+    );
+    const legacyDepositsTakenOverByForfeiture = await readLegacyDepositsTakenOverByForfeiture(
+      ctx, args.orgId, linkedLegacyReceiptIds
+    );
 
     for (const tx of txInDateRange) {
       if (tx.isDeleted) continue;
@@ -1042,7 +1220,8 @@ export const getProfitAndLoss = query({
         tx.category === "DEPOSIT" &&
         tx.excludedFromRevenue !== true &&
         tx.depositId !== undefined &&
-        legacyDepositsTakenOverBySale.has(tx.depositId)
+        (legacyDepositsTakenOverBySale.has(tx.depositId) ||
+          legacyDepositsTakenOverByForfeiture.has(tx.depositId))
       ) {
         continue;
       }
@@ -1081,7 +1260,13 @@ export const getProfitAndLoss = query({
         if (tx.category === "VEHICLE_SALE") {
           grossTransactionValue += grossTransactionValueForTransaction(tx);
         }
+      } else if (tx.type === "IN" && tx.category === "VEHICLE_PURCHASE") {
+        // SCRUM-650: a purchase-cost correction that brought cash back. Cash IN, but not revenue:
+        // it nets the purchase cost it corrects, so a refund of 2,700 on a 12,500 car reports 9,800.
+        if (isShowroomBorne(tx)) costOfGoodsSold -= tx.amount;
       } else if (tx.type === "OUT") {
+        // SCRUM-389: a supplier-borne cost is money owed back, never COGS.
+        if (!isShowroomBorne(tx)) continue;
         if (tx.category === "VEHICLE_PURCHASE" || (tx.category === "EXPENSE" && tx.vehicleId)) {
           costOfGoodsSold += tx.amount;
         } else if (tx.category === "EXPENSE" && !tx.vehicleId) {
@@ -1090,8 +1275,33 @@ export const getProfitAndLoss = query({
       }
     }
 
+    // Forfeiture is other income on its POSTED journal date, not turnover on
+    // the original deposit receipt date. Include both the original lines and
+    // later reversal lines, exactly as the accounting income statement does.
+    // The legacy transactions ledger has no row for a forfeiture.
+    const forfeitureIncome = await readDepositForfeitureIncome(ctx, args.orgId, args.startDate, args.endDate);
+
+    // Opening schedules have no historical expense/payment transaction. Their
+    // operational recognition comes from the same event ledger as the expense
+    // report; preserve the legacy transaction treatment for expense-backed rows.
+    const prepaidSchedules = await ctx.db.query("prepaidExpenseSchedules")
+      .withIndex("by_org", (q) => q.eq("orgId", args.orgId)).collect();
+    const prepaidRecognition = await loadOrgPrepaidRecognitionByMonth(ctx, args.orgId, args.startDate, args.endDate);
+    let openingPrepaidPendingEntryCount = 0;
+    let openingPrepaidFailedEntryCount = 0;
+    for (const schedule of prepaidSchedules) {
+      const source = await resolvePrepaidScheduleSource(ctx, args.orgId, schedule._id);
+      if (source.kind === "UNAVAILABLE") throw new ConvexError(source.reason);
+      if (source.kind !== "OPENING") continue;
+      operatingExpenses += recognizedAmountInRangeFromEvents(prepaidRecognition, schedule._id,
+        args.startDate, args.endDate, schedule.currency);
+      const counts = queuedEntryCountsInRange(prepaidRecognition, schedule._id, args.startDate, args.endDate);
+      openingPrepaidPendingEntryCount += counts.pending;
+      openingPrepaidFailedEntryCount += counts.failed;
+    }
+
     const grossProfit = totalRevenue - costOfGoodsSold;
-    const netProfit = grossProfit - operatingExpenses;
+    const netProfit = grossProfit - operatingExpenses + forfeitureIncome.amount;
 
     return {
       // Accounting turnover. Excludes the gross of every consigned sale, and so
@@ -1100,6 +1310,11 @@ export const getProfitAndLoss = query({
       costOfGoodsSold,
       grossProfit,
       operatingExpenses,
+      openingPrepaidPendingEntryCount,
+      openingPrepaidFailedEntryCount,
+      hasUnpostedOpeningPrepaidEntries: openingPrepaidPendingEntryCount + openingPrepaidFailedEntryCount > 0,
+      depositForfeitureIncome: forfeitureIncome.amount,
+      depositForfeitureIncomeByCurrency: forfeitureIncome.byCurrency,
       netProfit,
       // Operational KPI, explicitly labelled and deliberately outside turnover.
       grossTransactionValue,

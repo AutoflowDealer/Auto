@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { CRON_HEARTBEAT_JOBS } from "./constants";
+import { supplierDueAlertJobName } from "./constants";
 
 const MODULES = import.meta.glob("./**/*.ts");
 
@@ -273,96 +274,37 @@ test("getCronStatus returns the newest heartbeat per job without scanning the ta
   expect(status[0].ranAt).toBe(now - 60_000);
 });
 
-test("pruneOperationalLogs deletes aged rows, keeps recent ones and the newest heartbeat per job", async () => {
+test("listSupplierDueAlertFailures names the organisations whose newest supplier-due-alert heartbeat is a failure (SCRUM-869 round 3)", async () => {
   const t = convexTestWithComponents(schema, MODULES);
   const now = Date.now();
+  const orgs = await t.run(async (ctx) => ({
+    failing: await ctx.db.insert("organizations", { name: "Failing org", createdAt: now }),
+    recovered: await ctx.db.insert("organizations", { name: "Recovered org", createdAt: now }),
+    quiet: await ctx.db.insert("organizations", { name: "Quiet org", createdAt: now }),
+  }));
+  const beat = (orgId: (typeof orgs)["failing"], ranAt: number, success: boolean, detail: string) =>
+    t.run((ctx) => ctx.db.insert("cronHeartbeats", { jobName: supplierDueAlertJobName(orgId), ranAt, success, detail }));
+  await beat(orgs.failing, now - 2 * DAY_MS, true, "earlier success");
+  await beat(orgs.failing, now - DAY_MS, false, "org failing kind=PAYABLE cursor=abc");
+  await beat(orgs.recovered, now - 2 * DAY_MS, false, "old failure");
+  await beat(orgs.recovered, now - DAY_MS, true, "recovered");
 
-  // Two rows past the 7-day heartbeat window and one inside it.
-  await seedHeartbeat(t, "check-upcoming-tasks", now - 30 * DAY_MS);
-  await seedHeartbeat(t, "check-upcoming-tasks", now - 9 * DAY_MS);
-  await seedHeartbeat(t, "check-upcoming-tasks", now - 60_000);
+  const admin = await asSuperAdmin(t);
+  const result = await admin.query(api.supplierDueAlerts.listSupplierDueAlertFailures, { paginationOpts: { numItems: 50, cursor: null } });
+  expect(result.page.map((row) => String(row.orgId))).toEqual([String(orgs.failing)]);
+  expect(result.page[0]).toMatchObject({ ranAt: now - DAY_MS, detail: "org failing kind=PAYABLE cursor=abc" });
+  expect(result.isDone).toBe(true);
 
-  // A job whose only heartbeat predates the window must survive, or its admin
-  // row would vanish permanently.
-  await seedHeartbeat(t, "monthly-only-job", now - 45 * DAY_MS);
-
-  await t.run(async (ctx) => {
-    await ctx.db.insert("webhookLogs", {
-      source: "clerk",
-      status: "success",
-      summary: "aged out",
-      createdAt: now - 45 * DAY_MS,
-    });
-    await ctx.db.insert("webhookLogs", {
-      source: "clerk",
-      status: "success",
-      summary: "still in window",
-      createdAt: now - DAY_MS,
-    });
-  });
-
-  const result = await t.mutation(internal.adminSystem.pruneOperationalLogs, {});
-  expect(result).toEqual({ heartbeatsDeleted: 2, webhookLogsDeleted: 1, notificationsDeleted: 0 });
-
-  const remaining = await t.run((ctx) => ctx.db.query("cronHeartbeats").collect());
-  expect(remaining.map((r) => r.ranAt).sort((a, b) => a - b)).toEqual(
-    [now - 45 * DAY_MS, now - 60_000].sort((a, b) => a - b),
-  );
-
-  const remainingLogs = await t.run((ctx) => ctx.db.query("webhookLogs").collect());
-  expect(remainingLogs.map((r) => r.summary)).toEqual(["still in window"]);
+  // Super admins only: an unauthenticated caller is refused.
+  await expect(t.query(api.supplierDueAlerts.listSupplierDueAlertFailures, { paginationOpts: { numItems: 50, cursor: null } })).rejects.toThrow();
 });
 
-test("pruneOperationalLogs ages out old notifications regardless of read state", async () => {
-  // Notifications are aged by `_creationTime`, which convex-test stamps from
-  // the real clock — `vi.setSystemTime` does not reach it, so an already-old
-  // row cannot be seeded. The retention override is the seam: rows are written
-  // now, and the window is narrowed until they fall outside it.
-  //
-  // Age is the whole eligibility rule, deliberately. Pruning "only if read"
-  // would let a user who never reads anything pin the oldest rows in place
-  // forever, and every hourly sweep would rescan that same block and delete
-  // nothing.
-  const t = convexTestWithComponents(schema, MODULES);
-
-  const orgId = await t.run((ctx) =>
-    ctx.db.insert("organizations", { name: "Prune Motors", createdAt: Date.now() })
-  );
-  const userId = await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: "prune_user", email: "p@test.com", name: "Prune" })
-  );
-
-  async function seedNotification(isRead: boolean, title: string) {
-    return await t.run((ctx) =>
-      ctx.db.insert("notifications", { orgId, userId, isRead, title, message: title })
-    );
-  }
-
-  await seedNotification(true, "read");
-  await seedNotification(false, "never opened");
-
-  // A *negative* window puts the cutoff a second into the future, which is what
-  // it takes to make a just-written row eligible: convex-test stamps
-  // `_creationTime` with sub-millisecond precision (…462.002) while `Date.now()`
-  // truncates, so a row created in the same millisecond compares as *newer*
-  // than "now" and a window of 0 matches nothing.
-  //
-  // Both rows go, the unread one included — that is the behaviour under test.
-  const swept = await t.mutation(internal.adminSystem.pruneOperationalLogs, {
-    notificationRetentionMsOverride: -1000,
-  });
-  expect(swept.notificationsDeleted).toBe(2);
-  expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toHaveLength(0);
-
-  // And with the real 90-day window, freshly written rows are untouched.
-  await seedNotification(false, "recent unread");
-  await seedNotification(true, "recent read");
-
-  const kept = await t.mutation(internal.adminSystem.pruneOperationalLogs, {});
-  expect(kept.notificationsDeleted).toBe(0);
-
-  const remaining = await t.run((ctx) => ctx.db.query("notifications").collect());
-  expect(remaining.map((r) => r.title).sort()).toEqual(["recent read", "recent unread"]);
+test("the removed adminSystem.pruneOperationalLogs sweep is not exported again (SCRUM-807)", async () => {
+  // Narrow on purpose: this pins only that specific removed export. It cannot
+  // prove that no other function deletes operational records (a differently
+  // named deleter would pass); that stays a code-review obligation until a
+  // retention policy is ruled, at which point this test is updated with it.
+  expect(Object.keys(await import("./adminSystem"))).not.toContain("pruneOperationalLogs");
 });
 
 test("getOverview returns a capped count and a truncation flag per table", async () => {

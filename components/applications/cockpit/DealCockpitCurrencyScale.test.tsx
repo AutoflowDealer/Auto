@@ -39,6 +39,11 @@ vi.mock("@/hooks/use-permissions", () => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    // The cockpit reads closing readiness through the non-throwing useQueries (SCRUM-414 R2).
+    useQueries: (queries: Record<string, { query: never }>) =>
+      Object.fromEntries(
+        Object.entries(queries).map(([key, { query }]) => [key, stubs.queryResults.get(getFunctionName(query))])
+      ),
     useQuery: (reference: never, args: unknown) => {
       const name = getFunctionName(reference);
       stubs.queryArgs.set(name, args);
@@ -185,8 +190,11 @@ describe("Deal Cockpit Currency Scale Invariant (BLOCKER 4 Regression)", () => {
         approvedPurchaseAmountMinor: 24_000_000,
         customerPaidToDealer: { heldDepositMinor: 5_000_000, totalMinor: 5_000_000 },
         customerGapCashPlannedMinor: null,
+        customerGapToFinanceCompanyPlannedMinor: null,
+        customerGapToFinanceCompanyUnconfirmedMinor: null,
         customerFirstPaymentMinor: 5_000_000,
         financier: {
+          receivedMinor: null,
           fundedPortionMinor: 20_000_000,
           outstanding: { state: "OUTSTANDING", amountMinor: 20_000_000, basis: "RECEIVABLE" },
         },

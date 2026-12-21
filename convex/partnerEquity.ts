@@ -1,20 +1,19 @@
 import { v, ConvexError } from "convex/values";
-import { query, MutationCtx, QueryCtx } from "./_generated/server";
+import { PARTNER_PROFIT_DISTRIBUTION_PILOT_DISABLED, PARTNER_PROFIT_DISTRIBUTION_UNAVAILABLE } from "./utils/partnerDistributionContainment";
+import { query, MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { paginationOptsValidator } from "convex/server";
-import { Doc, Id } from "./_generated/dataModel";
-import { requireTenantAuth } from "./utils/tenancy";
+import { Id } from "./_generated/dataModel";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyOwner, getActorName } from "./utils/notifications";
-import { toMinorUnits } from "./utils/money";
-import {
-  hookCapitalContributed,
-  hookPartnerDrew,
-  hookProfitDistributed,
-  getOrgCurrency,
-} from "./accounting/workflowHooks";
-import { paymentMethodValidator, PaymentMethod } from "./utils/paymentMethods";
+import { getOrgCurrency } from "./accounting/workflowHooks";
+import { paymentMethodValidator, type PaymentMethod } from "./utils/paymentMethods";
 import { runWithIdempotency } from "./utils/idempotency";
+import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
+import { partnerEquityNeedsBank } from "./utils/partnerEquityBank";
+import { loadPartnerOpening } from "./utils/openingPartnerBasis";
+import { derivePartnerBalanceMinor, recordMovement } from "./utils/partnerMovementRecord";
 
 const movementTypeValidator = v.union(
   v.literal("CONTRIBUTION"),
@@ -22,34 +21,32 @@ const movementTypeValidator = v.union(
   v.literal("PROFIT_DISTRIBUTION"),
 );
 
-/**
- * GL Phase 12 balance model: the partner's opening base plus every movement
- * since is an immutable partnerEquityTransactions row. The live balance is
- * always base + Σtransactions — never a directly-patched number.
- *
- * GL Phase 17: the base itself prefers openingBalanceMinor (the backfilled
- * minor-unit value) when present, falling back to converting the legacy
- * major-unit currentBalance live for rows the backfill migration hasn't
- * reached yet — see accountingMigration.backfillPartnerEquityMinorUnits.
- */
-async function derivePartnerBalanceMinor(
-  ctx: QueryCtx,
-  partner: Doc<"partnerEquity">,
-  orgCurrency: string
-): Promise<{ balanceMinor: number; transactionCount: number }> {
-  const transactions = await ctx.db
-    .query("partnerEquityTransactions")
-    .withIndex("by_org_partner_time", (q) =>
-      q.eq("orgId", partner.orgId).eq("partnerId", partner._id)
-    )
-    .collect();
-
-  let delta = 0;
-  for (const tx of transactions) {
-    delta += tx.type === "DRAW" ? -tx.amountMinor : tx.amountMinor;
+async function validateMovementBank(
+  ctx: MutationCtx,
+  args: {
+    orgId: Id<"organizations">;
+    type: "CONTRIBUTION" | "DRAW" | "PROFIT_DISTRIBUTION";
+    paymentMethod?: PaymentMethod;
+    bankAccountId?: Id<"bankAccounts">;
+    currency: string;
   }
-  const legacyBaseMinor = partner.openingBalanceMinor ?? toMinorUnits(partner.currentBalance ?? 0, orgCurrency);
-  return { balanceMinor: legacyBaseMinor + delta, transactionCount: transactions.length };
+): Promise<Id<"bankAccounts"> | undefined> {
+  if (args.type === "PROFIT_DISTRIBUTION" && args.paymentMethod) {
+    throw new ConvexError("A profit distribution does not move cash or bank money.");
+  }
+  if (!partnerEquityNeedsBank(args.type, args.paymentMethod)) {
+    if (args.bankAccountId) {
+      throw new ConvexError("A bank account does not apply to this partner movement.");
+    }
+    return undefined;
+  }
+  return await requireActiveBankInCurrency(ctx, {
+    orgId: args.orgId,
+    bankAccountId: args.bankAccountId,
+    currency: args.currency,
+    missingMessage: "Select the physical bank for this partner movement. Nothing has been recorded.",
+    currencySubject: "partner movement",
+  });
 }
 
 export const list = query({
@@ -60,6 +57,7 @@ export const list = query({
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
     const currency = await getOrgCurrency(ctx, args.orgId);
+    const opening = await loadPartnerOpening(ctx, args.orgId);
     const page = await ctx.db
       .query("partnerEquity")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
@@ -71,8 +69,8 @@ export const list = query({
     // so deriving each row's balance inline is fine at this scale.
     const enriched = await Promise.all(
       page.page.map(async (partner) => {
-        const { balanceMinor, transactionCount } = await derivePartnerBalanceMinor(ctx, partner, currency);
-        return { ...partner, balanceMinor, transactionCount, currency };
+        const balance = await derivePartnerBalanceMinor(ctx, partner, currency, opening);
+        return { ...partner, ...balance, currency };
       })
     );
     return { ...page, page: enriched };
@@ -83,10 +81,7 @@ export const listTransactions = query({
   args: { orgId: v.id("organizations"), partnerId: v.id("partnerEquity") },
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
-    const partner = await ctx.db.get(args.partnerId);
-    if (!partner || partner.orgId !== args.orgId) {
-      throw new ConvexError("Partner not found in this organization.");
-    }
+    await requireOwnedRow(ctx, args.orgId, "partnerEquity", args.partnerId, "Partner not found in this organization.");
     return await ctx.db
       .query("partnerEquityTransactions")
       .withIndex("by_org_partner_time", (q) =>
@@ -94,6 +89,14 @@ export const listTransactions = query({
       )
       .order("desc")
       .collect();
+  },
+});
+
+export const listBankOptions = query({
+  args: { orgId: v.id("organizations") },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    return await listEligibleBanks(ctx, args.orgId, await getOrgCurrency(ctx, args.orgId));
   },
 });
 
@@ -106,6 +109,7 @@ export const add = mutation({
     // contribution — replaces the old free-typed initialCapital/currentBalance.
     openingContributionMinor: v.optional(v.number()),
     paymentMethod: v.optional(paymentMethodValidator),
+    bankAccountId: v.optional(v.id("bankAccounts")),
     // SCRUM-313 census. With an opening contribution this calls
     // `recordMovement`, which mints a `partnerEquityTransactions` id and posts
     // a CAPITAL_CONTRIBUTED event keyed on it, so a retry mints a new id, a new
@@ -139,22 +143,43 @@ export const add = mutation({
           partnerName: args.partnerName.trim(),
           openingContributionMinor: args.openingContributionMinor ?? null,
           paymentMethod: args.paymentMethod ?? null,
+          // Omit an absent bank so keys issued before bank attribution keep
+          // their original fingerprint across this deployment.
+          bankAccountId: args.bankAccountId,
         }),
       },
       async () => {
+        if (args.openingContributionMinor !== undefined &&
+            (!Number.isSafeInteger(args.openingContributionMinor) || args.openingContributionMinor < 0)) {
+          throw new ConvexError("Opening contribution must be a non-negative whole minor-unit amount.");
+        }
+        const hasContribution = (args.openingContributionMinor ?? 0) > 0;
+        if (!hasContribution && args.bankAccountId) {
+          throw new ConvexError("A bank account requires a positive opening contribution.");
+        }
+        const bankAccountId = hasContribution
+          ? await validateMovementBank(ctx, {
+              orgId: args.orgId,
+              type: "CONTRIBUTION",
+              paymentMethod: args.paymentMethod,
+              bankAccountId: args.bankAccountId,
+              currency: await getOrgCurrency(ctx, args.orgId),
+            })
+          : undefined;
         const partnerId = await ctx.db.insert("partnerEquity", {
           orgId: args.orgId,
           partnerName: args.partnerName.trim(),
           notes: args.notes,
         });
 
-        if (args.openingContributionMinor != null && args.openingContributionMinor > 0) {
+        if (hasContribution && args.openingContributionMinor !== undefined) {
           await recordMovement(ctx, {
             orgId: args.orgId,
             partnerId,
             type: "CONTRIBUTION",
             amountMinor: args.openingContributionMinor,
             paymentMethod: args.paymentMethod,
+            bankAccountId,
             actorId: user._id,
           });
         }
@@ -170,55 +195,6 @@ export const add = mutation({
   },
 });
 
-async function recordMovement(
-  ctx: MutationCtx,
-  args: {
-    orgId: Id<"organizations">;
-    partnerId: Id<"partnerEquity">;
-    type: "CONTRIBUTION" | "DRAW" | "PROFIT_DISTRIBUTION";
-    amountMinor: number;
-    paymentMethod?: PaymentMethod;
-    notes?: string;
-    occurredAt?: number;
-    actorId: Id<"users">;
-  }
-): Promise<Id<"partnerEquityTransactions">> {
-  if (!Number.isSafeInteger(args.amountMinor) || args.amountMinor <= 0) {
-    throw new ConvexError("Amount must be a positive integer minor-unit amount.");
-  }
-
-  const currency = await getOrgCurrency(ctx, args.orgId);
-  const occurredAt = args.occurredAt ?? Date.now();
-
-  const transactionId = await ctx.db.insert("partnerEquityTransactions", {
-    orgId: args.orgId,
-    partnerId: args.partnerId,
-    type: args.type,
-    amountMinor: args.amountMinor,
-    currency,
-    occurredAt,
-    notes: args.notes,
-    actorId: args.actorId,
-    createdAt: Date.now(),
-  });
-
-  const hookArgs = {
-    orgId: args.orgId,
-    transactionId,
-    partnerId: args.partnerId,
-    amountMinor: args.amountMinor,
-    currency,
-    paymentMethod: args.paymentMethod,
-    actorId: args.actorId,
-    occurredAt,
-  };
-  if (args.type === "CONTRIBUTION") await hookCapitalContributed(ctx, hookArgs);
-  else if (args.type === "DRAW") await hookPartnerDrew(ctx, hookArgs);
-  else await hookProfitDistributed(ctx, hookArgs);
-
-  return transactionId;
-}
-
 export const recordEquityMovement = mutation({
   args: {
     orgId: v.id("organizations"),
@@ -226,6 +202,7 @@ export const recordEquityMovement = mutation({
     type: movementTypeValidator,
     amountMinor: v.number(),
     paymentMethod: v.optional(paymentMethodValidator),
+    bankAccountId: v.optional(v.id("bankAccounts")),
     notes: v.optional(v.string()),
     occurredAt: v.optional(v.number()),
     // SCRUM-313 census. `recordMovement` mints a `partnerEquityTransactions`
@@ -237,20 +214,8 @@ export const recordEquityMovement = mutation({
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
-
-    const partner = await ctx.db.get(args.partnerId);
-    if (!partner || partner.orgId !== args.orgId || partner.isDeleted) {
-      throw new ConvexError("Partner not found in this organization.");
-    }
-
-    if (args.type === "DRAW") {
-      const currency = await getOrgCurrency(ctx, args.orgId);
-      const { balanceMinor } = await derivePartnerBalanceMinor(ctx, partner, currency);
-      if (args.amountMinor > balanceMinor) {
-        throw new ConvexError(
-          "Draw exceeds this partner's equity balance. Record a profit distribution first if the partner is drawing against undistributed profit."
-        );
-      }
+    if (args.type === "PROFIT_DISTRIBUTION" && PARTNER_PROFIT_DISTRIBUTION_PILOT_DISABLED) {
+      throw new ConvexError(PARTNER_PROFIT_DISTRIBUTION_UNAVAILABLE.en);
     }
 
     return await runWithIdempotency(
@@ -266,19 +231,47 @@ export const recordEquityMovement = mutation({
           type: args.type,
           amountMinor: args.amountMinor,
           paymentMethod: args.paymentMethod ?? null,
+          bankAccountId: args.bankAccountId,
           occurredAt: args.occurredAt ?? null,
         }),
       },
       async () => {
+        // A replay must return the first result even if that draw exhausted the
+        // partner balance or the partner has since been removed.
+        const partner = await requireOwnedRow(ctx, args.orgId, "partnerEquity", args.partnerId, "Partner not found in this organization.");
+        if (partner.isDeleted) {
+          throw new ConvexError("Partner not found in this organization.");
+        }
+        const currency = await getOrgCurrency(ctx, args.orgId);
+        const opening = await loadPartnerOpening(ctx, args.orgId);
+        const bankAccountId = await validateMovementBank(ctx, {
+          orgId: args.orgId,
+          type: args.type,
+          paymentMethod: args.paymentMethod,
+          bankAccountId: args.bankAccountId,
+          currency,
+        });
+        if (args.type === "DRAW") {
+          const { balanceMinor } = await derivePartnerBalanceMinor(ctx, partner, currency, opening);
+          if (balanceMinor === null) throw new ConvexError("The partner balance cannot be verified. Ask finance to review it.");
+          if (args.amountMinor > balanceMinor) {
+            throw new ConvexError(
+              "Draw exceeds this partner's equity balance. Record a profit distribution first if the partner is drawing against undistributed profit."
+            );
+          }
+        }
+
         const transactionId = await recordMovement(ctx, {
           orgId: args.orgId,
           partnerId: args.partnerId,
           type: args.type,
           amountMinor: args.amountMinor,
           paymentMethod: args.paymentMethod,
+          bankAccountId,
           notes: args.notes,
           occurredAt: args.occurredAt,
           actorId: user._id,
+          opening,
         });
 
         const actorName = await getActorName(ctx);
@@ -304,10 +297,7 @@ export const update = mutation({
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
     const { orgId, equityId, ...updates } = args;
 
-    const equity = await ctx.db.get(equityId);
-    if (!equity || equity.orgId !== orgId) {
-      throw new ConvexError("Partner equity record not found in this organization.");
-    }
+    await requireOwnedRow(ctx, orgId, "partnerEquity", equityId, "Partner equity record not found in this organization.");
 
     const cleanedUpdates = Object.fromEntries(
       Object.entries(updates).filter(([, value]) => value !== undefined)
@@ -330,16 +320,16 @@ export const remove = mutation({
   },
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
-    const equity = await ctx.db.get(args.equityId);
-    if (!equity || equity.orgId !== args.orgId) {
-      throw new ConvexError("Partner equity record not found in this organization.");
-    }
+    const equity = await requireOwnedRow(ctx, args.orgId, "partnerEquity", args.equityId, "Partner equity record not found in this organization.");
 
     // A partner with GL-backed equity movements can't just vanish — their
     // capital is on the books. Pure legacy rows (no transactions) may still be
     // removed; migrating those balances is GL Phase 17's job.
     const currency = await getOrgCurrency(ctx, args.orgId);
-    const { balanceMinor, transactionCount } = await derivePartnerBalanceMinor(ctx, equity, currency);
+    const opening = await loadPartnerOpening(ctx, args.orgId);
+    const { balanceMinor, transactionCount } = await derivePartnerBalanceMinor(ctx, equity, currency, opening);
+    if (balanceMinor === null) throw new ConvexError("The partner balance cannot be verified. Ask finance to review it.");
+    if (equity.openingBalanceDraftId) throw new ConvexError("This partner belongs to the posted opening. Ask finance to review retirement.");
     if (transactionCount > 0 && balanceMinor !== 0) {
       throw new ConvexError(
         "This partner still has an equity balance on the ledger. Draw it down to zero before removing them."

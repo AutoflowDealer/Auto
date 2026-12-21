@@ -1,22 +1,53 @@
+import { verifiedOpeningVoidJournalIds } from "./utils/openingVoidProof";
+import { openingDatabase, type OpeningReadCtx } from "./utils/openingSourceIdentity";
+import { createOpeningSettlementReader, requireOpeningSettlementBasis } from "./utils/openingSettlementBasis";
+import {readOpeningUnallocatedLiabilities} from "./utils/openingUnallocatedLiabilities";
+import { openingPayableBasis, openingRecoveryBasis } from "./utils/openingSupplierBasis";
+import { loadOpeningSourceIdentity, verifyOpeningRead } from "./utils/openingSourceIdentity";
+import { hasReadHeadroom, inTurn, type HeadroomCtx } from "./utils/transactionReadHeadroom";
+import { openingPolicyForAccount } from "./utils/openingAccountPolicy";
+import {
+  CAPITAL_OPENING_KINDS, PAYABLE_OPENING_KINDS, RECOVERABLE_OPENING_KINDS, heldDepositPoolAccounts, openingAllocationAccounts,
+} from "./accounting/manualJournalControlSets";
+import { UNEXPLAINED_OPENING_DIFFERENCE_LABEL } from "./utils/closeWarnings";
+import { openingCommissionRemainingAsOf } from "./utils/openingCommissionBasis";
 /**
  * Phase 5 — Ledger-backed financial reports
  *
  * All reports are computed from posted journalLines (the GL), not from the
  * legacy transactions table.  Reports only include POSTED journal entries.
  */
-import { v } from "convex/values";
-import { query } from "./_generated/server";
+import { v, ConvexError } from "convex/values";
+import { resolvePrepaidScheduleSource } from "./utils/openingPrepaidBasis";
+import { query, type QueryCtx } from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
-import { QueryCtx } from "./_generated/server";
 import { requireTenantAuth } from "./utils/tenancy";
+// SCRUM-902: supplier and inventory totals are acquisition cost; they need the supplier statement's pair.
+import { STATEMENT_PERMISSIONS } from "./supplierStatement";
 import { PERMISSIONS } from "./utils/permissions";
-import { fromMinorUnits, scaleForCurrency, toMinorUnits } from "./utils/money";
+import { addBalanceMinor, isUnsafeBalanceError, fromMinorUnits, scaleForCurrency, toMinorUnits } from "./utils/money";
 import { SYSTEM_KEYS, SystemKey } from "./utils/defaultChart";
 import { liveAppliedMinorForDeposit } from "./utils/depositApplications";
 import { requireFeature } from "./subscriptions";
-import { getCumulativeBalancesAsOf } from "./accounting/accountSnapshots";
+import {
+  getControlAccountBalancesAsOf,
+  getCumulativeBalancesAsOf,
+  getCumulativeBalancesAsOfBounded,
+  getCumulativeBalancesAsOfChecked,
+  hasDocumentHeadroom,
+  ReadHeadroomExhausted,
+  readBoundedDocuments,
+  type CumulativeBalance,
+} from "./accounting/accountSnapshots";
+import { computeBalanceSheet } from "./accounting/balanceSheetReport";
 import { computeVehicleCapitalizedCost } from "./utils/vehicleCost";
 import { recognizedDueThroughDateMinor } from "./utils/expenseAmortization";
+import { reconciliationEventFamilySupported, SUPPORTED_SOURCE_FAMILIES, type ReconciliationControlFamily } from "./accounting/reconciliationSourceFamilies";
+import { settlementView } from "./utils/supplierSettlement";
+import { AP_AFFECTING_BY_EVENT_TYPE, SUPPLIER_RECEIVABLE_AFFECTING_BY_EVENT_TYPE } from "./accounting/postingRules";
+import { combineGlAndSubledger, type ReconciledCurrency } from "./accounting/manualJournalAmounts";
+import { laterActivityVerdict, reconcileReceivablesWithManual, reconciledCurrencyFields, type ArReconciledCurrency } from "./accounting/manualJournalReaderBridge";
+import { manualNetOfBalances, manualNetOfLines } from "./accounting/manualMark";
 
 /**
  * GL Phase 14 note on aggregation: every aggregate below keys on
@@ -57,8 +88,8 @@ function translateMinor(amountMinor: number, rate: number, fromCurrency: string,
 }
 
 /** Resolve the organization's display currency (defaults to JOD). */
-async function getOrgCurrencyForReports(ctx: QueryCtx, orgId: Id<"organizations">): Promise<string> {
-  const settings = await ctx.db
+async function getOrgCurrencyForReports(ctx: OpeningReadCtx, orgId: Id<"organizations">): Promise<string> {
+  const settings = await openingDatabase(ctx)
     .query("orgSettings")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .unique();
@@ -67,37 +98,144 @@ async function getOrgCurrencyForReports(ctx: QueryCtx, orgId: Id<"organizations"
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
+/** accountingDate value historical queries treat as "no date" when a range bound is open. */
+export const NO_ACCOUNTING_DATE_SENTINEL = -1;
+
+/**
+ * Concatenate index reads and put them back in insertion (_creationTime) order,
+ * or by `primary` first when given, with _creationTime as the tiebreak.
+ */
+function mergeByCreation<T extends { _creationTime: number }>(parts: T[][], primary?: (row: T) => number): T[] {
+  return parts
+    .flat()
+    .sort((a, b) => (primary ? primary(a) - primary(b) : 0) || a._creationTime - b._creationTime);
+}
+
 export async function getPostedLines(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
   fromDate?: number,
-  toDate?: number
+  toDate?: number,
+  options?: { preferBulkRead?: boolean }
 ) {
+  // Leave headroom under Convex's per-transaction index-range limit for the
+  // rest of the report. Lines sharing a parent require only one point read.
+  const maxTargetedParents = 512;
+  const excludeSentinel = fromDate === undefined || toDate === undefined;
+  const eligibility = await ctx.db.query("journalReportEligibility")
+    .withIndex("by_org", q => q.eq("orgId", orgId)).unique();
+  if (eligibility?.phase === "READY") {
+    const lines = await ctx.db.query("journalLines")
+      .withIndex("by_org_reportPosted_date", q => {
+        const scoped = q.eq("orgId", orgId).eq("reportPosted", true);
+        if (fromDate !== undefined && toDate !== undefined) return scoped.gte("accountingDate", fromDate).lte("accountingDate", toDate);
+        if (fromDate !== undefined) return scoped.gte("accountingDate", fromDate);
+        if (toDate !== undefined) return scoped.lte("accountingDate", toDate);
+        return scoped;
+      }).collect();
+    return mergeByCreation([lines.filter(line => !excludeSentinel || line.accountingDate !== NO_ACCOUNTING_DATE_SENTINEL)]);
+  }
+  const lineQuery = () => ctx.db
+    .query("journalLines")
+    .withIndex("by_org_date", (q) => {
+      const scoped = q.eq("orgId", orgId);
+      if (fromDate !== undefined && toDate !== undefined) {
+        return scoped.gte("accountingDate", fromDate).lte("accountingDate", toDate);
+      }
+      if (fromDate !== undefined) return scoped.gte("accountingDate", fromDate);
+      if (toDate !== undefined) return scoped.lte("accountingDate", toDate);
+      return scoped;
+    });
+
+  // Read the requested lines once. A two-sided window with a bounded number
+  // of parent entries can avoid reading every posted entry in the organization.
+  // Cumulative callers can retain the bulk parent scan.
+  const hasDateBound = fromDate !== undefined && toDate !== undefined;
+  const inRange = await lineQuery().collect();
+  const parentIds = hasDateBound && !options?.preferBulkRead
+    ? [...new Set(inRange.map((line) => line.journalEntryId))]
+    : [];
+  if (hasDateBound && !options?.preferBulkRead && parentIds.length <= maxTargetedParents) {
+    const parents = await Promise.all(parentIds.map((id) => ctx.db.get("journalEntries", id)));
+    const allowedIds = new Set<Id<"journalEntries">>();
+    for (const parent of parents) {
+      if (parent?.orgId === orgId && (parent.status === "POSTED" || parent.status === "REVERSED")) {
+        allowedIds.add(parent._id);
+      }
+    }
+    return mergeByCreation([
+      inRange.filter(
+        (line) => (!excludeSentinel || line.accountingDate !== NO_ACCOUNTING_DATE_SENTINEL) && allowedIds.has(line.journalEntryId)
+      ),
+    ]);
+  }
+
   // Include REVERSED entries too, not just POSTED ones: a reversed entry's
   // own lines are still real, immutable historical postings — its status
   // just means a *separate*, independently-posted reversal entry later
   // cancelled it out. Excluding it here would keep the reversal's inverted
   // lines while silently dropping the original half of the pair, turning a
   // net-zero cancellation into a one-sided, wrong balance.
-  const entries = await ctx.db
-    .query("journalEntries")
-    .withIndex("by_org_date", (q) => q.eq("orgId", orgId))
-    .filter((q) => q.or(q.eq(q.field("status"), "POSTED"), q.eq(q.field("status"), "REVERSED")))
-    .collect();
+  const [postedEntries, reversedEntries] = await Promise.all(
+    (["POSTED", "REVERSED"] as const).map((status) =>
+      ctx.db
+        .query("journalEntries")
+        .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+        .collect()
+    )
+  );
+  const entryIds = new Set<Id<"journalEntries">>();
+  for (const e of postedEntries) entryIds.add(e._id);
+  for (const e of reversedEntries) entryIds.add(e._id);
 
-  const entryIds = new Set(entries.map((e) => e._id));
+  // With an open bound, a line carrying the -1 sentinel date stays excluded.
+  // Callers expect insertion order; the date index returns accountingDate order.
+  return mergeByCreation([
+    inRange.filter(
+      (l) => (!excludeSentinel || l.accountingDate !== NO_ACCOUNTING_DATE_SENTINEL) && entryIds.has(l.journalEntryId)
+    ),
+  ]);
+}
 
-  const allLines = await ctx.db
-    .query("journalLines")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .filter((q) => {
-      const afterFrom = fromDate !== undefined ? q.gte(q.field("accountingDate"), fromDate) : q.neq(q.field("accountingDate"), -1);
-      const beforeTo = toDate !== undefined ? q.lte(q.field("accountingDate"), toDate) : q.neq(q.field("accountingDate"), -1);
-      return q.and(afterFrom, beforeTo);
-    })
-    .collect();
+/**
+ * Checklist-only account projection of getPostedLines. AR and inventory discard every other account
+ * anyway; reading those wide descriptions twice concurrently can exhaust bytes before opening checks.
+ * Preserve the READY certificate and the legacy parent/date rules, using the account-leading index.
+ */
+async function getPostedControlLines(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  accounts: ReadonlySet<Id<"chartOfAccounts">>,
+  toDate: number | undefined,
+): Promise<Doc<"journalLines">[]> {
+  if (accounts.size === 0) return [];
+  const eligibility = await ctx.db.query("journalReportEligibility")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId)).unique();
+  const parents = eligibility?.phase === "READY" ? null : await postedControlParentIds(ctx, orgId);
+  const included: Doc<"journalLines">[] = [];
+  await inTurn([...accounts], async (accountId) => {
+    const lines = ctx.db.query("journalLines").withIndex("by_org_account_date", (q) => {
+      const scoped = q.eq("orgId", orgId).eq("accountId", accountId);
+      return toDate === undefined ? scoped : scoped.lte("accountingDate", toDate);
+    });
+    for await (const line of lines) {
+      if (line.accountingDate === NO_ACCOUNTING_DATE_SENTINEL) continue;
+      const posted = parents ? parents.has(line.journalEntryId) : line.reportPosted === true;
+      if (posted) included.push(line);
+    }
+  });
+  return mergeByCreation([included]);
+}
 
-  return allLines.filter((l) => entryIds.has(l.journalEntryId));
+async function postedControlParentIds(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+): Promise<Set<Id<"journalEntries">>> {
+  // Retain the legacy reader's two status ranges. Per-parent gets here would add a range per journal
+  // and could make a large, previously readable AR population take close over the 4,096-range limit.
+  const batches = await Promise.all((["POSTED", "REVERSED"] as const).map((status) => ctx.db
+    .query("journalEntries").withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status)).collect()));
+  return new Set(batches.flat().map((entry) => entry._id));
 }
 
 // ─── Trial Balance ────────────────────────────────────────────────────────────
@@ -111,7 +249,8 @@ export const trialBalance = query({
     reportingCurrency: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    // SCRUM-902: the trial balance carries the vehicle inventory and COGS accounts, so it needs the cost permission too.
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
 
     // Include all accounts (active and inactive) so historical postings on
@@ -143,8 +282,8 @@ export const trialBalance = query({
       for (const line of lines) {
         const key = currencyKey(line.accountId, line.currency);
         const existing = totals.get(key) ?? { accountId: line.accountId as string, currency: line.currency, debitMinor: 0, creditMinor: 0 };
-        existing.debitMinor += line.debitMinor;
-        existing.creditMinor += line.creditMinor;
+        existing.debitMinor = addBalanceMinor(existing.debitMinor, line.debitMinor);
+        existing.creditMinor = addBalanceMinor(existing.creditMinor, line.creditMinor);
         totals.set(key, existing);
       }
     }
@@ -193,8 +332,8 @@ export const trialBalance = query({
     const byCurrency = new Map<string, { totalDebits: number; totalCredits: number }>();
     for (const r of rows) {
       const c = byCurrency.get(r.currency) ?? { totalDebits: 0, totalCredits: 0 };
-      c.totalDebits += r.debitMinor;
-      c.totalCredits += r.creditMinor;
+      c.totalDebits = addBalanceMinor(c.totalDebits, r.debitMinor);
+      c.totalCredits = addBalanceMinor(c.totalCredits, r.creditMinor);
       byCurrency.set(r.currency, c);
     }
     const totalsByCurrency = Array.from(byCurrency.entries()).map(([currency, c]) => ({
@@ -222,16 +361,11 @@ export const trialBalance = query({
 
 // ─── Income Statement (P&L) ───────────────────────────────────────────────────
 
-export const incomeStatement = query({
-  args: {
-    orgId: v.id("organizations"),
-    fromDate: v.number(),
-    toDate: v.number(),
-  },
-  handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
-    await requireFeature(ctx, args.orgId, "accounting");
-
+/** Shared native GL flow reader for authenticated accounting report handlers.
+ * Closed balance consumers separately use accountSnapshots. */
+export async function computeIncomeStatement(ctx: QueryCtx, args: {
+  orgId: Id<"organizations">; fromDate: number; toDate: number;
+}) {
     const accounts = await ctx.db
       .query("chartOfAccounts")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
@@ -316,6 +450,19 @@ export const incomeStatement = query({
       currency: orgCurrency,
       totalsByCurrency,
     };
+}
+
+export const incomeStatement = query({
+  args: {
+    orgId: v.id("organizations"),
+    fromDate: v.number(),
+    toDate: v.number(),
+  },
+  handler: async (ctx, args) => {
+    // SCRUM-902: the income statement shows cost of goods sold and gross margin.
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
+    await requireFeature(ctx, args.orgId, "accounting");
+    return computeIncomeStatement(ctx, args);
   },
 });
 
@@ -327,89 +474,10 @@ export const balanceSheet = query({
     asOfDate: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    // SCRUM-902: the balance sheet carries the vehicle inventory line.
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
-
-    const accounts = await ctx.db
-      .query("chartOfAccounts")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .collect();
-
-    // GL Phase 18: sums running snapshots for every fully-elapsed period plus
-    // a bounded scan of just the containing period's own entries, instead of
-    // collecting every journal line the org has ever posted.
-    const balances = await getCumulativeBalancesAsOf(ctx, args.orgId, args.asOfDate);
-    const orgCurrency = await getOrgCurrencyForReports(ctx, args.orgId);
-
-    const accountMap = new Map(accounts.map((a) => [a._id as string, a]));
-    const totals = new Map<string, { accountId: string; currency: string; netMinor: number }>();
-
-    // Net balance per (account, currency) — all types, P&L included for net income.
-    for (const balance of balances) {
-      const account = accountMap.get(balance.accountId);
-      if (!account) continue;
-      if (balance.debitMinor === 0 && balance.creditMinor === 0) continue;
-      const key = currencyKey(balance.accountId, balance.currency);
-      const netMinor = account.normalBalance === "DEBIT"
-        ? balance.debitMinor - balance.creditMinor
-        : balance.creditMinor - balance.debitMinor;
-      totals.set(key, { accountId: balance.accountId, currency: balance.currency, netMinor });
-    }
-
-    const rowsFor = (type: string) => {
-      const rows = [];
-      for (const t of totals.values()) {
-        const account = accountMap.get(t.accountId);
-        if (!account || account.type !== type || t.netMinor === 0) continue;
-        rows.push({
-          accountId: account._id, code: account.code, name: account.name, nameAr: account.nameAr,
-          type: account.type, netMinor: t.netMinor, currency: t.currency,
-        });
-      }
-      rows.sort((a, b) => a.code.localeCompare(b.code) || a.currency.localeCompare(b.currency));
-      return rows;
-    };
-
-    const assetRows = rowsFor("ASSET");
-    const liabilityRows = rowsFor("LIABILITY");
-    const equityRows = rowsFor("EQUITY");
-
-    const currencies = Array.from(new Set(Array.from(totals.values()).map((t) => t.currency)));
-    if (!currencies.includes(orgCurrency)) currencies.push(orgCurrency);
-
-    const totalsByCurrency = currencies.map((currency) => {
-      let totalAssets = 0, totalLiabilities = 0, totalEquity = 0, netIncomeMinor = 0;
-      for (const t of totals.values()) {
-        if (t.currency !== currency) continue;
-        const account = accountMap.get(t.accountId);
-        if (!account) continue;
-        if (account.type === "ASSET") totalAssets += t.netMinor;
-        else if (account.type === "LIABILITY") totalLiabilities += t.netMinor;
-        else if (account.type === "EQUITY") totalEquity += t.netMinor;
-        else if (account.type === "REVENUE" || account.type === "OTHER_INCOME") netIncomeMinor += t.netMinor;
-        else if (account.type === "COGS" || account.type === "EXPENSE" || account.type === "OTHER_EXPENSE") netIncomeMinor -= t.netMinor;
-      }
-      return {
-        currency, totalAssets, totalLiabilities, totalEquity, netIncomeMinor,
-        // Assets = Liabilities + Equity + Current-period Net Income (pre-close)
-        isBalanced: totalAssets === totalLiabilities + totalEquity + netIncomeMinor,
-      };
-    });
-
-    // Legacy top-level figures = org-currency subtotal; the equation must
-    // hold in EVERY currency for the sheet to count as balanced.
-    const org = totalsByCurrency.find((c) => c.currency === orgCurrency)!;
-
-    return {
-      assetRows, liabilityRows, equityRows,
-      totalAssets: org.totalAssets,
-      totalLiabilities: org.totalLiabilities,
-      totalEquity: org.totalEquity,
-      netIncomeMinor: org.netIncomeMinor,
-      isBalanced: totalsByCurrency.every((c) => c.isBalanced),
-      currency: orgCurrency,
-      totalsByCurrency,
-    };
+    return computeBalanceSheet(ctx, args);
   },
 });
 
@@ -468,22 +536,29 @@ async function getAllocatedAsOfByReceivable(
  * still count, exactly like the CURRENT-status independence documented above
  * for arAging/subledgerReconciliation — only whether it was cancelled BY
  * asOfDate matters.
+ *
+ * Two index reads: never cancelled and issued by asOfDate, plus cancelled
+ * after asOfDate (issueDate applied in memory; it follows an inequality).
  */
 async function getReceivablesAsOf(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
   asOfDate: number
 ) {
-  return await ctx.db
-    .query("receivableDocuments")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .filter((q) =>
-      q.and(
-        q.lte(q.field("issueDate"), asOfDate),
-        q.or(q.eq(q.field("cancelledAt"), undefined), q.gt(q.field("cancelledAt"), asOfDate))
+  const [neverCancelled, cancelledAfter] = await Promise.all([
+    ctx.db
+      .query("receivableDocuments")
+      .withIndex("by_org_cancelledAt_issueDate", (q) =>
+        q.eq("orgId", orgId).eq("cancelledAt", undefined).lte("issueDate", asOfDate)
       )
-    )
-    .collect();
+      .collect(),
+    ctx.db
+      .query("receivableDocuments")
+      .withIndex("by_org_cancelledAt_issueDate", (q) => q.eq("orgId", orgId).gt("cancelledAt", asOfDate))
+      .collect(),
+  ]);
+  // Both streams are in issueDate order, not insertion order, so the merge sort stays.
+  return mergeByCreation([neverCancelled, cancelledAfter.filter((r) => r.issueDate <= asOfDate)]);
 }
 
 type AgingBuckets = { current: number; days30: number; days60: number; days90: number; over90: number };
@@ -579,10 +654,7 @@ export const arAging = query({
 
 export type SubledgerReconciliationResult = {
   currencies: string[];
-  byCurrency: Record<
-    string,
-    { glArBalanceMinor: number; subledgerOutstandingMinor: number; discrepancyMinor: number; isReconciled: boolean }
-  >;
+  byCurrency: Record<string, ArReconciledCurrency>;
   isReconciled: boolean;
 };
 
@@ -593,14 +665,14 @@ export type SubledgerReconciliationResult = {
 export async function computeSubledgerReconciliation(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
-  toDate: number | undefined
+  toDate: number | undefined,
+  scopeGlToControls = false,
 ): Promise<SubledgerReconciliationResult> {
     // GL total for AR accounts — cumulative from inception to toDate so the
     // basis matches the subledger outstanding balance (not period movement).
     const accounts = await ctx.db
       .query("chartOfAccounts")
       .withIndex("by_org_type", (q) => q.eq("orgId", orgId).eq("type", "ASSET"))
-      .filter((q) => q.neq(q.field("systemKey"), null))
       .collect();
 
     const arAccountIds = new Set(accounts.filter((a) =>
@@ -608,7 +680,9 @@ export async function computeSubledgerReconciliation(
       a.systemKey === SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_FINANCE_COMPANIES
     ).map((a) => a._id));
 
-    const lines = await getPostedLines(ctx, orgId, undefined, toDate);
+    const lines = scopeGlToControls
+      ? await getPostedControlLines(ctx, orgId, arAccountIds, toDate)
+      : await getPostedLines(ctx, orgId, undefined, toDate);
     const arLines = lines.filter((l) => arAccountIds.has(l.accountId));
     // Never sum minor units across currencies (JOD fils + USD cents is not a
     // meaningful number) — accumulate each currency's GL balance separately.
@@ -632,21 +706,8 @@ export async function computeSubledgerReconciliation(
       subByCurrency.set(rec.currency, (subByCurrency.get(rec.currency) ?? 0) + outstanding);
     }
 
-    const currencies = [...new Set([...glByCurrency.keys(), ...subByCurrency.keys()])].sort((a, b) => a.localeCompare(b));
-    const byCurrency = Object.fromEntries(
-      currencies.map((currency) => {
-        const glArBalanceMinor = glByCurrency.get(currency) ?? 0;
-        const subledgerOutstandingMinor = subByCurrency.get(currency) ?? 0;
-        const discrepancyMinor = glArBalanceMinor - subledgerOutstandingMinor;
-        return [currency, { glArBalanceMinor, subledgerOutstandingMinor, discrepancyMinor, isReconciled: discrepancyMinor === 0 }];
-      })
-    );
-
-    return {
-      currencies,
-      byCurrency,
-      isReconciled: currencies.every((c) => byCurrency[c].isReconciled),
-    };
+    // SCRUM-1057 D5: the marked lines of the same set name the manual amount; the blocker follows the residual (gl - sub - manual).
+    return reconcileReceivablesWithManual(glByCurrency, subByCurrency, manualNetOfLines(arLines, arAccountIds, "DEBIT"));
 }
 
 export const subledgerReconciliation = query({
@@ -678,52 +739,47 @@ export const subledgerReconciliation = query({
 // unspecified toDate, defaulting to now) both sides line up exactly. These
 // are informational reports for the accountant to check manually — not
 // period-close blockers.
+//
+// Customer Deposits is the exception since SCRUM-858 (round-1 review F2): it
+// refuses to compare when any deposit-side activity is dated after `toDate`
+// and reports UNAVAILABLE instead of a difference (see
+// hasDepositActivityAfter). The A/P case is tracked as SCRUM-876.
 
 export type GlVsSubledgerResult = {
+  attributionStatus?: "ATTRIBUTED" | "UNALLOCATED" | "UNAVAILABLE";
+  heldOpeningMinor?: Record<string,number>;
   currencies: string[];
-  byCurrency: Record<
-    string,
-    { glBalanceMinor: number; subledgerBalanceMinor: number; discrepancyMinor: number; isReconciled: boolean }
-  >;
+  byCurrency: Record<string, ReconciledCurrency>;
   isReconciled: boolean;
 };
 
-async function computeGlBalanceByCurrency(
+/** One system control account's ledger balance against its sub-ledger, with the manual-journal amount named (SCRUM-1057 D5). */
+async function reconcileSystemAccount(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
-  systemKey: SystemKey,
-  toDate: number | undefined
-): Promise<Map<string, number>> {
+  request: { systemKey: SystemKey; toDate: number | undefined; scopeGlToControls: boolean },
+  subByCurrency: Map<string, number>,
+): Promise<GlVsSubledgerResult> {
+  const { systemKey, toDate, scopeGlToControls } = request;
   const account = await ctx.db
     .query("chartOfAccounts")
     .withIndex("by_org_systemKey", (q) => q.eq("orgId", orgId).eq("systemKey", systemKey))
     .unique();
 
   const glByCurrency = new Map<string, number>();
-  if (!account) return glByCurrency;
-
-  const lines = (await getPostedLines(ctx, orgId, undefined, toDate)).filter((l) => l.accountId === account._id);
-  for (const l of lines) {
-    const delta = account.normalBalance === "DEBIT" ? l.debitMinor - l.creditMinor : l.creditMinor - l.debitMinor;
-    glByCurrency.set(l.currency, (glByCurrency.get(l.currency) ?? 0) + delta);
+  let held: Doc<"journalLines">[] = [];
+  if (account) {
+    const posted = scopeGlToControls
+      ? await getPostedControlLines(ctx, orgId, new Set([account._id]), toDate)
+      : await getPostedLines(ctx, orgId, undefined, toDate);
+    held = posted.filter((line) => line.accountId === account._id);
+    for (const l of held) {
+      const delta = account.normalBalance === "DEBIT" ? l.debitMinor - l.creditMinor : l.creditMinor - l.debitMinor;
+      glByCurrency.set(l.currency, (glByCurrency.get(l.currency) ?? 0) + delta);
+    }
   }
-  return glByCurrency;
-}
-
-function combineGlAndSubledger(
-  glByCurrency: Map<string, number>,
-  subByCurrency: Map<string, number>
-): GlVsSubledgerResult {
-  const currencies = [...new Set([...glByCurrency.keys(), ...subByCurrency.keys()])].sort((a, b) => a.localeCompare(b));
-  const byCurrency = Object.fromEntries(
-    currencies.map((currency) => {
-      const glBalanceMinor = glByCurrency.get(currency) ?? 0;
-      const subledgerBalanceMinor = subByCurrency.get(currency) ?? 0;
-      const discrepancyMinor = glBalanceMinor - subledgerBalanceMinor;
-      return [currency, { glBalanceMinor, subledgerBalanceMinor, discrepancyMinor, isReconciled: discrepancyMinor === 0 }];
-    })
-  );
-  return { currencies, byCurrency, isReconciled: currencies.every((c) => byCurrency[c].isReconciled) };
+  const manual = manualNetOfLines(held, new Set(account ? [account._id] : []), account?.normalBalance === "CREDIT" ? "CREDIT" : "DEBIT");
+  return combineGlAndSubledger(glByCurrency, subByCurrency, manual);
 }
 
 /**
@@ -733,7 +789,8 @@ function combineGlAndSubledger(
 export async function computeVehicleInventoryReconciliation(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
-  toDate: number | undefined
+  toDate: number | undefined,
+  scopeGlToControls = false,
 ): Promise<GlVsSubledgerResult> {
   const orgCurrency = await getOrgCurrencyForReports(ctx, orgId);
   const vehicles = await ctx.db
@@ -756,14 +813,13 @@ export async function computeVehicleInventoryReconciliation(
   const subByCurrency = new Map<string, number>();
   if (subledgerMinor > 0) subByCurrency.set(orgCurrency, subledgerMinor);
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.VEHICLE_INVENTORY, toDate);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  return reconcileSystemAccount(ctx, orgId, { systemKey: SYSTEM_KEYS.VEHICLE_INVENTORY, toDate, scopeGlToControls }, subByCurrency);
 }
 
 export const vehicleInventoryReconciliation = query({
   args: { orgId: v.id("organizations"), toDate: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
     return computeVehicleInventoryReconciliation(ctx, args.orgId, args.toDate);
   },
@@ -782,18 +838,18 @@ export async function computePrepaidExpensesReconciliation(
 ): Promise<GlVsSubledgerResult> {
   const active = await ctx.db
     .query("prepaidExpenseSchedules")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .filter((q) => q.eq(q.field("status"), "ACTIVE"))
+    .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "ACTIVE"))
     .collect();
 
   const subByCurrency = new Map<string, number>();
   for (const s of active) {
+    const source = await resolvePrepaidScheduleSource(ctx, orgId, s._id);
+    if (source.kind === "UNAVAILABLE") throw new ConvexError(source.reason);
     const remaining = Math.max(s.totalMinor - s.recognizedMinor, 0);
     if (remaining > 0) subByCurrency.set(s.currency, (subByCurrency.get(s.currency) ?? 0) + remaining);
   }
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.PREPAID_EXPENSES, toDate);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  return reconcileSystemAccount(ctx, orgId, { systemKey: SYSTEM_KEYS.PREPAID_EXPENSES, toDate, scopeGlToControls: false }, subByCurrency);
 }
 
 export const prepaidExpensesReconciliation = query({
@@ -836,6 +892,8 @@ export async function computePrepaidRecognitionShortfall(
   const byCurrency: Record<string, number> = {};
   let scheduleCount = 0;
   for (const s of schedules) {
+    const source = await resolvePrepaidScheduleSource(ctx, orgId, s._id);
+    if (source.kind === "UNAVAILABLE") throw new ConvexError(source.reason);
     if (s.status === "CANCELLED") continue;
     const dueMinor = recognizedDueThroughDateMinor(
       { totalMinor: s.totalMinor, termMonths: s.termMonths, startYearMonth: s.startYearMonth, currency: s.currency },
@@ -852,35 +910,1652 @@ export async function computePrepaidRecognitionShortfall(
   return { hasShortfall: scheduleCount > 0, scheduleCount, byCurrency };
 }
 
-export async function computeSupplierPayablesReconciliation(
-  ctx: QueryCtx,
-  orgId: Id<"organizations">,
-  toDate: number | undefined
-): Promise<GlVsSubledgerResult> {
-  const pending = await ctx.db
-    .query("vehicleSupplierPayables")
-    .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING"))
-    .collect();
+/**
+ * SCRUM-651 (D-42). The AP-Suppliers subledger and its honesty about what it could see.
+ *
+ * AVAILABLE: `byCurrency` / `isReconciled` are the real comparison.
+ * UNAVAILABLE: the whole truth could not be read, so NOTHING is claimed - `isReconciled` is false
+ * and `currencies` / `byCurrency` are empty. A consumer that only reads `isReconciled` can
+ * therefore never mistake "could not check" for "reconciled"; `status` / `unavailableReason` say why.
+ */
+export type SupplierPayablesReconciliationResult = GlVsSubledgerResult & {
+  status: "AVAILABLE" | "UNAVAILABLE";
+  unavailableReason?: SupplierPayablesUnavailableReason;
+  /** Present on AVAILABLE results (SCRUM-858); see OpeningDifferenceReport. */
+  unexplainedOpeningDifference?: OpeningDifferenceReport;
+};
 
+/**
+ * SCRUM-876. POST_CUTOFF_ACTIVITY: the subledger and the GL cannot be shown to be measured at the
+ * cutoff (a native payable row moved after it, or the AP control account holds a line dated after it).
+ * INVALID_DATE: the cutoff is not a finite instant.
+ * INCONSISTENT_REFERENCE (SCRUM-889): a journal line carries another organization's id, or an A/P-account
+ * line names a parent entry that is missing or belongs to another organization.
+ */
+type SupplierPayablesUnavailableReason =
+  | "OVER_LIMIT"
+  | "PENDING_POSTINGS"
+  | "OPENING_SOURCE_UNAVAILABLE"
+  | "POST_CUTOFF_ACTIVITY"
+  | "INVALID_DATE"
+  | "INCONSISTENT_REFERENCE";
+
+/**
+ * How many supplier-payable rows (all open-balance statuses and CANCELLED together) and, separately, how many
+ * outbox events / drafts one reconciliation reads before it declares itself UNAVAILABLE. The whole
+ * figure is needed to be true, so a truncated read is refused rather than summed. Convex allows 32,000
+ * documents scanned and 4,096 index ranges per function (https://docs.convex.dev/production/state/limits);
+ * this figure has not been re-derived against both (the A/R reader's budget has: see
+ * SUPPLIER_RECEIVABLES_RECON_LIMITS). The limit bounds this function's own payable, outbox and draft reads
+ * and, since SCRUM-889, the extra control-account line and parent-entry reads of the checked GL read
+ * (getCumulativeBalancesAsOfChecked), which also has a byte cap (SUPPLIER_PAYABLES_RECON_READ_BYTES_LIMIT) and is
+ * admitted read by read against the transaction's own remaining headroom. The caps do not budget that read's walk over
+ * the period's entries and lines, or the rest of the period-close checklist; the headroom check is what accounts for
+ * them. Fully paid rows still count toward it.
+ */
+const SUPPLIER_PAYABLES_RECON_READ_LIMIT = 4000;
+
+/**
+ * The byte cap of the checked GL read's extra verification pass (SCRUM-889 round 4), beside the document cap above,
+ * measured with `getDocumentSize`: Convex caps one function at 16 MiB read as well as 32,000 documents
+ * (https://docs.convex.dev/production/state/limits), and a journal line's description or an entry's memo is an
+ * unbounded string. This is an UPPER BOUND on the pass's own spend and nothing more. The limit is per transaction, and
+ * the unchanged entry walk, which reads the same lines once, spends first and is not visible to a constant: round 5
+ * showed 12.8 MB of lines the walk reads fit under 16 MiB while a 4 MiB cap still let the pass run into the limit. The
+ * pass is therefore also admitted before every read against the transaction's remaining headroom
+ * (`ctx.meta.getTransactionMetrics()`, see getCumulativeBalancesAsOfChecked), which is what keeps it from throwing.
+ */
+const SUPPLIER_PAYABLES_RECON_READ_BYTES_LIMIT = 4 * 1024 * 1024;
+
+/**
+ * How many AP-control lines dated after the cutoff are attributed one by one (one journal-entry read each)
+ * when no native payable survives. Kept small because every attribution is a point read against Convex's
+ * 4,096-index-range ceiling, which the per-payable opening-basis lookups already draw on. The first later line
+ * is enough for the common case, so this bounds only the case where retained opening payables are being excused.
+ */
+const SUPPLIER_PAYABLES_RECON_LATER_LINE_LIMIT = 200;
+
+/**
+ * Every status that can carry an open balance, in read order. Exhaustive over the schema's status
+ * union, so a new payable status fails typecheck until it is classified. CANCELLED is the one
+ * status whose AP credit is reversed.
+ */
+const SUPPLIER_PAYABLE_STATUS_CARRIES_BALANCE = {
+  PENDING: true,
+  NOT_YET_DUE: true,
+  DUE_ON_SALE: true,
+  PARTIALLY_PAID: true,
+  DISPUTED: true,
+  PAID: true,
+  CANCELLED: false,
+} satisfies Record<Doc<"vehicleSupplierPayables">["status"], boolean>;
+const SUPPLIER_PAYABLE_OPEN_STATUSES = (
+  Object.keys(SUPPLIER_PAYABLE_STATUS_CARRIES_BALANCE) as Array<keyof typeof SUPPLIER_PAYABLE_STATUS_CARRIES_BALANCE>
+).filter((status) => SUPPLIER_PAYABLE_STATUS_CARRIES_BALANCE[status]);
+/** Open statuses first, then CANCELLED (see the cancelled-row guard in computeSupplierPayablesReconciliation). */
+const SUPPLIER_PAYABLE_RECON_READ_STATUSES: ReadonlyArray<Doc<"vehicleSupplierPayables">["status"]> = [
+  ...SUPPLIER_PAYABLE_OPEN_STATUSES,
+  "CANCELLED",
+];
+
+/** Posting event types whose rule touches ACCOUNTS_PAYABLE_SUPPLIERS (classified in postingRules.ts). */
+export const AP_AFFECTING_EVENT_TYPES: ReadonlySet<string> = new Set(
+  Object.entries(AP_AFFECTING_BY_EVENT_TYPE)
+    .filter(([, affectsAp]) => affectsAp)
+    .map(([eventType]) => eventType)
+);
+
+/**
+ * Whether a queued posting could move the GL, with the original-event lookups held to the transaction's read budget
+ * (transactionReadHeadroom.ts): each queued reversal's original is an `accountingEvents` document with an unbounded `payload`, so
+ * the lookups are read one at a time, each after a headroom check. `OVER_LIMIT` means the budget ran out before the answer was
+ * known; the caller must not read that as "nothing pending" (#764 round 5).
+ */
+export async function pendingAffectingPostingState(
+  ctx: Pick<QueryCtx, "db"> & HeadroomCtx,
+  events: Array<Doc<"pendingAccountingEvents">>,
+  affectingEventTypes: ReadonlySet<string>
+): Promise<"NONE" | "AFFECTING" | "OVER_LIMIT"> {
+  const reversals: Array<Doc<"pendingAccountingEvents">> = [];
+  for (const event of events) {
+    if (event.kind === "REVERSE") reversals.push(event);
+    else if (!event.eventType || affectingEventTypes.has(event.eventType)) return "AFFECTING";
+  }
+  const originalOrgs = new Map<NonNullable<Doc<"pendingAccountingEvents">["originalEventId"]>, Id<"organizations">>();
+  for (const event of reversals) {
+    if (!event.originalEventId) return "AFFECTING";
+    originalOrgs.set(event.originalEventId, event.orgId);
+  }
+  for (const [id, orgId] of originalOrgs) {
+    if (!(await hasReadHeadroom(ctx))) return "OVER_LIMIT";
+    const original = await ctx.db.get(id);
+    if (!original || original.orgId !== orgId || affectingEventTypes.has(original.eventType)) return "AFFECTING";
+  }
+  return "NONE";
+}
+
+export async function hasPendingAffectingPosting(
+  ctx: Pick<QueryCtx, "db"> | OpeningReadCtx,
+  events: Array<Doc<"pendingAccountingEvents">>,
+  affectingEventTypes: ReadonlySet<string>
+): Promise<boolean> {
+  // Postings need no reads, so settle them first.
+  const reversals: Array<Doc<"pendingAccountingEvents">> = [];
+  for (const event of events) {
+    if (event.kind === "REVERSE") reversals.push(event);
+    else if (!event.eventType || affectingEventTypes.has(event.eventType)) return true;
+  }
+  // A queued reversal inherits the AP effect of the event it reverses. One that cannot be
+  // resolved is treated as AP-affecting: unknown must not read as safe.
+  // `db.get` does not scope by tenant, so an original owned by another organization is unresolved too
+  // (SCRUM-889): a foreign event's type must not decide this organization's reconciliation.
+  const originalOrgs = new Map<NonNullable<Doc<"pendingAccountingEvents">["originalEventId"]>, Id<"organizations">>();
+  for (const event of reversals) {
+    if (!event.originalEventId) return true;
+    originalOrgs.set(event.originalEventId, event.orgId);
+  }
+  const originals = await Promise.all([...originalOrgs].map(async ([id, orgId]) => ({ orgId, original: await openingDatabase(ctx).get(id) })));
+  return originals.some(({ orgId, original }) => !original || original.orgId !== orgId || affectingEventTypes.has(original.eventType));
+}
+
+/**
+ * A manual journal or opening-balance draft still awaiting approval that touches the AP account
+ * will move the GL when approved, so the comparison is not final. "over" = could not read them all.
+ */
+async function pendingControlAccountDraftState(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  readLimit: number,
+  controlAccountKey: SystemKey,
+  additionalAccounts: ReadonlySet<Id<"chartOfAccounts">> = new Set(),
+): Promise<"NONE" | "PENDING" | "OVER_LIMIT"> {
+  const [apAccount, manual, opening] = await Promise.all([
+    openingDatabase(ctx)
+      .query("chartOfAccounts")
+      .withIndex("by_org_systemKey", (q) => q.eq("orgId", orgId).eq("systemKey", controlAccountKey))
+      .unique(),
+    openingDatabase(ctx)
+      .query("manualJournalDrafts")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING_APPROVAL"))
+      .take(readLimit + 1),
+    openingDatabase(ctx)
+      .query("openingBalanceDrafts")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING_APPROVAL"))
+      .take(readLimit + 1),
+  ]);
+  if (!apAccount && additionalAccounts.size === 0) return "NONE";
+  if (manual.length > readLimit || opening.length > readLimit) return "OVER_LIMIT";
+
+  const touchesAp = [...manual, ...opening].some((d) => d.lines.some((line) => line.accountId === apAccount?._id || additionalAccounts.has(line.accountId)));
+  return touchesAp ? "PENDING" : "NONE";
+}
+
+async function supplierPayableOpenBalanceAsOf(
+  ctx: OpeningReadCtx,
+  request: Readonly<{ orgId: Id<"organizations">; payable: Doc<"vehicleSupplierPayables">; cutoff: number }>,
+): Promise<
+  | { status: "AVAILABLE"; openMinor: number | null; accountId?: Id<"chartOfAccounts"> }
+  | { status: "UNAVAILABLE"; reason: "OPENING_SOURCE_UNAVAILABLE" | "OVER_LIMIT" }
+> {
+  const { orgId, payable: p, cutoff } = request;
+  let openMinor: number;
+  let basis;
+  try {
+    basis = await openingPayableBasis(ctx, orgId, p, undefined, cutoff);
+  } catch (error) {
+    if (error instanceof ReadHeadroomExhausted) throw error;
+    return { status: "UNAVAILABLE", reason: "OPENING_SOURCE_UNAVAILABLE" };
+  }
+  if (basis) {
+    if (basis.asOfDate > cutoff) return { status: "AVAILABLE", openMinor: null, accountId: basis.accountId };
+    const payments = await openingDatabase(ctx)
+      .query("openingPayablePayments")
+      .withIndex("by_payable", (q) => q.eq("payableId", p._id))
+      .take(101);
+    if (payments.length > 100) return { status: "UNAVAILABLE", reason: "OVER_LIMIT" };
+    if (
+      payments.some(
+        (payment) =>
+          payment.orgId !== orgId ||
+          payment.openingBalanceDraftId !== basis.draftId ||
+          payment.openingRowKey !== basis.rowKey ||
+          !Number.isSafeInteger(payment.amountMinor) ||
+          payment.amountMinor <= 0 ||
+          payment.currency !== p.currency,
+      )
+    )
+      return { status: "UNAVAILABLE", reason: "OPENING_SOURCE_UNAVAILABLE" };
+    const paid = payments
+      .filter(
+        (payment) =>
+          payment.occurredAt <= cutoff &&
+          (payment.status !== "REVERSED" || (payment.reversedAt !== undefined && payment.reversedAt > cutoff)),
+      )
+      .reduce((sum, payment) => sum + payment.amountMinor, 0);
+    openMinor = basis.allocatedMinor - paid;
+  } else openMinor = toMinorUnits(p.amountDue, p.currency) - toMinorUnits(settlementView(p).amountPaid, p.currency);
+  return { status: "AVAILABLE", openMinor, accountId: basis?.accountId };
+}
+
+/** True when a lifecycle stamp is after the cutoff, or is not a finite instant (it cannot be placed before it). */
+const stampAfter = (stamp: number | undefined, cutoff: number): boolean =>
+  stamp !== undefined && (!Number.isFinite(stamp) || stamp > cutoff);
+
+/** True when any lifecycle stamp on a LIVE native row is after the cutoff. */
+function nativePayableMovedAfter(payable: Doc<"vehicleSupplierPayables">, cutoff: number): boolean {
+  return [payable.createdAt, payable.updatedAt, payable.paidAt, payable.disputedAt, payable.cancelledAt].some((stamp) =>
+    stampAfter(stamp, cutoff),
+  );
+}
+
+/**
+ * True when a CANCELLED native row cannot be placed on the cutoff's side of its own life: it was written
+ * after the cutoff, or it was cancelled after it. Such a row contributes nothing now but stood for its
+ * AP credit at the cutoff, and its reversal is dated after the cutoff, so neither side can be restated.
+ * Cancellation stamps `cancelledAt` and `updatedAt` together; a legacy row without `cancelledAt` is
+ * placed by `updatedAt`. A row cancelled at or before the cutoff and merely touched later still
+ * contributes zero at the cutoff, so a later `updatedAt` alone does not refuse it.
+ */
+function cancelledNativePayableMovedAfter(payable: Doc<"vehicleSupplierPayables">, cutoff: number): boolean {
+  return stampAfter(payable.createdAt, cutoff) || stampAfter(payable.cancelledAt ?? payable.updatedAt, cutoff);
+}
+
+/**
+ * SCRUM-876 round 3. Is there AP-control activity dated after the cutoff that the comparison cannot account for?
+ *
+ * The GL side is always read as of the cutoff, so a later line cannot distort it. What a later line can do is
+ * mark that the NATIVE subledger moved after the cutoff: native rows are only their current state, and once a
+ * row is hard-deleted its own timestamps are gone with it. So:
+ * - while a native row survives, any later line is treated as possibly its effect (a future-dated credit,
+ *   a payment, a reversal): UNEXPLAINED, without further reads;
+ * - with no native row, each later line is attributed through its journal entry. It is EXPLAINED only when a
+ *   retained opening payable already rebuilt as of the cutoff accounts for it (a settlement or its reversal,
+ *   both of which carry the payable as their source) or when it is an opening-balance posting, whose own
+ *   date places it on the right side of the cutoff on both sides of the comparison. Anything else - a sale or
+ *   acquisition posting, a reversal of one, a payable that no longer exists, a journal that merely has source type manual - is UNEXPLAINED (a PROVEN manual journal is named, SCRUM-1057 D5).
+ *
+ * `lineLimit` bounds the later lines attributed (one entry read each). More than that is OVER_LIMIT, never assumed explained.
+ */
+async function laterApControlActivity(
+  ctx: OpeningReadCtx,
+  request: Readonly<{
+    orgId: Id<"organizations">;
+    accountId: Id<"chartOfAccounts">;
+    cutoff: number;
+    hasNativeRow: boolean;
+    datedOpeningPayableIds: ReadonlySet<string>;
+    lineLimit: number;
+  }>,
+): Promise<"NONE" | "UNEXPLAINED" | "OVER_LIMIT"> {
+  const { orgId, accountId, cutoff, hasNativeRow, datedOpeningPayableIds, lineLimit } = request;
+  const lines = await openingDatabase(ctx)
+    .query("journalLines")
+    .withIndex("by_org_account_date", (q) => q.eq("orgId", orgId).eq("accountId", accountId).gt("accountingDate", cutoff))
+    .take(lineLimit + 1);
+  if (lines.length === 0) return "NONE";
+  // SCRUM-1057 D5: a marked manual-journal line is named later activity. It moves no payable row, so it neither
+  // marks the native sub-ledger as moved nor needs attributing; every other later line is judged exactly as before.
+  const others = lines.flatMap((line) => (line.manualJournal === true ? [] : [line]));
+  if (others.length === 0) return lines.length > lineLimit ? "OVER_LIMIT" : "NONE";
+  if (hasNativeRow) return "UNEXPLAINED";
+  if (lines.length > lineLimit) return "OVER_LIMIT";
+  for (const entryId of new Set(others.map((line) => line.journalEntryId))) {
+    const entry = await openingDatabase(ctx).get(entryId);
+    if (!entry || entry.orgId !== orgId) return "UNEXPLAINED";
+    if (entry.category === "OPENING_BALANCE") continue;
+    if (entry.sourceType === "vehicleSupplierPayables" && datedOpeningPayableIds.has(entry.sourceId)) continue;
+    return "UNEXPLAINED";
+  }
+  return "NONE";
+}
+
+export async function computeSupplierPayablesReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  opts: {
+    readLimit?: number;
+    /** Byte cap (`getDocumentSize`) of the checked GL read's verification pass (tests); defaults to SUPPLIER_PAYABLES_RECON_READ_BYTES_LIMIT. */
+    readBytesLimit?: number;
+    /** PENDING + FAILED outbox rows the caller already read (period close shares them); read here if omitted. */
+    outboxEvents?: Array<Doc<"pendingAccountingEvents">>;
+  } = {}
+): Promise<SupplierPayablesReconciliationResult> {
+  return verifyOpeningRead<SupplierPayablesReconciliationResult>(ctx, guarded => readSupplierPayablesReconciliation(guarded, orgId, toDate, opts), () => ({
+    status: "UNAVAILABLE", unavailableReason: "OVER_LIMIT", currencies: [], byCurrency: {}, isReconciled: false,
+  }));
+}
+
+async function readSupplierPayableRows(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  readLimit: number,
+): Promise<Array<Doc<"vehicleSupplierPayables">> | null> {
+  const rows: Array<Doc<"vehicleSupplierPayables">> = [];
+  let overLimit = false;
+  await inTurn(SUPPLIER_PAYABLE_RECON_READ_STATUSES, async (status) => {
+    if (overLimit) return;
+    const budget = readLimit - rows.length;
+    const batch = await openingDatabase(ctx)
+      .query("vehicleSupplierPayables")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+      .take(budget + 1);
+    if (batch.length > budget) {
+      overLimit = true;
+      return;
+    }
+    rows.push(...batch);
+  });
+  return overLimit ? null : rows;
+}
+
+interface SupplierPayableSubledger {
+  subByCurrency: Map<string, number>;
+  controlAccounts: Set<Id<"chartOfAccounts">>;
+  hasNativeRow: boolean;
+  datedOpeningPayableIds: Set<string>;
+}
+
+async function supplierPayablePendingRefusal(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  readLimit: number,
+  suppliedOutboxEvents: Array<Doc<"pendingAccountingEvents">> | undefined,
+): Promise<SupplierPayablesUnavailableReason | null> {
+  const readOutbox = async (): Promise<Array<Doc<"pendingAccountingEvents">> | null> => {
+    const [queued, failed] = await Promise.all(
+      (["PENDING", "FAILED"] as const).map((status) =>
+        openingDatabase(ctx)
+          .query("pendingAccountingEvents")
+          .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+          .take(readLimit + 1)
+      )
+    );
+    return queued.length > readLimit || failed.length > readLimit ? null : [...queued, ...failed];
+  };
+  const [outboxEvents, drafts] = await Promise.all([
+    suppliedOutboxEvents ?? readOutbox(),
+    pendingControlAccountDraftState(ctx, orgId, readLimit, SYSTEM_KEYS.ACCOUNTS_PAYABLE_SUPPLIERS),
+  ]);
+  if (!outboxEvents) return "OVER_LIMIT";
+  if (await hasPendingAffectingPosting(ctx, outboxEvents, AP_AFFECTING_EVENT_TYPES)) return "PENDING_POSTINGS";
+  if (drafts === "OVER_LIMIT") return "OVER_LIMIT";
+  if (drafts === "PENDING") return "PENDING_POSTINGS";
+  return null;
+}
+
+async function addSupplierPayableBalance(
+  ctx: OpeningReadCtx,
+  request: { orgId: Id<"organizations">; cutoff: number },
+  p: Doc<"vehicleSupplierPayables">,
+  subledger: SupplierPayableSubledger,
+): Promise<SupplierPayablesUnavailableReason | null> {
+  const { orgId, cutoff } = request;
+  if (p.status === "CANCELLED") {
+    // No balance now, and an opening-basis row keeps its own dated reconstruction (never read here).
+    if (p.origin === "OPENING") return null;
+    subledger.hasNativeRow = true;
+    if (cancelledNativePayableMovedAfter(p, cutoff)) return "POST_CUTOFF_ACTIVITY";
+    return null;
+  }
+  const balance = await supplierPayableOpenBalanceAsOf(ctx, { orgId, payable: p, cutoff });
+  if (balance.status === "UNAVAILABLE") return balance.reason;
+  if (balance.accountId) {
+    subledger.controlAccounts.add(balance.accountId);
+    subledger.datedOpeningPayableIds.add(p._id);
+  } else {
+    // A native row is only its CURRENT state (one cumulative `amountPaid`, one `updatedAt`). It stands
+    // for the cutoff only when nothing on it moved after the cutoff; it cannot be restated to it.
+    subledger.hasNativeRow = true;
+    if (nativePayableMovedAfter(p, cutoff)) return "POST_CUTOFF_ACTIVITY";
+  }
+  if (balance.openMinor === null) return null;
+  const openMinor = balance.openMinor;
+  subledger.subByCurrency.set(p.currency, (subledger.subByCurrency.get(p.currency) ?? 0) + openMinor);
+  return null;
+}
+
+async function accumulateSupplierPayableBalances(
+  ctx: OpeningReadCtx,
+  request: { orgId: Id<"organizations">; cutoff: number },
+  rows: Array<Doc<"vehicleSupplierPayables">>,
+  subledger: SupplierPayableSubledger,
+): Promise<SupplierPayablesUnavailableReason | null> {
+  let refusal: SupplierPayablesUnavailableReason | null = null;
+  await inTurn(rows, async (p) => {
+    if (refusal) return;
+    refusal = await addSupplierPayableBalance(ctx, request, p, subledger);
+  });
+  if (refusal) return refusal;
+  for (const [currency, minor] of subledger.subByCurrency) {
+    if (minor === 0) subledger.subByCurrency.delete(currency);
+  }
+  return null;
+}
+
+function supplierPayableGlByCurrency(
+  balances: CumulativeBalance[],
+  controlAccounts: ReadonlySet<Id<"chartOfAccounts">>,
+): Map<string, number> {
+  const glByCurrency = new Map<string, number>();
+  for (const balance of balances) {
+    if (!controlAccounts.has(balance.accountId)) continue;
+    glByCurrency.set(balance.currency, addBalanceMinor(glByCurrency.get(balance.currency) ?? 0, addBalanceMinor(balance.creditMinor, -balance.debitMinor)));
+  }
+  return glByCurrency;
+}
+
+async function readSupplierPayablesReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  opts: {
+    readLimit?: number;
+    /** Byte cap (`getDocumentSize`) of the checked GL read's verification pass (tests); defaults to SUPPLIER_PAYABLES_RECON_READ_BYTES_LIMIT. */
+    readBytesLimit?: number;
+    /** PENDING + FAILED outbox rows the caller already read (period close shares them); read here if omitted. */
+    outboxEvents?: Array<Doc<"pendingAccountingEvents">>;
+  } = {}
+): Promise<SupplierPayablesReconciliationResult> {
+  const readLimit = opts.readLimit ?? SUPPLIER_PAYABLES_RECON_READ_LIMIT;
+  const readBytesLimit = opts.readBytesLimit ?? SUPPLIER_PAYABLES_RECON_READ_BYTES_LIMIT;
+  const unavailable = (unavailableReason: SupplierPayablesUnavailableReason): SupplierPayablesReconciliationResult => ({
+    currencies: [],
+    byCurrency: {},
+    isReconciled: false,
+    status: "UNAVAILABLE",
+    unavailableReason,
+  });
+
+  // ONE cutoff for the row guard and the ledger read. NaN and +/-Infinity pass `v.number()`, and every
+  // comparison against NaN is false, so an unchecked value would read as "nothing is later".
+  const cutoff = toDate ?? Date.now();
+  if (!Number.isFinite(cutoff)) return unavailable("INVALID_DATE");
+
+  // 1. Postings still in flight: the GL side is about to move, so a comparison now is not the truth.
+  // The outbox and draft reads are independent, so they run together; the verdicts below are
+  // still taken in the original order (outbox over-limit, queued posting, drafts).
+  const pendingRefusal = await supplierPayablePendingRefusal(ctx, orgId, readLimit, opts.outboxEvents);
+  if (pendingRefusal) return unavailable(pendingRefusal);
+
+  // 2. Every payable, under one shared bound. Status is a label, not the balance: a payable leaves
+  // PENDING on a partial payment or a dispute while the liability stands. CANCELLED rows are read last
+  // (open-status verdicts keep their precedence) and contribute no balance, but a native one cancelled
+  // after the cutoff stood for its AP credit at it (SCRUM-876), so they are read under the same bound.
+  const rows = await readSupplierPayableRows(ctx, orgId, readLimit);
+  if (!rows) return unavailable("OVER_LIMIT");
+
+  // Signed open balance in minor units. Deliberately NOT clamped: an overpaid row is a real
+  // negative that the GL carries (AP in debit), and a legacy PAID row with no amountPaid is read by
+  // settlementView as fully paid (contributes 0). Soft-deleted vehicles do not matter - the
+  // liability does not go away with the car.
   const subByCurrency = new Map<string, number>();
-  for (const p of pending) {
-    const minor = toMinorUnits(p.amountDue, p.currency);
-    subByCurrency.set(p.currency, (subByCurrency.get(p.currency) ?? 0) + minor);
+  const controlAccounts = new Set<Id<"chartOfAccounts">>();
+  const canonical = await openingDatabase(ctx).query("chartOfAccounts").withIndex("by_org_systemKey",q=>q.eq("orgId",orgId).eq("systemKey",SYSTEM_KEYS.ACCOUNTS_PAYABLE_SUPPLIERS)).unique();
+  if(canonical)controlAccounts.add(canonical._id);
+  // Opening-basis payables whose balance was rebuilt AS OF the cutoff from their dated payments.
+  const datedOpeningPayableIds = new Set<string>();
+  const subledger: SupplierPayableSubledger = { subByCurrency, controlAccounts, hasNativeRow: false, datedOpeningPayableIds };
+  const balanceRefusal = await accumulateSupplierPayableBalances(ctx, { orgId, cutoff }, rows, subledger);
+  if (balanceRefusal) return unavailable(balanceRefusal);
+
+  // SCRUM-858: a declared payable control account is known from the immutable opening, not only from
+  // the surviving rows. Otherwise a cancelled or deleted opening payable would take its own control
+  // account out of the comparison and the missing liability would read as "reconciled".
+  const openingControls = await openingAllocationAccounts(ctx, orgId, PAYABLE_OPENING_KINDS);
+  if (!openingControls) return unavailable("OPENING_SOURCE_UNAVAILABLE");
+  for (const accountId of openingControls) controlAccounts.add(accountId);
+
+  // A native payable's AP credit is dated by its sale/acquisition, which can be after the row was written
+  // (sales.create accepts a future saleDate). A GL line on the control account dated after the cutoff is
+  // therefore invisible to the GL read while the row already counts its effect. A cancelled native row
+  // counts too: its credit can be dated after the cutoff while its reversal is dated before it.
+  // This runs whether or not a native row survives: a hard-deleted row takes its own timestamps with it,
+  // and the later GL line is then the only evidence left that the native subledger moved (SCRUM-876 round 3).
+  if (canonical) {
+    const later = await laterApControlActivity(ctx, {
+      orgId, accountId: canonical._id, cutoff, hasNativeRow: subledger.hasNativeRow, datedOpeningPayableIds,
+      lineLimit: Math.min(readLimit, SUPPLIER_PAYABLES_RECON_LATER_LINE_LIMIT),
+    });
+    if (later === "OVER_LIMIT") return unavailable("OVER_LIMIT");
+    if (later === "UNEXPLAINED") return unavailable("POST_CUTOFF_ACTIVITY");
   }
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.ACCOUNTS_PAYABLE_SUPPLIERS, toDate);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  // The checked read refuses a journal line that carries another organization's id and a line on a control
+  // account whose parent entry is missing or foreign (SCRUM-889): neither may be summed or skipped, because
+  // dropping one could report an unreconciled ledger as reconciled. Its extra line and parent reads are
+  // counted against `readLimit` (documents) and `readBytesLimit` (bytes), and each is admitted against the transaction's own
+  // remaining read headroom; it is refused as OVER_LIMIT past any of them. The trial balance and the other
+  // readers of getCumulativeBalancesAsOf are deliberately unchanged here.
+  const glRead = await getCumulativeBalancesAsOfChecked(ctx, orgId, cutoff, [...controlAccounts], readLimit, readBytesLimit, true);
+  if (glRead.status === "INCONSISTENT_REFERENCE") return unavailable("INCONSISTENT_REFERENCE");
+  if (glRead.status === "OVER_LIMIT") return unavailable("OVER_LIMIT");
+  const glByCurrency = supplierPayableGlByCurrency(glRead.balances, controlAccounts);
+  const combined = combineGlAndSubledger(glByCurrency, subByCurrency, manualNetOfBalances(glRead.balances, controlAccounts, "CREDIT"));
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
 }
 
 export const supplierPayablesReconciliation = query({
   args: { orgId: v.id("organizations"), toDate: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
     await requireFeature(ctx, args.orgId, "accounting");
     return computeSupplierPayablesReconciliation(ctx, args.orgId, args.toDate);
   },
 });
 
+
+/**
+ * SCRUM-858 — subledger-to-GL readers for the opening-balance families that had none: staff
+ * advances, supplier recoverables and partner capital. They follow the supplier-payables pattern
+ * and add the owner-ruled difference label. Past cutoffs are unavailable because these mutable
+ * subledgers cannot reconstruct historical state. A dated GL must not be compared to today's rows.
+ *
+ * Owner ruling 2026-10-28: a difference is REPORTED, never resolved. Nothing here writes; no
+ * journal, plug, clearing line or equity entry is ever created to force the two sides to agree.
+ */
+export type OpeningDifferenceReport = {
+  label: { en: string; ar: string };
+  /** Currencies whose GL and subledger sides disagree. */
+  currencies: string[];
+} | null;
+
+export type OpeningFamilyReconciliationResult = GlVsSubledgerResult & {
+  status: "AVAILABLE" | "UNAVAILABLE";
+  unavailableReason?: "OVER_LIMIT" | "PENDING_POSTINGS" | "OPENING_SOURCE_UNAVAILABLE" | "AS_OF_DATE_UNSUPPORTED" | "SOURCE_FAMILY_UNSUPPORTED";
+  unexplainedOpeningDifference: OpeningDifferenceReport;
+};
+
+export type OpeningCheckState = "OPEN" | "CLEAR" | "UNAVAILABLE";
+
+/** History exists, is absent, or could not be verified. Refusal proves neither side. */
+export async function orgHasOpeningHistory(ctx: OpeningReadCtx, orgId: Id<"organizations">): Promise<OpeningCheckState> {
+  return verifyOpeningRead(ctx, async guarded => {
+    const source = await loadOpeningSourceIdentity(guarded, orgId);
+    return source.headers.length > 0 || source.status !== "ABSENT" ? "OPEN" : "CLEAR";
+  }, () => "UNAVAILABLE");
+}
+
+/**
+ * Labels a non-zero difference only when the organization has opening history; without one the
+ * difference is still reported in `byCurrency`, but it is not an opening-balance difference.
+ */
+async function withOpeningDifferenceReport<T extends GlVsSubledgerResult>(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  result: T
+): Promise<T & { unexplainedOpeningDifference: OpeningDifferenceReport }> {
+  const currencies = result.currencies.filter((currency) => result.byCurrency[currency].residualMinor !== 0);
+  if (currencies.length === 0) return { ...result, unexplainedOpeningDifference: null };
+  const history = await orgHasOpeningHistory(ctx, orgId);
+  if (history === "UNAVAILABLE") throw new ReadHeadroomExhausted();
+  return {
+    ...result,
+    unexplainedOpeningDifference: history === "OPEN"
+      ? { label: { ...UNEXPLAINED_OPENING_DIFFERENCE_LABEL }, currencies }
+      : null,
+  };
+}
+
+const openingFamilyReconciliationValidator = v.object({
+  attributionStatus: v.optional(v.union(v.literal("ATTRIBUTED"), v.literal("UNALLOCATED"), v.literal("UNAVAILABLE"))),
+  heldOpeningMinor: v.optional(v.record(v.string(), v.number())),
+  currencies: v.array(v.string()),
+  byCurrency: v.record(v.string(), v.object(reconciledCurrencyFields)),
+  isReconciled: v.boolean(),
+  status: v.union(v.literal("AVAILABLE"), v.literal("UNAVAILABLE")),
+  unavailableReason: v.optional(v.union(v.literal("OVER_LIMIT"), v.literal("PENDING_POSTINGS"), v.literal("OPENING_SOURCE_UNAVAILABLE"), v.literal("AS_OF_DATE_UNSUPPORTED"), v.literal("SOURCE_FAMILY_UNSUPPORTED"))),
+  unexplainedOpeningDifference: v.union(v.null(), v.object({ label: v.object({ en: v.string(), ar: v.string() }), currencies: v.array(v.string()) })),
+});
+
+function unavailableFamilyResult(
+  unavailableReason: NonNullable<OpeningFamilyReconciliationResult["unavailableReason"]>
+): OpeningFamilyReconciliationResult {
+  return {
+    currencies: [],
+    byCurrency: {},
+    isReconciled: false,
+    status: "UNAVAILABLE",
+    unavailableReason,
+    unexplainedOpeningDifference: null,
+  };
+}
+
+/** Any queued or failed posting means the GL side is about to move; a comparison now is not the truth. */
+async function hasQueuedPosting(ctx: OpeningReadCtx, orgId: Id<"organizations">): Promise<boolean> {
+  for (const status of ["PENDING", "FAILED"] as const) {
+    const row = await openingDatabase(ctx)
+      .query("pendingAccountingEvents")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+      .first();
+    if (row) return true;
+  }
+  return false;
+}
+
+/** Current mutable subledgers cannot be restated. Future effective activity is just as unsafe as
+ * a past request: the GL excludes it while the current subledger already includes it. This indexed
+ * probe conservatively refuses even future drafts; it is not a scan of the whole ledger. */
+async function reconciliationDateUnsupported(ctx: OpeningReadCtx, orgId: Id<"organizations">, cutoff: number, now: number): Promise<boolean> {
+  if (!Number.isFinite(cutoff) || cutoff < now) return true;
+  return (await openingDatabase(ctx).query("journalEntries").withIndex("by_org_date", q => q.eq("orgId", orgId).gt("accountingDate", cutoff)).first()) !== null;
+}
+
+
+
+/** Read budget for the per-id provenance strategy: index ranges one reader may spend. Convex allows 4,096
+ * ranges per function and the close checklist runs two readers in one function, so each gets well under half.
+ * https://docs.convex.dev/production/state/limits (harness evidence only: convex-test enforces no limit). */
+export const PROVENANCE_RANGE_BUDGET = 1500;
+/** Document budget for the batch strategy (journals plus events). Convex allows 32,000 documents scanned per
+ * function; the control lines (4,000) and the subledger rows each reader already reads sit on top of this. */
+export const PROVENANCE_BATCH_DOC_BUDGET = 6000;
+
+type ProvenanceVerdict = "OVER_LIMIT" | "SOURCE_FAMILY_UNSUPPORTED" | null;
+
+/** One evaluator for both read strategies, so they cannot disagree. Every distinct control journal must be a
+ * POSTED or REVERSED journal of the family (a reversal is judged by its original), apart from the organization's
+ * own OPENING_BALANCE cutover, and its original's accounting event must be a supported event of the family. */
+async function evaluateControlProvenance(
+  orgId: Id<"organizations">,
+  distinctJournalIds: ReadonlySet<Id<"journalEntries">>,
+  family: ReconciliationControlFamily,
+  getJournal: (id: Id<"journalEntries">) => Promise<Doc<"journalEntries"> | null>,
+  getEvent: (id: Id<"accountingEvents">) => Promise<Doc<"accountingEvents"> | null>,
+): Promise<ProvenanceVerdict> {
+  const neededOriginals = await collectNeededOriginals(orgId, distinctJournalIds, family, getJournal);
+  if (neededOriginals === null) return "SOURCE_FAMILY_UNSUPPORTED";
+  for (const original of neededOriginals.values()) {
+    const event = original.accountingEventId ? await getEvent(original.accountingEventId) : null;
+    if (!eventConfirmsOriginal(event, original, orgId, family)) return "SOURCE_FAMILY_UNSUPPORTED";
+  }
+  return null;
+}
+
+/** The distinct original journals whose accounting event must be checked, or null when any control journal falls
+ * outside the family. The organization's own OPENING_BALANCE cutover needs no event. */
+async function collectNeededOriginals(
+  orgId: Id<"organizations">,
+  distinctJournalIds: ReadonlySet<Id<"journalEntries">>,
+  family: ReconciliationControlFamily,
+  getJournal: (id: Id<"journalEntries">) => Promise<Doc<"journalEntries"> | null>,
+): Promise<Map<Id<"journalEntries">, Doc<"journalEntries">> | null> {
+  const config = SUPPORTED_SOURCE_FAMILIES[family];
+  const inFamily = (journal: Doc<"journalEntries"> | null): journal is Doc<"journalEntries"> =>
+    journal !== null && journal.orgId === orgId && config.journalSourceTypes.includes(journal.sourceType ?? "");
+  const neededOriginals = new Map<Id<"journalEntries">, Doc<"journalEntries">>();
+  for (const journalId of distinctJournalIds) {
+    const journal = await getJournal(journalId);
+    if (!inFamily(journal)) return null;
+    if (journal.status !== "POSTED" && journal.status !== "REVERSED") continue;
+    const original = journal.reversalOfJournalEntryId ? await getJournal(journal.reversalOfJournalEntryId) : journal;
+    if (!inFamily(original)) return null;
+    if (original.category === "OPENING_BALANCE" && original.sourceType === "cutover" && original.sourceId === String(orgId)) continue;
+    if (!original.accountingEventId) return null;
+    neededOriginals.set(original._id, original);
+  }
+  return neededOriginals;
+}
+
+function eventConfirmsOriginal(
+  event: Doc<"accountingEvents"> | null,
+  original: Doc<"journalEntries">,
+  orgId: Id<"organizations">,
+  family: ReconciliationControlFamily,
+): boolean {
+  return (
+    event !== null &&
+    event.orgId === orgId &&
+    event.journalEntryId === original._id &&
+    event.sourceType === original.sourceType &&
+    event.sourceId === original.sourceId &&
+    reconciliationEventFamilySupported(event, family)
+  );
+}
+
+/** Prove family coverage independently of surviving subledger rows. All cumulative lines count, including
+ * REVERSED originals; a net-zero foreign family still cannot certify this subledger.
+ *
+ * Two strategies, one evaluator. Per-id (`db.get`) touches only the control journals and their events, so
+ * organization-wide history of other families costs nothing; each journal needs at most three ranges
+ * (journal, original, event), so it is used while 3 x distinct journals fits PROVENANCE_RANGE_BUDGET. Larger
+ * histories batch by indexed source type under one shared PROVENANCE_BATCH_DOC_BUDGET and honestly report
+ * OVER_LIMIT beyond it. Worst case per call: control lines <= SUPPLIER_PAYABLES_RECON_READ_LIMIT documents,
+ * then either <= PROVENANCE_RANGE_BUDGET ranges or <= PROVENANCE_BATCH_DOC_BUDGET documents in <= 6 ranges. */
+async function controlSourceFamilyRefusal(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  controls: ReadonlySet<Id<"chartOfAccounts">>,
+  family: ReconciliationControlFamily,
+): Promise<ProvenanceVerdict> {
+  const distinctJournalIds = await readControlJournalIds(ctx, orgId, controls);
+  if (distinctJournalIds === "OVER_LIMIT") return "OVER_LIMIT";
+  if (distinctJournalIds.size === 0) return null;
+  const voidJournals = await verifiedOpeningVoidJournalIds(ctx, orgId);
+  if (!voidJournals) return "SOURCE_FAMILY_UNSUPPORTED";
+  // Excuse only proved identities; all other source families retain refusal.
+  for (const id of voidJournals) distinctJournalIds.delete(id);
+  if (distinctJournalIds.size === 0) return null;
+
+  if (3 * distinctJournalIds.size <= PROVENANCE_RANGE_BUDGET) {
+    // Each point read asks the transaction for headroom first; running out answers OVER_LIMIT, never a platform error.
+    const requireHeadroom = async () => {
+      if (!(await hasDocumentHeadroom(ctx))) throw new ReadHeadroomExhausted();
+    };
+    const journals = new Map<Id<"journalEntries">, Doc<"journalEntries"> | null>();
+    try {
+      return await evaluateControlProvenance(
+        orgId, distinctJournalIds, family,
+        async (id) => {
+          if (!journals.has(id)) {
+            await requireHeadroom();
+            journals.set(id, await openingDatabase(ctx).get(id));
+          }
+          return journals.get(id) ?? null;
+        },
+        async (id) => {
+          await requireHeadroom();
+          return openingDatabase(ctx).get(id);
+        },
+      );
+    } catch (error) {
+      if (error instanceof ReadHeadroomExhausted) return "OVER_LIMIT";
+      throw error;
+    }
+  }
+
+  const config = SUPPORTED_SOURCE_FAMILIES[family];
+  let docsLeft = PROVENANCE_BATCH_DOC_BUDGET;
+  const journalBatches = await readSourceBatches(ctx, config.journalSourceTypes, docsLeft, (sourceType) =>
+    openingDatabase(ctx).query("journalEntries").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", sourceType)));
+  if (journalBatches === "OVER_LIMIT") return "OVER_LIMIT";
+  docsLeft -= journalBatches.size;
+  const eventBatches = await readSourceBatches(ctx, config.eventSourceTypes, docsLeft, (sourceType) =>
+    openingDatabase(ctx).query("accountingEvents").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", sourceType)));
+  if (eventBatches === "OVER_LIMIT") return "OVER_LIMIT";
+  return evaluateControlProvenance(
+    orgId, distinctJournalIds, family,
+    (id) => Promise.resolve(journalBatches.get(id) ?? null),
+    (id) => Promise.resolve(eventBatches.get(id) ?? null),
+  );
+}
+
+/** Distinct journal ids on the control accounts, or OVER_LIMIT past the shared control-line read limit. */
+async function readControlJournalIds(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  controls: ReadonlySet<Id<"chartOfAccounts">>,
+): Promise<Set<Id<"journalEntries">> | "OVER_LIMIT"> {
+  let remaining = SUPPLIER_PAYABLES_RECON_READ_LIMIT;
+  const distinctJournalIds = new Set<Id<"journalEntries">>();
+  for (const accountId of controls) {
+    const lines = await readBoundedDocuments(
+      ctx,
+      openingDatabase(ctx).query("journalLines").withIndex("by_org_account", (q) => q.eq("orgId", orgId).eq("accountId", accountId)),
+      remaining,
+    );
+    if (lines === "OVER_LIMIT") return "OVER_LIMIT";
+    remaining -= lines.length;
+    // SCRUM-1057 3a: a journal whose control lines are ALL marked manual lines is a recognised family; one unmarked line keeps it.
+    for (const line of lines) if (line.manualJournal !== true) distinctJournalIds.add(line.journalEntryId);
+  }
+  return distinctJournalIds;
+}
+
+/** Every row of `table` for the given indexed source types, or OVER_LIMIT once `budget` documents are exceeded. */
+async function readSourceBatches<Row extends { _id: Id<"journalEntries"> | Id<"accountingEvents"> }>(
+  ctx: OpeningReadCtx,
+  sourceTypes: readonly string[],
+  budget: number,
+  readBatch: (sourceType: string) => AsyncIterable<Row>,
+): Promise<Map<Row["_id"], Row> | "OVER_LIMIT"> {
+  let left = budget;
+  const byId = new Map<Row["_id"], Row>();
+  for (const sourceType of sourceTypes) {
+    const batch = await readBoundedDocuments(ctx, readBatch(sourceType), left);
+    if (batch === "OVER_LIMIT") return "OVER_LIMIT";
+    left -= batch.length;
+    for (const row of batch) byId.set(row._id, row);
+  }
+  return byId;
+}
+async function addSystemAccount(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  accounts: Set<Id<"chartOfAccounts">>,
+  systemKey: SystemKey
+): Promise<void> {
+  const account = await openingDatabase(ctx)
+    .query("chartOfAccounts")
+    .withIndex("by_org_systemKey", (q) => q.eq("orgId", orgId).eq("systemKey", systemKey))
+    .unique();
+  if (account) accounts.add(account._id);
+}
+
+/** One complete, bounded GL read shared by the opening readers in a transaction. Both success and refusal
+ * are cached: every GL period, snapshot, entry and line read checks live headroom and charges the same
+ * document/byte budget. Earlier provenance work therefore cannot leave an unguarded GL scan (R15d). */
+export type SharedGlBalances = (cutoff: number) => ReturnType<typeof getCumulativeBalancesAsOfBounded>;
+
+async function glNetByAccounts(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  cutoff: number,
+  accounts: ReadonlySet<Id<"chartOfAccounts">>,
+  normalSide: "DEBIT" | "CREDIT",
+  shared?: SharedGlBalances,
+): Promise<{ gl: Map<string, number>; manual: Map<string, number> } | "OVER_LIMIT"> {
+  const read = await (shared ? shared(cutoff) : getCumulativeBalancesAsOfBounded(ctx, orgId, cutoff));
+  if (read.status === "OVER_LIMIT") return "OVER_LIMIT";
+  const gl = new Map<string, number>();
+  for (const balance of read.balances) {
+    if (!accounts.has(balance.accountId)) continue;
+    const net = normalSide === "DEBIT" ? balance.debitMinor - balance.creditMinor : balance.creditMinor - balance.debitMinor;
+    gl.set(balance.currency, addBalanceMinor(gl.get(balance.currency) ?? 0, net));
+  }
+  return { gl, manual: manualNetOfBalances(read.balances, accounts, normalSide) };
+}
+
+/** Documents the suspense balance read may scan: one snapshot per period plus the open period's lines. */
+const OPENING_SUSPENSE_READ_LIMIT = 2000;
+
+/** A statement about suspense requires a complete balance. Unknown remains a separate warning. */
+export async function openingSuspenseIsOpen(ctx: OpeningReadCtx, orgId: Id<"organizations">, cutoff: number): Promise<OpeningCheckState> {
+  return verifyOpeningRead(ctx, async guarded => {
+    const account = await openingDatabase(guarded).query("chartOfAccounts")
+      .withIndex("by_org_systemKey", q => q.eq("orgId", orgId).eq("systemKey", SYSTEM_KEYS.OPENING_SUSPENSE)).first();
+    if (!account) return "CLEAR";
+    const gl = await getControlAccountBalancesAsOf(guarded, orgId, [account._id], cutoff, OPENING_SUSPENSE_READ_LIMIT, true);
+    if (gl.status !== "OK") return "UNAVAILABLE";
+    return gl.balances.some(balance => balance.debitMinor !== balance.creditMinor) ? "OPEN" : "CLEAR";
+  }, () => "UNAVAILABLE");
+}
+
+/** Employee Advances asset (GL, debit-normal) vs the unrecovered remainder of every live advance. */
+export async function computeEmployeeAdvancesReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  shared?: SharedGlBalances,
+): Promise<OpeningFamilyReconciliationResult> {
+  return verifyOpeningRead(ctx, guarded => readEmployeeAdvancesReconciliation(guarded, orgId, toDate, shared), () => unavailableFamilyResult("OVER_LIMIT"));
+}
+
+async function readEmployeeAdvancesReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  shared?: SharedGlBalances,
+): Promise<OpeningFamilyReconciliationResult> {
+  const now = Date.now();
+  const cutoff = toDate ?? now;
+  if (await reconciliationDateUnsupported(ctx, orgId, cutoff, now)) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
+  if (await hasQueuedPosting(ctx, orgId)) return unavailableFamilyResult("PENDING_POSTINGS");
+  const rows = await readBoundedDocuments(
+    ctx,
+    openingDatabase(ctx).query("employeeAdvances").withIndex("by_org", (q) => q.eq("orgId", orgId)),
+    SUPPLIER_PAYABLES_RECON_READ_LIMIT,
+  );
+  if (rows === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const subByCurrency = new Map<string, number>();
+  for (const row of rows) {
+    if (row.date > cutoff || row.updatedAt > cutoff) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
+    // A deleted row is no longer a receivable; a written-off one has left the asset. Neither is
+    // clamped away if the GL still carries it — that stays visible as a difference.
+    if (row.isDeleted || row.status === "WRITTEN_OFF") continue;
+    subByCurrency.set(row.currency, (subByCurrency.get(row.currency) ?? 0) + row.amountMinor - row.recoveredMinor);
+  }
+  // The opening writer only allows an advance on the system Employee Advances account (a declared
+  // custom asset account is classified as a supplier recoverable), so that account is the whole control set.
+  const controls = new Set<Id<"chartOfAccounts">>();
+  await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.EMPLOYEE_ADVANCES);
+  const familyRefusal = await controlSourceFamilyRefusal(ctx, orgId, controls, "EMPLOYEE_ADVANCE");
+  if (familyRefusal) return unavailableFamilyResult(familyRefusal);
+  const net = await glNetByAccounts(ctx, orgId, cutoff, controls, "DEBIT", shared);
+  if (net === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
+}
+
+export const employeeAdvancesReconciliation = query({
+  args: { orgId: v.id("organizations"), toDate: v.optional(v.number()) },
+  returns: openingFamilyReconciliationValidator,
+  handler: async (ctx, args) => {
+    try {
+      await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+      await requireFeature(ctx, args.orgId, "accounting");
+      return await computeEmployeeAdvancesReconciliation(ctx, args.orgId, args.toDate);
+    } catch (error) {
+      if (error instanceof ConvexError) throw error;
+      console.error("Employee advances reconciliation failed", error);
+      throw new ConvexError("An unexpected error occurred. Please try again later.");
+    }
+  },
+});
+
+/** Receivable from Suppliers (system and declared opening controls) vs the unrecovered supplier claims. */
+export async function computeSupplierRecoverablesReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  shared?: SharedGlBalances,
+): Promise<OpeningFamilyReconciliationResult> {
+  return verifyOpeningRead(ctx, guarded => readSupplierRecoverablesReconciliation(guarded, orgId, toDate, shared), () => unavailableFamilyResult("OVER_LIMIT"));
+}
+
+async function readSupplierRecoverablesReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  shared?: SharedGlBalances,
+): Promise<OpeningFamilyReconciliationResult> {
+  const now = Date.now();
+  const cutoff = toDate ?? now;
+  if (await reconciliationDateUnsupported(ctx, orgId, cutoff, now)) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
+  if (await hasQueuedPosting(ctx, orgId)) return unavailableFamilyResult("PENDING_POSTINGS");
+  const rows: Array<Doc<"supplierCostRecoveries">> = [];
+  // REVERSED is the one status whose source posting was reversed out of the GL, so it is excluded.
+  for (const status of ["OPEN", "PARTIALLY_RECOVERED", "RECOVERED"] as const) {
+    const batch = await readBoundedDocuments(
+      ctx,
+      openingDatabase(ctx).query("supplierCostRecoveries").withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status)),
+      SUPPLIER_PAYABLES_RECON_READ_LIMIT - rows.length,
+    );
+    if (batch === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+    rows.push(...batch);
+  }
+  const subByCurrency = new Map<string, number>();
+  for (const row of rows) {
+    if (row.createdAt > cutoff || row.updatedAt > cutoff) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
+    subByCurrency.set(row.currency, (subByCurrency.get(row.currency) ?? 0) + row.amountDueMinor - row.amountRecoveredMinor);
+  }
+  const controls = await openingAllocationAccounts(ctx, orgId, RECOVERABLE_OPENING_KINDS);
+  if (!controls) return unavailableFamilyResult("OPENING_SOURCE_UNAVAILABLE");
+  await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS);
+  const familyRefusal = await controlSourceFamilyRefusal(ctx, orgId, controls, "SUPPLIER_RECOVERABLE");
+  if (familyRefusal) return unavailableFamilyResult(familyRefusal);
+  const net = await glNetByAccounts(ctx, orgId, cutoff, controls, "DEBIT", shared);
+  if (net === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
+}
+
+export const supplierRecoverablesReconciliation = query({
+  args: { orgId: v.id("organizations"), toDate: v.optional(v.number()) },
+  returns: openingFamilyReconciliationValidator,
+  handler: async (ctx, args) => {
+    try {
+      await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
+      await requireFeature(ctx, args.orgId, "accounting");
+      return await computeSupplierRecoverablesReconciliation(ctx, args.orgId, args.toDate);
+    } catch (error) {
+      if (error instanceof ConvexError) throw error;
+      console.error("Supplier recoverables reconciliation failed", error);
+      throw new ConvexError("An unexpected error occurred. Please try again later.");
+    }
+  },
+});
+
+function addDatedPartnerMovements(
+  balances: Map<string, number>, movements: readonly Doc<"partnerEquityTransactions">[], cutoff: number,
+): boolean {
+  for (const movement of movements) {
+    if (movement.occurredAt > cutoff) return false;
+    const amountMinor = movement.type === "DRAW" ? -movement.amountMinor : movement.amountMinor;
+    balances.set(movement.currency, (balances.get(movement.currency) ?? 0) + amountMinor);
+  }
+  return true;
+}
+
+/**
+ * Partner equity (GL: capital and declared capital controls, net of drawings) vs the sum of the live
+ * partners' balances. The subledger side is read raw — opening base plus signed movements — and is
+ * deliberately NOT routed through the partner-basis validation: a tampered base must surface as a
+ * difference here, not turn the whole comparison into "unavailable".
+ */
+export async function computePartnerCapitalReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  shared?: SharedGlBalances,
+): Promise<OpeningFamilyReconciliationResult> {
+  return verifyOpeningRead(ctx, guarded => readPartnerCapitalReconciliation(guarded, orgId, toDate, shared), () => unavailableFamilyResult("OVER_LIMIT"));
+}
+
+async function readPartnerCapitalReconciliation(
+  ctx: OpeningReadCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  shared?: SharedGlBalances,
+): Promise<OpeningFamilyReconciliationResult> {
+  const now = Date.now();
+  const cutoff = toDate ?? now;
+  if (await reconciliationDateUnsupported(ctx, orgId, cutoff, now)) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
+  if (await hasQueuedPosting(ctx, orgId)) return unavailableFamilyResult("PENDING_POSTINGS");
+  const orgCurrency = await getOrgCurrencyForReports(ctx, orgId);
+  const partners = await readBoundedDocuments(
+    ctx,
+    openingDatabase(ctx).query("partnerEquity").withIndex("by_org", (q) => q.eq("orgId", orgId)),
+    SUPPLIER_PAYABLES_RECON_READ_LIMIT,
+  );
+  if (partners === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const subByCurrency = new Map<string, number>();
+  const add = (currency: string, minor: number) => subByCurrency.set(currency, (subByCurrency.get(currency) ?? 0) + minor);
+  for (const partner of partners) {
+    if (partner.isDeleted) continue;
+    add(orgCurrency, partner.openingBalanceMinor ?? toMinorUnits(partner.currentBalance ?? 0, orgCurrency));
+    const movements = await readBoundedDocuments(
+      ctx,
+      openingDatabase(ctx)
+        .query("partnerEquityTransactions")
+        .withIndex("by_org_partner_time", (q) => q.eq("orgId", orgId).eq("partnerId", partner._id)),
+      SUPPLIER_PAYABLES_RECON_READ_LIMIT,
+    );
+    if (movements === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+    if (!addDatedPartnerMovements(subByCurrency, movements, cutoff)) return unavailableFamilyResult("AS_OF_DATE_UNSUPPORTED");
+  }
+  const controls = await openingAllocationAccounts(ctx, orgId, CAPITAL_OPENING_KINDS);
+  if (!controls) return unavailableFamilyResult("OPENING_SOURCE_UNAVAILABLE");
+  await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.PARTNER_CAPITAL);
+  // Draws debit Partner Drawings, a separate account that lowers each partner's balance.
+  await addSystemAccount(ctx, orgId, controls, SYSTEM_KEYS.PARTNER_DRAWINGS);
+  const net = await glNetByAccounts(ctx, orgId, cutoff, controls, "CREDIT", shared);
+  if (net === "OVER_LIMIT") return unavailableFamilyResult("OVER_LIMIT");
+  const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+  return { ...(await withOpeningDifferenceReport(ctx, orgId, combined)), status: "AVAILABLE" };
+}
+
+export const partnerCapitalReconciliation = query({
+  args: { orgId: v.id("organizations"), toDate: v.optional(v.number()) },
+  returns: openingFamilyReconciliationValidator,
+  handler: async (ctx, args) => {
+    try {
+      await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+      await requireFeature(ctx, args.orgId, "accounting");
+      return await computePartnerCapitalReconciliation(ctx, args.orgId, args.toDate);
+    } catch (error) {
+      if (error instanceof ConvexError) throw error;
+      console.error("Partner capital reconciliation failed", error);
+      throw new ConvexError("An unexpected error occurred. Please try again later.");
+    }
+  },
+});
+/**
+ * SCRUM-869 (S2, owner ruling SCRUM-869#c23881, design c23880). The supplier RECEIVABLES subledger
+ * reconciled to GL 1240 (Receivable from Suppliers), per currency.
+ *
+ * Subledger = the signed open balance of every non-CANCELLED margin receivable
+ * (`vehicleSupplierReceivables`) plus every non-REVERSED cost recovery (`supplierCostRecoveries`):
+ * both post to 1240 (recognition debits, receipt credits). The deposit retained against commission
+ * credits 1240 too; the receivable is seeded with it (`alreadyReceivedAmount`), so it is inside
+ * `amountReceived`.
+ *
+ * Established practice (ACCA FA1 examiner's report, September 2019-August 2020, example 1):
+ * https://www.accaglobal.com/content/dam/acca/global/PDF-students/fia/examreports/FA1/FA1%20examiners%20report%20spet-19-aug20.pdf
+ * The subledger and GL control account are independent sides. This report compares per currency, and the reconciling
+ * difference is reported and investigated, never silently adjusted or posted. Rows that cannot be
+ * attributed to a supplier stay in the total and are shown separately (the Unlinked bucket) so a
+ * per-supplier view can never add up to less than the control account without saying why.
+ *
+ * Report-only (OQ-10): a difference is displayed, never posted, and period close does not read this.
+ * Nothing is stored: every figure is derived from the rows on each call.
+ */
+export type SupplierReceivablesUnavailableReason =
+  | "OVER_LIMIT"
+  | "PENDING_POSTINGS"
+  | "OPENING_SOURCE_UNAVAILABLE"
+  /** `toDate` is earlier than now: the subledger cannot be read as of a past date (see below). */
+  | "AS_OF_DATE_UNSUPPORTED"
+  /** `toDate` is NaN or infinite (`v.number()` accepts both): it is not a date, so it is not read as a cutoff. */
+  | "INVALID_AS_OF_DATE"
+  /**
+   * A control account has a posting dated after the cutoff (a sale or expense may be dated up to ten days
+   * ahead). The subledger is the rows' current state, which already includes what that posting belongs to,
+   * so the GL as of the cutoff and the subledger are not the same moment: neither "reconciled" nor a
+   * difference would be true.
+   */
+  | "ACTIVITY_AFTER_CUTOFF"
+  /** A stored journal reference points at a missing entry or another organization's (SCRUM-889): the GL cannot be trusted. */
+  | "INCONSISTENT_REFERENCE";
+
+const SUPPLIER_RECEIVABLES_GL_LABEL = {
+  en: "GL 1240 and declared opening supplier recovery control accounts",
+  ar: "حساب الأستاذ العام 1240 وحسابات الرقابة المعلنة لمبالغ الموردين القابلة للاسترداد الافتتاحية",
+};
+
+export type SupplierReceivablesReconciliationResult = Omit<GlVsSubledgerResult, "byCurrency"> & {
+  glBalanceLabel: { en: string; ar: string };
+  byCurrency: Record<
+    string,
+    GlVsSubledgerResult["byCurrency"][string] & {
+      /** Open margin receivables (minor units, signed). */
+      marginMinor: number;
+      /** Open supplier-borne cost recoveries (minor units, signed). */
+      recoveryMinor: number;
+      /** Rows with supplierId, or id-less rows with a real supplier name. */
+      linkedMinor: number;
+      /** Rows without supplierId whose name is blank or the "Unknown supplier" default. */
+      unlinkedMinor: number;
+    }
+  >;
+  status: "AVAILABLE" | "UNAVAILABLE";
+  unavailableReason?: SupplierReceivablesUnavailableReason;
+  /** True only when every source was read in full; UNAVAILABLE is never complete. */
+  complete: boolean;
+  rowsRead?: { receivables: number; recoveries: number };
+};
+
+/**
+ * How much one supplier-receivables reconciliation may read before it says UNAVAILABLE (OVER_LIMIT).
+ * Convex allows one query or mutation function (https://docs.convex.dev/production/state/limits):
+ *   - 32,000 documents scanned (documents dropped by a filter still count), and
+ *   - 4,096 index ranges, counting every `db.get` and every `db.query`.
+ * (The A/P figure's comment cites a 16,384-document ceiling; that is not Convex's limit.)
+ *
+ * Each source has its own cap, so a truncated read is refused rather than summed:
+ *   rows              margin receivables and cost recoveries, each on its own, all statuses together.
+ *                     Plain indexed queries: they spend documents, not ranges.
+ *   inFlight          each of the PENDING outbox rows, the FAILED outbox rows and the two pending-draft
+ *                     lists. A queued reversal needs one `db.get` of the event it reverses, so this also
+ *                     bounds those reads (at most two lists of originals).
+ *   gl                every document the GL read touches: periods, snapshots, and on the journal-line path
+ *                     the lines and one `db.get` per parent entry.
+ *   openingRecoveries OPENING cost recoveries, each of which re-verifies its opening draft (a scan of up
+ *                     to 100 drafts, a journal probe, up to 200 lines and a few `db.get`s).
+ * Discovery has a constant allowance (SUPPLIER_GL_DISCOVERY_LIMITS) that must still fit after reserving
+ * actual subledger counts, actual opening proofs, and the full in-flight/GL caps. It reads identities,
+ * not history: cutover journals, retained opening headers, the opening journal's lines and the chart's
+ * ASSET accounts. It never scans the organization's journal lines, so its cost does not grow with age.
+ * `supplierReceivablesReconWorstCase` includes the refusal sentinel. Opening proof allowances
+ * come from openingRecoveryBasis / requireOpeningSettlementBasis, with headroom.
+ */
+export const SUPPLIER_RECEIVABLES_RECON_LIMITS = { rows: 4000, inFlight: 400, gl: 2400, openingRecoveries: 25 } as const;
+// Includes independent declared-account verification and row verification. The request-local
+// reader shares parent drafts and journal lines; the additional journal-provenance scan is bounded.
+// Per opening row: declaration basis <=105 documents, recovery basis <=105,
+// recovery parent-reference inventory <=101. Shared parent + 201 lines are reserved once.
+const OPENING_ROW_DOCUMENT_ALLOWANCE = 320;
+const OPENING_SHARED_DOCUMENT_ALLOWANCE = 202;
+const OPENING_ROW_RANGE_ALLOWANCE = 24;
+const SUPPLIER_GL_DISCOVERY_LIMITS = { documents: 1000, ranges: 160 } as const;
+// Chart-class coverage reads the ASSET accounts once (<= 100 documents) and probes each custom one that
+// is not already compared with two one-row ranges (<= 30 accounts = 60 ranges and 60 documents).
+const SUPPLIER_CLASS_COVERAGE_LIMITS = { assetAccounts: 100, probedAccounts: 30 } as const;
+const SUPPLIER_RECON_DOCUMENT_BUDGET = 31_900;
+export const CONVEX_DOCUMENTS_SCANNED_LIMIT = 32_000;
+export const CONVEX_INDEX_RANGES_LIMIT = 4_096;
+
+function supplierReceivablesReservedReads(limits: {
+  rows: number; inFlight: number; gl: number; openingRecoveries: number;
+}): { documents: number; ranges: number } {
+  const outbox = 2 * (limits.inFlight + 1);
+  const originals = 2 * limits.inFlight; // one db.get per reversed event
+  const drafts = 2 * (limits.inFlight + 1) + 1; // manual + opening drafts, and the control account
+  const rows = 2 * (limits.rows + 1);
+  const referenceDrafts = 101;
+  const opening = limits.openingRecoveries * OPENING_ROW_DOCUMENT_ALLOWANCE + OPENING_SHARED_DOCUMENT_ALLOWANCE;
+  const openingAccounts = 1 + limits.openingRecoveries;
+  const glDocuments = limits.gl + 1 + openingAccounts;
+  // Source identity adds a 101-journal probe to the existing 101-header inventory.
+  // All further discovery queries/gets share hard document and range budgets.
+  const documents = outbox + originals + drafts + rows + 1 + referenceDrafts + opening + glDocuments + 101;
+  const ranges =
+    2 /* outbox */ + originals + 3 /* drafts */ + 4 + 3 /* statuses of both subledgers */ + 1 /* control account */ +
+    1 /* opening references */ + limits.openingRecoveries * OPENING_ROW_RANGE_ALLOWANCE +
+    2 /* periods, future-entry probe */ + 3 * openingAccounts /* snapshots, later-line probe, lines */ + limits.gl /* parent entries */ +
+    1 /* source identity journals */;
+  return { documents, ranges };
+}
+
+export function supplierReceivablesReconWorstCase(limits: {
+  rows: number; inFlight: number; gl: number; openingRecoveries: number;
+}): { documents: number; ranges: number } {
+  const reserved = supplierReceivablesReservedReads(limits);
+  return {
+    documents: Math.max(SUPPLIER_RECON_DOCUMENT_BUDGET,
+      reserved.documents + SUPPLIER_GL_DISCOVERY_LIMITS.documents) + 1,
+    ranges: reserved.ranges + SUPPLIER_GL_DISCOVERY_LIMITS.ranges,
+  };
+}
+
+/** Exhaustive over each status union, so a new status fails typecheck until it is classified. */
+const SUPPLIER_RECEIVABLE_STATUS_CARRIES_BALANCE = {
+  OPEN: true,
+  PARTIALLY_PAID: true,
+  PAID: true,
+  DISPUTED: true,
+  CANCELLED: false,
+} satisfies Record<Doc<"vehicleSupplierReceivables">["status"], boolean>;
+const SUPPLIER_COST_RECOVERY_STATUS_CARRIES_BALANCE = {
+  OPEN: true,
+  PARTIALLY_RECOVERED: true,
+  RECOVERED: true,
+  REVERSED: false,
+} satisfies Record<Doc<"supplierCostRecoveries">["status"], boolean>;
+const statusesCarryingBalance = <S extends string>(map: Record<S, boolean>): S[] =>
+  (Object.keys(map) as S[]).filter((status) => map[status]);
+
+const SUPPLIER_RECEIVABLE_AFFECTING_EVENT_TYPES: ReadonlySet<string> = new Set(
+  Object.entries(SUPPLIER_RECEIVABLE_AFFECTING_BY_EVENT_TYPE)
+    .filter(([, affects1240]) => affects1240)
+    .map(([eventType]) => eventType)
+);
+
+/** Stored identity takes precedence; legacy and opening rows without an id retain the name rule. */
+function isUnlinkedSupplier(row: Pick<Doc<"vehicleSupplierReceivables">, "supplierId" | "sourcedFromName">): boolean {
+  if (row.supplierId !== undefined) return false;
+  const normalized = (row.sourcedFromName ?? "").trim().toLowerCase();
+  return normalized === "" || normalized === "unknown supplier";
+}
+
+class SupplierGlDiscoveryRefusal extends Error {
+  constructor(readonly reason: "OVER_LIMIT" | "OPENING_SOURCE_UNAVAILABLE") {
+    super(reason);
+  }
+}
+
+/** Discover the comparison from durable GL sources, never from surviving subledger/allocation rows.
+ * Coverage is independent of the opening journal and its header: the chart's custom ASSET accounts are
+ * probed for GL evidence, so an account omitted from both cannot hide a surviving balance. The read
+ * follows the chart, not the organization's journal history. Balances still come from the
+ * snapshot-aware GL reader; these reads establish account identity, not a second balance. */
+async function discoverSupplierReceivableGlAccounts(
+  ctx: QueryCtx, orgId: Id<"organizations">, cutoff: number, maxAccounts: number,
+  reservation: Parameters<typeof supplierReceivablesReservedReads>[0],
+) {
+  const source = await loadOpeningSourceIdentity(ctx, orgId);
+  const refuse = () => { throw new SupplierGlDiscoveryRefusal("OPENING_SOURCE_UNAVAILABLE"); };
+  if (source.status === "UNAVAILABLE") refuse();
+  const openingProofs = Math.max(reservation.openingRecoveries,
+    source.parent?.allocations?.filter(row => row.kind === "SUPPLIER_RECOVERABLE").length ?? 0);
+  if (openingProofs >= maxAccounts) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+  const reserved = supplierReceivablesReservedReads({ ...reservation, openingRecoveries: openingProofs });
+  // Missing allocations can leave more discovered controls than surviving proofs.
+  // Reserve the maximum compared-account allowance even on that corruption path.
+  const available = SUPPLIER_RECON_DOCUMENT_BUDGET - reserved.documents - (maxAccounts - 1 - openingProofs);
+  if (available < SUPPLIER_GL_DISCOVERY_LIMITS.documents) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+  // Discovery reads identities (cutover journals, retained headers, the opening journal's lines, the
+  // chart's asset accounts and one-row probes), never history, so its allowance is a constant and the
+  // worst-case arithmetic below is true rather than an upper bound that borrowed ~10k more documents.
+  const documentLimit = SUPPLIER_GL_DISCOVERY_LIMITS.documents;
+  let documents = 0;
+  let ranges = 0;
+  const chargeRange = () => {
+    if (++ranges > SUPPLIER_GL_DISCOVERY_LIMITS.ranges) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+  };
+  const chargeDocuments = (count: number) => {
+    documents += count;
+    if (documents > documentLimit) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+  };
+  const readRows = async <T>(query: { take: (count: number) => Promise<T[]> }, maxRows?: number): Promise<T[]> => {
+    chargeRange();
+    const remaining = documentLimit - documents + 1;
+    const rows = await query.take(maxRows === undefined ? remaining : Math.min(maxRows, remaining));
+    chargeDocuments(rows.length);
+    return rows;
+  };
+  const accounts = new Map<Id<"chartOfAccounts">, Doc<"chartOfAccounts"> | null>();
+  const readAccount = async (id: Id<"chartOfAccounts">) => {
+    if (!accounts.has(id)) {
+      chargeRange();
+      const account = await ctx.db.get(id);
+      chargeDocuments(1);
+      accounts.set(id, account);
+    }
+    return accounts.get(id) ?? null;
+  };
+  const controlAccounts = new Set<Id<"chartOfAccounts">>();
+  const subledgerAccounts = new Set<Id<"chartOfAccounts">>();
+  const addControl = (id: Id<"chartOfAccounts">, effectiveDate: number) => {
+    controlAccounts.add(id);
+    if (controlAccounts.size > maxAccounts) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+    if (effectiveDate <= cutoff) subledgerAccounts.add(id);
+  };
+  const canonical = await ctx.db.query("chartOfAccounts")
+    .withIndex("by_org_systemKey", q => q.eq("orgId", orgId).eq("systemKey", SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS)).unique();
+  if (canonical) addControl(canonical._id, Number.NEGATIVE_INFINITY);
+
+  const voidJournals = await verifiedOpeningVoidJournalIds(ctx, orgId, {
+    range: chargeRange, documents: chargeDocuments,
+  });
+  if (!voidJournals) refuse();
+
+  // Reversed or malformed cutover journals cannot disappear behind ABSENT, even if their rows were lost.
+  const cutovers = await readRows(ctx.db.query("journalEntries")
+    .withIndex("by_org_source", q => q.eq("orgId", orgId).eq("sourceType", "cutover")));
+  if (cutovers.some(journal => (journal.status === "POSTED" || journal.status === "REVERSED") &&
+    journal._id !== source.journal?._id && !voidJournals?.has(journal._id))) refuse();
+
+  // Reset retains headers but deletes chart and journal authority. Prove retirement from those
+  // identities; ABSENT alone would also accept a current journal that was accidentally deleted.
+  for (const header of source.headers) {
+    if (header._id === source.parent?._id) continue;
+    if (header.journalEntryId) {
+      chargeRange();
+      const journal = await ctx.db.get(header.journalEntryId);
+      chargeDocuments(1);
+      if (journal) refuse();
+    }
+    const references = new Set([...header.lines.map(line => line.accountId),
+      ...(header.allocations ?? []).map(allocation => allocation.accountId)]);
+    // Reference-only legacy headers still participate in the recovery-id contradiction check
+    // below. They declare no journal/account authority to retire. A formerly linked header with
+    // erased account evidence cannot establish retirement.
+    if (references.size === 0 && header.journalEntryId) refuse();
+    for (const id of references) {
+      if (await readAccount(id)) refuse();
+      // Account/journal metadata loss is not proof that reset removed the GL. Probe both
+      // consumers' evidence, including closed-period snapshots and zero-net orphan rows.
+      const lines = await readRows(ctx.db.query("journalLines")
+        .withIndex("by_org_account", q => q.eq("orgId", orgId).eq("accountId", id)), 1);
+      const snapshots = await readRows(ctx.db.query("accountBalanceSnapshots")
+        .withIndex("by_org_account_currency_period_shard", q => q.eq("orgId", orgId).eq("accountId", id)), 1);
+      if (lines.length > 0 || snapshots.length > 0) refuse();
+    }
+  }
+
+  if (source.status === "AVAILABLE") {
+    const lines = await readRows(ctx.db.query("journalLines")
+      .withIndex("by_journal_entry", q => q.eq("journalEntryId", source.journal._id)));
+    if (lines.length === 0 || lines.length !== source.parent.lines.length) refuse();
+    // A surviving counterpart is not proof of a complete journal. Prove the
+    // retained header's exact account/amount multiset before discovering controls.
+    // Amounts still come exclusively from the snapshot-aware balance consumer.
+    const remainingLines = [...source.parent.lines];
+    let journalDebit = 0;
+    let journalCredit = 0;
+    for (const line of lines) {
+      journalDebit += line.debitMinor;
+      journalCredit += line.creditMinor;
+      const match = remainingLines.findIndex(expected => expected.accountId === line.accountId &&
+        expected.debitMinor === line.debitMinor && expected.creditMinor === line.creditMinor);
+      if (match < 0 || line.currency !== source.journal.currency ||
+        line.accountingDate !== source.journal.accountingDate) refuse();
+      remainingLines.splice(match, 1);
+      const account = await readAccount(line.accountId);
+      if (line.orgId !== orgId || !account || account.orgId !== orgId) refuse();
+      // This classifies posted identities, not permission to post: recognize custom partner
+      // equity as outside A/R even if its allocation metadata is lost. Supplier controls still
+      // come from the actual asset-account lines, independently of all allocations.
+      const policy = account ? openingPolicyForAccount(account, true) : undefined;
+      if (!policy || policy === "UNSUPPORTED") refuse();
+      if (account && policy === "SUPPLIER_RECOVERABLE") {
+        addControl(account._id, source.journal.accountingDate);
+      }
+    }
+    // A posted journal balances by construction. A retained set that does not has lost a leg,
+    // whatever the header says; no snapshot is needed to see it.
+    if (!Number.isSafeInteger(journalDebit) || !Number.isSafeInteger(journalCredit) || journalDebit !== journalCredit) refuse();
+  }
+
+  // Independent account-class coverage (SCRUM-869 r5 H2, M1). Everything above starts from records an
+  // actor can alter together: the posted opening journal and its retained header can be edited to agree
+  // with each other, and the recovery-family journals only name accounts through their own lines.
+  // What cannot be edited away with them is the chart itself: the product classifies every custom
+  // ASSET account as a supplier-recoverable account (`openingPolicyForAccount`, the one authority the
+  // opening writer uses) and the GL consumer still holds that account's lines and closed-period
+  // snapshots. So read the chart's ASSET accounts through `by_org_type`, and refuse when a
+  // supplier-recoverable-class account carries any GL evidence yet is not among the compared accounts.
+  // The cost follows the chart (a bounded handful of accounts, two one-row probes per custom asset
+  // account), never the organization's journal history: it replaces a scan of every journal line that
+  // went OVER_LIMIT permanently at ~26.7k lines and could pass 16 MiB of descriptions first.
+  // Stated limit: this class check does not read the recovery-family journals themselves, so a family
+  // leg moved onto a non-ASSET custom account is not caught here (it still shows as a displayed
+  // difference when the subledger disagrees). Reading the families again would need an indexed family
+  // tag on journalLines, a schema decision recorded in docs/architecture/scrum869-s2-discovery-remediation.md.
+  const assets = await readRows(ctx.db.query("chartOfAccounts")
+    .withIndex("by_org_type", q => q.eq("orgId", orgId).eq("type", "ASSET")), SUPPLIER_CLASS_COVERAGE_LIMITS.assetAccounts + 1);
+  if (assets.length > SUPPLIER_CLASS_COVERAGE_LIMITS.assetAccounts) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+  let probed = 0;
+  for (const account of assets) {
+    accounts.set(account._id, account);
+    if (account.orgId !== orgId) refuse();
+    if (controlAccounts.has(account._id)) continue;
+    if (openingPolicyForAccount(account, false) !== "SUPPLIER_RECOVERABLE") continue;
+    if (++probed > SUPPLIER_CLASS_COVERAGE_LIMITS.probedAccounts) throw new SupplierGlDiscoveryRefusal("OVER_LIMIT");
+    // Existence of either GL storage path, not a net total: zero-net residue is evidence too. Part 3a: only NON-manual
+    // evidence counts (a line without the mark, a snapshot row that is not `manualOnly`); same two one-row ranges.
+    const lines = await readRows(ctx.db.query("journalLines")
+      .withIndex("by_org_account_manual_date", q => q.eq("orgId", orgId).eq("accountId", account._id).eq("manualJournal", undefined)), 1);
+    const snapshots = await readRows(ctx.db.query("accountBalanceSnapshots")
+      .withIndex("by_org_account_manual_only", q => q.eq("orgId", orgId).eq("accountId", account._id).eq("manualOnly", undefined)), 1);
+    if (lines.length > 0 || snapshots.length > 0) refuse();
+  }
+  return { controlAccounts, subledgerAccounts, source };
+}
+
+export async function computeSupplierReceivablesReconciliation(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined,
+  opts: { readLimit?: number } = {}
+): Promise<SupplierReceivablesReconciliationResult> {
+  // `opts.readLimit` (tests) applies one figure to every source; the default is the derived budget.
+  const limits = opts.readLimit === undefined
+    ? SUPPLIER_RECEIVABLES_RECON_LIMITS
+    : { ...SUPPLIER_RECEIVABLES_RECON_LIMITS, rows: opts.readLimit, inFlight: opts.readLimit, gl: opts.readLimit };
+  const unavailable = (unavailableReason: SupplierReceivablesUnavailableReason): SupplierReceivablesReconciliationResult => ({
+    glBalanceLabel: SUPPLIER_RECEIVABLES_GL_LABEL,
+    currencies: [],
+    byCurrency: {},
+    isReconciled: false,
+    status: "UNAVAILABLE",
+    unavailableReason,
+    complete: false,
+  });
+
+  // 0. One cutoff for both sides (SCRUM-858 F1). The GL can be read as of any date, but the subledger
+  // only as it is now: a margin receivable keeps a running `amountReceived` with no receipt dates, and
+  // the dates of the other facts are not the GL's accounting dates. Rebuilding it at a past date would
+  // be a guess, and comparing a past GL with today's rows can hide a real error behind a row created
+  // after the cutoff, or invent a difference from one. So a past `toDate` is refused, not approximated.
+  // `v.number()` accepts NaN and the infinities, and `NaN < now` is false: without this check NaN would
+  // pass the guard below and be used as a cutoff. A non-finite value is not a date, so it is refused.
+  if (toDate !== undefined && !Number.isFinite(toDate)) return unavailable("INVALID_AS_OF_DATE");
+  const now = Date.now();
+  if (toDate !== undefined && toDate < now) return unavailable("AS_OF_DATE_UNSUPPORTED");
+
+  // 1. Postings still in flight: the GL side is about to move, so a comparison now is not the truth.
+  const outbox = await Promise.all(
+      (["PENDING", "FAILED"] as const).map((status) =>
+        ctx.db
+          .query("pendingAccountingEvents")
+          .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+          .take(limits.inFlight + 1)
+      )
+  );
+  const [queued, failed] = outbox;
+  if (queued.length > limits.inFlight || failed.length > limits.inFlight) return unavailable("OVER_LIMIT");
+  if (await hasPendingAffectingPosting(ctx, [...queued, ...failed], SUPPLIER_RECEIVABLE_AFFECTING_EVENT_TYPES)) {
+    return unavailable("PENDING_POSTINGS");
+  }
+
+  // 2. Both subledgers under one shared bound. Status is a label, not the balance.
+  const receivables: Array<Doc<"vehicleSupplierReceivables">> = [];
+  for (const status of statusesCarryingBalance(SUPPLIER_RECEIVABLE_STATUS_CARRIES_BALANCE)) {
+    const budget = limits.rows - receivables.length;
+    const batch = await ctx.db
+      .query("vehicleSupplierReceivables")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+      .take(budget + 1);
+    if (batch.length > budget) return unavailable("OVER_LIMIT");
+    receivables.push(...batch);
+  }
+  const recoveries: Array<Doc<"supplierCostRecoveries">> = [];
+  for (const status of statusesCarryingBalance(SUPPLIER_COST_RECOVERY_STATUS_CARRIES_BALANCE)) {
+    const budget = limits.rows - recoveries.length;
+    const batch = await ctx.db
+      .query("supplierCostRecoveries")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
+      .take(budget + 1);
+    if (batch.length > budget) return unavailable("OVER_LIMIT");
+    recoveries.push(...batch);
+  }
+  // Each OPENING recovery re-verifies its opening draft with reads of its own (see the limits above), so
+  // their number is capped before the first one is verified, not discovered by running into Convex's limit.
+  if (recoveries.filter((row) => row.origin === "OPENING").length > limits.openingRecoveries) return unavailable("OVER_LIMIT");
+
+  // Signed open balance in minor units, NOT clamped: an over-received row is a real negative that
+  // the GL carries. The subledger side is the current state of the rows and `toDate` is not in the
+  // past (step 0), so both sides are read at the same moment.
+  const margin = new Map<string, number>();
+  const recovery = new Map<string, number>();
+  const linked = new Map<string, number>();
+  const unlinked = new Map<string, number>();
+  const add = (map: Map<string, number>, currency: string, minor: number) =>
+    map.set(currency, (map.get(currency) ?? 0) + minor);
+  // The accounts whose later-dated postings would make the comparison mixed: 1240 and declared opening
+  // accounts in force by the cutoff, including those whose recovery row was lost. An opening dated after the cutoff is on
+  // neither side, so its own account may hold lines dated after the cutoff without any mismatch.
+  const cutoff = toDate ?? now;
+  let discovered;
+  try {
+    discovered = await discoverSupplierReceivableGlAccounts(ctx, orgId, cutoff, 1 + limits.openingRecoveries, {
+      ...limits, rows: Math.max(receivables.length, recoveries.length),
+      openingRecoveries: recoveries.filter(row => row.origin === "OPENING").length,
+    });
+  } catch (error) {
+    if (error instanceof SupplierGlDiscoveryRefusal) return unavailable(error.reason);
+    throw error;
+  }
+  const { controlAccounts, subledgerAccounts, source } = discovered;
+  const declarations = (source.parent?.allocations ?? [])
+    .filter(allocation => allocation.kind === "SUPPLIER_RECOVERABLE")
+    .map(allocation => ({ draftId: source.parent!._id, rowKey: allocation.rowKey }));
+  if (declarations.length > limits.openingRecoveries) return unavailable("OVER_LIMIT");
+  const openingReader = createOpeningSettlementReader(ctx, orgId);
+  const openingReferences = new Set(source.headers.flatMap((draft) =>
+    (draft.allocationResults ?? []).flatMap((result) => "recoveryId" in result ? [result.recoveryId] : []),
+  ));
+  for (const ref of declarations) {
+    try {
+      const basis = await requireOpeningSettlementBasis(ctx, orgId, ref, "SUPPLIER_RECOVERABLE", openingReader);
+      if (!controlAccounts.has(basis.accountId)) return unavailable("OPENING_SOURCE_UNAVAILABLE");
+    } catch {
+      return unavailable("OPENING_SOURCE_UNAVAILABLE");
+    }
+  }
+  const drafts = await pendingControlAccountDraftState(ctx, orgId, limits.inFlight, SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS, controlAccounts);
+  if (drafts === "OVER_LIMIT") return unavailable("OVER_LIMIT");
+  if (drafts === "PENDING") return unavailable("PENDING_POSTINGS");
+
+  for (const row of receivables) {
+    const openMinor = toMinorUnits(row.amountDue, row.currency) - toMinorUnits(row.amountReceived ?? 0, row.currency);
+    add(margin, row.currency, openMinor);
+    add(isUnlinkedSupplier(row) ? unlinked : linked, row.currency, openMinor);
+  }
+  for (const row of recoveries) {
+    if (row.origin !== "OPENING") {
+      // A native row is recognised by the same transaction as its expense posting, so it needs no basis.
+      // It must still not be claimed by a POSTED opening draft (the integrity check A/P applies to every
+      // payable): one read of the drafts serves all native rows.
+      if (openingReferences.has(row._id)) return unavailable("OPENING_SOURCE_UNAVAILABLE");
+    }
+    if (row.origin === "OPENING") {
+      // An opening recovery needs its basis verified (a bounded draft scan each).
+      let basis;
+      try {
+        basis = await openingRecoveryBasis(ctx, orgId, row, openingReader);
+      } catch {
+        return unavailable("OPENING_SOURCE_UNAVAILABLE");
+      }
+      if (!basis) return unavailable("OPENING_SOURCE_UNAVAILABLE");
+      if (!controlAccounts.has(basis.accountId)) return unavailable("OPENING_SOURCE_UNAVAILABLE");
+      if (basis.asOfDate > cutoff) continue;
+      subledgerAccounts.add(basis.accountId);
+    }
+    const openMinor = row.amountDueMinor - row.amountRecoveredMinor;
+    add(recovery, row.currency, openMinor);
+    add(isUnlinkedSupplier(row) ? unlinked : linked, row.currency, openMinor);
+  }
+
+  const subByCurrency = new Map<string, number>();
+  for (const map of [margin, recovery]) {
+    for (const [currency, minor] of map) subByCurrency.set(currency, (subByCurrency.get(currency) ?? 0) + minor);
+  }
+  for (const [currency, minor] of subByCurrency) {
+    if (minor === 0) subByCurrency.delete(currency);
+  }
+
+  try {
+    // 1240 is debit-normal: its balance is debits minus credits.
+    const glByCurrency = new Map<string, number>();
+    // Only the control accounts are read, through account-first indexes, and every document read is
+    // counted against `limits.gl`; past it the comparison is refused rather than summed from a partial read.
+    const gl = await getControlAccountBalancesAsOf(ctx, orgId, [...controlAccounts], cutoff, limits.gl);
+    if (gl.status === "OVER_LIMIT") return unavailable("OVER_LIMIT");
+    if (gl.status === "INCONSISTENT_REFERENCE") return unavailable("INCONSISTENT_REFERENCE");
+    // SCRUM-869 r3 H1. The subledger is the rows' current state; a sale or expense may be dated up to ten days
+    // ahead, so its row can exist now while its GL line lies after the cutoff (or the reverse). Summing the
+    // GL only to the cutoff would then compare two different moments and could print "reconciled" over a real
+    // error, or a difference that is only timing. The subledger cannot be rebuilt at the cutoff (a receipt
+    // carries no date), so this is refused rather than approximated.
+    // SCRUM-1057 D5: later lines that all belong to PROVEN manual journals are named, not refused (they move no row).
+    const laterActivity = await laterActivityVerdict(ctx, { orgId, accountsWithLaterLines: gl.accountsWithLaterLines, subledgerAccounts, cutoff });
+    if (laterActivity !== "OK") return unavailable(laterActivity);
+    for (const balance of gl.balances) {
+      glByCurrency.set(balance.currency, addBalanceMinor(glByCurrency.get(balance.currency) ?? 0, addBalanceMinor(balance.debitMinor, -balance.creditMinor)));
+    }
+
+    const combined = combineGlAndSubledger(glByCurrency, subByCurrency, manualNetOfBalances(gl.balances, controlAccounts, "DEBIT"));
+    return {
+      ...combined,
+      glBalanceLabel: SUPPLIER_RECEIVABLES_GL_LABEL,
+      byCurrency: Object.fromEntries(
+        combined.currencies.map((currency) => [
+          currency,
+          {
+            ...combined.byCurrency[currency],
+            marginMinor: margin.get(currency) ?? 0,
+            recoveryMinor: recovery.get(currency) ?? 0,
+            linkedMinor: linked.get(currency) ?? 0,
+            unlinkedMinor: unlinked.get(currency) ?? 0,
+          },
+        ])
+      ),
+      status: "AVAILABLE",
+      complete: true,
+      rowsRead: { receivables: receivables.length, recoveries: recoveries.length },
+    };
+  } catch (error) {
+    if (isUnsafeBalanceError(error)) return unavailable("OVER_LIMIT");
+    throw error;
+  }
+}
+
+export const supplierReceivablesReconciliation = query({
+  args: { orgId: v.id("organizations"), toDate: v.optional(v.number()) },
+  returns: v.object({
+    glBalanceLabel: v.object({ en: v.string(), ar: v.string() }),
+    currencies: v.array(v.string()),
+    byCurrency: v.record(v.string(), v.object({
+      ...reconciledCurrencyFields,
+      marginMinor: v.number(), recoveryMinor: v.number(), linkedMinor: v.number(), unlinkedMinor: v.number(),
+    })),
+    isReconciled: v.boolean(),
+    status: v.union(v.literal("AVAILABLE"), v.literal("UNAVAILABLE")),
+    unavailableReason: v.optional(v.union(
+      v.literal("OVER_LIMIT"), v.literal("PENDING_POSTINGS"), v.literal("OPENING_SOURCE_UNAVAILABLE"),
+      v.literal("AS_OF_DATE_UNSUPPORTED"), v.literal("INVALID_AS_OF_DATE"), v.literal("ACTIVITY_AFTER_CUTOFF"),
+      v.literal("INCONSISTENT_REFERENCE"),
+    )),
+    complete: v.boolean(),
+    rowsRead: v.optional(v.object({ receivables: v.number(), recoveries: v.number() })),
+  }),
+  handler: async (ctx, args) => {
+    try {
+      await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
+      await requireFeature(ctx, args.orgId, "accounting");
+      return await computeSupplierReceivablesReconciliation(ctx, args.orgId, args.toDate);
+    } catch (error) {
+      // Deliberate application refusals have structured codes. Conversion errors can also be
+      // ConvexErrors, but their free-text payloads contain internal data and must not escape.
+      if (error instanceof ConvexError && typeof error.data === "object" && error.data !== null && "code" in error.data) throw error;
+      console.error("Supplier receivables reconciliation failed", error);
+      throw new ConvexError("An unexpected error occurred. Please try again later.");
+    }
+  },
+});
 /**
  * What the dealership still owes on a reservation deposit, row by row.
  *
@@ -956,32 +2631,254 @@ async function outstandingDepositMinor(
   return outstanding;
 }
 
-export async function computeCustomerDepositsReconciliation(
+/**
+ * SCRUM-858 S1 (owner ruling 2026-10-28, c23884): a deposit-liability difference in an organization
+ * that has an opening balance is REPORTED under the owner's label. Nothing here writes: no journal,
+ * plug, clearing line or equity entry is ever created to force the two sides to agree.
+ */
+export type CustomerDepositsReconciliationResult = GlVsSubledgerResult & {
+  /**
+   * AVAILABLE: `byCurrency` / `isReconciled` are the real comparison.
+   * UNAVAILABLE: nothing is claimed. `isReconciled` is false, `currencies` / `byCurrency` are empty and
+   * no difference is invented, so a consumer reading only `isReconciled` can never take "could not
+   * check" for "reconciled". `unavailableReason` says why.
+   */
+  status: "AVAILABLE" | "UNAVAILABLE";
+  unavailableReason?: "POST_CUTOFF_ACTIVITY" | "INVALID_DATE" | "OPENING_SOURCE_UNAVAILABLE";
+  unexplainedOpeningDifference: {
+    label: { en: string; ar: string };
+    /** Currencies whose GL and subledger sides disagree. */
+    currencies: string[];
+  } | null;
+};
+
+async function labelDepositsOpeningDifference(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
-  toDate: number | undefined
-): Promise<GlVsSubledgerResult> {
-  const orgCurrency = await getOrgCurrencyForReports(ctx, orgId);
-  // Every row that could still owe something. A HELD row usually does; an
-  // APPLIED, REFUNDED or FORFEITED one can too, when only part of it went.
-  // VOIDED rows never received money in the first place.
-  const candidates = (
-    await ctx.db
-      .query("deposits")
-      .withIndex("by_org", (q) => q.eq("orgId", orgId))
-      .collect()
-  ).filter((d) => d.isDeleted !== true && d.status !== "VOIDED");
+  result: GlVsSubledgerResult
+): Promise<CustomerDepositsReconciliationResult> {
+  const currencies = result.currencies.filter((currency) => result.byCurrency[currency].residualMinor !== 0);
+  if (currencies.length === 0) return { ...result, status: "AVAILABLE", unexplainedOpeningDifference: null };
+  const source = await loadOpeningSourceIdentity(ctx, orgId);
+  const hasOpeningHistory = source.headers.length > 0 || source.status !== "ABSENT";
+  return {
+    ...result,
+    status: "AVAILABLE",
+    unexplainedOpeningDifference: hasOpeningHistory
+      ? { label: { ...UNEXPLAINED_OPENING_DIFFERENCE_LABEL }, currencies }
+      : null,
+  };
+}
 
-  const subByCurrency = new Map<string, number>();
+function unavailableDepositsReconciliation(
+  unavailableReason: NonNullable<CustomerDepositsReconciliationResult["unavailableReason"]>
+): CustomerDepositsReconciliationResult {
+  return {
+    currencies: [],
+    byCurrency: {},
+    isReconciled: false,
+    attributionStatus: "UNAVAILABLE",
+    status: "UNAVAILABLE",
+    unavailableReason,
+    unexplainedOpeningDifference: null,
+  };
+}
+
+/** True when any stamp is strictly after the cutoff. A stamp equal to the cutoff is ON it, and the GL read includes it. */
+function isAfterCutoff(cutoff: number, ...stamps: Array<number | undefined>): boolean {
+  return stamps.some((stamp) => stamp !== undefined && stamp > cutoff);
+}
+
+/** The deposit row's own lifecycle stamps: received, resolved (refunded, applied, forfeited, voided) or deleted. */
+function depositRowMovedAfter(deposit: Doc<"deposits">, cutoff: number): boolean {
+  return isAfterCutoff(cutoff, deposit.createdAt, deposit.resolvedAt, deposit.deletedAt);
+}
+
+function applicationMovedAfter(application: Doc<"depositApplications">, cutoff: number): boolean {
+  return isAfterCutoff(cutoff, application.appliedAt, application.reversalStartedAt, application.reversedAt);
+}
+
+function holdMovedAfter(hold: Doc<"depositVehicleHolds">, cutoff: number): boolean {
+  return isAfterCutoff(cutoff, hold.createdAt, hold.allocatedAt, hold.resolvedAt);
+}
+
+type DepositActivityScan = "CLEAR" | "POST_CUTOFF_ACTIVITY" | "OPENING_SOURCE_UNAVAILABLE";
+
+/**
+ * The accounting date an OPENING deposit carries in the GL: the opening journal is dated at the draft's
+ * `asOfDate` (SCRUM-858 S1, openingAllocations posts `date: plan.asOfDate`), while the row's own
+ * `createdAt` is the approval time. A row approved today for an opening dated tomorrow therefore exists
+ * on the subledger side while the GL has not yet recorded its credit.
+ *
+ * UNREADABLE when the draft the row points at is gone or is not POSTED: the row cannot be dated, so
+ * nothing about it can be compared.
+ */
+async function openingDatesVerdict(
+  ctx: QueryCtx,
+  deposits: ReadonlyArray<Doc<"deposits">>,
+  cutoff: number
+): Promise<"CLEAR" | "LATER" | "UNREADABLE"> {
+  const draftIds = new Set<Id<"openingBalanceDrafts">>();
+  for (const deposit of deposits) {
+    if (deposit.openingBalanceDraftId !== undefined) draftIds.add(deposit.openingBalanceDraftId);
+  }
+  let verdict: "CLEAR" | "LATER" | "UNREADABLE" = "CLEAR";
+  for (const draftId of draftIds) {
+    const draft = await ctx.db.get(draftId);
+    if (draft === null || draft.status !== "POSTED") return "UNREADABLE";
+    if (isAfterCutoff(cutoff, draft.asOfDate)) verdict = "LATER";
+  }
+  return verdict;
+}
+
+async function depositChildrenMovedAfter(
+  ctx: QueryCtx,
+  deposit: Doc<"deposits">,
+  cutoff: number
+): Promise<boolean> {
+  const applications = await ctx.db
+    .query("depositApplications")
+    .withIndex("by_deposit", (q) => q.eq("depositId", deposit._id))
+    .collect();
+  if (applications.some((application) => applicationMovedAfter(application, cutoff))) return true;
+  const holds = await ctx.db
+    .query("depositVehicleHolds")
+    .withIndex("by_deposit", (q) => q.eq("depositId", deposit._id))
+    .collect();
+  return holds.some((hold) => holdMovedAfter(hold, cutoff));
+}
+
+/**
+ * Whether anything on the deposit side is dated AFTER `cutoff`: a row created, resolved or deleted, an
+ * opening row whose opening date is later, an application made or reversed, or a hold allocated or
+ * resolved. The caller resolves ONE cutoff (an omitted `toDate` is "now") and uses the same value for
+ * the GL read, so the guard and the ledger can never disagree about which instant is being compared.
+ *
+ * Why this is a refusal and not a reconstruction. The GL side is read as of the cutoff; the subledger
+ * side is the CURRENT state of the deposit rows. The two agree only when nothing on the deposit side
+ * has moved since. The deposit side cannot be restated to an earlier date from what is recorded:
+ * `releasedAmountMinor` is one cumulative figure with no per-release date, `resolvedAt` is overwritten
+ * by whichever event came last, and an opening row is created when it is approved but dated at the
+ * opening date in the GL. Any restated figure would be a guess presented as a balance, so the
+ * comparison is declared UNAVAILABLE instead (the AP-Suppliers control does the same when it cannot
+ * see everything). Applications carry their own dates (`appliedAt` equals the journal's accounting
+ * date), so this scan is exact about what is "later".
+ */
+async function scanDepositActivityAfter(
+  ctx: QueryCtx,
+  deposits: ReadonlyArray<Doc<"deposits">>,
+  cutoff: number
+): Promise<DepositActivityScan> {
+  if (deposits.some((deposit) => depositRowMovedAfter(deposit, cutoff))) return "POST_CUTOFF_ACTIVITY";
+  const opening = await openingDatesVerdict(ctx, deposits, cutoff);
+  if (opening === "UNREADABLE") return "OPENING_SOURCE_UNAVAILABLE";
+  if (opening === "LATER") return "POST_CUTOFF_ACTIVITY";
+  for (const deposit of deposits) {
+    if (await depositChildrenMovedAfter(ctx, deposit, cutoff)) return "POST_CUTOFF_ACTIVITY";
+  }
+  return "CLEAR";
+}
+
+/** Outstanding subledger liability per currency for every row that could still owe something. */
+async function outstandingDepositsByCurrency(
+  ctx: QueryCtx,
+  allRows: ReadonlyArray<Doc<"deposits">>,
+  orgCurrency: string
+): Promise<Map<string, number>> {
+  // A HELD row usually owes; an APPLIED, REFUNDED or FORFEITED one can too, when only part of it went.
+  // VOIDED rows never received money in the first place.
+  const candidates = allRows.filter((d) => d.isDeleted !== true && d.status !== "VOIDED");
+  const byCurrency = new Map<string, number>();
   for (const d of candidates) {
     const currency = d.currency ?? orgCurrency;
     const outstanding = await outstandingDepositMinor(ctx, d, currency);
     if (outstanding === 0) continue;
-    subByCurrency.set(currency, (subByCurrency.get(currency) ?? 0) + outstanding);
+    byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + outstanding);
   }
+  return byCurrency;
+}
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY, toDate);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+/**
+ * The control accounts the deposit liability lives on (the native Customer Deposits account plus the
+ * account of every held opening deposit pool) and the held opening pools' amounts per currency.
+ */
+async function depositControlsAndHeldOpening(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  heldRows: ReadonlyArray<{ purpose: string; accountId: Id<"chartOfAccounts">; currency: string; amountMinor: number }>
+): Promise<{ controls: Set<Id<"chartOfAccounts">>; heldOpeningMinor: Record<string, number> }> {
+  const controls = new Set<Id<"chartOfAccounts">>();
+  const native = await ctx.db
+    .query("chartOfAccounts")
+    .withIndex("by_org_systemKey", (q) => q.eq("orgId", orgId).eq("systemKey", SYSTEM_KEYS.CUSTOMER_DEPOSITS_LIABILITY))
+    .unique();
+  if (native) controls.add(native._id);
+  const heldOpeningMinor: Record<string, number> = {};
+  for (const accountId of heldDepositPoolAccounts(heldRows)) controls.add(accountId);
+  for (const row of heldRows) {
+    if (row.purpose !== "CUSTOMER_DEPOSIT") continue;
+    heldOpeningMinor[row.currency] = (heldOpeningMinor[row.currency] ?? 0) + row.amountMinor;
+  }
+  return { controls, heldOpeningMinor };
+}
+
+/** GL credit minus debit on the customer-deposit control accounts, per currency, as of the cutoff. */
+async function depositControlGlByCurrency(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  controls: ReadonlySet<Id<"chartOfAccounts">>,
+  cutoff: number
+): Promise<{ gl: Map<string, number>; manual: Map<string, number> }> {
+  const gl = new Map<string, number>();
+  const balances = await getCumulativeBalancesAsOf(ctx, orgId, cutoff);
+  for (const balance of balances) {
+    if (!controls.has(balance.accountId)) continue;
+    gl.set(balance.currency, addBalanceMinor(gl.get(balance.currency) ?? 0, addBalanceMinor(balance.creditMinor, -balance.debitMinor)));
+  }
+  return { gl, manual: manualNetOfBalances(balances, controls, "CREDIT") };
+}
+
+export async function computeCustomerDepositsReconciliation(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  toDate: number | undefined
+): Promise<CustomerDepositsReconciliationResult> {
+  // ONE effective cutoff for the guard, the opening-pool read and the ledger read. An omitted `toDate`
+  // is "now", and "now" gets the same activity guard as an explicit date: a sale dated tomorrow, or an
+  // opening dated tomorrow, is later than now exactly as it is later than any earlier cutoff.
+  // NaN and +/-Infinity pass `v.number()`, and every comparison against NaN is false, so an unchecked
+  // value would read as "nothing is later" and be handed to the ledger read as a cutoff.
+  const cutoff = toDate ?? Date.now();
+  if (!Number.isFinite(cutoff)) return unavailableDepositsReconciliation("INVALID_DATE");
+  const orgCurrency = await getOrgCurrencyForReports(ctx, orgId);
+  const allRows = await ctx.db
+    .query("deposits")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId))
+    .collect();
+  const scan = await scanDepositActivityAfter(ctx, allRows, cutoff);
+  if (scan !== "CLEAR") return unavailableDepositsReconciliation(scan);
+
+  const subByCurrency = await outstandingDepositsByCurrency(ctx, allRows, orgCurrency);
+
+  const held = await readOpeningUnallocatedLiabilities(ctx, orgId, cutoff);
+  if (held.status === "UNAVAILABLE") return unavailableDepositsReconciliation("OPENING_SOURCE_UNAVAILABLE");
+  const { controls, heldOpeningMinor } = await depositControlsAndHeldOpening(ctx, orgId, held.rows);
+  for (const [currency, amountMinor] of Object.entries(heldOpeningMinor)) {
+    subByCurrency.set(currency, (subByCurrency.get(currency) ?? 0) + amountMinor);
+  }
+  try {
+    // SCRUM-1057 D5: the manual amount on the deposit controls comes from the same balances as the ledger figure.
+    const net = await depositControlGlByCurrency(ctx, orgId, controls, cutoff);
+    const combined = combineGlAndSubledger(net.gl, subByCurrency, net.manual);
+    return labelDepositsOpeningDifference(ctx, orgId, {
+      ...combined,
+      heldOpeningMinor,
+      attributionStatus: Object.keys(heldOpeningMinor).length ? "UNALLOCATED" : "ATTRIBUTED",
+    });
+  } catch (error) {
+    if (isUnsafeBalanceError(error)) return unavailableDepositsReconciliation("OPENING_SOURCE_UNAVAILABLE");
+    throw error;
+  }
 }
 
 export const customerDepositsReconciliation = query({
@@ -1002,6 +2899,7 @@ export async function computeCommissionPayableReconciliation(
 ): Promise<GlVsSubledgerResult> {
   // No org-currency read here: the subledger side is keyed by the currency each
   // entry was POSTED in, so today's org currency plays no part.
+  const asOfDate = toDate ?? Date.now();
   const sales =
     provided?.sales ??
     (await ctx.db
@@ -1024,9 +2922,26 @@ export async function computeCommissionPayableReconciliation(
   // shared CURRENT-state rule the commissions page and the payroll sweep use,
   // and it is right for them. A point-in-time report cannot use it — it would
   // have to ask "was this owed then", which the predicate cannot express.
-  const recognizedBySale = await computeRecognizedCommissionAsOf(ctx, orgId, toDate);
+  const { bySale: recognizedBySale, byLine: recognizedByLine } = await computeRecognizedCommissionAsOf(
+    ctx,
+    orgId,
+    asOfDate
+  );
 
   const subledgerMinor = new Map<string, number>();
+  // Extra deal commission lines are their own subledger: each owes the payable
+  // until payroll pays it. Settled at or before the reporting date means the GL
+  // had already cleared it; a removed line has recognized nothing left (its
+  // reversal is netted in the recognition read).
+  for (const [lineId, recognized] of recognizedByLine) {
+    const normalized = ctx.db.normalizeId("dealCommissionLines", lineId);
+    const line = normalized ? await ctx.db.get(normalized) : null;
+    if (!line || line.orgId !== orgId) continue;
+    if (line.paidAt !== undefined && line.paidAt <= asOfDate) continue;
+    for (const [currency, minor] of recognized) {
+      subledgerMinor.set(currency, (subledgerMinor.get(currency) ?? 0) + minor);
+    }
+  }
   for (const sale of sales) {
     if (sale.isDeleted === true) continue;
     // What the GL had recognized for this sale as of the reporting date. Summed
@@ -1041,7 +2956,7 @@ export async function computeCommissionPayableReconciliation(
     const recognized = recognizedBySale.get(sale._id);
     if (recognized === undefined) continue;
     // Settled at or before the reporting date, so the GL had already cleared it.
-    if (sale.commissionPaidAt != null && (toDate === undefined || sale.commissionPaidAt <= toDate)) {
+    if (sale.commissionPaidAt != null && sale.commissionPaidAt <= asOfDate) {
       continue;
     }
     // Keyed by the currency each entry was POSTED in, not the org's current
@@ -1054,6 +2969,19 @@ export async function computeCommissionPayableReconciliation(
     }
   }
 
+  const openingRows = await ctx.db.query("openingCommissionLiabilities").withIndex("by_org", q => q.eq("orgId", orgId)).take(101);
+  if (openingRows.length > 100) throw new ConvexError("Opening commission reconciliation is unavailable.");
+  const controlAccounts = new Set<Id<"chartOfAccounts">>();
+  const canonical = await ctx.db.query("chartOfAccounts").withIndex("by_org_systemKey", q => q.eq("orgId", orgId).eq("systemKey", SYSTEM_KEYS.COMMISSION_PAYABLE)).unique();
+  if (canonical) controlAccounts.add(canonical._id);
+  const openingReader = createOpeningSettlementReader(ctx, orgId);
+  for (const row of openingRows) {
+    const source = await openingCommissionRemainingAsOf(ctx, orgId, row._id, asOfDate, openingReader);
+    if (source.kind !== "AVAILABLE") throw new ConvexError(source.reason);
+    controlAccounts.add(source.accountId);
+    subledgerMinor.set(row.currency, (subledgerMinor.get(row.currency) ?? 0) + source.remainingMinor);
+  }
+
   const subByCurrency = new Map<string, number>();
   // `!== 0`, not `> 0`: a negative total is exactly the kind of discrepancy this
   // report exists to surface, and suppressing it reported a clean zero instead.
@@ -1061,8 +2989,20 @@ export async function computeCommissionPayableReconciliation(
     if (minor !== 0) subByCurrency.set(currency, minor);
   }
 
-  const glByCurrency = await computeGlBalanceByCurrency(ctx, orgId, SYSTEM_KEYS.COMMISSION_PAYABLE, toDate);
-  return combineGlAndSubledger(glByCurrency, subByCurrency);
+  // Match the actual balance-sheet consumer: closed balances use native snapshots.
+  const glByCurrency = new Map<string, number>();
+  const balances = await getCumulativeBalancesAsOf(ctx, orgId, asOfDate);
+  const sides = new Map<Id<"chartOfAccounts">, "DEBIT" | "CREDIT">();
+  for (const balance of balances) {
+    if (!controlAccounts.has(balance.accountId)) continue;
+    const account = await ctx.db.get(balance.accountId);
+    if (!account || account.orgId !== orgId) throw new ConvexError("Commission control account is unavailable.");
+    sides.set(account._id, account.normalBalance === "CREDIT" ? "CREDIT" : "DEBIT");
+    const minor = account.normalBalance === "CREDIT" ? balance.creditMinor - balance.debitMinor : balance.debitMinor - balance.creditMinor;
+    if (!Number.isSafeInteger(minor)) throw new ConvexError("Commission control balance is unavailable.");
+    glByCurrency.set(balance.currency, addBalanceMinor(glByCurrency.get(balance.currency) ?? 0, minor));
+  }
+  return combineGlAndSubledger(glByCurrency, subByCurrency, manualNetOfBalances(balances, controlAccounts, sides));
 }
 
 /**
@@ -1080,28 +3020,35 @@ async function computeRecognizedCommissionAsOf(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
   toDate: number | undefined
-): Promise<Map<string, Map<string, number>>> {
-  // by_org_eventType_date exists for exactly this — it loads one event type for
-  // just its own window instead of the org's whole history. Going through
-  // by_org_eventType and filtering afterwards scanned every commission event a
-  // dealership had ever posted, twice, inside a live query that also runs
-  // inside the close checklist.
-  const inWindow = async (eventType: "COMMISSION_ACCRUED" | "COMMISSION_ADJUSTED") =>
-    await ctx.db
-      .query("accountingEvents")
-      .withIndex("by_org_eventType_date", (q) => {
-        const scoped = q.eq("orgId", orgId).eq("eventType", eventType);
-        return toDate === undefined ? scoped : scoped.lte("accountingDate", toDate);
-      })
-      .filter((q) => q.or(q.eq(q.field("status"), "POSTED"), q.eq(q.field("status"), "REVERSED")))
-      .collect();
+): Promise<{ bySale: Map<string, Map<string, number>>; byLine: Map<string, Map<string, number>> }> {
+  // by_org_eventType_status_date loads one event type, one status, for just its
+  // own window instead of the org's whole history (this runs inside the close
+  // checklist). POSTED and REVERSED are two reads merged back into accountingDate order.
+  const inWindow = async (eventType: "COMMISSION_ACCRUED" | "COMMISSION_ADJUSTED") => {
+    const read = (status: "POSTED" | "REVERSED") =>
+      ctx.db
+        .query("accountingEvents")
+        .withIndex("by_org_eventType_status_date", (q) => {
+          const scoped = q.eq("orgId", orgId).eq("eventType", eventType).eq("status", status);
+          return toDate === undefined ? scoped : scoped.lte("accountingDate", toDate);
+        })
+        .collect();
+    const [posted, reversed] = await Promise.all([read("POSTED"), read("REVERSED")]);
+    return mergeByCreation([posted, reversed], (e) => e.accountingDate);
+  };
 
   const recognized = new Map<string, Map<string, number>>();
-  const add = (saleId: unknown, minor: unknown, currency: string) => {
+  // Extra deal commission lines carry `payload.lineId`. They are kept apart from
+  // the sale's own commission so the divergence control (recognized vs the
+  // decided sale amount) is not disturbed by them.
+  const recognizedLines = new Map<string, Map<string, number>>();
+  const add = (saleId: unknown, minor: unknown, currency: string, lineId?: string) => {
     if (typeof saleId !== "string" || typeof minor !== "number" || !Number.isFinite(minor)) return;
-    const byCurrency = recognized.get(saleId) ?? new Map<string, number>();
+    const target = lineId !== undefined ? recognizedLines : recognized;
+    const key = lineId ?? saleId;
+    const byCurrency = target.get(key) ?? new Map<string, number>();
     byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + minor);
-    recognized.set(saleId, byCurrency);
+    target.set(key, byCurrency);
   };
 
   const wasLiveAt = async (event: Doc<"accountingEvents">): Promise<boolean> => {
@@ -1113,12 +3060,12 @@ async function computeRecognizedCommissionAsOf(
   };
 
   for (const e of await inWindow("COMMISSION_ACCRUED")) {
-    if (await wasLiveAt(e)) add(e.payload?.saleId, e.payload?.amountMinor, e.currency);
+    if (await wasLiveAt(e)) add(e.payload?.saleId, e.payload?.amountMinor, e.currency, e.sourceType === "dealCommissionLines" ? e.sourceId : undefined);
   }
   for (const e of await inWindow("COMMISSION_ADJUSTED")) {
     if (await wasLiveAt(e)) add(e.payload?.saleId, e.payload?.deltaMinor, e.currency);
   }
-  return recognized;
+  return { bySale: recognized, byLine: recognizedLines };
 }
 
 /**
@@ -1225,7 +3172,7 @@ export async function computeCommissionRecognitionDivergence(
   // which is a question about now, not about a date. Its cost is one bounded
   // read of the org's commission events; the duplicate outbox reads that made
   // the checklist expensive are threaded in above.
-  const recognized = await computeRecognizedCommissionAsOf(ctx, orgId, undefined);
+  const { bySale: recognized } = await computeRecognizedCommissionAsOf(ctx, orgId, undefined);
   const outbox =
     provided?.pendingEvents ??
     (

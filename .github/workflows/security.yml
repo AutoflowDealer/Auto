@@ -10,13 +10,28 @@ on:
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+  # Slow report-only scanners run here instead of on every PR (ADR 2026-12-16).
+  schedule:
+    - cron: "23 2 * * *"
 
 permissions:
   contents: read
 
+# A new commit makes an older PR run stale, so cancel it for pull requests
+# only. Every other event (push to main, workflow_dispatch) gets its own group
+# keyed on the run id: a shared group would still replace a PENDING run, even
+# with cancel-in-progress false, and a main commit would lose its result.
+# Re-running an older head's run cancels the newer head's run; these jobs are
+# report-only and not required, but re-run the newest instead.
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
+
 jobs:
   # SAST — static analysis of application source for insecure patterns.
   semgrep:
+    # Not on pull requests: see docs/adr/2026-12-16-ci-check-cleanup.md.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     container:
       image: semgrep/semgrep:1.168.0
@@ -112,6 +127,8 @@ jobs:
   # hints) against a production build running locally in the runner. This
   # never touches a real deployment, so it's always scanning "a system we own".
   zap-baseline:
+    # Not on pull requests: see docs/adr/2026-12-16-ci-check-cleanup.md.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -174,6 +191,8 @@ jobs:
   # Community-template scan for known misconfigurations/exposed-service
   # patterns, against the same local build (never a real deployment).
   nuclei:
+    # Not on pull requests: see docs/adr/2026-12-16-ci-check-cleanup.md.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -2,7 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { query, MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { Id } from "./_generated/dataModel";
-import { requireTenantAuth, requireOwner } from "./utils/tenancy";
+import { requireTenantAuth, requireOwner, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import {
   assertCustomerLoanTermsValid,
@@ -18,6 +18,7 @@ import {
 import { PERCENT_DECIMAL_PLACES, percentRoundsToZero } from "../lib/financingEconomics";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { scaleForCurrency, toMinorUnits, fromMinorUnits, assertMajorAmountRepresentable } from "./utils/money";
+import { receiptIssuerAliasesAfterRename } from "./utils/customerFinanceCompanyPayments";
 
 /**
  * The dealer-side purchase rules, as create/update accept them.
@@ -62,6 +63,19 @@ type DealerRuleArgs = {
  * v.number() accepts NaN and Infinity, and NaN defeats every range comparison
  * (NaN > 100 is false), so each check is written to reject rather than accept.
  */
+/**
+ * SCRUM-766 (owner ruling c22425): the approved purchase amount is the only
+ * money authority. The two appraisal bases are legacy - no company uses one -
+ * and are refused on save until the enum values are retired (follow-up issue).
+ */
+function assertLtvBasisSavable(ltvBasis: string | undefined): void {
+  if (ltvBasis === "INDEPENDENT_APPRAISAL" || ltvBasis === "LOWER_OF_APPRAISAL_AND_QUOTATION") {
+    throw new ConvexError(
+      "This LTV basis is retired. A finance company's funding is worked out from the approved purchase amount; the appraisal is kept only as the reason for an approval."
+    );
+  }
+}
+
 function assertDealerRulesValid(rules: DealerRuleArgs, currency?: string): void {
   if (rules.adminFees !== undefined) {
     if (!Number.isFinite(rules.adminFees) || rules.adminFees < 0) {
@@ -264,6 +278,7 @@ export const createCompany = mutation({
     const orgCurrency = await getOrgCurrency(ctx, args.orgId);
     assertCustomerLoanTermsValid(company, orgCurrency);
     assertDealerRulesValid(company, orgCurrency);
+    assertLtvBasisSavable(args.ltvBasis);
     const acceptedStatuses = await sanitizeAcceptedStatuses(ctx, args.orgId, args.acceptedStatuses);
     const lostConfiguredStatusScope =
       (args.acceptedStatuses?.length ?? 0) > 0 &&
@@ -313,8 +328,7 @@ export const updateCompany = mutation({
       ...updates
     } = args;
 
-    const existing = await ctx.db.get(id);
-    if (!existing || existing.orgId !== orgId) throw new ConvexError("Not found");
+    const existing = await requireOwnedRow(ctx, orgId, "financeCompanies", id, "Not found");
 
     const currentEditRevision = existing.editRevision ?? 1;
     if (expectedEditRevision !== currentEditRevision) {
@@ -397,6 +411,7 @@ export const updateCompany = mutation({
     };
     assertCustomerLoanTermsValid(effectiveTerms, orgCurrency);
     assertDealerRulesValid(effectiveRules, orgCurrency);
+    assertLtvBasisSavable(args.ltvBasis);
 
     const needsInitialVersion = existing.ruleVersion === undefined;
 
@@ -417,6 +432,7 @@ export const updateCompany = mutation({
 
     await ctx.db.patch(id, {
       ...updates,
+      receiptIssuerAliases: receiptIssuerAliasesAfterRename(existing, updates.name),
       isActive: lostConfiguredStatusScope ? false : updates.isActive,
       ...presentDealerRules,
       ...(clearingLegacyTemplates ? { feeTemplates: undefined } : {}),
@@ -460,11 +476,13 @@ export const listValuations = query({
     await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_VEHICLES]);
     const vehicle = await ctx.db.get(vehicleId);
     if (!vehicle || vehicle.orgId !== orgId) throw new ConvexError("Vehicle not found in this organization.");
-    return await ctx.db
+    const rows = await ctx.db
       .query("vehicleValuations")
-      .withIndex("by_vehicle", (q) => q.eq("vehicleId", vehicleId))
-      .filter((q) => q.eq(q.field("orgId"), orgId))
+      .withIndex("by_org_vehicle_company", (q) => q.eq("orgId", orgId).eq("vehicleId", vehicleId))
       .collect();
+    // The index orders by companyId within the (org, vehicle) prefix; callers have
+    // always seen creation order, so restore it.
+    return rows.sort((a, b) => a._creationTime - b._creationTime);
   },
 });
 
@@ -503,8 +521,9 @@ export const saveValuation = mutation({
     // Check if one already exists for this company
     const existing = await ctx.db
       .query("vehicleValuations")
-      .withIndex("by_vehicle", (q) => q.eq("vehicleId", args.vehicleId))
-      .filter((q) => q.eq(q.field("companyId"), args.companyId))
+      .withIndex("by_org_vehicle_company", (q) =>
+        q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId).eq("companyId", args.companyId)
+      )
       .first();
 
     if (existing) {

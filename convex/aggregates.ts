@@ -1,12 +1,18 @@
 import { TableAggregate } from "@convex-dev/aggregate";
 import { customMutation } from "convex-helpers/server/customFunctions";
 import { Triggers } from "convex-helpers/server/triggers";
+import { maintainExpenseSummary } from "./utils/dashboardExpenseSummary";
+import { registerCashCloseoutTriggers } from "./utils/cashCloseoutTriggers";
+import { recordSocialContact } from "./utils/socialContactMaterialization";
 import type { GenericDatabaseWriter } from "convex/server";
 import { components } from "./_generated/api";
 import { DataModel, Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { validateVinChecksum } from "../lib/vinHelpers";
 import { SOCIAL_CONVERSATION_GENERATION } from "./utils/materialization";
+import { registerBankBalanceTriggers } from "./accounting/bankAggregateTriggers";
+import { registerOwnNumberTriggers, wrapOwnNumberDB } from "./utils/socialOwnNumberWrites";
+import { synchronizeJournalLineEligibility, invalidateJournalParentEligibility } from "./utils/journalReportEligibility";
 
 /**
  * Maintained counts for vehicles, so the dashboard can answer "how many" and
@@ -410,6 +416,8 @@ export const aggregateTriggers = new Triggers<DataModel>();
 function registerCountingTriggers<Ctx extends MutationCtx>(
   triggers: Triggers<DataModel, Ctx>
 ): void {
+  triggers.register("journalLines", synchronizeJournalLineEligibility);
+  triggers.register("journalEntries", invalidateJournalParentEligibility);
   triggers.register("vehicles", vehiclesByOrg.idempotentTrigger());
   triggers.register("vehicles", vehicleQualityByOrg.idempotentTrigger());
   triggers.register("customers", customersByOrg.idempotentTrigger());
@@ -418,6 +426,12 @@ function registerCountingTriggers<Ctx extends MutationCtx>(
   triggers.register("instagramEvents", instagramEventsByOrg.idempotentTrigger());
   triggers.register("facebookEvents", facebookEventsByOrg.idempotentTrigger());
   triggers.register("socialContacts", socialContactsByOrg.idempotentTrigger());
+  registerBankBalanceTriggers(triggers);
+  registerOwnNumberTriggers(triggers);
+  // SCRUM-807: dashboard expense month summary. Never throws on bad data.
+  triggers.register("expenses", maintainExpenseSummary);
+
+  registerCashCloseoutTriggers(triggers);
 
   // Insert-only and a single indexed point lookup, so it is cheap enough to
   // keep running inside a bulk loop.
@@ -431,72 +445,7 @@ function registerCountingTriggers<Ctx extends MutationCtx>(
   });
 }
 
-/**
- * Materialises the distinct sender behind an inbound social event.
- *
- * Registered as a trigger rather than called from the ingestion mutations
- * because the event tables are written from five production modules and some
- * twenty call sites (auto-reply bookkeeping, manual replies, postId repair, the
- * resync backfills). Hanging this off the same wrapped `ctx.db` that the
- * aggregates already use means there is no such thing as a write that forgets
- * to maintain it, which is the only version of this that stays correct.
- *
- * Inserts only. The sender id is stamped once at ingest and never patched, so
- * an update carries no new sender, and re-deriving on every reply would put an
- * indexed read in front of routine bookkeeping writes for nothing.
- *
- * Deliberately does NOT delete on event deletion, because *nothing in the
- * product deletes an individual event*. The only deletion is the org purge
- * (`adminOrgs.ts`), which removes the contact rows directly in the same pass.
- * The super-admin raw-record editor cannot reach these tables: `adminData.ts`
- * gates every hard delete on `ADMIN_TABLES`, which lists neither
- * `instagramEvents` nor `facebookEvents`.
- *
- * That absence is what makes insert-only safe, so it is load-bearing rather
- * than incidental — adding either table to `ADMIN_TABLES` is a one-line change
- * that would make "unique contacts" read permanently high, silently.
- * `socialInboxStats.test.ts` fails the build if either appears there. If the
- * product ever does need per-event deletion, the honest fix is a decrement that
- * first checks for other events from the same sender, not this trigger;
- * `migrations.repairSocialContacts` is the recovery path in the meantime.
- */
-export async function recordSocialContact(
-  ctx: { db: GenericDatabaseWriter<DataModel> },
-  orgId: Id<"organizations">,
-  platform: "instagram" | "facebook",
-  senderRawId: string
-): Promise<void> {
-  // A deliberate, documented divergence from the `Set` this replaces.
-  //
-  // `new Set(events.map(e => e.senderInstagramId))` counted `""` as a contact:
-  // one anonymous bucket, reported to the dealer as a real person. Skipping it
-  // means an org whose webhook failed to identify a sender now reads one lower
-  // than it used to.
-  //
-  // Measured on production (kindly-hound-172, 2026-08-07): 347 Instagram and
-  // 682 Facebook events, zero blank sender ids. That is a reading, not an
-  // invariant — three of the four ingest paths in `http.ts` drop an
-  // unidentified sender (`if (!fromId) continue` at the Instagram comment
-  // path, `if (!senderId) continue` at both DM paths) but the Facebook *feed
-  // comment* path does not, so a page comment arriving with no `from.id` would
-  // still be stored with an empty sender. Adding the fourth guard would change
-  // what gets ingested, which is a product decision and not this change's to
-  // make; it is left as a follow-up.
-  //
-  // Kept as a guard rather than "fixed" to match the old count, because the
-  // alternative is materialising a `socialContacts` row keyed on the empty
-  // string: a permanent phantom contact per org that no later event can
-  // reconcile away.
-  if (!senderRawId) return;
-  const existing = await ctx.db
-    .query("socialContacts")
-    .withIndex("by_org_platform_sender", (q) =>
-      q.eq("orgId", orgId).eq("platform", platform).eq("senderRawId", senderRawId)
-    )
-    .first();
-  if (existing) return;
-  await ctx.db.insert("socialContacts", { orgId, platform, senderRawId });
-}
+export { recordSocialContact };
 
 /**
  * The grouping the Social Inbox has always used, lifted out of the query so the
@@ -940,21 +889,10 @@ deferredThreadTriggers.register("facebookEvents", async (ctx, change) => {
 });
 
 /**
- * Obtains the deferred writer and its finalizer. **Module-private on purpose.**
- *
- * Returns the wrapped `db` and a `finalize`, keeping the tracker and the full
- * wrapped context captured in this closure.
- *
- * ⚠️ This was briefly exported, and that was the last hole. Handing a caller a
- * deferred `db` *and* a separate `finalize` is a settlement obligation by
- * another name: a mutation could take the `db`, write events, and simply not
- * call `finalize` — with a tracker present, so the missing-tracker throw never
- * fires. The claim "there is no settlement API left to forget" was therefore
- * not yet structurally true; the API had just moved.
- *
- * `createSocialBulkMutation` below is the only export, and the builder it
- * returns always owns finalisation. There is deliberately no public path that
- * yields a deferred `db` without one.
+ * Module-private: the tracker and full context stay inside this closure.
+ * Exporting this would let a caller obtain the deferred DB and omit finalize,
+ * defeating the missing-tracker check. `createSocialBulkMutation` is the only
+ * export and always wires finalization into the builder's onSuccess callback.
  */
 function prepareDeferredThreadMutation(ctx: MutationCtx): {
   db: GenericDatabaseWriter<DataModel>;
@@ -963,7 +901,8 @@ function prepareDeferredThreadMutation(ctx: MutationCtx): {
   const threads = newDeferredSocialThreads();
   // Tracker first, THEN wrap: `wrapDB` closes over the ctx it is given and
   // hands it to every trigger, so anything added afterwards is invisible there.
-  const wrapped = deferredThreadTriggers.wrapDB({ ...ctx, deferredThreads: threads });
+  const deferredCtx = { ...ctx, deferredThreads: threads };
+  const wrapped = wrapOwnNumberDB(deferredCtx, deferredThreadTriggers);
   return {
     db: wrapped.db,
     finalize: async () => {

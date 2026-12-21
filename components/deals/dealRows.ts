@@ -1,3 +1,10 @@
+import {
+  isFinishedStageState,
+  isLiveStageState,
+  STAGE_LABEL_KEY,
+  type DealStageState,
+} from "@/components/applications/cockpit/DealStagePresentation";
+import { orderStagesForDisplay } from "@/components/applications/cockpit/dealStageDisplayOrder";
 import type { DealReason, DealRow, DealWaitingOn } from "./DealsListView";
 
 /**
@@ -25,6 +32,8 @@ export type ApplicationListRow = {
   companyId?: string;
   disbursedAt?: number;
   supplierSettlementRoute?: string;
+  /** SCRUM-808: absent until the deploy backfill reaches an older deal. */
+  dealNumber?: number;
 };
 
 /** The sale row as `sales.list` serves it (the fields read here). */
@@ -39,7 +48,17 @@ export type SaleListRow = {
   applicationId?: string;
   /** FINANCED is a property of the SALE, not of whether an application exists. */
   financingType?: "CASH" | "FINANCED" | "LEASE";
+  /** The linked application's queue facts, served with the sale (Codex SCRUM-603-1). */
+  linkedApplication?: ApplicationQueueFacts;
+  /** SCRUM-808: absent until the deploy backfill reaches an older deal. */
+  dealNumber?: number;
 };
+
+/** What `applicationReason` reads — all of it, and only it. */
+export type ApplicationQueueFacts = Pick<
+  ApplicationListRow,
+  "status" | "companyId" | "disbursedAt" | "supplierSettlementRoute" | "hasPendingDepositResolution"
+>;
 
 const APPLICATION_STATUS_LABEL: Record<string, string> = {
   DRAFT: "Draft",
@@ -51,7 +70,7 @@ const APPLICATION_STATUS_LABEL: Record<string, string> = {
   CANCELLED: "Cancelled",
 };
 
-export function applicationReason(app: ApplicationListRow): { reason: DealReason | null; waitingOn: DealWaitingOn } {
+export function applicationReason(app: ApplicationQueueFacts): { reason: DealReason | null; waitingOn: DealWaitingOn } {
   // A held deposit on a stopped deal is real cash with no owner — first,
   // whatever the status says.
   if (app.hasPendingDepositResolution) return { reason: "DEPOSIT_PENDING", waitingOn: "DEALERSHIP" };
@@ -79,8 +98,7 @@ export function applicationReason(app: ApplicationListRow): { reason: DealReason
 export function applicationRow(
   app: ApplicationListRow,
   orgId: string,
-  t: (key: string) => string,
-  formatAmount: (major: number) => string
+  t: (key: string) => string
 ): DealRow {
   const { reason, waitingOn } = applicationReason(app);
   const statusKey = app.hasPendingDepositResolution ? "DepositPending" : (APPLICATION_STATUS_LABEL[app.status] ?? app.status);
@@ -104,8 +122,25 @@ export function applicationRow(
     waitingOn,
     since: app.updatedAt ?? app.createdAt,
     salespersonName: app.salespersonName ?? "",
-    amountLabel: app.financedAmount > 0 ? formatAmount(app.financedAmount) : null,
+    // The selling price of a financed deal is the cockpit's customer sale price, served per row by
+    // `dealListRow.figures` to a caller who may see it; the financed amount is not a selling price.
+    amountLabel: null,
+    source: { kind: "APPLICATION", id: app._id },
+    dealNumber: app.dealNumber,
   };
+}
+
+// A sale still to be completed is the dealership's move. Past that, a
+// financed deal's queue state is its application's — an unpaid financier
+// receipt or a held deposit — read through the one rule, never re-derived.
+function saleQueue(
+  sale: SaleListRow,
+  externallyFinanced: boolean
+): { reason: DealReason | null; waitingOn: DealWaitingOn } {
+  if (sale.status === "PENDING") {
+    return { reason: externallyFinanced ? "SALE_PENDING" : "CASH_PENDING", waitingOn: "DEALERSHIP" };
+  }
+  return sale.linkedApplication ? applicationReason(sale.linkedApplication) : { reason: null, waitingOn: "NONE" };
 }
 
 export function saleRow(
@@ -120,6 +155,7 @@ export function saleRow(
   // absence would label those "Cash" and queue them as a cash sale to complete.
   const externallyFinanced =
     sale.applicationId !== undefined || sale.financingType === "FINANCED" || sale.financingType === "LEASE";
+  const queue = saleQueue(sale, externallyFinanced);
   return {
     key: `sale_${sale._id}`,
     href: `/${orgId}/sales/${sale._id}/deal`,
@@ -131,11 +167,13 @@ export function saleRow(
       sale.status === "PENDING" ? "SaleStatusPending" : sale.status === "COMPLETED" ? "SaleStatusCompleted" : "Cancelled"
     ),
     statusTone: sale.status === "COMPLETED" ? "done" : sale.status === "CANCELLED" ? "stopped" : "active",
-    reason: sale.status === "PENDING" ? (externallyFinanced ? "SALE_PENDING" : "CASH_PENDING") : null,
-    waitingOn: sale.status === "PENDING" ? "DEALERSHIP" : "NONE",
+    reason: queue.reason,
+    waitingOn: queue.waitingOn,
     since: sale.saleDate,
     salespersonName: sale.salespersonName,
     amountLabel: formatAmount(sale.salePrice),
+    source: { kind: "SALE", id: sale._id },
+    dealNumber: sale.dealNumber,
   };
 }
 
@@ -159,9 +197,55 @@ export function mergeDealRows(
 ): DealRow[] {
   const loadedApplicationIds = new Set(applications.map((app) => app._id));
   return [
-    ...applications.map((app) => applicationRow(app, orgId, t, formatAmount)),
+    ...applications.map((app) => applicationRow(app, orgId, t)),
     ...sales
       .filter((sale) => sale.applicationId === undefined || !loadedApplicationIds.has(sale.applicationId))
       .map((sale) => saleRow(sale, orgId, t, formatAmount)),
   ];
+}
+
+export type PagingStatus = "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+
+/**
+ * Folds the paginated sources' statuses into what the Deals list may claim.
+ * `complete` is an allow-list — every source Exhausted — never the absence of
+ * the other flags: a first page in flight sets neither (SCRUM-603-2).
+ */
+export function dealsPaging(statuses: readonly PagingStatus[]): {
+  complete: boolean;
+  canLoadMore: boolean;
+  loadingMore: boolean;
+} {
+  return {
+    complete: statuses.every((s) => s === "Exhausted"),
+    canLoadMore: statuses.includes("CanLoadMore"),
+    loadingMore: statuses.includes("LoadingMore"),
+  };
+}
+
+/** A deal's step rail as the cockpit serves it (`dealListRow.figures`): keys and states only. */
+export type ServedStage = Readonly<{ key: string; state: DealStageState }>;
+
+/** Where the deal is, in the cockpit's own words: the live step, every step done, or stopped. */
+export type DealStep =
+  | Readonly<{ kind: "LIVE"; labelKey: string; blocked: boolean }>
+  | Readonly<{ kind: "DONE" }>
+  | Readonly<{ kind: "STOPPED" }>;
+
+/**
+ * The live step exactly as the cockpit picks it: the rail in DISPLAY order
+ * (`orderStagesForDisplay`), first stage the server marked CURRENT or BLOCKED
+ * (`isLiveStageState`), named through the cockpit's own label map. No live
+ * stage means every step is finished or the deal stopped; nothing is inferred
+ * from the list's status.
+ */
+export function currentDealStep(stages: ReadonlyArray<ServedStage>): DealStep | null {
+  if (stages.length === 0) return null;
+  const ordered = orderStagesForDisplay(stages);
+  const live = ordered.find((stage) => isLiveStageState(stage.state));
+  if (live) {
+    return { kind: "LIVE", labelKey: STAGE_LABEL_KEY[live.key] ?? live.key, blocked: live.state === "BLOCKED" };
+  }
+  if (ordered.some((stage) => stage.state === "STOPPED")) return { kind: "STOPPED" };
+  return ordered.every((stage) => isFinishedStageState(stage.state)) ? { kind: "DONE" } : null;
 }

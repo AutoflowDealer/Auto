@@ -1,4 +1,26 @@
 export const dashboardEn = {
+  DashDay: "Last 24 hours",
+  DashMonth: "Last 30 days",
+  DashYear: "Last 365 days",
+  DashPeriod: "Period",
+  DashTable: "View figures",
+  DashChart: "View chart",
+  DashLate: "Overdue receivables",
+  DashDue: "Collections due today",
+  DashCheques: "Cheques due this week",
+  DashOld: "Available over 90 days",
+  DashWatch: "Follow-ups",
+  DashLimited: "Collection counts unavailable at the reporting limit.",
+  DashAge: "Age of available vehicles (days)",
+  DashIncludes: "Includes owned and consignment vehicles",
+  DashAvailableOwned: "owned",
+  DashAvailableSourced: "on consignment",
+  DashboardRecords: "Records to review",
+  DashboardCashOnHand: "Cash on hand",
+  DashboardBankAccounts: "Bank accounts",
+  DashboardNoBankAccounts: "No bank accounts",
+  DashboardBankInactive: "Inactive",
+  DashboardLoadMoreBanks: "Show more bank accounts",
   // Dashboard Metrics
   TotalVehicles: "Total Vehicles",
   TotalSales: "Total Sales",
@@ -16,12 +38,18 @@ export const dashboardEn = {
   SalesPerformance: "Sales Performance",
   PartialTotalExplain:
     "Partial — some sales could not be classified and are left out of this figure.",
+  // The period holds more records than can be totalled exactly, so the figure
+  // is withheld rather than shown as a zero or as a total of some of them.
+  FigureUnavailable: "Unavailable",
+  FiguresUnavailableExplain:
+    "Too many records in this period to total exactly — the unavailable figures are not shown. Choose a shorter period.",
   // Said as a limit on the COMPARISON rather than on any one person: the name
   // shown is genuinely the best of those whose earnings are fully known.
   RankingIncompleteExplain:
     "Ranked on complete earnings only — salespeople with a deal whose earning could not be established are not included.",
   TopPerformer: "Top Performer",
   RevenueTrend: "Revenue Trend",
+  DashLeadsLink: "Leads",
   ActiveLeads: "Active Leads",
   TeamMembers: "Team Members",
   ProfitTracking: "Profit Tracking",
@@ -79,6 +107,9 @@ export const dashboardEn = {
   ConvertedLeads: "Converted Leads",
   ConversionRate: "Conversion Rate",
   VehiclesUpper: "VEHICLES",
+  DashOwnedStock: "Active owned stock",
+  DashOneVehicle: "vehicle",
+  DashVehicleCount: "vehicles",
   ActiveInventory: "Active Inventory",
   Total: "Total",
   Available: "Available",
@@ -128,6 +159,28 @@ export const dashboardEn = {
 };
 
 export const dashboardAr = {
+  DashDay: "آخر 24 ساعة",
+  DashMonth: "آخر 30 يومًا",
+  DashYear: "آخر 365 يومًا",
+  DashPeriod: "الفترة",
+  DashTable: "عرض الأرقام",
+  DashChart: "عرض الرسم البياني",
+  DashLate: "ذمم متأخرة",
+  DashDue: "تحصيلات مستحقة اليوم",
+  DashCheques: "شيكات مستحقة هذا الأسبوع",
+  DashOld: "متاحة منذ أكثر من 90 يومًا",
+  DashWatch: "المتابعات",
+  DashLimited: "أعداد التحصيلات غير متاحة لتجاوز حد التقرير.",
+  DashAge: "عمر المركبات المتاحة بالأيام",
+  DashIncludes: "يشمل المركبات المملوكة والمعروضة برسم البيع",
+  DashAvailableOwned: "مملوكة",
+  DashAvailableSourced: "برسم البيع",
+  DashboardRecords: "سجلات للمراجعة",
+  DashboardCashOnHand: "النقد في الصندوق",
+  DashboardBankAccounts: "الحسابات البنكية",
+  DashboardNoBankAccounts: "لا توجد حسابات بنكية",
+  DashboardBankInactive: "غير نشط",
+  DashboardLoadMoreBanks: "عرض المزيد من الحسابات البنكية",
   // Dashboard Metrics
   TotalVehicles: "إجمالي المركبات",
   TotalSales: "إجمالي المبيعات",
@@ -145,10 +198,14 @@ export const dashboardAr = {
   SalesPerformance: "أداء المبيعات",
   PartialTotalExplain:
     "جزئي — تعذّر تصنيف بعض المبيعات ولم تُدرج في هذا الرقم.",
+  FigureUnavailable: "غير متاح",
+  FiguresUnavailableExplain:
+    "عدد السجلات في هذه الفترة كبير جدًا لحساب إجمالي دقيق — الأرقام غير المتاحة غير معروضة. اختر فترة أقصر.",
   RankingIncompleteExplain:
     "الترتيب يشمل الأرباح المؤكدة فقط — لا يظهر فيه من لديه صفقة تعذّر تحديد ربحها.",
   TopPerformer: "الأفضل أداءً",
   RevenueTrend: "اتجاه الإيرادات",
+  DashLeadsLink: "عرض الكل",
   ActiveLeads: "العملاء المحتملين النشطين",
   TeamMembers: "أعضاء الفريق",
   ProfitTracking: "تتبع الأرباح",
@@ -206,6 +263,9 @@ export const dashboardAr = {
   ConvertedLeads: "العملاء المحولين",
   ConversionRate: "نسبة التحويل",
   VehiclesUpper: "المركبات",
+  DashOwnedStock: "المخزون المملوك النشط",
+  DashOneVehicle: "مركبة",
+  DashVehicleCount: "مركبة",
   ActiveInventory: "المخزون النشط",
   Total: "الإجمالي",
   Available: "متاح",

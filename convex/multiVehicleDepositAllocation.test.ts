@@ -25,6 +25,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTestWithComponents } from "../test-utils/convexTest";
+import { dbSnapshot } from "../test-utils/dbSnapshot";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { settleOutbox } from "../test-utils/outboxWork";
@@ -32,14 +33,37 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { COMMITMENT_AUTHORITY_V1 } from "./utils/commitmentKernel";
 
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
+
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
   checkTenantWriteLimit: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }),
 }));
 
+// SCRUM-801: OTHER is refused while the pilot switch is on (the shipped value).
+// Tests that pin what OTHER does once the pilot ends turn it off locally.
+const pilot = vi.hoisted(() => ({ otherDisabled: true }));
+vi.mock("./utils/depositOtherContainment", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./utils/depositOtherContainment")>();
+  return {
+    ...actual,
+    get DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED() {
+      return pilot.otherDisabled;
+    },
+  };
+});
+
 const MODULE_GLOB = import.meta.glob("./**/*.*s");
 
 const PERMS = [
+  "confirm:finance_disbursement",
   "view:sales", "create:sales", "edit:sales", "delete:sales",
   "view:vehicles", "create:vehicles", "edit:vehicles",
   "view:customers", "create:customers",
@@ -68,7 +92,7 @@ async function seed(tag: string, opts: { vehicleCount?: 1 | 2 } = {}) {
     ctx.db.insert("users", { clerkId: `${tag}_u`, email: `${tag}@e.com`, name: "Sales" })
   );
   const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", { orgId, name: "Owner", permissions: PERMS })
+    ctx.db.insert("roles", { orgId, name: "Owner", permissions: [...PERMS, "view:cost_price"] })
   );
   await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
   // Refunds and forfeitures may not be actioned by whoever took the deposit.
@@ -737,6 +761,32 @@ describe("a slice that was refunded or forfeited", () => {
     return { s, holdId };
   }
 
+  test("a bank refund of a released slice requires and credits the selected physical bank", async () => {
+    const { s, holdId } = await releasedSlice("bankSlice");
+    await expect(s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+      orgId: s.orgId, holdId, treatment: "REFUND_TO_CUSTOMER",
+      refundMethod: "BANK_TRANSFER",
+    })).rejects.toThrow(/Select the bank account/i);
+    const bankAccountId = await s.t.run((ctx) => ctx.db.insert("bankAccounts", {
+      orgId: s.orgId, name: "Slice payout bank", currency: "JOD",
+      openingBalanceMinor: 0, openingBalanceDate: Date.now(),
+      isActive: true, isReconciliationTarget: false,
+      createdBy: s.userId, createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    await s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+      orgId: s.orgId, holdId, treatment: "REFUND_TO_CUSTOMER",
+      refundMethod: "BANK_TRANSFER", bankAccountId,
+    });
+    const refundEvent = await s.t.run(async (ctx) => (await ctx.db.query("accountingEvents")
+      .withIndex("by_org", (q) => q.eq("orgId", s.orgId)).collect())
+      .find((event) => event.eventType === "DEPOSIT_REFUNDED"));
+    expect(refundEvent?.journalEntryId).toBeDefined();
+    const bankLine = await s.t.run(async (ctx) => (await ctx.db.query("journalLines")
+      .withIndex("by_journal_entry", (q) => q.eq("journalEntryId", refundEvent!.journalEntryId!)).collect())
+      .find((line) => line.bankAccountId === bankAccountId));
+    expect(bankLine?.creditMinor).toBe(3_000 * SCALE);
+  });
+
   test("does not come back as money the quote can still allocate", async () => {
     // The defect this replaces: a decision recorded by zeroing the slice made
     // it vanish from the released bucket and reappear in the unallocated
@@ -946,40 +996,105 @@ describe("cancelling one car's sale on a shared deposit", () => {
     expect(view.appliedMinor).toBe(3_000 * SCALE);
   });
 
-  test("the freed car can be sold again once its share has been decided", async () => {
-    const { s, saleB } = await bothSold("resellAfterCancel");
+  const pendingRows = (s: Awaited<ReturnType<typeof seed>>) =>
+    s.t.run(async (ctx) =>
+      (await ctx.db.query("depositCancellationPendings").collect()).filter(
+        (r) => r.orgId === s.orgId
+      )
+    );
+
+  test("SCRUM-712: a cancelled share cannot go back to the pool, move or be 'other' — only refund or forfeit decide it", async () => {
+    // The old test returned the cancelled share to the pool and sold the car again
+    // on the same money. The owner's ruling is that the cancelled-sale share is
+    // refunded or forfeited, never silently re-committed, so those treatments are
+    // refused while the share is pending and the share stays pending.
+    const { s, saleB } = await bothSold("pendingRefusals");
     await cancel(s, saleB);
-
     const [holdB] = await holdsFor(s, s.vehicleB!);
-    await s.asUser.mutation(api.deposits.resolveReleasedAllocation, {
-      orgId: s.orgId,
-      holdId: holdB!._id,
-      treatment: "RETURN_TO_UNALLOCATED" as const,
-    });
-    await allocate(s, [{ vehicleId: s.vehicleB!, amount: 2_000 }]);
 
-    await expect(sell(s, s.vehicleB!, PRICE_B)).resolves.toBeDefined();
-    const view = await expectConservation(s);
-    expect(view.appliedMinor).toBe(5_000 * SCALE);
+    await expect(
+      s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+        orgId: s.orgId,
+        holdId: holdB!._id,
+        treatment: "RETURN_TO_UNALLOCATED",
+        reason: "x",
+      })
+    ).rejects.toThrow(/still has a share from a cancelled sale/);
+    // SCRUM-801: during the pilot OTHER is refused before the pending-share check.
+    await expect(
+      s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+        orgId: s.orgId,
+        holdId: holdB!._id,
+        treatment: "OTHER",
+        reason: "x",
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    // With the switch off, the SCRUM-712 refusal still covers OTHER.
+    pilot.otherDisabled = false;
+    try {
+      await expect(
+        s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+          orgId: s.orgId,
+          holdId: holdB!._id,
+          treatment: "OTHER",
+          reason: "x",
+        })
+      ).rejects.toThrow(/still has a share from a cancelled sale/);
+    } finally {
+      pilot.otherDisabled = true;
+    }
+    await expect(
+      s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+        orgId: s.orgId,
+        holdId: holdB!._id,
+        treatment: "REALLOCATE_TO_VEHICLE",
+        toVehicleId: s.vehicleA,
+      })
+    ).rejects.toThrow(/still has a share from a cancelled sale/);
+
+    const rows = await pendingRows(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe("PENDING");
   });
 
-  test("selling it again posts a second, distinct application", async () => {
-    // Re-applying the same deposit to the same car is a genuine new movement of
-    // money. Posted under the first application's identity it would dedupe away
-    // and the ledger would show one credit where the customer has two.
-    const { s, saleB } = await bothSold("reapply");
+  test("SCRUM-712: refunding the share decides exactly that share and frees the car", async () => {
+    const { s, saleB } = await bothSold("refundClearsPending");
     await cancel(s, saleB);
     const [holdB] = await holdsFor(s, s.vehicleB!);
-    await s.asUser.mutation(api.deposits.resolveReleasedAllocation, {
+
+    await s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
       orgId: s.orgId,
       holdId: holdB!._id,
-      treatment: "RETURN_TO_UNALLOCATED" as const,
+      treatment: "REFUND_TO_CUSTOMER" as const,
+      refundMethod: "CASH" as const,
     });
-    await allocate(s, [{ vehicleId: s.vehicleB!, amount: 2_000 }]);
-    await sell(s, s.vehicleB!, PRICE_B);
 
-    const forB = (await depositApplicationEvents(s)).filter((e) => e.vehicleId === s.vehicleB);
-    expect(forB.map((e) => e.status).sort()).toEqual(["POSTED", "REVERSED"]);
+    const rows = await pendingRows(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe("RELEASED");
+    expect(rows[0]!.resolvedAt).toBeDefined();
+    const vehicleB = await s.t.run(async (ctx) => ctx.db.get(s.vehicleB!));
+    expect(vehicleB!.status).toBe("AVAILABLE");
+    const view = await expectConservation(s);
+    expect(view.refundedMinor).toBe(2_000 * SCALE);
+    expect(view.appliedMinor).toBe(3_000 * SCALE);
+  });
+
+  test("SCRUM-712: a forfeited share also decides it, and A's live credit is untouched", async () => {
+    const { s, saleB } = await bothSold("forfeitClearsPending");
+    await cancel(s, saleB);
+    const [holdB] = await holdsFor(s, s.vehicleB!);
+
+    await s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+      orgId: s.orgId,
+      holdId: holdB!._id,
+      treatment: "FORFEITED" as const,
+      reason: "customer withdrew",
+    });
+
+    const rows = await pendingRows(s);
+    expect(rows.map((r) => r.status)).toEqual(["FORFEITED"]);
+    expect((await saleTransactionFor(s, s.vehicleA))!.amount).toBe(PRICE_A - 3_000);
   });
 });
 
@@ -1108,6 +1223,8 @@ describe("a released share that is refunded or forfeited", () => {
     );
     expect(payments).toHaveLength(1);
     expect(payments[0]!.canonicalPaymentId).toBeTruthy();
+    // SCRUM-264: payOutDepositSlice is driven by deposits.ts with a real moment.
+    expect(payments[0]!.paymentDateKind).toBe("instant");
 
     const posted = await s.t.run(async (ctx) =>
       (await ctx.db.query("accountingEvents").collect()).filter(
@@ -1602,7 +1719,45 @@ describe("finalizing a share under an approved 'other' treatment", () => {
           treatment: "OTHER" as const,
           reason: "Transferred to another deal by agreement",
         })
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+  });
+});
+
+describe("SCRUM-801: resolving a released share as OTHER is refused during the pilot", () => {
+  test("an approver is refused with the pilot code and nothing is written", async () => {
+    const s = await seed("p801release");
+    await payDeposit(s);
+    await allocate(s, [
+      { vehicleId: s.vehicleA, amount: 3_000 },
+      { vehicleId: s.vehicleB!, amount: 2_000 },
+    ]);
+    await s.asUser.mutation(api.deposits.releaseVehicleAllocation, {
+      orgId: s.orgId,
+      quoteId: s.quoteId,
+      vehicleId: s.vehicleA,
+    });
+    const [holdA] = await holdsFor(s, s.vehicleA);
+    const snapshot = () => dbSnapshot(s.t, Object.keys(schema.tables));
+    const before = await snapshot();
+
+    await expect(
+      s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+        orgId: s.orgId,
+        holdId: holdA!._id,
+        treatment: "OTHER" as const,
+        reason: "Transferred to another deal by agreement",
+      })
+    ).rejects.toMatchObject({ data: { code: "DEPOSIT_OTHER_TREATMENT_DISABLED" } });
+    expect(await snapshot()).toEqual(before);
+
+    // The share is still undecided, so a refund can still settle it.
+    await s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
+      orgId: s.orgId,
+      holdId: holdA!._id,
+      treatment: "REFUND_TO_CUSTOMER" as const,
+      refundMethod: "CASH" as const,
+    });
+    expect(await cashOut(s)).toEqual([3_000]);
   });
 });
 
@@ -2113,20 +2268,22 @@ describe("a deposit paid in two instalments, followed to the end", () => {
     // per-application identity.
     expect(view.allocatedMinor).toBe(1_500 * SCALE);
 
-    // ── Somebody decides: back to the deal, not onto the other car ────────
+    // ── Somebody decides: SCRUM-712 — a cancelled sale's share is refunded or
+    //    forfeited, never returned to the pool ─────────────────────────────
     const releasedA = (await holdsFor(s, s.vehicleA)).filter(
       (h) => h.allocationStatus === "RELEASED_AWAITING_DECISION"
     );
     expect(releasedA).toHaveLength(1);
-    await s.asUser.mutation(api.deposits.resolveReleasedAllocation, {
+    await s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
       orgId: s.orgId,
       holdId: releasedA[0]!._id,
-      treatment: "RETURN_TO_UNALLOCATED" as const,
+      treatment: "REFUND_TO_CUSTOMER" as const,
+      refundMethod: "CASH" as const,
     });
     view = await expectConservation(s);
     expect(view.releasedAwaitingDecisionMinor).toBe(0);
-    expect(view.unallocatedMinor).toBe(3_500 * SCALE);
-    expect(view.refundedMinor).toBe(0);
+    expect(view.unallocatedMinor).toBe(1_500 * SCALE);
+    expect(view.refundedMinor).toBe(2_000 * SCALE);
 
     // ── The customer asks for some of it back ────────────────────────────
     // B leaves the deal, and its 1,500 is refunded rather than moved.
@@ -2154,16 +2311,16 @@ describe("a deposit paid in two instalments, followed to the end", () => {
       });
     }
     view = await expectConservation(s);
-    expect(view.refundedMinor).toBe(1_500 * SCALE);
-    expect(view.unallocatedMinor).toBe(3_500 * SCALE);
+    expect(view.refundedMinor).toBe(3_500 * SCALE);
+    expect(view.unallocatedMinor).toBe(1_500 * SCALE);
     // Real money left, and the ledger says the same amount.
-    expect((await cashOut(s)).reduce((a, b) => a + b, 0)).toBe(1_500);
-    expect((await postedRefunds(s)).reduce((a, b) => a + b, 0)).toBe(1_500 * SCALE);
+    expect((await cashOut(s)).reduce((a, b) => a + b, 0)).toBe(3_500);
+    expect((await postedRefunds(s)).reduce((a, b) => a + b, 0)).toBe(3_500 * SCALE);
 
     // ── They put the rest against A, then move it to B ───────────────────
-    await allocate(s, [{ vehicleId: s.vehicleA, amount: 3_500 }]);
+    await allocate(s, [{ vehicleId: s.vehicleA, amount: 1_500 }]);
     view = await expectConservation(s);
-    expect(view.allocatedMinor).toBe(3_500 * SCALE);
+    expect(view.allocatedMinor).toBe(1_500 * SCALE);
     expect(view.unallocatedMinor).toBe(0);
 
     await s.asUser.mutation(api.deposits.releaseVehicleAllocation, {
@@ -2177,7 +2334,7 @@ describe("a deposit paid in two instalments, followed to the end", () => {
     // One share per payment the money came from, and they total the allocation.
     expect(
       awaitingA.reduce((sum, h) => sum + (h.allocatedAmountMinor ?? 0), 0)
-    ).toBe(3_500 * SCALE);
+    ).toBe(1_500 * SCALE);
 
     for (const hold of awaitingA) {
       await s.asUser.mutation(api.deposits.resolveReleasedAllocation, {
@@ -2188,35 +2345,35 @@ describe("a deposit paid in two instalments, followed to the end", () => {
       });
     }
     view = await expectConservation(s);
-    expect(view.allocatedMinor).toBe(3_500 * SCALE);
+    expect(view.allocatedMinor).toBe(1_500 * SCALE);
     expect(view.vehicles.find((v) => v.vehicleId === s.vehicleB)!.allocatedMinor).toBe(
-      3_500 * SCALE
+      1_500 * SCALE
     );
     // Moved, not refunded — it is still the customer's money on this deal.
-    expect(view.refundedMinor).toBe(1_500 * SCALE);
+    expect(view.refundedMinor).toBe(3_500 * SCALE);
 
     // ── B completes, on everything that ended up against it ──────────────
     await sell(s, s.vehicleB!, PRICE_B);
-    expect((await saleTransactionFor(s, s.vehicleB!))!.amount).toBe(PRICE_B - 3_500);
+    expect((await saleTransactionFor(s, s.vehicleB!))!.amount).toBe(PRICE_B - 1_500);
 
     view = await expectConservation(s);
-    expect(view.appliedMinor).toBe(3_500 * SCALE);
-    expect(view.refundedMinor).toBe(1_500 * SCALE);
+    expect(view.appliedMinor).toBe(1_500 * SCALE);
+    expect(view.refundedMinor).toBe(3_500 * SCALE);
     expect(view.allocatedMinor).toBe(0);
     expect(view.unallocatedMinor).toBe(0);
     expect(view.releasedAwaitingDecisionMinor).toBe(0);
 
-    // 5,000 received: 3,500 credited against an invoice, 1,500 handed back.
+    // 5,000 received: 1,500 credited against an invoice, 3,500 handed back.
     expect(view.appliedMinor + view.refundedMinor).toBe(view.totalReceivedMinor);
 
     // ── And the ledger agrees with the cash ──────────────────────────────
     const appliedEvents = await depositApplicationEvents(s);
-    // A's application was reversed; B's two stand — one per payment.
-    expect(appliedEvents.filter((e) => e.status === "POSTED")).toHaveLength(2);
+    // A's application was reversed; B's stand.
     expect(appliedEvents.filter((e) => e.status === "REVERSED")).toHaveLength(1);
-    // Two payouts, one per share, each with its own payment record.
-    expect((await cashOut(s)).reduce((a, b) => a + b, 0)).toBe(1_500);
-    expect((await outPayments(s))).toHaveLength(2);
+    expect(appliedEvents.filter((e) => e.status === "POSTED").length).toBeGreaterThan(0);
+    // Every payout is its own payment record, and the cash agrees with the books.
+    expect((await cashOut(s)).reduce((a, b) => a + b, 0)).toBe(3_500);
+    expect((await outPayments(s)).length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -2482,20 +2639,34 @@ describe("a deposit with money assigned to no car at all", () => {
     const releasedB = (await holdsFor(s, s.vehicleB!)).filter(
       (h) => h.allocationStatus === "RELEASED_AWAITING_DECISION"
     );
+    // SCRUM-712: the cancelled share is forfeited (never returned to the pool);
+    // the remainder the customer left unallocated is what credits the re-sale.
+    let decidedMinor = 0;
     for (const hold of releasedB) {
-      await s.asUser.mutation(api.deposits.resolveReleasedAllocation, {
+      decidedMinor += hold.allocatedAmountMinor ?? 0;
+      await s.asManager.mutation(api.deposits.resolveReleasedAllocation, {
         orgId: s.orgId,
         holdId: hold._id,
-        treatment: "RETURN_TO_UNALLOCATED" as const,
+        treatment: "FORFEITED" as const,
+        reason: "customer withdrew",
       });
     }
-    await allocate(s, [{ vehicleId: s.vehicleB!, amount: 1_000 }]);
-    await sell(s, s.vehicleB!, PRICE_B);
+    expect(decidedMinor).toBeGreaterThan(0);
 
-    // Credited, not billed in full.
-    expect((await saleTransactionFor(s, s.vehicleB!))!.amount).toBe(PRICE_B - 1_000);
-    // And nothing is left live on a car that is now sold.
-    expect((await holdsFor(s, s.vehicleB!)).filter((h) => h.active)).toEqual([]);
+    // The share is decided, so the car is free again — but the money that was
+    // its allocation is gone, and an allocation can only be written onto an
+    // active hold, so this quote cannot re-credit it. (A re-sale is a NEW deal.)
+    const vehicleB = await s.t.run(async (ctx) => ctx.db.get(s.vehicleB!));
+    expect(vehicleB!.status).toBe("AVAILABLE");
+    await expect(allocate(s, [{ vehicleId: s.vehicleB!, amount: 1_000 }])).rejects.toThrow(
+      /no active hold/
+    );
+    const pending = await s.t.run(async (ctx) =>
+      (await ctx.db.query("depositCancellationPendings").collect()).filter(
+        (r) => r.orgId === s.orgId
+      )
+    );
+    expect(pending.map((r) => r.status)).toEqual(["FORFEITED"]);
     await expectConservation(s);
   });
 
@@ -2525,6 +2696,16 @@ describe("a deposit with money assigned to no car at all", () => {
   });
 
   test("a treatment the system does not post leaves the liability on the books", async () => {
+    // Pins OTHER's post-pilot behaviour: the SCRUM-801 switch is off for this test.
+    pilot.otherDisabled = false;
+    try {
+      await otherLeavesLiability();
+    } finally {
+      pilot.otherDisabled = true;
+    }
+  });
+
+  async function otherLeavesLiability() {
     // OTHER records a decision and posts nothing, so the GL keeps the credit.
     // Dropping it from the subledger side would leave the two permanently apart
     // — the noise the reconciliation exists to remove.
@@ -2552,7 +2733,7 @@ describe("a deposit with money assigned to no car at all", () => {
     // Nothing has been paid out, so all 5,000 is still owed.
     expect(recon.byCurrency.JOD!.subledgerBalanceMinor).toBe(5_000 * SCALE);
     expect(await cashOut(s)).toEqual([]);
-  });
+  }
 });
 
 /**

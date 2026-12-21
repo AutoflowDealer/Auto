@@ -44,6 +44,10 @@ import { SortableColumnHeader } from "@/components/ui/sortable-column-header";
 import { getErrorMessage } from "@/lib/errors";
 
 export default function ExpensesPage() {
+  return <RoleGuard permissions={["view:expenses"]}><ExpensesContent /></RoleGuard>;
+}
+
+function ExpensesContent() {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const { format } = useCurrency();
@@ -155,8 +159,8 @@ export default function ExpensesPage() {
   };
 
   return (
-    <RoleGuard permissions={["view:expenses"]}>
       <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">{t("VehicleExpensesCostAccessNote")}</p>
       <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-4">
         <Button onClick={handleAddNew}>
           <Plus className="me-2 h-4 w-4" /> {t("RecordExpense" as any)}
@@ -286,12 +290,18 @@ export default function ExpensesPage() {
                   onChange={(e) => setReversalReason(e.target.value)}
                   placeholder={t("ReversalReasonPlaceholder" as any)}
                 />
+                {/* SCRUM-869#c23881: the server refuses this during the pilot; say so instead of offering it. */}
+                {expenseToDelete?.costBearer === "SUPPLIER" && (
+                  <p className="text-sm text-destructive" role="alert">
+                    {t("ServerError_SUPPLIER_COST_EXPENSE_REVERSAL_PILOT_DISABLED" as any)}
+                  </p>
+                )}
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={closeDeleteDialog}>{t("Cancel" as any)}</Button>
                 <Button
                   variant="destructive"
-                  disabled={!reversalReason.trim() || isReversing}
+                  disabled={!reversalReason.trim() || isReversing || expenseToDelete?.costBearer === "SUPPLIER"}
                   onClick={handleReverse}
                 >
                   {t("ReverseAndDelete" as any)}
@@ -315,6 +325,5 @@ export default function ExpensesPage() {
         </DialogContent>
       </Dialog>
     </div>
-    </RoleGuard>
   );
 }

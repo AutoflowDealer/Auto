@@ -51,6 +51,11 @@ const stubs = vi.hoisted(() => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    // The cockpit reads closing readiness through the non-throwing useQueries (SCRUM-414 R2).
+    useQueries: (queries: Record<string, { query: never }>) =>
+      Object.fromEntries(
+        Object.entries(queries).map(([key, { query }]) => [key, stubs.queryResults.get(getFunctionName(query))])
+      ),
     useQuery: (reference: never) => stubs.queryResults.get(getFunctionName(reference)),
     useMutation: () => vi.fn(),
   };
@@ -62,7 +67,8 @@ vi.mock("next/navigation", () => ({
 
 const { queryResults, replace } = stubs;
 
-import { DealCockpit, SaleDealCockpit } from "./DealCockpit";
+import { DealCockpit } from "./DealCockpit";
+import { SaleDealCockpit } from "./SaleDealCockpit";
 
 const ORG = "org1" as Id<"organizations">;
 const SALE = "sale1" as Id<"sales">;

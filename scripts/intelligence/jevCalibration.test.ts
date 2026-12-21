@@ -72,8 +72,8 @@ function syntheticChange(
       baseSha: calibrationCase.baseSha,
       headSha: calibrationCase.headSha,
       changedFiles,
-      nameStatus: "M\0components/sales/QuoteDialog.tsx\0",
-      diffStat: "1 file changed",
+      changedFileCount: changedFiles.length,
+      changedFilesTruncated: false,
       patchExcerpt,
       patchTruncated: false,
     },
@@ -878,5 +878,18 @@ describe("Jev historical calibration", () => {
     expect(
       extraDeterministicRequirementsForFiles(["components/home/Hero.tsx"]),
     ).toEqual([]);
+  });
+
+  it.each([
+    ".github/review-policy.json",
+    ".github/release-waivers.json",
+    ".github/workflows/trusted-review-evidence.yml",
+    ".github/workflows/trusted-accounting-rehearsal.yml",
+    "scripts/intelligence/reviewEvidence.mjs",
+  ])("routes review-evidence governance file %s alone (SCRUM-644)", (file) => {
+    expect(extraDeterministicRequirementsForFiles([file])).toEqual([
+      "review:correctness-governance",
+      "proof:jev-harness",
+    ]);
   });
 });

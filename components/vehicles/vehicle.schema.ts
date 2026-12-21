@@ -20,7 +20,16 @@ export const vehicleSchema = z.object({
   // doesn't accept it, since purchasePrice locks once posted) — VehicleDialog
   // enforces it's set whenever purchasePrice is entered on that path, rather
   // than baking a create-only rule into this shared create/edit schema.
-  purchasePaymentMethod: z.enum(["CASH", "BANK_TRANSFER", "CHEQUE", "CARD"]).optional(),
+  purchasePaymentMethod: z.enum(["CASH", "BANK_TRANSFER", "CHEQUE", "CARD", "ON_ACCOUNT"]).optional(),
+  bankAccountId: z.string().optional(),
+  // SCRUM-717 (D-45): who is owed when an OWNED car is bought on account. Never
+  // `sourcedFromName`, which is the consignment supplier and nothing else.
+  purchaseSupplierName: z.string().optional(),
+  // SCRUM-868 P2: the supplier master ids are what the form submits. The names above are
+  // display text the supplier picker sets with the id; the server resolves the id and writes
+  // the stored snapshot, so a name is never sent.
+  purchaseSupplierId: z.string().optional(),
+  sourcedSupplierId: z.string().optional(),
   minimumProfit: z.coerce.number().min(0).optional(),
   sellingPrice: z.coerce.number().min(0),
   status: z.enum(["AVAILABLE", "RESERVED", "SOLD", "IN_INSPECTION", "IN_REPAIR", "ARCHIVED", "SOURCING"]).optional(),
@@ -48,4 +57,11 @@ export interface VehicleDialogProps {
   vehicle?: Doc<"vehicles"> | null;
   canCreate?: boolean;
   canEdit?: boolean;
+  /**
+   * SCRUM-886: whether the signed-in role may read vehicle cost (`view:cost_price`). The server
+   * leaves the cost fields off a saved vehicle for a role that may not, so the dialog must not
+   * show them as an empty input or send them back as 0. Defaults to true; the vehicles page
+   * passes the real answer.
+   */
+  canViewCost?: boolean;
 }

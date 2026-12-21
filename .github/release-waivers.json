@@ -34,13 +34,30 @@
     "Waived checks are reported as WAIVED. They are never reported as passing.",
     "",
     "rehearsal (SCRUM-313, F1a, owner-proxy 2026-09-11): the Accounting cloud",
-    "rehearsal against a disposable Convex preview, producer-bound to the",
-    "github-actions job in accounting-rehearsal.yml. That workflow has NO push",
-    "trigger, so a merge to main does not run it: at main tip the check is",
-    "ABSENT until the workflow is dispatched against that exact tip, and an",
-    "absent required check refuses the release - by design. The release",
-    "procedure dispatches it and verifies the run recorded tested SHA is the",
-    "tip being released. The PR green badge is never inherited. No waiver."
+    "rehearsal's definition-only Vitest job, producer-bound to the",
+    "github-actions job in accounting-rehearsal.yml. That workflow runs on every",
+    "push to main (SCRUM-1047), so the check is produced at main tip by the merge",
+    "itself. An absent required check still refuses the release - by design. Do",
+    "not dispatch the workflow by hand at the tip: a second result at that commit",
+    "refuses the release too. To retry, re-run the push run. The PR green badge",
+    "is never inherited. No waiver.",
+    "",
+    "trusted-accounting-release-verdict (SCRUM-762): a distinct github-actions",
+    "job from the default-branch trusted controller. It refuses unless real",
+    "disposable-preview cloud scenarios executed and passed at the exact main",
+    "tip. Missing, skipped, wrong-SHA, zero-case and conflicting attempts are",
+    "refusals. The definition-only rehearsal remains required but is not cloud",
+    "evidence. A red rehearsal needs a new commit and independent adjudication;",
+    "a green rerun of this release verdict at the same SHA cannot erase a",
+    "failed attempt. Ordinary CI checks retain their existing rerun policy.",
+    "Extra dispatches at one SHA may refuse the release as ambiguous and spend",
+    "preview quota; the operator must inspect runs and advance to a new SHA.",
+    "",
+    "SonarCloud Code Analysis (SCRUM-128, owner 2026-09-26): waived from",
+    "2026-08-17 while the quality gate was red on main (Security Rating on New",
+    "Code: C). The waiver was removed once its own condition was met: quality",
+    "gate OK on main, new-code security/reliability/maintainability all A. A",
+    "red quality gate now refuses the release."
   ],
   "required": [
     { "producer": "github-actions", "name": "unit-and-integration" },
@@ -56,17 +73,10 @@
     { "producer": "sonarqubecloud", "name": "SonarCloud Code Analysis" },
     { "producer": "github-actions", "name": "dependency-audit" },
     { "producer": "github-actions", "name": "playwright" },
-    { "producer": "github-actions", "name": "rehearsal" }
+    { "producer": "github-actions", "name": "rehearsal" },
+    { "producer": "github-actions", "name": "trusted-accounting-release-verdict" }
   ],
-  "waivers": [
-    {
-      "producer": "sonarqubecloud",
-      "name": "SonarCloud Code Analysis",
-      "issue": "SCRUM-128",
-      "expires": "2027-02-17",
-      "reason": "Quality gate red on main: Security Rating on New Code below A. Pre-existing and repository-wide, so blocking every release on it is not a decision this workflow should make silently. Required rather than dropped, because it is the check that actually fails on a gate breach."
-    }
-  ],
+  "waivers": [],
   "informational": {
     "$comment": [
       "Deliberately NOT required, with the reason recorded so they are not",

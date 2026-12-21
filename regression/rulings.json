@@ -1,0 +1,392 @@
+[
+  {
+    "id": "SCRUM-1006#c26355",
+    "digest": "0cffd25929a0a1512eb1660f4bbe71f67d5487130dd1e5bdb111157c86570b98",
+    "date": "2026-11-29"
+  },
+  {
+    "id": "SCRUM-1006#c26383",
+    "digest": "ddc571f44eb442ae8d0ede82e31caa92523bcbefe760213f5f71e524cbe6ad61",
+    "date": "2026-11-29"
+  },
+  {
+    "id": "SCRUM-1017#c26114",
+    "digest": "cf63c3fd62e70906aa351c98c4c377e8836483c387bc3a4ddad53ccfeee6b23a",
+    "date": "2026-11-26"
+  },
+  {
+    "id": "SCRUM-1019#c26457",
+    "digest": "9426760ec81956af9b198cd0a95959ed0cae547024065b03871de3da6f109095",
+    "date": "2026-11-30"
+  },
+  {
+    "id": "SCRUM-1019#c26519",
+    "digest": "30341b9a06655b60dc2bfd1c27f0c9b21e4b268e4525409ee578fd57fa076c03",
+    "date": "2026-12-01"
+  },
+  {
+    "id": "SCRUM-1057#c26401",
+    "digest": "ec8f7c50771689b76aea0b6d0aeaf4e40315eb37e851798f5430fa43fde5bfb6",
+    "date": "2026-11-30"
+  },
+  {
+    "id": "SCRUM-1057#c26788",
+    "digest": "03473cad5937aaeb530cc8fdbdbf74493b2c1810f901559c55ca8eb4c9bd652c",
+    "date": "2026-12-08"
+  },
+  {
+    "id": "SCRUM-1067#c26402",
+    "digest": "0e6671b325c1811e036d1a67d415ee2d5d733aac603d18da35895bdaca04f0d2",
+    "date": "2026-11-30"
+  },
+  {
+    "id": "SCRUM-1068#c26815",
+    "digest": "b7407333e6b387b0b12c45ae3f18a59943f953231cb178d2b57d3a070251e65f",
+    "date": "2026-12-08"
+  },
+  {
+    "id": "SCRUM-1076#description",
+    "digest": "0270926b727c2b247a157780c0bd7fa156b38811f00c29a02f4a8e454d5fd6a4",
+    "date": "2026-12-01"
+  },
+  {
+    "id": "SCRUM-1082#c26750",
+    "digest": "03ff155b41af4c21b755de977a5fae0f83a220b6097bfcb97a16d3124123300e",
+    "date": "2026-12-06"
+  },
+  {
+    "id": "SCRUM-1083#c26611",
+    "digest": "f08bab6d020435120f3fd731612d2ef3d41c8233f6870792c19b1af334aa1df0",
+    "date": "2026-12-02"
+  },
+  {
+    "id": "SCRUM-1086#c26671",
+    "digest": "0cbc40c63674188fb3f85755e3abe6039c8b7164de325117ab85e479fc83746f",
+    "date": "2026-12-04"
+  },
+  {
+    "id": "SCRUM-1099#c26767",
+    "digest": "766c71134876bd4d14f50cc1108a5ad721d3939c99d177fd02ebbc2c2112a2dc",
+    "date": "2026-12-07"
+  },
+  {
+    "id": "SCRUM-1142#c26963",
+    "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c",
+    "date": "2026-12-16"
+  },
+  {
+    "id": "SCRUM-407#c21031",
+    "digest": "99f59545d497a313e188159cf130574d61cdb3c0a40fd1cfeda6ab8f9cc44efa",
+    "date": "2026-10-07"
+  },
+  {
+    "id": "SCRUM-455#c25282",
+    "digest": "c38c6040bb3cf5f4e1fa43480c9f9dd824a83ad75116ee4a4e951fdeea042faf",
+    "date": "2026-11-16"
+  },
+  {
+    "id": "SCRUM-455#c25291",
+    "digest": "2d3993b17b87bc3384740635ef2809c1a2cd28409bb97ab5e272868659cf35a9",
+    "date": "2026-11-16"
+  },
+  {
+    "id": "SCRUM-455#c26716",
+    "digest": "6a61e95afc337505aeb34edae5488ee737ace3f51b6d9c9662ab6a0666aad942",
+    "date": "2026-12-06"
+  },
+  {
+    "id": "SCRUM-476#description",
+    "digest": "b9adcfa0792f04355b743e8377a8cb205c7c7d1cbe97841255cfe7bf158bbcaf",
+    "date": "2026-11-15"
+  },
+  {
+    "id": "SCRUM-565#c24729",
+    "digest": "43dceb0cf62f200f7384759c5643cc65f38afdfb6f0577992181b33c08e9d43d",
+    "date": "2026-11-07"
+  },
+  {
+    "id": "SCRUM-613#c25968",
+    "digest": "3c47ebccabe527505ab17006d384290e4b0d5e600d098cbd7faef05a7a6c2694",
+    "date": "2026-11-25"
+  },
+  {
+    "id": "SCRUM-613#c25987",
+    "digest": "ea49d7b3c2ce35e0b35f17d7298e4d2c48369365b10419fde919e2bfbbeabc0a",
+    "date": "2026-11-25"
+  },
+  {
+    "id": "SCRUM-760#c22465",
+    "digest": "689dad8b9d6c5ccb59e1cf37e13e0439e09ad0712b13facbfd4305bd325c2519",
+    "date": "2026-10-08"
+  },
+  {
+    "id": "SCRUM-760#c22474",
+    "digest": "c2b86f2c093eb218d5181792a470347245bce150bcdb3fa778edda0c7ea64565",
+    "date": "2026-10-08"
+  },
+  {
+    "id": "SCRUM-760#c23812",
+    "digest": "7de1a2da821769ec82c06553529f44a19f5c0e75aecd3295439bc9637f5e8c44",
+    "date": "2026-10-28"
+  },
+  {
+    "id": "SCRUM-760#c23862",
+    "digest": "2cd7b696658c09ccef0ed99cc763c485d29a15224f2d7682b3a9582bf6812e42",
+    "date": "2026-10-28"
+  },
+  {
+    "id": "SCRUM-760#c26396",
+    "digest": "c8cb3df71d51cf13484e339775bef64a306398ea843b648d8f07a0854bc0f66e",
+    "date": "2026-11-30"
+  },
+  {
+    "id": "SCRUM-760#description",
+    "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69",
+    "date": "2026-10-25"
+  },
+  {
+    "id": "SCRUM-766#c23841",
+    "digest": "952a599db20c4b582e8c28e7418ae66fdbc9b81499cbaec585f49c43db8bf874",
+    "date": "2026-10-28"
+  },
+  {
+    "id": "SCRUM-773#c22401",
+    "digest": "f5fd390b6fc991ed9147c55bf122ecc91749b31ba865547088d95ba1fadd10e5",
+    "date": "2026-10-07"
+  },
+  {
+    "id": "SCRUM-778#c23819",
+    "digest": "4fb52f2f9429a99df12e17b14481ef09ca407dca41449bb77650226317e378d6",
+    "date": "2026-10-28"
+  },
+  {
+    "id": "SCRUM-795#c22479",
+    "digest": "c26f074f3f743f0f334862f7e1b296c22c8921c58b4a04ba18ed5e7867628b40",
+    "date": "2026-10-08"
+  },
+  {
+    "id": "SCRUM-795#c22485",
+    "digest": "bd755080a878c8ff3d11c74259c7d36a7395cf1d926274131ca7927f65135378",
+    "date": "2026-10-08"
+  },
+  {
+    "id": "SCRUM-795#c23829",
+    "digest": "8eb91bebed24a69f9700fd5987f218c9ffde4662410d8b3dfa9f25fb93631d28",
+    "date": "2026-10-28"
+  },
+  {
+    "id": "SCRUM-802#c23551",
+    "digest": "5df9996af54015f3016d5e997292d7a52c56995d0900dc82a5884d9d7d96f8ee",
+    "date": "2026-10-19"
+  },
+  {
+    "id": "SCRUM-831#c23014",
+    "digest": "b4423b4fff822cd31bb4880ded9b80746e11ab24781bca59b35bd1498a8b2163",
+    "date": "2026-10-13"
+  },
+  {
+    "id": "SCRUM-850#c24749",
+    "digest": "269051a83f857d74538b7fdcdf2eb609e9c40256190e38cbd6200916e9a7fe61",
+    "date": "2026-11-08"
+  },
+  {
+    "id": "SCRUM-858#c23884",
+    "digest": "9059cd797e6988004a40e71e4fad981195a23b61bbcb97bb049cbe295786491d",
+    "date": "2026-10-29"
+  },
+  {
+    "id": "SCRUM-858#c24449",
+    "digest": "ee1db0b29d2aa6d6b95c194b63bc32fcfd49b068ba4c1781230d20d42da587bd",
+    "date": "2026-11-04"
+  },
+  {
+    "id": "SCRUM-868#c23794",
+    "digest": "fa2f414771ac037a89dcbb7ce0428d84cc20c3657c641666a75b355d96843a67",
+    "date": "2026-10-27"
+  },
+  {
+    "id": "SCRUM-868#c23871",
+    "digest": "be84872df7c9145c7346dd59cd88baf6c454ccc2495b204188bb62884b7331b0",
+    "date": "2026-10-29"
+  },
+  {
+    "id": "SCRUM-868#c23873",
+    "digest": "5e78d17374e1fcc13f49f6e5afc73ca0d1e709bbe00877db64303c0d995d0fd4",
+    "date": "2026-10-29"
+  },
+  {
+    "id": "SCRUM-869#c23881",
+    "digest": "c6f6b721e02f5f5cca48729536a5a9db28132123773862210dcf41ca1f9a9145",
+    "date": "2026-10-29"
+  },
+  {
+    "id": "SCRUM-869#c23883",
+    "digest": "62087ef1739a9ed0c89a2576c5b91c10b6f033bd5e7ac393339c59eb74e91651",
+    "date": "2026-10-29"
+  },
+  {
+    "id": "SCRUM-869#c23906",
+    "digest": "d7a58b674e3a307d6f3b3d817ab864129e190de098580e1221e5ee2a8e85ade7",
+    "date": "2026-10-29"
+  },
+  {
+    "id": "SCRUM-886#c24358",
+    "digest": "fcf9701ed56563d0a68a99163aba77f50e1e264fe6609036278dc46f09054bef",
+    "date": "2026-11-02"
+  },
+  {
+    "id": "SCRUM-886#c24368",
+    "digest": "6e07fd3b7bf70820e53084687b713ec53d0ff1c928f685d4afc843d7cb7a7eb8",
+    "date": "2026-11-02"
+  },
+  {
+    "id": "SCRUM-886#c24372",
+    "digest": "bbf278d6f8d6e64a7b05d6c5ef2e896dbb4405940e2e634920588394364f351b",
+    "date": "2026-11-02"
+  },
+  {
+    "id": "SCRUM-902#c24475",
+    "digest": "b2809b05f5fe0098068675e7c35cf3f2c4d06d528b39e5262cbaddf39b8cac11",
+    "date": "2026-11-04"
+  },
+  {
+    "id": "SCRUM-907#description",
+    "digest": "639d49f5bd394578ff3399b3376897d27fa8cf6654734d6673bd05ee95067497",
+    "date": "2026-11-04"
+  },
+  {
+    "id": "SCRUM-908#c24538",
+    "digest": "0102db7c3ed2438064496c0817c879efd8a5ad44957f9f90acf51cab25e1e2a9",
+    "date": "2026-11-04"
+  },
+  {
+    "id": "SCRUM-908#description",
+    "digest": "6b3a93db0ab9e19f453ae8382a7e253a2740593791ca46e983416914a30be5cd",
+    "date": "2026-11-04"
+  },
+  {
+    "id": "SCRUM-928#c24715",
+    "digest": "24af67ad1c0e5296bf4a5933f1c2e512aa2dd65833503316bb2a12a7eda16032",
+    "date": "2026-11-07"
+  },
+  {
+    "id": "SCRUM-929#c24714",
+    "digest": "57d50ee36018f53a841c08065a38ef38390cd44f0fd7ba57dd2c3a92de99ed1b",
+    "date": "2026-11-07"
+  },
+  {
+    "id": "SCRUM-932#description",
+    "digest": "d6cb3c3f2e82dd475061765f7a4c51e8e179b85679242b228d3833628d363cbc",
+    "date": "2026-11-08"
+  },
+  {
+    "id": "SCRUM-949#c25019",
+    "digest": "110d02ae0f18b8f2fa45512eaa1c1d6694cb2608b986569cb736b4ba4c43e24f",
+    "date": "2026-11-12"
+  },
+  {
+    "id": "SCRUM-949#c25026",
+    "digest": "22c2807697a699067c4cf023bbabe2d1aff9d91dfdd863b2dd1d187b0a596763",
+    "date": "2026-11-12"
+  },
+  {
+    "id": "SCRUM-949#c25033",
+    "digest": "d4789b18c598daa3f22e663aaf41718b75f29cbaef702318d3a32f700d09bef7",
+    "date": "2026-11-12"
+  },
+  {
+    "id": "SCRUM-949#description",
+    "digest": "4c87495efac659d366d3a4af6a654d3c300656ef7a9e939a7a76a257f8c677c2",
+    "date": "2026-11-12"
+  },
+  {
+    "id": "SCRUM-956#c25206",
+    "digest": "a20523c0285d374d7f79ad448f398b1368f76144677ca0470e7dd8d8e7c7419c",
+    "date": "2026-11-16"
+  },
+  {
+    "id": "SCRUM-956#description",
+    "digest": "5f80e07e849044a9f1ba564b648525a549060d14d6e739bcc439a9b0cc2377cd",
+    "date": "2026-11-15"
+  },
+  {
+    "id": "SCRUM-961#c26004",
+    "digest": "89b6e527a19c560fedaa407e967b6f10f205ea78344689991f8f01f93e673fa4",
+    "date": "2026-11-25"
+  },
+  {
+    "id": "SCRUM-968#c26604",
+    "digest": "b17a3274aeabd68b40108d25b6c4abf8b75fb53297f6f36c59102a9d1a35cbe8",
+    "date": "2026-12-02"
+  },
+  {
+    "id": "SCRUM-968#c26605",
+    "digest": "92c77a1b572fb85390a8571d07382467d3ff2d2ab51a41ded3a333719e72a6ba",
+    "date": "2026-12-02"
+  },
+  {
+    "id": "SCRUM-968#c26608",
+    "digest": "ee557c48bf490ab92cf04bfaacc80c9bac90a98644e98d7b97c2314df0d87007",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26609",
+    "digest": "c332d81e09f747cd30d5e64fee445bc55ed4c8b09fb3e4781887d30b3435ea1b",
+    "date": "2026-12-02"
+  },
+  {
+    "id": "SCRUM-968#c26610",
+    "digest": "1c6f0c3e03886dc08104754b4a25d10320491db89121368f7c365c0bd27d0c96",
+    "date": "2026-12-02"
+  },
+  {
+    "id": "SCRUM-968#c26636",
+    "digest": "0018e9d72dfdbaa916bb22e536378a961e5b0354e8dd3cf514bd45c8ab89d58d",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26637",
+    "digest": "87bd65bb315221dfd3a2506da6f0deb9dbbd67152a694045eab703f8f9abcc20",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26645",
+    "digest": "0ba6d0e94dd7f77ee6ec3361c29bc0fc96b0bba97a7567a36dc195ff284143f3",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26651",
+    "digest": "cd1446f9e04e967048558fd5d89f1a427e99e6c5699d7b34e588ae761a88b784",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26660",
+    "digest": "7ebb0cb6779ffc634e6b194e75077106cfe105d93706ebaafc388d674a9d7716",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26663",
+    "digest": "29ebcd9359364aab1ccd808b15c4ee086bdb9dd4ec276f2bbe06da674a7be141",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-968#c26665",
+    "digest": "a72afe1fdc1e546edd761638ab23863f4062e7f745a3943251c5c8230a6678cf",
+    "date": "2026-12-03"
+  },
+  {
+    "id": "SCRUM-997#c26340",
+    "digest": "3ee6ad0017b8bf28e7694be4e30b189aacde25d24fec78d043c30aa8f5b0fa7c",
+    "date": "2026-11-29"
+  },
+  {
+    "id": "SCRUM-997#c26395",
+    "digest": "f2d04c97f17d495f05e080a1db50f61058870df42c92cb30a97da5d5a9ad0c57",
+    "date": "2026-11-30"
+  },
+  {
+    "id": "SCRUM-997#c26459",
+    "digest": "6111ceb7fb11030cdefeb8231b46ef3bc20049a4f05d5e701e05ba089689550d",
+    "date": "2026-11-30"
+  }
+]

@@ -9,14 +9,35 @@
  *  5. Manually created receivables originate a real DR AR / CR Other Income entry.
  * Plus the opening-balance backfill migration for pre-existing inventory.
  */
-import { convexTestWithComponents } from "../test-utils/convexTest";
+import { convexTestWithComponents } from "../test-utils/convexTest"; import { withCommissionMode } from "../test-utils/autoMemberCommission";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { postAccountingEvent } from "./accounting/postingEngine";
 import { IMPORT_BULK_MAX_POSTING_ROWS } from "./vehicles";
+import { drainEntries } from "./accountingOutbox";
 import { PURCHASE_IMPORT_MAX_ROWS } from "./utils/importLimits";
+import { seedBank } from "../test-utils/bankFixture";
+import { supplierIdFor } from "../test-utils/supplierFixture";
+import { dbSnapshot } from "../test-utils/dbSnapshot";
+import { commonAr, commonEn } from "../lib/i18n/domains/common";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+// SCRUM-869#c23881: the supplier-payable rewrite is refused in the shipped pilot; these historical cases
+// keep exercising the deferred mechanics. The shipped-state refusal is convex/supplierObligationCorrections.test.ts.
+vi.mock("./utils/supplierSettlementContainment", async (importOriginal) =>
+  (await import("../test-utils/supplierSettlementSwitches")).openSupplierSettlementDoors(
+    await importOriginal<typeof import("./utils/supplierSettlementContainment")>()
+  )
+);
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -35,7 +56,7 @@ const PERMISSIONS = [
   "view:finance", "manage:finance", "view:reports",
 ];
 
-async function seedDealer(suffix: string) {
+async function seedDealer(suffix: string, commissionMode?: "AUTO_MEMBER") {
   const t = convexTestWithComponents(schema, MODULE_GLOB);
   const orgId = await t.run((ctx) =>
     ctx.db.insert("organizations", { name: `Inventory Dealer ${suffix}`, createdAt: Date.now() })
@@ -53,7 +74,7 @@ async function seedDealer(suffix: string) {
   );
   await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId, commissionRate: 10 }));
   await t.run((ctx) =>
-    ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"] })
+    ctx.db.insert("orgSettings", withCommissionMode({ orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"] }, commissionMode))
   );
   const customerId = await t.run((ctx) =>
     ctx.db.insert("customers", { orgId, firstName: "Jane", lastName: "Doe", email: `${suffix}.cust@example.com` })
@@ -96,6 +117,15 @@ async function addCancellationApprover(t: Ctx["t"], orgId: Id<"organizations">, 
 
 type Ctx = Awaited<ReturnType<typeof seedDealer>>;
 
+async function addOperatingBank({ t, orgId, userId }: Ctx) {
+  const now = Date.now();
+  return await t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Operating bank", currency: "JOD", openingBalanceMinor: 0,
+    openingBalanceDate: now, isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: now, updatedAt: now,
+  }));
+}
+
 async function accountBySystemKey(t: Ctx["t"], orgId: Id<"organizations">, systemKey: string) {
   const account = await t.run((ctx) =>
     ctx.db
@@ -114,12 +144,13 @@ async function linesForEvent(
   sourceId: string,
   eventType: string
 ) {
-  const event = await t.run((ctx) =>
-    ctx.db
-      .query("accountingEvents")
-      .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", sourceType).eq("sourceId", sourceId))
-      .filter((q) => q.eq(q.field("eventType"), eventType))
-      .first()
+  const event = await t.run(async (ctx) =>
+    (
+      await ctx.db
+        .query("accountingEvents")
+        .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", sourceType).eq("sourceId", sourceId))
+        .collect()
+    ).find((e) => e.eventType === eventType) ?? null
   );
   expect(event).not.toBeNull();
   expect(event!.status).toBe("POSTED");
@@ -162,8 +193,8 @@ describe("Fix #1 — vehicle acquisition capitalizes into Vehicle Inventory", ()
     expect(invLine.debitMinor).toBe(10_000_000); // JOD scale 3
     expect(cashLine.creditMinor).toBe(10_000_000);
 
-    const legacyTx = await t.run((ctx) =>
-      ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).filter((q) => q.eq(q.field("category"), "VEHICLE_PURCHASE")).first()
+    const legacyTx = await t.run(async (ctx) =>
+      (await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).find((tx) => tx.category === "VEHICLE_PURCHASE") ?? null
     );
     expect(legacyTx?.amount).toBe(10000);
     expect(legacyTx?.type).toBe("OUT");
@@ -175,7 +206,7 @@ describe("Fix #1 — vehicle acquisition capitalizes into Vehicle Inventory", ()
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000001AX", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 9000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
     });
 
     const event = await t.run((ctx) =>
@@ -320,15 +351,70 @@ describe("A cancelled sale's receivable stops counting as AR — but only from i
         createdBy: userId, createdAt: Date.now(),
       })
     );
+    // D-20: a sale invoice's receivable is the sale's own debt, so subledger.allocate
+    // now refuses it up front with SALE_DEBT_RECEIPT_REFUSED (a receipt for a sale
+    // is recorded against the sale invoice, never a separate receivable) — before
+    // it ever reaches the old "exceeds receivable outstanding balance" check.
     await expect(
       asOwner.mutation(internal.subledger.allocate, {
         orgId, paymentId: strayPaymentId, receivableDocumentId: receivableId, amountMinor: 1_000_000,
       })
-    ).rejects.toThrow(/exceeds receivable outstanding balance/);
+    ).rejects.toMatchObject({ data: { code: "SALE_DEBT_RECEIPT_REFUSED" } });
   });
 });
 
 describe("Trade-in vehicles net against the sale's AR", () => {
+  async function assertFractionalTradeIn(door: "create" | "draft") {
+    const { t, orgId, asOwner, customerId, userId } = await seedDealer(`ti_precision_${door}`);
+    const vehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
+    });
+    const tradeInVehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle, vin: "TRD3N9AN0000880AX", status: "AVAILABLE",
+    });
+    const terms = { orgId, vehicleId, customerId, salespersonId: userId, salePrice: 15000,
+      tradeInVehicleId, tradeInValue: 128.0005, saleDate: Date.UTC(2025, 3, 1), financingType: "CASH" as const };
+    const draftId = door === "draft" ? await asOwner.mutation(api.sales.createDraft, terms) : undefined;
+    const before = await dbSnapshot(t, Object.keys(schema.tables));
+    const completion = draftId
+      ? asOwner.mutation(api.sales.completeDraft, { orgId, saleId: draftId, idempotencyKey: "ti-precision" })
+      : asOwner.mutation(api.sales.create, { ...terms, status: "COMPLETED", idempotencyKey: "ti-precision" });
+    await expect(completion).rejects.toMatchObject({ data: {
+      code: "TRADE_IN_VALUE_PRECISION",
+      message: "The trade-in value must match the currency's decimal places. Correct the trade-in value before completing the sale.",
+    } });
+    expect(await dbSnapshot(t, Object.keys(schema.tables))).toEqual(before);
+    // Exercise the actual client localization path, including the Arabic field name.
+    const { getLocalizedErrorMessage } = await import("../lib/errors");
+    const { ConvexError } = await import("convex/values");
+    for (const [messages, expectedField] of [[commonEn, "trade-in value"], [commonAr, "قيمة الاستبدال"]] as const) {
+      const message = getLocalizedErrorMessage(new ConvexError({ code: "TRADE_IN_VALUE_PRECISION", message: "fallback" }), key => messages[key as keyof typeof messages] ?? key);
+      expect(message).toContain(expectedField);
+      expect(message).not.toBe("fallback");
+    }
+    // Corrected value, same completion key: refusal left no cached command.
+    if (draftId) await t.run(ctx => ctx.db.patch(draftId, { tradeInValue: 128.001 }));
+    const saleId = draftId
+      ? await asOwner.mutation(api.sales.completeDraft, { orgId, saleId: draftId, idempotencyKey: "ti-precision" })
+      : await asOwner.mutation(api.sales.create, { ...terms, tradeInValue: 128.001, status: "COMPLETED", idempotencyKey: "ti-precision" });
+    expect(saleId).toBeTruthy();
+    expect((await t.run(ctx => ctx.db.get(tradeInVehicleId)))?.purchasePrice).toBe(128.001);
+    const { lines } = await linesForEvent(t, orgId, "vehicles", tradeInVehicleId, "TRADE_IN_ACCEPTED");
+    const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
+    const ar = await accountBySystemKey(t, orgId, "ACCOUNTS_RECEIVABLE_CUSTOMERS");
+    expect(lines.find(line => line.accountId === inventory._id)?.debitMinor).toBe(128001);
+    expect(lines.find(line => line.accountId === ar._id)?.creditMinor).toBe(128001);
+  }
+
+  // Separate literal titles keep each public completion door executable by its
+  // permanent regression-library record.
+  test("SCRUM-880: create refuses fractional trade-in value atomically with field-specific EN/AR text", async () => {
+    await assertFractionalTradeIn("create");
+  });
+  test("SCRUM-880: draft refuses fractional trade-in value atomically with field-specific EN/AR text", async () => {
+    await assertFractionalTradeIn("draft");
+  });
+
   test("a trade-in vehicle capitalizes into inventory and reduces AR by its value", async () => {
     const { t, orgId, asOwner, customerId, userId } = await seedDealer("ti_a");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
@@ -426,7 +512,7 @@ describe("Trade-in vehicles net against the sale's AR", () => {
   });
 
   test("rejects a SOURCED trade-in vehicle (its cost basis would never be established)", async () => {
-    const { asOwner, orgId, customerId, userId } = await seedDealer("ti_sourced");
+    const { t, asOwner, orgId, customerId, userId } = await seedDealer("ti_sourced");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
@@ -434,7 +520,7 @@ describe("Trade-in vehicles net against the sale's AR", () => {
     const tradeInVehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "TRD3N9AN0000004AX", status: "SOURCING", sourceType: "SOURCED",
-      sourcedFromName: "Test Supplier Dealer", sourceCost: 3000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Test Supplier Dealer"), sourceCost: 3000,
     });
 
     await expect(
@@ -466,10 +552,10 @@ describe("Trade-in vehicles net against the sale's AR", () => {
     const asApprover = await addCancellationApprover(t, orgId, "ti_cancel");
     await asApprover.mutation(api.sales.update, { orgId, saleId, status: "CANCELLED" });
 
-    const event = await t.run((ctx) =>
-      ctx.db.query("accountingEvents").withIndex("by_org_source", (q) =>
+    const event = await t.run(async (ctx) =>
+      (await ctx.db.query("accountingEvents").withIndex("by_org_source", (q) =>
         q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", tradeInVehicleId)
-      ).filter((q) => q.eq(q.field("eventType"), "TRADE_IN_ACCEPTED")).first()
+      ).collect()).find((e) => e.eventType === "TRADE_IN_ACCEPTED") ?? null
     );
     expect(event?.status).toBe("REVERSED");
     expect(event?.reversedByEventId).toBeTruthy();
@@ -535,10 +621,10 @@ describe("Trade-in vehicles net against the sale's AR", () => {
     });
     await asApprover.mutation(api.sales.update, { orgId, saleId: saleB, status: "CANCELLED" });
 
-    const secondEvent = await t.run((ctx) =>
-      ctx.db.query("accountingEvents").withIndex("by_org_source", (q) =>
+    const secondEvent = await t.run(async (ctx) =>
+      (await ctx.db.query("accountingEvents").withIndex("by_org_source", (q) =>
         q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", reusedVehicleId)
-      ).filter((q) => q.eq(q.field("eventType"), "TRADE_IN_ACCEPTED")).collect()
+      ).collect()).filter((e) => e.eventType === "TRADE_IN_ACCEPTED")
     );
     // Both this vehicle's TRADE_IN_ACCEPTED events (one per sale) must have
     // actually been reversed — a vehicle-only reversal key would let the
@@ -825,9 +911,9 @@ describe("Resold warranty/GAP products defer the dealer's margin", () => {
     );
     expect(deferralBefore?.recognizedMinor).toBeGreaterThan(0);
 
-    const recognizedEvents = await t.run((ctx) =>
-      ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId))
-        .filter((q) => q.eq(q.field("eventType"), "FI_COMMISSION_RECOGNIZED")).collect()
+    const recognizedEvents = await t.run(async (ctx) =>
+      (await ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId))
+        .collect()).filter((e) => e.eventType === "FI_COMMISSION_RECOGNIZED")
     );
     expect(recognizedEvents).toHaveLength(1);
 
@@ -912,9 +998,9 @@ describe("Monthly F&I commission recognition cron", () => {
     const summary: string = await t.action(internal.crons.triggerFiCommissionRecognition, {});
     expect(summary).toMatch(/posted 1\/1/i);
 
-    const events = await t.run((ctx) =>
-      ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId))
-        .filter((q) => q.eq(q.field("eventType"), "FI_COMMISSION_RECOGNIZED")).collect()
+    const events = await t.run(async (ctx) =>
+      (await ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId))
+        .collect()).filter((e) => e.eventType === "FI_COMMISSION_RECOGNIZED")
     );
     expect(events).toHaveLength(1);
     const lines = await t.run((ctx) =>
@@ -934,9 +1020,9 @@ describe("Monthly F&I commission recognition cron", () => {
     const secondSummary: string = await t.action(internal.crons.triggerFiCommissionRecognition, {});
     expect(secondSummary).toMatch(/posted 0\/1/i);
     expect(
-      await t.run((ctx) =>
-        ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId))
-          .filter((q) => q.eq(q.field("eventType"), "FI_COMMISSION_RECOGNIZED")).collect()
+      await t.run(async (ctx) =>
+        (await ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId))
+          .collect()).filter((e) => e.eventType === "FI_COMMISSION_RECOGNIZED")
       )
     ).toHaveLength(1);
   });
@@ -960,14 +1046,19 @@ describe("Monthly F&I commission recognition cron", () => {
     );
     expect(deferral?.totalMarginMinor).toBe(100); // 100 minor units, not divisible by 3
 
+    // S230-R2: a deferral is created with its sale (2025-04), recognition starts in
+    // the sale month, and each posting is dated inside the month it claims.
+    await t.run((ctx) => ctx.db.patch(deferral!._id, { createdAt: Date.UTC(2025, 3, 1) }));
     const recognize = (yearMonth: string) =>
       t.mutation(internal.dealerProductDeferrals.recognizeDeferredCommissionForMonth, {
-        orgId, deferralId: deferral!._id, yearMonth, occurredAt: Date.now(), systemActorId: userId,
+        orgId, deferralId: deferral!._id, yearMonth,
+        occurredAt: Date.UTC(Number(yearMonth.slice(0, 4)), Number(yearMonth.slice(5)) - 1, 15),
+        systemActorId: userId,
       });
 
-    const m1 = await recognize("2025-01");
-    const m2 = await recognize("2025-02");
-    const m3 = await recognize("2025-03");
+    const m1 = await recognize("2025-04");
+    const m2 = await recognize("2025-05");
+    const m3 = await recognize("2025-06");
     expect(m1.posted && m2.posted && m3.posted).toBe(true);
     expect((m1.amountMinor ?? 0) + (m2.amountMinor ?? 0) + (m3.amountMinor ?? 0)).toBe(100);
 
@@ -977,7 +1068,7 @@ describe("Monthly F&I commission recognition cron", () => {
 
     // A 4th month must find nothing left to recognize — the deferral finished
     // in exactly 3 months, never needing a 4th.
-    const m4 = await recognize("2025-04");
+    const m4 = await recognize("2025-07");
     expect(m4.posted).toBe(false);
     expect(m4.reason).toBe("not_active"); // already FULLY_RECOGNIZED after month 3
   });
@@ -997,9 +1088,13 @@ describe("Monthly F&I commission recognition cron", () => {
       ctx.db.query("dealerProductDeferrals").withIndex("by_org", (q) => q.eq("orgId", orgId)).first()
     );
 
+    // S230-R2: created with its sale (2025-04); each posting is dated inside its month.
+    await t.run((ctx) => ctx.db.patch(deferral!._id, { createdAt: Date.UTC(2025, 3, 1) }));
     const recognize = (yearMonth: string) =>
       t.mutation(internal.dealerProductDeferrals.recognizeDeferredCommissionForMonth, {
-        orgId, deferralId: deferral!._id, yearMonth, occurredAt: Date.now(), systemActorId: userId,
+        orgId, deferralId: deferral!._id, yearMonth,
+        occurredAt: Date.UTC(Number(yearMonth.slice(0, 4)), Number(yearMonth.slice(5)) - 1, 15),
+        systemActorId: userId,
       });
 
     await recognize("2025-08");
@@ -1013,6 +1108,211 @@ describe("Monthly F&I commission recognition cron", () => {
   });
 });
 
+// ─── SCRUM-537 — one GL occurrence per recognized F&I month ──────────────────
+// Months 2..N used to share (eventType, sourceType, sourceId, eventVersion 1)
+// with month 1, so postAccountingEvent returned "already posted" and wrote no
+// journal while the subledger advanced.
+async function seedFiDeferral(suffix: string, saleDate: number) {
+  const seed = await seedDealer(suffix);
+  const { t, orgId, asOwner, customerId, userId } = seed;
+  const vehicleId = await asOwner.mutation(api.vehicles.create, {
+    idempotencyKey: crypto.randomUUID(),
+    orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
+  });
+  // Margin = 100 minor units (JOD scale 3): 34 + 34 + 32 over 3 months.
+  const saleId = await asOwner.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
+    orgId, vehicleId, customerId, salespersonId: userId,
+    salePrice: 15000, warrantySold: 0.100, warrantyCost: 0, warrantyTermMonths: 3,
+    saleDate, status: "COMPLETED",
+  });
+  const deferral = await t.run((ctx) =>
+    ctx.db.query("dealerProductDeferrals").withIndex("by_sale", (q) => q.eq("saleId", saleId)).first()
+  );
+  expect(deferral?.totalMarginMinor).toBe(100);
+  // S230-R2: a deferral is created with its sale, so its recognition floor is the sale month.
+  await t.run((ctx) => ctx.db.patch(deferral!._id, { createdAt: saleDate }));
+  const recognize = (yearMonth: string, occurredAt: number) =>
+    t.mutation(internal.dealerProductDeferrals.recognizeDeferredCommissionForMonth, {
+      orgId, deferralId: deferral!._id, yearMonth, occurredAt, systemActorId: userId,
+    });
+  const fiEvents = () =>
+    t.run(async (ctx) =>
+      (await ctx.db.query("accountingEvents")
+        .withIndex("by_org_source", (q) =>
+          q.eq("orgId", orgId).eq("sourceType", "dealerProductDeferrals").eq("sourceId", deferral!._id.toString()))
+        .collect()).filter((e) => e.eventType === "FI_COMMISSION_RECOGNIZED")
+    );
+  const deferralNow = () => t.run((ctx) => ctx.db.get(deferral!._id));
+  return { ...seed, saleId, deferral: deferral!, recognize, fiEvents, deferralNow };
+}
+
+async function pumpScheduler(t: Ctx["t"]) {
+  for (let pass = 0; pass < 10; pass += 1) {
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const queued = (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect()))
+      .filter((f) => f.state.kind === "pending" || f.state.kind === "inProgress").length;
+    if (queued === 0) break;
+  }
+}
+
+async function drainQueuedAccountingEventsForOrg(t: Ctx["t"], orgId: Id<"organizations">) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  try {
+    await t.run(async (ctx) => {
+      const rows = await ctx.db.query("pendingAccountingEvents")
+        .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING")).take(50);
+      for (const row of rows) if (row.dispatchState === undefined) await ctx.db.patch(row._id, { nextActionAt: undefined });
+      return await drainEntries(ctx, rows);
+    });
+    await pumpScheduler(t);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+describe("SCRUM-537 — F&I recognition posts one GL occurrence per month", () => {
+  test("T1: three recognized months post three FI events (versions 1,2,3) summing to the margin", async () => {
+    const s = await seedFiDeferral("fi537_t1", Date.UTC(2025, 3, 1));
+    const deferred = await accountBySystemKey(s.t, s.orgId, "DEFERRED_FI_COMMISSION");
+    await s.recognize("2025-05", Date.UTC(2025, 4, 15));
+    await s.recognize("2025-06", Date.UTC(2025, 5, 15));
+    await s.recognize("2025-07", Date.UTC(2025, 6, 15));
+
+    const events = (await s.fiEvents()).sort((a, b) => a.eventVersion - b.eventVersion);
+    expect(events.map((e) => e.status)).toEqual(["POSTED", "POSTED", "POSTED"]);
+    expect(events.map((e) => e.eventVersion)).toEqual([1, 2, 3]);
+    expect(events.map((e) => e.idempotencyKey)).toEqual([
+      `fi_commission_${s.deferral._id}_2025-05`,
+      `fi_commission_${s.deferral._id}_2025-06`,
+      `fi_commission_${s.deferral._id}_2025-07`,
+    ]);
+
+    let debited = 0;
+    for (const e of events) {
+      const lines = await s.t.run((ctx) =>
+        ctx.db.query("journalLines").withIndex("by_journal_entry", (q) => q.eq("journalEntryId", e.journalEntryId!)).collect()
+      );
+      debited += lines.filter((l) => l.accountId === deferred._id).reduce((n, l) => n + (l.debitMinor ?? 0), 0);
+    }
+    const after = await s.deferralNow();
+    expect(after?.status).toBe("FULLY_RECOGNIZED");
+    expect(after?.recognizedMinor).toBe(100);
+    expect(debited).toBe(100);
+    expect(await glBalanceMinor(s.t, s.orgId, "DEFERRED_FI_COMMISSION")).toBe(0);
+  });
+
+  test("T2: a queued month 1 and a posted month 2 both reach the ledger once drained", async () => {
+    const s = await seedFiDeferral("fi537_t2", Date.UTC(2025, 3, 1));
+    // Month 1 (2025-05) is dated before the first period starts -> queued in the outbox.
+    // Move the seeded period's start to 2025-06 so 2025-05 genuinely precedes any period.
+    const [seedPeriod] = await s.asOwner.query(api.accountingPeriods.list, { orgId: s.orgId });
+    await s.t.run((ctx) => ctx.db.patch(seedPeriod._id, { startDate: Date.UTC(2025, 5, 1) }));
+    await s.recognize("2025-05", Date.UTC(2025, 4, 15));
+    const queued = await s.t.run(async (ctx) =>
+      (await ctx.db.query("pendingAccountingEvents").withIndex("by_org_status", (q) => q.eq("orgId", s.orgId).eq("status", "PENDING"))
+        .collect()).filter((e) => e.eventType === "FI_COMMISSION_RECOGNIZED")
+    );
+    expect(queued).toHaveLength(1);
+    expect(queued[0].kind).toBe("POST");
+    expect(queued[0].eventVersion).toBe(1);
+
+    await s.recognize("2025-06", Date.UTC(2025, 5, 15));
+    expect((await s.fiEvents()).map((e) => [e.eventVersion, e.status])).toEqual([[2, "POSTED"]]);
+
+    // Open a period covering month 1's date (2025-05-15), then drain.
+    await s.asOwner.mutation(api.accountingPeriods.create, {
+      orgId: s.orgId, startDate: Date.UTC(2020, 0, 1), endDate: Date.UTC(2025, 4, 31, 23, 59, 59, 999),
+      fiscalYear: 2024, periodNumber: 1,
+    });
+    const early = (await s.asOwner.query(api.accountingPeriods.list, { orgId: s.orgId }))
+      .find((p) => p.startDate === Date.UTC(2020, 0, 1))!;
+    await s.asOwner.mutation(api.accountingPeriods.open, { orgId: s.orgId, periodId: early._id });
+    await drainQueuedAccountingEventsForOrg(s.t, s.orgId);
+
+    const events = (await s.fiEvents()).sort((a, b) => a.eventVersion - b.eventVersion);
+    expect(events.map((e) => [e.eventVersion, e.status])).toEqual([[1, "POSTED"], [2, "POSTED"]]);
+  });
+
+  test("T3: cancelling after two recognized months leaves every FI event reversed and the accounts at zero", async () => {
+    const s = await seedFiDeferral("fi537_t3", Date.now() - 120 * 86_400_000);
+    // yearMonth is derived from occurredAt (mid-month, two consecutive past months after the sale).
+    const now = new Date();
+    const at1 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 15);
+    const at2 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15);
+    const monthOf = (ts: number) => new Date(ts).toISOString().slice(0, 7);
+    await s.recognize(monthOf(at1), at1);
+    await s.recognize(monthOf(at2), at2);
+    expect((await s.fiEvents()).map((e) => e.eventVersion).sort((a, b) => a - b)).toEqual([1, 2]);
+
+    const asApprover = await addCancellationApprover(s.t, s.orgId, "fi537_t3");
+    await asApprover.mutation(api.sales.update, { orgId: s.orgId, saleId: s.saleId, status: "CANCELLED" });
+
+    const events = await s.fiEvents();
+    expect(events).toHaveLength(2);
+    expect(events.every((e) => e.status === "REVERSED")).toBe(true);
+    expect((await s.deferralNow())?.status).toBe("CANCELLED");
+    expect(await glBalanceMinor(s.t, s.orgId, "DEFERRED_FI_COMMISSION")).toBe(0);
+    expect(await glBalanceMinor(s.t, s.orgId, "FI_COMMISSION_REVENUE")).toBe(0);
+  });
+
+  test("T4: recognition waits (counted skip) until the sale-completion journal has posted", async () => {
+    // Sale dated before any period exists -> its SALE_COMPLETED entry is queued.
+    const s = await seedFiDeferral("fi537_t4", Date.UTC(2019, 5, 1));
+    const result = await s.recognize("2025-05", Date.UTC(2025, 4, 15));
+    expect(result).toEqual({ posted: false, reason: "source_sale_not_posted" });
+    const after = await s.deferralNow();
+    expect(after?.recognizedMinor).toBe(0);
+    expect(after?.monthsRecognized ?? 0).toBe(0);
+    expect(after?.lastRecognizedYearMonth).toBeUndefined();
+    expect(after?.status).toBe("ACTIVE");
+    expect(await s.fiEvents()).toHaveLength(0);
+  });
+
+  test("T5: a conflicting ledger occurrence is a counted refusal and the subledger does not advance", async () => {
+    const s = await seedFiDeferral("fi537_t5", Date.UTC(2025, 3, 1));
+    await s.recognize("2025-05", Date.UTC(2025, 4, 15));
+
+    // Occurrence 2 already exists in the ledger under a different key.
+    const rogueId = await s.t.run((ctx) =>
+      ctx.db.insert("accountingEvents", {
+        orgId: s.orgId, eventType: "FI_COMMISSION_RECOGNIZED", sourceType: "dealerProductDeferrals",
+        sourceId: s.deferral._id.toString(), eventVersion: 2, idempotencyKey: "rogue_key",
+        occurredAt: Date.UTC(2025, 5, 1), accountingDate: Date.UTC(2025, 5, 1), currency: "JOD",
+        payload: {}, status: "POSTED", createdBy: s.userId, createdAt: Date.now(),
+      })
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const blocked = await s.recognize("2025-06", Date.UTC(2025, 5, 15));
+      expect(blocked).toEqual({ posted: false, reason: "ledger_occurrence_conflict" });
+      expect(errorSpy).toHaveBeenCalled();
+      let after = await s.deferralNow();
+      expect(after?.monthsRecognized).toBe(1);
+      expect(after?.lastRecognizedYearMonth).toBe("2025-05");
+      expect(after?.recognizedMinor).toBe(34);
+
+      // A queued row already holding this month's key is the same refusal.
+      await s.t.run((ctx) => ctx.db.delete(rogueId));
+      await s.t.run((ctx) =>
+        ctx.db.insert("pendingAccountingEvents", {
+          orgId: s.orgId, kind: "POST", status: "PENDING",
+          idempotencyKey: `fi_commission_${s.deferral._id}_2025-06`,
+          accountingDate: Date.UTC(2025, 5, 15), actorId: s.userId, attempts: 0, createdAt: Date.now(),
+          sourceType: "dealerProductDeferrals", sourceId: s.deferral._id.toString(),
+          eventType: "FI_COMMISSION_RECOGNIZED", eventVersion: 9, currency: "JOD",
+          occurredAt: Date.UTC(2025, 5, 15), payload: {},
+        })
+      );
+      const blockedByQueue = await s.recognize("2025-06", Date.UTC(2025, 5, 15));
+      expect(blockedByQueue).toEqual({ posted: false, reason: "ledger_occurrence_conflict" });
+      after = await s.deferralNow();
+      expect(after?.monthsRecognized).toBe(1);
+      expect(after?.recognizedMinor).toBe(34);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+});
 describe("vehicleInventoryReconciliation", () => {
   test("an owned in-stock vehicle reconciles Vehicle Inventory GL against capitalized cost", async () => {
     const { orgId, asOwner } = await seedDealer("recon_a");
@@ -1029,11 +1329,11 @@ describe("vehicleInventoryReconciliation", () => {
   });
 
   test("a sourced/drop-ship vehicle is excluded from both sides", async () => {
-    const { orgId, asOwner } = await seedDealer("recon_b");
+    const { t, orgId, asOwner } = await seedDealer("recon_b");
     await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000099AX", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 9000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
     });
 
     const recon = await asOwner.query(api.accountingReports.vehicleInventoryReconciliation, { orgId });
@@ -1066,7 +1366,7 @@ describe("Fix #11 — flipping a SOURCED vehicle to owned stock capitalizes it",
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000011AX", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 9000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
     });
 
     // Never capitalized while SOURCED.
@@ -1078,8 +1378,10 @@ describe("Fix #11 — flipping a SOURCED vehicle to owned stock capitalizes it",
     );
     expect(eventBeforeFlip).toBeNull();
 
+    // SCRUM-717 (D-45): a buy-out states its terms explicitly — the price is no
+    // longer inferred from the mirrored consignment cost.
     await asOwner.mutation(api.vehicles.update, {
-      orgId, vehicleId, sourceType: "STOCK", purchasePaymentMethod: "CASH",
+      orgId, vehicleId, sourceType: "STOCK", purchasePrice: 9000, purchasePaymentMethod: "CASH",
     });
 
     const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
@@ -1090,8 +1392,8 @@ describe("Fix #11 — flipping a SOURCED vehicle to owned stock capitalizes it",
     expect(invLine.debitMinor).toBe(9_000_000); // sourceCost mirrored into purchasePrice at creation
     expect(cashLine.creditMinor).toBe(9_000_000);
 
-    const legacyTx = await t.run((ctx) =>
-      ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).filter((q) => q.eq(q.field("category"), "VEHICLE_PURCHASE")).first()
+    const legacyTx = await t.run(async (ctx) =>
+      (await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).find((tx) => tx.category === "VEHICLE_PURCHASE") ?? null
     );
     expect(legacyTx?.amount).toBe(9000);
 
@@ -1107,21 +1409,27 @@ describe("Fix #11 — flipping a SOURCED vehicle to owned stock capitalizes it",
   });
 
   test("SOURCED→STOCK via update() requires an explicit payment method", async () => {
-    const { orgId, asOwner } = await seedDealer("f11b");
+    const { t, orgId, asOwner } = await seedDealer("f11b");
 
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000012AX", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 9000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
     });
 
     await expect(
-      asOwner.mutation(api.vehicles.update, { orgId, vehicleId, sourceType: "STOCK" })
-    ).rejects.toThrow(/[Pp]ayment method is required/);
+      asOwner.mutation(api.vehicles.update, { orgId, vehicleId, sourceType: "STOCK", purchasePrice: 9000 })
+    ).rejects.toThrow(/how it was paid/);
+    // And no price at all is refused the same way (never inferred from sourceCost).
+    await expect(
+      asOwner.mutation(api.vehicles.update, { orgId, vehicleId, sourceType: "STOCK", purchasePaymentMethod: "CASH" })
+    ).rejects.toThrow(/agreed purchase price/);
   });
 
   test("a STOCK vehicle created without a purchase price capitalizes once one is set via update()", async () => {
-    const { t, orgId, asOwner } = await seedDealer("f11c");
+    const dealer = await seedDealer("f11c");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
 
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
@@ -1137,15 +1445,16 @@ describe("Fix #11 — flipping a SOURCED vehicle to owned stock capitalizes it",
     expect(event).toBeNull();
 
     await asOwner.mutation(api.vehicles.update, {
-      orgId, vehicleId, purchasePrice: 7500, purchasePaymentMethod: "BANK_TRANSFER",
+      orgId, vehicleId, purchasePrice: 7500, purchasePaymentMethod: "BANK_TRANSFER", bankAccountId,
     });
 
-    event = await t.run((ctx) =>
-      ctx.db
-        .query("accountingEvents")
-        .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicleId))
-        .filter((q) => q.eq(q.field("eventType"), "VEHICLE_ACQUIRED"))
-        .first()
+    event = await t.run(async (ctx) =>
+      (
+        await ctx.db
+          .query("accountingEvents")
+          .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicleId))
+          .collect()
+      ).find((e) => e.eventType === "VEHICLE_ACQUIRED") ?? null
     );
     expect(event).not.toBeNull();
     expect(event!.status).toBe("POSTED");
@@ -1159,7 +1468,7 @@ describe("Fix #13 — ON_ACCOUNT credit purchases for owned vehicles", () => {
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000,
-      purchasePaymentMethod: "ON_ACCOUNT", sourcedFromName: "Credit Supplier Co",
+      purchasePaymentMethod: "ON_ACCOUNT", purchaseSupplierId: await supplierIdFor(t, orgId, "Credit Supplier Co"),
     });
 
     const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
@@ -1171,43 +1480,51 @@ describe("Fix #13 — ON_ACCOUNT credit purchases for owned vehicles", () => {
     const payable = await t.run((ctx) =>
       ctx.db.query("vehicleSupplierPayables").withIndex("by_org", (q) => q.eq("orgId", orgId)).first()
     );
-    expect(payable?.vehicleId).toBe(vehicleId);
+    if(!payable || payable.origin === "OPENING")throw new Error("Expected native acquisition payable");
+    expect(payable.vehicleId).toBe(vehicleId);
     expect(payable?.saleId).toBeUndefined();
     expect(payable?.amountDue).toBe(10000);
     expect(payable?.sourcedFromName).toBe("Credit Supplier Co");
     expect(payable?.status).toBe("PENDING");
+    // SCRUM-717: the owned car's creditor lives on the payable only — the vehicle
+    // row never carries a consignment supplier.
+    const ownedRow = await t.run((ctx) => ctx.db.get(vehicleId));
+    expect(ownedRow?.sourcedFromName).toBeUndefined();
+    expect(ownedRow?.sourceCost).toBeUndefined();
 
     // No cash actually moved — the legacy transactions table shouldn't record one.
-    const legacyTx = await t.run((ctx) =>
-      ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).filter((q) => q.eq(q.field("category"), "VEHICLE_PURCHASE")).first()
+    const legacyTx = await t.run(async (ctx) =>
+      (await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).find((tx) => tx.category === "VEHICLE_PURCHASE") ?? null
     );
     expect(legacyTx).toBeNull();
   });
 
-  test("create() with ON_ACCOUNT requires a supplier name", async () => {
+  test("create() with ON_ACCOUNT requires a supplier id", async () => {
     const { orgId, asOwner } = await seedDealer("f13b");
     await expect(
       asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
         orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "ON_ACCOUNT",
       })
-    ).rejects.toThrow(/supplier name/i);
+    ).rejects.toThrow(/A supplier is required/i);
   });
 
   test("settling the payable via sourcingPayables.markPaid clears AP against Bank and reclassifies VAT out of Vehicle Inventory, not COGS", async () => {
-    const { t, orgId, asOwner } = await seedDealer("f13c");
+    const dealer = await seedDealer("f13c");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
 
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000,
-      purchasePaymentMethod: "ON_ACCOUNT", sourcedFromName: "Credit Supplier Co",
+      purchasePaymentMethod: "ON_ACCOUNT", purchaseSupplierId: await supplierIdFor(t, orgId, "Credit Supplier Co"),
     });
     const payable = await t.run((ctx) =>
       ctx.db.query("vehicleSupplierPayables").withIndex("by_vehicle", (q) => q.eq("vehicleId", vehicleId)).first()
     );
 
     await asOwner.mutation(api.sourcingPayables.markPaid, { idempotencyKey: crypto.randomUUID(),
-      orgId, payableId: payable!._id, paymentMethod: "BANK_TRANSFER", taxAmount: 500,
+      orgId, payableId: payable!._id, paymentMethod: "BANK_TRANSFER", bankAccountId, taxAmount: 500,
     });
 
     const ap = await accountBySystemKey(t, orgId, "ACCOUNTS_PAYABLE_SUPPLIERS");
@@ -1230,12 +1547,12 @@ describe("Fix #13 — ON_ACCOUNT credit purchases for owned vehicles", () => {
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000013FD", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 9000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
     });
 
     await asOwner.mutation(api.vehicles.update, {
-      orgId, vehicleId, sourceType: "STOCK",
-      purchasePaymentMethod: "ON_ACCOUNT", sourcedFromName: "Credit Supplier Co",
+      orgId, vehicleId, sourceType: "STOCK", purchasePrice: 9000,
+      purchasePaymentMethod: "ON_ACCOUNT", purchaseSupplierId: await supplierIdFor(t, orgId, "Credit Supplier Co"),
     });
 
     const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
@@ -1252,6 +1569,82 @@ describe("Fix #13 — ON_ACCOUNT credit purchases for owned vehicles", () => {
 });
 
 describe("Fix #2 — landed costs post their delta to Vehicle Inventory", () => {
+  test("a bank-funded landed cost without a physical bank refuses without changing the row or ledger", async () => {
+    const { t, orgId, asOwner } = await seedDealer("f2bankrequired");
+    const vehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle,
+      purchasePrice: 10000, purchasePaymentMethod: "CASH",
+    });
+    const before = await t.run(async (ctx) => ({
+      cost: await ctx.db.query("vehicleLandedCosts").withIndex("by_org_vehicle", (q) => q.eq("orgId", orgId).eq("vehicleId", vehicleId)).unique(),
+      events: (await ctx.db.query("accountingEvents").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicleLandedCosts")).collect()).length,
+    }));
+    await expect(asOwner.mutation(api.vehicles.upsertLandedCosts, {
+      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER" }],
+    })).rejects.toThrow(/Choose a bank account/);
+    const after = await t.run(async (ctx) => ({
+      cost: await ctx.db.query("vehicleLandedCosts").withIndex("by_org_vehicle", (q) => q.eq("orgId", orgId).eq("vehicleId", vehicleId)).unique(),
+      events: (await ctx.db.query("accountingEvents").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicleLandedCosts")).collect()).length,
+    }));
+    expect(after).toEqual(before);
+  });
+
+  test("moving a cost between two banks with the same payment method retains both identities", async () => {
+    const dealer = await seedDealer("f2twobanks");
+    const { t, orgId, asOwner } = dealer;
+    const firstBankId = await addOperatingBank(dealer);
+    const secondBankId = await addOperatingBank(dealer);
+    const vehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle,
+      purchasePrice: 10000, purchasePaymentMethod: "CASH",
+    });
+    await asOwner.mutation(api.vehicles.upsertLandedCosts, {
+      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER", bankAccountId: firstBankId }],
+    });
+    const firstEvent = await t.run((ctx) => ctx.db.query("accountingEvents")
+      .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicleLandedCosts")).first());
+    await asOwner.mutation(api.vehicles.upsertLandedCosts, {
+      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER", bankAccountId: secondBankId }],
+    });
+    const events = await t.run((ctx) => ctx.db.query("accountingEvents")
+      .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicleLandedCosts")).collect());
+    expect(events).toHaveLength(2);
+    const second = events.find((event) => event._id !== firstEvent?._id)!;
+    const bankControl = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
+    const lines = await t.run((ctx) => ctx.db.query("journalLines")
+      .withIndex("by_journal_entry", (q) => q.eq("journalEntryId", second.journalEntryId!)).collect());
+    expect(lines.filter((line) => line.accountId === bankControl._id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ debitMinor: 300_000, bankAccountId: firstBankId }),
+      expect.objectContaining({ creditMinor: 300_000, bankAccountId: secondBankId }),
+    ]));
+  });
+
+  test("a legacy dimensionless bank cost cannot be edited or silently assigned to a new bank", async () => {
+    const dealer = await seedDealer("f2legacybank");
+    const { t, orgId, asOwner, userId } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
+    const vehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle,
+      purchasePrice: 10000, purchasePaymentMethod: "CASH",
+    });
+    const oldRowId = await t.run((ctx) => ctx.db.insert("vehicleLandedCosts", {
+      orgId, vehicleId, items: [{ label: "Legacy transport", amount: 300, paymentMethod: "BANK_TRANSFER" }],
+      total: 300, updatedAt: Date.now(), updatedBy: userId,
+    }));
+    const before = await t.run(async (ctx) => ({
+      row: await ctx.db.get(oldRowId),
+      events: (await ctx.db.query("accountingEvents").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicleLandedCosts")).collect()).length,
+    }));
+    await expect(asOwner.mutation(api.vehicles.upsertLandedCosts, {
+      orgId, vehicleId, items: [{ label: "Legacy transport", amount: 300, paymentMethod: "BANK_TRANSFER", bankAccountId }],
+    })).rejects.toThrow(/lack a physical bank identity/);
+    const after = await t.run(async (ctx) => ({
+      row: await ctx.db.get(oldRowId),
+      events: (await ctx.db.query("accountingEvents").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicleLandedCosts")).collect()).length,
+    }));
+    expect(after).toEqual(before);
+  });
+
   test("increasing landed costs debits inventory; decreasing them reverses the delta", async () => {
     const { t, orgId, asOwner } = await seedDealer("f2a");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
@@ -1299,7 +1692,9 @@ describe("Fix #2 — landed costs post their delta to Vehicle Inventory", () => 
   });
 
   test("Fix #14 — removing an item reverses against the account IT was paid from, not another item's account", async () => {
-    const { t, orgId, asOwner } = await seedDealer("f2c");
+    const dealer = await seedDealer("f2c");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
@@ -1307,7 +1702,7 @@ describe("Fix #2 — landed costs post their delta to Vehicle Inventory", () => 
 
     await asOwner.mutation(api.vehicles.upsertLandedCosts, {
       orgId, vehicleId, items: [
-        { label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER" },
+        { label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER", bankAccountId },
         { label: "Detailing", amount: 200, paymentMethod: "CASH" },
       ],
     });
@@ -1323,6 +1718,7 @@ describe("Fix #2 — landed costs post their delta to Vehicle Inventory", () => 
     );
     expect(firstLines.find((l) => l.accountId === inventory._id)?.debitMinor).toBe(500_000);
     expect(firstLines.find((l) => l.accountId === bank._id)?.creditMinor).toBe(300_000);
+    expect(firstLines.find((l) => l.accountId === bank._id)?.bankAccountId).toBe(bankAccountId);
     expect(firstLines.find((l) => l.accountId === cash._id)?.creditMinor).toBe(200_000);
 
     // Remove the BANK_TRANSFER item entirely — the reversal must hit Bank
@@ -1339,13 +1735,16 @@ describe("Fix #2 — landed costs post their delta to Vehicle Inventory", () => 
       ctx.db.query("journalLines").withIndex("by_journal_entry", (q) => q.eq("journalEntryId", secondEvent.journalEntryId!)).collect()
     );
     expect(secondLines.find((l) => l.accountId === bank._id)?.debitMinor).toBe(300_000);
+    expect(secondLines.find((l) => l.accountId === bank._id)?.bankAccountId).toBe(bankAccountId);
     expect(secondLines.find((l) => l.accountId === inventory._id)?.creditMinor).toBe(300_000);
     // Cash must NOT be touched by this reversal — the item paid from it never changed.
     expect(secondLines.some((l) => l.accountId === cash._id)).toBe(false);
   });
 
   test("Fix #14 — reclassifying an item to a different account posts even when the net total is unchanged", async () => {
-    const { t, orgId, asOwner } = await seedDealer("f2d");
+    const dealer = await seedDealer("f2d");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
@@ -1361,7 +1760,7 @@ describe("Fix #2 — landed costs post their delta to Vehicle Inventory", () => 
     // Same amount, different account — net total delta is zero, but this is
     // a real reclassification the GL must reflect.
     await asOwner.mutation(api.vehicles.upsertLandedCosts, {
-      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER" }],
+      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "BANK_TRANSFER", bankAccountId }],
     });
 
     const bank = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
@@ -1460,7 +1859,7 @@ describe("Fix #3 — vehicle-prep expenses capitalize into inventory", () => {
 
 describe("Fix #4 — one authoritative cost basis for COGS and commission", () => {
   test("COGS at sale equals purchase price + landed costs + capitalized expenses", async () => {
-    const { t, orgId, asOwner, customerId, userId } = await seedDealer("f4a");
+    const { t, orgId, asOwner, customerId, userId } = await seedDealer("f4a", "AUTO_MEMBER");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
@@ -1544,6 +1943,36 @@ describe("Opening-balance backfill for pre-existing inventory", () => {
     });
     expect(second.posted).toBe(0);
     expect(second.skipped).toBe(1);
+  });
+
+  test("SCRUM-743: a replayed backfill leaves exactly one opening-balance economic effect per vehicle", async () => {
+    // The public command is in the economic census as STATE_GUARDED; this is the
+    // replay evidence. Asserts the BOOKS, not the returned counters.
+    const { t, orgId, asOwner } = await seedDealer("bf743");
+    const vehicleId = await t.run((ctx) =>
+      ctx.db.insert("vehicles", {
+        orgId, vin: "REPLAY743000000001", make: "Kia", model: "Rio", year: 2020,
+        mileage: 30000, color: "Red", fuelType: "Gasoline", transmission: "Automatic",
+        purchasePrice: 5000, sellingPrice: 7000, status: "AVAILABLE", sourceType: "STOCK",
+      })
+    );
+
+    for (let run = 0; run < 3; run++) {
+      await asOwner.mutation(api.accountingMigration.backfillVehicleInventoryOpeningBalances, { orgId, dryRun: false });
+    }
+
+    const events = await t.run((ctx) =>
+      ctx.db
+        .query("accountingEvents")
+        .withIndex("by_org_source", (q) =>
+          q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicleId.toString())
+        )
+        .collect()
+    );
+    expect(events.filter((e) => e.eventType === "VEHICLE_INVENTORY_OPENING_BALANCE")).toHaveLength(1);
+    const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
+    const { lines } = await linesForEvent(t, orgId, "vehicles", vehicleId, "VEHICLE_INVENTORY_OPENING_BALANCE");
+    expect(lines.filter((l) => l.accountId === inventory._id).reduce((s, l) => s + (l.debitMinor ?? 0), 0)).toBe(5_000_000);
   });
 
   test("skips already-sold vehicles", async () => {
@@ -1676,12 +2105,12 @@ describe("Review issue #1 — payment method required whenever a purchase price 
   });
 
   test("sourced vehicles never require a payment method (never capitalize into inventory)", async () => {
-    const { orgId, asOwner } = await seedDealer("ri1b");
+    const { t, orgId, asOwner } = await seedDealer("ri1b");
     await expect(
       asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
         orgId, ...baseVehicle, vin: "SRC3D9AN0000002BY", sourceType: "SOURCED",
-        sourcedFromName: "Other Dealer", sourceCost: 9000,
+        sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
       })
     ).resolves.toBeDefined();
   });
@@ -1697,10 +2126,12 @@ describe("Review issue #1 — payment method required whenever a purchase price 
   });
 
   test("an approved creation request posts VEHICLE_ACQUIRED using the requested payment method", async () => {
-    const { t, orgId, asOwner } = await seedDealer("ri1d");
+    const dealer = await seedDealer("ri1d");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
     const requestId = await asOwner.mutation(api.vehicleEdits.requestCreate, {
       orgId,
-      payload: { ...baseVehicle, purchasePrice: 6000, purchasePaymentMethod: "BANK_TRANSFER" },
+      payload: { ...baseVehicle, purchasePrice: 6000, purchasePaymentMethod: "BANK_TRANSFER", bankAccountId },
     });
     await asOwner.mutation(api.vehicleEdits.resolve, { orgId, requestId, status: "APPROVED" });
 
@@ -1711,6 +2142,17 @@ describe("Review issue #1 — payment method required whenever a purchase price 
     const bank = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
     const { lines } = await linesForEvent(t, orgId, "vehicles", vehicle!._id, "VEHICLE_ACQUIRED");
     expect(lines.find((l) => l.accountId === bank._id)?.creditMinor).toBe(6_000_000);
+    expect(lines.find((l) => l.accountId === bank._id)?.bankAccountId).toBe(bankAccountId);
+  });
+
+  test("a bank-funded approval request cannot be queued without a physical bank", async () => {
+    const { t, orgId, asOwner } = await seedDealer("ri1bankrequest");
+    await expect(asOwner.mutation(api.vehicleEdits.requestCreate, {
+      orgId, payload: { ...baseVehicle, purchasePrice: 6000, purchasePaymentMethod: "BANK_TRANSFER" },
+    })).rejects.toThrow(/Choose the bank account/);
+    const requests = await t.run((ctx) => ctx.db.query("vehicleEdits")
+      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING")).collect());
+    expect(requests).toHaveLength(0);
   });
 
   test("an approved creation request with ON_ACCOUNT credits AP-Suppliers and creates the payable", async () => {
@@ -1719,7 +2161,7 @@ describe("Review issue #1 — payment method required whenever a purchase price 
       orgId,
       payload: {
         ...baseVehicle, vin: "ONACCT0000000001", purchasePrice: 7000,
-        purchasePaymentMethod: "ON_ACCOUNT", sourcedFromName: "Approval Flow Supplier",
+        purchasePaymentMethod: "ON_ACCOUNT", purchaseSupplierId: await supplierIdFor(t, orgId, "Approval Flow Supplier"),
       },
     });
     await asOwner.mutation(api.vehicleEdits.resolve, { orgId, requestId, status: "APPROVED" });
@@ -1736,14 +2178,16 @@ describe("Review issue #1 — payment method required whenever a purchase price 
       ctx.db.query("vehicleSupplierPayables").withIndex("by_vehicle", (q) => q.eq("vehicleId", vehicle!._id)).first()
     );
     expect(payable?.sourcedFromName).toBe("Approval Flow Supplier");
+    // SCRUM-717: the creditor is on the payable, never on the owned vehicle row.
+    expect(vehicle?.sourcedFromName).toBeUndefined();
   });
 
-  test("an approved UPDATE request flipping SOURCED to STOCK posts VEHICLE_ACQUIRED (previously a silent gap)", async () => {
+  test("an UPDATE request flipping SOURCED to STOCK is refused; the authorized direct door posts VEHICLE_ACQUIRED", async () => {
     const { t, orgId, asOwner } = await seedDealer("ri1f");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000001FG", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 8500,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 8500,
     });
 
     // Never capitalized while SOURCED.
@@ -1755,11 +2199,23 @@ describe("Review issue #1 — payment method required whenever a purchase price 
     );
     expect(eventBeforeFlip).toBeNull();
 
-    const requestId = await asOwner.mutation(api.vehicleEdits.requestUpdate, {
-      orgId, vehicleId,
-      payload: { sourceType: "STOCK", purchasePaymentMethod: "CASH" },
+    // SCRUM-717 (D-45): an ownership change is never an approval request.
+    await expect(
+      asOwner.mutation(api.vehicleEdits.requestUpdate, {
+        orgId, vehicleId,
+        payload: { sourceType: "STOCK", purchasePrice: 8500, purchasePaymentMethod: "CASH" },
+      })
+    ).rejects.toThrow(/can't go through an approval request/);
+    expect(
+      await t.run((ctx) =>
+        ctx.db.query("accountingEvents").withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicleId)).collect()
+      )
+    ).toHaveLength(0);
+
+    // The authorized door: a finance user states the buy-out terms directly.
+    await asOwner.mutation(api.vehicles.update, {
+      orgId, vehicleId, sourceType: "STOCK", purchasePrice: 8500, purchasePaymentMethod: "CASH",
     });
-    await asOwner.mutation(api.vehicleEdits.resolve, { orgId, requestId, status: "APPROVED" });
 
     const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
     const cash = await accountBySystemKey(t, orgId, "CASH_ON_HAND");
@@ -1768,45 +2224,86 @@ describe("Review issue #1 — payment method required whenever a purchase price 
     expect(lines.find((l) => l.accountId === cash._id)?.creditMinor).toBe(8_500_000);
   });
 
-  test("requestUpdate rejects a SOURCED-to-STOCK flip with no payment method", async () => {
-    const { orgId, asOwner } = await seedDealer("ri1g");
+  test("requestUpdate rejects a SOURCED-to-STOCK flip (with or without a payment method)", async () => {
+    const { t, orgId, asOwner } = await seedDealer("ri1g");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, vin: "SRC3D9AN0000001GH", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 8500,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 8500,
     });
 
     await expect(
       asOwner.mutation(api.vehicleEdits.requestUpdate, {
         orgId, vehicleId, payload: { sourceType: "STOCK" },
       })
-    ).rejects.toThrow(/[Pp]ayment method is required/);
+    ).rejects.toThrow(/can't go through an approval request/);
   });
 });
 
 describe("Review issue #2 — outbound cheque purchases credit Bank Account, not Cheques in Hand", () => {
+  test("bank-funded acquisition requires an explicit physical bank before any posting", async () => {
+    const { t, orgId, asOwner } = await seedDealer("ri2bankrequired");
+    const counts = async () => await t.run(async (ctx) => ({
+      vehicles: (await ctx.db.query("vehicles").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).length,
+      events: (await ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).length,
+      journals: (await ctx.db.query("journalEntries").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).length,
+      transactions: (await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()).length,
+    }));
+    const before = await counts();
+    await expect(asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle,
+      purchasePrice: 10000, purchasePaymentMethod: "BANK_TRANSFER",
+    })).rejects.toThrow(/Choose the bank account/);
+    expect(await counts()).toEqual(before);
+  });
+
+  test("same-currency acquisitions retain their distinct bank identities", async () => {
+    const dealer = await seedDealer("ri2twobanks");
+    const { t, orgId, asOwner } = dealer;
+    const firstBankId = await addOperatingBank(dealer);
+    const secondBankId = await addOperatingBank(dealer);
+    const firstVehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle, vin: "BANKPURCHASE00001",
+      purchasePrice: 7000, purchasePaymentMethod: "BANK_TRANSFER", bankAccountId: firstBankId,
+    });
+    const secondVehicleId = await asOwner.mutation(api.vehicles.create, {
+      idempotencyKey: crypto.randomUUID(), orgId, ...baseVehicle, vin: "BANKPURCHASE00002",
+      purchasePrice: 9000, purchasePaymentMethod: "CARD", bankAccountId: secondBankId,
+    });
+    const bankControl = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
+    const first = await linesForEvent(t, orgId, "vehicles", firstVehicleId, "VEHICLE_ACQUIRED");
+    const second = await linesForEvent(t, orgId, "vehicles", secondVehicleId, "VEHICLE_ACQUIRED");
+    expect(first.lines.find((line) => line.accountId === bankControl._id)).toMatchObject({ creditMinor: 7_000_000, bankAccountId: firstBankId });
+    expect(second.lines.find((line) => line.accountId === bankControl._id)).toMatchObject({ creditMinor: 9_000_000, bankAccountId: secondBankId });
+  });
+
   test("vehicle acquisition by cheque credits Bank Account", async () => {
-    const { t, orgId, asOwner } = await seedDealer("ri2a");
+    const dealer = await seedDealer("ri2a");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
-      orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CHEQUE",
+      orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CHEQUE", bankAccountId,
     });
 
     const bank = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
     const chequesInHand = await accountBySystemKey(t, orgId, "CHEQUES_IN_HAND");
     const { lines } = await linesForEvent(t, orgId, "vehicles", vehicleId, "VEHICLE_ACQUIRED");
     expect(lines.find((l) => l.accountId === bank._id)?.creditMinor).toBe(10_000_000);
+    expect(lines.find((l) => l.accountId === bank._id)?.bankAccountId).toBe(bankAccountId);
     expect(lines.some((l) => l.accountId === chequesInHand._id)).toBe(false);
   });
 
   test("landed costs paid by cheque credit Bank Account", async () => {
-    const { t, orgId, asOwner } = await seedDealer("ri2b");
+    const dealer = await seedDealer("ri2b");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
     });
     await asOwner.mutation(api.vehicles.upsertLandedCosts, {
-      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "CHEQUE" }],
+      orgId, vehicleId, items: [{ label: "Transport", amount: 300, paymentMethod: "CHEQUE", bankAccountId }],
     });
 
     const bank = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
@@ -1891,8 +2388,11 @@ describe("Review issue #4 — a post-sale repair can never retroactively join th
     const report = await asOwner.query(api.reports.getSalesAndProfitReport, {
       orgId, startDate: Date.UTC(2025, 0, 1), endDate: Date.UTC(2025, 11, 31),
     });
+    if (!report) throw new Error("report withheld");
     const saleRow = report.sales.find((s) => s.vehicleId === vehicleId);
-    expect(saleRow?.totalCost).toBe(10000);
+    expect(saleRow?.vehicleCost).toBe(10000);
+    // SCRUM-928: the 400 repair is a management cost; the 500 commission is disclosed separately.
+    expect(saleRow?.totalCost).toBe(10400);
   });
 });
 
@@ -1902,6 +2402,18 @@ describe("Review issue #5 — vehicle acquisition cost correction", () => {
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
+    });
+    // SCRUM-725: a restatement is only for a purchase booked in a CLOSED period.
+    await t.run(async (ctx) => {
+      await ctx.db.insert("accountingPeriods", {
+        orgId, startDate: Date.UTC(2019, 0, 1), endDate: Date.UTC(2019, 11, 31, 23, 59, 59, 999),
+        fiscalYear: 2019, periodNumber: 1, status: "CLOSED", createdAt: Date.now(),
+      });
+      const acquisition = await ctx.db
+        .query("accountingEvents")
+        .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicleId.toString()))
+        .first();
+      await ctx.db.patch(acquisition!._id, { accountingDate: Date.UTC(2019, 5, 15) });
     });
 
     await asOwner.mutation(api.vehicles.correctAcquisitionCost, {
@@ -1941,14 +2453,17 @@ describe("Review issue #5 — vehicle acquisition cost correction", () => {
       asOwner.mutation(api.vehicles.correctAcquisitionCost, {
         orgId, vehicleId, newCost: 5000, reason: "test", correctionType: "PRIOR_PERIOD_RESTATEMENT",
       })
-    ).rejects.toThrow(/hasn't posted/);
+    ).rejects.toThrow(/COST_CORRECTION_NOT_POSTED/);
   });
 
+  // SCRUM-650: these two types are only allowed on a car bought ON_ACCOUNT (a cash car has no
+  // payable, so an AP correction would leave an orphan AP balance); the cars are now ON_ACCOUNT.
   test("SUPPLIER_INVOICE_ERROR and VENDOR_CREDIT route through AP-Suppliers instead of Retained Earnings", async () => {
     const { t, orgId, asOwner } = await seedDealer("ri5c");
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
-      orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
+      orgId, ...baseVehicle, purchasePrice: 10000,
+      purchasePaymentMethod: "ON_ACCOUNT", purchaseSupplierId: await supplierIdFor(t, orgId, "Credit Supplier Co"),
     });
 
     await asOwner.mutation(api.vehicles.correctAcquisitionCost, {
@@ -1969,7 +2484,8 @@ describe("Review issue #5 — vehicle acquisition cost correction", () => {
 
     const vehicleId2 = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
-      orgId, ...baseVehicle, vin: "1HGCM82633A000002", purchasePrice: 10000, purchasePaymentMethod: "CASH",
+      orgId, ...baseVehicle, vin: "1HGCM82633A000002", purchasePrice: 10000,
+      purchasePaymentMethod: "ON_ACCOUNT", purchaseSupplierId: await supplierIdFor(t, orgId, "Credit Supplier Co"),
     });
     await asOwner.mutation(api.vehicles.correctAcquisitionCost, {
       orgId, vehicleId: vehicleId2, newCost: 9700, reason: "Supplier invoice was entered with the wrong total",
@@ -1986,6 +2502,7 @@ describe("Review issue #5 — vehicle acquisition cost correction", () => {
 
   test("CASH_REFUND routes through the selected cash/bank account and requires a payment method", async () => {
     const { t, orgId, asOwner } = await seedDealer("ri5d");
+    const bankAccountId = await seedBank(t, orgId);
     const vehicleId = await asOwner.mutation(api.vehicles.create, {
       idempotencyKey: crypto.randomUUID(),
       orgId, ...baseVehicle, purchasePrice: 10000, purchasePaymentMethod: "CASH",
@@ -1995,11 +2512,11 @@ describe("Review issue #5 — vehicle acquisition cost correction", () => {
       asOwner.mutation(api.vehicles.correctAcquisitionCost, {
         orgId, vehicleId, newCost: 9000, reason: "Supplier refunded the overcharge", correctionType: "CASH_REFUND",
       })
-    ).rejects.toThrow(/payment method is required/i);
+    ).rejects.toThrow(/COST_CORRECTION_PAYMENT_METHOD_REQUIRED/);
 
     await asOwner.mutation(api.vehicles.correctAcquisitionCost, {
       orgId, vehicleId, newCost: 9000, reason: "Supplier refunded the overcharge",
-      correctionType: "CASH_REFUND", paymentMethod: "BANK_TRANSFER",
+      correctionType: "CASH_REFUND", paymentMethod: "BANK_TRANSFER", bankAccountId,
     });
 
     const inventory = await accountBySystemKey(t, orgId, "VEHICLE_INVENTORY");
@@ -2154,6 +2671,7 @@ async function glBalanceMinor(t: Ctx["t"], orgId: Id<"organizations">, systemKey
 const baseImportRow = {
   make: "Kia", model: "Sportage", year: 2023, color: "Silver",
   fuelType: "Petrol", transmission: "Automatic", sellingPrice: 15000,
+  sourceType: "STOCK",
 };
 
 async function vehicleByVin(t: Ctx["t"], orgId: Id<"organizations">, vin: string) {
@@ -2163,6 +2681,26 @@ async function vehicleByVin(t: Ctx["t"], orgId: Id<"organizations">, vin: string
 }
 
 describe("SCRUM-59 — a CSV import must not create inventory the GL never saw", () => {
+  test("bank purchase import retains its bank identity and proven retry survives later deactivation", async () => {
+    const dealer = await seedDealer("s59bankretry");
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
+    const command = {
+      orgId, acquisitionPosting: "PURCHASE" as const, importId: "bank-import-1",
+      purchasePaymentMethod: "BANK_TRANSFER" as const, bankAccountId,
+      vehicles: [{ rowId: 1, ...baseImportRow, vin: "IMPORTBANK00001A", purchasePrice: 7000 }],
+    };
+    expect((await asOwner.mutation(api.vehicles.importBulk, command)).inserted).toBe(1);
+    const vehicle = await vehicleByVin(t, orgId, "IMPORTBANK00001A");
+    const bankControl = await accountBySystemKey(t, orgId, "BANK_ACCOUNT");
+    const posting = await linesForEvent(t, orgId, "vehicles", vehicle!._id, "VEHICLE_ACQUIRED");
+    expect(posting.lines.find((line) => line.accountId === bankControl._id)).toMatchObject({
+      creditMinor: 7_000_000, bankAccountId,
+    });
+    await t.run((ctx) => ctx.db.patch(bankAccountId, { isActive: false }));
+    expect(await asOwner.mutation(api.vehicles.importBulk, command)).toMatchObject({ inserted: 0, alreadyRecorded: 1 });
+  });
+
   test("PURCHASE capitalizes every imported row, so selling one cannot drive Vehicle Inventory negative", async () => {
     const { t, orgId, asOwner, customerId, userId } = await seedDealer("s59a");
 
@@ -2248,11 +2786,11 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
         acquisitionPosting: "PURCHASE", importId: "imp-3",
         purchasePaymentMethod: "ON_ACCOUNT",
         vehicles: [
-          { rowId: 1, ...baseImportRow, vin: "IMPORTOA00000001A", purchasePrice: 10000, sourcedFromName: "Gulf Motors" },
+          { rowId: 1, ...baseImportRow, vin: "IMPORTOA00000001A", purchasePrice: 10000, purchaseSupplierId: await supplierIdFor(t, orgId, "Gulf Motors") },
           { rowId: 2, ...baseImportRow, vin: "IMPORTOA00000002B", purchasePrice: 10000 },
         ],
       })
-    ).rejects.toThrow(/supplier name is required/i);
+    ).rejects.toThrow(/A supplier is required/i);
 
     // Not even the valid first row — a file that cannot post correctly must not
     // half-import.
@@ -2270,7 +2808,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
       acquisitionPosting: "PURCHASE", importId: "imp-4",
       purchasePaymentMethod: "ON_ACCOUNT",
       vehicles: [
-        { rowId: 1, ...baseImportRow, vin: "IMPORTOA00000003C", purchasePrice: 10000, sourcedFromName: "Gulf Motors" },
+        { rowId: 1, ...baseImportRow, vin: "IMPORTOA00000003C", purchasePrice: 10000, purchaseSupplierId: await supplierIdFor(t, orgId, "Gulf Motors") },
       ],
     });
 
@@ -2296,7 +2834,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
       vehicles: [
         { rowId: 1,
           ...baseImportRow, vin: "IMPORTSRC0000001A", sourceType: "SOURCED",
-          sourcedFromName: "Other Dealer", sourceCost: 9000,
+          sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
         },
       ],
     });
@@ -2350,7 +2888,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     // physical car twice. `hasVehicleAcquisitionAccountingExposure` guards per
     // vehicleId and cannot know two rows are one car.
     for (const row of [
-      { rowId: 1, ...baseImportRow, vin: "", sourceType: "SOURCED", sourcedFromName: "Gulf Motors", sourceCost: 9000 },
+      { rowId: 1, ...baseImportRow, vin: "", sourceType: "SOURCED", sourcedSupplierId: await supplierIdFor(t, orgId, "Gulf Motors"), sourceCost: 9000 },
       { rowId: 1, ...baseImportRow, vin: "N/A", purchasePrice: 0 },
       { rowId: 1, ...baseImportRow, vin: "xxxxxxxxxxxxxxxxx" },
     ]) {
@@ -2549,9 +3087,9 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     expect(await glBalanceMinor(t, orgId, "VEHICLE_INVENTORY")).toBe(10_000_000);
     // The legacy cash transaction is not idempotent the way the GL event is, so
     // a re-import must not reach it at all.
-    const txns = await t.run((ctx) =>
-      ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId))
-        .filter((q) => q.eq(q.field("category"), "VEHICLE_PURCHASE")).collect()
+    const txns = await t.run(async (ctx) =>
+      (await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId))
+        .collect()).filter((tx) => tx.category === "VEHICLE_PURCHASE")
     );
     expect(txns).toHaveLength(1);
   });
@@ -2611,7 +3149,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const rows = [
       {
         rowId: 1, ...baseImportRow, vin: "IMPORTDUP0000001A", sourceType: "SOURCED",
-        sourcedFromName: "Other Dealer", sourceCost: 9000,
+        sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
       },
       { rowId: 2, ...baseImportRow, vin: "IMPORTDUP0000002B" },
     ];
@@ -2687,9 +3225,9 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
 
     // 10,000 + 7,000 + 7,000 — each car once. A repost would read 34,000,000.
     expect(await glBalanceMinor(t, orgId, "VEHICLE_INVENTORY")).toBe(24_000_000);
-    const txns = await t.run((ctx) =>
-      ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId))
-        .filter((q) => q.eq(q.field("category"), "VEHICLE_PURCHASE")).collect()
+    const txns = await t.run(async (ctx) =>
+      (await ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", orgId))
+        .collect()).filter((tx) => tx.category === "VEHICLE_PURCHASE")
     );
     expect(txns).toHaveLength(3);
   });
@@ -2755,6 +3293,14 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
       ctx.db.query("vehicles").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()
     );
     expect(vehicles).toHaveLength(0);
+    expect(await glBalanceMinor(t, orgId, "VEHICLE_INVENTORY")).toBe(0);
+    const effects = await t.run(async (ctx) => ({
+      payables: await ctx.db.query("vehicleSupplierPayables").collect(),
+      events: await ctx.db.query("accountingEvents").collect(),
+      commands: await ctx.db.query("commandIdempotency").collect(),
+      companies: await ctx.db.query("financeCompanies").collect(),
+    }));
+    expect(effects).toEqual({ payables: [], events: [], commands: [], companies: [] });
   });
 
   test("a REVERSED acquisition does not count as proof the car is capitalized", async () => {
@@ -2845,14 +3391,14 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     // produce the row below, while every server test hand-built it and passed.
     // The client end is pinned in components/vehicles/vehicleImportRow.test.ts
     // ("keeps the supplier on an OWNED row"), which asserts derivation emits
-    // exactly this shape: sourceType not SOURCED, sourcedFromName present,
-    // sourceCost undefined. Importing the dialog here instead would drag a .tsx
+    // exactly this shape: sourceType STOCK, purchaseSupplierName present (SCRUM-717:
+    // never sourcedFromName), sourceCost undefined. Importing the dialog here instead would drag a .tsx
     // module into convex/tsconfig and break the convex-backend gate.
     await asOwner.mutation(api.vehicles.importBulk, {
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-fill-2", purchasePaymentMethod: "ON_ACCOUNT",
       vehicles: [{ rowId: 1,
         ...baseImportRow, vin: "IMPORTE2E0000001A",
-        purchasePrice: 10000, sourcedFromName: "Atiwi Motors",
+        purchasePrice: 10000, purchaseSupplierId: await supplierIdFor(t, orgId, "Atiwi Motors"),
       }],
     });
 
@@ -3034,13 +3580,16 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const { t, orgId, asOwner } = await seedPurchased("s59cur", "IMPORTCUR000001A", 10000);
     const vehicle = await vehicleByVin(t, orgId, "IMPORTCUR000001A");
     await t.run(async (ctx) => {
-      const event = await ctx.db
-        .query("accountingEvents")
-        .withIndex("by_org_source", (q) =>
-          q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle!._id.toString())
-        )
-        .filter((q) => q.eq(q.field("eventType"), "VEHICLE_ACQUIRED"))
-        .unique();
+      const acquisitionEvents = (
+        await ctx.db
+          .query("accountingEvents")
+          .withIndex("by_org_source", (q) =>
+            q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle!._id.toString())
+          )
+          .collect()
+      ).filter((e) => e.eventType === "VEHICLE_ACQUIRED");
+      if (acquisitionEvents.length > 1) throw new Error("expected at most one VEHICLE_ACQUIRED event");
+      const event = acquisitionEvents[0] ?? null;
       await ctx.db.patch(event!._id, {
         payload: { ...(event!.payload as Record<string, unknown>), currency: "USD" },
       });
@@ -3064,13 +3613,16 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const { t, orgId, asOwner } = await seedPurchased("s59nopm", "IMPORTNOPM00001A", 10000);
     const vehicle = await vehicleByVin(t, orgId, "IMPORTNOPM00001A");
     await t.run(async (ctx) => {
-      const event = await ctx.db
-        .query("accountingEvents")
-        .withIndex("by_org_source", (q) =>
-          q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle!._id.toString())
-        )
-        .filter((q) => q.eq(q.field("eventType"), "VEHICLE_ACQUIRED"))
-        .unique();
+      const acquisitionEvents = (
+        await ctx.db
+          .query("accountingEvents")
+          .withIndex("by_org_source", (q) =>
+            q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle!._id.toString())
+          )
+          .collect()
+      ).filter((e) => e.eventType === "VEHICLE_ACQUIRED");
+      if (acquisitionEvents.length > 1) throw new Error("expected at most one VEHICLE_ACQUIRED event");
+      const event = acquisitionEvents[0] ?? null;
       const { paymentMethod: _dropped, ...rest } = event!.payload as Record<string, unknown>;
       await ctx.db.patch(event!._id, { payload: rest });
     });
@@ -3119,12 +3671,14 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
   });
 
   test("same car and cost, DIFFERENT PAYMENT METHOD is refused", async () => {
-    const { t, orgId, asOwner } = await seedPurchased("s59pm", "IMPORTPM00000001", 10000);
+    const dealer = await seedPurchased("s59pm", "IMPORTPM00000001", 10000);
+    const { t, orgId, asOwner } = dealer;
+    const bankAccountId = await addOperatingBank(dealer);
     const before = await worldDelta(t, orgId);
 
     await expect(
       asOwner.mutation(api.vehicles.importBulk, {
-        orgId, acquisitionPosting: "PURCHASE", importId: "imp-32", purchasePaymentMethod: "BANK_TRANSFER",
+        orgId, acquisitionPosting: "PURCHASE", importId: "imp-32", purchasePaymentMethod: "BANK_TRANSFER", bankAccountId,
         vehicles: [{ rowId: 1, ...baseImportRow, vin: "IMPORTPM00000001", purchasePrice: 10000 }],
       })
     ).rejects.toThrow(/recorded as paid by CASH, this import says BANK_TRANSFER/);
@@ -3150,7 +3704,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const { t, orgId, asOwner } = await seedDealer("s59supp");
     await asOwner.mutation(api.vehicles.importBulk, {
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-34", purchasePaymentMethod: "ON_ACCOUNT",
-      vehicles: [{ rowId: 1, ...baseImportRow, vin: "IMPORTSUPP00001A", purchasePrice: 10000, sourcedFromName: "Gulf Motors" }],
+      vehicles: [{ rowId: 1, ...baseImportRow, vin: "IMPORTSUPP00001A", purchasePrice: 10000, purchaseSupplierId: await supplierIdFor(t, orgId, "Gulf Motors") }],
     });
     const before = await worldDelta(t, orgId);
 
@@ -3159,7 +3713,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     await expect(
       asOwner.mutation(api.vehicles.importBulk, {
         orgId, acquisitionPosting: "PURCHASE", importId: "imp-35", purchasePaymentMethod: "ON_ACCOUNT",
-        vehicles: [{ rowId: 1, ...baseImportRow, vin: "IMPORTSUPP00001A", purchasePrice: 10000, sourcedFromName: "Delta Auto" }],
+        vehicles: [{ rowId: 1, ...baseImportRow, vin: "IMPORTSUPP00001A", purchasePrice: 10000, purchaseSupplierId: await supplierIdFor(t, orgId, "Delta Auto") }],
       })
     ).rejects.toThrow(/owed to Gulf Motors, this file says Delta Auto/);
 
@@ -3168,7 +3722,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
 
   test("ON_ACCOUNT: a retry naming the SAME supplier is a retry, and creates no second payable", async () => {
     const { t, orgId, asOwner } = await seedDealer("s59supp2");
-    const row = { rowId: 1, ...baseImportRow, vin: "IMPORTSUPP00002B", purchasePrice: 10000, sourcedFromName: "Gulf Motors" };
+    const row = { rowId: 1, ...baseImportRow, vin: "IMPORTSUPP00002B", purchasePrice: 10000, purchaseSupplierId: await supplierIdFor(t, orgId, "Gulf Motors") };
     await asOwner.mutation(api.vehicles.importBulk, {
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-36", purchasePaymentMethod: "ON_ACCOUNT", vehicles: [row],
     });
@@ -3209,7 +3763,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
       asOwner.mutation(api.vehicles.importBulk, {
         orgId, acquisitionPosting: "PURCHASE", importId: "imp-39", purchasePaymentMethod: "CASH",
         vehicles: [
-          { rowId: 1, ...baseImportRow, vin: "IMPORTSRC00003CC", sourceType: "SOURCED", sourcedFromName: "Gulf Motors" },
+          { rowId: 1, ...baseImportRow, vin: "IMPORTSRC00003CC", sourceType: "SOURCED", sourcedSupplierId: await supplierIdFor(t, orgId, "Gulf Motors") },
         ],
       })
     ).rejects.toThrow(/missing a supplier or a cost/);
@@ -3246,13 +3800,16 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const { t, orgId, asOwner } = await seedPurchased("s59blind", "IMPORTBLIND0001A", 10000);
     const vehicle = await vehicleByVin(t, orgId, "IMPORTBLIND0001A");
     await t.run(async (ctx) => {
-      const event = await ctx.db
-        .query("accountingEvents")
-        .withIndex("by_org_source", (q) =>
-          q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle!._id.toString())
-        )
-        .filter((q) => q.eq(q.field("eventType"), "VEHICLE_ACQUIRED"))
-        .unique();
+      const acquisitionEvents = (
+        await ctx.db
+          .query("accountingEvents")
+          .withIndex("by_org_source", (q) =>
+            q.eq("orgId", orgId).eq("sourceType", "vehicles").eq("sourceId", vehicle!._id.toString())
+          )
+          .collect()
+      ).filter((e) => e.eventType === "VEHICLE_ACQUIRED");
+      if (acquisitionEvents.length > 1) throw new Error("expected at most one VEHICLE_ACQUIRED event");
+      const event = acquisitionEvents[0] ?? null;
       const { costMinor: _dropped, ...rest } = event!.payload as Record<string, unknown>;
       await ctx.db.patch(event!._id, { payload: rest });
     });
@@ -3395,7 +3952,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
         orgId, acquisitionPosting: "PURCHASE", importId: "imp-44", purchasePaymentMethod: "CASH",
         vehicles: [{ rowId: 1,
           ...baseImportRow, vin: "CROSSSOURCE0001A", sourceType: "SOURCED",
-          sourcedFromName: "Some Other Dealer", sourceCost: 4000,
+          sourcedSupplierId: await supplierIdFor(t, orgId, "Some Other Dealer"), sourceCost: 4000,
         }],
       })
     ).rejects.toThrow(/recorded as owned stock, this file says sourced from a supplier/);
@@ -3409,7 +3966,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-45", purchasePaymentMethod: "CASH",
       vehicles: [{ rowId: 1,
         ...baseImportRow, vin: "CROSSSOURCE0002B", sourceType: "SOURCED",
-        sourcedFromName: "Other Dealer", sourceCost: 9000,
+        sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
       }],
     });
     const before = await worldDelta(t, orgId);
@@ -3431,14 +3988,14 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     };
     await asOwner.mutation(api.vehicles.importBulk, {
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-47", purchasePaymentMethod: "CASH",
-      vehicles: [{ rowId: 1, ...base, sourcedFromName: "Other Dealer" }],
+      vehicles: [{ rowId: 1, ...base, sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer") }],
     });
     const before = await worldDelta(t, orgId);
 
     await expect(
       asOwner.mutation(api.vehicles.importBulk, {
         orgId, acquisitionPosting: "PURCHASE", importId: "imp-48", purchasePaymentMethod: "CASH",
-        vehicles: [{ rowId: 1, ...base, sourcedFromName: "A Completely Different Dealer" }],
+        vehicles: [{ rowId: 1, ...base, sourcedSupplierId: await supplierIdFor(t, orgId, "A Completely Different Dealer") }],
       })
     ).rejects.toThrow(/sourced from Other Dealer, this file says A Completely Different Dealer/);
 
@@ -3449,7 +4006,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const { t, orgId, asOwner } = await seedDealer("s59srccost2");
     const base = {
       ...baseImportRow, vin: "CROSSSOURCE0004D", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer",
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"),
     };
     await asOwner.mutation(api.vehicles.importBulk, {
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-49", purchasePaymentMethod: "CASH",
@@ -3473,7 +4030,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     const { t, orgId, asOwner } = await seedDealer("s59srcretry");
     const row = {
       rowId: 1, ...baseImportRow, vin: "CROSSSOURCE0005E", sourceType: "SOURCED",
-      sourcedFromName: "Other Dealer", sourceCost: 9000,
+      sourcedSupplierId: await supplierIdFor(t, orgId, "Other Dealer"), sourceCost: 9000,
     };
     await asOwner.mutation(api.vehicles.importBulk, {
       orgId, acquisitionPosting: "PURCHASE", importId: "imp-51", purchasePaymentMethod: "CASH", vehicles: [row],
@@ -3577,20 +4134,26 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
   });
 
   test("the SAME key with different facts is a hard conflict, never a retry and never an update", async () => {
-    // Four separate materially-different facts, each on its own dealer so the
+    // Three separate materially-different facts, each on its own dealer so the
     // conflict is the only thing under test. Resolving any of these in either
     // direction loses something: accepting the old outcome discards the change,
     // applying the new one rewrites a posted purchase.
     const car = { ...baseImportRow, vin: "IMPORTIDEM00001A", purchasePrice: 10000, rowId: 1 };
-    const variants: Array<[string, Record<string, unknown>, "CASH" | "BANK_TRANSFER" | "ON_ACCOUNT"]> = [
-      ["cost", { purchasePrice: 12000 }, "CASH"],
-      ["payment method", {}, "BANK_TRANSFER"],
-      ["ownership", { sourceType: "SOURCED", sourcedFromName: "Other Dealer", sourceCost: 9000 }, "CASH"],
-      ["supplier", { sourcedFromName: "Someone Else" }, "CASH"],
+    // A change is built per dealer: a supplier id belongs to the dealer's own master (SCRUM-868 P2).
+    type Dealer = Awaited<ReturnType<typeof seedDealer>>;
+    const variants: Array<[string, (d: Dealer) => Promise<Record<string, unknown>>, "CASH" | "BANK_TRANSFER" | "ON_ACCOUNT"]> = [
+      ["cost", async () => ({ purchasePrice: 12000 }), "CASH"],
+      ["payment method", async () => ({}), "BANK_TRANSFER"],
+      ["ownership", async (d) => ({ sourceType: "SOURCED", sourcedSupplierId: await supplierIdFor(d.t, d.orgId, "Other Dealer"), sourceCost: 9000 }), "CASH"],
+      // A different creditor under the same key is covered by "ON_ACCOUNT: a retry naming a DIFFERENT supplier is
+      // refused" below: a creditor id only exists on an ON_ACCOUNT row (a CASH row carrying one is a role conflict).
     ];
 
-    for (const [label, change, method] of variants) {
-      const { t, orgId, asOwner } = await seedDealer(`s59idem-${label.replace(/\s/g, "")}`);
+    for (const [label, buildChange, method] of variants) {
+      const dealer = await seedDealer(`s59idem-${label.replace(/\s/g, "")}`);
+      const { t, orgId, asOwner } = dealer;
+      const change = await buildChange(dealer);
+      const bankAccountId = method === "BANK_TRANSFER" ? await addOperatingBank(dealer) : undefined;
       await asOwner.mutation(api.vehicles.importBulk, {
         orgId, acquisitionPosting: "PURCHASE", importId: "conflict-1", purchasePaymentMethod: "CASH",
         vehicles: [car],
@@ -3599,7 +4162,7 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
 
       await expect(
         asOwner.mutation(api.vehicles.importBulk, {
-          orgId, acquisitionPosting: "PURCHASE", importId: "conflict-1", purchasePaymentMethod: method,
+          orgId, acquisitionPosting: "PURCHASE", importId: "conflict-1", purchasePaymentMethod: method, bankAccountId,
           vehicles: [{ ...car, ...change }],
         })
       ).rejects.toThrow(/IDEMPOTENCY_CONFLICT/);
@@ -4486,3 +5049,10 @@ describe("SCRUM-59 — a CSV import must not create inventory the GL never saw",
     expect(stored[0].companyId).toBe(companyId);
   });
 });
+
+// RT11-DOORS: historical lifecycle mechanics with the pilot doors explicitly open.
+// Shipped-state refusals and controls live in rt11DoorContainment.test.ts.
+vi.mock("./utils/rt11DoorContainment", async (importOriginal) =>
+  (await import("../test-utils/rt11DoorSwitches")).openRt11Doors(
+    await importOriginal<typeof import("./utils/rt11DoorContainment")>()
+  ));

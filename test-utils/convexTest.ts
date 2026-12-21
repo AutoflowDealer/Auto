@@ -4,7 +4,13 @@ import type { SchemaDefinition, GenericSchema } from "convex/server";
 // does not expose `src/`, but convex-test needs the component's schema module.
 import aggregateComponentSchema from "../node_modules/@convex-dev/aggregate/src/component/schema";
 import rateLimiterComponentSchema from "../node_modules/@convex-dev/rate-limiter/src/component/schema";
+import workpoolComponentSchema from "../node_modules/@convex-dev/workpool/src/component/schema";
+import batchWorkerComponentSchema from "../node_modules/@convex-dev/batch-worker/src/component/schema";
 import { aggregateTriggers } from "../convex/aggregates";
+import type { api as ApiRef } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
+import type schema from "../convex/schema";
+export { legacyFinancingMinor } from "./legacyFinancing";
 
 /**
  * `convexTest`, with every mounted component registered and `t.run` wired to
@@ -57,6 +63,30 @@ export function registerRateLimiter(t: {
   t.registerComponent("rateLimiter", rateLimiterComponentSchema, RATE_LIMITER_MODULES);
 }
 
+const WORKPOOL_MODULES = import.meta.glob("../node_modules/@convex-dev/workpool/src/component/**/*.ts");
+const BATCH_WORKER_MODULES = import.meta.glob("../node_modules/@convex-dev/batch-worker/src/component/**/*.ts");
+
+/**
+ * Opt-in registration for the `weeklyReportWorkpool` component
+ * (convex/marketplaceReports.ts). Opt-in for the same reason as the rate
+ * limiter: only code that enqueues weekly-report work reaches it.
+ *
+ * Mirrors what the package's own `@convex-dev/workpool/test` `register` does —
+ * the component, plus the batch-worker it runs its main loop on, nested under
+ * `<name>/batchWorker` — but through the schema/module-glob route used for the
+ * other components in this file. The package's `test.ts` is not imported
+ * because it carries a `/// <reference types="vite/client" />` and imports its
+ * transitive `@convex-dev/batch-worker/test`, neither of which this project's
+ * type program can resolve (`@convex-dev/batch-worker` is a direct devDependency
+ * here so the path below exists under pnpm's strict layout).
+ */
+export function registerWeeklyReportWorkpool(t: {
+  registerComponent: TestConvex<SchemaDefinition<GenericSchema, boolean>>["registerComponent"];
+}): void {
+  t.registerComponent("weeklyReportWorkpool", workpoolComponentSchema, WORKPOOL_MODULES);
+  t.registerComponent("weeklyReportWorkpool/batchWorker", batchWorkerComponentSchema, BATCH_WORKER_MODULES);
+}
+
 /** Every aggregate mounted in `convex/convex.config.ts`. Keep in step with it. */
 const AGGREGATE_COMPONENTS = [
   "vehiclesByOrg",
@@ -67,6 +97,8 @@ const AGGREGATE_COMPONENTS = [
   "instagramEventsByOrg",
   "facebookEventsByOrg",
   "socialContactsByOrg",
+  "bankControlByDate",
+  "bankAttributionByDate",
 ] as const;
 
 export function convexTestWithComponents<
@@ -74,10 +106,18 @@ export function convexTestWithComponents<
 >(
   schema: Schema,
   modules: Record<string, () => Promise<unknown>>,
+  // Opt-in: `transactionLimits: true` makes convex-test ENFORCE the platform's
+  // per-transaction ceilings (4,096 index ranges/gets, 32,000 documents, 16 MiB).
+  // Default is off, exactly as before, so no existing suite changes behaviour.
+  options: { transactionLimits?: boolean } = {},
 ): TestConvex<Schema> & { runUnwrapped: TestConvex<Schema>["run"] } {
   // convexTest's own generic widens `Schema` here; re-pinning it keeps the
   // concrete table/index types that every caller's `t.run(ctx => ...)` needs.
-  const t = convexTest(schema, modules) as unknown as TestConvex<Schema>;
+  const t = (
+    options.transactionLimits
+      ? convexTest({ schema, modules, transactionLimits: true })
+      : convexTest(schema, modules)
+  ) as unknown as TestConvex<Schema>;
 
   for (const name of AGGREGATE_COMPONENTS) {
     t.registerComponent(name, aggregateComponentSchema, COMPONENT_MODULES);
@@ -101,6 +141,58 @@ export function convexTestWithComponents<
       fn(aggregateTriggers.wrapDB(ctx as never) as never)) as never)) as typeof t.run;
 
   return t as TestConvex<Schema> & { runUnwrapped: TestConvex<Schema>["run"] };
+}
+
+/**
+ * SCRUM-446: a financed deal that settles through the dealership cannot close
+ * without cost evidence, configured company or not. This records the dealer's
+ * "no closing costs" line at zero and reconciles it — the same evidence a
+ * screen collects — so a fixture about something else can reach `finalizeDeal`.
+ * Must run before the deal closes (closing refuses new costs).
+ */
+type AsIdentity = ReturnType<TestConvex<typeof schema>["withIdentity"]>;
+
+export async function recordReconciledZeroCost(
+  as: AsIdentity,
+  api: typeof ApiRef,
+  orgId: Id<"organizations">,
+  applicationId: Id<"financeApplications">,
+  /** Reconciling takes a different authority from recording; defaults to `as`. */
+  asReconciler: AsIdentity = as
+): Promise<void> {
+  const feeId = await as.mutation(api.financeDealCosts.recordDealFee, {
+    orgId,
+    applicationId,
+    feeType: "OTHER_CLOSING_EXPENSE",
+    paidBy: "DEALER",
+    paidTo: "OTHER",
+    accountingTreatment: "SELLING_EXPENSE",
+    deductedFromSettlement: false,
+    actualAmountMinor: 0,
+    description: "No closing costs.",
+    expectedCurrency: "JOD",
+    idempotencyKey: crypto.randomUUID(),
+  });
+  await asReconciler.mutation(api.financeDealCosts.reconcileDealFee, {
+    orgId, feeId, notes: "Nothing to match.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
+  });
+}
+
+/**
+ * The actual a checker looking at this cost line would be pinning their
+ * reconciliation to (`reconcileDealFee.expectedActualAmountMinor`, SCRUM-834).
+ * Read from the row, so a test still exercises the pin against what is stored;
+ * a line with no recorded actual throws here rather than pinning an invented 0.
+ */
+export async function recordedActualMinor(
+  t: TestConvex<typeof schema>,
+  feeId: Id<"financeDealFees">
+): Promise<number> {
+  const fee = await t.run((ctx) => ctx.db.get(feeId));
+  if (fee?.actualAmountMinor === undefined) {
+    throw new Error("recordedActualMinor: the cost line has no recorded actual to pin a reconciliation to.");
+  }
+  return fee.actualAmountMinor;
 }
 
 /**

@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { Doc } from "@/convex/_generated/dataModel";
+import { Doc, Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useCurrency } from "@/hooks/useCurrency";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/convex/utils/permissions";
 import {
   ImportWizard,
   ImportFieldConfig,
@@ -15,16 +17,24 @@ import {
   type ImportPreflightInfo,
 } from "@/components/import/ImportWizard";
 import {
+  ACQUISITION_PAYMENT_METHODS,
   PaymentMethodSelect,
   type AcquisitionPaymentMethod,
 } from "@/components/payments/PaymentMethodSelect";
 import { PURCHASE_IMPORT_MAX_ROWS } from "@/convex/utils/importLimits";
+import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { assertDirectVehicleCreateStatus } from "@/convex/utils/vehicleStatusGuards";
 import { hasNonCanonicalVinCharacters, isPlaceholderVin } from "@/convex/utils/vin";
 import { cn } from "@/lib/utils";
 import { SpreadsheetRows } from "@/lib/spreadsheet";
 import { downloadVehicleTemplate } from "@/components/vehicles/vehicleSheet";
+import { ImportSupplierMapping, type ImportSupplierMap } from "@/components/vehicles/ImportSupplierMapping";
+import {
+  importRowSupplierIds,
+  importSupplierNeeds,
+  unmappedImportSuppliers,
+} from "@/lib/vehicles/importSupplierMapping";
 
 const NEW_COMPANY_PREFIX = "valuation:new:";
 const EXISTING_COMPANY_PREFIX = "valuation:id:";
@@ -122,13 +132,22 @@ const PREVIEW_COLUMNS = [
   { key: "valuations", label: "Financing Company Valuations" },
 ];
 
-function normalizeImportSourceType(raw: unknown): "STOCK" | "SOURCED" {
+/**
+ * SCRUM-717 (D-45): ownership is an explicit decision, so a blank or unrecognized
+ * cell is NOT read as owned stock. It returns undefined and `validateVehicleRow`
+ * turns that into a row error. (It used to default to STOCK, which is how a
+ * consignment car with an empty Type cell became a capitalized purchase.)
+ */
+function normalizeImportSourceType(raw: unknown): "STOCK" | "SOURCED" | undefined {
   const value = String(raw ?? "").trim().toUpperCase();
-  if (!value) return "STOCK";
-  if (value === "SOURCED" || value.includes("SOURCE") || value.includes("مصدر") || value.includes("خارج")) {
+  if (!value) return undefined;
+  if (value.includes("SOURCE") || value.includes("CONSIGN") || value.includes("مصدر") || value.includes("خارج") || value.includes("برسم")) {
     return "SOURCED";
   }
-  return "STOCK";
+  if (value === "STOCK" || value === "OWNED" || value === "OWN" || value.includes("مخزون") || value.includes("مملوك") || value.includes("ملك")) {
+    return "STOCK";
+  }
+  return undefined;
 }
 
 /**
@@ -314,14 +333,14 @@ export function deriveVehicleRow(mapped: Record<string, any>): Record<string, an
     // For a sourced vehicle the supplier cost is the same "Cost" column that
     // owned stock uses for purchase price; importBulk mirrors it into sourceCost.
     sourceCost: sourceType === "SOURCED" && purchasePrice ? purchasePrice : undefined,
-    // Kept for STOCK rows too, not just SOURCED. importBulk writes
-    // `sourcedFromName` onto the vehicle document ONLY for a SOURCED row, so this
-    // does not pollute owned stock — but a PURCHASE on ON_ACCOUNT needs the
-    // supplier name to credit AP-Suppliers and to create the payable, and every
-    // capitalizing row is STOCK by definition. Discarding it here made the
-    // supplier column unreachable, so selecting "On account" blocked the import
-    // forever even from a spreadsheet that named the supplier in every row.
-    sourcedFromName: sourcedFrom || undefined,
+    // SCRUM-717 (D-45): the supplier column feeds exactly one of two fields,
+    // chosen by ownership. A consignment row keeps it as `sourcedFromName`. An
+    // OWNED row sends it as `purchaseSupplierName`, the creditor of a purchase on
+    // account, and never as `sourcedFromName`, which would mark an owned car as
+    // someone else's consignment. A PURCHASE on ON_ACCOUNT needs this name to
+    // credit AP-Suppliers and create the payable.
+    sourcedFromName: sourceType === "SOURCED" ? sourcedFrom || undefined : undefined,
+    purchaseSupplierName: sourceType === "STOCK" ? sourcedFrom || undefined : undefined,
     status: mapped.status ? String(mapped.status).toUpperCase() : undefined,
     notes: mapped.notes ? String(mapped.notes).trim() : undefined,
     valuations,
@@ -358,6 +377,9 @@ export function validateVehicleRow(row: Record<string, any>): string[] {
   // is the control; catching it here names the row instead of failing the file
   // with a count after the operator has already pressed Import.
   if (row.purchasePrice !== undefined && row.purchasePrice < 0) errors.push("Negative Cost");
+  if (row.sourceType !== "STOCK" && row.sourceType !== "SOURCED") {
+    errors.push("Ownership type is missing or not recognized (use Stock / Owned, or Sourced / Consignment)");
+  }
   if (row.sourceType === "SOURCED") {
     // Sourced vehicles must name their supplier and carry a supplier cost — the
     // same constraint the create-sourced flow enforces (backend re-checks too).
@@ -381,9 +403,9 @@ function renderVehiclePreviewCell(row: ImportRow, key: string) {
         ? row.mileage.toLocaleString()
         : <span className="text-muted-foreground text-xs">TBD</span>;
     case "sourceType":
-      return row.sourceType === "SOURCED"
-        ? <span className="text-xs text-orange-600">Sourced</span>
-        : <span className="text-xs text-muted-foreground">Stock</span>;
+      if (row.sourceType === "SOURCED") return <span className="text-xs text-orange-600">Sourced</span>;
+      if (row.sourceType === "STOCK") return <span className="text-xs text-muted-foreground">Stock</span>;
+      return <span className="text-destructive">—</span>;
     case "purchasePrice": return row.purchasePrice ? row.purchasePrice.toLocaleString() : "—";
     case "sellingPrice": return row.sellingPrice > 0 ? row.sellingPrice.toLocaleString() : "—";
     case "valuations": {
@@ -404,34 +426,15 @@ function renderVehiclePreviewCell(row: ImportRow, key: string) {
 // ---------------------------------------------------------------------------
 type AcquisitionPosting = "OPENING_STOCK" | "PURCHASE";
 
-/**
- * The four settled methods AND ON_ACCOUNT.
- *
- * An earlier revision offered only the four settled methods, reasoning that
- * exposing supplier credit here would be an asymmetry with the single-vehicle
- * form. That was the wrong trade once this dialog started POSTING. With
- * ON_ACCOUNT withheld, a dealer who bought on supplier credit had no truthful
- * selection: every remaining option credits cash, bank, cheque or card for money
- * that never moved, and writes no `vehicleSupplierPayables` row. An importer
- * that can only record a purchase by misstating how it was paid defeats the
- * point of SCRUM-59, which exists to stop the importer writing the wrong books.
- *
- * The server already implements, guards and tests this branch — it demands a
- * supplier name per capitalizing row and credits AP-Suppliers instead of cash.
- * Only this list withheld it. Owner decision, 2026-08-19, scoped to the bulk
- * importer and deliberately not to the single-vehicle form.
- */
-const IMPORT_PAYMENT_METHODS: readonly AcquisitionPaymentMethod[] = [
-  "CASH",
-  "BANK_TRANSFER",
-  "CHEQUE",
-  "CARD",
-  "ON_ACCOUNT",
-];
+// The importer offers the four settled methods AND ON_ACCOUNT
+// (`ACQUISITION_PAYMENT_METHODS`): a dealer who bought on supplier credit has no
+// truthful selection otherwise, and SCRUM-59 exists to stop the importer writing
+// the wrong books. The server demands a supplier name per capitalizing row and
+// credits AP-Suppliers instead of cash. Owner decision, 2026-08-19.
 
 /** Rows that will actually reach Vehicle Inventory: owned, with a cost. */
 function capitalizingRows(rows: Record<string, any>[]) {
-  return rows.filter((r) => r.sourceType !== "SOURCED" && Number(r.purchasePrice) > 0);
+  return rows.filter((r) => r.sourceType === "STOCK" && Number(r.purchasePrice) > 0);
 }
 
 /**
@@ -476,7 +479,7 @@ export function purchaseBlockers(
     // AP-Suppliers credit and the `vehicleSupplierPayables` row both need it.
     missingSupplier:
       paymentMethod === "ON_ACCOUNT"
-        ? capitalizingRows(rows).filter((r) => !String(r.sourcedFromName ?? "").trim()).length
+        ? capitalizingRows(rows).filter((r) => !String(r.purchaseSupplierName ?? "").trim()).length
         : 0,
     // Counted over EVERY parsed row, not just the valid ones. A file of 26 rows
     // is a 26-row file whether or not one of them currently fails validation;
@@ -513,6 +516,9 @@ function ImportAccountingChoice({
   setPosting,
   paymentMethod,
   setPaymentMethod,
+  bankOptions,
+  bankAccountId,
+  setBankAccountId,
 }: {
   validRows: Record<string, any>[];
   invalidCount: number;
@@ -521,6 +527,9 @@ function ImportAccountingChoice({
   setPosting: (p: AcquisitionPosting) => void;
   paymentMethod: AcquisitionPaymentMethod | null;
   setPaymentMethod: (m: AcquisitionPaymentMethod) => void;
+  bankOptions?: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
+  bankAccountId?: Id<"bankAccounts">;
+  setBankAccountId: (id: Id<"bankAccounts"> | undefined) => void;
 }) {
   const { t } = useLanguage();
   const currency = useCurrency();
@@ -632,7 +641,7 @@ function ImportAccountingChoice({
                 t={t as any}
                 value={paymentMethod ?? undefined}
                 onValueChange={setPaymentMethod}
-                methods={IMPORT_PAYMENT_METHODS}
+                methods={ACQUISITION_PAYMENT_METHODS}
                 ariaLabel={t("ImportPaidFrom" as any)}
                 placeholder={t("ImportPaidFromPlaceholder" as any)}
               />
@@ -647,6 +656,25 @@ function ImportAccountingChoice({
           <p className="text-xs leading-snug text-muted-foreground">
             {t("ImportPaidFromAppliesToAll" as any)}
           </p>
+
+          {(paymentMethod === "BANK_TRANSFER" || paymentMethod === "CARD" || paymentMethod === "CHEQUE") && (
+            <div className="space-y-1">
+              <label htmlFor="vehicle-import-bank" className="text-xs font-medium">{t("DirectPaymentBankLabel" as any)} *</label>
+              <select
+                id="vehicle-import-bank"
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                value={bankOptions?.banks?.some((bank) => bank._id === bankAccountId) ? bankAccountId : ""}
+                onChange={(event) => setBankAccountId(event.target.value ? event.target.value as Id<"bankAccounts"> : undefined)}
+                disabled={!bankOptions || bankOptions.truncated || !bankOptions.banks?.length}
+                required
+              >
+                <option value="">{t((bankOptions ? "DirectPaymentBankChoose" : "CashDrawerLoadingBanks") as any)}</option>
+                {(bankOptions?.banks ?? []).map((bank) => <option key={bank._id} value={bank._id}>{bank.name} · {bank.currency}</option>)}
+              </select>
+              {bankOptions?.truncated && <p role="status" className="text-xs text-muted-foreground">{t("DirectPaymentTooManyBanks" as any)}</p>}
+              {bankOptions && !bankOptions.truncated && !bankOptions.banks?.length && <p role="status" className="text-xs text-muted-foreground">{t("DirectPaymentNoBank" as any)}</p>}
+            </div>
+          )}
 
           {/* The ledger consequence, stated before it happens. The amount leads
               on narrow screens instead of being squeezed to the far edge of a
@@ -691,10 +719,59 @@ const IMPORT_CHUNK_SIZE = 200;
  */
 export const IMPORT_PURCHASE_MAX_ROWS = PURCHASE_IMPORT_MAX_ROWS;
 
+/** The coded refusal of a command identity recorded before an org financial reset (SCRUM-563). */
+const COMMAND_RECORDED_BEFORE_RESET = "COMMAND_RECORDED_BEFORE_RESET";
+
+function isRecordedBeforeResetRefusal(err: unknown): boolean {
+  if (!isConvexError(err)) return false;
+  const data: unknown = err.data;
+  return typeof data === "object" && data !== null && (data as { code?: unknown }).code === COMMAND_RECORDED_BEFORE_RESET;
+}
+
+/**
+ * What the operator sees when an import chunk fails. A coded server refusal is
+ * shown in the user's language. Retry advice is appended for every failure EXCEPT
+ * the post-reset refusal, whose own message already says to start a new operation
+ * (telling the operator to re-import the same file would be wrong). That refusal
+ * still reports partial progress for OPENING_STOCK: earlier chunks committed, and
+ * a new import would add their VIN-less rows again, so the operator must be told
+ * how many vehicles were imported. For PURCHASE, or when nothing was imported, it
+ * is the bare message.
+ *
+ * What a re-import does depends on the mode. A PURCHASE file has a real VIN on
+ * every row, so every car already added is skipped as a duplicate. An OPENING_STOCK
+ * file may contain VIN-less rows, which get a fresh placeholder each time and would
+ * be added again, so blanket retry safety is not promised there. PURCHASE is one
+ * atomic call, so `inserted` is always 0 for it and the advice is always shown;
+ * OPENING_STOCK keeps the partial-progress form because it still chunks.
+ */
+export function importChunkFailureMessage(
+  err: unknown,
+  posting: string,
+  inserted: number,
+  t: (key: string) => string
+): string {
+  const detail = getLocalizedErrorMessage(err, t);
+  const stopped = t("ImportStoppedAfter").replace("{count}", String(inserted));
+  if (isRecordedBeforeResetRefusal(err)) {
+    return posting !== "PURCHASE" && inserted > 0 ? `${stopped} ${detail}` : detail;
+  }
+  const retryAdvice = t(posting === "PURCHASE" ? "ImportRetryAdvicePurchase" : "ImportRetryAdviceOpeningStock");
+  if (posting === "PURCHASE") return `${detail} ${retryAdvice}`;
+  return inserted > 0 ? `${stopped} ${detail} ${retryAdvice}` : detail;
+}
+
 export function VehicleImportDialog({ open, onOpenChange }: Props) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   const importBulk = useMutation(api.vehicles.importBulk);
+  // SCRUM-886: every import this dialog can send carries an import id, and an import with an id compares
+  // cost with a stored fingerprint (PURCHASE, OPENING_STOCK). `vehicles.importBulk` therefore refuses a
+  // caller without view:cost_price in both modes, so the dialog is not offered to one rather than
+  // walking them through a file that is refused at the last step. The server decides; this only
+  // keeps the screen from offering what it refuses.
+  const { hasPermission, isLoading: permissionsLoading } = usePermissions();
+  const canImport = !permissionsLoading && hasPermission(PERMISSIONS.VIEW_COST_PRICE);
   const financeCompanies = useQuery(
     api.finance.listCompanies,
     activeOrgId ? { orgId: activeOrgId } : "skip"
@@ -704,11 +781,22 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
   // convex/vehicles.ts. Both possible defaults corrupt somebody's books.
   const [posting, setPosting] = useState<AcquisitionPosting | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<AcquisitionPaymentMethod | null>(null);
+  const [bankAccountId, setBankAccountId] = useState<Id<"bankAccounts"> | undefined>();
+  // SCRUM-868 P2: supplier names in the file, each mapped by the dealer to a supplier in the master.
+  const [supplierMap, setSupplierMap] = useState<ImportSupplierMap>({});
+  const supplierContext = { posting, paymentMethod };
+  const importBankMethod = paymentMethod === "BANK_TRANSFER" || paymentMethod === "CARD" || paymentMethod === "CHEQUE";
+  const bankOptions = useQuery(api.vehicles.listAcquisitionBankOptions,
+    open && activeOrgId && posting === "PURCHASE" && importBankMethod ? { orgId: activeOrgId, purpose: "CREATE" } : "skip");
+  const selectedBank = bankOptions?.banks?.find((bank) => bank._id === bankAccountId);
 
   const isBlocked = ({ validRows, invalidCount, totalCount }: ImportPreflightInfo) => {
     if (posting === null) return true;
+    // A consignment row names its supplier whatever the posting choice, so the mapping gates both.
+    if (unmappedImportSuppliers(importSupplierNeeds(validRows, supplierContext), supplierMap).length > 0) return true;
     if (posting !== "PURCHASE") return false;
     if (paymentMethod === null) return true;
+    if (importBankMethod && (!selectedBank || bankOptions?.truncated)) return true;
     const blockers = purchaseBlockers(validRows, paymentMethod, { invalidCount, totalCount });
     return (
       blockers.missingVin > 0 ||
@@ -723,9 +811,13 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
     if (!next) {
       setPosting(null);
       setPaymentMethod(null);
+      setBankAccountId(undefined);
+      setSupplierMap({});
     }
     onOpenChange(next);
   };
+
+  if (!canImport) return null;
 
   return (
     <ImportWizard
@@ -765,6 +857,7 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
       }}
       isBlocked={isBlocked}
       renderPreflight={({ validRows, invalidCount, totalCount }) => (
+        <>
         <ImportAccountingChoice
           validRows={validRows}
           invalidCount={invalidCount}
@@ -772,8 +865,18 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
           posting={posting}
           setPosting={setPosting}
           paymentMethod={paymentMethod}
-          setPaymentMethod={setPaymentMethod}
+          setPaymentMethod={(method) => { setPaymentMethod(method); setBankAccountId(undefined); }}
+          bankOptions={bankOptions}
+          bankAccountId={bankAccountId}
+          setBankAccountId={setBankAccountId}
         />
+        <ImportSupplierMapping
+          orgId={activeOrgId}
+          needs={importSupplierNeeds(validRows, supplierContext)}
+          mapped={supplierMap}
+          onMap={(key, supplier) => setSupplierMap((prev) => ({ ...prev, [key]: supplier }))}
+        />
+        </>
       )}
       onImport={(vehicles, { importId, sourceRows }) => {
         if (!activeOrgId) {
@@ -832,7 +935,9 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
           sellingPrice: v.sellingPrice,
           purchasePrice: v.purchasePrice,
           sourceType: v.sourceType,
-          sourcedFromName: v.sourcedFromName,
+          // SCRUM-868 P2: ids only. The file's supplier names were mapped to the master above,
+          // and the server writes the stored snapshot from the master, never from a name sent.
+          ...importRowSupplierIds(v, supplierContext, supplierMap),
           sourceCost: v.sourceCost,
           status: v.status,
           notes: v.notes,
@@ -862,6 +967,7 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
                 orgId: activeOrgId,
                 acquisitionPosting: posting,
                 purchasePaymentMethod: posting === "PURCHASE" ? paymentMethod! : undefined,
+                bankAccountId: posting === "PURCHASE" && importBankMethod ? selectedBank?._id : undefined,
                 // Same identity for every chunk and every retry of this upload.
                 // A purchase import refuses outright without it.
                 importId,
@@ -886,34 +992,8 @@ export function VehicleImportDialog({ open, onOpenChange }: Props) {
               // through Excel can still alter a cell, which is why the message
               // says "as long as their VINs are unchanged" rather than
               // promising outright.
-              const detail = err instanceof Error ? err.message : String(err);
-              // What a re-import actually does depends on the mode. A PURCHASE
-              // file has a real VIN on every row, so every car already added is
-              // skipped as a duplicate. An OPENING_STOCK file may contain
-              // VIN-less rows, which get a fresh placeholder each time and would
-              // be added again — promising blanket retry safety there would be
-              // false.
-              const retryAdvice = t(
-                (posting === "PURCHASE"
-                  ? "ImportRetryAdvicePurchase"
-                  : "ImportRetryAdviceOpeningStock") as any
-              );
-              const stopped = t("ImportStoppedAfter" as any).replace(
-                "{count}",
-                String(totals.inserted)
-              );
-              // PURCHASE is one atomic call, so `totals.inserted` is ALWAYS 0 here
-              // and the "imported N, then stopped" framing never applies — gating
-              // the guidance on it made the guidance unreachable. For PURCHASE the
-              // advice is always true and always relevant, so it is always shown.
-              // OPENING_STOCK keeps the partial-progress form, which is accurate
-              // for it because it still chunks.
               throw new Error(
-                posting === "PURCHASE"
-                  ? `${detail} ${retryAdvice}`
-                  : totals.inserted > 0
-                    ? `${stopped} ${detail} ${retryAdvice}`
-                    : detail
+                importChunkFailureMessage(err, posting, totals.inserted, t as (key: string) => string)
               );
             }
           }

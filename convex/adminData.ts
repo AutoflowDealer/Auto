@@ -1,12 +1,16 @@
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { query } from "./_generated/server";
+import { query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { Id, TableNames } from "./_generated/dataModel";
+import { type Doc, type Id, type TableNames } from "./_generated/dataModel";
 import { requireSuperAdmin } from "./utils/tenancy";
 import { throwAppError, AppErrorCode } from "./utils/errors";
 import { logAdminAction } from "./adminAudit";
 import { assertAdminMayMutateTable } from "./utils/financialGuards";
+import { VEHICLE_OWNERSHIP_FIELD_KEYS, throwVehicleSourceShape } from "./utils/vehicleSourceShape";
+import { assertRoleMayBeStored } from "./utils/permissions";
+import { assertRetiredNotDeleted } from "./accounting/scrum1082EstarEvent";
+import { assertNoHeldOpeningDeposits } from "./utils/openingRefundAuthority";
 
 // Tables browsable in the cross-org Data Browser UI. Deliberately a subset
 // of every org-scoped table (excludes internal/derived tables like
@@ -68,6 +72,14 @@ function assertIdBelongsToTable(
     );
   }
   return id;
+}
+
+async function assertAdminCustomerMayBeDeleted(ctx: QueryCtx, before: Doc<TableNames>) {
+  const customerId = ctx.db.normalizeId("customers", before._id);
+  if (!customerId || !("orgId" in before) || !before.orgId) {
+    throwAppError(AppErrorCode.VALIDATION_FAILED, "Customer organization could not be verified.");
+  }
+  await assertNoHeldOpeningDeposits(ctx, before.orgId, customerId);
 }
 
 /**
@@ -148,6 +160,50 @@ function assertPatchDoesNotForgeVehicleLifecycle(
       `A vehicle's ${field} records which sale owns the car and is set by the sale workflow, not by direct edit. Changing it here would let a cancellation restore a car that belongs to another sale, strand this one, or release a car whose owner is merely unrecorded so that it can be sold twice. Use the sale or vehicle-request workflow instead.`
     );
   }
+
+  // SCRUM-641 (D-35): `isDeleted` is lifecycle too. Flipping it here would delete a car that a
+  // commitment holds (bypassing `vehicles.softDelete`'s refusal) or silently revive one. Only a
+  // CHANGE is refused, so a round-tripped record that re-sends the current value still saves.
+  if ("isDeleted" in next && Boolean(next.isDeleted) !== Boolean(before.isDeleted)) {
+    throwAppError(
+      AppErrorCode.VEHICLE_DELETED_FLAG_LOCKED,
+      "A vehicle's deleted status cannot be changed by direct edit. Use the vehicle delete or restore workflow instead."
+    );
+  }
+}
+
+/**
+ * SCRUM-717 (D-45): a vehicle's ownership shape drives accounting — `sourceType`
+ * decides whether an acquisition posts, `sourceCost`/`purchasePrice` are the
+ * amounts, `purchasePaymentMethod` the settlement. A generic field editor writes
+ * none of the journals or the conversion audit row that `vehicles.update` writes
+ * with them, so a CHANGE here would rewrite what a car is worth and who owns it
+ * with no ledger trace. Refused; the vehicle's edit screen and the cost-correction
+ * workflow are the doors. Only a change is refused, so the editor's whole-record
+ * round trip (which re-sends current values) still saves.
+ */
+// `purchaseSupplierName` and `purchaseSupplierId` are transient posting inputs (the creditor lives on the
+// payable), never stored vehicle fields. `sourcedSupplierId` IS stored and stays locked with the name.
+const VEHICLE_OWNERSHIP_FIELDS = VEHICLE_OWNERSHIP_FIELD_KEYS.filter(
+  (key) => key !== "purchaseSupplierName" && key !== "purchaseSupplierId",
+);
+
+function assertPatchDoesNotChangeVehicleOwnership(
+  table: string,
+  patch: unknown,
+  before: Record<string, unknown>
+): void {
+  if (table !== "vehicles") return;
+  if (!patch || typeof patch !== "object") return;
+  const next = patch as Record<string, unknown>;
+  // Only undefined/null mean "absent". An absent field and "" are different stored states, so
+  // absent -> "" (or "   ") is a change: `vehicles.update` never persists a blank supplier name.
+  const norm = (value: unknown) => (value === undefined || value === null ? undefined : String(value));
+  for (const field of VEHICLE_OWNERSHIP_FIELDS) {
+    if (!(field in next)) continue;
+    if (norm(next[field]) === norm(before[field])) continue;
+    throwVehicleSourceShape("VEHICLE_OWNERSHIP_FIELDS_LOCKED");
+  }
 }
 
 export const listAdminTables = query({
@@ -172,8 +228,8 @@ export const adminListByOrg = query({
   },
   handler: async (ctx, args) => {
     await requireSuperAdmin(ctx);
-    const { index } = assertAdminTable(args.table);
-    let q = (ctx.db.query(args.table as TableNames) as any).withIndex(
+    const { table, index } = assertAdminTable(args.table);
+    let q = (ctx.db.query(table) as any).withIndex(
       index,
       (q: any) => q.eq("orgId", args.orgId)
     );
@@ -188,10 +244,25 @@ export const adminGetRecord = query({
   args: { table: v.string(), id: v.string() },
   handler: async (ctx, args) => {
     await requireSuperAdmin(ctx);
-    assertAdminTable(args.table);
-    return await ctx.db.get(args.id as Id<TableNames>);
+    const { table } = assertAdminTable(args.table);
+    // `ctx.db.get` resolves by the id's real table, not the one named. Without this
+    // proof, `table:"vehicles"` plus any other table's id (an orgSettings id, say,
+    // which carries the org's connected-account credentials) returned that row.
+    return await ctx.db.get(assertIdBelongsToTable(ctx, table, args.id));
   },
 });
+
+/**
+ * SCRUM-896 R4-F1: the raw editor is a role writer. Whatever it would leave stored as a non-deleted role must pass the same
+ * Rule 3 check as `roles.create` / `roles.update`, or the per-deploy ACCOUNTANT backfill would hand `view:cost_price` back on the
+ * next deploy. `resulting` is the stored document merged with the patch; a soft-deleted result is not checked (the restore path
+ * checks it). Other tables are untouched. The throw rolls the whole mutation back (Convex mutations are transactional).
+ */
+function assertRoleWriteKeepsRuleThree(table: string, resulting: Record<string, unknown>): void {
+  if (table !== "roles" || resulting.isDeleted === true) return;
+  const permissions = resulting.permissions;
+  assertRoleMayBeStored(Array.isArray(permissions) ? permissions.filter((p): p is string => typeof p === "string") : []);
+}
 
 export const adminUpdateRecord = mutation({
   args: { table: v.string(), id: v.string(), patch: v.any() },
@@ -205,11 +276,32 @@ export const adminUpdateRecord = mutation({
     const before = await ctx.db.get(id);
     if (!before) throwAppError(AppErrorCode.VALIDATION_FAILED, "Record not found.");
 
+    // The raw editor may round-trip provenance, but cannot erase or forge it.
+    const rolePatch: unknown = args.patch;
+    if (table === "roles" && rolePatch && typeof rolePatch === "object" && "appliedRoleMigrations" in rolePatch) {
+      const stored = "appliedRoleMigrations" in before ? before.appliedRoleMigrations : undefined;
+      if (JSON.stringify(rolePatch.appliedRoleMigrations) !== JSON.stringify(stored)) {
+        throwAppError(AppErrorCode.VALIDATION_FAILED, "Role migration history cannot be changed through the admin data browser.");
+      }
+    }
+
     assertPatchDoesNotForgeVehicleLifecycle(
       args.table,
       args.patch,
       before as unknown as Record<string, unknown>
     );
+
+    assertPatchDoesNotChangeVehicleOwnership(
+      args.table,
+      args.patch,
+      before as unknown as Record<string, unknown>
+    );
+
+    assertRoleWriteKeepsRuleThree(args.table, { ...(before as unknown as Record<string, unknown>), ...(args.patch as Record<string, unknown>) });
+    if (table === "customers" && args.patch?.isDeleted === true &&
+      !("isDeleted" in before && before.isDeleted === true)) {
+      await assertAdminCustomerMayBeDeleted(ctx, before);
+    }
 
     await ctx.db.patch(id, args.patch);
     const after = await ctx.db.get(id);
@@ -236,7 +328,7 @@ export const adminRestoreRecords = mutation({
   args: { table: v.string(), ids: v.array(v.string()) },
   handler: async (ctx, args) => {
     const admin = await requireSuperAdmin(ctx);
-    assertAdminTable(args.table);
+    const { table } = assertAdminTable(args.table);
     assertAdminMayMutateTable(args.table, "adminRestoreRecords");
 
     if (args.ids.length === 0) {
@@ -248,7 +340,7 @@ export const adminRestoreRecords = mutation({
       // normalizeId proves the id actually belongs to args.table. Without it a
       // caller could pass a financial-table id under table:"vehicles" (which
       // passes the guard above) and this loop would patch that financial row.
-      const id = ctx.db.normalizeId(args.table as TableNames, rawId);
+      const id = ctx.db.normalizeId(table, rawId);
       if (!id) {
         throwAppError(AppErrorCode.VALIDATION_FAILED, `Record ${rawId} does not belong to table ${args.table}.`);
       }
@@ -262,6 +354,8 @@ export const adminRestoreRecords = mutation({
       if ((before as any).isDeleted !== true) {
         throwAppError(AppErrorCode.VALIDATION_FAILED, "Record is not soft-deleted, so there is nothing to restore.");
       }
+
+      assertRoleWriteKeepsRuleThree(args.table, { ...(before as unknown as Record<string, unknown>), isDeleted: false });
 
       await ctx.db.patch(id, {
         isDeleted: false,
@@ -295,6 +389,12 @@ export const adminHardDelete = mutation({
     const id = assertIdBelongsToTable(ctx, table, args.id);
     const before = await ctx.db.get(id);
     if (!before) throwAppError(AppErrorCode.VALIDATION_FAILED, "Record not found.");
+    if (table === "customers") {
+      await assertAdminCustomerMayBeDeleted(ctx, before);
+    }
+    if (table === "vehicles") {
+      await assertRetiredNotDeleted(ctx, before as Doc<"vehicles">);
+    }
 
     await ctx.db.delete(id);
 

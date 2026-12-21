@@ -1,17 +1,19 @@
 import { ConvexError, v } from "convex/values";
 import { Doc, Id } from "../_generated/dataModel";
+import { applyCashDealStages, type DealStageFacts } from "./dealStageFacts";
+import type { ExecutionFeeHeadline } from "./executionFeePosition";
+import { approvalExcessLines } from "./approvalExcessProfit";
 import { toMinorSameCurrencyOrUndefined, assertFiniteNumber, assertMajorAmountRepresentable } from "./money";
-import {
-  isRequestedFinancingTermValid,
-  matchingCustomerEligibilityStatusIds,
-} from "../../lib/financing";
+import { matchingCustomerEligibilityStatusIds } from "../../lib/financing";
 import {
   PERCENT_DECIMAL_PLACES,
   percentRoundsToZero,
+  applyCustomerPaymentToFinanceCompany,
   computeAppraisalGap,
   computeDealerProceeds,
   computeExpectedRemittance,
   computeFundingComposition,
+  computeNetShortfall,
   resolveLtvBaseMinor,
   validateGapShares,
   type CustomerContributionSettlement,
@@ -93,6 +95,8 @@ export const gapResolutionValidator = v.union(
   v.literal("PENDING_NEGOTIATION"),
   v.literal("CUSTOMER_ABSORBS"),
   v.literal("DEALER_ABSORBS"),
+  // SCRUM-766 PR-C: the supplier of a SOURCED vehicle concedes the whole net shortfall.
+  v.literal("SUPPLIER_ABSORBS"),
   v.literal("SPLIT"),
   v.literal("FAILED")
 );
@@ -100,6 +104,11 @@ export const gapResolutionValidator = v.union(
 export const settlementStatusValidator = v.union(
   v.literal("NOT_READY"),
   v.literal("EXPECTED"),
+  // SCRUM-567: written by finalizeDeal ONLY for a deal that is provably
+  // financier-less (CASH, no company, no manual payer, not settled direct).
+  // It means "no finance company pays the dealership"; it is NOT "settled" and
+  // no settled/complete derivation may read it as such (fail closed).
+  v.literal("NOT_APPLICABLE"),
   v.literal("PARTIALLY_SETTLED"),
   v.literal("FULLY_SETTLED"),
   v.literal("RECONCILED")
@@ -150,12 +159,29 @@ export const quotationSourceValidator = v.union(
  * company stays explainable after the company's rules, the vehicle's target or
  * the itemized fees have all moved on.
  */
+/**
+ * Where the first payment a quotation was computed with came from (SCRUM-373).
+ *
+ * `EXPLICIT` — supplied by the caller on this recording. `STORED` — the value
+ * already on the application (seeded at creation or recorded earlier).
+ * `QUOTE_SEED` — the application had none and it was seeded, on this
+ * recording, from the originating quote's down payment. Absent on snapshots
+ * written before this field existed: their zero may have been fabricated by the
+ * old `?? 0` fallback, so an absent source is never read as `EXPLICIT`.
+ */
+export const customerFirstPaymentSourceValidator = v.union(
+  v.literal("EXPLICIT"),
+  v.literal("STORED"),
+  v.literal("QUOTE_SEED")
+);
+
 export const quotationCalculationSnapshotValidator = v.object({
   mode: quotationSourceValidator,
   targetNetProceedsMinor: v.optional(v.number()),
   estimatedDealerBorneExpensesMinor: v.optional(v.number()),
   quotationBufferMinor: v.optional(v.number()),
   customerFirstPaymentMinor: v.optional(v.number()),
+  customerFirstPaymentSource: v.optional(customerFirstPaymentSourceValidator),
   appliedLtvPercent: v.optional(v.number()),
   customerFirstPaymentOffsetsUnfinancedShare: v.optional(v.boolean()),
   /** What the solver produced, when it was available. */
@@ -168,6 +194,14 @@ export const quotationCalculationSnapshotValidator = v.object({
   ruleVersion: v.optional(v.number()),
   recordedBy: v.id("users"),
   recordedAt: v.number(),
+  /**
+   * Which door recorded the CURRENT material quotation (SCRUM-404): the
+   * wizard's confirmed creation, or the deal page's Record dialog. Written only
+   * with this snapshot, which is rewritten only on a material change, so an
+   * identical retry keeps its origin. Absent on older rows, meaning unknown.
+   * Provenance only — nothing gates on it.
+   */
+  recordedVia: v.optional(v.union(v.literal("DEAL_CREATION"), v.literal("RECORD_DIALOG"))),
 });
 
 /**
@@ -380,6 +414,21 @@ export type CustomerQuotePricingSnapshot = {
   takafulAmount: number;
   companyRuleVersion?: number;
 };
+
+/**
+ * Every field the validator declares. Derived from the validator (not hand
+ * listed) so a field added to the snapshot is compared automatically.
+ */
+const PRICING_SNAPSHOT_KEYS = Object.keys(
+  customerQuotePricingSnapshotValidator.fields
+) as Array<keyof CustomerQuotePricingSnapshot>;
+
+/** Field-by-field strict equality of two customer pricing snapshots (optional fields: both absent or both equal). */
+export const pricingSnapshotsEqual = (
+  a: CustomerQuotePricingSnapshot,
+  b: CustomerQuotePricingSnapshot | undefined
+): boolean =>
+  b !== undefined && PRICING_SNAPSHOT_KEYS.every((key) => a[key] === b[key]);
 
 /**
  * Customer eligibility snapshot for financing quotations.
@@ -655,6 +704,26 @@ export function requireCustomerGapToDealer(
     );
   }
   return composed.amountMinor;
+}
+
+/**
+ * The settled split's customer share and the part the customer pays the finance
+ * company directly (SCRUM-766 PR-B), each validated before it can reach the
+ * contribution arithmetic. Absent is zero: "nothing agreed yet", the same
+ * reading `composeCustomerGapToDealer` takes.
+ */
+export function requireCustomerGapToFinanceCompany(
+  app: Readonly<{ customerGapShareMinor?: number; customerGapToFinanceCompanyMinor?: number }>,
+  action: string
+): { customerGapShareMinor: number; customerGapToFinanceCompanyMinor: number } {
+  const customerGapShareMinor = app.customerGapShareMinor ?? 0;
+  const customerGapToFinanceCompanyMinor = app.customerGapToFinanceCompanyMinor ?? 0;
+  if (!isMinorAmount(customerGapShareMinor) || !isMinorAmount(customerGapToFinanceCompanyMinor)) {
+    throw new ConvexError(
+      `The customer's gap share or the part they pay the finance company is not a readable amount (share ${app.customerGapShareMinor}, to the finance company ${app.customerGapToFinanceCompanyMinor}), so ${action} is refused until the gap resolution is corrected.`
+    );
+  }
+  return { customerGapShareMinor, customerGapToFinanceCompanyMinor };
 }
 
 /** Rejects a caller-supplied money amount that is not a sane minor-unit integer. */
@@ -942,25 +1011,37 @@ export function deriveEconomics(args: {
   customerContributionToFinanceCompanyMinor: number;
   feeDeductionsMinor: number;
   customerDirectToDealerMinor: number;
+  /**
+   * The settled gap split's customer share and the part of it the customer
+   * AGREED to pay the finance company directly (SCRUM-766 PR-B). Zero until a
+   * split is agreed; only the CONFIRMED part is credited against the
+   * contribution, never the stored figure.
+   */
+  customerGapShareMinor: number;
+  customerGapToFinanceCompanyMinor: number;
+  /** The total of this deal's confirmed payment evidence; zero when none is recorded. */
+  confirmedCustomerPaymentMinor: number;
   dealerBorneExpensesMinor: number;
   /** Only needed for the profit figures, which nothing stores yet. */
   vehicleCostMinor?: number;
+  /**
+   * The quote-time side of the net shortfall, read ONLY from the frozen
+   * `quotationCalculationSnapshot` (SCRUM-766 DA2-02: `appliedLtvPercent` on the
+   * row is overwritten by the approval, so it cannot be the baseline).
+   * Absent means the baseline was never frozen, and the shortfall is UNAVAILABLE.
+   */
+  quoteSide?: { appliedLtvPercent: number; customerFirstPaymentMinor: number };
+  approvedFinancingMinor?: number; // SCRUM-613: entered amount; absent on rows approved before it existed
 }) {
-  // The snapshotted basis has to reach the arithmetic, not just sit in the
-  // snapshot: at 85% on a 12,500 approval against an 11,500 appraisal, an
-  // appraisal basis funds 9,775 where an approved-amount basis funds 10,625 —
-  // an 850 difference in what the dealership has to put in.
+  // The snapshotted basis must reach the arithmetic: an appraisal basis funds
+  // 9,775 where an approved-amount basis funds 10,625 at 85% on 12,500/11,500.
   const ltvBaseMinor = resolveLtvBaseMinor(args.ltvBasis, {
     approvedPurchaseAmountMinor: args.approvedDealerPurchaseAmountMinor,
     submittedQuotationMinor: args.submittedQuotationMinor,
     independentAppraisalMinor: args.independentAppraisalMinor,
   });
 
-  // The company's rule names an amount nobody has recorded. Report that rather
-  // than computing against a substitute — a manual approval with no appraisal,
-  // under a company that lends against the appraisal, would otherwise fund
-  // against the larger approved amount and understate the dealership's own
-  // contribution, with nothing to show the basis had been swapped.
+  // The rule names an amount nobody recorded: report that, never substitute.
   if (ltvBaseMinor === undefined) return undefined;
 
   const composition = computeFundingComposition({
@@ -968,6 +1049,7 @@ export function deriveEconomics(args: {
     appliedLtvPercent: args.appliedLtvPercent,
     customerFirstPaymentMinor: args.customerFirstPaymentMinor,
     ltvBaseMinor,
+    approvedFinancingMinor: args.approvedFinancingMinor,
   });
 
   const gap = computeAppraisalGap({
@@ -976,9 +1058,20 @@ export function deriveEconomics(args: {
     appliedLtvPercent: args.appliedLtvPercent,
   });
 
+  // What the customer has CONFIRMED paying the finance company directly replaces
+  // that much of the showroom's contribution (SCRUM-766 PR-B), so the remittance
+  // and the profit below are both measured on the reduced figure.
+  const customerPayment = applyCustomerPaymentToFinanceCompany({
+    requiredContributionMinor: composition.dealerContributionMinor,
+    customerGapShareMinor: args.customerGapShareMinor,
+    customerGapToFinanceCompanyMinor: args.customerGapToFinanceCompanyMinor,
+    confirmedPaymentMinor: args.confirmedCustomerPaymentMinor,
+  });
+  const { dealerContributionMinor } = customerPayment;
+
   const remittance = computeExpectedRemittance({
     approvedDealerPurchaseAmountMinor: args.approvedDealerPurchaseAmountMinor,
-    dealerContributionMinor: composition.dealerContributionMinor,
+    dealerContributionMinor,
     dealerContributionSettlement: args.dealerContributionSettlement,
     customerContributionToFinanceCompanyMinor: args.customerContributionToFinanceCompanyMinor,
     customerContributionSettlement: args.customerContributionSettlement,
@@ -987,13 +1080,161 @@ export function deriveEconomics(args: {
 
   const proceeds = computeDealerProceeds({
     approvedDealerPurchaseAmountMinor: args.approvedDealerPurchaseAmountMinor,
-    dealerContributionMinor: composition.dealerContributionMinor,
+    dealerContributionMinor,
     customerDirectToDealerMinor: args.customerDirectToDealerMinor,
     dealerBorneExpensesMinor: args.dealerBorneExpensesMinor,
     vehicleCostMinor: args.vehicleCostMinor ?? 0,
+    excessMinor: composition.excessMinor,
   });
 
-  return { composition, gap, remittance, proceeds };
+  return {
+    composition,
+    customerPayment,
+    gap,
+    remittance,
+    proceeds,
+    shortfall: deriveNetShortfallFor(args, ltvBaseMinor),
+  };
+}
+
+export type NetShortfallDerivation =
+  | {
+      method: "NET";
+      totalMinor: number;
+      valuationMinor: number;
+      termsMinor: number;
+    }
+  | { method: "UNAVAILABLE"; reason: string };
+
+/**
+ * The owner's net shortfall for a configured company (SCRUM-766), or the reason
+ * it cannot be worked out. UNAVAILABLE is never guessed:
+ *
+ * - no frozen quote-time LTV / first payment (the quotation snapshot): the
+ *   baseline the shortfall is measured against does not exist.
+ *
+ * An appraisal-basis company (retired; none exist, and updateCompany refuses to
+ * save one) is measured like every other: approved x rate. No expected
+ * appraisal is frozen (owner ruling c22425).
+ */
+function deriveNetShortfallFor(
+  args: {
+    ltvBasis?: LtvBasis;
+    approvedDealerPurchaseAmountMinor: number;
+    appliedLtvPercent: number;
+    customerFirstPaymentMinor: number;
+    submittedQuotationMinor: number;
+    quoteSide?: { appliedLtvPercent: number; customerFirstPaymentMinor: number };
+    approvedFinancingMinor?: number;
+  },
+  actualLtvBaseMinor: number
+): NetShortfallDerivation {
+  if (args.quoteSide === undefined) {
+    return {
+      method: "UNAVAILABLE",
+      reason:
+        "The quotation's own LTV and first payment were never frozen on this deal, so the shortfall cannot be measured against what the quotation promised.",
+    };
+  }
+  // Owner ruling c22425: the approved amount is the only money authority, so the
+  // actual side is approved x rate for every basis - an appraisal is provenance.
+  const appraisalBasis =
+    args.ltvBasis === "INDEPENDENT_APPRAISAL" ||
+    args.ltvBasis === "LOWER_OF_APPRAISAL_AND_QUOTATION";
+  const result = computeNetShortfall({
+    quote: {
+      quotationMinor: args.submittedQuotationMinor,
+      appliedLtvPercent: args.quoteSide.appliedLtvPercent,
+      customerFirstPaymentMinor: args.quoteSide.customerFirstPaymentMinor,
+    },
+    actual: {
+      approvedPurchaseAmountMinor: args.approvedDealerPurchaseAmountMinor,
+      appliedLtvPercent: args.appliedLtvPercent,
+      customerFirstPaymentMinor: args.customerFirstPaymentMinor,
+      ltvBaseMinor: appraisalBasis ? undefined : actualLtvBaseMinor,
+      approvedFinancingMinor: args.approvedFinancingMinor,
+    },
+  });
+  return {
+    method: "NET",
+    totalMinor: result.totalNetShortfallMinor,
+    valuationMinor: result.valuationShortfallMinor,
+    termsMinor: result.financingTermsShortfallMinor,
+  };
+}
+
+export type ShortfallMethod = "NET" | "GROSS_MANUAL" | "UNAVAILABLE";
+
+/**
+ * THE shortfall question, asked once (SCRUM-766 DA2-01). The gate, the stage
+ * rail, the resolve guard, the resolution transition and the share validator all
+ * read this, so they cannot disagree about whether a deal has a gap or how big
+ * it is.
+ *
+ * - `NET` / `GROSS_MANUAL`: the persisted total.
+ * - `UNAVAILABLE`: nobody can say how big it is, so it fails CLOSED -
+ *   `requiresResolution` is true and `totalMinor` is undefined.
+ * - no method recorded: a row that predates SCRUM-766, read as its gross gap.
+ *   Prod data is wiped at go-live; this exists so a row with only the gross gap
+ *   is not silently treated as gap-free.
+ * - no gap recorded at all: not yet worked out, which is not zero.
+ */
+export interface ShortfallState {
+  method: ShortfallMethod | "LEGACY_GROSS" | "NONE";
+  totalMinor: number | undefined;
+  requiresResolution: boolean;
+}
+
+/** The shortfall as the cockpit money block carries it (shared by both cockpit queries). */
+export type CockpitShortfall = Pick<ShortfallState, "method" | "totalMinor"> & {
+  valuationMinor: number | undefined;
+  termsMinor: number | undefined;
+};
+
+export function shortfallState(app: {
+  netShortfallMethod?: ShortfallMethod;
+  netShortfallMinor?: number;
+  rawAppraisalGapMinor?: number;
+}): ShortfallState {
+  if (app.netShortfallMethod === "UNAVAILABLE") {
+    return { method: "UNAVAILABLE", totalMinor: undefined, requiresResolution: true };
+  }
+  if (app.netShortfallMethod !== undefined && app.netShortfallMinor !== undefined) {
+    return {
+      method: app.netShortfallMethod,
+      totalMinor: app.netShortfallMinor,
+      requiresResolution: app.netShortfallMinor > 0,
+    };
+  }
+  if (app.rawAppraisalGapMinor === undefined) {
+    return { method: "NONE", totalMinor: undefined, requiresResolution: false };
+  }
+  return {
+    method: "LEGACY_GROSS",
+    totalMinor: app.rawAppraisalGapMinor,
+    requiresResolution: app.rawAppraisalGapMinor > 0,
+  };
+}
+
+/**
+ * The persisted shape of a shortfall derivation, or the cleared shape. Written
+ * as a whole so the method, total and breakdown can never disagree.
+ */
+export function shortfallFieldsFor(derivation: NetShortfallDerivation | undefined) {
+  if (derivation === undefined || derivation.method === "UNAVAILABLE") {
+    return {
+      netShortfallMethod: derivation === undefined ? undefined : ("UNAVAILABLE" as const),
+      netShortfallMinor: undefined,
+      valuationShortfallMinor: undefined,
+      financingTermsShortfallMinor: undefined,
+    };
+  }
+  return {
+    netShortfallMethod: "NET" as const,
+    netShortfallMinor: derivation.totalMinor,
+    valuationShortfallMinor: derivation.valuationMinor,
+    financingTermsShortfallMinor: derivation.termsMinor,
+  };
 }
 
 /**
@@ -1010,6 +1251,7 @@ export function assertGapResolutionValid(
     customerGapCashToDealerMinor: number;
     customerGapInstallmentToDealerMinor: number;
     customerGapToFinanceCompanyMinor: number;
+    supplierGapShareMinor?: number;
   }
 ): void {
   const violations = validateGapShares(rawAppraisalGapMinor, settlement);
@@ -1029,6 +1271,7 @@ export function appraisalGapIsSettled(gapResolution: GapResolution): boolean {
   return (
     gapResolution === "CUSTOMER_ABSORBS" ||
     gapResolution === "DEALER_ABSORBS" ||
+    gapResolution === "SUPPLIER_ABSORBS" ||
     gapResolution === "SPLIT"
   );
 }
@@ -1059,20 +1302,76 @@ export function appraisalGapIsSettled(gapResolution: GapResolution): boolean {
  * a rule. The message names the step that unblocks it.
  */
 export function assertAppraisalGapSettledToAdvance(
-  app: { rawAppraisalGapMinor?: number; gapResolution?: GapResolution },
+  app: {
+    rawAppraisalGapMinor?: number;
+    netShortfallMethod?: ShortfallMethod;
+    netShortfallMinor?: number;
+    gapResolution?: GapResolution;
+  },
   action: string
 ): void {
-  const gap = app.rawAppraisalGapMinor;
-  if (gap === undefined || !(gap > 0)) return;
+  // The shortfall, not the gross gap (SCRUM-766): the gate, the rail and the
+  // resolve guard all ask `shortfallState`, so they cannot disagree.
+  const shortfall = shortfallState(app);
+  if (shortfall.method === "UNAVAILABLE") {
+    // Fails closed: an unmeasurable shortfall is not a zero one.
+    throw new ConvexError(
+      `The shortfall on this deal could not be worked out from its recorded quotation, so who covers any difference cannot be agreed. Re-record the quotation and the approval before ${action}.`
+    );
+  }
+  if (!shortfall.requiresResolution) return;
   if (appraisalGapIsSettled(app.gapResolution)) return;
   // No figure in the message. The gap is a FINANCE-class field under the
   // SCRUM-117 projection and `register:vehicle_handover` is held by roles the
   // projection withholds it from; a refusal is a response like any other.
   throw new ConvexError(
-    `The finance company approved less than the quotation on this deal, and who covers the difference has not been agreed. Resolve the appraisal gap before ${action}.`
+    `The finance company approved less than the amount requested on this deal, and who covers the difference has not been agreed. Resolve the appraisal gap before ${action}.`
   );
 }
 
+
+/** Every field a settled appraisal-gap split writes; clearing them voids the split. */
+export const GAP_RESOLUTION_CLEARED = Object.freeze({
+  customerGapShareMinor: undefined,
+  dealerGapShareMinor: undefined,
+  customerGapCashToDealerMinor: undefined,
+  customerGapInstallmentToDealerMinor: undefined,
+  customerGapToFinanceCompanyMinor: undefined,
+  // SCRUM-766 PR-C: a supplier's concession is voided with the split it belongs to,
+  // together with the entitlement it was agreed against.
+  supplierGapShareMinor: undefined,
+  supplierGapBasis: undefined,
+  gapResolvedAt: undefined,
+  gapResolvedBy: undefined,
+  gapResolutionNotes: undefined,
+});
+
+/**
+ * The `gapResolution` write (and split clearing) an approval implies once its
+ * raw gap is known, or null when nothing should be written. Shared by the
+ * configured and manual approvals so they cannot drift.
+ *
+ * A moved gap voids whatever was agreed against the old number, so the shares
+ * are cleared. FAILED is written when a deal is rejected or cancelled with a gap
+ * open; REJECTED -> PENDING_DOCS is a legal transition, so a reopened deal would
+ * carry "negotiation failed" against a live shortfall unless it is reopened here.
+ */
+export function gapResolutionTransition(
+  newRawGapMinor: number,
+  previousRawGapMinor: number,
+  currentResolution: GapResolution
+):
+  | ({ gapResolution: "NOT_REQUIRED" | "PENDING_NEGOTIATION" } & Partial<typeof GAP_RESOLUTION_CLEARED>)
+  | null {
+  const changed = newRawGapMinor !== previousRawGapMinor;
+  if (newRawGapMinor <= 0) {
+    return { gapResolution: "NOT_REQUIRED", ...(changed ? GAP_RESOLUTION_CLEARED : {}) };
+  }
+  if (changed || currentResolution === undefined || currentResolution === "FAILED") {
+    return { gapResolution: "PENDING_NEGOTIATION", ...(changed ? GAP_RESOLUTION_CLEARED : {}) };
+  }
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // Keeping the dimensions in step with the legacy status
@@ -1286,7 +1585,37 @@ export const DEAL_STAGE_ORDER: FinancedDealStageKey[] = [
  * cancelled, where the remaining stages will never happen at all. Rendering
  * those as merely "pending" invites an operator to work a dead deal.
  */
-export type DealStageState = "COMPLETE" | "CURRENT" | "BLOCKED" | "PENDING" | "STOPPED";
+export type DealStageState =
+  | "COMPLETE"
+  | "CURRENT"
+  | "BLOCKED"
+  | "PENDING"
+  | "STOPPED"
+  /**
+   * The stage will never happen on this deal, and that is PROVEN rather than
+   * assumed (SCRUM-446): no finance company pays the dealership on it, so there
+   * is nothing to confirm. It is finished for the purpose of choosing the live
+   * stage, but it is not COMPLETE — nobody is claiming money arrived — and it is
+   * never BLOCKED, because nothing anyone does can clear it.
+   */
+  | "NOT_APPLICABLE";
+
+/**
+ * Whether a finance company pays the dealership on this deal — the fact
+ * DISBURSEMENT turns on, resolved ONCE on the server from evidence.
+ *
+ * - `EXPECTED`: a payment from a finance company is part of this deal, so the
+ *   stage waits on the action that records it.
+ * - `NONE`: PROVEN that none is. The application is CLOSED, its linked sale
+ *   exists and is COMPLETED, that sale settled through the dealership, the
+ *   application names no finance company, AND the deal's mode is exactly
+ *   `INTERNAL_INSTALLMENT` (the dealership itself finances). Owner rulings
+ *   OR-1 / OR-2 (SCRUM-486 c21360): a MANUAL finance company and a LEASE company
+ *   owe the dealership the full amount, so those modes are never `NONE`.
+ * - `UNKNOWN`: the evidence is missing or unreadable. Behaves exactly as before
+ *   this fact existed. It is never read as `NONE`.
+ */
+export type FinancierLeg = "EXPECTED" | "NONE" | "UNKNOWN";
 
 /**
  * Every blocker the rail can name, as VALUES rather than only as a type.
@@ -1307,9 +1636,14 @@ export const DEAL_STAGE_BLOCKERS = [
   "GapUnresolved",
   "GapNegotiationFailed",
   "NoApprovedPurchaseAmount",
+  "NoApprovalLetter",
   "DocumentsIncomplete",
   /** Waiting on the financing company to pay — never on the dealership. */
   "AwaitingDisbursement",
+  /** SCRUM-435: the dealership has not yet paid the deposit and its contribution onward. */
+  "AwaitingForwardToFinanceCompany",
+  /** SCRUM-435: that payment is recorded but not yet settled on the books. */
+  "ForwardNotSettled",
   "HandoverBlocked",
   "AwaitingSettlement",
 ] as const;
@@ -1375,76 +1709,7 @@ export interface DealStage {
   authority: DealStageAuthority;
 }
 
-export interface DealStageFacts extends LifecycleFacts {
-  creditDecision?: CreditDecision;
-  appraisalStatus?: AppraisalStatus;
-  gapResolution?: GapResolution;
-  settlementStatus?: SettlementStatus;
-  handoverStatus?: HandoverStatus;
-  rawAppraisalGapMinor?: number;
-  approvedDealerPurchaseAmountMinor?: number;
-  /**
-   * What the approved amount was based on.
-   *
-   * Load-bearing for the APPRAISAL stage: `approveDealerPurchaseAmount` permits
-   * `MANUAL` with no appraisal — a figure the company named directly — and
-   * deliberately does not mark the appraisal dimension finalized there, because
-   * that would assert a valuation that never happened. Without this fact the
-   * rail went on demanding an appraisal nobody would ever record, on a deal
-   * that was already approved.
-   */
-  approvedPurchaseBasis?: "APPRAISAL" | "QUOTATION_EXCEPTION" | "MANUAL";
-  /**
-   * Whether the funding split actually came out.
-   *
-   * The companion to the basis above, and it is what stops the rail lying in
-   * the other direction. `approveDealerPurchaseAmount` permits MANUAL with no
-   * appraisal even for a company whose LTV rule multiplies the APPRAISAL — and
-   * there the split cannot be computed at all, so an appraisal IS still needed
-   * whatever the basis says. Reporting the stage complete then hid a real
-   * prerequisite until the operator hit a handover refusal with nothing on the
-   * rail to explain it.
-   */
-  fundingSplitComputed?: boolean;
-  /** Every required document uploaded, verified or waived. */
-  requiredDocumentsComplete: boolean;
-  /**
-   * Whether any document rule applies to this deal at all.
-   *
-   * Absent means "assume it does", so a caller that does not answer keeps the
-   * old behaviour. When it is `false` the stage is not rendered: an org with no
-   * `companyDocumentRules` has no paperwork gate, and the documents CARD is
-   * already absent rather than empty in that case — the rail has to agree with
-   * it, or the screen shows a blocker for a checklist that does not exist.
-   */
-  documentRulesApply?: boolean;
-  /**
-   * When the financier confirmed paying the SUPPLIER directly.
-   *
-   * The direct route never pays the dealership, so `disbursedAt` stays unset on
-   * a deal whose money has entirely moved. Judging the disbursement stage by
-   * that field alone would leave the route's own evidence unread and the stage
-   * blocked forever on a finished deal.
-   */
-  supplierDisbursementConfirmedAt?: number;
-  /**
-   * The deal is over for a reason the credit dimension cannot express — the
-   * sale itself was cancelled from the sales side, which reverses the GL and
-   * cancels the supplier claim while the application keeps its own status.
-   */
-  dealCancelled?: boolean;
-  /**
-   * Whether the money is finished, when the caller can answer it better than
-   * `settlementStatus` can.
-   *
-   * A DIRECT_TO_SUPPLIER deal never reaches FULLY_SETTLED through that field —
-   * the only mutation that writes it refuses that route — so judging both routes
-   * by it left the direct route's terminal stage permanently blocked on deals
-   * that were completely finished. The caller knows the route and the supplier's
-   * claim; this leaves room for it to say so.
-   */
-  settlementComplete?: boolean;
-}
+export type { DealStageFacts };
 
 /**
  * The stage rail for one deal.
@@ -1473,7 +1738,9 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
   // supplier claim, while the application keeps its own status.
   const stopped = credit === "REJECTED" || credit === "CANCELLED" || facts.dealCancelled === true;
   // A gap of zero is not a gap, and `undefined` means none was ever recorded.
-  const hasGap = (facts.rawAppraisalGapMinor ?? 0) !== 0;
+  const shortfall = shortfallState(facts);
+  // An unmeasurable shortfall is an open gap, never a clear one.
+  const hasGap = shortfall.method === "UNAVAILABLE" || (shortfall.totalMinor ?? 0) !== 0;
   // A POSITIVE gap is settled by exactly the resolutions the mutation gate
   // (`assertAppraisalGapSettledToAdvance`) accepts — `appraisalGapIsSettled`,
   // shared so the rail cannot show a step complete that the writers refuse.
@@ -1481,11 +1748,12 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
   // row contradicting itself, and the rail reads a contradiction as unsettled.
   // A non-positive gap keeps its recorded resolution, or none if there was
   // never a gap to resolve.
-  const positiveGap = (facts.rawAppraisalGapMinor ?? 0) > 0;
+  const positiveGap = shortfall.requiresResolution;
   const gapResolved = positiveGap
     ? appraisalGapIsSettled(gap)
     : gap === "NOT_REQUIRED" || appraisalGapIsSettled(gap) || (gap === undefined && !hasGap);
 
+  const manualLetter = facts.manualFinanceLetter;
   const complete: Record<FinancedDealStageKey, boolean> = {
     APPLICATION: credit !== "DRAFT",
     CREDIT_DECISION: credit === "APPROVED",
@@ -1494,7 +1762,9 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
     // reading it as "not appraised" would assert something about the past that
     // the data does not support.
     APPRAISAL:
-      appraisal === "COMPLETED" ||
+      manualLetter !== undefined
+        ? manualLetter === "INTACT"
+        : appraisal === "COMPLETED" ||
       appraisal === "FINALIZED" ||
       (appraisal === undefined && credit === "APPROVED") ||
       // A manually named approval is a decision taken WITHOUT an appraisal, and
@@ -1510,18 +1780,19 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
         facts.fundingSplitComputed === true),
     // The amount on record AND the appraisal gap inside it settled. A gap of
     // zero is not a gap, and `undefined` means none was ever recorded.
-    APPROVED_PURCHASE: facts.approvedDealerPurchaseAmountMinor !== undefined && gapResolved,
+    APPROVED_PURCHASE: facts.approvedDealerPurchaseAmountMinor !== undefined && gapResolved && manualLetter !== "ABSENT",
     // Every required document verified or waived. `every` over an empty
-    // checklist is true, so a deal with no document rules — no paperwork
-    // gate at all — has this stage complete rather than absent: the lifecycle
-    // keeps its eight steps, and the documents card is still absent on its
-    // own account.
-    DELIVERY_ACTIONS: facts.requiredDocumentsComplete,
+    // checklist is true, so with no required rule this would claim paperwork
+    // that never existed was finished — before the credit decision, even
+    // (SCRUM-629 F-07). That deal's stage is NOT_APPLICABLE instead (below):
+    // the rail keeps its eight positions, and nothing is shown as done.
+    DELIVERY_ACTIONS: facts.requiredDocumentsComplete && facts.documentRulesApply !== false,
     // Either route's evidence closes it. Read as an OR rather than by route
     // because the route is not always recorded, and an unknown route must not
     // make a disbursement that demonstrably happened unreadable.
     DISBURSEMENT:
-      facts.disbursedAt !== undefined || facts.supplierDisbursementConfirmedAt !== undefined,
+      (facts.disbursedAt !== undefined || facts.supplierDisbursementConfirmedAt !== undefined) &&
+      facts.forwardExceptionOpen !== true,
     HANDOVER: handover === "HANDED_OVER",
     SETTLEMENT:
       facts.settlementComplete ??
@@ -1535,14 +1806,23 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
     // amount yet, or an amount whose gap nobody has settled. The gap keys are
     // the ones the cockpit's resolution action is keyed on.
     APPROVED_PURCHASE:
-      facts.approvedDealerPurchaseAmountMinor === undefined
+      manualLetter === "ABSENT"
+        ? "NoApprovalLetter"
+        : facts.approvedDealerPurchaseAmountMinor === undefined
         ? "NoApprovedPurchaseAmount"
         : gap === "FAILED"
           ? "GapNegotiationFailed"
           : "GapUnresolved",
     DELIVERY_ACTIONS: "DocumentsIncomplete",
-    DISBURSEMENT: "AwaitingDisbursement",
-    HANDOVER: handover === "BLOCKED" ? "HandoverBlocked" : undefined,
+    DISBURSEMENT:
+      facts.forwardState === undefined ||
+      facts.forwardState === "NOT_DUE" ||
+      facts.forwardState === "SETTLED"
+        ? "AwaitingDisbursement"
+        : facts.forwardState === "DUE"
+          ? "AwaitingForwardToFinanceCompany"
+          : "ForwardNotSettled",
+    HANDOVER: handover === "BLOCKED" || (manualLetter === "ABSENT" && handover !== "HANDED_OVER") ? "HandoverBlocked" : undefined,
     SETTLEMENT: "AwaitingSettlement",
   };
 
@@ -1584,11 +1864,33 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
     SETTLEMENT: true,
   };
 
+  // DISBURSEMENT only on PROVEN evidence (SCRUM-446), and DELIVERY_ACTIONS only
+  // when no required document rule applies (SCRUM-629 F-07). Evidence that the
+  // money actually moved wins (`complete` is checked first), and a stopped deal
+  // is stopped, not "not needed".
+  const notApplicable: Record<FinancedDealStageKey, boolean> = {
+    APPLICATION: false,
+    CREDIT_DECISION: false,
+    APPRAISAL: manualLetter === "ABSENT" && !stopped,
+    APPROVED_PURCHASE: false,
+    DELIVERY_ACTIONS: facts.documentRulesApply === false && !stopped,
+    DISBURSEMENT: facts.financierLeg === "NONE" && !complete.DISBURSEMENT && !stopped,
+    HANDOVER: false,
+    SETTLEMENT: false,
+  };
+  applyCashDealStages(facts, stopped, complete, notApplicable); // SCRUM-455
+
   const order = DEAL_STAGE_ORDER;
-  const firstIncomplete = order.find((key) => !complete[key] && reachable[key]);
+  // A stage that will never happen is finished for this purpose: it must not be
+  // the live stage, or the rail would point the operator at nothing.
+  const firstIncomplete = order.find(
+    (key) => !complete[key] && !notApplicable[key] && reachable[key]
+  );
 
   return order.map((key): DealStage => {
     if (complete[key]) return { key, state: "COMPLETE", authority: STAGE_AUTHORITY[key] };
+    if (notApplicable[key])
+      return { key, state: "NOT_APPLICABLE", authority: STAGE_AUTHORITY[key] };
     if (stopped) return { key, state: "STOPPED", authority: STAGE_AUTHORITY[key] };
     if (key !== firstIncomplete) return { key, state: "PENDING", authority: STAGE_AUTHORITY[key] };
     const blocker = blockers[key];
@@ -1598,8 +1900,10 @@ export function deriveDealStages(facts: DealStageFacts): DealStage[] {
     // offers the dealership's ResolveGapAction on exactly these blockers —
     // so the rail must not say it is waiting on the finance company then.
     const authority: DealStageAuthority =
-      key === "APPROVED_PURCHASE" &&
-      (blocker === "GapUnresolved" || blocker === "GapNegotiationFailed")
+      (key === "APPROVED_PURCHASE" &&
+        (blocker === "GapUnresolved" || blocker === "GapNegotiationFailed")) ||
+      (key === "DISBURSEMENT" &&
+        (blocker === "AwaitingForwardToFinanceCompany" || blocker === "ForwardNotSettled"))
         ? "DEALER"
         : STAGE_AUTHORITY[key];
     return blocker
@@ -1724,12 +2028,14 @@ export interface SettlementObligations {
   financier: ObligationState;
   /** What is owed to the supplier, or by him for the dealership's margin. */
   supplier: ObligationState;
+  /** What the customer still owes on the sale's canonical invoice (SCRUM-571 D-43). */
+  customer: ObligationState;
 }
 
 /** Every obligation proven finished, or proven never to have existed. */
 export function settlementIsComplete(obligations: SettlementObligations): boolean {
   const done = (state: ObligationState) => state === "CLOSED" || state === "NONE";
-  return done(obligations.financier) && done(obligations.supplier);
+  return done(obligations.financier) && done(obligations.supplier) && done(obligations.customer);
 }
 
 /**
@@ -1869,6 +2175,7 @@ export type ManagementProfitLine =
    * figure lives in the overview's `customerPaidToDealer`.
    */
   | { key: "CUSTOMER_PLANNED_TO_DEALER"; sign: 1; amountMinor: number }
+  | { key: "APPROVAL_EXCESS"; sign: 1; amountMinor: number } // SCRUM-613: dealer income, absent when 0
   | { key: "SUPPLIER_SETTLEMENT"; sign: -1; amountMinor: number }
   /**
    * The dealership's OWN car (STOCK): what it cost to hold, from the same
@@ -1877,11 +2184,11 @@ export type ManagementProfitLine =
    */
   | { key: "VEHICLE_COST"; sign: -1; amountMinor: number }
   /**
-   * SOURCED only: what the dealership spent preparing the supplier's car
-   * before the deal (period expenses — never capitalized, never part of the
-   * supplier's entitlement). Subtracted exactly once, here.
+   * Paid, live showroom expenses on the car in every category. STOCK
+   * capitalized expenses are already in VEHICLE_COST and excluded here.
    */
   | { key: "PREPARATION_EXPENSES"; sign: -1; amountMinor: number }
+  | { key: "COMMISSIONS"; sign: -1; amountMinor: number }
   | { key: "DEALER_CONTRIBUTION"; sign: -1; amountMinor: number }
   | { key: "ACTUAL_EXPENSES"; sign: -1; amountMinor: number }
   | { key: "FORECAST_EXPENSES"; sign: -1; amountMinor: number };
@@ -1928,13 +2235,62 @@ export type ManagementProfit =
         | "NoVehicleCost"
         /** SOURCED only: the dealership's preparation spend cannot be stated (unreadable, too many rows, ambiguous history). */
         | "PreparationExpensesUnreadable"
+        | "VehicleCostBasisUnreadable"
+        | "CommissionsUnreadable"
+        | "CommissionsReadBoundExceeded"
+        | "CommissionsPending"
+        | "CostAccessRequired"
+        | "CommissionAccessRequired"
+        | "ManagementNetUnavailable"
         /** A dealer-borne cost line is denominated in another currency: the expense operand would be a partial sum, so the figure is withheld. */
         | "ExpensesMixedDenomination"
         /** A live cost line carries an amount that is not a safe non-negative integer, or the lines overflow: the expense operand is not a figure. */
         | "ExpensesUnreadable"
+        | "ExpensesAwaitingActual" // CASH only (SCRUM-455 F-1): a dealer-borne cost line has no recorded actual yet
+        /**
+         * F-PNTR-1: the deal expects a finance-company execution fee, but which
+         * recorded cost IS that fee is ambiguous, or the expected aggregate
+         * disagrees with the fee. Any expense basis would be a guess.
+         */
+        | "ExecutionFeeUnclassified"
         | "CorruptInput"
         | "DealCancelled";
     };
+
+/**
+ * The expense operand of an unsettled financed deal's management profit.
+ *
+ * Legacy (no execution-fee position): the larger of expected and recorded, as
+ * before. With a position (F-PNTR-1, SCRUM-690 c22119 Q5): recorded actuals
+ * PLUS the execution fee not yet recorded — `max()` hid a recorded 550 of other
+ * costs behind an expected 700 fee, understating the estimate by 550. A bound
+ * actual (including an explicit 0) retires the expectation, so it adds nothing.
+ */
+function managementExpenseBasis(args: {
+  actualExpensesMinor: number;
+  expectedExpensesMinor?: number;
+  fullySettled: boolean;
+  executionFee?: ExecutionFeeHeadline | null;
+}): { basisMinor: number; forecast: boolean } | { reason: "ExecutionFeeUnclassified" | "CorruptInput" } {
+  if (args.expectedExpensesMinor !== undefined && !isMinorAmount(args.expectedExpensesMinor)) {
+    return { reason: "CorruptInput" };
+  }
+  if (args.fullySettled) return { basisMinor: args.actualExpensesMinor, forecast: false };
+  const fee = args.executionFee;
+  if (fee) {
+    if ("withheld" in fee) return { reason: "ExecutionFeeUnclassified" };
+    if (!isMinorAmount(fee.unrecordedMinor)) return { reason: "CorruptInput" };
+    return {
+      basisMinor: args.actualExpensesMinor + fee.unrecordedMinor,
+      forecast: fee.unrecordedMinor > 0,
+    };
+  }
+  const expected = args.expectedExpensesMinor ?? 0;
+  return {
+    basisMinor: Math.max(expected, args.actualExpensesMinor),
+    forecast: expected > args.actualExpensesMinor,
+  };
+}
 
 /**
  * The lines behind a CASH deal's profit.
@@ -1994,20 +2350,24 @@ export type AccountingProfit =
         | "UnknownMargin"
         | "DealCancelled"
         | "SaleNotCompleted"
-        | "FinancedDirectUnverified";
+        | "FinancedDirectUnverified"
+        /** SCRUM-902: the caller lacks view:cost_price, and every profit figure is measured against acquisition cost. */
+        | "CostAccessRequired";
     };
 
-/**
- * What the deal screen's headline can be.
- *
- * A union rather than one widened type, so the two cannot be built from each
- * other's parts. `basis` is the discriminant, and the two arms carry DIFFERENT
- * ledger fields rather than the same field with opposite values: financed
- * carries `postable: false`, cash carries `reconcilesToLedger: true`. Neither is
- * independently settable, and no caller can read one arm's field off the other —
- * TypeScript refuses the access outside its branch.
- */
-export type DealProfit = ManagementProfit | AccountingProfit;
+/** Cash management net keeps the accounting result's meaning separate. */
+export type CashManagementNetProfit = {
+  available: true;
+  basis: "MANAGEMENT_NET";
+  amountMinor: number;
+  currency: string;
+  lines: Array<AccountingProfitLine | Extract<ManagementProfitLine, { key: "PREPARATION_EXPENSES" | "ACTUAL_EXPENSES" | "COMMISSIONS" }> |
+    { key: "ACCOUNTING_MARGIN"; sign: 1 | -1; amountMinor: number }>;
+  postable: false;
+};
+
+/** Management headlines and the separate ledger margin retain distinct basis tags. */
+export type DealProfit = ManagementProfit | AccountingProfit | CashManagementNetProfit;
 
 /**
  * Returns `available: false` rather than a zero when an input is missing.
@@ -2079,15 +2439,15 @@ export function deriveManagementProfit(args: {
    * `CUSTOMER_PLANNED_TO_DEALER`. An allocation, not a receipt.
    */
   customerDirectToDealerMinor?: number;
+  approvalExcessMinor?: number; // SCRUM-613: stored excess; omitted/0 leaves the lines unchanged
   actualExpensesMinor: number;
   expectedExpensesMinor?: number;
+  /** F-PNTR-1: the execution-fee position, when the deal expects one. See `managementExpenseBasis`. */
+  executionFee?: ExecutionFeeHeadline | null;
   currency: string;
   fullySettled: boolean;
 }): ManagementProfit {
-  // Checked first. A cancelled sale still carries its approval, its recorded
-  // margin and its disbursement, so every input below remains computable — and
-  // the figure they produce describes a deal whose journal has been reversed.
-  // Reporting a profit for it is not a smaller error than reporting none.
+  // Checked first: a cancelled sale's journal was reversed, so no profit is reported.
   if (args.dealCancelled) return { available: false, reason: "DealCancelled" };
   if (args.approvedDealerPurchaseAmountMinor === undefined)
     return { available: false, reason: "NoApprovedPurchaseAmount" };
@@ -2101,25 +2461,17 @@ export function deriveManagementProfit(args: {
   // the row in hand, and the failure mode of assuming it is an overstated profit.
   if (args.dealerContributionMinor === undefined)
     return { available: false, reason: "NoDealerContribution" };
-  if (args.expectedExpensesMinor !== undefined && !isMinorAmount(args.expectedExpensesMinor)) {
-    return { available: false, reason: "CorruptInput" };
-  }
-  const expenseBasisMinor = !args.fullySettled
-    ? Math.max(args.expectedExpensesMinor ?? 0, args.actualExpensesMinor)
-    : args.actualExpensesMinor;
-  // FAIL CLOSED on EVERY operand, the same rule as the STOCK sibling below.
-  // `computeDealerProceeds` asserts each input; this once checked only for
-  // negatives, so NaN, Infinity, a fraction or an unsafe integer written
-  // through the admin raw-JSON editor — or arriving as an unchecked expense
-  // total — sailed through `< 0` and came out as a headline. A corrupt
-  // operand is not a smaller profit, it is a corrupt record, and gets its own
-  // reason rather than `NoDealerContribution`, which told the operator to
-  // record a contribution that is already there.
+  const basis = managementExpenseBasis(args);
+  if ("reason" in basis) return { available: false, reason: basis.reason };
+  const expenseBasisMinor = basis.basisMinor;
+  // FAIL CLOSED on EVERY operand (NaN, Infinity, fractions, unsafe integers):
+  // a corrupt operand is a corrupt record with its own reason, not a smaller profit.
   const operands = [
     args.approvedDealerPurchaseAmountMinor,
     args.supplierSettlementMinor,
     args.dealerContributionMinor,
     args.customerDirectToDealerMinor ?? 0,
+    args.approvalExcessMinor ?? 0,
     expenseBasisMinor,
   ];
   if (!operands.every(isMinorAmount)) {
@@ -2133,21 +2485,16 @@ export function deriveManagementProfit(args: {
       sign: 1,
       amountMinor: args.customerDirectToDealerMinor ?? 0,
     },
+    ...approvalExcessLines(args.approvalExcessMinor),
     { key: "SUPPLIER_SETTLEMENT", sign: -1, amountMinor: args.supplierSettlementMinor },
     { key: "DEALER_CONTRIBUTION", sign: -1, amountMinor: args.dealerContributionMinor },
     {
-      key:
-        !args.fullySettled && (args.expectedExpensesMinor ?? 0) > args.actualExpensesMinor
-          ? "FORECAST_EXPENSES"
-          : "ACTUAL_EXPENSES",
+      key: basis.forecast ? "FORECAST_EXPENSES" : "ACTUAL_EXPENSES",
       sign: -1,
       amountMinor: expenseBasisMinor,
     },
   ];
-  // Summed from the same lines the screen renders, so the headline and its
-  // derivation cannot disagree — the arithmetic happens once, here. Safe
-  // operands can still overflow between them; a result that is not a safe
-  // integer is not a figure.
+  // Summed from the rendered lines; a non-safe-integer result is not a figure.
   const amountMinor = lines.reduce((total, line) => total + line.sign * line.amountMinor, 0);
   if (!Number.isSafeInteger(amountMinor)) return { available: false, reason: "CorruptInput" };
 
@@ -2187,8 +2534,11 @@ export function deriveStockManagementProfit(args: {
   dealerContributionMinor?: number;
   /** The customer's PLANNED gap contribution to the dealership — see `deriveManagementProfit`. */
   customerDirectToDealerMinor?: number;
+  approvalExcessMinor?: number; // SCRUM-613 — see `deriveManagementProfit`
   actualExpensesMinor: number;
   expectedExpensesMinor?: number;
+  /** F-PNTR-1 — see `deriveManagementProfit`. */
+  executionFee?: ExecutionFeeHeadline | null;
   currency: string;
   fullySettled: boolean;
 }): ManagementProfit {
@@ -2198,21 +2548,17 @@ export function deriveStockManagementProfit(args: {
   if (args.vehicleCostMinor === undefined) return { available: false, reason: "NoVehicleCost" };
   if (args.dealerContributionMinor === undefined)
     return { available: false, reason: "NoDealerContribution" };
-  if (args.expectedExpensesMinor !== undefined && !isMinorAmount(args.expectedExpensesMinor)) {
-    return { available: false, reason: "CorruptInput" };
-  }
-  const expenseBasisMinor = !args.fullySettled
-    ? Math.max(args.expectedExpensesMinor ?? 0, args.actualExpensesMinor)
-    : args.actualExpensesMinor;
-  // FAIL CLOSED on every operand, the approved amount included. `v.number()`
-  // admits NaN, Infinity, fractions and unsafe integers, and a negative minor
-  // amount is not a smaller cost — it is a corrupt row. None of them may reach
-  // the subtraction below and come out looking like a profit.
+  const basis = managementExpenseBasis(args);
+  if ("reason" in basis) return { available: false, reason: basis.reason };
+  const expenseBasisMinor = basis.basisMinor;
+  // FAIL CLOSED on every operand: `v.number()` admits NaN, Infinity, fractions
+  // and negatives, and none may come out looking like a profit.
   const operands = [
     args.approvedDealerPurchaseAmountMinor,
     args.vehicleCostMinor,
     args.dealerContributionMinor,
     args.customerDirectToDealerMinor ?? 0,
+    args.approvalExcessMinor ?? 0,
     expenseBasisMinor,
   ];
   if (!operands.every(isMinorAmount)) {
@@ -2221,20 +2567,17 @@ export function deriveStockManagementProfit(args: {
   const lines: ManagementProfitLine[] = [
     { key: "APPROVED_PURCHASE", sign: 1, amountMinor: args.approvedDealerPurchaseAmountMinor },
     { key: "CUSTOMER_PLANNED_TO_DEALER", sign: 1, amountMinor: args.customerDirectToDealerMinor ?? 0 },
+    ...approvalExcessLines(args.approvalExcessMinor),
     { key: "VEHICLE_COST", sign: -1, amountMinor: args.vehicleCostMinor },
     { key: "DEALER_CONTRIBUTION", sign: -1, amountMinor: args.dealerContributionMinor },
     {
-      key:
-        !args.fullySettled && (args.expectedExpensesMinor ?? 0) > args.actualExpensesMinor
-          ? "FORECAST_EXPENSES"
-          : "ACTUAL_EXPENSES",
+      key: basis.forecast ? "FORECAST_EXPENSES" : "ACTUAL_EXPENSES",
       sign: -1,
       amountMinor: expenseBasisMinor,
     },
   ];
   const amountMinor = lines.reduce((total, line) => total + line.sign * line.amountMinor, 0);
-  // Safe operands can still overflow between them; a result that is not a
-  // safe integer is not a figure.
+  // Safe operands can still overflow between them; a result that is not a safe integer is not a figure.
   if (!Number.isSafeInteger(amountMinor)) return { available: false, reason: "CorruptInput" };
   return {
     available: true,
@@ -2248,8 +2591,7 @@ export function deriveStockManagementProfit(args: {
 }
 
 /**
- * The consignment management profit with the dealership's pre-deal
- * preparation spend on the supplier's car subtracted — exactly once, as its
+ * The management profit with the dealership's car expenses subtracted as its
  * own line, leaving every other operand (and the supplier's entitlement)
  * exactly as the cockpit served it. An unavailable cockpit figure passes
  * through untouched; an unstatable preparation figure makes the whole

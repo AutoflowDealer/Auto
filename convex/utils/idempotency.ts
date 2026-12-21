@@ -1,8 +1,52 @@
 import { ConvexError } from "convex/values";
-import { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { MutationCtx } from "../_generated/server";
+import { AppErrorCode, throwAppError } from "./errors";
+import { orgResetState } from "./orgResetGeneration";
 
-const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 200;
+
+/** English text of the SCRUM-563 refusal; `ServerError_COMMAND_RECORDED_BEFORE_RESET` carries the Arabic. */
+export const COMMAND_RECORDED_BEFORE_RESET_MESSAGE =
+  "This request was recorded before the organization's financial data was reset and can no longer be replayed. Start a new operation.";
+
+/**
+ * SCRUM-563 (protocol: `orgResetGeneration.ts`). Reads the org row on every
+ * call, so callers invoke it only when they actually need the generation. A
+ * missing org row reads as generation 0.
+ */
+async function currentResetGeneration(ctx: MutationCtx, orgId: Id<"organizations">): Promise<number> {
+  return orgResetState(await ctx.db.get(orgId)).generation;
+}
+
+/** Refuses a stored command written under an older generation; absent means 0. */
+async function assertReplayable(
+  ctx: MutationCtx,
+  orgId: Id<"organizations">,
+  existing: { resetGeneration?: number }
+): Promise<void> {
+  if ((existing.resetGeneration ?? 0) !== (await currentResetGeneration(ctx, orgId))) {
+    throwAppError(AppErrorCode.COMMAND_RECORDED_BEFORE_RESET, COMMAND_RECORDED_BEFORE_RESET_MESSAGE);
+  }
+}
+
+/** English text of the SCRUM-886 refusal; `ServerError_COMMAND_IDENTITY_FOREIGN_ACTOR` carries the Arabic. */
+export const COMMAND_IDENTITY_FOREIGN_ACTOR_MESSAGE =
+  "This request was started by a different user and cannot be repeated from this account. Start a new operation.";
+
+/**
+ * A command identity belongs to the actor that minted it (OWASP API3:2023: the outcome of a mutation
+ * is a read channel). The stored fingerprint carries the minting actor's inputs, some of them COST
+ * tier, so a replay by anyone else is refused BEFORE the fingerprint is compared: the same answer for
+ * a matching and a differing request, nothing written, `onFingerprintConflict` not called. The strict
+ * comparison also refuses a stored row with no recorded actor when a user replays it, and an actor-less
+ * (internal) replay of a user's row: unknown ownership never takes the permissive branch.
+ */
+function assertSameActor(existing: { createdBy?: Id<"users"> }, actorId: Id<"users"> | undefined): void {
+  if (existing.createdBy !== actorId) {
+    throwAppError(AppErrorCode.COMMAND_IDENTITY_FOREIGN_ACTOR, COMMAND_IDENTITY_FOREIGN_ACTOR_MESSAGE);
+  }
+}
 
 function normalizeIdempotencyKey(idempotencyKey: string | undefined) {
   if (idempotencyKey === undefined) return undefined;
@@ -45,6 +89,13 @@ type IdempotencyArgsBase = {
   orgId: Id<"organizations">;
   operation: string;
   actorId?: Id<"users">;
+  /**
+   * Replaces the plain-string refusal of a replay whose fingerprint differs from
+   * the stored one (e.g. to raise a coded, translatable refusal). It must throw;
+   * it runs before anything is written. Omitted, the default refusal is raised
+   * exactly as before.
+   */
+  onFingerprintConflict?: () => never;
 };
 
 type EconomicIdempotencyArgs = IdempotencyArgsBase & {
@@ -58,6 +109,8 @@ type EconomicIdempotencyArgs = IdempotencyArgsBase & {
    * prior result.
    */
   fingerprint: string;
+  /** Operation-specific evidence for replaying a completed pre-version command. */
+  acceptsLegacyReplay?: (record: Pick<Doc<"commandIdempotency">, "fingerprint" | "result">) => boolean | Promise<boolean>;
 };
 
 type NonEconomicIdempotencyArgs = IdempotencyArgsBase & {
@@ -110,6 +163,7 @@ export async function runWithIdempotency<T>(
     .unique();
 
   if (existing) {
+    assertSameActor(existing, args.actorId);
     if (args.economic) {
       // Fail CLOSED, including when the stored row carries no fingerprint at
       // all. The previous rule — `args.fingerprint && existing.fingerprint &&
@@ -119,6 +173,11 @@ export async function runWithIdempotency<T>(
       // whether this is the same intent" must never take the permissive branch
       // on a money path.
       if (existing.fingerprint !== args.fingerprint) {
+        if (existing.status === "COMPLETED" && existing.fingerprint && args.acceptsLegacyReplay) {
+          await assertReplayable(ctx, args.orgId, existing);
+          if (await args.acceptsLegacyReplay(existing)) return existing.result as T;
+        }
+        if (args.onFingerprintConflict) args.onFingerprintConflict();
         throw new ConvexError(
           "Idempotency key reused with different request content. Use a new key for a different operation."
         );
@@ -128,6 +187,7 @@ export async function runWithIdempotency<T>(
       existing.fingerprint &&
       existing.fingerprint !== args.fingerprint
     ) {
+      if (args.onFingerprintConflict) args.onFingerprintConflict();
       throw new ConvexError(
         "Idempotency key reused with different request content. Use a new key for a different operation."
       );
@@ -135,6 +195,7 @@ export async function runWithIdempotency<T>(
     if (existing.status !== "COMPLETED") {
       throw new ConvexError("This command is already being processed. Please retry shortly.");
     }
+    await assertReplayable(ctx, args.orgId, existing);
     return existing.result as T;
   }
 
@@ -144,6 +205,7 @@ export async function runWithIdempotency<T>(
     operation: args.operation,
     idempotencyKey,
     status: "STARTED",
+    resetGeneration: await currentResetGeneration(ctx, args.orgId),
     fingerprint: args.fingerprint,
     createdBy: args.actorId,
     createdAt: now,
@@ -226,6 +288,7 @@ export async function findCommandUnit(
       `${args.label ?? idempotencyKey} is recorded as still in progress. Nothing was imported. Retry shortly.`
     );
   }
+  await assertReplayable(ctx, args.orgId, existing);
   return { result: existing.result };
 }
 
@@ -247,6 +310,7 @@ export async function recordCommandUnit(
     orgId: args.orgId,
     operation: args.operation,
     idempotencyKey,
+    resetGeneration: await currentResetGeneration(ctx, args.orgId),
     // Written COMPLETED in one insert rather than STARTED-then-patched: the
     // effects it attests to are committed by the same transaction, so there is
     // no window in which a half-state could be observed.

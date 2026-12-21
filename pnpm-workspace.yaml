@@ -2,8 +2,56 @@ packages:
   - "apps/*"
   - "packages/*"
 overrides:
-  undici: ^7.29.0
+  # SCRUM-964: version-matched, repository-maintained security backports.
+  # The required audit also verifies installed bytes and inherited advisories;
+  # the fork's registry name alone is not a security certificate.
+  "picomatch@2": "file:vendor/picomatch/autoflow-picomatch-v2-2.3.2-autoflow.1.tgz"
+  "picomatch@4": "file:vendor/picomatch/autoflow-picomatch-v4-4.0.7-autoflow.1.tgz"
+  # SCRUM-859: GHSA-27r3-jxmh-p828. Keep Express on the supported 2.x
+  # body-parser API while patching compressed-body decoder error handling.
+  "body-parser@2": 2.4.0
+  # GHSA-mrhx-c7xc-m3w5: patched collection bounds on the supported Zod 4 API.
+  "zod@4": 4.6.6
+  # Expo CLI 57 still declares Zod 3 and has no patched compatible release.
+  # Its two schema modules use the common public API; the migration controls
+  # exercise their exported schemas and MCP registration against Zod 4.
+  # This selective major-range override is required for GHSA-mrhx-c7xc-m3w5.
+  "@expo/cli@57>zod": 4.6.6
+  # SCRUM-859: Metro's maintained 0.84 patch line removes image-size and its
+  # ICNS/JXL/HEIF parser DoS paths. A direct image-size 2.x override breaks
+  # Metro 0.84.4's file-path API. Keep Expo on its existing Metro minor line.
+  # https://github.com/react/metro/releases/tag/v0.84.5
+  "metro@0.84.4": 0.84.6
+  # SCRUM-859: GHSA-cg2g-xh64-v4q7 and GHSA-mrv2-3pqr-j5jr
+  # (registry audit: critical/high), patched in 3.4.17. jsPDF's optional sanitizer stays on its
+  # supported major.
+  # GHSA-hrxw-jjj6-2g2j (HIGH, SAFE_FOR_TEMPLATES bypass via nested <form>).
+  # Vulnerable < 3.5.0, patched floor 3.5.0 (published 2026-11-22); 3.5.1
+  # (published 2026-12-02) is pinned. Resolved 3.4.17 via jspdf's optional
+  # dompurify ^3.3.1. 3.5.1 is older than the 24h minimumReleaseAge gate. Held inside 3.x
+  # (no breaking change to the jsPDF use). Pinned exact.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  dompurify: 3.5.1
+  # GHSA-rfgv-xxqx-mfg5 (DoS) and GHSA-w293-vg96-wgc3 (TLS certificate validation
+  # bypass), both HIGH, published 2026-09-29, patched in 7.29.1 (SCRUM-483).
+  # Used by tooling, jsdom and AI provider clients. dealer-worker's separate
+  # npm tree (wrangler -> miniflare) carries the
+  # same 7.x pin in dealer-worker/package.json overrides. GHSA-xjj6-f33q-929c
+  # (unhandled stream error on excessive encodings) requires 7.30.1, published
+  # 2026-10-15, clearing the minimumReleaseAge (<24h) gate. Preserve other majors.
+  undici@7: 7.30.1
   # Security overrides — force patched transitive deps flagged by `pnpm audit`.
+  # GHSA-qr28-fpjm-wq7f (HIGH): quadratic replacement of percent-encoded
+  # runs can cause denial of service. Vulnerable <=0.5.0, patched in 0.5.1.
+  # Reached through apps/mobile > expo-router > query-string. The query-string
+  # patch below adapts its CommonJS import to this release's ESM default export.
+  # Pinned exact to the patched release.
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  decode-uri-component: 0.5.1
+  # SCRUM-1113 / SCRUM-1130: GHSA-2756-j7rr-9464 now affects unzipper through 0.12.4.
+  # Keep exceljs on the patched 0.12.x release and exercise its streaming reader.
+  unzipper: 0.12.5
   # GHSA-rgj7-g3m4-5g8c: libheif vulnerabilities (GHSA-g89c-p67h-r497,
   # GHSA-2jg2-4ch7-h545) reachable through sharp's bundled libvips. Patched
   # >=0.35.4. Reached only through next’s OPTIONAL dependency — next 16.3.4
@@ -14,10 +62,18 @@ overrides:
   # changing production image behaviour. Pinned exact so lockfile
   # regeneration cannot drift onto a release younger than the pnpm 11
   # minimumReleaseAge (<24h) supply-chain gate.
-  sharp: 0.35.4
+  #
+  # SCRUM-754: GHSA-wq5f-xc86-pv6w (HIGH). Vulnerable <0.35.5, patched floor
+  # 0.35.5, published 2026-09-27. Resolved 0.35.4 before this bump; 0.35.5 is a
+  # patch bump in the same 0.35 line and older than the 24h gate. Still ONE
+  # copy in the graph, so the plain key suffices. NOT added to
+  # auditConfig.ignoreGhsas: a patched, compatible release exists.
+  sharp: 0.35.5
   # Pinned exact (not a range) so it can't drift onto a release that trips the
-  # CI minimumReleaseAge (<24h) supply-chain gate; 8.5.22 is patched (>=8.5.18).
-  postcss: 8.5.22
+  # CI minimumReleaseAge (<24h) supply-chain gate. SCRUM-859: shadcn requires
+  # >=8.5.23, which refuses external source maps without an explicit opts.from.
+  # https://github.com/postcss/postcss/releases/tag/8.5.23
+  postcss: 8.5.23
   # GHSA-28wg-ghj8-5hjv (>=3.3.16) and GHSA-2v37-7h3g-55p8: loops in the
   # non-secure and custom generators. The second advisory's affected range was
   # later WIDENED to <3.3.18, so the earlier exact pin of 3.3.17 — correct when
@@ -138,9 +194,12 @@ overrides:
   # old-API CommonJS consumers (minimatch@3 via eslint/exceljs) — forcing 5.x
   # there breaks them with "expand is not a function". Only the new-API >=3 line
   # (minimatch@9 via typescript-eslint) can safely take 5.x.
-  "brace-expansion@1": 1.1.18
-  "brace-expansion@2": 2.1.4
-  "brace-expansion@>=3.0.0": 5.0.9
+  # SCRUM-490: bumped to 1.1.20 / 2.1.6 / 5.0.11 for two new HIGH DoS advisories
+  # (nested-brace recursion; patched floors 1.1.20 / 2.1.6 / 5.0.11, all published
+  # 2026-09-14, so they clear the minimumReleaseAge gate). Same per-major pinning.
+  "brace-expansion@1": 1.1.20
+  "brace-expansion@2": 2.1.6
+  "brace-expansion@>=3.0.0": 5.0.11
   # @xmldom/xmldom: pin each line to its own patched release. A batch of HIGH
   # advisories published against this package broke the repo-wide required
   # dependency-audit check with no dependency change anywhere in this
@@ -182,6 +241,103 @@ overrides:
   # advisory.
   "@xmldom/xmldom@0.8": 0.8.15
   "@xmldom/xmldom@0.9": 0.9.12
+  # SCRUM-732: three advisories published with no dependency change in this
+  # repository broke the required dependency-audit check repo-wide (the drift
+  # class tracked as SCRUM-244). Each package resolves to exactly ONE version
+  # in the graph (verified with `pnpm why <pkg> -r`), so plain keys suffice;
+  # all three patched releases are in the same major line as the copy they
+  # replace (patch/minor bumps, no cross-major jump).
+  #
+  # proxy-addr: GHSA-jqcg-44mw-7w3h (CRITICAL). Vulnerable >=1.1.0 <2.0.8,
+  # patched floor 2.0.8, published 2026-09-15. Resolved 2.0.7.
+  #
+  # Pinned exact so lockfile regeneration cannot drift onto a release younger
+  # than the pnpm 11 minimumReleaseAge (<24h) supply-chain gate.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  proxy-addr: 2.0.8
+  # source-map-js: GHSA-68fv-2mgg-jv7q (HIGH). Vulnerable >=1.0.0 <1.2.2,
+  # patched floor 1.2.2, published 2026-09-30. Resolved 1.2.1. Pinned exact
+  # for the same minimumReleaseAge reason as above (1.2.2 is older than 24h).
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  source-map-js: 1.2.2
+  # compression: GHSA-vc2v-76pw-4v95 (HIGH). Vulnerable <1.8.2, patched floor
+  # 1.8.2, published 2026-09-11. Resolved 1.8.1. Reached only transitively via
+  #   apps/mobile > @clerk/expo > ... > @expo/cli
+  # Pinned exact for the same minimumReleaseAge reason as above.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  compression: 1.8.2
+  # SCRUM-754: two further advisories published with no dependency change broke
+  # the required dependency-audit check again. Each resolves to exactly ONE
+  # version in the lockfile, so plain keys suffice; both patched releases are in
+  # the same major line as the copy they replace, and both are older than the
+  # pnpm 11 minimumReleaseAge (<24h) gate.
+  #
+  # shell-quote: GHSA-pqg4-j6r4-53mv (CRITICAL, quote() command injection).
+  # Vulnerable >=1.8.4 <1.11.0, patched floor 1.11.0, published 2026-09-29.
+  # Resolved 1.10.0. Reached transitively via
+  #   apps/mobile > @clerk/expo > ... > react-native > react-devtools-core
+  # Pinned exact so lockfile regeneration cannot drift onto a release younger
+  # than the minimumReleaseAge gate.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  shell-quote: 1.11.0
+  # @modelcontextprotocol/sdk: GHSA-6qxp-vccf-f47h (HIGH, vulnerable
+  # >=1.12.0 <1.31.0) and GHSA-22jm-h49p-29qw (HIGH, experimental tasks not
+  # tied to the creating session; vulnerable >=1.24.0 <1.32.0, patched
+  # >=1.32.0). Reached only via the dev CLI shadcn, never by app or backend
+  # code. The second advisory appeared after main's last green audit, so it is
+  # advisory-database drift, not a repository change. Pinned exact at 1.32.1
+  # (published 2026-10-05, well clear of the age gate).
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  "@modelcontextprotocol/sdk": 1.32.1
+  # vite: GHSA-587h-7wmj-h5pm (HIGH, launch-editor `fs.existsSync()` existence
+  # check bypass on Windows; vulnerable >=8.0.0 <=8.1.5, patched >=8.1.6).
+  # Reached only via vitest (a dev dependency) through @vitest/mocker and
+  # @vitest/coverage-v8, never by the app or the backend. Pinned exact:
+  # 8.1.6 was published 2026-10-06, well clear of the age gate.
+  #
+  # GHSA-p4f5-76q4-ffq7 (CRITICAL, remote code execution through the dev
+  # server; vulnerable >=8.0.0 <8.1.7, patched >=8.1.7). Same reach (vitest
+  # dev dependency only), so the pin is raised to 8.1.7 (SCRUM-1160).
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  vite: 8.1.7
+  # SCRUM-885: five HIGH advisories against node-forge <=1.4.0 (GHSA-5x38-2vff-x55p,
+  # GHSA-hqq3-7jhf-c5jx, GHSA-8hrf-8g6f-7xwp, GHSA-jc66-7q78-782g and
+  # GHSA-7wch-p9px-956x), all with patched floor 1.4.1. Reached only through
+  # apps/mobile > expo > @expo/cli (directly and via @expo/code-signing-certificates).
+  # 1.4.1 was published on npm on 2026-10-27 and clears the minimumReleaseAge (<24h)
+  # supply-chain gate. Pinned exact.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  node-forge: 1.4.1
+  # SCRUM-1077: GHSA-ghv9-86vm-4v8m (CRITICAL, Windows command injection when
+  # spawning batch files). Vulnerable >=7.0.0 <7.1.0, patched floor 7.1.0,
+  # published 2026-11-28. Resolved 7.0.6 transitively (shadcn > execa and many
+  # tooling paths). 7.1.1 (2026-11-28) fixes a further batch-file detection
+  # bypass (GHSA-w3gc-668g-rf8f) and 7.1.2 (2026-11-29) restores %~dp0 for
+  # batch files found on PATH, so 7.1.2 is pinned rather than the bare floor.
+  # All three are older than the 24h minimumReleaseAge gate. Held inside 7.x:
+  # 8.0.0 is ESM-only with named exports and requires Node >=22.13, which is
+  # not a drop-in for the CommonJS consumers. Pinned exact.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  "cross-spawn@7": 7.1.2
+  # SCRUM-1083: GHSA-37g9-w4hg-h9qr (HIGH, memory exhaustion DoS via unbounded
+  # automatic pong). Vulnerable ws 7.x < 7.5.14 and 8.x >= 8.0.0 < 8.23.0;
+  # patched 7.5.14 and 8.23.0 (both 2026-11-12). Resolved 7.5.11 and 8.21.0
+  # (convex, @react-native/dev-middleware, jayson and ~100 more paths). 8.23.1
+  # (2026-11-27) adds RFC-grammar header validation fixes and no breaking
+  # change is documented. Both are older than the 24h minimumReleaseAge gate.
+  # Held inside each major: the 7.x consumers are not moved onto 8. Pinned exact.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  "ws@7": 7.5.14
+  "ws@8": 8.23.1
 # GHSA-mh99 (brace-expansion unbounded-expansion DoS) is patched by the pins
 # above. Separate per-major overrides remain necessary because minimatch@3's
 # old-API CommonJS consumers are incompatible with the 5.x export shape.
@@ -195,20 +351,37 @@ allowBuilds:
   unrs-resolver: true
 patchedDependencies:
   expo-sharing: patches/expo-sharing.patch
+  query-string@7.1.3: patches/query-string@7.1.3.patch
 auditConfig:
-  # image-size parser DoS (ICNS, and JXL/HEIF). Both advisories name >=2.0.3 as
-  # the patched version, but that release does not exist — npm's latest is
-  # 2.0.2, which is itself in the vulnerable range — so no override or bump can
-  # clear these. They reach us only through
-  #   apps/mobile > @clerk/expo > @clerk/clerk-js > @solana/wallet-adapter-react
-  #   > @solana-mobile/... > react-native > metro > image-size
-  # where Metro reads image dimensions at build time from assets in this repo,
-  # not from attacker-supplied input at runtime. The cost of a parser DoS there
-  # is a hung build, not production availability.
-  #
-  # Ignored individually rather than by lowering --audit-level, so every other
-  # high advisory still fails the required dependency-audit check. Remove these
-  # once image-size 2.0.3 ships and Metro picks it up.
   ignoreGhsas:
-    - GHSA-w3rx-r6r6-pgpr
-    - GHSA-5p2g-fcmc-qvqq
+    # SCRUM-556: node-forge RSA PKCS#1 v1.5 signature verification accepts extra
+    # nested DigestAlgorithm elements (HIGH). Affected <=1.4.0 with
+    # first_patched_version null, and npm's latest is 1.4.0 itself — so no
+    # override or bump can clear it. Reached only through Expo CLI
+    # developer/EAS signing tooling, every path rooted at
+    #   apps/mobile > expo > @expo/cli
+    # (verified with `pnpm why node-forge -r`): @expo/cli 57.0.6 depends on
+    # node-forge 1.4.0 directly and also via @expo/code-signing-certificates
+    # 0.0.6. Not in the Next.js web runtime, the Convex backend, dealer-worker,
+    # or the shipped mobile JS bundle; on-device update signature verification
+    # is native expo-updates.
+    #
+    # Ignored individually rather than by lowering --audit-level, so every other
+    # high advisory still fails the required dependency-audit check. node-forge
+    # 1.4.1 is now resolved via the override above, but GitHub still lists no
+    # patched version for GHSA-86w9-cpqp-85rv, so this ignore stays until the
+    # advisory names a patched version.
+    - GHSA-86w9-cpqp-85rv
+    # GHSA-vfj7-8cjw-p6xm: braces <=3.0.3 can exhaust the Node stack on a
+    # deeply nested, attacker-controlled brace pattern. No patched npm release
+    # exists. Every locked path passes through micromatch 4.0.8 and reaches
+    # shadcn's generation CLI, Next ESLint tooling, or Expo/Metro/Jest build
+    # and test tooling. No product source imports these glob packages or passes
+    # request input to them as a pattern. Tooling that processes an untrusted
+    # pattern remains exposed; this exception is not a fix.
+    # Keep the high audit for every other advisory. Remove this entry when
+    # every locked path uses a version the advisory marks fixed, or all paths
+    # are removed. Reassess immediately if a shipped runtime gains a path from
+    # untrusted input to these packages. Ruling: D-16 / SCRUM-583 (Jira c21755);
+    # fail-closed audit hardening is SCRUM-584; shadcn hygiene is SCRUM-585.
+    - GHSA-vfj7-8cjw-p6xm

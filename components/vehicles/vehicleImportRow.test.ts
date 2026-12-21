@@ -11,7 +11,56 @@ import {
   parseMoneyCell,
   purchaseBlockers,
   validateVehicleRow,
+  importChunkFailureMessage,
 } from "./VehicleImportDialog";
+import { ConvexError } from "convex/values";
+
+describe("SCRUM-563 F2 - importChunkFailureMessage localizes the post-reset refusal", () => {
+  const dict = (d: Record<string, string>) => (key: string) => d[key] ?? key;
+  const english = dict(commonEn as Record<string, string>);
+  const arabic = dict(commonAr as Record<string, string>);
+  const refusal = () =>
+    new ConvexError({ code: "COMMAND_RECORDED_BEFORE_RESET", message: "server english text" });
+
+  test.each([
+    ["en", english, commonEn as Record<string, string>],
+    ["ar", arabic, commonAr as Record<string, string>],
+  ] as const)("%s: translated refusal, partial progress kept for OPENING_STOCK, never retry advice", (_lang, t, dictionary) => {
+    const expected = dictionary.ServerError_COMMAND_RECORDED_BEFORE_RESET;
+    expect(expected).toBeTruthy();
+    const stopped = dictionary.ImportStoppedAfter.replace("{count}", "3");
+    const noAdvice = (message: string) => {
+      expect(message).not.toContain(dictionary.ImportRetryAdvicePurchase);
+      expect(message).not.toContain(dictionary.ImportRetryAdviceOpeningStock);
+    };
+
+    const purchase = importChunkFailureMessage(refusal(), "PURCHASE", 3, t);
+    expect(purchase).toBe(expected);
+    noAdvice(purchase);
+
+    const openingNone = importChunkFailureMessage(refusal(), "OPENING_STOCK", 0, t);
+    expect(openingNone).toBe(expected);
+    noAdvice(openingNone);
+
+    // Earlier chunks committed: the operator must be told how many, or a "new
+    // operation" would add the VIN-less rows again.
+    const openingPartial = importChunkFailureMessage(refusal(), "OPENING_STOCK", 3, t);
+    expect(openingPartial).toBe(`${stopped} ${expected}`);
+    noAdvice(openingPartial);
+  });
+
+  test("every other failure keeps its retry advice", () => {
+    const plain = new Error("Boom");
+    expect(importChunkFailureMessage(plain, "PURCHASE", 0, english)).toBe(
+      `Boom ${commonEn.ImportRetryAdvicePurchase}`
+    );
+    const coded = new ConvexError({ code: "SOME_OTHER_CODE", message: "Other refusal" });
+    expect(importChunkFailureMessage(coded, "OPENING_STOCK", 0, english)).toBe("Other refusal");
+    expect(importChunkFailureMessage(coded, "OPENING_STOCK", 2, english)).toContain(
+      commonEn.ImportRetryAdviceOpeningStock
+    );
+  });
+});
 
 /**
  * The import dialog's two pure gating functions.
@@ -31,7 +80,44 @@ const stockRow = {
   sellingPrice: "15000",
   purchasePrice: "10000",
   sourcedFrom: "Atiwi Motors",
+  // SCRUM-717 (D-45): ownership is explicit; a row with no Type is an error.
+  sourceType: "Stock",
 };
+
+describe("SCRUM-717 - import ownership is explicit", () => {
+  const errorsFor = (raw: Record<string, any>) => validateVehicleRow(deriveVehicleRow(raw));
+  const { sourceType: _t, ...untyped } = stockRow;
+
+  test("a blank Type is a row error, never defaulted to owned stock", () => {
+    expect(deriveVehicleRow(untyped).sourceType).toBeUndefined();
+    expect(errorsFor(untyped).join(" ")).toMatch(/Ownership type is missing or not recognized/);
+    expect(errorsFor({ ...untyped, sourceType: "   " }).join(" ")).toMatch(/Ownership type/);
+  });
+
+  test("an unrecognized Type is a row error, not owned stock", () => {
+    expect(deriveVehicleRow({ ...stockRow, sourceType: "banana" }).sourceType).toBeUndefined();
+    expect(errorsFor({ ...stockRow, sourceType: "banana" }).join(" ")).toMatch(/Ownership type/);
+  });
+
+  test.each(["Stock", "OWNED", "مخزون", "مملوكة"])("%s reads as owned", (cell) => {
+    expect(deriveVehicleRow({ ...stockRow, sourceType: cell }).sourceType).toBe("STOCK");
+    expect(errorsFor({ ...stockRow, sourceType: cell })).toEqual([]);
+  });
+
+  test.each(["Sourced", "Consignment", "برسم البيع", "مصدر"])("%s reads as consignment", (cell) => {
+    const row = deriveVehicleRow({ ...stockRow, sourceType: cell });
+    expect(row.sourceType).toBe("SOURCED");
+    expect(row.sourcedFromName).toBe("Atiwi Motors");
+    expect(row.purchaseSupplierName).toBeUndefined();
+  });
+
+  test("an owned row sends its supplier as the creditor, never as sourcedFromName", () => {
+    const row = deriveVehicleRow(stockRow);
+    expect(row.purchaseSupplierName).toBe("Atiwi Motors");
+    expect(row.sourcedFromName).toBeUndefined();
+    expect(row.sourceCost).toBeUndefined();
+  });
+});
 
 describe("deriveVehicleRow — the supplier a purchase on account is owed to", () => {
   test("keeps the supplier on an OWNED row, which is the only kind that capitalizes", () => {
@@ -41,13 +127,14 @@ describe("deriveVehicleRow — the supplier a purchase on account is owed to", (
     expect(row.sourceType).not.toBe("SOURCED");
     // The defect: this was `undefined` for every non-SOURCED row, so an
     // ON_ACCOUNT import could never name who it owed and was blocked forever —
-    // even from a spreadsheet that gave the supplier on every line.
-    expect(row.sourcedFromName).toBe("Atiwi Motors");
+    // even from a spreadsheet that gave the supplier on every line. It now
+    // travels as `purchaseSupplierName` (SCRUM-717), not `sourcedFromName`.
+    expect(row.purchaseSupplierName).toBe("Atiwi Motors");
   });
 
   test("still leaves it undefined when the sheet names no supplier", () => {
     const { sourcedFrom: _omitted, ...noSupplier } = stockRow;
-    expect(deriveVehicleRow(noSupplier).sourcedFromName).toBeUndefined();
+    expect(deriveVehicleRow(noSupplier).purchaseSupplierName).toBeUndefined();
   });
 
   test("does not put a supplier cost on an owned row", () => {

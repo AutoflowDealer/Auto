@@ -20,6 +20,15 @@ jobs:
   playwright:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # SCRUM-861: avoid the measured per-run apt download stall.
+    # Image fonts/shared memory change; old pixel hashes do not carry, and
+    # this does not establish the screenshot-protocol failure cause.
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48
+      options: --user 1001 --init --ipc=host
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -39,19 +48,28 @@ jobs:
       - name: Install dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Verify preinstalled Playwright browsers
+        run: |
+          test "$(id -u)" -eq 1001
+          test -w "$HOME"
+          test -w "$GITHUB_WORKSPACE"
+          test "$(node --version)" = "v22.21.1"
+          node scripts/playwrightImagePreflight.mjs
+
+      - name: Record anonymous browser runner resources
+        run: |
+          uname -srm
+          free -m
+          df -h /dev/shm /tmp
+          ps -eo pid,ppid,rss,comm --sort=-rss | sed -n '1,16p'
 
       - name: Deal cockpit visual gate (static, no credentials)
         run: |
           set -euo pipefail
           pnpm run test:visual:deal-cockpit
-          SHOTS="$(find test-results/deal-cockpit-visual -mindepth 2 -maxdepth 2 -name 'deal-cockpit-*.png' | wc -l)"
-          echo "visual gate screenshots: $SHOTS"
-          if [ "$SHOTS" -ne 16 ]; then
-            echo "expected 16 screenshots (2 locales x 2 themes x 2 viewports x top/bottom), found $SHOTS" >&2
-            exit 1
-          fi
+          # The frame census is shared with trusted-main-e2e.yml (SCRUM-489).
+          node scripts/assertDealCockpitVisualFrames.mjs test-results/deal-cockpit-visual
+          node scripts/assertRoleAccessVisualFrames.mjs test-results/deal-cockpit-visual
         env:
           CI: true
 

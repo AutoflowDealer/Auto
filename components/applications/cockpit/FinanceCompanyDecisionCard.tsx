@@ -1,8 +1,13 @@
 "use client";
 
+import { Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { deriveApprovedFinancingFigures } from "@/lib/approvedFinancing";
+import { canReopenApprovedPurchase, decisionActionAvailability } from "./financeDecisionActions";
+export { completedFinanceStageCorrections, decisionActionAvailability, nextFinanceDecisionStep } from "./financeDecisionActions";
+export type { DecisionActionAvailability, FinanceDecisionCapabilities, FinanceDecisionDialog } from "./financeDecisionActions";
 
 /**
  * What the finance company told the dealership, and what that leaves.
@@ -12,7 +17,9 @@ import { Separator } from "@/components/ui/separator";
  * the separator is arithmetic the backend already did on them, rendered
  * read-only: the funding split, the unfinanced portion and the dealership's own
  * contribution have exactly one author, `recomputeAndPatchEconomics`, and an
- * editable copy of any of them would be a second one.
+ * editable copy of any of them would be a second one. The one exception is the
+ * "Not financed" row, shown as approved − funded so it reconciles with the funded
+ * row when the first payment exceeds the stored slice (SCRUM-613 F-19).
  *
  * It lives beside the stage rail rather than inside the money panel, and that
  * placement is load-bearing. The money panel is gated on `view:finance`, which
@@ -37,7 +44,13 @@ export type FinanceDecisionFacts = {
   approvedPurchaseAmountMinor: number | null;
   financeCompanyFundedPortionMinor: number | null;
   unfinancedPortionMinor: number | null;
+  /** SCRUM-613: the entered approved financing amount; null on rows approved before it existed. */
+  approvedFinancingAmountMinor?: number | null;
+  approvalExcessMinor?: number | null;
+  customerFirstPaymentMinor?: number | null;
   dealerContributionMinor: number | null;
+  /** The customer's agreed payment to the finance company that lowered the contribution above (SCRUM-766 PR-B). */
+  customerGapToFinanceCompanyAppliedMinor?: number | null;
   appliedLtvPercent: number | null;
   /** CLOSED or CANCELLED: both writers refuse, so neither action is offered. */
   closed: boolean;
@@ -110,7 +123,7 @@ type FinanceCompanyDecisionCardProps = {
 };
 
 /** One recorded-or-not row, with whatever action belongs to it. */
-function DecisionRow({
+export function DecisionRow({
   label,
   value,
   note,
@@ -159,11 +172,17 @@ export function FinanceCompanyDecisionCard({
   onCorrectApproved,
 }: Readonly<FinanceCompanyDecisionCardProps>) {
   const quotationRecorded = facts.submittedQuotationMinor !== null;
+  const availability = decisionActionAvailability(facts, {
+    canRecordQuotation,
+    canRecordApproval,
+    canEstablishLtvPercent,
+    canRecordAppraisal,
+    isOwnDeal,
+  });
 
   // The quotation can only be recorded BEFORE an approval exists — the server
-  // refuses to move the figure an approval was based on, and directs the caller
-  // to reopen the approval instead. Offering the action anyway would produce a
-  // refusal the screen cannot act on, since reopening has no UI yet.
+  // refuses to move the figure an approval was based on. The completed appraisal
+  // step offers the withdrawal first to callers with both permissions.
   //
   // Withdrawn too where the deal's rate is missing and this caller may not
   // ESTABLISH it. `recordSubmittedQuotation` refuses an explicit `ltvPercent`
@@ -176,11 +195,7 @@ export function FinanceCompanyDecisionCard({
   // The capability moved and this condition moved with it: keyed on
   // `canRecordApproval` it would keep offering the action to a default MANAGER,
   // whose entry the server now refuses.
-  const quotationActionAvailable =
-    canRecordQuotation &&
-    !facts.closed &&
-    !facts.approvedPurchaseRecorded &&
-    (!facts.ltvMissing || canEstablishLtvPercent);
+  const quotationActionAvailable = availability.quotation.available;
   // Who may record THIS deal's missing rate: the full callable capability, not
   // the rate authority alone (SCRUM-322). The rate is only ever written
   // together with the quotation, through `recordSubmittedQuotation`, whose door
@@ -193,21 +208,22 @@ export function FinanceCompanyDecisionCard({
   // note and the button are now keyed on the same predicate, so the self-service
   // instruction is only ever shown to someone who can carry it out; everyone
   // else is told who can. No backend check changes: both writers still refuse.
-  const canRecordMissingRate = canRecordQuotation && canEstablishLtvPercent;
+  //
   // Same fact, two audiences. Whoever can record the rate is told to record it
   // with the quotation; whoever cannot — a default SALES (no approval), a
   // default MANAGER (no finance visibility, SCRUM-117 2026-09-13 15:33), or the
   // SCRUM-322 custom role (rate authority without CREATE) — is told who can,
   // rather than being sent to a field that is not there and a server that would
-  // refuse them. Absent once a quotation exists or the deal is closed.
-  let missingRateNote: string | undefined;
-  if (facts.submittedQuotationMinor === null && facts.ltvMissing && !facts.closed) {
-    missingRateNote = canRecordMissingRate
-      ? t("FinanceCompanyLtvMissing")
-      : t("DealPurchaseLtvNeedsApprover");
+  // refuse them. That refusal, like every other one on this row, is the shared
+  // reason `decisionActionAvailability` also gives the focus row, so the step
+  // and the card never explain one withheld action two ways. Absent once a
+  // quotation exists.
+  let quotationNote: string | undefined;
+  if (facts.submittedQuotationMinor === null) {
+    if (availability.quotation.reasonKey) quotationNote = t(availability.quotation.reasonKey);
+    else if (facts.ltvMissing) quotationNote = t("FinanceCompanyLtvMissing");
   }
-  const approvalActionAvailable =
-    canRecordApproval && !isOwnDeal && !facts.closed && quotationRecorded;
+  const approvalActionAvailable = availability.approval.available;
   // "Not in play until the quotation has gone out" is owned by the ROW's own
   // render condition below, not repeated here — a second copy of the rule read
   // as defence in depth but was untestable through this gate (the row hides the
@@ -218,9 +234,36 @@ export function FinanceCompanyDecisionCard({
   // one screen that can record one must also be able to correct it. The server
   // already handles the consequence: a replacement appraisal supersedes its
   // predecessor and clears the approval that was based on it, on the record.
-  const appraisalActionAvailable = canRecordAppraisal && !facts.closed && !facts.handedOver;
+  const appraisalActionAvailable = availability.appraisal.available;
 
   const derived: Array<{ key: string; label: string; value: string }> = [];
+  // SCRUM-613: the entered amount is the funded authority; percentages are derived, read-only.
+  const enteredFinancing = facts.approvedFinancingAmountMinor ?? null;
+  if (enteredFinancing !== null && facts.approvedPurchaseAmountMinor !== null) {
+    const figures = deriveApprovedFinancingFigures({
+      approvedFinancingMinor: enteredFinancing,
+      approvedPurchaseAmountMinor: facts.approvedPurchaseAmountMinor,
+      quotationMinor: facts.submittedQuotationMinor ?? facts.approvedPurchaseAmountMinor,
+      customerPaysMinor: facts.customerFirstPaymentMinor ?? 0,
+    });
+    derived.push(
+      { key: "approvedFinancing", label: t("ApprovedFinancingAmountLabel"), value: money(enteredFinancing) },
+      {
+        key: "approvedFinancingPercent",
+        label: t("ApprovedFinancingDerivedPercent"),
+        value: `${figures.percentOfApprovedValue.toFixed(2)}%`,
+      },
+      { key: "customerPays", label: t("DerivedCustomerPays"), value: money(facts.customerFirstPaymentMinor ?? 0) },
+      {
+        key: "contributionFromQuotation",
+        label: t("DerivedContributionFromQuotation"),
+        value: money(figures.contributionFromQuotationMinor),
+      }
+    );
+    if (figures.excessMinor > 0) {
+      derived.push({ key: "excess", label: t("DerivedApprovalExcess"), value: money(figures.excessMinor) });
+    }
+  }
   if (facts.financeCompanyFundedPortionMinor !== null) {
     derived.push({
       key: "funded",
@@ -228,11 +271,20 @@ export function FinanceCompanyDecisionCard({
       value: money(facts.financeCompanyFundedPortionMinor),
     });
   }
-  if (facts.unfinancedPortionMinor !== null) {
+  // SCRUM-613 F-19 (owner option أ, 2026-10-07): when the first payment exceeds
+  // the stored unfinanced slice the finance company lends less, so what is not
+  // financed is approved − funded (the first payment plus any contribution).
+  // The stored slice (approved − max fundable) is unchanged and still drives the
+  // first-payment correction guard; only this display reconciles to approved.
+  const notFinancedMinor =
+    facts.approvedPurchaseAmountMinor !== null && facts.financeCompanyFundedPortionMinor !== null
+      ? facts.approvedPurchaseAmountMinor - facts.financeCompanyFundedPortionMinor
+      : facts.unfinancedPortionMinor;
+  if (notFinancedMinor !== null) {
     derived.push({
       key: "unfinanced",
       label: t("DerivedUnfinancedPortion"),
-      value: money(facts.unfinancedPortionMinor),
+      value: money(notFinancedMinor),
     });
   }
   if (facts.dealerContributionMinor !== null) {
@@ -242,7 +294,19 @@ export function FinanceCompanyDecisionCard({
       value: money(facts.dealerContributionMinor),
     });
   }
-  if (facts.appliedLtvPercent !== null) {
+  // Part of what is not financed, already out of the contribution above: without
+  // this row the card's parts would not add up to the amount not financed.
+  const customerToFinanceCompanyMinor = facts.customerGapToFinanceCompanyAppliedMinor ?? 0;
+  if (customerToFinanceCompanyMinor > 0) {
+    derived.push({
+      key: "customerToFinanceCompany",
+      label: t("DerivedCustomerToFinanceCompany"),
+      value: money(customerToFinanceCompanyMinor),
+    });
+  }
+  // The rate is known before any approved amount exists; alone it reads as a
+  // figure the deal has not produced yet (SCRUM-628 F-17).
+  if (facts.appliedLtvPercent !== null && facts.financeCompanyFundedPortionMinor !== null) {
     derived.push({
       key: "ltv",
       label: t("DerivedAppliedLtv"),
@@ -258,11 +322,7 @@ export function FinanceCompanyDecisionCard({
    * step they can still take themselves comes before the ones somebody else has
    * to take.
    */
-  let approvalNote: string | undefined;
-  if (facts.closed) approvalNote = t("FinanceDecisionClosed");
-  else if (!quotationRecorded) approvalNote = t("QuotationNeededFirst");
-  else if (!canRecordApproval) approvalNote = t("ApprovedPurchaseNeedsApprover");
-  else if (isOwnDeal) approvalNote = t("ApprovedPurchaseNotOwnDeal");
+  const approvalNote = availability.approval.reasonKey ? t(availability.approval.reasonKey) : undefined;
 
   /**
    * Correcting an amount already on the record.
@@ -278,12 +338,7 @@ export function FinanceCompanyDecisionCard({
    * Withdrawn after handover because the server refuses there outright: once the
    * vehicle has gone out, reversing the deal is a cancellation, not an edit.
    */
-  const correctionAvailable =
-    facts.approvedPurchaseRecorded &&
-    canRecordApproval &&
-    !isOwnDeal &&
-    !facts.closed &&
-    !facts.handedOver;
+  const correctionAvailable = canReopenApprovedPurchase(facts, { canRecordApproval, isOwnDeal });
 
   /**
    * Why the correction is not offered to someone who would otherwise do it.
@@ -301,9 +356,12 @@ export function FinanceCompanyDecisionCard({
   }
 
   return (
-    <Card>
+    <Card data-testid="deal-finance-decision">
       <CardHeader className="pb-3">
-        <CardTitle className="text-base">{t("FinanceDecisionHeading")}</CardTitle>
+        <CardTitle className="flex items-center gap-2 text-base">
+            <Building2 className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+            {t("FinanceDecisionHeading")}
+          </CardTitle>
         {/* The hard business rule, stated on the screen and not only in the
             code: AutoFlow mirrors the finance company's decision, it does not
             make one. */}
@@ -319,7 +377,7 @@ export function FinanceCompanyDecisionCard({
               <span className="text-muted-foreground">{t("NotRecordedYet")}</span>
             )
           }
-          note={missingRateNote}
+          note={quotationNote}
           action={
             quotationActionAvailable ? (
               <Button size="sm" variant={quotationRecorded ? "outline" : "default"} onClick={onRecordQuotation}>
@@ -344,20 +402,15 @@ export function FinanceCompanyDecisionCard({
               )
             }
             note={
-              facts.appraisalAmountMinor !== null || facts.closed
-                ? undefined
-                : // Withdrawn by the HANDOVER, not by the permission — and this
-                  // was the one withdrawal on this card that named no reason.
-                  // `recordAppraisal` refuses once the vehicle has gone out, so
-                  // the action is correctly gone, but the rail goes on asking
-                  // for the appraisal: on screen that reads as a deal stuck on a
-                  // step with no button, whoever you are. It says where the deal
-                  // actually goes from here instead.
-                  facts.handedOver
-                  ? t("AppraisalClosedByHandover")
-                  : !canRecordAppraisal
-                    ? t("AppraisalNeedsReviewer")
-                    : undefined
+              // Every withdrawal names its reason — the HANDOVER included, once
+              // the one withdrawal on this card that named none. `recordAppraisal`
+              // refuses once the vehicle has gone out, so the action is
+              // correctly gone, but the rail goes on asking for the appraisal:
+              // on screen that read as a deal stuck on a step with no button,
+              // whoever you are. The same reason the focus row gives.
+              facts.appraisalAmountMinor === null && availability.appraisal.reasonKey
+                ? t(availability.appraisal.reasonKey)
+                : undefined
             }
             action={
               appraisalActionAvailable ? (

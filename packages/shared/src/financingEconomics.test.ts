@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FinancingEconomicsError,
+  applyCustomerPaymentToFinanceCompany,
   classifyGapResolution,
   computeAppraisalGap,
   isApprovalFarFromEvidence,
@@ -9,6 +10,7 @@ import {
   computeFundingComposition,
   computeSubmittedQuotation,
   computeGapOutcome,
+  computeNetShortfall,
   describeQuotationResidual,
   evaluateQuotationException,
   resolveLtvBaseMinor,
@@ -553,6 +555,126 @@ describe("computeAppraisalGap", () => {
   });
 });
 
+/**
+ * SCRUM-766 — the amount customer, showroom and supplier split is the owner's
+ * TOTAL NET SHORTFALL: how much LESS actually remained for the showroom than the
+ * quotation promised, each side with its OWN first payment
+ * (SCRUM-407 c21031 rule 7; SCRUM-766 c22413 and the batch-2 rulings).
+ *
+ *   (quotation − quote-time showroom contribution)
+ *     − (approved − actual showroom contribution)
+ *
+ * Every figure below is the owner's own arithmetic.
+ */
+describe("computeNetShortfall", () => {
+  const quote = (over: Partial<Parameters<typeof computeNetShortfall>[0]["quote"]> = {}) => ({
+    quotationMinor: jod(12_500),
+    appliedLtvPercent: 85,
+    customerFirstPaymentMinor: jod(500),
+    ...over,
+  });
+  const actual = (over: Partial<Parameters<typeof computeNetShortfall>[0]["actual"]> = {}) => ({
+    approvedPurchaseAmountMinor: jod(11_500),
+    appliedLtvPercent: 85,
+    customerFirstPaymentMinor: jod(500),
+    ...over,
+  });
+
+  it("is 850 — not the gross 1,000 — for the owner's 12,500 → 11,500 at 85%", () => {
+    const result = computeNetShortfall({ quote: quote(), actual: actual() });
+    expect(result.totalNetShortfallMinor).toBe(jod(850));
+    expect(result.valuationShortfallMinor).toBe(jod(850));
+    expect(result.financingTermsShortfallMinor).toBe(0);
+    expect(result.requiresResolution).toBe(true);
+  });
+
+  it("is 1,425 when the LTV also falls 85% → 80% (850 valuation + 575 terms)", () => {
+    const result = computeNetShortfall({
+      quote: quote(),
+      actual: actual({ appliedLtvPercent: 80 }),
+    });
+    expect(result.totalNetShortfallMinor).toBe(jod(1_425));
+    expect(result.valuationShortfallMinor).toBe(jod(850));
+    expect(result.financingTermsShortfallMinor).toBe(jod(575));
+  });
+
+  it("is 550 when the first payment also moves 500 → 800 (uncapped)", () => {
+    const result = computeNetShortfall({
+      quote: quote(),
+      actual: actual({ customerFirstPaymentMinor: jod(800) }),
+    });
+    expect(result.totalNetShortfallMinor).toBe(jod(550));
+  });
+
+  it("is 300 in the capped case (90%, 12,000 → 11,000, first payment 500 → 1,500)", () => {
+    const result = computeNetShortfall({
+      quote: quote({
+        quotationMinor: jod(12_000),
+        appliedLtvPercent: 90,
+        customerFirstPaymentMinor: jod(500),
+      }),
+      actual: actual({
+        approvedPurchaseAmountMinor: jod(11_000),
+        appliedLtvPercent: 90,
+        customerFirstPaymentMinor: jod(1_500),
+      }),
+    });
+    expect(result.totalNetShortfallMinor).toBe(jod(300));
+  });
+
+  it("splits the total exactly into its two components, whatever the sign", () => {
+    for (const ltv of [70, 80, 85, 90, 100]) {
+      for (const fp of [0, 500, 3_000, 12_500]) {
+        const result = computeNetShortfall({
+          quote: quote({ customerFirstPaymentMinor: jod(fp) }),
+          actual: actual({ appliedLtvPercent: ltv, customerFirstPaymentMinor: jod(fp) }),
+        });
+        expect(result.valuationShortfallMinor + result.financingTermsShortfallMinor).toBe(
+          result.totalNetShortfallMinor
+        );
+      }
+    }
+  });
+
+  it("reports a negative total when the showroom ends up better off, and requires no resolution", () => {
+    const result = computeNetShortfall({
+      quote: quote(),
+      actual: actual({ approvedPurchaseAmountMinor: jod(13_000), appliedLtvPercent: 90 }),
+    });
+    expect(result.totalNetShortfallMinor).toBeLessThan(0);
+    expect(result.requiresResolution).toBe(false);
+  });
+
+  it("charges a lower LTV on an unchanged approval (gross gap 0, net 625)", () => {
+    const result = computeNetShortfall({
+      quote: quote(),
+      actual: actual({ approvedPurchaseAmountMinor: jod(12_500), appliedLtvPercent: 80 }),
+    });
+    expect(result.totalNetShortfallMinor).toBe(jod(625));
+    expect(result.requiresResolution).toBe(true);
+  });
+
+  it("has no shortfall when the company funds the quotation as quoted (exception)", () => {
+    const result = computeNetShortfall({
+      quote: quote(),
+      actual: actual({ approvedPurchaseAmountMinor: jod(12_500) }),
+    });
+    expect(result.totalNetShortfallMinor).toBe(0);
+    expect(result.requiresResolution).toBe(false);
+  });
+
+  it("honours an LTV base that is not the approved amount, on both sides", () => {
+    // A quotation-basis company: the base stays at the 12,500 quotation on both
+    // sides, clamped to the approved amount, so only the LTV change is a shortfall.
+    const result = computeNetShortfall({
+      quote: quote({ ltvBaseMinor: jod(12_500) }),
+      actual: actual({ appliedLtvPercent: 80, ltvBaseMinor: jod(12_500) }),
+    });
+    expect(result.totalNetShortfallMinor).toBe(jod(625));
+    expect(result.valuationShortfallMinor + result.financingTermsShortfallMinor).toBe(jod(625));
+  });
+});
+
 describe("validateGapShares", () => {
   const noGapToFinanceCompany = {
     customerGapToFinanceCompanyMinor: 0,
@@ -657,12 +779,177 @@ describe("validateGapShares", () => {
   });
 });
 
+describe("applyCustomerPaymentToFinanceCompany (SCRUM-766 PR-B)", () => {
+  // Approved 11,500 at 85%, first payment 500: funded 9,775, contribution 1,225.
+  // Net shortfall 850 (12,500 quoted, contribution 1,375 at the quotation).
+  const REQUIRED = jod(1_225);
+
+  it("owner ruling: the customer paying 400 to the company leaves the showroom 825 and profit 550", () => {
+    const credited = applyCustomerPaymentToFinanceCompany({
+      requiredContributionMinor: REQUIRED,
+      customerGapShareMinor: jod(400),
+      customerGapToFinanceCompanyMinor: jod(400),
+      confirmedPaymentMinor: jod(400),
+    });
+    expect(credited).toEqual({
+      dealerContributionMinor: jod(825),
+      appliedMinor: jod(400),
+      unconfirmedMinor: 0,
+      excessMinor: 0,
+    });
+    // 11,500 + 0 - 9,500 vehicle - 825 contribution - 625 expenses.
+    const proceeds = computeDealerProceeds({
+      approvedDealerPurchaseAmountMinor: jod(11_500),
+      dealerContributionMinor: credited.dealerContributionMinor,
+      customerDirectToDealerMinor: 0,
+      dealerBorneExpensesMinor: jod(625),
+      vehicleCostMinor: jod(9_500),
+    });
+    expect(proceeds.profitMinor).toBe(jod(550));
+  });
+
+  it("an agreement with no confirmed payment credits nothing: the showroom still owes the full contribution", () => {
+    expect(
+      applyCustomerPaymentToFinanceCompany({
+        requiredContributionMinor: REQUIRED,
+        customerGapShareMinor: jod(400),
+        customerGapToFinanceCompanyMinor: jod(400),
+        confirmedPaymentMinor: 0,
+      })
+    ).toEqual({ dealerContributionMinor: REQUIRED, appliedMinor: 0, unconfirmedMinor: jod(400), excessMinor: 0 });
+  });
+
+  it("credits only the confirmed part of the agreement", () => {
+    expect(
+      applyCustomerPaymentToFinanceCompany({
+        requiredContributionMinor: REQUIRED,
+        customerGapShareMinor: jod(400),
+        customerGapToFinanceCompanyMinor: jod(400),
+        confirmedPaymentMinor: jod(150),
+      })
+    ).toEqual({ dealerContributionMinor: jod(1_075), appliedMinor: jod(150), unconfirmedMinor: jod(250), excessMinor: 0 });
+  });
+
+  it("never credits evidence beyond the agreement", () => {
+    expect(
+      applyCustomerPaymentToFinanceCompany({
+        requiredContributionMinor: REQUIRED,
+        customerGapShareMinor: jod(400),
+        customerGapToFinanceCompanyMinor: jod(400),
+        confirmedPaymentMinor: jod(900),
+      })
+    ).toEqual({ dealerContributionMinor: jod(825), appliedMinor: jod(400), unconfirmedMinor: 0, excessMinor: 0 });
+  });
+
+  it("changes nothing when the customer pays the company nothing", () => {
+    expect(
+      applyCustomerPaymentToFinanceCompany({
+        requiredContributionMinor: REQUIRED,
+        customerGapShareMinor: jod(850),
+        customerGapToFinanceCompanyMinor: 0,
+        confirmedPaymentMinor: 0,
+      })
+    ).toEqual({ dealerContributionMinor: REQUIRED, appliedMinor: 0, unconfirmedMinor: 0, excessMinor: 0 });
+  });
+
+  it("is capped at the customer's allocated share, reporting the rest as excess", () => {
+    expect(
+      applyCustomerPaymentToFinanceCompany({
+        requiredContributionMinor: REQUIRED,
+        customerGapShareMinor: jod(300),
+        customerGapToFinanceCompanyMinor: jod(400),
+        confirmedPaymentMinor: jod(400),
+      })
+    ).toEqual({ dealerContributionMinor: jod(925), appliedMinor: jod(300), unconfirmedMinor: 0, excessMinor: jod(100) });
+  });
+
+  it("never takes the showroom's contribution below zero", () => {
+    expect(
+      applyCustomerPaymentToFinanceCompany({
+        requiredContributionMinor: jod(250),
+        customerGapShareMinor: jod(7_000),
+        customerGapToFinanceCompanyMinor: jod(7_000),
+        confirmedPaymentMinor: jod(7_000),
+      })
+    ).toEqual({ dealerContributionMinor: 0, appliedMinor: jod(250), unconfirmedMinor: 0, excessMinor: jod(6_750) });
+  });
+
+  it.each([-1, 0.5, Number.NaN])("refuses an unreadable amount (%s)", (bad) => {
+    for (const field of ["customerGapToFinanceCompanyMinor", "confirmedPaymentMinor"] as const) {
+      expect(() =>
+        applyCustomerPaymentToFinanceCompany({
+          requiredContributionMinor: REQUIRED,
+          customerGapShareMinor: jod(400),
+          customerGapToFinanceCompanyMinor: jod(400),
+          confirmedPaymentMinor: jod(400),
+          [field]: bad,
+        })
+      ).toThrow(FinancingEconomicsError);
+    }
+  });
+});
+
 describe("classifyGapResolution", () => {
   it("names each confirmed outcome", () => {
     expect(classifyGapResolution(0, 0, 0)).toBe("NOT_REQUIRED");
     expect(classifyGapResolution(jod(1_000), jod(1_000), 0)).toBe("CUSTOMER_ABSORBS");
     expect(classifyGapResolution(jod(1_000), 0, jod(1_000))).toBe("DEALER_ABSORBS");
     expect(classifyGapResolution(jod(1_000), jod(700), jod(300))).toBe("SPLIT");
+  });
+
+  it("names a supplier-borne shortfall (SCRUM-766 PR-C): alone it is SUPPLIER_ABSORBS, shared with anyone else it is a SPLIT", () => {
+    expect(classifyGapResolution(jod(300), 0, 0, jod(300))).toBe("SUPPLIER_ABSORBS");
+    expect(classifyGapResolution(jod(850), 0, jod(550), jod(300))).toBe("SPLIT");
+    expect(classifyGapResolution(jod(850), jod(400), jod(150), jod(300))).toBe("SPLIT");
+    // A zero supplier share changes nothing for the three pre-existing outcomes.
+    expect(classifyGapResolution(jod(1_000), 0, jod(1_000), 0)).toBe("DEALER_ABSORBS");
+  });
+});
+
+describe("validateGapShares with a supplier share (SCRUM-766 PR-C)", () => {
+  const base = {
+    customerGapCashToDealerMinor: 0,
+    customerGapInstallmentToDealerMinor: 0,
+    customerGapToFinanceCompanyMinor: 0,
+  };
+
+  it("accepts customer + dealer + supplier summing to the shortfall", () => {
+    expect(
+      validateGapShares(jod(850), {
+        ...base,
+        customerGapShareMinor: jod(400),
+        customerGapCashToDealerMinor: jod(400),
+        dealerGapShareMinor: jod(150),
+        supplierGapShareMinor: jod(300),
+      })
+    ).toEqual([]);
+  });
+
+  it("refuses three shares that do not sum to the shortfall, and a negative supplier share", () => {
+    const short = validateGapShares(jod(850), {
+      ...base,
+      customerGapShareMinor: 0,
+      dealerGapShareMinor: jod(500),
+      supplierGapShareMinor: jod(300),
+    });
+    expect(short.map((v) => v.code)).toContain("SHARES_DO_NOT_SUM_TO_GAP");
+    const negative = validateGapShares(jod(850), {
+      ...base,
+      customerGapShareMinor: 0,
+      dealerGapShareMinor: jod(900),
+      supplierGapShareMinor: -jod(50),
+    });
+    expect(negative.map((v) => v.code)).toContain("NEGATIVE_AMOUNT");
+  });
+
+  it("an omitted supplier share is exactly zero: the pre-PR-C identity is unchanged", () => {
+    expect(
+      validateGapShares(jod(1_000), {
+        ...base,
+        customerGapShareMinor: 0,
+        dealerGapShareMinor: jod(1_000),
+      })
+    ).toEqual([]);
   });
 });
 

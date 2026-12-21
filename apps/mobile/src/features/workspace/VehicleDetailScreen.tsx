@@ -1,10 +1,11 @@
 import { useAuth } from "@clerk/expo";
+import { isConvexError } from "@autoflow/shared";
 import { useMutation, useQuery } from "convex/react";
 import { useRouter } from "expo-router";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { AppImage } from "../../components/AppImage";
-
+import { reservationAttemptExpiry, reservationAttemptKey, retireReservationAttempt, type ReservationAttempt } from "./reservationAttempt";
 import { GradientHero } from "../../components/Premium";
 import { RouteLoadingState } from "../../components/RouteState";
 import { Screen } from "../../components/Screen";
@@ -45,6 +46,7 @@ const PERMISSION = {
   viewCustomers: "view:customers",
   editVehicles: "edit:vehicles",
   approveRequests: "approve:requests",
+  confirmFinanceDisbursement: "confirm:finance_disbursement",
 } as const;
 
 type DetailTab =
@@ -64,9 +66,18 @@ type EditableLandedItem = {
   label: string;
   amount: string;
   paymentMethod: MobileLandedCostPaymentMethod;
+  bankAccountId?: string;
 };
 
+const landedMethodUsesBank = (method: MobileLandedCostPaymentMethod) =>
+  method === "BANK_TRANSFER" || method === "CARD" || method === "CHEQUE";
+
 let landedItemKeyCounter = 0;
+
+/** SCRUM-469: an unset or empty selection is NOT a chosen method. */
+function isChosenMethod<M extends string>(method: M | "" | null | undefined): method is M {
+  return typeof method === "string" && method !== "";
+}
 
 function nextLandedItemKey(): string {
   landedItemKeyCounter += 1;
@@ -157,6 +168,9 @@ function VehicleDetailContent({
   const can = (permission: string) => permissions.includes(permission);
   const canEdit = can(PERMISSION.editVehicles);
   const canResolveDeposits = can(PERMISSION.approveRequests);
+  // A deposit taken at reservation is money in hand; only a manager or
+  // accountant records it (SCRUM-444). Reserving with no deposit is unchanged.
+  const canRecordDeposit = can(PERMISSION.confirmFinanceDisbursement);
 
   const tabs: Array<{ label: string; value: DetailTab }> = [];
   if (can(PERMISSION.viewInfo)) tabs.push({ value: "overview", label: locale === "ar" ? "نظرة عامة" : "Overview" });
@@ -187,6 +201,11 @@ function VehicleDetailContent({
     api.vehicles.getLandedCosts,
     scopedArgs && activeTab === "costs" ? scopedArgs : "skip",
   );
+  const landedBankOptions = useQuery(
+    api.vehicles.listAcquisitionBankOptions,
+    canQuery && orgId && canEdit && activeTab === "costs" && vehicle?.sourceType !== "SOURCED"
+      ? { orgId, purpose: "EDIT" } : "skip",
+  );
   const pricingHistory = useQuery(
     api.vehicles.getPricingHistory,
     scopedArgs && activeTab === "pricing" ? scopedArgs : "skip",
@@ -212,20 +231,63 @@ function VehicleDetailContent({
 
   const releaseDeposit = useMutation(api.deposits.release);
   const commandId = useCommandIdentity();
+  // SCRUM-469 F1: the identity (resolution + METHOD + intent) of a deposit payout
+  // that may have committed, per deposit. Kept until a CONFIRMED success or an
+  // explicit dismissal — not by the method picker clearing or the generation
+  // moving — so a different method chosen afterwards can never mint a second key
+  // for what may be the same money. It lives and dies with this screen instance
+  // (a new one is opened per vehicle), exactly like `commandId`. Dismissal also
+  // RETIRES the recorded intent's key: otherwise resubmitting the same method
+  // at a stale generation rebuilds the same intent and replays the earlier result.
+  // SCRUM-530 F1: `uncertain` is set once any attempt under the record had an
+  // unknown outcome; from then on only success or dismissal retires it.
+  const pendingPayoutsRef = useRef<
+    Map<string, { resolution: "REFUNDED" | "FORFEITED"; method: string; bankAccountId?: string; intent: string; uncertain?: boolean }>
+  >(
+    new Map(),
+  );
   const upsertLandedCosts = useMutation(api.vehicles.upsertLandedCosts);
   const createReservation = useMutation(api.vehicles.createReservation);
   // Minted at the user-intent boundary and held across attempts — with a
   // deposit this books real customer money.
-  const reservationKeyRef = useRef<string | null>(null);
+  // Per vehicle, cleared only by a CONFIRMED success: changing vehicle or
+  // leaving the tab is not confirmation of an attempt that may have committed.
+  const reservationAttemptsRef = useRef<ReservationAttempt[]>([]);
   const releaseReservation = useMutation(api.vehicles.releaseReservation);
   const archiveVehicle = useMutation(api.vehicles.softDelete);
 
   const [releasingDepositId, setReleasingDepositId] = useState<string | null>(null);
-  const [refundMethodByDeposit, setRefundMethodByDeposit] = useState<Record<string, MobileDepositMethod>>({});
+  // SCRUM-469: a refund method belongs to ONE payout. It is stored with the
+  // payout generation (`releaseCount`) it was chosen for, so once a partial
+  // payout confirms and the generation advances the choice no longer applies.
+  const [refundChoiceByDeposit, setRefundChoiceByDeposit] = useState<
+    Record<string, { method: MobileDepositMethod; bankAccountId?: string; generation: number }>
+  >({});
+  const refundBankOptions = useQuery(api.deposits.listRefundBankOptions,
+    canQuery && orgId && canResolveDeposits && activeTab === "overview" &&
+      Object.values(refundChoiceByDeposit).some((choice) => choice.method !== "CASH")
+      ? { orgId } : "skip");
+  const refundMethodFor = (deposit: { _id: string; releaseCount?: number }): MobileDepositMethod | undefined => {
+    const choice = refundChoiceByDeposit[deposit._id];
+    return choice && choice.generation === (deposit.releaseCount ?? 0) ? choice.method : undefined;
+  };
   const [landedItems, setLandedItems] = useState<EditableLandedItem[]>([]);
+  const hasLegacyUnattributedBank = vehicle?.sourceType !== "SOURCED" && !!landedCosts?.items.some((item) =>
+    item.amount !== 0 && item.paymentMethod && landedMethodUsesBank(item.paymentMethod) && !item.bankAccountId);
+  const hasUnselectedLandedBank = vehicle?.sourceType !== "SOURCED" && landedItems.some((item) =>
+    (parseOptionalNumber(item.amount) ?? 0) !== 0 && landedMethodUsesBank(item.paymentMethod) &&
+    !landedBankOptions?.banks?.some((bank) => bank._id === item.bankAccountId));
   const [savingCosts, setSavingCosts] = useState(false);
   const [reservationCustomerId, setReservationCustomerId] = useState("");
   const [reservationDeposit, setReservationDeposit] = useState("");
+  const [reservationMethod, setReservationMethod] = useState("");
+  const [reservationBankAccountId, setReservationBankAccountId] = useState("");
+  const reservationNeedsBank = parseOptionalNumber(reservationDeposit) !== undefined &&
+    (reservationMethod === "BANK_TRANSFER" || reservationMethod === "CARD");
+  const receiptBankOptions = useQuery(api.deposits.listReceiptBankOptions,
+    canQuery && orgId && canRecordDeposit && reservationNeedsBank ? { orgId } : "skip");
+  const reservationBankReady = !reservationNeedsBank ||
+    (receiptBankOptions?.banks.some((bank) => bank._id === reservationBankAccountId) ?? false);
   const [reservationHoldDays, setReservationHoldDays] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
 
@@ -237,6 +299,7 @@ function VehicleDetailContent({
           label: item.label,
           amount: String(item.amount),
           paymentMethod: item.paymentMethod ?? "CASH",
+          bankAccountId: item.bankAccountId,
         })),
       );
     } else if (landedCosts === null) {
@@ -247,8 +310,10 @@ function VehicleDetailContent({
   useEffect(() => {
     setReservationCustomerId("");
     setReservationDeposit("");
+    setReservationMethod("");
+    setReservationBankAccountId("");
     setReservationHoldDays("");
-    setRefundMethodByDeposit({});
+    setRefundChoiceByDeposit({});
   }, [vehicleId]);
 
   const paymentMethodOptions: Array<{ label: string; value: MobileLandedCostPaymentMethod }> = [
@@ -282,8 +347,68 @@ function VehicleDetailContent({
     depositId: string,
     resolution: "REFUNDED" | "FORFEITED",
     observedReleaseCount: number,
+    // Set only by the reconciliation notice's retry: the RECORDED attempt's own
+    // method, not whatever the picker holds now.
+    recordedMethod?: string,
+    recordedBankAccountId?: string,
+    isRetry = false,
   ) {
     if (!orgId) return;
+    // SCRUM-469: no default. A refund with no chosen method is refused here
+    // BEFORE the busy flag is raised (an early return after it would leave the
+    // row disabled forever), and the server refuses it too.
+    const chosenMethod =
+      (recordedMethod as MobileDepositMethod | undefined) ??
+      refundMethodFor({ _id: depositId, releaseCount: observedReleaseCount });
+    if (resolution === "REFUNDED" && !isChosenMethod(chosenMethod)) return;
+    const method = resolution === "REFUNDED" ? chosenMethod : "NONE";
+    const selectedBank = recordedBankAccountId ?? refundChoiceByDeposit[depositId]?.bankAccountId;
+    const bankAccountId = resolution === "REFUNDED" && method !== "CASH" ? selectedBank : undefined;
+    if (resolution === "REFUNDED" && method !== "CASH" &&
+        !refundBankOptions?.banks?.some((bank) => bank._id === bankAccountId) && !isRetry) return;
+    const pendingPayout = pendingPayoutsRef.current.get(depositId);
+    if (pendingPayout && (pendingPayout.resolution !== resolution || pendingPayout.method !== method ||
+        pendingPayout.bankAccountId !== bankAccountId)) {
+      // A DIFFERENT decision than an earlier attempt that never confirmed: do not
+      // send it (it would mint a new key and could pay out twice). Tell the
+      // operator to reconcile: retry the recorded attempt, or dismiss it.
+      const attemptLabel =
+        pendingPayout.resolution === "FORFEITED"
+          ? locale === "ar" ? "مصادرة" : "Forfeit"
+          : (paymentMethodOptions.find((option) => option.value === pendingPayout.method)?.label ?? pendingPayout.method);
+      Alert.alert(
+        locale === "ar"
+          ? "قد تكون دفعة سابقة لهذا العربون قد نُفذت بالفعل."
+          : "An earlier payout for this deposit may already have gone through.",
+        locale === "ar"
+          ? `تحقق أولاً من سجل الرد لهذا العربون. المحاولة السابقة: ${attemptLabel}`
+          : `Check this deposit's refund history first. Earlier attempt: ${attemptLabel}`,
+        [
+          { text: locale === "ar" ? "إغلاق" : "Close", style: "cancel" },
+          {
+            text: locale === "ar" ? "إعادة الدفعة السابقة" : "Retry the earlier payout",
+            onPress: () =>
+              void handleReleaseDeposit(
+                depositId,
+                pendingPayout.resolution,
+                observedReleaseCount,
+                pendingPayout.resolution === "REFUNDED" ? pendingPayout.method : undefined,
+                pendingPayout.bankAccountId,
+                true,
+              ),
+          },
+          {
+            text: locale === "ar" ? "لم تُنفذ - تجاهل" : "It did not go through - dismiss",
+            style: "destructive",
+            onPress: () => {
+              commandId.retire(pendingPayout.intent);
+              pendingPayoutsRef.current.delete(depositId);
+            },
+          },
+        ],
+      );
+      return;
+    }
     setReleasingDepositId(depositId);
     // SCRUM-313 — a GENERATION-AWARE retained identity, mirroring the web caller
     // in `components/vehicles/VehicleDetailsDialog.tsx`, which carries the full
@@ -303,18 +428,36 @@ function VehicleDetailContent({
     //
     // The refund method is part of the decision, not presentation: refunding to
     // CASH and to BANK_TRANSFER must not share one identity.
-    const method = resolution === "REFUNDED" ? (refundMethodByDeposit[depositId] ?? "CASH") : "NONE";
-    const intent = `release-deposit:${String(depositId)}:${resolution}:${method}:gen${observedReleaseCount}`;
+    // The intent is the one recorded with the FIRST attempt, so a retry after the
+    // generation moved is still that attempt and not a new command.
+    const intent =
+      pendingPayout?.intent ??
+      `release-deposit:${String(depositId)}:${resolution}:${method}:${bankAccountId ?? "none"}:gen${observedReleaseCount}`;
+    if (!pendingPayout) pendingPayoutsRef.current.set(depositId, { resolution, method: String(method), bankAccountId, intent });
+    // A retry of an attempt that never confirmed: its outcome is unknown.
+    else pendingPayout.uncertain = true;
+    const settle = () => {
+      commandId.retire(intent);
+      pendingPayoutsRef.current.delete(depositId);
+    };
     try {
       await releaseDeposit({
         orgId,
         depositId,
         resolution,
-        refundMethod: resolution === "REFUNDED" ? (refundMethodByDeposit[depositId] ?? "CASH") : undefined,
+        refundMethod: resolution === "REFUNDED" ? chosenMethod : undefined,
+        bankAccountId,
         idempotencyKey: commandId.for(intent),
       });
-      commandId.retire(intent);
+      settle();
     } catch (error) {
+      // SCRUM-530: only a definite refusal of the FIRST attempt settles. Any other error, or a
+      // refusal once an earlier attempt had an unknown outcome, may have committed: keep both.
+      const entry = pendingPayoutsRef.current.get(depositId);
+      if (entry?.intent === intent) {
+        if (isConvexError(error) && !entry.uncertain) settle();
+        else entry.uncertain = true;
+      }
       reportError("Mobile deposit release failed", error);
     } finally {
       setReleasingDepositId(null);
@@ -331,6 +474,11 @@ function VehicleDetailContent({
     // has already taken is not the generation they decided against.
     observedReleaseCount: number,
   ) {
+    const choice = refundChoiceByDeposit[depositId];
+    const selectedMethod = resolution === "REFUNDED" && choice?.generation === observedReleaseCount
+      ? choice.method : undefined;
+    const selectedBank = resolution === "REFUNDED" && choice?.generation === observedReleaseCount
+      ? choice.bankAccountId : undefined;
     const actionLabel =
       resolution === "REFUNDED"
         ? locale === "ar" ? "استرداد" : "Refund"
@@ -345,19 +493,21 @@ function VehicleDetailContent({
         {
           text: actionLabel,
           style: resolution === "FORFEITED" ? "destructive" : "default",
-          onPress: () => void handleReleaseDeposit(depositId, resolution, observedReleaseCount),
+          onPress: () => void handleReleaseDeposit(depositId, resolution, observedReleaseCount,
+            selectedMethod, selectedBank),
         },
       ],
     );
   }
 
   async function saveLandedCosts() {
-    if (!orgId || !vehicleId) return;
+    if (!orgId || !vehicleId || hasLegacyUnattributedBank || hasUnselectedLandedBank || landedBankOptions?.truncated) return;
     const items = landedItems
       .map((item) => ({
         label: item.label.trim(),
         amount: parseOptionalNumber(item.amount) ?? 0,
         paymentMethod: item.paymentMethod,
+        bankAccountId: item.bankAccountId,
       }))
       .filter((item) => item.label.length > 0);
     setSavingCosts(true);
@@ -372,27 +522,49 @@ function VehicleDetailContent({
   }
 
   async function handleCreateReservation() {
-    if (!orgId || !vehicleId || !reservationCustomerId) return;
+    if (!orgId || !vehicleId || !reservationCustomerId || !reservationBankReady) return;
     const holdDays = parseOptionalNumber(reservationHoldDays);
     setSavingReservation(true);
     try {
-      reservationKeyRef.current ??= `vehicle-reservation:${crypto.randomUUID()}`;
+      const attempts = reservationAttemptsRef.current;
+      const idempotencyKey = reservationAttemptKey(attempts, vehicleId);
+      const expiresAt = reservationAttemptExpiry(
+        attempts,
+        vehicleId, holdDays,
+      );
       await createReservation({
-        idempotencyKey: reservationKeyRef.current,
+        idempotencyKey,
         orgId,
         vehicleId,
         customerId: reservationCustomerId,
         depositAmount: parseOptionalNumber(reservationDeposit),
-        expiresAt: holdDays !== undefined && holdDays > 0 ? Date.now() + holdDays * 24 * 60 * 60 * 1000 : undefined,
+        depositMethod: parseOptionalNumber(reservationDeposit) !== undefined ? (reservationMethod as "CASH" | "BANK_TRANSFER" | "CARD" | "CHEQUE") : undefined,
+        depositBankAccountId: parseOptionalNumber(reservationDeposit) !== undefined && reservationNeedsBank
+          ? reservationBankAccountId : undefined,
+        expiresAt,
       });
-      // Only a SUCCESS retires the identity.
-      reservationKeyRef.current = null;
+      // Only a confirmed success retires the attempt.
+      retireReservationAttempt(attempts, vehicleId);
       setReservationCustomerId("");
       setReservationDeposit("");
+      setReservationMethod("");
+      setReservationBankAccountId("");
       setReservationHoldDays("");
       Alert.alert(locale === "ar" ? "تم إنشاء الحجز." : "Reservation created.");
     } catch (error) {
-      reportError("Mobile reservation create failed", error);
+      // A changed request may conflict with an earlier attempt that committed.
+      // Explain how to reconcile it before submitting again.
+      const message = error instanceof Error ? error.message : "";
+      const data = typeof (error as { data?: unknown } | null)?.data === "string" ? (error as { data: string }).data : "";
+      if ((message + data).includes("Idempotency key reused with different request content")) {
+        Alert.alert(
+          locale === "ar"
+            ? "ربما تم إنشاء هذا الحجز في محاولة سابقة. راجع حجوزات السيارة أو أعد إدخال العميل والعربون وطريقة الدفع ومدة الحجز كما كانت."
+            : "An earlier attempt to create this reservation may already have gone through. Check the vehicle's reservations, or re-enter the same customer, deposit, payment method and hold days.",
+        );
+      } else {
+        reportError("Mobile reservation create failed", error);
+      }
     } finally {
       setSavingReservation(false);
     }
@@ -558,18 +730,56 @@ function VehicleDetailContent({
                     <>
                       <SelectField
                         label={locale === "ar" ? "طريقة الاسترداد" : "Refund method"}
-                        value={refundMethodByDeposit[deposit._id] ?? "CASH"}
+                        value={refundMethodFor(deposit) ?? ""}
                         options={paymentMethodOptions}
                         onChange={(method) =>
-                          setRefundMethodByDeposit((prev) => ({
+                          setRefundChoiceByDeposit((prev) => ({
                             ...prev,
-                            [deposit._id]: method as MobileDepositMethod,
+                            [deposit._id]: {
+                              method: method as MobileDepositMethod,
+                              bankAccountId: undefined,
+                              generation: deposit.releaseCount ?? 0,
+                            },
                           }))
                         }
                       />
+                      {refundMethodFor(deposit) && refundMethodFor(deposit) !== "CASH" ? (
+                        <>
+                        <SelectField
+                          label={locale === "ar" ? "حساب البنك الذي سيُدفع منه الاسترداد" : "Refund bank account"}
+                          value={refundChoiceByDeposit[deposit._id]?.bankAccountId ?? ""}
+                          options={(refundBankOptions?.banks ?? []).map((bank) => ({
+                            value: bank._id, label: `${bank.name} · ${bank.currency}`,
+                          }))}
+                          onChange={(bankAccountId) => setRefundChoiceByDeposit((previous) => ({
+                            ...previous,
+                            [deposit._id]: { method: refundMethodFor(deposit)!, bankAccountId,
+                              generation: deposit.releaseCount ?? 0 },
+                          }))}
+                        />
+                        {refundBankOptions?.truncated ? (
+                          <Text style={styles.mutedText}>{locale === "ar"
+                            ? "قائمة البنوك كبيرة جداً. اطلب من المسؤول تقليل البنوك النشطة."
+                            : "Too many active banks to list. Ask an administrator to reduce the active bank list."}</Text>
+                        ) : refundBankOptions && refundBankOptions.banks.length === 0 ? (
+                          <Text style={styles.mutedText}>{locale === "ar"
+                            ? "لا يوجد حساب بنك نشط بهذه العملة."
+                            : "No active bank account is available in this currency."}</Text>
+                        ) : null}
+                        </>
+                      ) : null}
+                      {!isChosenMethod(refundMethodFor(deposit)) ? (
+                        <Text accessibilityRole="summary" style={styles.mutedText}>
+                          {locale === "ar"
+                            ? "اختر طريقة الاسترداد لتتمكن من استرداد العربون."
+                            : "Choose the refund method to refund this deposit."}
+                        </Text>
+                      ) : null}
                       <View style={styles.cardActions}>
                         <PrimaryButton
-                          disabled={releasingDepositId === deposit._id}
+                          disabled={releasingDepositId === deposit._id || !isChosenMethod(refundMethodFor(deposit)) ||
+                            (refundMethodFor(deposit) !== "CASH" &&
+                              !refundBankOptions?.banks?.some((bank) => bank._id === refundChoiceByDeposit[deposit._id]?.bankAccountId))}
                           label={locale === "ar" ? "استرداد" : "Refund"}
                           tone="muted"
                           onPress={() =>
@@ -791,6 +1001,13 @@ function VehicleDetailContent({
         {activeTab === "costs" ? (
           <View style={styles.detailSection}>
             <Text style={styles.sectionTitle}>{locale === "ar" ? "تفصيل التكلفة الكلية" : "Landed cost breakdown"}</Text>
+            {hasLegacyUnattributedBank ? (
+              <Text style={styles.mutedText} accessibilityRole="alert">
+                {locale === "ar"
+                  ? "توجد تكلفة سابقة دُفعت عبر البنك دون تسجيل الحساب الفعلي. يجب أن تراجع المالية الدفعة الأصلية قبل التعديل."
+                  : "An earlier bank-funded cost has no recorded physical bank. Finance must review its original payment before editing."}
+              </Text>
+            ) : null}
             {landedCosts === undefined ? (
               <Text style={styles.mutedText}>{loadingLabel}</Text>
             ) : (
@@ -803,7 +1020,7 @@ function VehicleDetailContent({
                       <FormField
                         label={locale === "ar" ? "البند" : "Item"}
                         value={item.label}
-                        onChangeText={(label) =>
+                        onChangeText={(label) => !hasLegacyUnattributedBank &&
                           setLandedItems((items) =>
                             items.map((current, currentIndex) => (currentIndex === index ? { ...current, label } : current)),
                           )
@@ -813,7 +1030,7 @@ function VehicleDetailContent({
                         keyboardType="numeric"
                         label={locale === "ar" ? "المبلغ" : "Amount"}
                         value={item.amount}
-                        onChangeText={(amount) =>
+                        onChangeText={(amount) => !hasLegacyUnattributedBank &&
                           setLandedItems((items) =>
                             items.map((current, currentIndex) => (currentIndex === index ? { ...current, amount } : current)),
                           )
@@ -823,17 +1040,28 @@ function VehicleDetailContent({
                         label={locale === "ar" ? "طريقة الدفع" : "Payment method"}
                         value={item.paymentMethod}
                         options={paymentMethodOptions}
-                        onChange={(method) =>
+                        onChange={(method) => !hasLegacyUnattributedBank &&
                           setLandedItems((items) =>
                             items.map((current, currentIndex) =>
                               currentIndex === index
-                                ? { ...current, paymentMethod: method as MobileLandedCostPaymentMethod }
+                                ? { ...current, paymentMethod: method as MobileLandedCostPaymentMethod, bankAccountId: undefined }
                                 : current,
                             ),
                           )
                         }
                       />
-                      {canEdit ? (
+                      {landedMethodUsesBank(item.paymentMethod) && vehicle?.sourceType !== "SOURCED" ? (
+                        <SelectField
+                          label={locale === "ar" ? "الحساب المصرفي المدفوع منه" : "Bank account paid from"}
+                          value={landedBankOptions?.banks?.some((bank) => bank._id === item.bankAccountId) ? item.bankAccountId ?? "" : ""}
+                          options={(landedBankOptions?.banks ?? []).map((bank) => ({ value: bank._id, label: `${bank.name} · ${bank.currency}` }))}
+                          onChange={(bankAccountId) => {
+                            if (!hasLegacyUnattributedBank) setLandedItems((items) => items.map((current, currentIndex) =>
+                              currentIndex === index ? { ...current, bankAccountId: bankAccountId || undefined } : current));
+                          }}
+                        />
+                      ) : null}
+                      {canEdit && !hasLegacyUnattributedBank ? (
                         <PrimaryButton
                           label={locale === "ar" ? "إزالة" : "Remove"}
                           tone="danger"
@@ -854,11 +1082,18 @@ function VehicleDetailContent({
                     )}
                   </Text>
                 </View>
+                {landedBankOptions?.truncated ? (
+                  <Text style={styles.mutedText}>{locale === "ar" ? "عدد الحسابات المصرفية أكبر من أن يُعرض هنا. عطّل الحسابات غير المستخدمة قبل الحفظ." : "Too many active bank accounts to list. Deactivate unused accounts before saving."}</Text>
+                ) : null}
+                {landedBankOptions && !landedBankOptions.truncated && !landedBankOptions.banks?.length && hasUnselectedLandedBank ? (
+                  <Text style={styles.mutedText}>{locale === "ar" ? "لا يوجد حساب مصرفي نشط بهذه العملة." : "No active bank account is available in this currency."}</Text>
+                ) : null}
                 {canEdit ? (
                   <View style={styles.cardActions}>
                     <PrimaryButton
                       label={locale === "ar" ? "إضافة بند" : "Add item"}
                       tone="muted"
+                      disabled={hasLegacyUnattributedBank}
                       onPress={() =>
                         setLandedItems((items) => [
                           ...items,
@@ -867,7 +1102,7 @@ function VehicleDetailContent({
                       }
                     />
                     <PrimaryButton
-                      disabled={savingCosts}
+                      disabled={savingCosts || hasLegacyUnattributedBank || hasUnselectedLandedBank || landedBankOptions?.truncated}
                       label={savingCosts ? (locale === "ar" ? "جاري الحفظ..." : "Saving...") : (locale === "ar" ? "حفظ التكلفة" : "Save landed cost")}
                       onPress={saveLandedCosts}
                     />
@@ -906,10 +1141,8 @@ function VehicleDetailContent({
 
         {activeTab === "holds" ? (
           <View style={styles.detailSection}>
-            {/* Mirrors the web dialog: a SOURCING special-order car is exactly
-                what a dealer reserves for a customer, and a RESERVED one is
-                already deposit-held. Gating on AVAILABLE alone made the
-                sourced-reservation path unreachable on mobile too. */}
+            {/* Match web: allow sourced cars and cars already held by a deposit,
+                as well as available inventory. */}
             {canEdit &&
               can(PERMISSION.viewCustomers) &&
               ["AVAILABLE", "SOURCING", "RESERVED"].includes(vehicle.status) ? (
@@ -927,6 +1160,38 @@ function VehicleDetailContent({
                   value={reservationDeposit}
                   onChangeText={setReservationDeposit}
                 />
+                {parseOptionalNumber(reservationDeposit) !== undefined ? (
+                  canRecordDeposit ? (
+                    <SelectField
+                      label={locale === "ar" ? "طريقة استلام العربون" : "How was the deposit received?"}
+                      value={reservationMethod}
+                      options={[
+                        { label: locale === "ar" ? "نقداً" : "Cash", value: "CASH" },
+                        { label: locale === "ar" ? "تحويل بنكي" : "Bank transfer", value: "BANK_TRANSFER" },
+                        { label: locale === "ar" ? "بطاقة" : "Card", value: "CARD" },
+                        { label: locale === "ar" ? "شيك" : "Cheque", value: "CHEQUE" },
+                      ]}
+                      onChange={(method) => { setReservationMethod(method); setReservationBankAccountId(""); }}
+                    />
+                  ) : (
+                    <Text style={styles.mutedText}>
+                      {locale === "ar"
+                        ? "العربون عند الحجز مبلغ مستلم، لذا لا يسجّله إلا المدير أو المحاسب. امسح العربون للحجز بدونه، أو اطلب من المدير أو المحاسب."
+                        : "A deposit taken at reservation is money in hand, so only a manager or accountant can record it. Clear the deposit to reserve without one, or ask a manager or accountant."}
+                    </Text>
+                  )
+                ) : null}
+                {parseOptionalNumber(reservationDeposit) !== undefined && canRecordDeposit && reservationNeedsBank && (
+                  <SelectField
+                    label={locale === "ar" ? "البنك الذي استلم العربون" : "Bank that received the deposit"}
+                    value={receiptBankOptions?.banks.some((bank) => bank._id === reservationBankAccountId) ? reservationBankAccountId : ""}
+                    options={(receiptBankOptions?.banks ?? []).map((bank) => ({ label: `${bank.name} · ${bank.currency}`, value: bank._id }))}
+                    onChange={setReservationBankAccountId}
+                  />
+                )}
+                {reservationNeedsBank && receiptBankOptions?.truncated && (
+                  <Text style={styles.mutedText}>{locale === "ar" ? "قائمة البنوك كبيرة جداً؛ اطلب مساعدة المسؤول." : "Too many banks to choose from; ask an administrator."}</Text>
+                )}
                 <FormField
                   keyboardType="numeric"
                   label={locale === "ar" ? "مدة الحجز بالأيام (اختياري)" : "Hold days (optional)"}
@@ -935,7 +1200,12 @@ function VehicleDetailContent({
                   onChangeText={setReservationHoldDays}
                 />
                 <PrimaryButton
-                  disabled={savingReservation || !reservationCustomerId}
+                  disabled={
+                    savingReservation ||
+                    !reservationCustomerId ||
+                    (parseOptionalNumber(reservationDeposit) !== undefined &&
+                      (!canRecordDeposit || !reservationMethod || !reservationBankReady))
+                  }
                   label={savingReservation ? (locale === "ar" ? "جاري الحفظ..." : "Saving...") : (locale === "ar" ? "إنشاء الحجز" : "Create reservation")}
                   onPress={handleCreateReservation}
                 />
@@ -978,10 +1248,8 @@ function VehicleDetailContent({
                       {reservation.releasedByName ? ` · ${reservation.releasedByName}` : ""}
                     </Text>
                   ) : null}
-                  {/* Deposit-origin holds are resolved from the deposits flow,
-                      which decides refund vs forfeit. Releasing one here would
-                      pass a `deposits` id to a mutation that validates it as a
-                      `vehicleReservations` id and always fails. */}
+                  {/* The Deposits flow handles refund or forfeit. The reservation
+                      mutation accepts only vehicleReservations IDs. */}
                   {reservation.origin === "DEPOSIT" ? (
                     <Text style={styles.recordMeta}>
                       {locale === "ar"

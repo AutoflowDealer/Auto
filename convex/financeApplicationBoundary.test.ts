@@ -56,8 +56,8 @@
  * Every sentinel below is a value that appears nowhere else in the fixture, so
  * a hit is always this deal's protected figure and never a coincidence.
  */
-import { describe, expect, test } from "vitest";
-import { convexTestWithComponents } from "../test-utils/convexTest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { convexTestWithComponents, legacyFinancingMinor } from "../test-utils/convexTest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
@@ -460,6 +460,16 @@ async function allDoors(seeded: Seeded, caller: Caller) {
     await call("applications.handoverStamp", () =>
       caller.query(api.applications.handoverStamp, { orgId, applicationId })
     ),
+    // SCRUM-407's automatic closing readiness: its reasons and figures are
+    // money-tier only, so it is swept like every other door.
+    await call("applications.getClosingReadiness", () =>
+      caller.query(api.applications.getClosingReadiness, { orgId, applicationId })
+    ),
+    // SCRUM-54's receipt-bank picker: bank ids/names only, but it is a public
+    // application query, so it is swept like every other door.
+    await call("applications.listDisbursementBankOptions", () =>
+      caller.query(api.applications.listDisbursementBankOptions, { orgId, applicationId })
+    ),
     await call("financingEconomics.getEconomics", () =>
       caller.query(api.financingEconomics.getEconomics, { orgId, applicationId })
     ),
@@ -468,6 +478,12 @@ async function allDoors(seeded: Seeded, caller: Caller) {
     ),
     await call("financingEconomics.suggestQuotationForApplication", () =>
       caller.query(api.financingEconomics.suggestQuotationForApplication, { orgId, applicationId })
+    ),
+    // SCRUM-766 PR-C: the dialog's supplier-concession basis. Finance-only by
+    // its own gate; swept like every other public application query so a
+    // caller below the finance tier is shown to receive a refusal, not a figure.
+    await call("financingEconomics.supplierConcessionBasis", () =>
+      caller.query(api.financingEconomics.supplierConcessionBasis, { orgId, applicationId })
     ),
     /**
      * Deliberately NOT called with this deal's sentinels.
@@ -487,6 +503,20 @@ async function allDoors(seeded: Seeded, caller: Caller) {
         customerFirstPaymentMinor: 0,
       })
     ),
+    /**
+     * SCRUM-404's creation-time preview, on this deal's own quote. It reads the
+     * QUOTE and its company, never the application, so none of the row's
+     * sentinels are among its inputs — a hit here would still be a leak.
+     */
+    await call("financingEconomics.previewCreationQuotation", async () => {
+      const quoteId = await seeded.t.run(
+        async (ctx) => (await ctx.db.get(applicationId))!.quoteId
+      );
+      return await caller.query(api.financingEconomics.previewCreationQuotation, {
+        orgId,
+        quoteId,
+      });
+    }),
   ];
 
   const publicQueriesOf = (module: string, mod: Record<string, unknown>) =>
@@ -538,6 +568,110 @@ async function assertCalculatorLive(seeded: Seeded) {
 }
 
 describe("the finance-application read boundary (SCRUM-117)", () => {
+  /**
+   * Deterministic system time fixture to prevent millisecond timestamp collisions
+   * with numeric sentinels.
+   *
+   * Measured CI defect (run 41214612992, 2026-10-31 15:30:06.011Z = 1793460606011):
+   * When Date.now() / _creationTime hit 1793460606011, the numeric string contained
+   * substring "606011", colliding with SENTINEL.customerShare (606_011) across
+   * every response that returned a row timestamp, falsely failing slice 2.
+   * Setting a deterministic fixture timestamp where no sentinel is a substring
+   * eliminates false-positive timestamp collisions while keeping whole-response
+   * scanning 100% strict.
+   */
+  const DETERMINISTIC_FIXTURE_TIME = new Date("2026-01-01T00:00:00.000Z");
+
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(DETERMINISTIC_FIXTURE_TIME);
+  });
+
+  afterAll(() => {
+    vi.useRealTimers();
+  });
+
+  test("offending clock reproduction (1793460606011) and leak mutation detection", async () => {
+    // 1. Offending clock reproduction: set time to exact failing millisecond
+    vi.setSystemTime(new Date("2026-10-31T15:30:06.011Z"));
+    try {
+      expect(Date.now()).toBe(1793460606011);
+      expect(String(Date.now())).toContain(String(SENTINEL.customerShare));
+
+      const seeded = await seedSentinelDeal("clockRepro");
+      const caller = await seeded.asRole(templateFor("SALES"));
+      const doors = await allDoors(seeded, caller);
+
+      // Reproduces the exact 5 doors reporting 'leaks 606011' from CI run 41214612992
+      const hits = scan(doors, [String(SENTINEL.customerShare)]);
+      expect(hits.sort()).toEqual([
+        "applications.dealCockpit leaks 606011",
+        "applications.get leaks 606011",
+        "applications.list leaks 606011",
+        "financingEconomics.getEconomics leaks 606011",
+        "financingEconomics.listNeedingReconciliation leaks 606011",
+      ]);
+
+      // Prove that all matches are purely timestamp properties and NOT actual protected economic fields
+      for (const [name, response] of doors) {
+        if (!hits.some((h) => h.startsWith(name))) continue;
+        const matchingPaths: string[] = [];
+        const inspectObj = (obj: unknown, path = ""): void => {
+          if (obj === null || obj === undefined) return;
+          if (typeof obj === "number" || typeof obj === "string") {
+            if (String(obj).includes(String(SENTINEL.customerShare))) {
+              matchingPaths.push(path);
+            }
+          } else if (Array.isArray(obj)) {
+            obj.forEach((item, idx) => inspectObj(item, `${path}[${idx}]`));
+          } else if (typeof obj === "object") {
+            for (const [k, v] of Object.entries(obj)) {
+              inspectObj(v, path ? `${path}.${k}` : k);
+            }
+          }
+        };
+        inspectObj(response);
+        // Every match path must be a timestamp field (_creationTime, createdAt, updatedAt, or changedAt)
+        expect(matchingPaths.length).toBeGreaterThan(0);
+        for (const p of matchingPaths) {
+          expect(p).toMatch(/(?:_creationTime|createdAt|updatedAt|changedAt)$/);
+        }
+      }
+    } finally {
+      // Restore deterministic fixture time
+      vi.setSystemTime(DETERMINISTIC_FIXTURE_TIME);
+    }
+
+    // 2. Under deterministic fixture time, identical doors yield clean zero-leak verdict
+    const cleanSeeded = await seedSentinelDeal("cleanClock");
+    const cleanCaller = await cleanSeeded.asRole(templateFor("SALES"));
+    const cleanDoors = await allDoors(cleanSeeded, cleanCaller);
+    expect(
+      scan(cleanDoors, [
+        ...FINANCE_ONLY_SENTINELS,
+        ...APPROVAL_SENTINELS,
+        ...GAP_ALLOCATION_SENTINELS,
+        ...DISBURSEMENT_SENTINELS,
+      ])
+    ).toEqual([]);
+
+    // 3. Mutation control: real protected-value leak is STILL detected even under deterministic clock
+    const mutatedDoors: Array<[string, unknown]> = cleanDoors.map(([name, resp]) => {
+      if (name === "applications.get") {
+        return [
+          name,
+          {
+            ...(resp as Record<string, unknown>),
+            customerGapShareMinor: SENTINEL.customerShare,
+          },
+        ];
+      }
+      return [name, resp];
+    });
+    expect(scan(mutatedDoors, [String(SENTINEL.customerShare)])).toEqual([
+      "applications.get leaks 606011",
+    ]);
+  });
   test("the calculator's stored-row branch is live in this fixture", async () => {
     await assertCalculatorLive(await seedSentinelDeal("calcLive"));
   });
@@ -685,7 +819,6 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
     for (const sentinel of [
       ...QUOTATION_SENTINELS,
       ...APPROVAL_SENTINELS,
-      ...GAP_ALLOCATION_SENTINELS,
       ...DISBURSEMENT_SENTINELS,
     ]) {
       expect(`MANAGER sees ${sentinel}: ${serialized.includes(sentinel)}`).toBe(
@@ -695,8 +828,10 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
     // RULED ACCEPTED, stated as an assertion rather than left implicit.
     expect(SENTINEL.quotation - SENTINEL.approved).toBe(SENTINEL.rawGap);
 
-    // The accounting economics remain shut for the same caller.
-    expect(scan(doors, FINANCE_ONLY_SENTINELS)).toEqual([]);
+    // The accounting economics remain shut for the same caller - and, since
+    // SCRUM-766 (ruling 8), so do the shortfall shares and how they are paid:
+    // they split the NET shortfall, which is an accounting figure.
+    expect(scan(doors, [...FINANCE_ONLY_SENTINELS, ...GAP_ALLOCATION_SENTINELS])).toEqual([]);
   });
 
   /**
@@ -721,6 +856,28 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
     // No quotation authority, so no quotation - the gap subtraction is not
     // available to this role in either direction.
     expect(scan(doors, QUOTATION_SENTINELS)).toEqual([]);
+  });
+
+  /**
+   * SCRUM-239: `disbursementVersion` is the counter the confirmer must echo back
+   * to `confirmDisbursement`. It is projected in the DISBURSEMENT_WORKFLOW tier
+   * so the default MANAGER (confirm, no view:finance) observes it; a caller with
+   * neither permission does not.
+   */
+  test("disbursementVersion reaches the default MANAGER and not the default SALES", async () => {
+    const seeded = await seedSentinelDeal("dvTier");
+    await seeded.t.run((ctx) => ctx.db.patch(seeded.applicationId, { disbursementVersion: 2 }));
+    const read = async (caller: Caller) =>
+      (await caller.query(api.applications.get, {
+        orgId: seeded.orgId,
+        applicationId: seeded.applicationId,
+      })) as { disbursementVersion?: number } | null;
+
+    const manager = await read(await seeded.asRole(templateFor("MANAGER")));
+    expect(manager?.disbursementVersion).toBe(2);
+    const sales = await read(await seeded.asRole(templateFor("SALES")));
+    expect(sales).not.toBeNull();
+    expect(sales?.disbursementVersion).toBeUndefined();
   });
 
   test.each([
@@ -816,6 +973,7 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
         "targetNetProceedsMinor",
         "companyRuleSnapshot",
         "quotationCalculationSnapshot",
+        "quoteFirstPaymentCorrectedMinor",
         "approvedPurchaseNotes",
         "supplierDisbursedAmountMinor",
         "supplierDisbursementReference",
@@ -1193,9 +1351,14 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
       expect(stored!.submittedQuotationMinor).toBe(9_100_000);
       expect(stored!.submittedQuotationSource).toBe("MANUAL_ENTRY");
       // The operator's own inputs are untouched by this boundary.
+      const reviewed = await caller.query(api.applications.dealCockpit, {
+        orgId: seeded.orgId, applicationId: seeded.applicationId,
+      });
+      if (!reviewed?.economicsStamp) throw new Error("Expected SALES to receive a quotation revision.");
       await caller.mutation(api.financingEconomics.recordSubmittedQuotation, {
         orgId: seeded.orgId,
         applicationId: seeded.applicationId,
+        expectedEconomicsStamp: reviewed.economicsStamp,
         submittedQuotationMinor: 9_200_000,
         source: "CALCULATED_WITH_OVERRIDE",
         overrideReason: "the finance company asked for a round figure",
@@ -1423,7 +1586,7 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
 
     /** A MANUAL approval needs its note; that is a basis rule, not an authority one. */
     const APPROVAL = {
-      approvedAmountMinor: SENTINEL.approved,
+      approvedAmountMinor: SENTINEL.approved, approvedFinancingAmountMinor: legacyFinancingMinor(SENTINEL.approved, 85),
       basis: "MANUAL" as const,
       notes: "the finance company confirmed this amount by phone",
     };
@@ -1773,9 +1936,14 @@ describe("the finance-application read boundary (SCRUM-117)", () => {
       const seeded = await rateEstablishableDeal("authorized");
       const approver = await seeded.asRole([...templateFor("MANAGER"), PERMISSIONS.VIEW_FINANCE]);
 
+      const reviewed = await approver.query(api.applications.dealCockpit, {
+        orgId: seeded.orgId, applicationId: seeded.applicationId,
+      });
+      if (!reviewed?.economicsStamp) throw new Error("Expected the approver to receive a quotation revision.");
       await approver.mutation(api.financingEconomics.recordSubmittedQuotation, {
         orgId: seeded.orgId,
         applicationId: seeded.applicationId,
+        expectedEconomicsStamp: reviewed.economicsStamp,
         submittedQuotationMinor: 9_000_000,
         source: "MANUAL_ENTRY",
         ltvPercent: 90,

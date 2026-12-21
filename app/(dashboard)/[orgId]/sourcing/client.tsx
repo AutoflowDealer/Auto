@@ -4,6 +4,8 @@ import { useState, useRef } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/convex/utils/permissions";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,9 +15,11 @@ import { Truck, CheckCircle2, Clock, XCircle } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "@/components/ui/sonner";
 import { Doc, Id } from "@/convex/_generated/dataModel";
-import { getErrorMessage } from "@/lib/errors";
+import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
 import { type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
+import { type SupplierSettlementPilotMethod } from "@/convex/utils/supplierSettlementContainment";
 import { SupplierPaymentDialog } from "@/components/sourcing/SupplierPaymentDialog";
+import { SupplierCostRecoveriesSection } from "@/components/sourcing/SupplierCostRecoveriesSection";
 
 type StatusFilter = "PENDING" | "PAID" | "CANCELLED" | "ALL";
 
@@ -25,6 +29,9 @@ type SourcingPayable = Doc<"vehicleSupplierPayables"> & {
   customerName: string | null;
   paidByName: string | null | undefined;
   daysOutstanding: number;
+  settlementAmountMinor: number | null;
+  /** Server verdict from the same predicate markPaid enforces; absent means no VAT. */
+  vatReclassAllowed?: boolean;
 };
 
 function payableMethodLabel(t: (key: any) => string, method?: PaymentMethod) {
@@ -75,25 +82,19 @@ function pipelineStageKey(row: { hasArrived: boolean; isHeld: boolean }): keyof 
   return row.isHeld ? "HELD" : "ON_ORDER";
 }
 
-export function SourcingClient() {
-  const { activeOrgId } = useOrg();
-  const { t } = useLanguage();
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("PENDING");
-  const [payDialogPayable, setPayDialogPayable] = useState<SourcingPayable | null>(null);
-  const [paymentNotes, setPaymentNotes] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
-  const [taxAmount, setTaxAmount] = useState("");
-  const [isPaying, setIsPaying] = useState(false);
-  const markPaidIdempotencyKeyRef = useRef<string | null>(null);
-
+function useSourcingData(activeOrgId: Id<"organizations"> | null, queryOrgId: Id<"organizations"> | null, statusFilter: StatusFilter, payDialogPayable: SourcingPayable | null) {
   // allPayables for summary cards (unfiltered); payables for the table (filtered by statusFilter).
   const allPayables = useQuery(
     api.sourcingPayables.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip"
+    queryOrgId ? { orgId: queryOrgId } : "skip"
   );
   const payables = useQuery(
     api.sourcingPayables.list,
-    activeOrgId ? { orgId: activeOrgId, status: statusFilter === "ALL" ? undefined : statusFilter } : "skip"
+    queryOrgId ? { orgId: queryOrgId, status: statusFilter === "ALL" ? undefined : statusFilter } : "skip"
+  );
+  const paymentBanks = useQuery(
+    api.sourcingPayables.listPaymentBankOptions,
+    activeOrgId && payDialogPayable ? { orgId: activeOrgId, payableId: payDialogPayable._id } : "skip"
   );
 
   // The live special-order pipeline — cars on order for a customer that have
@@ -101,8 +102,33 @@ export function SourcingClient() {
   // this the page was empty for the entire life of an order.
   const pipeline = useQuery(
     api.sourcingPayables.listPipeline,
-    activeOrgId ? { orgId: activeOrgId } : "skip"
+    queryOrgId ? { orgId: queryOrgId } : "skip"
   );
+
+  return { allPayables, payables, paymentBanks, pipeline };
+}
+
+export function SourcingClient() {
+  const { activeOrgId } = useOrg();
+  const { t, locale } = useLanguage();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("PENDING");
+  const [payDialogPayable, setPayDialogPayable] = useState<SourcingPayable | null>(null);
+  const [paymentNotes, setPaymentNotes] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<SupplierSettlementPilotMethod>("CASH");
+  const [bankAccountId, setBankAccountId] = useState<Id<"bankAccounts"> | null>(null);
+  const [taxAmount, setTaxAmount] = useState("");
+  const [isPaying, setIsPaying] = useState(false);
+  const markPaidIdempotencyKeyRef = useRef<string | null>(null);
+
+  // SCRUM-902: a sourced car's supplier amount is its cost, so the server requires view:cost_price as well as
+  // view:finance (STATEMENT_PERMISSIONS). Ask for the same pair before querying, and say so instead of erroring.
+  const { hasPermission, isLoading: permissionsLoading } = usePermissions();
+  const canViewSupplierCost =
+    !permissionsLoading && hasPermission(PERMISSIONS.VIEW_FINANCE) && hasPermission(PERMISSIONS.VIEW_COST_PRICE);
+  const queryOrgId = canViewSupplierCost ? activeOrgId : null;
+
+  const { allPayables, payables, paymentBanks, pipeline } = useSourcingData(activeOrgId, queryOrgId, statusFilter, payDialogPayable);
+  const bankMethod = paymentMethod === "BANK_TRANSFER";
 
   const markPaid = useMutation(api.sourcingPayables.markPaid);
   const markArrived = useMutation(api.vehicles.markSourcedVehicleArrived);
@@ -121,13 +147,21 @@ export function SourcingClient() {
     }
   };
 
+  const vatAllowed = payDialogPayable?.vatReclassAllowed === true;
+
   const handleMarkPaid = async () => {
-    if (!activeOrgId || !payDialogPayable) return;
+    if (!activeOrgId || !payDialogPayable || payDialogPayable.settlementAmountMinor == null) return;
+    if (bankMethod && (!bankAccountId || paymentBanks?.truncated || !paymentBanks?.banks.some((bank) => bank._id === bankAccountId))) {
+      toast.error(locale === "ar" ? "اختر الحساب المصرفي الذي خرجت منه دفعة المورد." : "Choose the bank account this supplier payment leaves.");
+      return;
+    }
     setIsPaying(true);
     try {
       const trimmedTax = taxAmount.trim();
-      let parsedTaxAmount: number | undefined;
-      if (trimmedTax) {
+      // A consigned payable settles at its gross amount: send an explicit 0
+      // rather than whatever was typed before the dialog showed it.
+      let parsedTaxAmount: number | undefined = vatAllowed ? undefined : 0;
+      if (vatAllowed && trimmedTax) {
         parsedTaxAmount = Number(trimmedTax);
         if (!Number.isFinite(parsedTaxAmount) || parsedTaxAmount < 0) {
           toast.error(t("InvalidVatAmount" as any));
@@ -139,8 +173,10 @@ export function SourcingClient() {
       await markPaid({
         orgId: activeOrgId,
         payableId: payDialogPayable._id,
+        expectedSettlementAmountMinor: payDialogPayable.settlementAmountMinor,
         paymentNotes: paymentNotes.trim() || undefined,
         paymentMethod,
+        bankAccountId: bankMethod ? bankAccountId! : undefined,
         taxAmount: parsedTaxAmount,
         idempotencyKey: markPaidIdempotencyKeyRef.current,
       });
@@ -150,9 +186,10 @@ export function SourcingClient() {
       setPayDialogPayable(null);
       setPaymentNotes("");
       setPaymentMethod("CASH");
+      setBankAccountId(null);
       setTaxAmount("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("UnexpectedError" as any));
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     } finally {
       setIsPaying(false);
     }
@@ -162,15 +199,31 @@ export function SourcingClient() {
   const allPending = allPayables?.filter((p: SourcingPayable) => p.status === "PENDING") ?? [];
   const totalOwed = allPending.reduce((sum: number, p: SourcingPayable) => sum + p.amountDue, 0);
 
+  const header = (
+    <div className="flex items-center gap-3">
+      <Truck className="h-6 w-6 text-orange-500" />
+      <div>
+        <h1 className="text-2xl font-bold">{t("SpecialOrdersSourcing" as any)}</h1>
+        <p className="text-sm text-muted-foreground">{t("SpecialOrdersDesc" as any)}</p>
+      </div>
+    </div>
+  );
+
+  // Truthful refusal: no figures, no empty tables that read as "nothing owed".
+  if (!permissionsLoading && !canViewSupplierCost) {
+    return (
+      <div className="flex-1 space-y-6 p-4 md:p-8 pt-6">
+        {header}
+        <p role="note" className="rounded-md border p-6 text-center text-sm text-muted-foreground">
+          {t("SourcingCostAccessRequired" as any)}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6">
-      <div className="flex items-center gap-3">
-        <Truck className="h-6 w-6 text-orange-500" />
-        <div>
-          <h1 className="text-2xl font-bold">{t("SpecialOrdersSourcing" as any)}</h1>
-          <p className="text-sm text-muted-foreground">{t("SpecialOrdersDesc" as any)}</p>
-        </div>
-      </div>
+      {header}
 
       {/* Summary row */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -400,7 +453,7 @@ export function SourcingClient() {
                           size="sm"
                           variant="outline"
                           className="text-green-600"
-                          onClick={() => { setPayDialogPayable(p); setPaymentNotes(""); setPaymentMethod("CASH"); }}
+                          onClick={() => { setPayDialogPayable(p); setPaymentNotes(""); setPaymentMethod("CASH"); setBankAccountId(null); }}
                         >
                           {t("MarkPaid" as any)}
                         </Button>
@@ -419,16 +472,24 @@ export function SourcingClient() {
         </CardContent>
       </Card>
 
+      {/* SCRUM-389: what suppliers owe back for costs they bear. Renders
+          nothing for a caller without finance access. */}
+      <SupplierCostRecoveriesSection />
+
       <SupplierPaymentDialog
         payable={payDialogPayable}
         open={!!payDialogPayable}
         isPaying={isPaying}
         notes={paymentNotes}
         paymentMethod={paymentMethod}
+        bankAccountId={bankAccountId}
+        bankOptions={paymentBanks}
         taxAmount={taxAmount}
+        vatAllowed={vatAllowed}
         t={t as any}
         onNotesChange={setPaymentNotes}
-        onPaymentMethodChange={setPaymentMethod}
+        onPaymentMethodChange={(method) => { setPaymentMethod(method); setBankAccountId(null); }}
+        onBankAccountChange={setBankAccountId}
         onTaxAmountChange={setTaxAmount}
         onConfirm={handleMarkPaid}
         onOpenChange={(open) => {
@@ -437,6 +498,7 @@ export function SourcingClient() {
             setPayDialogPayable(null);
             setPaymentNotes("");
             setPaymentMethod("CASH");
+            setBankAccountId(null);
             setTaxAmount("");
           }
         }}

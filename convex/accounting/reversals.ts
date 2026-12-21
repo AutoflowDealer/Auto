@@ -7,14 +7,37 @@
 // app edges is safe to initialize before anything that can participate in
 // a cycle, so it goes above every local import.
 import { assertOrgEconomicallyActive } from "../utils/orgLifecycle";
+import { cashDepositRecoveryKey, matchesCashDepositRecoveryReversal, usesCashDepositRecoveryKey } from "../utils/cashDepositRecoveryLedger";
+import {
+  fixedAssetPostingRefusal,
+  refuseFixedAssetLifecycle,
+} from "../utils/fixedAssetLifecycleContainment";
 import { ConvexError } from "convex/values";
-import { Id } from "../_generated/dataModel";
+import { Doc, Id } from "../_generated/dataModel";
 import { MutationCtx } from "../_generated/server";
 import { assertPostingAllowed } from "../accountingPeriods";
+import { OPENING_DEPOSIT_REFUND_SOURCE } from "../utils/openingDepositRefundPosting";
 import { scaleForCurrency } from "../utils/money";
 import { simplePayloadHash, validateBalance, LineSpec } from "./postingRules";
-import { auditLog } from "../financialAudit";
+import { auditLog } from "../utils/financialAuditWriter";
 import { incrementAccountSnapshot } from "./accountSnapshots";
+import { MANUAL_JOURNAL_EVENT } from "../utils/manualJournalPayload";
+import { requireTreasuryReversal, TREASURY_TRANSFER_EVENT } from "./treasuryTransfer";
+import { LATE_BANK_OPENING_EVENT, refuseLateBankOpening } from "./lateBankOpening";
+import { PREPAID_RECLASS_EVENT, refusePrepaidReclass } from "./prepaidReclassification";
+import { EXPENSE_PREPAID_EVENT, refuseExpensePrepaid } from "./openingExpenseCorrection";
+import { PRE_SYSTEM_EVENT, refusePreSystem } from "./preSystemRecognition";
+import { PRE_SYSTEM_UNDO_EVENT } from "./preSystemUndo";
+import { requireManualJournalReversal } from "./manualJournalReversalGuard";
+import { assertNoActiveCorrectionOn, POST_CUTOVER_EVENT, refusePostCutover } from "./postCutoverCorrection";
+import { OPENING_CLAIM_CORRECTION_EVENT } from "../utils/openingSupplierClaimCorrectionPayload";
+import { isScrum1083Event } from "../utils/scrum1083CloseEntryPayload";
+import { refuseNovemberCloseReversal } from "./scrum1083CloseEntry";
+import { isEstarRetiredEvent } from "../utils/scrum1082EstarPayload";
+import { refuseEstarRetiredReversal } from "./scrum1082EstarEvent";
+import { assertNotNovemberCloseOccurrence } from "./scrum1083CloseOccurrence";
+import { AppErrorCode } from "../utils/errors";
+import { resolvePrepaidScheduleSource } from "../utils/openingPrepaidBasis";
 import {
   isReservedReceiptKey,
   isReservedReceiptTuple,
@@ -29,12 +52,59 @@ export interface ReversalCommand {
   reason: string;
   actorId: Id<"users">;
   idempotencyKey: string;
+  cashDepositRecovery?: true;
 }
 
 export interface ReversalResult {
   reversalEventId: Id<"accountingEvents">;
   reversalJournalEntryId: Id<"journalEntries">;
   alreadyReversed: boolean;
+}
+
+type PostedReversal = Doc<"accountingEvents"> & { journalEntryId: Id<"journalEntries"> };
+
+/**
+ * ⚠️ SCRUM-515 — "reversed" is a claim about the ledger, so the ledger must
+ * prove it. Success is allowed only when the row in hand is a live, journaled
+ * JOURNAL_REVERSAL of THIS original (or, in the outbox, a reversal of THIS
+ * original is queued). A key or link that leads anywhere else — a forward
+ * event, a reversal of a different event, a reversal that was itself reversed,
+ * a PENDING/FAILED row — belongs to a different obligation and fails closed.
+ */
+export function isPostedReversalOf(
+  e: Doc<"accountingEvents"> | null | undefined,
+  originalId: Id<"accountingEvents">
+): e is PostedReversal {
+  return (
+    e?.eventType === "JOURNAL_REVERSAL" &&
+    e.reversalOfEventId === originalId &&
+    e.status === "POSTED" &&
+    !!e.journalEntryId
+  );
+}
+
+function alreadyReversedResult(reversal: PostedReversal): ReversalResult {
+  return {
+    reversalEventId: reversal._id,
+    reversalJournalEntryId: reversal.journalEntryId,
+    alreadyReversed: true,
+  };
+}
+
+/**
+ * The error for a reversal idempotency key held by something other than a
+ * reversal of `originalId`. Plain Error (internal invariant, server-side text
+ * only), always thrown before any write.
+ */
+export function reversalKeyConflict(
+  key: string,
+  holder: string,
+  originalId: Id<"accountingEvents">
+): Error {
+  return new Error(
+    `Reversal idempotency key "${key}" is already held by ${holder}, ` +
+      `not by a reversal of ${originalId} (SCRUM-515).`
+  );
 }
 
 export async function reverseAccountingEvent(
@@ -53,15 +123,104 @@ export async function reverseAccountingEvent(
   if (!original || original.orgId !== cmd.orgId) {
     throw new ConvexError("Accounting event not found in this organization.");
   }
+  if (cmd.cashDepositRecovery || usesCashDepositRecoveryKey(cmd.idempotencyKey)) {
+    if (cmd.cashDepositRecovery !== true || original.sourceType !== "deposits" ||
+      original.eventType !== "DEPOSIT_FORFEITED" || cmd.idempotencyKey !== cashDepositRecoveryKey(original.sourceId)) {
+      throw new ConvexError("This journal key is reserved for the cash deposit recovery.");
+    }
+  }
+  if (matchesCashDepositRecoveryReversal(original)) {
+    throw new ConvexError("This deposit recovery requires an operational correction and cannot be reversed in the ledger.");
+  }
+  // ⚠️ SCRUM-560 / SCRUM-760 RULING 4 — NO FIXED-ASSET REVERSAL WHILE THE LIFECYCLE IS OFF.
+  // The reversal of a capitalization, depreciation, impairment or disposal is part of the
+  // lifecycle and would unwind only the journal, leaving the asset row, accumulated
+  // depreciation and the derecognition state untouched. The ORIGINAL event is classified (by
+  // its source or its four event types), so reversals of every other family stay available.
+  // Before any write, so the refusal is atomic even for a caller that catches. Throws the
+  // coded `FIXED_ASSET_LIFECYCLE_DISABLED` refusal.
+  if (fixedAssetPostingRefusal({ eventType: original.eventType, sourceType: original.sourceType })) {
+    refuseFixedAssetLifecycle("FIXED_ASSET_LIFECYCLE_DISABLED");
+  }
+  // Reversing just the journal would leave the customer deposit and payment records refunded.
+  if (original.sourceType === OPENING_DEPOSIT_REFUND_SOURCE) {
+    throw new ConvexError("Opening deposit refunds require finance review and cannot be reversed through the generic ledger.");
+  }
+  // No governed partner reversal exists. A journal-only reversal would leave the native movement unchanged.
+  // Keep this in the shared engine so internal callers cannot split the books.
+  if (original.sourceType === "partnerEquityTransactions") {
+    throw new ConvexError("Partner movements cannot be reversed through the generic ledger.");
+  }
+  if (original.sourceType === "prepaidExpenseSchedules" &&
+      ["PREPAID_EXPENSE_AMORTIZED", "PREPAID_EXPENSE_REFUNDED", "PREPAID_EXPENSE_WRITTEN_OFF"].includes(original.eventType)) {
+    const rawScheduleId = (original.payload as { scheduleId?: unknown })?.scheduleId;
+    const scheduleId = typeof rawScheduleId === "string" ? ctx.db.normalizeId("prepaidExpenseSchedules", rawScheduleId) : null;
+    if (!scheduleId) throw new ConvexError("The prepaid source cannot be verified for a generic reversal.");
+    const source = await resolvePrepaidScheduleSource(ctx, cmd.orgId, scheduleId);
+    if (source.kind === "OPENING") {
+      throw new ConvexError("Opening prepaid amortization requires a separate finance review before reversal.");
+    }
+    if (source.kind === "UNAVAILABLE") throw new ConvexError("The prepaid source cannot be verified for a generic reversal.");
+  }
+  // ⚠️ SCRUM-858 — THE OPENING-BALANCE JOURNAL IS NOT REVERSIBLE THROUGH THIS ENGINE.
+  // The cutover journal is written with no accounting event, so no legitimate caller holds an event
+  // that points at it. If one ever does (a mis-linked or legacy row), swapping its debits and credits
+  // here would mark the opening journal REVERSED without touching the subledger rows it materialised
+  // (advances, recoverables, payables, prepaid schedules, partner capital). Only the governed opening
+  // reset may undo it. Before any write, so the refusal is atomic even for a caller that catches.
+  if (original.journalEntryId) {
+    const originalJournal = await ctx.db.get(original.journalEntryId);
+    if (originalJournal?.category === "OPENING_BALANCE" || originalJournal?.sourceType === "openingBalanceVoid") {
+      throw new ConvexError("The opening balance journal cannot be reversed through the generic ledger reversal.");
+    }
+  }
+
+  // ⚠️ SCRUM-515 (S515-R1) — the key-holder lookups run BEFORE every success
+  // path, including the REVERSED early return below: an idempotency key held by
+  // a row of a different obligation must fail closed even when the requested
+  // original is already reversed under some other key.
+  const existingReversal = await ctx.db
+    .query("accountingEvents")
+    .withIndex("by_org_idempotency", (q) =>
+      q.eq("orgId", cmd.orgId).eq("idempotencyKey", cmd.idempotencyKey)
+    )
+    .unique();
+  const queuedHolder = await ctx.db
+    .query("pendingAccountingEvents")
+    .withIndex("by_org_idempotency", (q) =>
+      q.eq("orgId", cmd.orgId).eq("idempotencyKey", cmd.idempotencyKey)
+    )
+    .unique();
+  // A same-target reversal in ANY status stays here so the D1/D1c logic below
+  // decides it; only a holder of a different obligation is refused outright.
+  if (
+    existingReversal &&
+    !(existingReversal.eventType === "JOURNAL_REVERSAL" && existingReversal.reversalOfEventId === original._id)
+  ) {
+    throw reversalKeyConflict(
+      cmd.idempotencyKey,
+      `accounting event ${existingReversal._id} (${existingReversal.eventType}, ${existingReversal.status})`,
+      cmd.originalEventId
+    );
+  }
+  // The outbox's own REVERSE row for THIS original is the only legitimate queued holder.
+  if (
+    queuedHolder &&
+    !(queuedHolder.kind === "REVERSE" && queuedHolder.originalEventId === original._id)
+  ) {
+    throw reversalKeyConflict(
+      cmd.idempotencyKey,
+      `queued outbox row ${queuedHolder._id} (${queuedHolder.kind}, ${queuedHolder.status})`,
+      cmd.originalEventId
+    );
+  }
+
   if (original.status === "REVERSED") {
     if (original.reversedByEventId) {
       const reversalEvent = await ctx.db.get(original.reversedByEventId);
-      if (reversalEvent?.journalEntryId) {
-        return {
-          reversalEventId: original.reversedByEventId,
-          reversalJournalEntryId: reversalEvent.journalEntryId,
-          alreadyReversed: true,
-        };
+      // SCRUM-515: the link must prove a live reversal of THIS event.
+      if (isPostedReversalOf(reversalEvent, original._id)) {
+        return alreadyReversedResult(reversalEvent);
       }
     }
     throw new ConvexError("This accounting event has already been reversed.");
@@ -72,6 +231,27 @@ export async function reverseAccountingEvent(
   if (!original.journalEntryId) {
     throw new ConvexError("Original event has no linked journal entry.");
   }
+  if (original.eventType === TREASURY_TRANSFER_EVENT) await requireTreasuryReversal(ctx, original, cmd.reversalDate);
+  // SCRUM-1012: a bank's late opening is permanent. A reversal would reopen the once-per-bank door on a stated figure
+  // the books have since been built on, with no second reviewer. A correction needs its own owner ruling.
+  if (original.eventType === LATE_BANK_OPENING_EVENT) refuseLateBankOpening(AppErrorCode.LATE_BANK_OPENING_NOT_REVERSIBLE);
+  // SCRUM-961: no reversal door in v1. A journal-only reversal would leave the advance rows and the reduced schedule in place.
+  if (original.eventType === PREPAID_RECLASS_EVENT) refusePrepaidReclass(AppErrorCode.PREPAID_RECLASS_REVERSAL);
+  if (original.eventType === PRE_SYSTEM_EVENT || original.eventType === PRE_SYSTEM_UNDO_EVENT) refusePreSystem(AppErrorCode.PRE_SYSTEM_NOT_REVERSIBLE);
+  // SCRUM-1054: the schedule it created would stay behind a journal-only reversal.
+  if (original.eventType === EXPENSE_PREPAID_EVENT) refuseExpensePrepaid(AppErrorCode.EXP_PREPAID_NOT_REVERSIBLE);
+  // SCRUM-1019: a correction is undone through itself; an original a live correction offsets cannot be reversed under it.
+  if (original.eventType === POST_CUTOVER_EVENT || original.eventType === OPENING_CLAIM_CORRECTION_EVENT) refusePostCutover(AppErrorCode.POST_CUTOVER_NOT_REVERSIBLE);
+  // SCRUM-1083: the November 2026 close entries are permanent; a reversal needs its own owner ruling.
+  if (isScrum1083Event(original.eventType)) refuseNovemberCloseReversal();
+  // SCRUM-1082: the retirement of the duplicated opening stock row is permanent too (reversing it would count the car twice again).
+  if (isEstarRetiredEvent(original.eventType)) refuseEstarRetiredReversal();
+  // SCRUM-1083: the payroll and advance events the close wrote through the ordinary hooks are just as permanent. They share
+  // their event types with every other payroll event, so the original is classified by the row it points at, not by type.
+  await assertNotNovemberCloseOccurrence(ctx, original);
+  await assertNoActiveCorrectionOn(ctx, original.orgId, original._id);
+  // SCRUM-1057 D4: a manual journal is undone only through its two-person request (engine-level, for every caller).
+  await requireManualJournalReversal(ctx, { ...original, journalEntryId: original.journalEntryId }, cmd);
 
   // ⚠️ SCRUM-249 — THE RESERVED KEY NAMESPACE IS CLOSED ON THIS DOOR TOO.
   //
@@ -128,20 +308,17 @@ export async function reverseAccountingEvent(
     }
   }
 
-  // Check idempotency
-  const existingReversal = await ctx.db
-    .query("accountingEvents")
-    .withIndex("by_org_idempotency", (q) =>
-      q.eq("orgId", cmd.orgId).eq("idempotencyKey", cmd.idempotencyKey)
-    )
-    .unique();
-
-  if (existingReversal && existingReversal.status === "POSTED" && existingReversal.journalEntryId) {
-    return {
-      reversalEventId: existingReversal._id,
-      reversalJournalEntryId: existingReversal.journalEntryId,
-      alreadyReversed: true,
-    };
+  // SCRUM-515: a held key counts only if its holder is a live reversal of THIS
+  // original (holders of other obligations were already refused above).
+  if (existingReversal) {
+    if (isPostedReversalOf(existingReversal, original._id)) {
+      return alreadyReversedResult(existingReversal);
+    }
+    throw reversalKeyConflict(
+      cmd.idempotencyKey,
+      `accounting event ${existingReversal._id} (${existingReversal.eventType}, ${existingReversal.status})`,
+      cmd.originalEventId
+    );
   }
 
   // Validate the reversal date falls in an open period
@@ -179,7 +356,7 @@ export async function reverseAccountingEvent(
 
   // Build reversal payload
   const reversalPayload = {
-    originalEventId: cmd.originalEventId.toString(),
+    originalEventId: original._id.toString(),
     originalEventType: original.eventType,
     reason: cmd.reason,
   };
@@ -198,7 +375,7 @@ export async function reverseAccountingEvent(
     payload: reversalPayload,
     payloadHash: await simplePayloadHash(reversalPayload),
     status: "PENDING",
-    reversalOfEventId: cmd.originalEventId,
+    reversalOfEventId: original._id,
     createdBy: cmd.actorId,
     createdAt: now,
   });
@@ -229,8 +406,13 @@ export async function reverseAccountingEvent(
   // (GL Phase 18) the original posting incremented — since debit/credit are
   // already swapped here, this naturally nets the reversed entry's effect
   // back out of the running balance.
+  // SCRUM-1057 3a: a mirror line is marked exactly when the original line it undoes is marked (per line, in the same order), and only
+  // under the manual event type of the loaded original (same organization, checked above). A manual journal posted before the mark
+  // existed has unmarked lines: its mirror stays unmarked, so the readers never net half of it and hide an unrelated difference.
+  const manualEvent = original.eventType === MANUAL_JOURNAL_EVENT;
   for (let i = 0; i < invertedLines.length; i++) {
     const l = invertedLines[i];
+    const manual = manualEvent && originalLines[i].manualJournal === true;
     await ctx.db.insert("journalLines", {
       orgId: cmd.orgId,
       journalEntryId: reversalJournalEntryId,
@@ -247,7 +429,12 @@ export async function reverseAccountingEvent(
       salespersonId: l.salespersonId,
       cashierId: l.cashierId,
       financeCompanyId: l.financeCompanyId,
+      // SCRUM-54: the reversal returns money to the SAME physical bank; an
+      // unstamped reversal line would leave the bank's balance unattributable.
+      bankAccountId: l.bankAccountId,
+      payerNameSnapshot: l.payerNameSnapshot,
       description: l.description ? `[REVERSAL] ${l.description}` : "[REVERSAL]",
+      ...(manual ? { manualJournal: true as const } : {}),
     });
     await incrementAccountSnapshot(ctx, {
       orgId: cmd.orgId,
@@ -256,6 +443,7 @@ export async function reverseAccountingEvent(
       periodId,
       debitMinor: l.debitMinor,
       creditMinor: l.creditMinor,
+      manual,
     });
   }
 
@@ -263,7 +451,7 @@ export async function reverseAccountingEvent(
   await ctx.db.patch(reversalEventId, { status: "POSTED", journalEntryId: reversalJournalEntryId });
 
   // Mark original event as reversed and link the reversal journal
-  await ctx.db.patch(cmd.originalEventId, { status: "REVERSED", reversedByEventId: reversalEventId });
+  await ctx.db.patch(original._id, { status: "REVERSED", reversedByEventId: reversalEventId });
 
   // Mark original journal entry as reversed
   await ctx.db.patch(original.journalEntryId!, {
@@ -280,7 +468,7 @@ export async function reverseAccountingEvent(
     resourceId: reversalJournalEntryId.toString(),
     description: `Reversed ${original.eventType} (${original.sourceType}/${original.sourceId}): ${cmd.reason}`,
     before: {
-      originalEventId: cmd.originalEventId.toString(),
+      originalEventId: original._id.toString(),
       originalJournalEntryId: original.journalEntryId!.toString(),
     },
     after: { reversalEventId: reversalEventId.toString(), journalNumber },

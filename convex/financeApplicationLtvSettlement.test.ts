@@ -56,11 +56,12 @@
  * path reachable. Where a chain stops, the exact refusal is recorded as the
  * answer rather than worked around.
  */
-import { convexTestWithComponents, registerHandover } from "../test-utils/convexTest";
+import { convexTestWithComponents, registerHandover, legacyFinancingMinor } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { payForwardBeforeFinalize } from "../test-utils/financedDealFixture";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -368,16 +369,15 @@ async function walkToFinalization(
   stop =
     (await step("reconcileDealFee", () =>
       s.asManager.mutation(api.financeDealCosts.reconcileDealFee, {
-        orgId: s.orgId, feeId, notes: "Nothing to match.",
+        orgId: s.orgId, feeId, notes: "Nothing to match.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
       })
     )) ??
-    (await step("classifyDealAccounting", () =>
-      s.asManager.mutation(api.financeDealCosts.classifyDealAccounting, {
-        orgId: s.orgId,
-        applicationId,
-        notes: "Invoice and settlement advice on file.",
-      })
-    )) ??
+    // SCRUM-411 P2-01: the contribution (and any deposit) owed to the finance company is
+    // paid BEFORE finalizing. Recorded by the owner role, who holds the finance-money
+    // permissions the manager lacks; a no-op when nothing is owed.
+    (await step("payFinanceCompanyForward", () => payForwardBeforeFinalize(s, s.asOwner, applicationId))) ??
+    // SCRUM-407: no manual classification step — finalizeDeal checks the
+    // deal's closing readiness itself.
     (await step("finalizeDeal", () =>
       s.asManager.mutation(api.applications.finalizeDeal, {
         idempotencyKey: crypto.randomUUID(),
@@ -414,7 +414,7 @@ describe("SCRUM-117 settlement consequence — one fixture, two arms", () => {
     await s.asManager2.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
       orgId: s.orgId,
       applicationId,
-      approvedAmountMinor: VEHICLE_PRICE * SCALE,
+      approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, SNAPSHOT_LTV),
       basis: "MANUAL",
       notes: "Approved at the quotation.",
     });
@@ -462,8 +462,14 @@ describe("SCRUM-117 settlement consequence — one fixture, two arms", () => {
       line.debitMinor,
       line.creditMinor,
     ]);
+    // SCRUM-435 (v2): the dealership's 4,000 contribution is no longer settled by
+    // the company deducting it. The sale carries it as contra-revenue (4180)
+    // against what the dealership owes the company (2220), and the company still
+    // sends the full 20,000.
     expect(posted).toEqual([
       ["1210", VEHICLE_PRICE * SCALE, 0],
+      ["4180", 4_000 * SCALE, 0],
+      ["2220", 0, 4_000 * SCALE],
       ["4100", 0, VEHICLE_PRICE * SCALE],
       ["5100", PURCHASE_COST * SCALE, 0],
       ["1400", 0, PURCHASE_COST * SCALE],
@@ -494,7 +500,7 @@ describe("SCRUM-117 settlement consequence — one fixture, two arms", () => {
       await s.asManager2.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: s.orgId,
         applicationId,
-        approvedAmountMinor: VEHICLE_PRICE * SCALE,
+        approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, SNAPSHOT_LTV),
         basis: "MANUAL",
         notes: "Approved at the quotation.",
         // RATE OMITTED — the question is whether the poisoned row supplies it.
@@ -573,7 +579,7 @@ describe("SCRUM-117 settlement consequence — one fixture, two arms", () => {
       await s.asManager2.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
         orgId: s.orgId,
         applicationId,
-        approvedAmountMinor: VEHICLE_PRICE * SCALE,
+        approvedAmountMinor: VEHICLE_PRICE * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(VEHICLE_PRICE * SCALE, SNAPSHOT_LTV),
         basis: "MANUAL",
         notes: "Approved at the quotation.",
       });
@@ -614,12 +620,21 @@ describe("SCRUM-117 settlement consequence — one fixture, two arms", () => {
       expect(approvalRefusal).toBeNull();
       expect(afterApproval?.appliedLtvPercent).toBe(SNAPSHOT_LTV);
       expect(afterApproval?.dealerContributionMinor).toBe(4_000_000);
-      expect(walk.stoppedAt).toBe("finalizeDeal");
-      expect(walk.message ?? "").toMatch(/settlement-deducted cost/i);
+      // SCRUM-435 (Option A): the company never deducts anything, so the
+      // NETTED setting no longer makes this deal unfinalizable. It finalizes and
+      // posts the FULL 20,000 receivable; the 4,000 contribution is carried as
+      // contra-revenue against what the dealership owes the company. The
+      // poisoned arm below stays refused: the authority guard is unchanged.
+      expect(walk.stoppedAt).toBeNull();
+      const sale = entries.filter((entry) => entry.sourceType === "sales");
+      expect(sale).toHaveLength(1);
+      const receivable = sale[0].lines.find((line) => line.account.startsWith("1210"));
+      expect(receivable?.debitMinor).toBe(VEHICLE_PRICE * SCALE);
+      const contribution = sale[0].lines.find((line) => line.account.startsWith("4180"));
+      expect(contribution?.debitMinor).toBe(4_000 * SCALE);
     }
 
-    // Neither arm may post. The poisoned one because it was refused; the
-    // legitimate one because the deal genuinely is not ready to finalize.
-    expect(entries).toEqual([]);
+    // The poisoned arm never posts, because it was refused.
+    if (poisoned) expect(entries).toEqual([]);
   }, 180_000);
 });

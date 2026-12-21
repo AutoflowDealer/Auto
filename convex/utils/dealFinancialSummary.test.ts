@@ -117,6 +117,43 @@ describe("deriveDealFinancialSummary", () => {
       expect(before.customerGapCashPlannedMinor).toBeNull();
       expect(after.customerGapCashPlannedMinor).toBe(750_000);
     });
+    test("the part the customer pays the finance company is served as its own planned figure, never inside gap cash or the paid total (SCRUM-766 PR-B)", () => {
+      const s = deriveDealFinancialSummary(
+        inputs({ app: { ...inputs().app, customerGapToFinanceCompanyAppliedMinor: 400_000 } })
+      );
+      expect(s.customerGapToFinanceCompanyPlannedMinor).toBe(400_000);
+      expect(s.customerGapCashPlannedMinor).toBe(200_000);
+      expect(s.customerPaidToDealer?.totalMinor).toBe(500_000);
+      expect(deriveDealFinancialSummary(inputs()).customerGapToFinanceCompanyPlannedMinor).toBeNull();
+    });
+    test("what is still unconfirmed is the stored balance verbatim, never recomputed from agreed less confirmed (SCRUM-766 PR-B)", () => {
+      const served = (unconfirmed?: number, confirmed?: number) =>
+        deriveDealFinancialSummary(
+          inputs({
+            app: {
+              ...inputs().app,
+              customerGapToFinanceCompanyUnconfirmedMinor: unconfirmed,
+              customerGapToFinanceCompanyAppliedMinor: confirmed,
+            },
+          })
+        );
+      expect(served(400_000, undefined).customerGapToFinanceCompanyUnconfirmedMinor).toBe(400_000);
+      expect(served(250_000, 150_000).customerGapToFinanceCompanyUnconfirmedMinor).toBe(250_000);
+      expect(served(0, 400_000).customerGapToFinanceCompanyUnconfirmedMinor).toBe(0);
+      // Agreed 400 but only 325 creditable: the engine's balance is 175 after 150 confirmed, whatever agreed - confirmed says.
+      expect(served(175_000, 150_000).customerGapToFinanceCompanyUnconfirmedMinor).toBe(175_000);
+      expect(served(undefined, undefined).customerGapToFinanceCompanyUnconfirmedMinor).toBeNull();
+      const corrupt = served(Number.NaN, undefined);
+      expect(corrupt.customerGapToFinanceCompanyUnconfirmedMinor).toBeNull();
+      expect(corrupt.unreadable).toContainEqual({ field: "customerGapToFinanceCompanyUnconfirmed", reason: "UNSAFE_AMOUNT" });
+    });
+    test("an unreadable finance-company payment is withheld and named, not served as a figure", () => {
+      const s = deriveDealFinancialSummary(
+        inputs({ app: { ...inputs().app, customerGapToFinanceCompanyAppliedMinor: Number.NaN } })
+      );
+      expect(s.customerGapToFinanceCompanyPlannedMinor).toBeNull();
+      expect(s.unreadable).toContainEqual({ field: "customerGapToFinanceCompanyPlanned", reason: "UNSAFE_AMOUNT" });
+    });
     test("withheld when the customer row is UNKNOWN (unreadable deposit or unknown route)", () => {
       expect(
         deriveDealFinancialSummary(inputs({ parties: [party("CUSTOMER", "UNKNOWN", 0)] })).customerPaidToDealer
@@ -155,6 +192,37 @@ describe("deriveDealFinancialSummary", () => {
     expect(s.unreadable).toContainEqual({
       field: "customerGapPlanned",
       reason: "UNSAFE_AMOUNT",
+    });
+  });
+
+  describe("what the finance company actually remitted (SCRUM-690)", () => {
+    // #pntr in production: approved 10,850, funded slice 9,222.5, confirmed
+    // remittance 10,850. The remittance is the FULL approved amount (c21888);
+    // the funded slice is a breakdown of it, never the receipt.
+    const pntr = {
+      approvedDealerPurchaseAmountMinor: 10_850_000,
+      financeCompanyFundedPortionMinor: 9_222_500,
+      dealerContributionMinor: 1_077_500,
+      customerFirstPaymentMinor: 550_000,
+    };
+    test("serves the confirmed remittance, not the funded slice", () => {
+      const s = deriveDealFinancialSummary(
+        inputs({
+          parties: [party("FINANCIER", "SETTLED", 0)],
+          app: { ...pntr, disbursedAmountMinor: 10_850_000 },
+        })
+      );
+      expect(s.financier.receivedMinor).toBe(10_850_000);
+      expect(s.financier.fundedPortionMinor).toBe(9_222_500);
+    });
+    test("null — not the funded slice, not zero — before any remittance is confirmed", () => {
+      const s = deriveDealFinancialSummary(inputs({ app: pntr }));
+      expect(s.financier.receivedMinor).toBeNull();
+    });
+    test("an unreadable stored remittance is withheld and named", () => {
+      const s = deriveDealFinancialSummary(inputs({ app: { ...pntr, disbursedAmountMinor: Number.NaN } }));
+      expect(s.financier.receivedMinor).toBeNull();
+      expect(s.unreadable).toContainEqual({ field: "financierReceived", reason: "UNSAFE_AMOUNT" });
     });
   });
 
@@ -493,6 +561,7 @@ describe("deriveDealFinancialSummary", () => {
     expect(s.approvedPurchaseAmountMinor).toBeNull();
     expect(s.customerPaidToDealer).toBeNull();
     expect(s.financier).toEqual({
+      receivedMinor: null,
       fundedPortionMinor: null,
       outstanding: { state: "NOT_YET_RECEIVABLE", amountMinor: null, basis: null },
     });

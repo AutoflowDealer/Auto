@@ -1,187 +1,53 @@
+import { clearOpeningPayablesBatch, clearOpeningPayrollReference, clearNewOpeningResultReference } from "./utils/openingResetCleanup";
+import { clearResetVehicleReferences, resetSurvivorPreflight, type SurvivorPreflight } from "./utils/orgResetSurvivorPreflight";
 import { v, ConvexError } from "convex/values";
 import { internalMutation } from "./functions";
-import type { Id } from "./_generated/dataModel";
+import type { DatabaseReader } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { NEW_RESET_TABLES } from "./utils/orgResetNewTables";
+import {
+  beginResetGenerationPatch,
+  isFreshResetStartRefused,
+  orgResetState,
+} from "./utils/orgResetGeneration";
+import {
+  CHILD_TABLES,
+  OPENING_RESULT_REFERENCE_TABLES,
+  RESET_DELETE_BATCH,
+  RESET_ORG_INDEX,
+  RESET_TABLES,
+  RESET_TOTAL_DELETE_BATCH,
+  type ResetTable,
+} from "./utils/orgFinancialReset/resetTables";
+
+// Table list, deletion order, child edges and batch limits: ./utils/orgFinancialReset/resetTables.ts
 
 /**
- * One-off operational tool: clears an organization's accounting, sales and
- * finance-application records while leaving the dealership itself intact.
+ * Up to `max` of this org's rows in `table`, read through its orgId-leading
+ * index (see `RESET_ORG_INDEX`).
  *
- * ## Why the table list is hard-coded
- *
- * This deletes production rows with no undo. Taking the tables as an argument
- * would make it a general "purge whatever I name for this org" weapon, one
- * typo away from removing an org's vehicles, members or settings. The list
- * below is the exact set signed off for this operation, so the blast radius is
- * fixed at authorship time and reviewable in the diff rather than decided at
- * the call site.
- *
- * ## What is deliberately NOT here
- *
- * - `vehicles` and `vehicleValuations` — inventory and its valuation history
- *   are kept.
- * - `customers`, `leads` — the CRM survives; only the money moves.
- * - `memberships`, `roles`, `orgSettings`, `subscriptions`, `branches` — the
- *   org has to remain usable and its people have to remain able to sign in.
- * - `bankAccounts`, `financeCompanies`, `orgValuationCompanies` — configuration
- *   describing who the dealer banks and finances with, not transactions.
- *
- * ## Known, accepted inconsistency
- *
- * Vehicle statuses are left untouched by explicit instruction, so vehicles
- * previously marked SOLD or RESERVED keep that status with no sale row behind
- * them. They will read as unavailable inventory until someone changes the
- * status by hand. This is a deliberate choice, not an oversight.
+ * ⚠️ THE CASTS IN THIS FILE ARE CONFINED TO THIS HELPER. `table` is a union of
+ * 38 table names and the index name is chosen per table at runtime, so
+ * TypeScript cannot relate the two: `withIndex` is only typed against a single table's literal index names.
+ * The casts widen the query to one arbitrary table's shape purely to make the
+ * call compile; the real table and index are `table` and `RESET_ORG_INDEX`,
+ * which `Record<ResetTable, string>` keeps exhaustive and
+ * `orgFinancialResetOrgIndex.test.ts` proves against the schema. The result is
+ * re-asserted to the union of the reset tables' documents, which is exactly
+ * what it contains.
  */
-const RESET_TABLES = [
-  // ⚠️ SCRUM-208 c15825 — AUTHORITY LIFECYCLE FIRST, IN DEPENDENCY ORDER:
-  // attempts → work → the accounting rows they reference.
-  //
-  // This omission was found by a reviewer, not by me. Last round a repository
-  // guard failed because `commitmentAuthorityWork` had no organization
-  // hard-delete step; I added the step it asked for and never asked which
-  // OTHER destructive path had the same gap. This one did. A financial reset
-  // that cleared `pendingAccountingEvents` while leaving authority work behind
-  // would leave rows instructing a settlement against a reversal that no
-  // longer exists — pointing at deleted accounting rows, on a fresh ledger.
-  "commitmentAuthorityAttempt",
-  "commitmentAuthorityWork",
-  // General ledger
-  "accountingEvents",
-  "pendingAccountingEvents",
-  "journalEntries",
-  "journalLines",
-  "financialAuditLog",
-  "accountBalanceSnapshots",
-  "chartOfAccounts",
-  // Money movement
-  //
-  // ⚠️ SCRUM-218-C receipt authority FIRST, and it is here because the comment
-  // above told me to look. A repository guard failed on the organization
-  // hard-delete for exactly these three tables; the lesson recorded above is
-  // that fixing the guard that fired and not asking which OTHER destructive path
-  // has the same gap is how the second one survives. It did have the same gap.
-  //
-  // A reset that cleared `collectionPayments`, `canonicalPayments` and
-  // `paymentAllocations` while leaving these behind would strand a customer's
-  // retained credit — a live liability position pointing at payments that no
-  // longer exist, on an otherwise fresh ledger.
-  //
-  // ⚠️ ORDER AND `CHILD_TABLES` ARE **BOTH** LOAD-BEARING. Neither alone is the
-  // guarantee, and this comment has now been wrong in both directions:
-  //
-  //   "children first is the rule"        -> false: each table is batched
-  //                                          independently, so a child that does
-  //                                          not fully drain in one pass leaves
-  //                                          its parent deletable next pass.
-  //   "order is only a readability aid"   -> ALSO FALSE, and this was my
-  //                                          over-correction of the first.
-  //
-  // `stillPopulated` is built INCREMENTALLY as this array is iterated, so a
-  // parent listed BEFORE its child can never see that child in the set and is
-  // never blocked by it — `CHILD_TABLES` is silently inert for that pair. A
-  // reviewer proved it by reordering this array and watching the R02 regression
-  // fail on pass 0, then reverting it as a control.
-  //
-  // So: children stay before parents HERE, and `CHILD_TABLES` additionally
-  // covers the partial-drain case that ordering alone cannot.
-  // `orgDeletionCoverage.test.ts` now enforces the ordering half, because a
-  // property stated only in a comment is not enforced — which is exactly how
-  // this comment came to be wrong twice.
-  "receiptApplications",
-  "receiptRetainedPositions",
-  "receiptMovements",
-  "transactions",
-  "deposits",
-  "collectionPayments",
-  "receivableDocuments",
-  "canonicalPayments",
-  "receivables",
-  "paymentAllocations",
-  "postDatedCheques",
-  "cashierReconciliations",
-  "collectionApprovalRequests",
-  "paymentVouchers",
-  // Expenses
-  "expenses",
-  // Payroll
-  "payrollRuns",
-  "payrollItems",
-  "employeeCompensation",
-  // Sales
-  "sales",
-  "quotes",
-  // Finance applications and their children. Ordering IS a safety property,
-  // contrary to what this comment used to claim: the batch limit applies to
-  // each table separately, so a run that clears one of two fee rows and then
-  // deletes the application leaves the second fee pointing at an applicationId
-  // that no longer resolves. Atomicity does not help — the whole broken state
-  // commits together. Children first, and the parent additionally deferred
-  // while any child still has rows; see CHILD_TABLES.
-  "financeAppraisals",
-  "financeApplicationOverrides",
-  "financeDealCustodyEntries",
-  "financeDealFees",
-  "financeDealCustody",
-  "applicationStatusLog",
-  "financeApplications",
-] as const;
-
-/**
- * Tables whose rows reference a parent, keyed by that parent.
- *
- * The parent is skipped for the whole run while any of these still has rows,
- * so a PARTIAL PASS can never orphan them — the case listing order alone cannot
- * cover, because each table is batched independently.
- *
- * ⚠️ IT DOES NOT MAKE THE GUARANTEE INDEPENDENT OF ORDER, WHICH THIS COMMENT
- * PREVIOUSLY CLAIMED. `stillPopulated` is built while `RESET_TABLES` is
- * iterated, so a child listed AFTER its parent is never in the set when the
- * parent is considered, and the edge is silently inert. Order and this map are
- * both load-bearing, for different failure modes.
- *
- * `orgDeletionCoverage.test.ts` enforces the ordering half for every edge here,
- * including ones added later — the claim was wrong in this comment twice before
- * anything checked it.
- */
-const CHILD_TABLES: Partial<Record<(typeof RESET_TABLES)[number], readonly string[]>> = {
-  financeApplications: [
-    "financeAppraisals",
-    "financeApplicationOverrides",
-    "financeDealCustodyEntries",
-    "financeDealFees",
-    "financeDealCustody",
-    "applicationStatusLog",
-  ],
-  // ⚠️ SCRUM-218-C receipt authority. These edges cover the PARTIAL-DRAIN case:
-  // every table is batched independently, so at a small `batchSize` the reset
-  // could otherwise delete a movement and its position while an application
-  // child still survived, committing an orphan whose immutable occurrence can
-  // never be reconstructed.
-  //
-  // They do NOT make ordering irrelevant — an earlier revision of this comment
-  // said they did, which was an over-correction of an earlier comment saying
-  // ordering was the whole story. Both halves are required; the array order is
-  // enforced by `orgDeletionCoverage.test.ts`.
-  receiptMovements: ["receiptApplications", "receiptRetainedPositions"],
-  receiptRetainedPositions: ["receiptApplications"],
-  // The rows a receipt movement and its applications POINT AT. Deleting these
-  // first would leave live receipt authority referring to payments,
-  // allocations and receivables that no longer exist.
-  collectionPayments: ["receiptMovements"],
-  canonicalPayments: ["receiptMovements"],
-  paymentAllocations: ["receiptApplications"],
-  receivableDocuments: ["receiptApplications"],
-  receivables: ["receiptApplications"],
-};
-
-/**
- * Rows removed per call.
- *
- * Well inside a mutation's write budget, and large enough that the signed-off
- * scope (196 rows) clears in a single run. A larger org would simply need the
- * command repeated until `remaining` reports zero.
- */
-const RESET_DELETE_BATCH = 500;
+async function orgRows(
+  db: DatabaseReader,
+  table: ResetTable,
+  orgId: Id<"organizations">,
+  max: number
+): Promise<Doc<ResetTable>[]> {
+  const rows = await db
+    .query(table as "chartOfAccounts")
+    .withIndex(RESET_ORG_INDEX[table] as "by_org", (q) => q.eq("orgId", orgId))
+    .take(max);
+  return rows as Doc<ResetTable>[];
+}
 
 /**
  * Deletes — or with `dryRun`, merely counts — this org's rows in every table
@@ -191,11 +57,11 @@ const RESET_DELETE_BATCH = 500;
  * explicitly, so the natural first invocation is the safe one and the
  * destructive form has to be typed on purpose.
  *
- * Rows are matched with a filter rather than a `by_org` index because the
- * tables here differ in which indexes they carry, and a wrong index name would
- * fail loudly mid-run after earlier tables had already been deleted. Every one
- * of these tables is small on this deployment, so a scan costs little and
- * behaves identically everywhere.
+ * Rows are matched through each table's orgId-leading index (`RESET_ORG_INDEX`)
+ * rather than a filtered scan. The tables differ in which indexes they carry,
+ * so the index is named per table, and the test suite proves every named index
+ * exists with `orgId` first — a wrong name fails in CI, not mid-run after
+ * earlier tables had already been deleted.
  */
 export const resetOrgFinancialData = internalMutation({
   args: {
@@ -203,13 +69,40 @@ export const resetOrgFinancialData = internalMutation({
     dryRun: v.optional(v.boolean()),
     batchSize: v.optional(v.number()),
   },
+  returns: v.object({
+    dryRun: v.boolean(), orgName: v.union(v.string(), v.null()),
+    preflight: v.object({
+      verdict: v.union(v.literal("PASS"), v.literal("REFUSED"), v.literal("UNAVAILABLE"), v.literal("CONTINUATION")),
+      counts: v.record(v.string(), v.number()),
+      owedCommissionCounts: v.object({
+        dealCommissionLines: v.union(v.number(), v.null()), sales: v.union(v.number(), v.null()),
+        openingCommissionLiabilities: v.union(v.number(), v.null()),
+      }),
+      refusals: v.array(v.object({ table: v.string(), count: v.number(),
+        reason: v.union(v.literal("SURVIVOR"), v.literal("RISKY_STATE"), v.literal("OVER_BOUND"), v.literal("READ_FAILED")) })),
+    }),
+    countScope: v.union(v.literal("OPENING_PAYABLE_CLEANUP"), v.literal("RESET_TABLE_BATCH")),
+    perTable: v.record(v.string(), v.number()),
+    newTableCounts: v.record(v.string(), v.union(v.number(), v.null())),
+    resetGeneration: v.number(), resetCompleted: v.boolean(),
+    total: v.number(), remaining: v.number(), authorityLifecyclePresent: v.boolean(),
+    orgSuspended: v.boolean(), pendingPaymentIntentsPresent: v.boolean(),
+    heldProviderCapturesPresent: v.boolean(), cashDrawerStatePresent: v.boolean(),
+  }),
   handler: async (
     ctx,
     args
   ): Promise<{
     dryRun: boolean;
+    preflight: SurvivorPreflight;
     orgName: string | null;
+    /** All counts describe this batch and scope, never a complete organization inventory. */
+    countScope: "OPENING_PAYABLE_CLEANUP" | "RESET_TABLE_BATCH";
     perTable: Record<string, number>;
+    /** Observed new-table rows, capped at batchSize + 1, including deferred parents. */
+    newTableCounts: Record<string, number | null>;
+    resetGeneration: number;
+    resetCompleted: boolean;
     total: number;
     remaining: number;
     /**
@@ -219,14 +112,56 @@ export const resetOrgFinancialData = internalMutation({
      * discovering it as an error.
      */
     authorityLifecyclePresent: boolean;
+    /**
+     * SCRUM-559. False when the org is not suspended, which makes a destructive
+     * reset refuse. Reported on a dry run for the same reason as above. An org
+     * row that does not exist reports false.
+     */
+    orgSuspended: boolean;
+    /** SCRUM-559. True when a PENDING online payment intent exists, which makes a destructive reset refuse. */
+    pendingPaymentIntentsPresent: boolean;
+    /** SCRUM-571 S1 (D-22). True when any held provider capture exists for the org, OPEN or RESOLVED; a destructive reset refuses. */
+    heldProviderCapturesPresent: boolean;
+    /**
+     * SCRUM-563. True when the org has cash drawer sessions or movements, which this
+     * reset does not remove and which therefore make a destructive reset refuse.
+     * Reported on a dry run so an operator learns it before the destructive form.
+     */
+    cashDrawerStatePresent: boolean;
   }> => {
     const dryRun = args.dryRun ?? true;
+    if (args.batchSize !== undefined && (!Number.isSafeInteger(args.batchSize) || args.batchSize < 1)) {
+      throw new ConvexError("batchSize must be a positive safe integer.");
+    }
     const limit = Math.min(Math.max(args.batchSize ?? RESET_DELETE_BATCH, 1), RESET_DELETE_BATCH);
 
     // Named in the result so an operator can see, in the output they are about
     // to act on, which dealership this actually hit.
     const org = await ctx.db.get(args.orgId);
     const orgName = org?.name ?? null;
+
+    if (!dryRun && !org) throw new ConvexError("Organization not found. Refusing before any deletion.");
+    const resetState = orgResetState(org);
+    const preflight: SurvivorPreflight = resetState.inProgress && !dryRun
+      ? { verdict: "CONTINUATION", counts: {}, refusals: [],
+        owedCommissionCounts: { dealCommissionLines: null, sales: null, openingCommissionLiabilities: null } }
+      : await resetSurvivorPreflight(ctx.db, args.orgId, RESET_TABLES);
+    if (isFreshResetStartRefused(org, dryRun, preflight.verdict === "PASS")) {
+      throw new ConvexError(`${preflight.verdict}: ` + preflight.refusals
+        .map(refusal => `${refusal.table} count ${refusal.count} (${refusal.reason})`).join("; "));
+    }
+
+    // Deletion owns destructive progress across invocations, including failed purges awaiting retry.
+    if (!dryRun && org && (org.deletionRequestId !== undefined || org.deletionRequestedAt !== undefined || org.destructivePurgeStartedAt !== undefined)) {
+      const deletion = org.deletionRequestId ? await ctx.db.get(org.deletionRequestId) : null;
+      if (!deletion || deletion.orgId !== org._id || deletion.status === "REJECTED" || deletion.status === "COMPLETED") {
+        throw new ConvexError("Organization deletion state could not be verified. Please contact support.");
+      }
+      if (deletion.status === "RUNNING" || deletion.status === "FAILED" || deletion.startedAt !== undefined || org.destructivePurgeStartedAt !== undefined) {
+        throw new ConvexError("Financial reset is unavailable while organization deletion is awaiting completion.");
+      }
+      // A review request that has not started destruction must not strand an existing reset.
+    }
 
     // ⚠️ FAIL-CLOSED PREFLIGHT, TAKEN BEFORE ANY DELETE OR STORAGE WRITE.
     // (SCRUM-208 c15892, Option C.)
@@ -239,24 +174,28 @@ export const resetOrgFinancialData = internalMutation({
     // would throw on every dispatch, burn its retry budget and record a false
     // RETRY_EXHAUSTED against a deal nobody could explain.
     //
-    // `CHILD_TABLES` already defers a parent whose children remain, but the
-    // authority lifecycle is not expressible that way: work rows reference
-    // pending events, deposits, sales, holds and vehicles at once, and the
-    // ordering of this array is not a dependency proof.
+    // SCRUM-549 made every REQUIRED authority reference between reset tables a
+    // `CHILD_TABLES` edge; holds and vehicles sit outside the reset. The one
+    // accepted exception is the optional `commitmentAuthorityWork.activeAttemptId`
+    // back-link to `commitmentAuthorityAttempt`: it has no edge because the
+    // reverse required edge `attempt.workId -> work` exists and adding it would
+    // cycle (ACCEPTED_OPTIONAL_DANGLING in
+    // scripts/orgFinancialResetReferenceCoverage.test.ts). This stays
+    // as defence in depth: work rows also reference those non-reset rows and
+    // lifecycle state, which no edge or ordering can prove safe.
     //
     // ⚠️ SO THIS REFUSES RATHER THAN ORDERING. Safety beats partial progress on
     // a destructive internal tool: an organization carrying canonical authority
     // state simply cannot be reset until the dependency-safe cursor
     // implementation exists. A wrong guess here orphans money records; a refusal
     // costs an operator an error message.
-    const authorityAttempts = await ctx.db
-      .query("commitmentAuthorityAttempt")
-      .filter((q) => q.eq(q.field("orgId"), args.orgId))
-      .take(1);
-    const authorityWork = await ctx.db
-      .query("commitmentAuthorityWork")
-      .filter((q) => q.eq(q.field("orgId"), args.orgId))
-      .take(1);
+    const authorityAttempts = await orgRows(
+      ctx.db,
+      "commitmentAuthorityAttempt",
+      args.orgId,
+      1
+    );
+    const authorityWork = await orgRows(ctx.db, "commitmentAuthorityWork", args.orgId, 1);
     const authorityLifecyclePresent =
       authorityAttempts.length > 0 || authorityWork.length > 0;
 
@@ -270,20 +209,118 @@ export const resetOrgFinancialData = internalMutation({
       );
     }
 
+    // ⚠️ SUSPENSION AND PENDING-INTENT PREFLIGHT (SCRUM-559 I1), ALSO BEFORE ANY
+    // DELETE OR STORAGE WRITE.
+    //
+    // Suspension: unordered references are safe mid-reset only because a
+    // suspended org passes no tenant auth, so no user writer runs between passes.
+    // A PENDING payment intent blocks as defence in depth: settlement already
+    // holds for a suspended org, but the org could be unsuspended mid-reset
+    // (SCRUM-563). A destructive call for a missing organizations row never
+    // reaches this point: the missing-org guard refuses it above, so the
+    // `org !== null` guard below only serves dry runs.
+    // Rationale and limits: see the header docblock. The suspension and
+    // pending-intent refusals (like the authority-lifecycle and cash-drawer
+    // ones) are English-only (internal operator tool); the held-capture refusal
+    // below (D-22) carries an Arabic sentence in the same string.
+    // The held-capture refusal is unconditional, including on a continuation:
+    // it is the S1 stand-in for D-15's HALT. Provenance-based carry-forward of
+    // captures that arrived during the reset is S4 (SCRUM-565, D-23).
+    const orgSuspended = org?.suspended === true;
+    if (!dryRun && org !== null && !orgSuspended) {
+      throw new ConvexError(
+        "Suspend this organization before running the financial reset. A reset runs across " +
+          "several passes, and users must not write to a partially reset organization. " +
+          "Refusing before any deletion."
+      );
+    }
+    const pendingPaymentIntentsPresent =
+      (await ctx.db
+        .query("paymentIntents")
+        .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", "PENDING"))
+        .first()) !== null;
+    if (!dryRun && pendingPaymentIntentsPresent) {
+      throw new ConvexError(
+        "This organization has pending online payment intents. Settle, fail or expire them " +
+          "with the provider before resetting. Refusing before any deletion."
+      );
+    }
+    // SCRUM-571 S1 (D-22). The reset keeps unmatchedProviderFunds rows (D-8), and a
+    // RESOLVED review is not an economic outcome (D-14), so any row blocks a
+    // destructive run: this is the blocker once the link leaves PENDING.
+    const heldProviderCapturesPresent =
+      (await ctx.db
+        .query("unmatchedProviderFunds")
+        .withIndex("by_org_review", (q) => q.eq("orgId", args.orgId))
+        .first()) !== null;
+    if (!dryRun && heldProviderCapturesPresent) {
+      // Operator-only string: English, with the Arabic sentence in the same
+      // string because a thrown string cannot be translated by key.
+      throw new ConvexError(
+        "A verified provider capture remains recorded for this organization. This reset cannot " +
+          "continue while the held record exists, even if its review is marked resolved. " +
+          "Refusing before any deletion. Keep the organization suspended and escalate for the " +
+          "reviewed reset recovery path (SCRUM-565 S4), which is not available in this version. " +
+          "توجد دفعة مؤكدة من مزوّد الدفع محفوظة لهذه المنشأة. لا يمكن متابعة إعادة الضبط ما دام " +
+          "سجل الدفعة المحتجزة موجودًا، حتى إذا وُسمت مراجعتها بأنها محلولة. تم الرفض قبل أي حذف. " +
+          "أبقِ المنشأة معلّقة وصعّد الحالة إلى مسار استرداد إعادة الضبط المعتمد (SCRUM-565 S4)، " +
+          "وهو غير متاح في هذا الإصدار."
+      );
+    }
+
+    // Cash movements carry their own idempotency replay
+    // (`cashMovements.by_org_idempotency`) outside `commandIdempotency`, and neither
+    // cash table is reset. Leaving them would let a pre-reset key replay after
+    // reactivation, breaking the SCRUM-563 invariant. Whether to delete, close or
+    // carry them is the SCRUM-565 owner decision, so until then the reset refuses.
+    const cashDrawerStatePresent =
+      (await ctx.db
+        .query("cashDrawerSessions")
+        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+        .first()) !== null ||
+      (await ctx.db
+        .query("cashMovements")
+        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+        .first()) !== null;
+    if (!dryRun && cashDrawerStatePresent) {
+      throw new ConvexError(
+        "This organization has cash drawer sessions or movements, which this reset does not " +
+          "remove (SCRUM-565). Refusing before any deletion."
+      );
+    }
+
+    // ⚠️ SCRUM-563 — protocol in `utils/orgResetGeneration.ts`. A continuation
+    // batch finds a reset in progress and does not bump again. Dry runs and
+    // refused runs (thrown above) write nothing.
+    //
+    // The survivor verdict above admits only a clean fresh start. The generation
+    // bump still precedes deletion in this same transaction.
+    let resetGeneration = resetState.generation;
+    if (!dryRun && org !== null && !resetState.inProgress) {
+      const beginPatch = beginResetGenerationPatch(org);
+      resetGeneration = beginPatch.financialResetGeneration;
+      await ctx.db.patch(args.orgId, beginPatch);
+    }
+    if (!dryRun) await clearResetVehicleReferences(ctx, args.orgId);
+
     const perTable: Record<string, number> = {};
+    const newTableCounts: Record<string, number | null> = Object.fromEntries(NEW_RESET_TABLES.map(table => [table, null]));
     let total = 0;
     let remaining = 0;
+    const openingCleanup = await clearOpeningPayablesBatch(ctx, args.orgId, limit, dryRun);
+    if (openingCleanup.deleted > 0) perTable.openingPayableCleanup = openingCleanup.deleted;
+    total += openingCleanup.deleted;
+    remaining += openingCleanup.remaining;
 
     // Tables that still hold rows for this org after their own batch ran.
     const stillPopulated = new Set<string>();
 
-    for (const table of RESET_TABLES) {
+    resetTables: for (const table of openingCleanup.remaining > 0 ? [] : RESET_TABLES) {
       // One past the limit, so `remaining` reports honestly whether another
       // run is needed instead of silently stopping at a full batch.
-      const rows = await ctx.db
-        .query(table)
-        .filter((q) => q.eq(q.field("orgId"), args.orgId))
-        .take(limit + 1);
+      const tableLimit = Math.min(limit, Math.max(RESET_TOTAL_DELETE_BATCH - total, 0));
+      const rows = await orgRows(ctx.db, table, args.orgId, tableLimit + 1);
+      if (Object.hasOwn(newTableCounts, table)) newTableCounts[table] = rows.length;
 
       // Deleting a parent while a child still has rows leaves those rows
       // pointing at nothing. Defer the parent entirely — it is reported in
@@ -316,10 +353,10 @@ export const resetOrgFinancialData = internalMutation({
         continue;
       }
 
-      const batch = rows.slice(0, limit);
+      const batch = rows.slice(0, tableLimit);
       if (batch.length > 0) perTable[table] = batch.length;
       total += batch.length;
-      if (rows.length > limit) {
+      if (rows.length > tableLimit) {
         remaining += rows.length - batch.length;
         stillPopulated.add(table);
       }
@@ -329,7 +366,7 @@ export const resetOrgFinancialData = internalMutation({
       if (dryRun && rows.length > 0) stillPopulated.add(table);
 
       if (!dryRun) {
-        for (const row of batch) {
+        for (const [index, row] of batch.entries()) {
           // `financeAppraisals` is the first table in this list that carries
           // storage ids. Deleting the row alone would leave the finance
           // company's appraisal report on a customer's vehicle in storage with
@@ -337,19 +374,55 @@ export const resetOrgFinancialData = internalMutation({
           // path, and billed indefinitely. An orphaned row is recoverable; an
           // unreferenced blob is not.
           const storageIds =
-            "documentStorageIds" in row ? (row.documentStorageIds ?? []) : [];
+            (table === "financeAppraisals" || table === "financeDealFees") && "documentStorageIds" in row ? (row.documentStorageIds ?? []) : [];
           for (const storageId of storageIds) {
             const metadata = await ctx.db.system.get("_storage", storageId);
             if (metadata) await ctx.storage.delete(storageId);
+          }
+          if (table === "payrollItems") {
+            await clearOpeningPayrollReference(ctx, args.orgId, row._id as Id<"payrollItems">);
+          }
+          const referencesCleared = OPENING_RESULT_REFERENCE_TABLES.has(table)
+            ? await clearNewOpeningResultReference(ctx, args.orgId,
+              { table, id: row._id } as Parameters<typeof clearNewOpeningResultReference>[2])
+            : true;
+          if (!referencesCleared) {
+            total -= batch.length - index;
+            if (index > 0) perTable[table] = index;
+            else delete perTable[table];
+            remaining += batch.length - index;
+            break resetTables;
           }
           await ctx.db.delete(row._id);
         }
       }
     }
 
+    // SCRUM-563: a destructive run that leaves nothing behind completes the reset.
+    if (!dryRun && org !== null && remaining === 0) {
+      await ctx.db.patch(args.orgId, { financialResetCompletedGeneration: resetGeneration,
+        openingCleanupPayableScan: undefined, openingCleanupReferenceScan: undefined });
+    }
+
     // Reported truthfully on a dry run so an operator sees the precondition
     // BEFORE typing the destructive form, rather than discovering it as an error.
-    return { dryRun, orgName, perTable, total, remaining, authorityLifecyclePresent };
+    return {
+      dryRun,
+      preflight,
+      orgName,
+      countScope: openingCleanup.remaining > 0 ? "OPENING_PAYABLE_CLEANUP" : "RESET_TABLE_BATCH",
+      perTable,
+      newTableCounts,
+      resetGeneration,
+      resetCompleted: !dryRun && org !== null && remaining === 0,
+      total,
+      remaining,
+      authorityLifecyclePresent,
+      orgSuspended,
+      pendingPaymentIntentsPresent,
+      heldProviderCapturesPresent,
+      cashDrawerStatePresent,
+    };
   },
 });
 
@@ -363,6 +436,12 @@ export const RESET_TABLES_FOR_TEST: readonly string[] = RESET_TABLES;
  * never blocked by it. See `orgDeletionCoverage.test.ts`.
  */
 export const CHILD_TABLES_FOR_TEST: Readonly<Record<string, readonly string[]>> = CHILD_TABLES;
+
+/**
+ * Exported so the test suite can prove every index named is a real index with
+ * `orgId` as its first field (SCRUM-555).
+ */
+export const RESET_ORG_INDEX_FOR_TEST: Readonly<Record<string, string>> = RESET_ORG_INDEX;
 
 /** Exported so a caller can type the org argument without importing generated ids. */
 export type ResetOrgId = Id<"organizations">;

@@ -23,6 +23,16 @@ import {
   consignedSettlementRoute,
   dealershipCollectsGross,
 } from "./utils/vehicleOwnership";
+import { supplierIdInCtx } from "../test-utils/supplierFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -37,6 +47,8 @@ const PERMS = [
   "view:customers", "create:customers",
   "manage:finance", "view:finance",
   "view:commissions", "manage:commissions",
+  // SCRUM-886 round 13: completing a SOURCED sale needs cost access.
+  "view:cost_price",
 ];
 
 const SALE_PRICE = 12_500;
@@ -82,12 +94,12 @@ async function seedDealer(tag: string) {
   const customerId = await t.run((ctx) =>
     ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: "One" })
   );
-  const vehicleId = await t.run((ctx) =>
+  const vehicleId = await t.run(async (ctx) =>
     ctx.db.insert("vehicles", {
       orgId, vin: `VINRT${tag}`, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
       status: "AVAILABLE",
-      sourceType: "SOURCED", sourcedFromName: "Amman Importer Co", sourceCost: SUPPLIER_ENTITLEMENT,
+      sourceType: "SOURCED", sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, orgId, "Amman Importer Co"), sourceCost: SUPPLIER_ENTITLEMENT,
     })
   );
 

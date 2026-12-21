@@ -35,12 +35,21 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { convexTestWithComponents } from "../../test-utils/convexTest";
 import schema from "../../convex/schema";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("../../convex/utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../convex/utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("../../convex/rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -74,6 +83,11 @@ vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: (reference: never) => stubs.queryResults.get(getFunctionName(reference)),
+    usePaginatedQuery: (reference: never) => ({
+      results: stubs.queryResults.get(getFunctionName(reference)) ?? [],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }),
     useMutation: (reference: never) => async (args: Record<string, unknown>) => {
       stubs.mutationCalls.push({ name: getFunctionName(reference), args });
     },
@@ -83,6 +97,9 @@ vi.mock("convex/react", async () => {
 const { queryResults, mutationCalls } = stubs;
 
 let permissions: string[] = [];
+// DepositAllocationPanel formats through useMoneyDisplay (SCRUM-684), which
+// reads the org's settings; every mount in the app sits under OrgProvider.
+vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => ({ currency: "JOD" }) }));
 vi.mock("@/hooks/use-permissions", () => ({
   usePermissions: () => ({
     permissions,
@@ -96,6 +113,7 @@ vi.mock("@/hooks/use-permissions", () => ({
 }));
 
 const PERMS_MANAGER = [
+  "confirm:finance_disbursement",
   "view:sales", "create:sales", "edit:sales", "delete:sales",
   "view:vehicles", "create:vehicles", "edit:vehicles",
   "view:customers", "create:customers",
@@ -104,7 +122,9 @@ const PERMS_MANAGER = [
   "reopen:accounting_periods",
 ];
 /** The default SALES template's shape: it can sell, it cannot approve. */
-const PERMS_SALES = PERMS_MANAGER.filter((p) => p !== "approve:requests");
+const PERMS_SALES = PERMS_MANAGER.filter(
+  (p) => p !== "approve:requests" && p !== "confirm:finance_disbursement"
+);
 /** RECEPTION: customers, and nothing about sales. */
 const PERMS_RECEPTION = ["view:customers", "create:customers"];
 
@@ -126,7 +146,7 @@ async function seedQuote(tag: string, rolePermissions: string[] = PERMS_MANAGER)
     ctx.db.insert("users", { clerkId: `${tag}_u`, email: `${tag}@e.com`, name: "Sales" })
   );
   const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", { orgId, name: "Owner", permissions: PERMS_MANAGER })
+    ctx.db.insert("roles", { orgId, name: "Owner", permissions: [...PERMS_MANAGER, "view:cost_price"] })
   );
   await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
   const managerId = await t.run((ctx) =>
@@ -269,12 +289,17 @@ beforeAll(() => {
 beforeEach(() => {
   cleanup();
   queryResults.clear();
+  queryResults.set("deposits:listRefundBankOptions", {
+    banks: [{ _id: "bank_1", name: "Test refund bank", currency: "JOD" }], truncated: false,
+  });
   mutationCalls.length = 0;
   permissions = [];
   vi.restoreAllMocks();
 });
 
-describe("a deposit paid in two instalments, on screen", () => {
+// Renders the screen over a full deposit-and-sale backend run; under coverage
+// it takes over 3 s, too close to the 5 s default (SCRUM-752).
+describe("a deposit paid in two instalments, on screen", { timeout: 30_000 }, () => {
   /** Two payments, both cars allocated, A sold and then cancelled. */
   async function twoPaymentsWithACancelled(tag: string) {
     const s = await seedQuote(tag);
@@ -461,29 +486,35 @@ describe("what each role can do with a released share", () => {
     return s;
   }
 
-  test("SALES sees the share but cannot refund or forfeit it", async () => {
-    // The bar is the server's: refund and forfeiture need approval, and
-    // `payOutDepositSlice` additionally refuses whoever took the deposit.
-    // Surfacing that as a rejected click is worse than not offering it.
+  test("SALES sees the share but can decide none of it, and is told who can", async () => {
+    // SCRUM-444: held deposit money moves only through a manager or accountant.
+    // Returning a share to the deal moves no cash, but it changes what is held
+    // against a customer's deposit, so it needs the same authority as recording
+    // the deposit. The bar is the server's; offering a control that would be
+    // refused is worse than saying who to ask.
     const s = await releasedShareFor("salesRole");
     await renderWith(s, PERMS_SALES);
 
     const [record] = screen.getAllByText("DepositRecordDecision");
     const button = record.closest("button") as HTMLButtonElement;
-    // The default treatment moves no money, so it is actionable.
-    expect(button.disabled).toBe(false);
-    expect(screen.queryAllByText("DepositDecisionNeedsApproval")).toHaveLength(0);
+    expect(button.disabled).toBe(true);
+    expect(screen.getAllByText("DepositAskManagerOrAccountant").length).toBeGreaterThan(0);
 
     const row = record.closest("div.space-y-2") as HTMLElement;
     chooseTreatment(row, "DepositTreatmentRefund");
 
     expect((screen.getAllByText("DepositRecordDecision")[0]!.closest("button") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText("DepositDecisionNeedsApproval").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByText("DepositRecordDecision")[0]!.closest("button")!);
+    expect(mutationCalls).toHaveLength(0);
   });
 
-  test("SALES can still return a share to the deal, which moves no money", async () => {
-    const s = await releasedShareFor("salesReturn");
-    const allocation = await renderWith(s, PERMS_SALES);
+  test("a confirmer without approval can return a share to the deal, which moves no money", async () => {
+    const s = await releasedShareFor("confirmReturn");
+    const allocation = await renderWith(
+      s,
+      PERMS_MANAGER.filter((p) => p !== "approve:requests")
+    );
     const holdId = allocation!.vehicles.find((v) => v.vehicleId === s.vehicleA)!
       .awaitingDecision[0]!.holdId;
 
@@ -498,7 +529,6 @@ describe("what each role can do with a released share", () => {
       treatment: "RETURN_TO_UNALLOCATED",
     });
   });
-
   test("MANAGER can record the decision, and it reaches the server as chosen", async () => {
     const s = await releasedShareFor("managerRole");
     const allocation = await renderWith(s, PERMS_MANAGER);
@@ -533,6 +563,63 @@ describe("what each role can do with a released share", () => {
 
     expect(confirm).toHaveBeenCalled();
     expect(mutationCalls).toHaveLength(0);
+  });
+
+  test("a refund of a released share has no method until one is chosen, and sends exactly that one (SCRUM-469)", async () => {
+    // The method picks the ledger account the refund is credited to; an unstated
+    // one used to be shown as CASH and sent as CASH though nobody had chosen it.
+    const s = await releasedShareFor("refundMethod");
+    const allocation = await renderWith(s, PERMS_MANAGER);
+    const holdId = allocation!.vehicles.find((v) => v.vehicleId === s.vehicleA)!
+      .awaitingDecision[0]!.holdId;
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    const row = screen
+      .getAllByText("DepositRecordDecision")[0]!
+      .closest("div.space-y-2") as HTMLElement;
+    chooseTreatment(row, "DepositTreatmentRefund");
+
+    const record = () => screen.getAllByText("DepositRecordDecision")[0]!.closest("button") as HTMLButtonElement;
+    // Empty picker, a reason on screen, and the button refused.
+    expect(within(row).getByText("RefundChooseMethod")).toBeTruthy();
+    expect(within(row).getByRole("status").textContent).toBe("RefundMethodRequired");
+    expect(record().disabled).toBe(true);
+    fireEvent.click(record());
+    expect(mutationCalls).toHaveLength(0);
+
+    const methodTrigger = row.querySelectorAll("[role='combobox']")[1] as HTMLElement;
+    fireEvent.keyDown(methodTrigger, { key: "Enter", code: "Enter" });
+    fireEvent.click(screen.getByText("PaymentMethod_BANK_TRANSFER"));
+
+    expect(within(row).queryByRole("status")).toBeNull();
+    expect(record().disabled).toBe(true);
+    const bankTrigger = within(row).getByRole("combobox", { name: "ReceiptBankAccount" });
+    fireEvent.keyDown(bankTrigger, { key: "Enter", code: "Enter" });
+    fireEvent.click(screen.getByText(/Test refund bank/));
+    expect(record().disabled).toBe(false);
+    fireEvent.click(record());
+    expect(mutationCalls).toHaveLength(1);
+    expect(mutationCalls[0]!.args).toMatchObject({
+      holdId,
+      treatment: "REFUND_TO_CUSTOMER",
+      refundMethod: "BANK_TRANSFER",
+      bankAccountId: "bank_1",
+    });
+  });
+
+  test("treatments that move no cash never ask for a method (SCRUM-469)", async () => {
+    const s = await releasedShareFor("noMethodNeeded");
+    await renderWith(s, PERMS_MANAGER);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const row = screen
+      .getAllByText("DepositRecordDecision")[0]!
+      .closest("div.space-y-2") as HTMLElement;
+
+    chooseTreatment(row, "DepositTreatmentForfeit");
+    expect(within(row).queryByText("RefundChooseMethod")).toBeNull();
+    fireEvent.click(screen.getAllByText("DepositRecordDecision")[0]!.closest("button")!);
+    expect(mutationCalls).toHaveLength(1);
+    expect(mutationCalls[0]!.args).not.toHaveProperty("refundMethod");
   });
 
   test("and goes through once the confirmation is accepted", async () => {

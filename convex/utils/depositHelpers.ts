@@ -2,13 +2,24 @@ import { ConvexError } from "convex/values";
 import { MutationCtx, QueryCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 import { throwAppError, AppErrorCode } from "./errors";
+import { assertNotOpeningDepositPayout } from "./openingDepositContainment";
+import { assertVehicleNotDeleted } from "./vehicleLiveness";
 import { requireActorPermission } from "./tenancy";
 import { PERMISSIONS } from "./permissions";
 import { assertDifferentActors } from "./financialGuards";
+import { requireActiveBankInCurrency } from "./bankAccountGuards";
 import { normalizeCurrency, amountToMinorOrThrow, type DepositMethod } from "./depositRecording";
 import { fromMinorUnits } from "./money";
 import { liveAppliedMinorForDeposit } from "./depositApplications";
 import { assertQuoteDepositConservation } from "./depositAllocation";
+import { assertDepositNotInLiveForward } from "./financeCompanyForward";
+import { depositRefundDescription } from "./depositRefundDescription";
+import {
+  clearPendingDisposition,
+  hasPendingDisposition,
+  hasPendingDispositionForDeposit,
+  PENDING_EXIT_MESSAGE,
+} from "./depositCancellationPending";
 import { createCanonicalPayment } from "../subledger";
 import {
   getOrgCurrency,
@@ -91,28 +102,34 @@ export function isHoldableStatus(status: string): status is HoldableStatus {
   return (HOLDABLE_STATUSES as readonly string[]).includes(status);
 }
 
-/**
- * The status `syncVehicleHoldStatus` would move this vehicle to, or null if it
- * would leave it alone. Exported so `migrations.reconcileVehicleHolds` can
- * report a dry run that cannot disagree with what the real run writes.
- */
+/** Project a vehicle transition from an already established hold decision. */
 export function resolveHoldTargetStatus(
-  vehicle: Pick<Doc<"vehicles">, "status" | "preHoldStatus" | "sourceType">,
+  vehicle: Pick<Doc<"vehicles">, "status" | "preHoldStatus" | "sourceType" | "arrivedAt">,
   hasHold: boolean
 ): HoldableStatus | "RESERVED" | null {
   if (hasHold && isHoldableStatus(vehicle.status)) return "RESERVED";
   if (!hasHold && vehicle.status === "RESERVED") {
-    // A snapshot of SOURCING only still means something while the vehicle is
-    // actually sourced. `vehicles.update` can flip sourceType to STOCK without
-    // requesting a status change, which the workflow guard permits — restoring
-    // the stale snapshot then parked owned stock in the sourcing lifecycle,
-    // where it is excluded from available inventory and from the lot.
-    if (vehicle.preHoldStatus === "SOURCING" && vehicle.sourceType !== "SOURCED") {
+    // Restore SOURCING only while the vehicle is still sourced and on order.
+    if (vehicle.preHoldStatus === "SOURCING" &&
+        (vehicle.sourceType !== "SOURCED" || vehicle.arrivedAt != null)) {
       return "AVAILABLE";
     }
     return vehicle.preHoldStatus ?? "AVAILABLE";
   }
   return null;
+}
+
+/**
+ * SCRUM-641 (D-35): refuses to commit deposit money ONTO a soft-deleted car. A missing or foreign
+ * car is left to the caller's own not-found. Money moving OFF a deleted car never calls this.
+ */
+export async function assertDepositTargetNotDeleted(
+  ctx: QueryCtx | MutationCtx,
+  orgId: Id<"organizations">,
+  vehicleId: Id<"vehicles">
+): Promise<void> {
+  const target = await ctx.db.get(vehicleId);
+  if (target && target.orgId === orgId) assertVehicleNotDeleted(target);
 }
 
 /**
@@ -123,9 +140,11 @@ export function resolveHoldTargetStatus(
  */
 export async function holdVehicleForDeposit(
   ctx: MutationCtx,
-  vehicleId: Id<"vehicles">
+  vehicleId: Id<"vehicles">,
+  /** The car document the caller already loaded in this transaction; read here only when absent. */
+  loaded?: Doc<"vehicles">
 ): Promise<void> {
-  const vehicle = await ctx.db.get(vehicleId);
+  const vehicle = loaded ?? (await ctx.db.get(vehicleId));
   if (!vehicle) return;
   if (vehicle.status === "SOLD") {
     throwAppError(AppErrorCode.VEHICLE_ALREADY_SOLD, "This vehicle has already been sold.");
@@ -133,6 +152,8 @@ export async function holdVehicleForDeposit(
   if (vehicle.status === "ARCHIVED") {
     throwAppError(AppErrorCode.VEHICLE_ARCHIVED, "Cannot place a deposit on an archived vehicle.");
   }
+  // SCRUM-641 (D-35): zero-read liveness guard on the doc already loaded; see vehicleLiveness.ts.
+  assertVehicleNotDeleted(vehicle);
   if (isHoldableStatus(vehicle.status)) {
     await ctx.db.patch(vehicleId, {
       status: "RESERVED" as const,
@@ -197,9 +218,50 @@ export async function getActiveDepositHolds(
   return Array.from(byId.values());
 }
 
+/**
+ * SCRUM-712 Q34 — "does a deposit still hold this car?", answered EXACTLY.
+ *
+ * Stream both hold ranges so stale entries do not hide a live deposit.
+ * A sliced deposit contributes only through its active vehicle rows.
+ */
+export async function hasActiveDepositHoldExact(
+  ctx: QueryCtx | MutationCtx,
+  vehicleId: Id<"vehicles">,
+  scope?: { orgId: Id<"organizations">; excludingCustomerId?: Id<"customers"> },
+): Promise<boolean> {
+  const isMatchingLiveDeposit = (deposit: Doc<"deposits">) =>
+    deposit.isDeleted !== true && deposit.status === "HELD" && deposit.holdActive === true &&
+    (!scope || (deposit.orgId === scope.orgId && deposit.customerId !== scope.excludingCustomerId));
+  for await (const deposit of ctx.db
+    .query("deposits")
+    .withIndex("by_vehicle_hold", (q) => q.eq("vehicleId", vehicleId).eq("holdActive", true))) {
+    if (!isMatchingLiveDeposit(deposit)) continue;
+    const carriesHoldRows = await ctx.db
+      .query("depositVehicleHolds")
+      .withIndex("by_deposit", (q) => q.eq("depositId", deposit._id))
+      .first();
+    if (!carriesHoldRows) return true;
+  }
+  const activeHolds = scope
+    ? ctx.db.query("depositVehicleHolds").withIndex("by_org_vehicle_active",
+      (q) => q.eq("orgId", scope.orgId).eq("vehicleId", vehicleId).eq("active", true))
+    : ctx.db.query("depositVehicleHolds").withIndex("by_vehicle_active",
+      (q) => q.eq("vehicleId", vehicleId).eq("active", true));
+  const checkedDeposits = new Set<Id<"deposits">>();
+  for await (const hold of activeHolds) {
+    if (checkedDeposits.has(hold.depositId)) continue;
+    checkedDeposits.add(hold.depositId);
+    const deposit = await ctx.db.get(hold.depositId);
+    if (deposit && isMatchingLiveDeposit(deposit)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Exported for saleCancellation.ts's trade-in-reversal safety guard, in addition to internal use by syncVehicleHoldStatus below. */
 export async function hasActiveDepositHold(
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   vehicleId: Id<"vehicles">
 ): Promise<boolean> {
   // One definition of "who is holding this car", shared with
@@ -215,7 +277,7 @@ export async function hasActiveDepositHold(
 
 /** Exported for saleCancellation.ts's trade-in-reversal safety guard, in addition to internal use by syncVehicleHoldStatus below. */
 export async function hasActiveReservationHold(
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   args: { orgId: Id<"organizations">; vehicleId: Id<"vehicles"> }
 ): Promise<boolean> {
   const now = Date.now();
@@ -242,42 +304,38 @@ export async function hasActiveReservationHold(
   return false;
 }
 
+type VehicleHoldInputs = { hasHold?: boolean; exactDepositReader?: boolean };
+
+export async function resolveVehicleHoldTarget(
+  ctx: QueryCtx | MutationCtx,
+  vehicle: Doc<"vehicles">,
+  options: VehicleHoldInputs = {},
+) {
+  if (vehicle.isDeleted || vehicle.status === "SOLD" || vehicle.status === "ARCHIVED") return null;
+  const vehicleId = vehicle._id;
+  const mayRestoreArrivedVehicle =
+    vehicle.status === "RESERVED" && vehicle.preHoldStatus === "SOURCING" &&
+    vehicle.sourceType === "SOURCED" && vehicle.arrivedAt != null;
+  const hasHold =
+    (options.hasHold ??
+      ((await (options.exactDepositReader || mayRestoreArrivedVehicle
+        ? hasActiveDepositHoldExact(ctx, vehicleId, { orgId: vehicle.orgId })
+        : hasActiveDepositHold(ctx, vehicleId))) ||
+        (await hasActiveReservationHold(ctx, { orgId: vehicle.orgId, vehicleId })))) ||
+    // SCRUM-712: ask about pending disposition only when no other basis holds the car.
+    (await hasPendingDisposition(ctx, vehicle.orgId, vehicleId));
+  return resolveHoldTargetStatus(vehicle, hasHold);
+}
+
 export async function syncVehicleHoldStatus(
   ctx: MutationCtx,
   vehicleId: Id<"vehicles">,
   actorId?: Id<"users">,
-  /**
-   * SCRUM-208 — THE ANSWER, WHEN THE CALLER ALREADY HAS A BETTER ONE.
-   *
-   * ⚠️ THE DEFAULT READER IS KNOWN TO FALSE-NEGATIVE. `hasActiveDepositHold`
-   * delegates to `getActiveDepositHolds`, which `.take(50)`s an index range
-   * and post-filters it, so fifty stale `holdActive: true` rows on one car
-   * hide a live hold behind them — reproduced directly in
-   * `commitmentCutover.test.ts`. That is tolerable for a projection an
-   * operator can see and correct; it is NOT tolerable as the last step of a
-   * canonical restoration, where it would leave a car advertised AVAILABLE
-   * immediately after the authority proved somebody holds it.
-   *
-   * So a canonical caller computes the predicate through the exact ranges and
-   * passes it here, and the PATCH still happens in exactly one place. The
-   * alternative — a second function that decides a vehicle's status — is the
-   * duplicated-writer shape this phase exists to remove.
-   */
-  options: { hasHold?: boolean } = {},
+  options: VehicleHoldInputs = {},
 ): Promise<void> {
   const vehicle = await ctx.db.get(vehicleId);
-  if (!vehicle || vehicle.isDeleted) return;
-  if (vehicle.status === "SOLD" || vehicle.status === "ARCHIVED") return;
-
-  const hasHold =
-    options.hasHold ??
-    ((await hasActiveDepositHold(ctx, vehicleId)) ||
-      (await hasActiveReservationHold(ctx, { orgId: vehicle.orgId, vehicleId })));
-
-  // One resolver decides the target for both this function and the
-  // reconcileVehicleHolds migration, so a dry-run preview cannot disagree with
-  // what actually gets written.
-  const target = resolveHoldTargetStatus(vehicle, hasHold);
+  if (!vehicle) return;
+  const target = await resolveVehicleHoldTarget(ctx, vehicle, options);
   if (target === null || target === vehicle.status) return;
 
   if (target === "RESERVED") {
@@ -320,9 +378,10 @@ export async function syncVehicleHoldStatus(
  */
 export async function maybeReleaseVehicleHold(
   ctx: MutationCtx,
-  vehicleId: Id<"vehicles">
+  vehicleId: Id<"vehicles">,
+  options: { exactDepositReader?: boolean } = {}
 ): Promise<void> {
-  await syncVehicleHoldStatus(ctx, vehicleId);
+  await syncVehicleHoldStatus(ctx, vehicleId, undefined, options);
 }
 
 /**
@@ -333,9 +392,13 @@ export async function maybeReleaseVehicleHold(
  */
 export async function releaseAllVehiclesForDeposit(
   ctx: MutationCtx,
-  deposit: Doc<"deposits">
+  deposit: Doc<"deposits">,
+  options: { exactDepositReader?: boolean } = {}
 ): Promise<void> {
-  await maybeReleaseVehicleHold(ctx, deposit.vehicleId);
+  // An opening deposit may be held against the customer alone, with no vehicle to release.
+  if (deposit.vehicleId !== undefined) {
+    await maybeReleaseVehicleHold(ctx, deposit.vehicleId, options);
+  }
 
   const secondaryHolds = await ctx.db
     .query("depositVehicleHolds")
@@ -345,7 +408,7 @@ export async function releaseAllVehiclesForDeposit(
   for (const hold of secondaryHolds) {
     if (!hold.active) continue;
     await ctx.db.patch(hold._id, { active: false });
-    await maybeReleaseVehicleHold(ctx, hold.vehicleId);
+    await maybeReleaseVehicleHold(ctx, hold.vehicleId, options);
   }
 }
 
@@ -359,7 +422,7 @@ export async function reactivateAllVehiclesForDeposit(
   ctx: MutationCtx,
   deposit: Doc<"deposits">
 ): Promise<void> {
-  await syncVehicleHoldStatus(ctx, deposit.vehicleId);
+  if (deposit.vehicleId !== undefined) await syncVehicleHoldStatus(ctx, deposit.vehicleId);
 
   const secondaryHolds = await ctx.db
     .query("depositVehicleHolds")
@@ -409,6 +472,13 @@ export type DepositTreatment =
   | "REFUND_TO_CUSTOMER"
   | "FORFEITED"
   | "OTHER";
+
+/**
+ * Every treatment except OTHER. The helpers that resolve or release a deposit
+ * through a posting take this, so OTHER can only ever be recorded by
+ * `recordUnpostedDepositTreatment` (SCRUM-801: gated behind the pilot switch).
+ */
+export type PostedDepositTreatment = Exclude<DepositTreatment, "OTHER">;
 
 /**
  * The deposit row status each treatment leaves behind.
@@ -471,7 +541,7 @@ export async function resolveDepositsForQuote(
      * Absent for the implicit dealer-owned path, where "applied to what the
      * customer owes" is the only thing APPLIED has ever meant.
      */
-    treatment?: DepositTreatment;
+    treatment?: PostedDepositTreatment;
     treatmentReason?: string;
     saleId?: Id<"sales">;
   }
@@ -654,12 +724,22 @@ export async function recordUnpostedDepositTreatment(
     .withIndex("by_quote", (q) => q.eq("quoteId", args.quoteId))
     .collect();
 
+  const held = deposits.filter((deposit) => deposit.holdActive && deposit.vehicleId === args.vehicleId);
+  // Every refusal is decided before the first write, so no deposit is touched when any is refused.
+  for (const deposit of held) {
+    // SCRUM-411 P2-02: freeing the car while the finance company holds this deposit would let it
+    // be spent again; the liability this leaves on the books is the forwarded money, not free money.
+    await assertDepositNotInLiveForward(ctx, deposit);
+    // SCRUM-712: "OTHER" is not a decision about a cancelled sale's share.
+    if (await hasPendingDispositionForDeposit(ctx, deposit.orgId, deposit._id)) {
+      throw new ConvexError(PENDING_EXIT_MESSAGE);
+    }
+  }
+
   let total = 0;
   const depositIds: Id<"deposits">[] = [];
   const now = Date.now();
-  for (const deposit of deposits) {
-    if (!deposit.holdActive) continue;
-    if (deposit.vehicleId !== args.vehicleId) continue;
+  for (const deposit of held) {
     await ctx.db.patch(deposit._id, {
       // status deliberately untouched — the money is still held.
       holdActive: false,
@@ -781,6 +861,7 @@ export async function payOutDepositSlice(
     currency: string;
     resolution: "REFUNDED" | "FORFEITED";
     refundMethod?: DepositMethod;
+    bankAccountId?: Id<"bankAccounts">;
     actorId: Id<"users">;
     notes?: string;
     occurredAt: number;
@@ -788,6 +869,13 @@ export async function payOutDepositSlice(
   }
 ): Promise<void> {
   if (args.amountMinor <= 0) return;
+
+  // SCRUM-858 S1: an opening deposit carries no vehicle slice, but the executor refuses it anyway.
+  assertNotOpeningDepositPayout(args.deposit);
+
+  // SCRUM-411 P2-02: the money leaves here, so the payment-to-the-finance-company check lives
+  // at the executor, so no caller can skip it.
+  await assertDepositNotInLiveForward(ctx, args.deposit, args.holdId);
 
   if (args.resolution === "REFUNDED") {
     if (!args.refundMethod) {
@@ -814,6 +902,18 @@ export async function payOutDepositSlice(
     args.deposit.createdBy,
     "Deposit creator cannot resolve their own deposit refund or forfeiture."
   );
+
+  if (args.resolution === "REFUNDED" && args.refundMethod !== "CASH") {
+    await requireActiveBankInCurrency(ctx, {
+      orgId: args.orgId,
+      bankAccountId: args.bankAccountId,
+      currency: args.currency,
+      missingMessage: "Select the bank account that paid this deposit refund.",
+      currencySubject: "deposit refund",
+    });
+  } else if (args.bankAccountId) {
+    throw new ConvexError("A cash refund or forfeiture cannot name a bank account.");
+  }
 
   const amountMajor = fromMinorUnits(args.amountMinor, args.currency);
 
@@ -862,6 +962,7 @@ export async function payOutDepositSlice(
     method: "REFUND",
     amount: amountMajor,
     paymentDate: args.occurredAt,
+    paymentDateKind: "instant",
     status: "POSTED",
     idempotencyKey: args.idempotencyKey,
     reference: `Deposit slice refund ${args.holdId}`,
@@ -898,6 +999,7 @@ export async function payOutDepositSlice(
     actorId: args.actorId,
     occurredAt: args.occurredAt,
     paymentMethod: args.refundMethod,
+    bankAccountId: args.bankAccountId,
     sliceHoldId: args.holdId,
   });
 }
@@ -926,12 +1028,15 @@ export async function releaseHeldDeposit(
     resolution: "REFUNDED" | "FORFEITED";
     actorId: Id<"users">;
     refundMethod?: DepositMethod;
+    bankAccountId?: Id<"bankAccounts">;
     notes?: string;
     idempotencyKey?: string;
     occurredAt?: number;
+    /** `occurredAt` is a real moment (not a sale date key): the payment row is recorded as an instant. */
+    occurredAtIsInstant?: boolean;
     /** Recorded on the deposit when the release was decided by closing a sale. */
     saleId?: Id<"sales">;
-    treatment?: DepositTreatment;
+    treatment?: PostedDepositTreatment;
   }
 ): Promise<{ amountMinor: number; currency: string }> {
   if (args.resolution === "REFUNDED" && !args.refundMethod) {
@@ -956,9 +1061,17 @@ export async function releaseHeldDeposit(
   if (!deposit || deposit.orgId !== args.orgId) {
     throwAppError(AppErrorCode.DEPOSIT_NOT_FOUND, "Deposit not found in this organization.");
   }
+  // SCRUM-858 S1: an opening deposit can only be applied to a sale. Refused here, at the
+  // executor and before any write, so no entry point (release, sale close) can skip it.
+  assertNotOpeningDepositPayout(deposit);
   if (deposit.status !== "HELD") {
     throwAppError(AppErrorCode.DEPOSIT_ALREADY_RESOLVED, "This deposit has already been resolved.");
   }
+  // SCRUM-411 P2-02: a deposit paid onward to the finance company cannot also leave as a refund or
+  // forfeiture. Here, at the executor, because a finalize that refunds or forfeits reaches this
+  // without passing `deposits.release`. Applying the deposit to the sale (`applyHeldDeposits`) is
+  // the intended consumption and does not come through here.
+  await assertDepositNotInLiveForward(ctx, deposit);
   assertDifferentActors(
     args.actorId,
     deposit.createdBy,
@@ -967,6 +1080,17 @@ export async function releaseHeldDeposit(
 
   const now = args.occurredAt ?? Date.now();
   const currency = normalizeCurrency(deposit.currency ?? (await getOrgCurrency(ctx, args.orgId)));
+  if (args.resolution === "REFUNDED" && args.refundMethod !== "CASH") {
+    await requireActiveBankInCurrency(ctx, {
+      orgId: args.orgId,
+      bankAccountId: args.bankAccountId,
+      currency,
+      missingMessage: "Select the bank account that paid this deposit refund.",
+      currencySubject: "deposit refund",
+    });
+  } else if (args.bankAccountId) {
+    throw new ConvexError("A cash refund or forfeiture cannot name a bank account.");
+  }
   const rowMinor = deposit.amountMinor ?? amountToMinorOrThrow(deposit.amount, currency);
 
   // Only the part of the row nobody has a claim on.
@@ -1053,33 +1177,38 @@ export async function releaseHeldDeposit(
     ...(args.treatment ? { resolutionTreatment: args.treatment } : {}),
     ...(args.saleId ? { resolutionSaleId: args.saleId } : {}),
   });
-  if (closesTheRow) await releaseAllVehiclesForDeposit(ctx, deposit);
+  // SCRUM-712: paying out the free part of a reinstated whole-row deposit decides
+  // that deposit's cancelled-sale share (the one with no hold of its own) — and
+  // only that one. Cleared BEFORE the cars are released, so the car lock lifts
+  // in the same transaction as the decision, never earlier.
+  const clearedShare = await clearPendingDisposition(ctx, {
+    orgId: args.orgId,
+    depositId: args.depositId,
+    resolution: args.resolution,
+    paidMinor: amountMinor,
+    actorId: args.actorId,
+    now,
+    reference: `deposits.release ${args.depositId} #${releaseSeq}`,
+  });
+  // Only a row that carried a cancelled-sale share needs the exact liveness
+  // reader; a row without one releases its cars exactly as it always did.
+  if (closesTheRow) {
+    await releaseAllVehiclesForDeposit(ctx, deposit, { exactDepositReader: clearedShare });
+  }
   const amountMajor = fromMinorUnits(amountMinor, currency);
 
   if (args.resolution === "REFUNDED") {
     const [vehicle, customer] = await Promise.all([
-      ctx.db.get(deposit.vehicleId),
+      deposit.vehicleId === undefined ? Promise.resolve(null) : ctx.db.get(deposit.vehicleId),
       ctx.db.get(deposit.customerId),
     ]);
-    const vehicleLabel = vehicle
-      ? `${vehicle.year} ${vehicle.make} ${vehicle.model}`.trim()
-      : "Vehicle";
-    const customerLabel = customer
-      ? `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim() || "Customer"
-      : "Customer";
-    const sourceLabel = deposit.quoteId
-      ? `quote ${deposit.quoteId}`
-      : deposit.reservationId
-        ? `reservation ${deposit.reservationId}`
-        : "vehicle hold";
-
     await ctx.db.insert("transactions", {
       orgId: args.orgId,
       type: "OUT",
       amount: amountMajor,
       date: now,
       category: "DEPOSIT",
-      description: `Deposit refund for ${sourceLabel} - ${vehicleLabel} - ${customerLabel}`,
+      description: depositRefundDescription(deposit, vehicle, customer),
       vehicleId: deposit.vehicleId,
       depositId: args.depositId,
       idempotencyKey: args.idempotencyKey,
@@ -1093,6 +1222,9 @@ export async function releaseHeldDeposit(
       method: "REFUND",
       amount: amountMajor,
       paymentDate: now,
+      // deposits.ts passes no date (a real moment); sale completion passes the sale's date, which is a key
+      // from one screen and an instant from another.
+      paymentDateKind: args.occurredAt === undefined || args.occurredAtIsInstant ? "instant" : "saleDate",
       status: "POSTED",
       idempotencyKey: args.idempotencyKey,
       reference: `Deposit refund ${args.depositId}`,
@@ -1129,6 +1261,7 @@ export async function releaseHeldDeposit(
       actorId: args.actorId,
       occurredAt: now,
       paymentMethod: args.refundMethod,
+      bankAccountId: args.bankAccountId,
       releaseSeq,
     });
   } else {

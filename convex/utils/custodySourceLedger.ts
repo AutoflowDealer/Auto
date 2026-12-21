@@ -1,5 +1,5 @@
 import { ConvexError, getDocumentSize } from "convex/values";
-import type { TransactionMetrics } from "convex/server";
+import type { HeadroomCtx } from "./transactionReadHeadroom";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { MAX_CUSTODY_ENTRIES, MAX_DEAL_CUSTODY_DECISION_RECORDS, MAX_LIVE_DEAL_FEE_LINES } from "./dealCostLimits";
@@ -159,15 +159,6 @@ export const CUSTODY_PROOF_CALLER_RESERVE_BYTES = 2 * 1024 * 1024;
 /** Documents and index ranges reserved for the caller the same way (limits: 32,000 documents, 4,096 queries). */
 export const CUSTODY_PROOF_CALLER_RESERVE_DOCUMENTS = 2_000;
 export const CUSTODY_PROOF_CALLER_RESERVE_QUERIES = 256;
-
-/**
- * The context surface the headroom check needs: `ctx.meta` as every query
- * and mutation context carries it. Optional at the type level only so a
- * test's wrapped context can omit it; a context WITHOUT it is a context
- * whose headroom cannot be read, and the check refuses rather than
- * assumes — it never fails open.
- */
-type HeadroomCtx = { meta?: { getTransactionMetrics?: () => Promise<TransactionMetrics> } };
 
 /**
  * The exact platform size of one document — `getDocumentSize`, the
@@ -567,6 +558,7 @@ async function eventPosted(
   return rows.some((row) => row.status === "POSTED");
 }
 
+
 /** Whether version `version` of a record's payable reclassification is POSTED. */
 export async function custodyPayableReclassPosted(
   ctx: QueryCtx | MutationCtx,
@@ -847,7 +839,8 @@ function payloadRecord(payload: unknown): Record<string, unknown> | null {
  *  - a cash leg (`custody_entry_`): the entry exists, in this org; its
  *    record exists, in this org, and is the entry's; the entry is a cash
  *    kind whose event type is the row's; the payload names exactly that
- *    entry, record, deal, holder, amount, currency and method;
+ *    entry, record, deal, holder, amount, currency, method and physical bank
+ *    whenever its journal leg reaches BANK_ACCOUNT;
  *  - a fee posting: the line exists, in this org; the payload names that
  *    line, its deal, its currency and fee type, a positive amount, and a
  *    custody record that exists, in this org, on the line's deal, in the
@@ -984,6 +977,20 @@ export async function custodyPostingRefusal(
     if (typeof custody === "string") return custody;
     const app = await loadApplication(custody.applicationId, "the movement's deal");
     if (typeof app === "string") return app;
+    const bankMethod = movement.method === "BANK_TRANSFER" || movement.method === "CARD" ||
+      (movement.kind !== "RETURNED" && movement.method === "CHEQUE");
+    if (bankMethod && !movement.bankAccountId) {
+      return `the movement names ${movement.method} but records no physical bank account, so its bank posting cannot be attributed`;
+    }
+    if (!bankMethod && movement.bankAccountId) {
+      return `the movement records a physical bank account for a non-bank method`;
+    }
+    if (movement.bankAccountId) {
+      const bank = await ctx.db.get(movement.bankAccountId);
+      if (bank === null || bank.orgId !== entry.orgId || bank.currency !== custody.currency) {
+        return `the movement's physical bank account is not in this organization and currency`;
+      }
+    }
     return (
       names("entryId", movement._id, "a movement") ??
       names("custodyId", custody._id, "a custody record") ??
@@ -992,6 +999,7 @@ export async function custodyPostingRefusal(
       names("amountMinor", movement.amountMinor, "an amount") ??
       names("currency", custody.currency, "a currency") ??
       names("paymentMethod", movement.method, "a payment method") ??
+      names("bankAccountId", movement.bankAccountId?.toString(), "a physical bank account") ??
       envelope(movement.occurredAt, custody.currency, "the movement")
     );
   }
@@ -1946,17 +1954,4 @@ async function describeUnposted(
   }
   const holding = row.dispatchState === "DISPATCHED" ? "an attempt is in flight" : row.lastError ?? "queued";
   return { what: `it is still waiting in the accounting outbox (${holding})`, until: UNTIL_POSTED };
-}
-
-/** Throws the family refusal, if any — the mutation-boundary form of the predicate above. */
-export async function assertCustodyLedgerFamilyComplete(
-  ctx: QueryCtx | MutationCtx,
-  orgId: Id<"organizations">,
-  applicationId: Id<"financeApplications">,
-  custodyRows: ReadonlyArray<Doc<"financeDealCustody">>,
-  liveFees: ReadonlyArray<Doc<"financeDealFees">>,
-  action: string
-): Promise<void> {
-  const refusal = await custodyLedgerFamilyRefusal(ctx, orgId, applicationId, custodyRows, liveFees, action);
-  if (refusal !== null) throw new ConvexError(refusal);
 }

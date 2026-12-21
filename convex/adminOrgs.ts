@@ -1,3 +1,4 @@
+import { clearOpeningPayrollReference, clearNewOpeningResultReference } from "./utils/openingResetCleanup";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { internal } from "./_generated/api";
@@ -6,22 +7,20 @@ import { internalMutation, mutation } from "./functions";
 import { Doc, Id, TableNames } from "./_generated/dataModel";
 import { requireSuperAdmin } from "./utils/tenancy";
 import { throwAppError, AppErrorCode } from "./utils/errors";
+import { orgResetState } from "./utils/orgResetGeneration";
 import { logAdminAction } from "./adminAudit";
 import { notifyManagers } from "./utils/notifications";
+import { toPublicOrgSettings } from "./utils/orgSettingsProjection";
+import { ensureRegistryState } from "./utils/supplierRegistry";
+import { detachQuoteDealBatch } from "./utils/quotedCommercialDeal";
+import { FINANCE_EVIDENCE_DELETION_STEPS, PRE_DRAIN_TABLES } from "./utils/orgResetReferences";
+import { deletionRequestStatusValidator } from "./utils/orgDeletionStatus";
+import { countDeletedRows, type DeletedCounts, mergeDeletedCounts } from "./utils/orgDeletionCounts";
+import { addStorageCount, deleteStorageIds } from "./utils/orgDeletionStorage";
+import { ORG_DELETION_BATCH_SIZE, deleteDmConversationBatch, deleteLiveChatThreadBatch } from "./utils/orgDeletionChatBatches";
 
-const ORG_DELETION_BATCH_SIZE = 50;
-
-const deletionRequestStatusValidator = v.union(
-  v.literal("PENDING_REVIEW"),
-  v.literal("REJECTED"),
-  v.literal("APPROVED"),
-  v.literal("RUNNING"),
-  v.literal("COMPLETED"),
-  v.literal("FAILED")
-);
 
 type DeletionRequestStatus = Doc<"organizationDeletionRequests">["status"];
-type DeletedCounts = Record<string, number>;
 type OrgScopedDeletionStep = { kind: "orgRows"; table: TableNames; index: string };
 type StorageDeletionStep =
   | { kind: "vehiclesWithStorage" }
@@ -32,15 +31,18 @@ type StorageDeletionStep =
   | { kind: "vehicleOwnershipConversionsWithStorage" }
   | { kind: "orgSettingsWithStorage" }
   | { kind: "socialPostsWithStorage" };
-type SpecialDeletionStep = StorageDeletionStep | { kind: "dmConversations" } | { kind: "liveChatThreads" };
+type SpecialDeletionStep = StorageDeletionStep | { kind: "dmConversations" } | { kind: "liveChatThreads" } | { kind: "retainTaskAlarmHistory" };
 type DeletionStep = OrgScopedDeletionStep | SpecialDeletionStep;
+const PRE_DRAIN_STEPS: readonly OrgScopedDeletionStep[] = [
+  ...PRE_DRAIN_TABLES.map((table): OrgScopedDeletionStep => ({ kind: "orgRows", table, index: "by_org" })),
+  ...FINANCE_EVIDENCE_DELETION_STEPS,
+];
 
 const ACTIVE_DELETION_STATUSES: DeletionRequestStatus[] = ["PENDING_REVIEW", "APPROVED", "RUNNING"];
 
-// Every direct orgId table that carries tenant data, plus special parent-child
-// cleanup steps for org-scoped conversations whose child rows are keyed by the
-// conversation/thread id rather than orgId. adminAuditLog is intentionally
-// retained as the platform deletion trail.
+// Every direct orgId table that carries tenant data, plus parent-child cleanup
+// steps for conversations whose child rows are keyed by the conversation/thread
+// id rather than orgId. adminAuditLog is retained as the platform deletion trail.
 export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "commandIdempotency", index: "by_org_createdAt" },
   { kind: "orgRows", table: "chartOfAccounts", index: "by_org" },
@@ -82,9 +84,12 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "vehicleLandedCosts", index: "by_org_vehicle" },
   { kind: "orgRows", table: "vehicleSupplierPayables", index: "by_org" },
   { kind: "orgRows", table: "vehicleSupplierReceivables", index: "by_org" },
-  // Ordered before `sales` and `journalEntries` for the same reason as every
-  // other child step: it holds ids into both, so removing it after them would
-  // leave rows pointing at documents that no longer exist.
+  // SCRUM-389. Receipts before the recovery they belong to, and both before
+  // the expense and vehicle a recovery names — deepest first, as above.
+  { kind: "orgRows", table: "supplierCostRecoveryReceipts", index: "by_org" },
+  { kind: "orgRows", table: "supplierCostRecoveries", index: "by_org" },
+  // Ordered before `sales` and `journalEntries` like every other child step: it holds
+  // ids into both, so removing it after them would leave dangling rows.
   { kind: "orgRows", table: "consignedSaleCorrections", index: "by_org" },
   { kind: "orgRows", table: "vehiclePriceHistory", index: "by_org_vehicle" },
   { kind: "orgRows", table: "vehicleReservations", index: "by_org_vehicle" },
@@ -112,6 +117,11 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "financeApplicationOverrides", index: "by_org" },
   // Deal costs and custody, deepest first: entries reference a custody record,
   // fee lines reference both a custody record and the application.
+  // SCRUM-435: forward rows reference the application; gone before it. The
+  // index leads with orgId, so the org-scoped read is the same prefix scan.
+  { kind: "orgRows", table: "financeCompanyForwards", index: "by_org_application" },
+  // SCRUM-766 PR-B: the customer's confirmed payments to the finance company reference the application too.
+  { kind: "orgRows", table: "customerFinanceCompanyPayments", index: "by_org_application" },
   { kind: "orgRows", table: "financeDealCustodyEntries", index: "by_org" },
   { kind: "financeDealFeesWithStorage" },
   { kind: "orgRows", table: "financeDealCustody", index: "by_org" },
@@ -137,6 +147,8 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   // deposit, so it must not outlive the row it points at.
   { kind: "orgRows", table: "depositApplications", index: "by_org" },
   { kind: "orgRows", table: "deposits", index: "by_org" },
+  // SCRUM-444: pending/resolved deposit requests; points at quotes and deposits.
+  { kind: "orgRows", table: "depositRequests", index: "by_org_status" },
   { kind: "orgRows", table: "receivables", index: "by_org" },
   { kind: "orgRows", table: "collectionPayments", index: "by_org" },
   { kind: "orgRows", table: "postDatedCheques", index: "by_org" },
@@ -199,6 +211,69 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "invitations", index: "by_org" },
   { kind: "orgRows", table: "memberships", index: "by_org" },
   { kind: "orgRows", table: "roles", index: "by_org" },
+  // Preserve saved cursors. Pre-drain runs before parent steps; the structural scanner requires a literal here.
+  { kind: "orgRows", table: "invoiceReceiptApplications", index: "by_org" },
+  // SCRUM-571 D-8: held provider payments. Appended last (the order is pinned).
+  // Rows with no orgId (UNKNOWN_REFERENCE) belong to no tenant and survive.
+  { kind: "orgRows", table: "unmatchedProviderFunds", index: "by_org_review" },
+  // SCRUM-693: deal unwinds (they reference an application, a sale, a payment
+  // and its allocations). Appended last because the order is pinned; the index
+  // leads with orgId, so the org-scoped read is a prefix scan.
+  { kind: "orgRows", table: "dealUnwinds", index: "by_org_application_status" },
+  // SCRUM-712: cancelled-sale deposit shares. Appended last because the order is
+  // pinned; the index leads with orgId, so the org-scoped read is a prefix scan.
+  { kind: "orgRows", table: "depositCancellationPendings", index: "by_org_status" },
+  // SCRUM-724: standalone retained-credit refund requests. Appended last because
+  // the order is pinned; nothing references these rows, so no pre-drain needed.
+  { kind: "orgRows", table: "retainedCreditRefundRequests", index: "by_org" },
+  // SCRUM-411 P2-02: per-deposit provenance of a forward payment. Appended last
+  // because the order is pinned; the index leads with orgId, so the read is a
+  // prefix scan, and nothing references these rows.
+  { kind: "orgRows", table: "financeCompanyForwardSlices", index: "by_org_forward" },
+  // Keep saved cursors valid. Journal triggers remove projections before residual cleanup.
+  { kind: "orgRows", table: "bankBalanceAggregateItems", index: "by_org" },
+  { kind: "orgRows", table: "bankBalanceAggregateStates", index: "by_org" },
+  { kind: "orgRows", table: "bankBalanceGrossShards", index: "by_org" },
+  // SCRUM-807: derived dashboard expense totals. The expenses trigger only
+  // maintains an org's latest generation, so superseded or blocked generations
+  // keep their amounts; purge them with the org. Both indexes lead with orgId,
+  // and `expenses` is deleted earlier in this list, so nothing rewrites them.
+  { kind: "orgRows", table: "dashboardExpenseMonths", index: "by_org_generation_month" },
+  { kind: "orgRows", table: "dashboardExpenseSummaryState", index: "by_org_generation" },
+  // Employee commission lines on a deal. Appended after the existing steps
+  // because the order is pinned; the index leads with orgId, and nothing
+  // references these rows.
+  { kind: "orgRows", table: "dealCommissionLines", index: "by_org_sale" },
+  // Pre-drain covers saved cursors that already passed these steps.
+  { kind: "orgRows", table: "employeeAdvanceRecoveries", index: "by_org" },
+  { kind: "orgRows", table: "employeeAdvances", index: "by_org" },
+  { kind: "orgRows", table: "openingBalanceDrafts", index: "by_org" },
+  { kind: "orgRows", table: "openingManagementSettlementPlans", index: "by_org" },
+  { kind: "orgRows", table: "openingPayablePayments", index: "by_org" },
+  { kind: "orgRows", table: "openingCommissionLiabilities", index: "by_org" },
+  // SCRUM-868. Preserving cursor order, delete supplier aliases, suppliers, then the registry lock. Financial reset retains these tables; suspension prevents their creation during a purge.
+  { kind: "orgRows", table: "supplierAliases", index: "by_org_and_supplierId" },
+  { kind: "orgRows", table: "suppliers", index: "by_org_and_status" },
+  { kind: "orgRows", table: "supplierRegistryState", index: "by_org" },
+  { kind: "orgRows", table: "dealNumberCounters", index: "by_org" },
+  { kind: "orgRows", table: "commercialDeals", index: "by_org" },
+  { kind: "orgRows", table: "firstPaymentEvidenceCorrections", index: "by_org_application" },
+  { kind: "orgRows", table: "deliveredLenderCorrections", index: "by_org_application" },
+  { kind: "orgRows", table: "deliveredDealIdentityCorrections", index: "by_org_application" },
+  { kind: "orgRows", table: "openingPrepaidReclassifications", index: "by_org" },
+  { kind: "orgRows", table: "openingPreSystemRecognitions", index: "by_org" },
+  { kind: "orgRows", table: "manualJournalReversalRequests", index: "by_org" },
+  { kind: "orgRows", table: "openingExpensePrepaidCorrections", index: "by_org" },
+  { kind: "orgRows", table: "aiOrgSettings", index: "by_org" },
+  { kind: "orgRows", table: "aiDrafts", index: "by_org" },
+  { kind: "orgRows", table: "aiAssistantProposals", index: "by_org" },
+  // SCRUM-968: cash balance approvals. Appended before the retention marker because the order is pinned; nothing references
+  // these rows except the optional `sales.cashBalanceApprovalId`, and sales are deleted earlier in this list.
+  { kind: "orgRows", table: "cashSaleBalanceApprovals", index: "by_org" },
+  // SCRUM-1068: set-off requests, also drained first (FINANCE_EVIDENCE_DELETION_STEPS); the order is pinned, so the manifest entry sits here.
+  { kind: "orgRows", table: "financeCompanyForwardSetOffRequests", index: "by_org_application_status" },
+  // Keep the last step as a retention marker. Task alarm delivery history must survive org deletion.
+  { kind: "retainTaskAlarmHistory" },
 ];
 
 async function findActiveDeletionRequest(ctx: MutationCtx, orgId: Id<"organizations">) {
@@ -274,6 +349,23 @@ async function assertNoIrreversiblePurgeHistory(
 }
 
 /**
+ * ⚠️ SCRUM-563 — A PARTIALLY RESET ORGANIZATION IS NOT RETURNED TO SERVICE.
+ *
+ * Refuses while a financial reset is in progress (see
+ * `utils/orgResetGeneration.ts`); the only way forward is to finish the reset.
+ * Called from `reactivateOrganization`, so `unsuspendOrg` and
+ * `rejectDeletionRequest` both inherit it.
+ */
+export const FINANCIAL_RESET_IN_PROGRESS_MESSAGE =
+  "This organization's financial reset has not finished. It cannot be returned to service until the reset completes.";
+
+function assertNoFinancialResetInProgress(org: Doc<"organizations">) {
+  if (orgResetState(org).inProgress) {
+    throwAppError(AppErrorCode.ORG_FINANCIAL_RESET_IN_PROGRESS, FINANCIAL_RESET_IN_PROGRESS_MESSAGE);
+  }
+}
+
+/**
  * THE ONLY PLACE AN ORGANIZATION IS RETURNED TO SERVICE.
  *
  * The guard and the write live in one function on purpose. Two earlier
@@ -298,6 +390,16 @@ async function assertNoIrreversiblePurgeHistory(
  * ⚠️ `suspended` is `v.optional(v.boolean())` and `requireTenantAuth` tests it
  * for TRUTHINESS, so clearing it to `undefined` reactivates exactly as `false`
  * does. Any write of this field other than `suspended: true` belongs here.
+ *
+ * ⚠️ SCRUM-888 — A LIVE ORGANIZATION ALWAYS HAS ITS SUPPLIER REGISTRY ROW. The release backfill and
+ * its coverage check skip an organization with a deletion request pending
+ * (`utils/supplierRegistry.ts`), so such an organization can reach this function without a row.
+ * Returning it to service must therefore create the row in this same mutation (one Convex
+ * transaction): checking again later would leave a window in which the organization is live and
+ * unregistered. It runs AFTER the patch on purpose, so `ensureRegistryState` reads the organization
+ * with its deletion pointers already cleared; where a pointer is still set it correctly creates
+ * nothing. It is idempotent, so an organization that already has a row keeps it and its version.
+ * Because every path back to service goes through here, a future caller inherits this.
  */
 async function reactivateOrganization(
   ctx: MutationCtx,
@@ -305,6 +407,7 @@ async function reactivateOrganization(
   options: { clearDeletionRequestPointer?: boolean } = {}
 ) {
   await assertNoIrreversiblePurgeHistory(ctx, org);
+  assertNoFinancialResetInProgress(org);
 
   await ctx.db.patch(org._id, {
     suspended: false,
@@ -314,18 +417,7 @@ async function reactivateOrganization(
       ? { deletionRequestedAt: undefined, deletionRequestId: undefined }
       : {}),
   });
-}
-
-function countDeletedRows(counts: DeletedCounts) {
-  return Object.values(counts).reduce((sum, count) => sum + count, 0);
-}
-
-function mergeDeletedCounts(existing: DeletedCounts | undefined, batch: DeletedCounts) {
-  const next: DeletedCounts = { ...(existing ?? {}) };
-  for (const [table, count] of Object.entries(batch)) {
-    next[table] = (next[table] ?? 0) + count;
-  }
-  return next;
+  await ensureRegistryState(ctx, org._id);
 }
 
 function scheduleDeletionBatch(ctx: MutationCtx, requestId: Id<"organizationDeletionRequests">) {
@@ -333,24 +425,9 @@ function scheduleDeletionBatch(ctx: MutationCtx, requestId: Id<"organizationDele
 }
 
 /**
- * Tables whose deletes fan out into a read far larger than the delete itself.
- *
- * Every `instagramEvents`/`facebookEvents` delete fires the conversation
- * trigger, which recomputes that thread by reading the contact's whole history
- * on that platform. A 50-row batch dominated by one busy contact holding N
- * events therefore reads on the order of 50N, and crossing Convex's
- * per-transaction ceiling aborts the transaction — which also rolls back the
- * `FAILED` status the catch block would have recorded. Every retry then re-reads
- * the identical first 50 rows and fails identically, leaving the org
- * permanently half-deleted with no forward path.
- *
- * A smaller batch does not bound the product — it is still linear in N — it
- * moves the threshold roughly 5x, from around 330 events on one
- * contact/platform to around 1,600. Production is at roughly 700 events per org
- * across all contacts, so this is comfortable today and is not a guarantee. The
- * cost is more scheduled passes on a large org, which is the cheap side of the
- * trade: this path already has a documented history of reporting COMPLETED
- * while leaving rows behind.
+ * Social event delete triggers reread a contact's conversation history.
+ * Smaller batches reduce the transaction read cost, while very long histories
+ * can still exhaust the limit and roll back both deletes and the failure status.
  */
 const TRIGGER_HEAVY_DELETION_TABLES = new Set<TableNames>(["instagramEvents", "facebookEvents"]);
 const TRIGGER_HEAVY_BATCH_SIZE = 10;
@@ -359,7 +436,8 @@ async function deleteRowsByOrgBatch(
   ctx: MutationCtx,
   table: TableNames,
   index: string,
-  orgId: Id<"organizations">
+  orgId: Id<"organizations">,
+  deletionProgress: { deferred: boolean },
 ) {
   const batchSize = TRIGGER_HEAVY_DELETION_TABLES.has(table)
     ? TRIGGER_HEAVY_BATCH_SIZE
@@ -367,31 +445,21 @@ async function deleteRowsByOrgBatch(
   const rows: Array<{ _id: Id<TableNames> }> = await (ctx.db.query(table) as any)
     .withIndex(index, (q: any) => q.eq("orgId", orgId))
     .take(batchSize);
+  let deleted = 0;
   for (const row of rows) {
-    await ctx.db.delete(row._id);
-  }
-  return rows.length > 0 ? { [table]: rows.length } : {};
-}
-
-async function deleteStorageIds(ctx: MutationCtx, storageIds: Id<"_storage">[]) {
-  let deletedCount = 0;
-  const uniqueIds = Array.from(new Set(storageIds.map((id) => id.toString())));
-  for (const storageIdString of uniqueIds) {
-    const storageId = storageIdString as Id<"_storage">;
-    const metadata = await ctx.db.system.get("_storage", storageId);
-    if (!metadata) {
-      continue;
+    if (table === "payrollItems") await clearOpeningPayrollReference(ctx, orgId, row._id as Id<"payrollItems">);
+    if (table === "openingCommissionLiabilities" && !await clearNewOpeningResultReference(ctx, orgId, { table, id: row._id as Id<"openingCommissionLiabilities"> })) {
+      deletionProgress.deferred = true;
+      break;
     }
-    await ctx.storage.delete(storageId);
-    deletedCount += 1;
+    if (table === "quotes" && !await detachQuoteDealBatch(ctx, orgId, row._id as Id<"quotes">)) {
+      deletionProgress.deferred = true;
+      break;
+    }
+    await ctx.db.delete(row._id);
+    deleted += 1;
   }
-  return deletedCount;
-}
-
-function addStorageCount(counts: DeletedCounts, deletedStorageCount: number) {
-  if (deletedStorageCount > 0) {
-    counts._storage = (counts._storage ?? 0) + deletedStorageCount;
-  }
+  return deleted > 0 ? { [table]: deleted } : {};
 }
 
 async function deleteVehiclesWithStorageBatch(ctx: MutationCtx, orgId: Id<"organizations">) {
@@ -440,8 +508,17 @@ async function deleteApplicationDocumentsWithStorageBatch(ctx: MutationCtx, orgI
     .take(ORG_DELETION_BATCH_SIZE);
   const counts: DeletedCounts = {};
   for (const document of documents) {
-    addStorageCount(counts, await deleteStorageIds(ctx, document.fileId ? [document.fileId] : []));
     await ctx.db.delete(document._id);
+    // SCRUM-422: a file another document row still holds (a legacy alias,
+    // possibly another organization's) is that row's evidence. The blob goes
+    // with its last holder, so a file shared inside this org is still removed.
+    const fileId = document.fileId;
+    if (!fileId) continue;
+    const stillHeld = await ctx.db
+      .query("applicationDocuments")
+      .withIndex("by_file", (q) => q.eq("fileId", fileId))
+      .first();
+    if (!stillHeld) addStorageCount(counts, await deleteStorageIds(ctx, [fileId]));
   }
   if (documents.length > 0) {
     counts.applicationDocuments = documents.length;
@@ -549,97 +626,10 @@ async function deleteSocialPostsWithStorageBatch(ctx: MutationCtx, orgId: Id<"or
   return counts;
 }
 
-async function deleteDmConversationBatch(ctx: MutationCtx, orgId: Id<"organizations">) {
-  const conversation = await ctx.db
-    .query("dmConversations")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .first();
-  if (!conversation) {
+async function runDeletionStep(ctx: MutationCtx, step: DeletionStep, orgId: Id<"organizations">, deletionProgress: { deferred: boolean }) {
+  if (step.kind === "retainTaskAlarmHistory") {
     return {};
   }
-
-  const counts: DeletedCounts = {};
-  let remaining = ORG_DELETION_BATCH_SIZE;
-
-  const messages = await ctx.db
-    .query("dmMessages")
-    .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
-    .take(remaining);
-  for (const message of messages) {
-    await ctx.db.delete(message._id);
-  }
-  if (messages.length > 0) {
-    counts.dmMessages = messages.length;
-    remaining -= messages.length;
-  }
-
-  if (remaining > 0) {
-    const participantStates = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) => q.eq("conversationId", conversation._id))
-      .take(remaining);
-    for (const state of participantStates) {
-      await ctx.db.delete(state._id);
-    }
-    if (participantStates.length > 0) {
-      counts.dmParticipantState = participantStates.length;
-    }
-  }
-
-  if (countDeletedRows(counts) > 0) {
-    return counts;
-  }
-
-  await ctx.db.delete(conversation._id);
-  return { dmConversations: 1 };
-}
-
-async function deleteLiveChatThreadBatch(ctx: MutationCtx, orgId: Id<"organizations">) {
-  const thread = await ctx.db
-    .query("liveChatThreads")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .first();
-  if (!thread) {
-    return {};
-  }
-
-  const counts: DeletedCounts = {};
-  let remaining = ORG_DELETION_BATCH_SIZE;
-
-  const messages = await ctx.db
-    .query("liveChatMessages")
-    .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
-    .take(remaining);
-  for (const message of messages) {
-    await ctx.db.delete(message._id);
-  }
-  if (messages.length > 0) {
-    counts.liveChatMessages = messages.length;
-    remaining -= messages.length;
-  }
-
-  if (remaining > 0) {
-    const presenceRows = await ctx.db
-      .query("liveChatPresence")
-      .withIndex("by_thread_side", (q) => q.eq("threadId", thread._id))
-      .take(remaining);
-    for (const presence of presenceRows) {
-      await ctx.db.delete(presence._id);
-    }
-    if (presenceRows.length > 0) {
-      counts.liveChatPresence = presenceRows.length;
-    }
-  }
-
-  if (countDeletedRows(counts) > 0) {
-    return counts;
-  }
-
-  await ctx.db.delete(thread._id);
-  return { liveChatThreads: 1 };
-}
-
-async function runDeletionStep(ctx: MutationCtx, step: DeletionStep, orgId: Id<"organizations">) {
   if (step.kind === "dmConversations") {
     return await deleteDmConversationBatch(ctx, orgId);
   }
@@ -670,7 +660,7 @@ async function runDeletionStep(ctx: MutationCtx, step: DeletionStep, orgId: Id<"
   if (step.kind === "socialPostsWithStorage") {
     return await deleteSocialPostsWithStorageBatch(ctx, orgId);
   }
-  return await deleteRowsByOrgBatch(ctx, step.table, step.index, orgId);
+  return await deleteRowsByOrgBatch(ctx, step.table, step.index, orgId, deletionProgress);
 }
 
 export const listOrgs = query({
@@ -733,7 +723,9 @@ export const getOrgDetail = query({
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .unique();
 
-    return { org, settings, counts, subscription };
+    // The projection, not the row: this page prints `settings` as JSON, and the row
+    // holds the tenant's connected-account credentials (SCRUM-843).
+    return { org, settings: settings ? toPublicOrgSettings(settings) : null, counts, subscription };
   },
 });
 
@@ -848,6 +840,8 @@ export const approveDeletionRequest = mutation({
       suspendedReason: "Organization deletion approved by platform administration.",
       deletionRequestedAt: org.deletionRequestedAt ?? request.requestedAt,
       deletionRequestId: args.requestId,
+      // This transition abandons reset progress; later batches own their new reference scan.
+      openingCleanupReferenceScan: undefined,
     });
     await ctx.db.patch(args.requestId, {
       status: "RUNNING",
@@ -978,6 +972,8 @@ export const hardDeleteOrg = mutation({
       suspendedReason: "Organization deletion approved by platform administration.",
       deletionRequestedAt: now,
       deletionRequestId: requestId,
+      // Clear reset-owned progress once, preserving the deletion runner's subsequent scan.
+      openingCleanupReferenceScan: undefined,
     });
 
     await notifyManagers(ctx, args.orgId, "admin.org_deleted", {});
@@ -1010,8 +1006,35 @@ export const runDeletionRequestBatch = internalMutation({
       const now = Date.now();
       const currentStepIndex = request.currentStepIndex ?? 0;
 
+      // SCRUM-297: stamp irreversibility before any destructive step. If a step
+      // throws, the catch below commits any deletions made before the error;
+      // deletedCounts only records a step that returned. Stamp once to retain
+      // the start time, including across retried or deferred batches.
+      const org = await ctx.db.get(request.orgId);
+      if (org && (org.destructivePurgeStartedAt === undefined || org.openingCleanupPayableScan !== undefined)) {
+        // Org deletion enumerates all AP itself; an interrupted reset's discovery queue is obsolete.
+        // Clear its references before any queued payable/header target is removed.
+        await ctx.db.patch(request.orgId, { destructivePurgeStartedAt: org.destructivePurgeStartedAt ?? now,
+          openingCleanupPayableScan: undefined });
+      }
+
+      // Appended steps must cover requests already beyond their new position.
+      // Drain one bounded batch without changing the durable old cursor.
+      const deletionProgress = { deferred: false };
+      for (const preDrainStep of PRE_DRAIN_STEPS) {
+        const counts = await runDeletionStep(ctx, preDrainStep, request.orgId, deletionProgress);
+        const deleted = countDeletedRows(counts);
+        if (deleted > 0 || deletionProgress.deferred) {
+          await ctx.db.patch(args.requestId, {
+            deletedCounts: mergeDeletedCounts(request.deletedCounts, counts),
+            lastProcessedAt: now,
+          });
+          await scheduleDeletionBatch(ctx, args.requestId);
+          return { status: "RUNNING" as const, currentStepIndex, deletedInBatch: deleted };
+        }
+      }
+
       if (currentStepIndex >= ORGANIZATION_DELETION_STEPS.length) {
-        const org = await ctx.db.get(request.orgId);
         if (org) {
           await ctx.db.delete(request.orgId);
         }
@@ -1024,29 +1047,11 @@ export const runDeletionRequestBatch = internalMutation({
         return { status: "COMPLETED" as const };
       }
 
-      // ⚠️ SCRUM-297 — STAMP IRREVERSIBILITY BEFORE THE FIRST DESTRUCTIVE STEP.
-      //
-      // Ordered ahead of `runDeletionStep`, in the same transaction, so the
-      // only way to commit deletions without the marker is a transaction abort
-      // — which discards those deletions too. The reverse order would not hold:
-      // this function's catch block returns normally and therefore COMMITS, so
-      // a step that throws mid-loop commits its deletions, and anything written
-      // after the step would never record them. That is exactly why the marker
-      // is not derived from `deletedCounts`, which is patched only after a step
-      // returns and reads zero for a batch that threw.
-      //
-      // Idempotent by the `undefined` check: re-stamping on every batch would
-      // move the timestamp and lose when destruction actually began.
-      const org = await ctx.db.get(request.orgId);
-      if (org && org.destructivePurgeStartedAt === undefined) {
-        await ctx.db.patch(request.orgId, { destructivePurgeStartedAt: now });
-      }
-
       const step = ORGANIZATION_DELETION_STEPS[currentStepIndex];
-      const batchCounts = await runDeletionStep(ctx, step, request.orgId);
+      const batchCounts = await runDeletionStep(ctx, step, request.orgId, deletionProgress);
       const deletedInBatch = countDeletedRows(batchCounts);
 
-      if (deletedInBatch > 0) {
+      if (deletedInBatch > 0 || deletionProgress.deferred) {
         await ctx.db.patch(args.requestId, {
           deletedCounts: mergeDeletedCounts(request.deletedCounts, batchCounts),
           lastProcessedAt: now,

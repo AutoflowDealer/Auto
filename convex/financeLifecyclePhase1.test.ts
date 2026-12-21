@@ -1,10 +1,21 @@
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
 import { TestConvex as ConvexTestInstance } from "convex-test";
 import { convexTestWithComponents } from "../test-utils/convexTest";
-import { registerHandover } from "../test-utils/convexTest";
-import { describe, expect, test } from "vitest";
+import { recordReconciledZeroCost, registerHandover } from "../test-utils/convexTest";
+import { recordFirstPaymentForHandover } from "../test-utils/firstPaymentEvidenceFixture";
+import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 type TestConvex = ConvexTestInstance<typeof schema>;
 type AuthenticatedTestConvex = ReturnType<TestConvex["withIdentity"]>;
@@ -49,10 +60,13 @@ async function seedFinanceLifecycleDealer(): Promise<SetupResult> {
         "review:finance_application",
         "approve:finance_application",
         "finalize:financed_deal",
+        "confirm:finance_disbursement",
         "view:finance_applications",
         "view:customers",
         "register:vehicle_handover",
         "register:expected_payment",
+        // SCRUM-446: recording the cost evidence a deal needs to close.
+        "create:finance_application",
       ],
     })
   );
@@ -138,6 +152,7 @@ async function finalizeQuote(
     method: "CASH",
     expectedDate: Date.now(),
   });
+  await confirmCashNoCosts({ salesperson: asUser, approver: asApprover, api, orgId, applicationId });
   return await asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId, applicationId });
 }
 
@@ -256,6 +271,24 @@ describe("Finance lifecycle phase 1 quote mode", () => {
     const applicationId = await asUser.mutation(api.applications.createFromQuote, { orgId, quoteId });
     await asUser.mutation(api.applications.updateStatus, { orgId, applicationId, status: "UNDER_REVIEW" });
     await asApprover.mutation(api.applications.updateStatus, { orgId, applicationId, status: "APPROVED" });
+    // SCRUM-27: a manual company's deal cannot close until the approval letter is
+    // entered (approved amount, exact name, and what the dealership sends).
+    await asApprover.mutation(api.financingEconomics.recordManualFinanceApproval, {
+      orgId,
+      applicationId,
+      approvedAmountMinor: 31_000_000,
+      financierName: "Manual Bank",
+      dealerSendsMinor: 0,
+    });
+    const receiptVerifier = "fl1_receipt_verifier";
+    await t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", { clerkId: receiptVerifier, email: "fl1.receipts@example.com" });
+      const roleId = await ctx.db.insert("roles", {
+        orgId, name: "Finance Receipts", permissions: ["view:finance", "confirm:finance_disbursement"],
+      });
+      await ctx.db.insert("memberships", { orgId, userId, roleId });
+    });
+    await recordFirstPaymentForHandover({ verifier: t.withIdentity({ subject: receiptVerifier }), api, orgId, applicationId });
     await registerHandover(asUser, api, orgId, applicationId);
     await asUser.mutation(api.applications.registerExpectedPayment, {
       orgId,
@@ -263,6 +296,26 @@ describe("Finance lifecycle phase 1 quote mode", () => {
       method: "CASH",
       expectedDate: Date.now(),
     });
+    await asUser.mutation(api.financeDealCosts.recordLegalInvoice, {
+      orgId,
+      applicationId,
+      legalInvoiceAmountMinor: 31_000_000,
+      legalInvoiceNumber: "INV-MANUAL-1",
+      legalInvoiceDate: Date.now(),
+      issuedTo: "FINANCE_COMPANY",
+    });
+    await recordReconciledZeroCost(asUser, api, orgId, applicationId);
+    // SCRUM-690 (c22119): the manual admin fee is a configured execution fee, so
+    // the deal cannot finalize until its actual is recorded. Zero = not charged.
+    const executionFeeId = await asUser.mutation(api.financeDealCosts.recordExecutionFeeActual, {
+      orgId,
+      applicationId,
+      actualAmountMinor: 0,
+      expectedCurrency: "JOD",
+      paidBy: "DEALER",
+      idempotencyKey: crypto.randomUUID(),
+    });
+    await asUser.mutation(api.financeDealCosts.reconcileDealFee, { orgId, feeId: executionFeeId, notes: "Not charged.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0 });
     await asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId, applicationId });
 
     await t.run(async (ctx) => {
@@ -330,3 +383,10 @@ describe("Finance lifecycle phase 1 quote mode", () => {
     });
   });
 });
+
+// RT11-DOORS: historical lifecycle mechanics with the pilot doors explicitly open.
+// Shipped-state refusals and controls live in rt11DoorContainment.test.ts.
+vi.mock("./utils/rt11DoorContainment", async (importOriginal) =>
+  (await import("../test-utils/rt11DoorSwitches")).openRt11Doors(
+    await importOriginal<typeof import("./utils/rt11DoorContainment")>()
+  ));

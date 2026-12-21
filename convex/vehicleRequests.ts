@@ -6,7 +6,9 @@ import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { maybeAutoPostToInstagram, maybeAutoPostToFacebook } from "./utils/socialAutoPost";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
-import { assertDirectVehicleStatusTransition } from "./utils/vehicleStatusGuards";
+import { assertStatusChangeAllowed } from "./accounting/scrum1082EstarEvent";
+import { syncVehicleHoldStatus } from "./utils/depositHelpers";
+import { assertNoPendingBeforeAvailable } from "./utils/depositCancellationPending";
 
 const vehicleStatus = v.union(
   v.literal("AVAILABLE"),
@@ -49,7 +51,14 @@ export const create = mutation({
     if (vehicle.status === args.requestedStatus) {
       throw new ConvexError(`Vehicle is already marked as ${args.requestedStatus}.`);
     }
-    assertDirectVehicleStatusTransition(vehicle.status, args.requestedStatus);
+    await assertStatusChangeAllowed(ctx, vehicle, args.requestedStatus);
+    // SCRUM-712: refuse a move to AVAILABLE while a cancelled-sale deposit share is undecided.
+    await assertNoPendingBeforeAvailable(ctx, {
+      orgId: args.orgId,
+      vehicleId: vehicle._id,
+      currentStatus: vehicle.status,
+      nextStatus: args.requestedStatus,
+    });
 
     // Check if there's already a pending request for this vehicle by this user
     const existing = await ctx.db
@@ -141,7 +150,13 @@ export const resolve = mutation({
       if (!vehicleToUpdate || vehicleToUpdate.orgId !== args.orgId || vehicleToUpdate.isDeleted) {
         throw new ConvexError("Vehicle not found in this organization.");
       }
-      assertDirectVehicleStatusTransition(vehicleToUpdate.status, request.requestedStatus);
+      await assertStatusChangeAllowed(ctx, vehicleToUpdate, request.requestedStatus);
+      await assertNoPendingBeforeAvailable(ctx, {
+        orgId: args.orgId,
+        vehicleId: vehicleToUpdate._id,
+        currentStatus: vehicleToUpdate.status,
+        nextStatus: request.requestedStatus,
+      });
     }
 
     await ctx.db.patch(args.requestId, {
@@ -172,8 +187,16 @@ export const resolve = mutation({
           status: request.requestedStatus,
         });
 
-        if (request.requestedStatus === "AVAILABLE" && vehicle.status !== "AVAILABLE") {
-          const updatedVehicle = { ...vehicle, status: "AVAILABLE" as const };
+        // SCRUM-700 N1: a live reservation/deposit hold overrides the request.
+        await syncVehicleHoldStatus(ctx, request.vehicleId, user._id);
+        const finalVehicle = await ctx.db.get(request.vehicleId);
+
+        if (
+          request.requestedStatus === "AVAILABLE" &&
+          vehicle.status !== "AVAILABLE" &&
+          finalVehicle?.status === "AVAILABLE"
+        ) {
+          const updatedVehicle = finalVehicle;
           await maybeAutoPostToInstagram(ctx, {
             orgId: args.orgId,
             vehicle: updatedVehicle,

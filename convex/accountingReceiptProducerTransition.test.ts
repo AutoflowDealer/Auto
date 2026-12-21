@@ -40,6 +40,7 @@ import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { readCollectionsSources } from "../test-utils/collectionsSources";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
@@ -109,7 +110,12 @@ async function seedPostableOrg(suffix: string) {
   const customerId = (await t.run((ctx) =>
     ctx.db.insert("customers", { orgId, firstName: "Cust", lastName: suffix, createdAt: Date.now() })
   )) as Id<"customers">;
-  return { t, asAdmin, orgId, userId, customerId };
+  const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Cheque receipt bank", currency: "USD", openingBalanceMinor: 0,
+    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
+  return { t, asAdmin, orgId, userId, customerId, bankAccountId };
 }
 
 async function eventsFor(t: TestHarness, orgId: Id<"organizations">) {
@@ -238,14 +244,14 @@ describe("SCRUM-236 §1 — recordPayment owns the receipt occurrence", () => {
 
 describe("SCRUM-236 §2 — clearCheque owns the receipt occurrence", () => {
   test("P2 — a cleared cheque posts one occurrence through the same producer", async () => {
-    const { t, asAdmin, orgId, customerId } = await seedPostableOrg("p2");
+    const { t, asAdmin, orgId, customerId, bankAccountId } = await seedPostableOrg("p2");
     const chequeId = (await asAdmin.mutation(api.collections.registerCheque, {
       orgId, customerId, bank: "Bank", chequeNumber: "C-1",
       chequeDate: Date.now(), amount: 400,
     })) as Id<"postDatedCheques">;
     const paymentId = (await asAdmin.mutation(api.collections.clearCheque, {
       idempotencyKey: crypto.randomUUID(),
-      orgId, chequeId,
+      orgId, chequeId, bankAccountId,
     })) as Id<"collectionPayments">;
 
     const row = await expectSingleOwnedOccurrence(t, orgId, paymentId);
@@ -361,10 +367,14 @@ describe("SCRUM-236 §5 — structural: one constructible producer, no cached au
   const read = (relative: string) =>
     readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 
+  const readCollectionsDomain = () => readCollectionsSources(import.meta.url).map(({ text }) => text).join("\n");
+
   test("S1 — no hookCollectionPayment instance survives, and the refund one does", () => {
-    const hooks = read("./accounting/workflowHooks.ts");
+    const hooks = read("./accounting/workflow/collectionRefund.ts");
+    const facade = read("./accounting/workflowHooks.ts");
     // The name may only appear inside comments explaining the retirement.
     expect(hooks).not.toMatch(/^\s*export const hookCollectionPayment\b/m);
+    expect(facade).not.toMatch(/\bhookCollectionPayment\b/);
     expect(hooks).toMatch(
       /^export const hookCollectionRefund = makeCollectionHook\("COLLECTION_REFUND", "collection_refund"\);/m
     );
@@ -374,7 +384,7 @@ describe("SCRUM-236 §5 — structural: one constructible producer, no cached au
   });
 
   test("S2 — the receipt identity is built inside each handler and never cached at module scope", () => {
-    const collections = read("./collections.ts");
+    const collections = readCollectionsDomain();
     const constructions = collections.match(/directCollectionReceipt\(/g) ?? [];
     // Exactly the two producers this ticket rewires: recordPayment, clearCheque.
     expect(constructions).toHaveLength(2);
@@ -407,7 +417,7 @@ describe("SCRUM-236 §5 — structural: one constructible producer, no cached au
     // Asserted as an exact 0 rather than deleted: a future edit that reintroduces
     // a hand-built tuple here must fail this test, which is the whole point of
     // enumerating by space.
-    const collections = read("./collections.ts");
+    const collections = readCollectionsDomain();
     const handBuiltTuples = collections.match(/sourceType:\s*"collectionPayments"/g) ?? [];
     expect(handBuiltTuples).toHaveLength(0);
     // ...and the reversal route that replaced it is the sanctioned facade.

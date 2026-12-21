@@ -1,7 +1,7 @@
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import { PERMISSIONS } from "@/convex/utils/permissions";
 import { useOrg } from "@/components/providers/OrgProvider";
-import { Permission, PERMISSIONS } from "@/convex/utils/permissions";
 
 export function usePermissions() {
   const { activeOrgId } = useOrg();
@@ -13,20 +13,17 @@ export function usePermissions() {
 
   const permissions = membership?.permissions || [];
   const isLoading = membership === undefined;
-  const isOwner = membership?.roleName === "OWNER";
+  const isOwner = membership?.isSystemOwnerRole === true;
 
   const hasPermission = (permission: string) => {
-    if (isOwner) return true;
     return permissions.includes(permission);
   };
 
   const hasAnyPermission = (perms: string[]) => {
-    if (isOwner) return true;
     return perms.some(p => permissions.includes(p));
   };
 
   const hasAllPermissions = (perms: string[]) => {
-    if (isOwner) return true;
     return perms.every(p => permissions.includes(p));
   };
 
@@ -34,6 +31,7 @@ export function usePermissions() {
     permissions,
     isLoading,
     isOwner,
+    canManageFinance: isOwner || hasPermission(PERMISSIONS.MANAGE_FINANCE),
     hasPermission,
     hasAnyPermission,
     hasAllPermissions,

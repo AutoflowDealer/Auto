@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { CostAccessNote } from "@/components/accounting/CostAccessNote";
+import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -36,8 +37,6 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   Table,
   TableBody,
@@ -52,57 +51,20 @@ import {
   performanceMarginIsIncomplete,
   sumRecognizedRevenue,
   sumReportedCost,
+  sumReportedNetAfterCommissions,
   sumReportedProfit,
   unknownMarginCountOf,
 } from "@/lib/saleReporting";
 import { RoleGuard } from "@/components/auth/RoleGuard";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/convex/utils/permissions";
 import { paginationOptsValidator } from "convex/server";
+import { reportRangeProblem } from "@/lib/reportRange";
+import { SalesReportTab } from "@/components/reports/SalesReportTab";
+import { ReportsDateFilter } from "@/components/reports/ReportsDateFilter";
+import { reportAccessMessage } from "@/components/reports/reportAccessMessage";
+import { ReportQueryErrorBoundary } from "@/components/reports/ReportQueryErrorBoundary";
 import { dateInputToUtcMs, dateInputEndToUtcMs, todayDateInput, daysFromTodayDateInput } from "@/lib/dateInput";
-
-function ReportsDateFilter({
-  startDateStr,
-  endDateStr,
-  setStartDateStr,
-  setEndDateStr,
-  selectedSalesperson,
-  setSelectedSalesperson,
-  salespersonOptions,
-}: {
-  startDateStr: string;
-  endDateStr: string;
-  setStartDateStr: (v: string) => void;
-  setEndDateStr: (v: string) => void;
-  selectedSalesperson: string;
-  setSelectedSalesperson: (v: string) => void;
-  salespersonOptions: Array<{ id: string; name: string }>;
-}) {
-  const { t } = useLanguage();
-  return (
-    <div className="flex flex-wrap items-end gap-4 no-print bg-card p-4 rounded-lg border shadow-sm">
-      <div className="space-y-1">
-        <label className="text-sm font-medium">{t("StartDate")}</label>
-        <Input type="date" value={startDateStr} onChange={(e) => setStartDateStr(e.target.value)} />
-      </div>
-      <div className="space-y-1">
-        <label className="text-sm font-medium">{t("EndDate")}</label>
-        <Input type="date" value={endDateStr} onChange={(e) => setEndDateStr(e.target.value)} />
-      </div>
-      <div className="space-y-1">
-        <label className="text-sm font-medium">{t("Salesperson")}</label>
-        <SearchableSelect
-          value={selectedSalesperson}
-          onValueChange={setSelectedSalesperson}
-          className="w-[180px]"
-          placeholder={t("AllSalespeople")}
-          options={[
-            { value: "all", label: t("AllSalespeople") },
-            ...salespersonOptions.map((sp) => ({ value: sp.name, label: sp.name })),
-          ]}
-        />
-      </div>
-    </div>
-  );
-}
 
 const GL_STATE_STYLES: Record<GlState, string> = {
   POSTED: "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300",
@@ -186,7 +148,14 @@ function OperationalReportNotice({
 }
 
 export default function ReportsPage() {
+  return <RoleGuard permissions={["view:reports"]}><ReportQueryErrorBoundary><ReportsContent /></ReportQueryErrorBoundary></RoleGuard>;
+}
+
+function useReportsViewModel() {
   const { activeOrgId } = useOrg();
+  const { hasPermission, isOwner, isLoading: permissionsLoading } = usePermissions();
+  const canSeeCost = isOwner || hasPermission(PERMISSIONS.VIEW_COST_PRICE);
+  const costQueriesEnabled = canSeeCost && !permissionsLoading;
   const { t } = useLanguage();
   const { format, formatCompact } = useCurrency();
 
@@ -200,12 +169,22 @@ export default function ReportsPage() {
   const startDate = dateInputToUtcMs(startDateStr);
   const endDate = dateInputEndToUtcMs(endDateStr);
 
-  const salesReport = useQuery(api.reports.getSalesAndProfitReport, activeOrgId ? { orgId: activeOrgId, startDate, endDate } : "skip");
-  const inventoryReport = useQuery(api.reports.getInventoryReport, activeOrgId ? { orgId: activeOrgId } : "skip");
-  const expensesReport = useQuery(api.reports.getExpensesReport, activeOrgId ? { orgId: activeOrgId, startDate, endDate } : "skip");
-  const performanceReport = useQuery(api.reports.getSalespersonPerformance, activeOrgId ? { orgId: activeOrgId, startDate, endDate } : "skip");
-  const leadsReport = useQuery(api.reports.getLeadConversionReport, activeOrgId ? { orgId: activeOrgId, startDate, endDate } : "skip");
+  // The server refuses a reversed or over-long range; the same rule here keeps the screen from asking at all.
+  const rangeProblem = reportRangeProblem(startDate, endDate);
+  const rangeEnabled = rangeProblem === null;
+  const salesPayload = useQuery(api.reports.getSalesAndProfitReport, activeOrgId && costQueriesEnabled && rangeEnabled ? { orgId: activeOrgId, startDate, endDate } : "skip");
+  const inventoryReport = useQuery(api.reports.getInventoryReport, activeOrgId && costQueriesEnabled ? { orgId: activeOrgId } : "skip");
+  const expensesReport = useQuery(api.reports.getExpensesReport, activeOrgId && costQueriesEnabled && rangeEnabled ? { orgId: activeOrgId, startDate, endDate } : "skip");
+  const performancePayload = useQuery(api.reports.getSalespersonPerformance, activeOrgId && costQueriesEnabled && rangeEnabled ? { orgId: activeOrgId, startDate, endDate } : "skip");
+  const leadsReport = useQuery(api.reports.getLeadConversionReport, activeOrgId && rangeEnabled ? { orgId: activeOrgId, startDate, endDate } : "skip");
   const members = useQuery(api.memberships.list, activeOrgId ? { orgId: activeOrgId, paginationOpts: { numItems: 100, cursor: null } } : "skip");
+
+  // Main deploys the frontend before the manually deployed backend. Never
+  // relabel an older profit contract as the current two-figure contract.
+  const salesReportRequiresUpdate = salesPayload != null && salesPayload.figureBasis !== "DEAL_MANAGEMENT_NET_V2";
+  const performanceReportRequiresUpdate = performancePayload?.some((row) => row.figureBasis !== "DEAL_MANAGEMENT_NET_V2") ?? false;
+  const salesReport = salesReportRequiresUpdate ? undefined : salesPayload;
+  const performanceReport = performanceReportRequiresUpdate ? undefined : performancePayload;
 
   const salespersonOptions = members?.page?.map((m: any) => ({ id: m.userId, name: m.userName || m.userEmail })) ?? [];
 
@@ -220,6 +199,7 @@ export default function ReportsPage() {
   const filteredRevenue = sumRecognizedRevenue(filteredSales);
   const filteredCost = sumReportedCost(filteredSales);
   const filteredProfit = sumReportedProfit(filteredSales);
+  const filteredNetAfterCommissions = sumReportedNetAfterCommissions(filteredSales);
   // Counted from the SAME rows the cards are summed from, so the notice cannot
   // claim a different number of exclusions than the totals actually made.
   const filteredUnknownMargin = countUnknownMargin(filteredSales);
@@ -232,157 +212,61 @@ export default function ReportsPage() {
     0
   );
 
+  // The server returns the commission fields only to a caller who may view
+  // commissions; without them the extra columns are not drawn at all.
+  const showCommissions = salesReport?.totalCommissions != null;
+  const showPerformanceCommissions = (performanceReport ?? []).some(
+    (perf: { totalCommissions?: number | null }) => perf.totalCommissions != null
+  );
+
   const handlePrint = () => window.print();
-  const dateFilterProps = { startDateStr, endDateStr, setStartDateStr, setEndDateStr, selectedSalesperson, setSelectedSalesperson, salespersonOptions };
+  const dateFilterProps = { startDateStr, endDateStr, setStartDateStr, setEndDateStr, selectedSalesperson, setSelectedSalesperson, salespersonOptions, rangeProblem };
 
+  return {
+    activeOrgId,
+    t,
+    format,
+    formatCompact,
+    permissionsLoading,
+    canSeeCost,
+    startDate,
+    endDate,
+    selectedSalesperson,
+    salesReport,
+    inventoryReport,
+    expensesReport,
+    performanceReport,
+    leadsReport,
+    salesReportRequiresUpdate,
+    performanceReportRequiresUpdate,
+    filteredSales,
+    filteredRevenue,
+    filteredCost,
+    filteredProfit,
+    filteredNetAfterCommissions,
+    filteredUnknownMargin,
+    performanceUnknownMargin,
+    rangeProblem,
+    showCommissions,
+    showPerformanceCommissions,
+    handlePrint,
+    dateFilterProps,
+  };
+}
+
+type ReportsViewModel = ReturnType<typeof useReportsViewModel>;
+
+function InventoryReportTab({
+  t,
+  format,
+  permissionsLoading,
+  canSeeCost,
+  inventoryReport,
+  handlePrint,
+}: Readonly<ReportsViewModel>) {
   return (
-    <RoleGuard permissions={["view:reports"]}>
-      <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-        <style dangerouslySetInnerHTML={{
-          __html: `
-          @media print {
-            .no-print { display: none !important; }
-            body { padding: 0; margin: 0; }
-            .print-full-width { width: 100% !important; max-width: 100% !important; }
-            .print-shadow-none { box-shadow: none !important; border: none !important; }
-            header { display: none !important; }
-          }
-        `}} />
-
-        <Tabs defaultValue="sales" className="space-y-4 print-full-width">
-          <div className="overflow-x-auto no-print">
-            <TabsList className="w-max">
-              <TabsTrigger value="sales" className="gap-2">
-                <LineChart className="h-4 w-4" /> {t("SalesProfit") || "Sales & Profit"}
-              </TabsTrigger>
-              <TabsTrigger value="inventory" className="gap-2">
-                <Car className="h-4 w-4" /> {t("Inventory") || "Inventory"}
-              </TabsTrigger>
-              <TabsTrigger value="expenses" className="gap-2">
-                <Receipt className="h-4 w-4" /> {t("Expenses") || "Expenses"}
-              </TabsTrigger>
-              <TabsTrigger value="performance" className="gap-2">
-                <Users className="h-4 w-4" /> {t("Performance")}
-              </TabsTrigger>
-              <TabsTrigger value="leads" className="gap-2">
-                <Target className="h-4 w-4" /> {t("LeadConversion") || "Lead Conversion"}
-              </TabsTrigger>
-            </TabsList>
-          </div>
-
-          {/* SALES REPORT */}
-          <TabsContent value="sales" className="space-y-4 m-0">
-            <ReportsDateFilter {...dateFilterProps} />
-            <div className="flex flex-wrap items-center justify-between gap-2 no-print">
-              <div>
-                <h3 className="text-lg font-medium">{t("SalesProfitOverview") || "Sales & Profit Overview"}</h3>
-                <p className="text-sm text-muted-foreground">
-                  {new Date(startDate).toLocaleDateString()} — {new Date(endDate).toLocaleDateString()}
-                  {selectedSalesperson !== "all" && ` · ${selectedSalesperson}`}
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={() => filteredSales && downloadCSV(filteredSales, "sales_report.csv")}>
-                  <Download className="h-4 w-4 me-2" /> {t("ExportCSV")}
-                </Button>
-                <Button onClick={handlePrint}>
-                  <Printer className="h-4 w-4 me-2" /> {t("Print")}
-                </Button>
-              </div>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-3 mb-4">
-              <Card className="print-shadow-none border print:border-gray-200">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">{t("TotalRevenue") || "Total Revenue"}</CardTitle>
-                  <LineChart className="h-4 w-4 text-muted-foreground no-print" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{format(filteredRevenue)}</div>
-                </CardContent>
-              </Card>
-              <Card className="print-shadow-none border print:border-gray-200">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">{t("TotalCosts") || "Total Costs"}</CardTitle>
-                  <Receipt className="h-4 w-4 text-muted-foreground no-print" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{format(filteredCost)}</div>
-                </CardContent>
-              </Card>
-              <Card className="print-shadow-none border print:border-gray-200">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">{t("NetProfit") || "Net Profit"}</CardTitle>
-                  <BadgeDollarSign className="h-4 w-4 text-green-500 no-print" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold text-green-600 dark:text-green-400">{format(filteredProfit)}</div>
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* An understated total presented as complete is the same failure as
-                an overstated one, so the exclusions are stated next to the
-                figures they changed rather than only in the row itself. */}
-            {filteredUnknownMargin > 0 && (
-              <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-                {t("ProfitUnknownNotice").replace("{count}", String(filteredUnknownMargin))}
-              </div>
-            )}
-
-            <Card className="print-shadow-none border print:border-gray-200 overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("Date")}</TableHead>
-                    <TableHead>{t("Vehicle")}</TableHead>
-                    <TableHead>{t("VIN")}</TableHead>
-                    <TableHead>{t("Salesperson")}</TableHead>
-                    <TableHead className="text-right">{t("SalePrice") || "Sale Price"}</TableHead>
-                    <TableHead className="text-right">{t("TotalCost") || "Total Cost"}</TableHead>
-                    <TableHead className="text-right">{t("NetProfit") || "Net Profit"}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredSales?.map((sale: any) => (
-                    <TableRow key={sale._id}>
-                      <TableCell>{new Date(sale.saleDate).toLocaleDateString()}</TableCell>
-                      <TableCell>{sale.vehicleYear} {sale.vehicleMake} {sale.vehicleModel}</TableCell>
-                      <TableCell className="font-mono text-xs">{sale.vehicleVin || "-"}</TableCell>
-                      <TableCell>{sale.salespersonName || "-"}</TableCell>
-                      <TableCell className="text-right">{format(sale.salePrice)}</TableCell>
-                      <TableCell className="text-right">{format(sale.totalCost)}</TableCell>
-                      {/* `null` is the server saying it cannot establish what
-                          this deal earned — a financed sale settled directly
-                          with the supplier whose recorded margin is missing. It
-                          is shown as a dash and excluded from the totals above,
-                          because formatting it as 0 would read as "this sale
-                          made nothing", which is a different and false claim. */}
-                      <TableCell className="text-right font-medium text-green-600 dark:text-green-400">
-                        {sale.netProfit === null ? (
-                          <span className="text-muted-foreground" title={t("ProfitUnknownForSale")}>
-                            —
-                          </span>
-                        ) : (
-                          format(sale.netProfit)
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {!filteredSales?.length && (
-                    <TableRow>
-                      <TableCell colSpan={7} className="text-center py-6 text-muted-foreground">
-                        {t("NoSalesFoundPeriod") || "No sales found in this period."}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </Card>
-          </TabsContent>
-
-          {/* INVENTORY REPORT */}
           <TabsContent value="inventory" className="space-y-4 m-0">
+            {!permissionsLoading && !canSeeCost ? <CostAccessNote>{t("ReportsCostAccessRequired")}</CostAccessNote> : (<>
             <div className="flex flex-wrap items-center justify-between gap-2 no-print">
               <div>
                 <h3 className="text-lg font-medium">{t("InventoryValuation")}</h3>
@@ -507,10 +391,26 @@ export default function ReportsPage() {
                 </TableBody>
               </Table>
             </Card>
+            </>)}
           </TabsContent>
+  );
+}
 
-          {/* EXPENSES REPORT */}
+function ExpensesReportTab({
+  activeOrgId,
+  t,
+  format,
+  permissionsLoading,
+  canSeeCost,
+  startDate,
+  endDate,
+  expensesReport,
+  handlePrint,
+  dateFilterProps,
+}: Readonly<ReportsViewModel>) {
+  return (
           <TabsContent value="expenses" className="space-y-4 m-0">
+            {!permissionsLoading && !canSeeCost ? <CostAccessNote>{t("ReportsCostAccessRequired")}</CostAccessNote> : (<>
             <ReportsDateFilter {...dateFilterProps} />
             <div className="flex flex-wrap items-center justify-between gap-2 no-print">
               <div>
@@ -638,10 +538,29 @@ export default function ReportsPage() {
                 </TableBody>
               </Table>
             </Card>
+            </>)}
           </TabsContent>
+  );
+}
 
-          {/* PERFORMANCE REPORT */}
+function PerformanceReportTab({
+  t,
+  format,
+  permissionsLoading,
+  canSeeCost,
+  startDate,
+  endDate,
+  performanceReport,
+  performanceReportRequiresUpdate,
+  performanceUnknownMargin,
+  showPerformanceCommissions,
+  handlePrint,
+  dateFilterProps,
+}: Readonly<ReportsViewModel>) {
+  const accessMessage = reportAccessMessage({ permissionsLoading, canSeeCost, report: performanceReport, requiresUpdate: performanceReportRequiresUpdate });
+  return (
           <TabsContent value="performance" className="space-y-4 m-0">
+            {accessMessage !== null ? <CostAccessNote>{t(accessMessage)}</CostAccessNote> : (<>
             <ReportsDateFilter {...dateFilterProps} />
             <div className="flex flex-wrap items-center justify-between gap-2 no-print">
               <div>
@@ -680,6 +599,9 @@ export default function ReportsPage() {
                     <TableHead className="text-right">{t("VehiclesSold")}</TableHead>
                     <TableHead className="text-right">{t("TotalRevenue")}</TableHead>
                     <TableHead className="text-right">{t("NetProfit")}</TableHead>
+                    {showPerformanceCommissions && (
+                      <TableHead className="text-right">{t("ReportNetAfterCommissions")}</TableHead>
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -731,11 +653,23 @@ export default function ReportsPage() {
                           </span>
                         )}
                       </TableCell>
+                      {showPerformanceCommissions && (
+                        <TableCell className="text-right font-medium">
+                          {perf.totalNetProfitAfterCommissions === null || perf.totalNetProfitAfterCommissions === undefined
+                            ? "—"
+                            : format(perf.totalNetProfitAfterCommissions)}
+                          {(perf.commissionIncompleteSaleCount ?? 0) > 0 && (
+                            <span className="block whitespace-nowrap text-xs font-normal text-amber-700 dark:text-amber-400">
+                              {t("ProfitKnownOnly").replace("{count}", String(perf.commissionIncompleteSaleCount))}
+                            </span>
+                          )}
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
                   {!performanceReport?.length && (
                     <TableRow>
-                      <TableCell colSpan={4} className="text-center py-6 text-muted-foreground">
+                      <TableCell colSpan={showPerformanceCommissions ? 5 : 4} className="text-center py-6 text-muted-foreground">
                         {t("NoPerformanceData")}
                       </TableCell>
                     </TableRow>
@@ -743,9 +677,20 @@ export default function ReportsPage() {
                 </TableBody>
               </Table>
             </Card>
+            </>)}
           </TabsContent>
+  );
+}
 
-          {/* LEADS REPORT */}
+function LeadsReportTab({
+  t,
+  startDate,
+  endDate,
+  leadsReport,
+  handlePrint,
+  dateFilterProps,
+}: Readonly<ReportsViewModel>) {
+  return (
           <TabsContent value="leads" className="space-y-4 m-0">
             <ReportsDateFilter {...dateFilterProps} />
             <div className="flex flex-wrap items-center justify-between gap-2 no-print">
@@ -822,8 +767,61 @@ export default function ReportsPage() {
               </Table>
             </Card>
           </TabsContent>
+  );
+}
+
+function ReportsContent() {
+  const report = useReportsViewModel();
+  const { t } = report;
+  return (
+      <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
+        <style dangerouslySetInnerHTML={{
+          __html: `
+          @media print {
+            .no-print { display: none !important; }
+            body { padding: 0; margin: 0; }
+            .print-full-width { width: 100% !important; max-width: 100% !important; }
+            .print-shadow-none { box-shadow: none !important; border: none !important; }
+            header { display: none !important; }
+          }
+        `}} />
+
+        <Tabs defaultValue="sales" className="space-y-4 print-full-width">
+          <div className="overflow-x-auto no-print">
+            <TabsList className="w-max">
+              <TabsTrigger value="sales" className="gap-2">
+                <LineChart className="h-4 w-4" /> {t("SalesProfit") || "Sales & Profit"}
+              </TabsTrigger>
+              <TabsTrigger value="inventory" className="gap-2">
+                <Car className="h-4 w-4" /> {t("Inventory") || "Inventory"}
+              </TabsTrigger>
+              <TabsTrigger value="expenses" className="gap-2">
+                <Receipt className="h-4 w-4" /> {t("Expenses") || "Expenses"}
+              </TabsTrigger>
+              <TabsTrigger value="performance" className="gap-2">
+                <Users className="h-4 w-4" /> {t("Performance")}
+              </TabsTrigger>
+              <TabsTrigger value="leads" className="gap-2">
+                <Target className="h-4 w-4" /> {t("LeadConversion") || "Lead Conversion"}
+              </TabsTrigger>
+            </TabsList>
+          </div>
+
+          {/* SALES REPORT */}
+          <SalesReportTab {...report} />
+
+          {/* INVENTORY REPORT */}
+          <InventoryReportTab {...report} />
+
+          {/* EXPENSES REPORT */}
+          <ExpensesReportTab {...report} />
+
+          {/* PERFORMANCE REPORT */}
+          <PerformanceReportTab {...report} />
+
+          {/* LEADS REPORT */}
+          <LeadsReportTab {...report} />
         </Tabs>
       </div>
-    </RoleGuard>
   );
 }

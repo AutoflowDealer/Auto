@@ -1,0 +1,45 @@
+{
+  "id": "manual-journal-draft-approve-needs-amounts-the-card-can-show",
+  "fingerprint": "5100005947cf9c3de1449d60109c4941e3b20b6c9aee3cd41728c265e724227c",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1057-part4-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.renderUsdBankDraftWhileBanksLoad",
+      "input": {
+        "renderer": "jsdom",
+        "banks": "loading"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.savedUsdAmountsShown",
+      "value": true
+    },
+    {
+      "observable": "step1.approveEnabled",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1057#c26401",
+      "digest": "ec8f7c50771689b76aea0b6d0aeaf4e40315eb37e851798f5430fa43fde5bfb6"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.currency.test.tsx",
+    "testName": "with the bank lookup still loading the saved USD amounts are shown and Approve is enabled"
+  }
+}

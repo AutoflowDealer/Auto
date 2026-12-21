@@ -1,7 +1,17 @@
-import { convexTestWithComponents } from "../test-utils/convexTest";
+import { convexTestWithComponents } from "../test-utils/convexTest"; import { withAutoMemberCommission } from "../test-utils/autoMemberCommission";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
+import { supplierIdInCtx } from "../test-utils/supplierFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 // Mock the rate limiter so we don't need to register the Convex component
 vi.mock("./rateLimit", () => ({
@@ -36,6 +46,8 @@ async function seedSalesOrg(t: ReturnType<typeof convexTestWithComponents>, suff
         "view:vehicles",
         "view:commissions",
         "manage:commissions",
+        // SCRUM-886 round 13: this Admin completes a SOURCED sale below, which needs cost access.
+        "view:cost_price",
       ],
     })
   );
@@ -348,9 +360,9 @@ describe("Sales Mutations", () => {
     });
   });
 
-  test("completed sale financial fields and commission amounts are locked", async () => {
+  test("explicit AUTO keeps completed sale financial fields and commission amounts locked", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
-    const { orgId, userId, vehicleId, customerId, asAdmin } = await seedSalesOrg(t, "locked_1");
+    const { orgId, userId, vehicleId, customerId, asAdmin } = await withAutoMemberCommission(t, seedSalesOrg(t, "locked_1"));
 
     const saleId = await asAdmin.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -472,7 +484,7 @@ describe("C3: automatic commission requires a recorded purchase cost", () => {
     const { orgId, userId, vehicleId, customerId, asAdmin } = await seedSalesOrg(t, "c3_sourced");
     await setAutoMemberMode(t, orgId, userId, 10);
     // SOURCED vehicles carry their cost in sourceCost, not purchasePrice.
-    await t.run((ctx) => ctx.db.patch(vehicleId, { sourceType: "SOURCED", sourceCost: 12000 }));
+    await t.run(async (ctx) => ctx.db.patch(vehicleId, { sourceType: "SOURCED", sourceCost: 12000, sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, orgId, "Amman Importer Co") }));
 
     const saleId = await asAdmin.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -801,7 +813,7 @@ describe("cancelled sales must not stay on the P&L", () => {
       ctx.db.insert("roles", {
         orgId,
         name: "Manager",
-        permissions: ["view:sales", "edit:sales", "approve:requests", "view:vehicles", "view:reports"],
+        permissions: ["view:sales", "edit:sales", "approve:requests", "view:vehicles", "view:reports", "view:cost_price"],
       })
     );
     await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId: managerId, roleId: managerRoleId }));
@@ -821,6 +833,7 @@ describe("cancelled sales must not stay on the P&L", () => {
 
     const range = { startDate: saleDate - 86_400_000, endDate: saleDate + 86_400_000 };
     const before = await asManager.query(api.reports.getProfitAndLoss, { orgId, ...range });
+    if (!before) throw new Error("report withheld");
     expect(before.totalRevenue).toBe(15000);
 
     await asManager.mutation(api.sales.update, { orgId, saleId, status: "CANCELLED" });
@@ -830,6 +843,14 @@ describe("cancelled sales must not stay on the P&L", () => {
     // the trade-in — but never the VEHICLE_SALE transaction row. So a sale that
     // was cancelled kept being reported as revenue indefinitely.
     const after = await asManager.query(api.reports.getProfitAndLoss, { orgId, ...range });
+    if (!after) throw new Error("report withheld");
     expect(after.totalRevenue).toBe(0);
   });
 });
+
+// RT11-DOORS: historical lifecycle mechanics with the pilot doors explicitly open.
+// Shipped-state refusals and controls live in rt11DoorContainment.test.ts.
+vi.mock("./utils/rt11DoorContainment", async (importOriginal) =>
+  (await import("../test-utils/rt11DoorSwitches")).openRt11Doors(
+    await importOriginal<typeof import("./utils/rt11DoorContainment")>()
+  ));

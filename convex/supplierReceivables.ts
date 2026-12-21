@@ -1,31 +1,27 @@
+import { canReadVehicleCost } from "./utils/vehicleCostVisibility";
+import { requireResolvedSupplierId } from "./utils/supplierRegistry";
+import { openingRecoveryBasis } from "./utils/openingSupplierBasis";
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx } from "./_generated/server";
-import { requireTenantAuth } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
+// SCRUM-902: a margin receivable is derived from the supplier entitlement (the car's cost); same pair as the statement.
+import { STATEMENT_PERMISSIONS } from "./supplierStatement";
 import { runWithIdempotency } from "./utils/idempotency";
 import { normalizePaymentMethod, paymentMethodValidator } from "./utils/paymentMethods";
 import { fromMinorUnits, toMinorUnits } from "./utils/money";
 import { hookSupplierReceivableCollected } from "./accounting/workflowHooks";
 import { auditLog } from "./financialAudit";
+import { postingStateForKey } from "./accounting/supplierCostRecoveryPosting";
+import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
+import { assertSupplierSettlementMethodAllowed } from "./utils/supplierSettlementContainment";
+import { AppErrorCode, throwAppError } from "./utils/errors";
 
-/**
- * Collecting the dealership's agency margin from a supplier who was paid
- * directly by the buyer.
- *
- * The mirror of `sourcingPayables`, and shaped like it on purpose: the same
- * status vocabulary, the same refusal to store a derivable remainder, the same
- * over-application guard. A consigned deal settles one way or the other, and
- * somebody reading one module should not have to learn a second set of
- * conventions to read the other.
- *
- * What it is NOT is a general receivables ledger. It answers one question per
- * deal — has the supplier paid us our margin yet, and how much of it — because
- * that is the question the DIRECT_TO_SUPPLIER route creates and nothing else
- * in the system could answer.
- */
+/** Agency-margin collection for DIRECT_TO_SUPPLIER sales. Mirrors sourcingPayables
+ * status and over-application rules, deriving the remainder instead of storing it. */
 
 /** The claim as it should be read, with the remainder derived rather than stored. */
 export interface SupplierReceivableView {
@@ -66,6 +62,8 @@ export async function openSupplierReceivable(
     orgId: Id<"organizations">;
     vehicleId: Id<"vehicles">;
     saleId: Id<"sales">;
+    supplierId?: Id<"suppliers">;
+    supplierSnapshotVersion?: number;
     sourcedFromName: string;
     amountDue: number;
     currency: string;
@@ -81,6 +79,8 @@ export async function openSupplierReceivable(
     orgId: args.orgId,
     vehicleId: args.vehicleId,
     saleId: args.saleId,
+    supplierId: args.supplierId,
+    supplierSnapshotVersion: args.supplierSnapshotVersion,
     sourcedFromName: args.sourcedFromName,
     amountDue: args.amountDue,
     currency: args.currency,
@@ -102,19 +102,8 @@ function receiptSeqFor(row: Doc<"vehicleSupplierReceivables">): number {
   return row.receiptSeq ?? 0;
 }
 
-/**
- * Loads a claim and proves it belongs to the named org.
- *
- * Written out at each call site rather than hidden behind this helper, because
- * `scripts/tenantWriteGuard` reads the handler source and cannot see through a
- * function call — a guard it cannot see is a guard that stops being enforced
- * the moment somebody edits the helper. Kept here only for the error text.
- */
-function receivableNotFound(): never {
-  // Fails closed and identically for a missing and a foreign row, so the
-  // response cannot be used to probe another org's records.
-  throw new ConvexError("Supplier receivable not found.");
-}
+/** Rows `list` returns before it reports `complete: false`. */
+export const SUPPLIER_RECEIVABLES_LIST_LIMIT = 500;
 
 export const list = query({
   args: {
@@ -130,19 +119,22 @@ export const list = query({
     ),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
 
-    const rows = args.status
+    // SCRUM-869 S1: read one past the limit so a truncated list says so instead of looking complete.
+    const fetched = args.status
       ? await ctx.db
           .query("vehicleSupplierReceivables")
           .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", args.status!))
-          .take(500)
+          .take(SUPPLIER_RECEIVABLES_LIST_LIMIT + 1)
       : await ctx.db
           .query("vehicleSupplierReceivables")
           .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-          .take(500);
+          .take(SUPPLIER_RECEIVABLES_LIST_LIMIT + 1);
+    const complete = fetched.length <= SUPPLIER_RECEIVABLES_LIST_LIMIT;
+    const rows = fetched.slice(0, SUPPLIER_RECEIVABLES_LIST_LIMIT);
 
-    return await Promise.all(
+    const items = await Promise.all(
       rows.map(async (row) => {
         const vehicle = await ctx.db.get(row.vehicleId);
         return {
@@ -155,28 +147,73 @@ export const list = query({
         };
       })
     );
+    return { complete, items };
   },
 });
 
+/** Bank choices for collecting this claim, scoped to the claim's own currency. */
+export const listReceiptBankOptions = query({
+  args: { orgId: v.id("organizations"), receivableId: v.id("vehicleSupplierReceivables") },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    const claim = await requireOwnedRow(ctx, args.orgId, "vehicleSupplierReceivables", args.receivableId, "Supplier receivable not found.");
+    return await listEligibleBanks(ctx, args.orgId, claim.currency);
+  },
+});
+
+/** Rows read per subledger; one past it means the summary is incomplete. */
+const OUTSTANDING_SUMMARY_LIMIT = 1000;
+
 /**
- * What suppliers still owe the dealership in agency margin, in total and by
- * supplier. The aging view the GL balance alone could never produce.
+ * The grouping key of an obligation that carries no supplier id (written before SCRUM-868 P3).
+ * Its OWN row id: a name is a snapshot, not an identity (N2), so two unresolved rows with the same
+ * text must never be reported as one party. Each stays a separate, unattributed entry until an
+ * identity is assigned; totals are summed independently of this grouping.
+ */
+const unresolvedPartyKey = (rowId: string): string => `unresolved:${rowId}`;
+/**
+ * What suppliers still owe the dealership, in total and by supplier. The aging
+ * view the GL balance alone could never produce.
+ *
+ * SCRUM-389: Receivable from Suppliers now carries TWO subledgers — the agency
+ * margin claims below and the supplier-borne vehicle costs in
+ * `supplierCostRecoveries` — so the totals cover both, or they would disagree
+ * with the account they summarize. A cost recovery counts only once its
+ * source debit has POSTED: a queued one is not in the ledger yet. `complete`
+ * is false when either read hit its bound, so a partial total is never
+ * presented as the whole.
  */
 export const outstandingSummary = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE]);
+    await requireTenantAuth(ctx, args.orgId, STATEMENT_PERMISSIONS);
 
-    const rows = await ctx.db
+    const fetched = await ctx.db
       .query("vehicleSupplierReceivables")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .take(1000);
+      .take(OUTSTANDING_SUMMARY_LIMIT + 1);
+    const recoveriesFetched = await ctx.db
+      .query("supplierCostRecoveries")
+      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+      .take(OUTSTANDING_SUMMARY_LIMIT + 1);
+    const complete =
+      fetched.length <= OUTSTANDING_SUMMARY_LIMIT && recoveriesFetched.length <= OUTSTANDING_SUMMARY_LIMIT;
+    const rows = fetched.slice(0, OUTSTANDING_SUMMARY_LIMIT);
 
     let totalDue = 0;
     let totalReceived = 0;
     let totalOutstanding = 0;
     let disputedAmount = 0;
-    const bySupplier = new Map<string, { outstanding: number; claims: number }>();
+    const bySupplier = new Map<
+      string,
+      {
+        supplierId?: Id<"suppliers">;
+        sourcedFromName: string;
+        snapshots: string[];
+        outstanding: number;
+        claims: number;
+      }
+    >();
 
     for (const row of rows) {
       if (row.status === "CANCELLED") continue;
@@ -186,10 +223,61 @@ export const outstandingSummary = query({
       totalOutstanding += view.remainingAmount;
       if (row.status === "DISPUTED") disputedAmount += view.remainingAmount;
       if (view.remainingAmount > 0) {
-        const entry = bySupplier.get(row.sourcedFromName) ?? { outstanding: 0, claims: 0 };
+        const key = row.supplierId ? String(row.supplierId) : unresolvedPartyKey(row._id);
+        const entry = bySupplier.get(key) ?? {
+          supplierId: row.supplierId,
+          sourcedFromName: row.sourcedFromName,
+          snapshots: [],
+          outstanding: 0,
+          claims: 0,
+        };
         entry.outstanding += view.remainingAmount;
         entry.claims += 1;
-        bySupplier.set(row.sourcedFromName, entry);
+        if (!entry.snapshots.includes(row.sourcedFromName)) {
+          entry.snapshots.push(row.sourcedFromName);
+        }
+        bySupplier.set(key, entry);
+      }
+    }
+
+    let costRecoveryOutstanding = 0;
+    const liveRecoveries = recoveriesFetched
+      .slice(0, OUTSTANDING_SUMMARY_LIMIT)
+      .filter((recovery) => recovery.status !== "REVERSED");
+    const sourceStates = await Promise.all(
+      liveRecoveries.map(async (recovery) => {
+        const opening = await openingRecoveryBasis(ctx,args.orgId,recovery);
+        const sourceEventKey = recovery.origin !== "OPENING" ? recovery.sourceEventKey : "";
+        return opening ? {state:"POSTED" as const} : postingStateForKey(ctx,args.orgId,sourceEventKey);
+      })
+    );
+    for (const [i, recovery] of liveRecoveries.entries()) {
+      if (sourceStates[i].state !== "POSTED") continue;
+      const due = fromMinorUnits(recovery.amountDueMinor, recovery.currency);
+      const received = fromMinorUnits(recovery.amountRecoveredMinor, recovery.currency);
+      const remaining = fromMinorUnits(
+        Math.max(0, recovery.amountDueMinor - recovery.amountRecoveredMinor),
+        recovery.currency
+      );
+      totalDue += due;
+      totalReceived += received;
+      totalOutstanding += remaining;
+      costRecoveryOutstanding += remaining;
+      if (remaining > 0) {
+        const key = recovery.supplierId ? String(recovery.supplierId) : unresolvedPartyKey(recovery._id);
+        const entry = bySupplier.get(key) ?? {
+          supplierId: recovery.supplierId,
+          sourcedFromName: recovery.sourcedFromName,
+          snapshots: [],
+          outstanding: 0,
+          claims: 0,
+        };
+        entry.outstanding += remaining;
+        entry.claims += 1;
+        if (!entry.snapshots.includes(recovery.sourcedFromName)) {
+          entry.snapshots.push(recovery.sourcedFromName);
+        }
+        bySupplier.set(key, entry);
       }
     }
 
@@ -198,8 +286,10 @@ export const outstandingSummary = query({
       totalReceived,
       totalOutstanding,
       disputedAmount,
-      bySupplier: Array.from(bySupplier.entries())
-        .map(([sourcedFromName, v2]) => ({ sourcedFromName, ...v2 }))
+      /** The part of `totalOutstanding` that is supplier-borne vehicle cost (SCRUM-389). */
+      costRecoveryOutstanding,
+      complete,
+      bySupplier: Array.from(bySupplier.values())
         .sort((a, b) => b.outstanding - a.outstanding),
     };
   },
@@ -220,6 +310,7 @@ export const recordReceipt = mutation({
     receivableId: v.id("vehicleSupplierReceivables"),
     amount: v.number(),
     receiptMethod: v.optional(paymentMethodValidator),
+    bankAccountId: v.optional(v.id("bankAccounts")),
     /** Cheque number or transfer reference. */
     receiptReference: v.optional(v.string()),
     /** The bank or cash account the money arrived in. */
@@ -229,11 +320,20 @@ export const recordReceipt = mutation({
     receivedAt: v.optional(v.number()),
     idempotencyKey: v.string(),
   },
-  handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  handler: async (ctx, args): Promise<{ amountReceived?: number; remainingAmount?: number; status: "PAID" | "PARTIALLY_PAID" }> => {
+    const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
     const receiptMethod = normalizePaymentMethod(args.receiptMethod);
+    // SCRUM-869 F1: CASH and BANK_TRANSFER only. A cheque would post to cheques-in-hand with no
+    // `postDatedCheques` custody row, so it could never be deposited or reverse on a bounce.
+    // Refused before the idempotency claim or any read-for-write, so nothing is recorded.
+    assertSupplierSettlementMethodAllowed(receiptMethod, "SUPPLIER_RECEIPT_METHOD_PILOT_UNSUPPORTED");
+    await requireResolvedSupplierId(
+      ctx,
+      args.orgId,
+      await requireOwnedRow(ctx, args.orgId, "vehicleSupplierReceivables", args.receivableId, "Supplier receivable not found.")
+    );
 
-    return await runWithIdempotency(
+    const result = await runWithIdempotency(
       ctx,
       {
         orgId: args.orgId,
@@ -250,6 +350,7 @@ export const recordReceipt = mutation({
           receivableId: args.receivableId,
           amount: args.amount,
           receiptMethod,
+          ...(args.bankAccountId ? { bankAccountId: args.bankAccountId } : {}),
           receiptReference: args.receiptReference ?? null,
           receiptAccountId: args.receiptAccountId ?? null,
           receiptNotes: args.receiptNotes ?? null,
@@ -257,8 +358,19 @@ export const recordReceipt = mutation({
         }),
       },
       async () => {
-        const row = await ctx.db.get(args.receivableId);
-        if (!row || row.orgId !== args.orgId) receivableNotFound();
+        const row = await requireOwnedRow(ctx, args.orgId, "vehicleSupplierReceivables", args.receivableId, "Supplier receivable not found.");
+        await requireResolvedSupplierId(ctx, args.orgId, row);
+
+        // CARD and CHEQUE were refused above, so the bank-funded method is BANK_TRANSFER alone.
+        if (receiptMethod === "BANK_TRANSFER") {
+          await requireActiveBankInCurrency(ctx, {
+            orgId: args.orgId, bankAccountId: args.bankAccountId, currency: row.currency,
+            missingMessage: "Choose the physical bank account that received this supplier payment. Nothing has been recorded.",
+            currencySubject: "supplier collection",
+          });
+        } else if (args.bankAccountId) {
+          throw new ConvexError("This supplier collection does not post to a bank account; remove the bank selection.");
+        }
 
         if (!Number.isFinite(args.amount) || args.amount <= 0) {
           throw new ConvexError("A receipt must be greater than zero.");
@@ -315,8 +427,12 @@ export const recordReceipt = mutation({
         // behind it, and absorbing it into the claim hides which deal it
         // happened on. Same refusal as the payable side.
         if (projectedMinor > dueMinor) {
+          if (!canReadVehicleCost(role)) {
+            throwAppError(AppErrorCode.SUPPLIER_RECEIPT_REFUSED,
+              "This supplier receipt cannot be recorded. Check the receipt details and try again.");
+          }
           throw new ConvexError(
-            `That would record ${fromMinorUnits(projectedMinor, row.currency)} against ${fromMinorUnits(dueMinor, row.currency)} owed. Reduce the amount, or correct the claim first.`
+            `That would record ${fromMinorUnits(projectedMinor, row.currency)} against ${fromMinorUnits(dueMinor, row.currency)} owed. Reduce the amount to the balance still owed.`
           );
         }
 
@@ -329,6 +445,7 @@ export const recordReceipt = mutation({
           status: settlesInFull ? "PAID" : "PARTIALLY_PAID",
           ...(settlesInFull ? { settledAt: now, settledBy: user._id } : {}),
           receiptMethod,
+          receiptBankAccountId: args.bankAccountId,
           receiptReference: args.receiptReference,
           receiptAccountId: args.receiptAccountId,
           receiptNotes: args.receiptNotes,
@@ -344,6 +461,7 @@ export const recordReceipt = mutation({
           amountMinor: toMinorUnits(args.amount, row.currency),
           currency: row.currency,
           paymentMethod: receiptMethod,
+          bankAccountId: args.bankAccountId,
           receiptSeq,
           actorId: user._id,
           occurredAt: now,
@@ -355,9 +473,10 @@ export const recordReceipt = mutation({
           actionType: "ALLOCATE_PAYMENT",
           resourceType: "vehicleSupplierReceivables",
           resourceId: args.receivableId,
-          description: `Received ${args.amount} ${row.currency} from ${row.sourcedFromName} against a consigned-sale commission claim of ${row.amountDue}.`,
+          description: "Recorded receipt against a consigned-sale commission claim.",
           before: { amountReceived: alreadyReceived, status: row.status },
-          after: { amountReceived: projected, status: settlesInFull ? "PAID" : "PARTIALLY_PAID" },
+          after: { amountReceived: projected, status: settlesInFull ? "PAID" : "PARTIALLY_PAID", paymentMethod: receiptMethod,
+            supplierName: row.sourcedFromName, amountMinor: toMinorUnits(args.amount, row.currency) },
           idempotencyKey: args.idempotencyKey,
         });
 
@@ -368,6 +487,8 @@ export const recordReceipt = mutation({
         };
       }
     );
+    // Apply current authority to fresh results and cached replays alike.
+    return canReadVehicleCost(role) ? result : { status: result.status };
   },
 });
 
@@ -384,46 +505,121 @@ export const setDisputed = mutation({
     receivableId: v.id("vehicleSupplierReceivables"),
     disputed: v.boolean(),
     reason: v.optional(v.string()),
+    /** SCRUM-869 S1: minted once per intent; a retry reuses it and replays as a no-op. */
+    idempotencyKey: v.string(),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
-    const row = await ctx.db.get(args.receivableId);
-    if (!row || row.orgId !== args.orgId) receivableNotFound();
+    await requireResolvedSupplierId(
+      ctx,
+      args.orgId,
+      await requireOwnedRow(ctx, args.orgId, "vehicleSupplierReceivables", args.receivableId, "Supplier receivable not found.")
+    );
+    return await runWithIdempotency(
+      ctx,
+      {
+        orgId: args.orgId,
+        operation: "supplierReceivables.setDisputed",
+        economic: true,
+        idempotencyKey: args.idempotencyKey,
+        actorId: user._id,
+        fingerprint: JSON.stringify({
+          receivableId: args.receivableId,
+          disputed: args.disputed,
+          reason: args.reason?.trim() ?? null,
+        }),
+      },
+      async () => {
+        const row = await requireOwnedRow(ctx, args.orgId, "vehicleSupplierReceivables", args.receivableId, "Supplier receivable not found.");
 
-    if (row.status === "CANCELLED") {
-      throw new ConvexError("This claim was cancelled with its sale.");
-    }
-    if (row.status === "PAID") {
-      throw new ConvexError("This claim is already settled in full.");
-    }
-    if (args.disputed && !args.reason?.trim()) {
-      throw new ConvexError("Say what is disputed — a dispute with no reason cannot be resolved.");
-    }
+        if (row.status === "CANCELLED") {
+          throw new ConvexError("This claim was cancelled with its sale.");
+        }
+        if (row.status === "PAID") {
+          throw new ConvexError("This claim is already settled in full.");
+        }
+        if (args.disputed && !args.reason?.trim()) {
+          throw new ConvexError("Say what is disputed — a dispute with no reason cannot be resolved.");
+        }
 
-    const now = Date.now();
-    if (args.disputed) {
-      await ctx.db.patch(args.receivableId, {
-        status: "DISPUTED",
-        disputeReason: args.reason,
-        disputedAt: now,
-        disputedBy: user._id,
-        updatedAt: now,
-      });
-    } else {
-      // Back to whatever the money says, not to a remembered status: a
-      // stored one could disagree with the receipts recorded meanwhile.
-      const received = row.amountReceived ?? 0;
-      await ctx.db.patch(args.receivableId, {
-        status: received > 0 ? "PARTIALLY_PAID" : "OPEN",
-        disputeReason: undefined,
-        disputedAt: undefined,
-        disputedBy: undefined,
-        updatedAt: now,
-      });
-    }
-    return { status: args.disputed ? "DISPUTED" : row.amountReceived ? "PARTIALLY_PAID" : "OPEN" };
+        const now = Date.now();
+        let nextStatus: "DISPUTED" | "PARTIALLY_PAID" | "OPEN";
+        if (args.disputed) {
+          nextStatus = "DISPUTED";
+          await ctx.db.patch(args.receivableId, {
+            status: nextStatus,
+            disputeReason: args.reason,
+            disputedAt: now,
+            disputedBy: user._id,
+            updatedAt: now,
+          });
+        } else {
+          // Back to whatever the money says, not to a remembered status: a
+          // stored one could disagree with the receipts recorded meanwhile.
+          const received = row.amountReceived ?? 0;
+          nextStatus = received > 0 ? "PARTIALLY_PAID" : "OPEN";
+          await ctx.db.patch(args.receivableId, {
+            status: nextStatus,
+            disputeReason: undefined,
+            disputedAt: undefined,
+            disputedBy: undefined,
+            updatedAt: now,
+          });
+        }
+
+        await auditLog(ctx, {
+          orgId: args.orgId,
+          actorId: user._id,
+          actionType: "SET_SUPPLIER_DISPUTE",
+          resourceType: "vehicleSupplierReceivables",
+          resourceId: args.receivableId,
+          description: args.disputed
+            ? `Disputed the consigned-sale commission claim on ${row.sourcedFromName}: ${args.reason?.trim()}`
+            : `Lifted the dispute on the consigned-sale commission claim on ${row.sourcedFromName}.`,
+          before: { status: row.status },
+          after: { status: nextStatus },
+          idempotencyKey: args.idempotencyKey,
+        });
+        return { status: nextStatus };
+      }
+    );
   },
 });
+
+/**
+ * SCRUM-869 (owner ruling c23881). Must equal ServerError_SUPPLIER_RECEIVABLE_PAID_CANCEL_REFUSED (EN) in
+ * lib/i18n/domains/common.ts. Thrown through `throwAppError` so the client can localize it by code.
+ */
+export const SUPPLIER_RECEIVABLE_PAID_CANCEL_MESSAGE =
+  "Cannot automatically cancel a sale after the supplier has paid against its commission claim. Nothing has been changed. The sale and the supplier's receipts stay as recorded.";
+
+/**
+ * The read-only refusal half of `cancelSupplierReceivablesForSale`, shared with the unwind status
+ * preview (SCRUM-693 PR-B F2) so both ask one question. Returns the sale's claims for the caller.
+ *
+ * Keyed on receipts actually recorded, not on `amountReceived`. A claim can
+ * open with part of it already received because the customer's reservation
+ * deposit was applied to the settlement — that is the dealership holding its
+ * own margin in customer cash, not the supplier having paid, and cancelling
+ * reverses that deposit application anyway. Refusing on it would have made
+ * any direct-settled sale with a settlement-applied deposit permanently
+ * uncancellable.
+ */
+export async function assertNoSupplierReceiptsForSale(
+  ctx: QueryCtx | MutationCtx,
+  orgId: Id<"organizations">,
+  saleId: Id<"sales">
+): Promise<Doc<"vehicleSupplierReceivables">[]> {
+  const rows = await ctx.db
+    .query("vehicleSupplierReceivables")
+    .withIndex("by_sale", (q) => q.eq("saleId", saleId))
+    .collect();
+  const owned = rows.filter((row) => row.orgId === orgId);
+  if (owned.some((row) => (row.receiptSeq ?? 0) > 0)) {
+    throwAppError(AppErrorCode.SUPPLIER_RECEIVABLE_PAID_CANCEL_REFUSED, SUPPLIER_RECEIVABLE_PAID_CANCEL_MESSAGE);
+  }
+  return owned;
+}
 
 /**
  * Cancels the claims belonging to a sale being cancelled.
@@ -441,24 +637,7 @@ export async function cancelSupplierReceivablesForSale(
     now: number;
   }
 ): Promise<void> {
-  const rows = await ctx.db
-    .query("vehicleSupplierReceivables")
-    .withIndex("by_sale", (q) => q.eq("saleId", args.saleId))
-    .collect();
-  const owned = rows.filter((row) => row.orgId === args.orgId);
-
-  // Keyed on receipts actually recorded, not on `amountReceived`. A claim can
-  // open with part of it already received because the customer's reservation
-  // deposit was applied to the settlement — that is the dealership holding its
-  // own margin in customer cash, not the supplier having paid, and cancelling
-  // reverses that deposit application anyway. Refusing on it would have made
-  // any direct-settled sale with a settlement-applied deposit permanently
-  // uncancellable.
-  if (owned.some((row) => (row.receiptSeq ?? 0) > 0)) {
-    throw new ConvexError(
-      "Cannot automatically cancel a sale after the supplier has paid against its commission claim. Use a manual accounting correction."
-    );
-  }
+  const owned = await assertNoSupplierReceiptsForSale(ctx, args.orgId, args.saleId);
 
   for (const row of owned) {
     if (row.status === "CANCELLED") continue;

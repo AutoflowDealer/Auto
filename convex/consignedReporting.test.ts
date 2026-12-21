@@ -13,12 +13,24 @@
  * carry, so they agree before the migration runs as well as after.
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
+import { expectRetiredDealMode } from "../test-utils/retiredDealMode";
+import { expectFinancedSaleRequiresDeal } from "../test-utils/financedSaleRequiresDeal";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { saleEconomics } from "./utils/vehicleOwnership";
 import { SYSTEM_KEYS } from "./utils/defaultChart";
 import type { Id } from "./_generated/dataModel";
+import { supplierIdInCtx } from "../test-utils/supplierFixture";
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -36,6 +48,8 @@ const PERMS = [
   "view:customers", "create:customers",
   "manage:finance", "view:finance", "view:reports",
   "view:commissions", "manage:commissions",
+  // SCRUM-902: the consigned sale preview shows the supplier entitlement, which is cost.
+  "view:cost_price",
 ];
 
 const SALE_PRICE = 12_500;
@@ -98,12 +112,12 @@ async function seedDealer(tag: string, opts: { withAccounting?: boolean } = {}) 
 }
 
 async function sellConsigned(s: Awaited<ReturnType<typeof seedDealer>>, vin: string) {
-  const vehicleId = await s.t.run((ctx) =>
+  const vehicleId = await s.t.run(async (ctx) =>
     ctx.db.insert("vehicles", {
       orgId: s.orgId, vin, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
       status: "AVAILABLE", sourceType: "SOURCED",
-      sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+      sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
     })
   );
   return await s.asUser.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
@@ -131,12 +145,12 @@ async function sellConsignedAsLegacyPrincipal(
   s: Awaited<ReturnType<typeof seedDealer>>,
   vin: string
 ) {
-  const vehicleId = await s.t.run((ctx) =>
+  const vehicleId = await s.t.run(async (ctx) =>
     ctx.db.insert("vehicles", {
       orgId: s.orgId, vin, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
       color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
       status: "SOLD", sourceType: "SOURCED",
-      sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+      sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
     })
   );
   return await s.t.run((ctx) =>
@@ -504,6 +518,7 @@ describe("turnover excludes agent gross", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     expect(report.totalRevenue).toBe(MARGIN);
     expect(report.totalCost).toBe(0);
@@ -521,6 +536,7 @@ describe("turnover excludes agent gross", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     expect(report.totalRevenue).toBe(OWNED_PRICE);
     expect(report.totalCost).toBe(OWNED_COST);
@@ -539,6 +555,7 @@ describe("turnover excludes agent gross", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     expect(report.totalRevenue).toBe(MARGIN + OWNED_PRICE);
     expect(report.totalCost).toBe(OWNED_COST);
@@ -556,6 +573,7 @@ describe("turnover excludes agent gross", () => {
     const rows = await s.asUser.query(api.reports.getSalespersonPerformance, {
       orgId: s.orgId, ...range(),
     });
+    if (!rows) throw new Error("report withheld");
     const row = rows.find((r) => r.userId === s.userId)!;
 
     // Ranking reps on 12,500 of someone else's car would put this one above a
@@ -593,6 +611,7 @@ describe("a recorded margin the reader cannot trust", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     expect(Number.isFinite(report.totalProfit)).toBe(true);
     expect(Number.isFinite(report.totalRevenue)).toBe(true);
@@ -614,6 +633,7 @@ describe("a recorded margin the reader cannot trust", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
     expect(report.totalProfit).toBe(MARGIN);
   });
@@ -629,7 +649,7 @@ describe("a recorded margin the reader cannot trust", () => {
    * that, which is why folding them made the margin counter claim an exclusion
    * it never made.
    */
-  test("an erased entitlement makes the supplier total a floor without touching profit", async () => {
+  test("an erased entitlement and deleted vehicle preserve supplier exclusions and withhold management net", async () => {
     const s = await seedDealer("reportEntitlementGone");
     const saleId = await sellConsigned(s, "VINENT1");
     /**
@@ -670,10 +690,13 @@ describe("a recorded margin the reader cannot trust", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
 
-    // The margin survived, so the earning is known and belongs in the totals.
-    expect(report.totalProfit).toBe(MARGIN);
-    expect(report.unknownMarginSaleCount).toBe(0);
+    // SCRUM-928: a frozen margin is insufficient for the deal page's management net without its preparation evidence.
+    expect(report.totalProfit).toBe(0);
+    expect(report.unknownMarginSaleCount).toBe(1);
+    expect(report.sales[0].netProfit).toBeNull();
+    expect(report.sales[0].profitUnavailableReason).toBe("PreparationExpensesUnreadable");
 
     // The entitlement did not, so the supplier total excludes it and says so.
     expect(report.unknownSupplierSettlementSaleCount).toBe(1);
@@ -690,6 +713,7 @@ describe("a recorded margin the reader cannot trust", () => {
     const rows = await s.asUser.query(api.reports.getSalespersonPerformance, {
       orgId: s.orgId, ...range(),
     });
+    if (!rows) throw new Error("report withheld");
     expect(rows.every((r) => Number.isFinite(r.totalProfit))).toBe(true);
   });
 });
@@ -715,12 +739,12 @@ describe("ranking a salesperson whose earnings are not fully known", () => {
     vin: string,
     salespersonId: string
   ) {
-    const vehicleId = await s.t.run((ctx) =>
+    const vehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin, make: "Toyota", model: "Camry", year: 2024, mileage: 10,
         color: "White", fuelType: "Gas", transmission: "Auto", sellingPrice: SALE_PRICE,
         status: "SOLD", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
       })
     );
     // Inserted rather than written through `sales.create`, which now refuses
@@ -758,6 +782,7 @@ describe("ranking a salesperson whose earnings are not fully known", () => {
     const rows = await s.asUser.query(api.reports.getSalespersonPerformance, {
       orgId: s.orgId, ...range(),
     });
+    if (!rows) throw new Error("report withheld");
 
     const incomplete = rows.find((r) => r.userId === otherId)!;
     const complete = rows.find((r) => r.userId !== otherId)!;
@@ -793,6 +818,7 @@ describe("ranking a salesperson whose earnings are not fully known", () => {
     const rows = await s.asUser.query(api.reports.getSalespersonPerformance, {
       orgId: s.orgId, ...range(),
     });
+    if (!rows) throw new Error("report withheld");
     expect(rows.every((r) => r.marginComplete)).toBe(true);
     expect(rows[0]!.totalProfit).toBeGreaterThanOrEqual(rows[1]!.totalProfit);
   });
@@ -812,13 +838,21 @@ describe("historical and new agent sales report identically", () => {
     const legacyReport = await legacy.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: legacy.orgId, ...range(),
     });
+    if (!legacyReport) throw new Error("report withheld");
     const freshReport = await fresh.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: fresh.orgId, ...range(),
     });
+    if (!freshReport) throw new Error("report withheld");
 
-    expect(legacyReport.totalRevenue).toBe(freshReport.totalRevenue);
+    // Pending commissions withhold the after figure, while base profit stays available.
+    expect(legacyReport.totalRevenue).toBe(3000);
+    expect(freshReport.totalRevenue).toBe(3000);
     expect(legacyReport.totalCost).toBe(freshReport.totalCost);
-    expect(legacyReport.totalProfit).toBe(freshReport.totalProfit);
+    expect(legacyReport.totalProfit).toBe(3000);
+    expect(legacyReport.sales[0].profitUnavailableReason).toBeNull();
+    expect(legacyReport.sales[0].netProfitAfterCommissions).toBeNull();
+    expect(legacyReport.commissionIncompleteSaleCount).toBe(1);
+    expect(freshReport.totalProfit).toBe(3000);
     expect(legacyReport.totalGrossTransactionValue).toBe(freshReport.totalGrossTransactionValue);
     expect(legacyReport.totalSupplierSettlement).toBe(freshReport.totalSupplierSettlement);
   });
@@ -830,12 +864,14 @@ describe("historical and new agent sales report identically", () => {
     const before = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!before) throw new Error("report withheld");
     await s.t.mutation(internal.migrateConsignedSaleBasis.migrateConsignedSaleBasis, {
       orgId: s.orgId,
     });
     const after = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!after) throw new Error("report withheld");
 
     expect(after.totalRevenue).toBe(before.totalRevenue);
     expect(after.totalCost).toBe(before.totalCost);
@@ -853,6 +889,7 @@ describe("per-sale detail", () => {
     const report = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!report) throw new Error("report withheld");
     const row = report.sales[0]!;
 
     expect(row.isAgentSale).toBe(true);
@@ -885,9 +922,11 @@ describe("every revenue consumer agrees on the same month", () => {
     const sales = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!sales) throw new Error("report withheld");
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...range(),
     });
+    if (!pl) throw new Error("report withheld");
     // The dashboard takes a coarse window rather than explicit dates.
     const dash = await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId, timeRange: "YEAR" as const,
@@ -942,9 +981,11 @@ describe("every revenue consumer agrees on the same month", () => {
     const sales = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!sales) throw new Error("report withheld");
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...range(),
     });
+    if (!pl) throw new Error("report withheld");
     const dash = await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId, timeRange: "YEAR" as const,
     });
@@ -961,6 +1002,7 @@ describe("every revenue consumer agrees on the same month", () => {
     const perf = await s.asUser.query(api.reports.getSalespersonPerformance, {
       orgId: s.orgId, ...range(),
     });
+    if (!perf) throw new Error("report withheld");
     // The dashboard takes a coarse window rather than explicit dates.
     const dash = await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId, timeRange: "YEAR" as const,
@@ -1053,6 +1095,7 @@ describe("historical consigned sales after the migration", () => {
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...range(),
     });
+    if (!pl) throw new Error("report withheld");
     expect(pl.totalRevenue).toBe(SALE_PRICE);
   });
 
@@ -1070,14 +1113,21 @@ describe("historical consigned sales after the migration", () => {
     const sales = await s.asUser.query(api.reports.getSalesAndProfitReport, {
       orgId: s.orgId, ...range(),
     });
+    if (!sales) throw new Error("report withheld");
     const pl = await s.asUser.query(api.reports.getProfitAndLoss, {
       orgId: s.orgId, ...range(),
     });
+    if (!pl) throw new Error("report withheld");
     const dash = await s.asUser.query(api.dashboard.stats, {
       orgId: s.orgId, timeRange: "YEAR" as const,
     });
 
+    // The migration does not decide commissions; that does not withhold base profit.
     expect(sales.totalRevenue).toBe(MARGIN);
+    expect(sales.unknownMarginSaleCount).toBe(0);
+    expect(sales.sales[0].profitUnavailableReason).toBeNull();
+    expect(sales.sales[0].netProfitAfterCommissions).toBeNull();
+    expect(sales.commissionIncompleteSaleCount).toBe(1);
     expect(pl.totalRevenue).toBe(MARGIN);
     expect(dash.salesVolumeThisMonth).toBe(MARGIN);
 
@@ -1173,20 +1223,20 @@ describe("the consigned preview on a multi-vehicle quote", () => {
 
   async function twoCarQuote(tag: string) {
     const s = await seedDealer(tag);
-    const first = await s.t.run((ctx) =>
+    const first = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: `VINPREV${tag}A`, make: "Toyota", model: "Camry", year: 2024,
         mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
         sellingPrice: SALE_PRICE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
       })
     );
-    const second = await s.t.run((ctx) =>
+    const second = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: `VINPREV${tag}B`, make: "Lexus", model: "ES", year: 2024,
         mileage: 12, color: "Black", fuelType: "Gas", transmission: "Auto",
         sellingPrice: SECOND_PRICE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: SECOND_ENTITLEMENT,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: SECOND_ENTITLEMENT,
       })
     );
     const quoteId = await s.t.run((ctx) =>
@@ -1231,12 +1281,12 @@ describe("the consigned preview on a multi-vehicle quote", () => {
 
   test("refuses a vehicle that is not a line on the quote", async () => {
     const { s, quoteId } = await twoCarQuote("prevOther");
-    const stranger = await s.t.run((ctx) =>
+    const stranger = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: "VINPREVSTRANGE", make: "Kia", model: "Rio", year: 2023,
         mileage: 5, color: "Red", fuelType: "Gas", transmission: "Auto",
         sellingPrice: OWNED_PRICE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: 1_000,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: 1_000,
       })
     );
 
@@ -1282,12 +1332,12 @@ describe("tax on an agency sale, with no open accounting period", () => {
     opts: { withAccounting: boolean; taxAmount?: number; salePrice?: number }
   ) {
     const s = await seedDealer(tag, { withAccounting: opts.withAccounting });
-    const vehicleId = await s.t.run((ctx) =>
+    const vehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: `VINTAX${tag}`, make: "Toyota", model: "Camry", year: 2024,
         mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
         sellingPrice: SALE_PRICE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
       })
     );
     return {
@@ -1323,12 +1373,12 @@ describe("tax on an agency sale, with no open accounting period", () => {
    */
   test("recognizes the margin the journal posted, without float drift", async () => {
     const s = await seedDealer("marginScale", { withAccounting: false });
-    const vehicleId = await s.t.run((ctx) =>
+    const vehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: "VINSCALE1", make: "Toyota", model: "Camry", year: 2024,
         mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
         sellingPrice: 12_500.7, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: 9_500.5,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: 9_500.5,
       })
     );
     await s.asUser.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
@@ -1447,17 +1497,28 @@ describe("tax on an agency sale, with no open accounting period", () => {
  * case, because who financed the buyer has never changed whose car it was.
  */
 describe("a financed consigned sale settled directly with the supplier", () => {
+  async function supplierCompletionState(s: Awaited<ReturnType<typeof seedDealer>>, vehicleId: Id<"vehicles">) {
+    return await s.t.run(async ctx => ({
+      vehicle: await ctx.db.get(vehicleId), sales: await ctx.db.query("sales").collect(),
+      payables: await ctx.db.query("vehicleSupplierPayables").collect(),
+      receivables: await ctx.db.query("vehicleSupplierReceivables").collect(),
+      events: await ctx.db.query("accountingEvents").collect(), pending: await ctx.db.query("pendingAccountingEvents").collect(),
+      journals: await ctx.db.query("journalEntries").collect(), lines: await ctx.db.query("journalLines").collect(),
+      commands: await ctx.db.query("commandIdempotency").collect(),
+    }));
+  }
+
   async function financedDirect(
     tag: string,
     overrides: { financingType?: "CASH" | "FINANCED" | "LEASE"; route?: "THROUGH_DEALERSHIP" | "DIRECT_TO_SUPPLIER" } = {}
   ) {
     const s = await seedDealer(tag);
-    const vehicleId = await s.t.run((ctx) =>
+    const vehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: `VINFIN${tag}`, make: "Toyota", model: "Camry", year: 2024,
         mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
         sellingPrice: SALE_PRICE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT,
       })
     );
     return {
@@ -1498,7 +1559,7 @@ describe("a financed consigned sale settled directly with the supplier", () => {
     expect(claims).toHaveLength(0);
 
     const payables = await s.t.run(async (ctx) =>
-      (await ctx.db.query("vehicleSupplierPayables").collect()).filter((p) => p.vehicleId === vehicleId)
+      (await ctx.db.query("vehicleSupplierPayables").collect()).filter((p) => p.origin !== "OPENING" && p.vehicleId === vehicleId)
     );
     expect(payables).toHaveLength(0);
   });
@@ -1507,75 +1568,88 @@ describe("a financed consigned sale settled directly with the supplier", () => {
    * What the supplier owes must be the figure the journal posted, to the unit.
    *
    * The GL debit on the direct route is built from `marginMinor`
-   * (`toMinorUnits(salePrice) - costMinor`). The receivable was built from
-   * `toMinorUnits(salePrice - costAmount)` — `round(a) - round(b)` against
-   * `round(a - b)`. Where either amount carries more decimals than the currency
-   * scale those differ by a minor unit, and a claim that disagrees with its own
-   * posting by one fils can never be settled to zero. It sits on the aging
-   * report forever, which is the exact outcome the comment above it set out to
-   * prevent.
-   *
-   * The same defect was fixed for `recognizedRevenueAmount`; this is its
-   * sibling, two hundred lines further down the same function.
+   * (`toMinorUnits(salePrice) - costMinor`). SCRUM-880 now refuses an original
+   * supplier cost finer than one fils before either calculation. Keep the old
+   * invalid fixture as a refusal check and retain the journal equality control
+   * with an entitlement representable at the currency's scale.
    */
   test("the supplier receivable equals the journal's margin, to the minor unit", async () => {
     const s = await seedDealer("claimScale");
-    // Both carry sub-fils precision, so round(a-b) and round(a)-round(b) split.
+    // The sale-price conversion remains independent of supplier-cost admission.
     const SALE = 12_500.7005;
     const COST = 9_500.5002;
-    const vehicleId = await s.t.run((ctx) =>
+    const vehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: "VINCLAIM1", make: "Toyota", model: "Camry", year: 2024,
         mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
         sellingPrice: SALE, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: COST,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: COST,
       })
     );
-    await s.asUser.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
+    const complete = () => s.asUser.mutation(api.sales.create, { idempotencyKey: "claimScale-completion",
       orgId: s.orgId, vehicleId, customerId: s.customerId, salespersonId: s.userId,
       salePrice: SALE, saleDate: Date.now(), status: "COMPLETED" as const,
       financingType: "CASH" as const,
       supplierSettlementRoute: "DIRECT_TO_SUPPLIER" as const,
     });
 
+    const before = await supplierCompletionState(s, vehicleId);
+    await expect(complete()).rejects.toMatchObject({ data: { code: "SUPPLIER_AMOUNT_PRECISION" } });
+    expect(await supplierCompletionState(s, vehicleId)).toEqual(before);
+    await s.t.run(ctx => ctx.db.patch(vehicleId, { sourceCost: 9_500.5 }));
+    const saleId = await complete();
+
     const receivable = await s.t.run(async (ctx) =>
       (await ctx.db.query("vehicleSupplierReceivables").collect()).find((r) => r.vehicleId === vehicleId)
     );
-    // marginMinor = round(12500.7005*1000) - round(9500.5002*1000) = 3000201.
+    // Rounded sale consideration minus the exact supplier entitlement is 3000201 fils.
     expect(receivable?.amountDue).toBe(3_000.201);
+    const debitMinor = await s.t.run(async ctx => {
+      const event = (await ctx.db.query("accountingEvents").collect())
+        .find(row => row.sourceId === saleId && row.eventType === "SALE_COMPLETED");
+      const account = (await ctx.db.query("chartOfAccounts").collect())
+        .find(row => row.systemKey === SYSTEM_KEYS.RECEIVABLE_FROM_SUPPLIERS);
+      if (!event?.journalEntryId || !account) throw new Error("Supplier receivable did not post");
+      return (await ctx.db.query("journalLines").collect())
+        .find(row => row.journalEntryId === event.journalEntryId && row.accountId === account._id)?.debitMinor;
+    });
+    expect(debitMinor).toBe(3_000_201);
   });
 
   /**
    * And what the dealership owes is stored at the currency's scale.
    *
-   * `sourceCost` is a decimal a person typed, and the capitalized cost is a sum
-   * of them. Stored raw, a payable of 9500.5002 is one no payment can ever
-   * close: `recordPayment` refuses to overpay, so the last fraction of a fils
-   * is unpayable and the row never reaches PAID. The receivable side already
-   * rounds through the currency; this side did not.
+   * SCRUM-880 refuses sub-fils entitlements instead of silently rounding them.
+   * A valid three-decimal entitlement must survive completion unchanged.
    */
   test("the supplier payable is stored at the currency's scale", async () => {
     const s = await seedDealer("payScale");
     const COST = 9_500.5002;
-    const vehicleId = await s.t.run((ctx) =>
+    const vehicleId = await s.t.run(async (ctx) =>
       ctx.db.insert("vehicles", {
         orgId: s.orgId, vin: "VINPAY1", make: "Toyota", model: "Camry", year: 2024,
         mileage: 10, color: "White", fuelType: "Gas", transmission: "Auto",
         sellingPrice: 12_500, status: "AVAILABLE", sourceType: "SOURCED",
-        sourcedFromName: "Amman Importer Co", sourceCost: COST,
+        sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: COST,
       })
     );
-    await s.asUser.mutation(api.sales.create, { idempotencyKey: crypto.randomUUID(),
+    const complete = () => s.asUser.mutation(api.sales.create, { idempotencyKey: "payScale-completion",
       orgId: s.orgId, vehicleId, customerId: s.customerId, salespersonId: s.userId,
       salePrice: 12_500, saleDate: Date.now(), status: "COMPLETED" as const,
       financingType: "CASH" as const,
       supplierSettlementRoute: "THROUGH_DEALERSHIP" as const,
     });
 
+    const before = await supplierCompletionState(s, vehicleId);
+    await expect(complete()).rejects.toMatchObject({ data: { code: "SUPPLIER_AMOUNT_PRECISION" } });
+    expect(await supplierCompletionState(s, vehicleId)).toEqual(before);
+    await s.t.run(ctx => ctx.db.patch(vehicleId, { sourceCost: 9_500.501 }));
+    await complete();
+
     const payable = await s.t.run(async (ctx) =>
-      (await ctx.db.query("vehicleSupplierPayables").collect()).find((p) => p.vehicleId === vehicleId)
+      (await ctx.db.query("vehicleSupplierPayables").collect()).find((p) => p.origin !== "OPENING" && p.vehicleId === vehicleId)
     );
-    expect(payable?.amountDue).toBe(9_500.5);
+    expect(payable?.amountDue).toBe(9_500.501);
   });
 
   test("the refusal leaves the car unsold rather than half-completing it", async () => {
@@ -1595,10 +1669,12 @@ describe("a financed consigned sale settled directly with the supplier", () => {
     expect(state.status).toBe("AVAILABLE");
   });
 
-  test("a LEASE is refused the same way — it is financed for this purpose too", async () => {
+  test("a LEASE is refused — SCRUM-495: now by the retired-mode refusal, before the direct-route rule", async () => {
     const { s, vehicleId, attempt } = await financedDirect("finLease", { financingType: "LEASE" });
 
-    await expect(attempt()).rejects.toThrow(/finance application|financing workflow/i);
+    // Was /finance application|financing workflow/i (the financed-direct rule). A LEASE sale can no longer
+    // be created at all; the outcome this test protects (no supplier claim is written) is unchanged.
+    await expectRetiredDealMode(attempt());
 
     const claims = await s.t.run(async (ctx) =>
       (await ctx.db.query("vehicleSupplierReceivables").collect()).filter((r) => r.vehicleId === vehicleId)
@@ -1616,9 +1692,19 @@ describe("a financed consigned sale settled directly with the supplier", () => {
     expect(route).toBe("DIRECT_TO_SUPPLIER");
   });
 
-  test("a financed sale settled THROUGH the dealership is unaffected", async () => {
-    const { attempt } = await financedDirect("finThrough", { route: "THROUGH_DEALERSHIP" });
-    await expect(attempt()).resolves.toBeDefined();
+  // SCRUM-504: this used to show that the direct-route refusal is scoped to the DIRECT route and
+  // does not touch a financed sale settled through the dealership. `sales.create` can no longer
+  // record ANY financed sale (it needs the Deal's application), so the door now refuses both routes
+  // with the same code before the route is read. The through-dealership financed path is exercised
+  // end to end through `applications.finalizeDeal` in financedConsignedSettlement.test.ts.
+  test("a financed sale settled THROUGH the dealership is refused at this door too (SCRUM-504): the Deal is its only path", async () => {
+    const { s, vehicleId, attempt } = await financedDirect("finThrough", { route: "THROUGH_DEALERSHIP" });
+    await expectFinancedSaleRequiresDeal(attempt());
+    const state = await s.t.run(async (ctx) => ({
+      sales: (await ctx.db.query("sales").collect()).length,
+      status: (await ctx.db.get(vehicleId))?.status,
+    }));
+    expect(state).toEqual({ sales: 0, status: "AVAILABLE" });
   });
 });
 
@@ -1670,7 +1756,7 @@ describe("turnover past the dashboard's costing cap", () => {
           sellingPrice: price, status: "SOLD", sourceType,
           ...(sourceType === "STOCK"
             ? { purchasePrice: OWNED_COST }
-            : { sourcedFromName: "Amman Importer Co", sourceCost: ENTITLEMENT }),
+            : { sourcedFromName: "Amman Importer Co", sourcedSupplierId: await supplierIdInCtx(ctx, s.orgId, "Amman Importer Co"), sourceCost: ENTITLEMENT }),
         });
         await ctx.db.insert("sales", {
           orgId: s.orgId, vehicleId, customerId: s.customerId, salespersonId: s.userId,
@@ -1733,7 +1819,7 @@ describe("turnover past the dashboard's costing cap", () => {
      * turnover let a chart reporting 0 sit under a headline reporting the
      * margin.
      */
-    expect(dash.salesTrend.reduce((total, point) => total + point.Profit, 0)).toBe(
+    expect(dash.salesTrend.reduce((total, point) => total + (point.Profit ?? Number.NaN), 0)).toBe(
       CAP * (OWNED_PRICE - OWNED_COST) + MARGIN
     );
   }, HEAVY_TEST_TIMEOUT_MS);
@@ -1782,7 +1868,7 @@ describe("turnover past the dashboard's costing cap", () => {
     );
     // And its unknowable profit is not invented from that stale figure. The
     // cap's own flag reports the shortfall.
-    expect(dash.salesTrend.reduce((total, point) => total + point.Profit, 0)).toBe(
+    expect(dash.salesTrend.reduce((total, point) => total + (point.Profit ?? Number.NaN), 0)).toBe(
       CAP * (OWNED_PRICE - OWNED_COST) + MARGIN
     );
   }, HEAVY_TEST_TIMEOUT_MS);

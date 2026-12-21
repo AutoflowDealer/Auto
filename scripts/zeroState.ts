@@ -11,6 +11,8 @@
  * are testable without a deployment. `verifyZeroState.mjs` is the thin shell
  * that runs the CLI and feeds this.
  *
+ * SCRUM-1026: the same rules apply to a self-hosted target (`selfHostedOrigin`).
+ *
  * ## The rules, and the trap each one closes
  *
  * · **Only LISTED tables are read.** `convex data <table>` on a table that does
@@ -65,24 +67,29 @@
  *   tests so neither can quietly grow. A pass means business, component and
  *   storage state is empty and the diagnostics were VERIFIED and disclosed by
  *   provenance and count — not that every table is literally empty.
- * · **The row ceiling is derived from retention, not from "a few minutes of
- *   noise".** A single 500-row bound was crossed by an honest deployment:
- *   production run 34859139237 (2026-09-14) stopped on 1,146 `cronHeartbeats`
- *   rows — 573 per declared job, every one valid — after two five-minute jobs
- *   had run for 47 hours since the push. Two jobs every five minutes under
- *   seven-day retention is ~4,032 rows at steady state, so 500 stops being
+ * · **The row ceiling is derived from a fresh-launch window, not from "a few
+ *   minutes of noise".** A single 500-row bound was crossed by an honest
+ *   deployment: production run 34859139237 (2026-09-14) stopped on 1,146
+ *   `cronHeartbeats` rows — 573 per declared job, every one valid — after two
+ *   five-minute jobs had run for 47 hours since the push, so 500 stops being
  *   true about 21 hours after any deploy. Each table's ceiling
- *   (`DIAGNOSTIC_ROW_BOUNDS`) is now what its declared writers can accrue
- *   under their documented schedule and retention (`convex/crons.ts`,
- *   `adminSystem.pruneOperationalLogs`: heartbeats 7 days, webhook logs 30
- *   days), plus one day of prune lag — 4,608 and 3,049 rows. Every row up to
- *   the ceiling is still read and validated; nothing is sampled. Beyond it the
- *   table is holding more than its own crons can explain, and that is a
- *   refusal. The ceilings are pinned by tests, as is the 1,146-row shape that
- *   stopped the run.
+ *   (`DIAGNOSTIC_ROW_BOUNDS`) is what its declared writers accrue under their
+ *   documented schedule (`convex/crons.ts`) within a fixed fresh-launch window
+ *   — heartbeats 8 days, webhook logs 31 days — 4,608 and 3,049 rows. Nothing
+ *   prunes these tables (SCRUM-807 preserves operational history), so the
+ *   window, not retention, is the bound: an older deployment holds more than a
+ *   fresh launch can explain and the checkpoint refuses, which is the intended
+ *   fail-closed answer for a one-time launch check. Every row up to the
+ *   ceiling is still read and validated, with the read capped at ceiling + 1;
+ *   nothing is sampled and nothing is deleted. The ceilings are pinned by
+ *   tests, as is the 1,146-row shape that stopped the run.
  *
  * Nothing here remediates. A failed verdict is a stop, not a reset.
  */
+
+import { assertSelfHostedDeploymentIdentity } from "./releaseTarget.ts";
+
+export { schemaTableNames } from "./zeroStateSchema.ts";
 
 /**
  * Tables the deployment writes about itself from the moment it is deployed.
@@ -116,12 +123,12 @@ export const CRON_SELF_REPORT_SOURCES: ReadonlySet<string> = new Set([
 /**
  * How many rows each declared diagnostic table may hold and still be validated
  * row by row. Each ceiling is what the table's declared writers can accrue
- * under their documented schedule (`convex/crons.ts`) and retention
- * (`adminSystem.pruneOperationalLogs`), plus one day of prune lag as slack
- * (the prune runs hourly; the slack also absorbs the extra tick a redeploy
- * fires). Every row up to the ceiling is read and validated — nothing is
- * sampled. More than the ceiling means the table holds more than its own
- * crons can explain, and the checkpoint refuses.
+ * under their documented schedule (`convex/crons.ts`) within a fixed
+ * fresh-launch window (the window includes one day of slack that absorbs the
+ * extra tick a redeploy fires). Nothing prunes these tables, so the window is
+ * the bound. Every row up to the ceiling is read and validated — nothing is
+ * sampled. More than the ceiling means the table holds more than a fresh
+ * launch's crons can explain, and the checkpoint refuses.
  *
  * Do not lower these back toward "a few minutes of noise": production run
  * 34859139237 (2026-09-14) stopped on 1,146 valid `cronHeartbeats` rows under
@@ -133,7 +140,7 @@ const RUNS_PER_DAY = {
   everyFifteenMinutes: DAY_MS / (15 * 60 * 1000),
   daily: 1,
 } as const;
-/** `adminSystem.ts` CRON_HEARTBEAT_RETENTION_MS / WEBHOOK_LOG_RETENTION_MS in days, plus one day of prune lag. */
+/** Fresh-launch accrual windows in days (7 / 30 plus one day of slack); nothing prunes these tables, so they are fixed here, not derived from retention. */
 const HEARTBEAT_WINDOW_DAYS = 7 + 1;
 const WEBHOOK_LOG_WINDOW_DAYS = 30 + 1;
 export const DIAGNOSTIC_ROW_BOUNDS: Readonly<Record<string, number>> = {
@@ -257,6 +264,8 @@ export function classifyTableRead(stdout: string, stderr: string, exitStatus: nu
 const ENV_NOT_FOUND =
   /^[^A-Za-z]*Environment variable "([A-Za-z_][A-Za-z0-9_]*)" not found \(on ([a-z]+) deployment ([a-z0-9-]+)\)\.?$/;
 
+const ENV_NOT_FOUND_SELF_HOSTED = /^[^A-Za-z]*Environment variable "([A-Za-z_]\w*)" not found\.?$/;
+
 /**
  * `convex env get <variable>`: PRESENT, VERIFIED_ABSENT or UNREADABLE.
  * Verified on a real deployment (2026-09-12): a set variable prints its value
@@ -270,7 +279,8 @@ export function classifyMarkerRead(
   stdout: string,
   stderr: string,
   exitStatus: number | null,
-  variable = "AUTOFLOW_DEPLOYMENT_CLASS"
+  variable = "AUTOFLOW_DEPLOYMENT_CLASS",
+  selfHostedInstance: string | null = null
 ): MarkerRead {
   if (exitStatus !== 0) {
     return { state: "UNREADABLE", reason: `env get exited ${exitStatus === null ? "without a status (timed out or failed to start)" : exitStatus}` };
@@ -281,6 +291,15 @@ export function classifyMarkerRead(
   if (lines.length === 0 && notes.length === 1) {
     const match = ENV_NOT_FOUND.exec(notes[0]);
     if (match && match[1] === variable) return { state: "VERIFIED_ABSENT", deploymentKind: match[2], deployment: match[3] };
+    // SCRUM-1026: against a self-hosted backend the CLI has no deployment name to
+    // echo (convex 1.42.1 `env get` appends the suffix only when it resolved a
+    // named deployment), so the sentence carries none. Accepted ONLY for the
+    // self-hosted target, only for this exact variable, and attributed to the
+    // instance the caller already verified, never to a name read from the text.
+    if (selfHostedInstance !== null) {
+      const bare = ENV_NOT_FOUND_SELF_HOSTED.exec(notes[0]);
+      if (bare?.[1] === variable) return { state: "VERIFIED_ABSENT", deploymentKind: "prod", deployment: selfHostedInstance };
+    }
     return { state: "UNREADABLE", reason: "env get printed something other than the not-found sentence for this variable." };
   }
   if (lines.length === 0 && notes.length === 0) {
@@ -335,7 +354,7 @@ export function validateDiagnosticRow(table: string, row: unknown): { ok: true; 
  * `convex data <table> --limit <ceiling + 1> --format jsonl` on a declared
  * diagnostic table that the limit-one read found NONEMPTY. Every line must be a
  * JSON document and every document must validate; more rows than the table's
- * retention-derived ceiling (`DIAGNOSTIC_ROW_BOUNDS`), a failed read, silence,
+ * fresh-launch ceiling (`DIAGNOSTIC_ROW_BOUNDS`), a failed read, silence,
  * or any unparseable line refuses. Values are never kept. `bound` overrides the
  * ceiling for tests only; a table with no ceiling is refused outright.
  */
@@ -361,7 +380,7 @@ export function validateDiagnosticRows(
       rows: lines.length,
       provenance: {},
       reasons: [
-        `${table} holds more than ${bound} rows — more than its declared cron writers can accrue under their schedule and retention; that is not empty-deployment cron noise, and the checkpoint does not sample.`,
+        `${table} holds more than ${bound} rows — more than its declared cron writers can accrue under their schedule within a fresh-launch window (nothing prunes it); that is not empty-deployment cron noise, and the checkpoint does not sample.`,
       ],
     };
   }
@@ -407,24 +426,6 @@ export function parseFunctionSpec(
   };
 }
 
-/** The tables the repository's own schema declares — what a push must create. */
-export function schemaTableNames(schemaSource: string): string[] {
-  const names: string[] = [];
-  for (const match of schemaSource.matchAll(/^\s{2}([A-Za-z_][A-Za-z0-9_]*):\s*defineTable\(/gm)) {
-    names.push(match[1]);
-  }
-  return names;
-}
-
-/** The components `convex.config.ts` mounts, by the name the CLI addresses them with. */
-export function componentNames(configSource: string): string[] {
-  const names: string[] = [];
-  for (const match of configSource.matchAll(/app\.use\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,\s*\{[^}]*?\bname:\s*"([^"]+)"[^}]*\})?\s*\)/g)) {
-    names.push(match[2] ?? match[1]);
-  }
-  return names;
-}
-
 export function deploymentNameFromUrl(url: string | null): string | null {
   if (!url) return null;
   const match = /^https:\/\/([a-z0-9-]+)\.convex\.cloud\/?$/i.exec(url.trim());
@@ -440,6 +441,8 @@ export interface ZeroStateInput {
   reportedUrl: string | null;
   /** What the deployment answers at /instance_name, when reachable. */
   reportedInstanceName: string | null;
+  /** Set only for the self-hosted target: the configured https origin the metadata must report. */
+  selfHostedOrigin?: string | null;
   functionCount: number;
   /** `AUTOFLOW_DEPLOYMENT_CLASS`: PRESENT, VERIFIED_ABSENT or UNREADABLE — never inferred. */
   marker: MarkerRead;
@@ -480,7 +483,16 @@ export function decideZeroState(input: ZeroStateInput): ZeroStateReport {
     reasons.push(`the credential addresses ${input.credentialDeployment}, not ${input.expectedDeployment}.`);
   }
   const urlName = deploymentNameFromUrl(input.reportedUrl);
-  if (input.reportedUrl !== null && urlName !== input.expectedDeployment) {
+  if (input.selfHostedOrigin) {
+    // Self-hosted: the URL is the configured origin, never a `*.convex.cloud`
+    // name, and the backend MUST answer /instance_name — an absent answer is
+    // not a pass, or this target would certify on the credential alone.
+    const url = assertSelfHostedDeploymentIdentity(input.reportedUrl, input.selfHostedOrigin);
+    if (!url.ok) reasons.push(`function metadata: ${url.reason}`);
+    if (input.reportedInstanceName === null) {
+      reasons.push("the self-hosted backend did not answer /instance_name; its identity cannot be certified.");
+    }
+  } else if (input.reportedUrl !== null && urlName !== input.expectedDeployment) {
     reasons.push(`function metadata was reported by ${urlName ?? "an unrecognised URL"}, not ${input.expectedDeployment}.`);
   }
   if (input.reportedInstanceName !== null && input.reportedInstanceName !== input.expectedDeployment) {
@@ -625,7 +637,7 @@ export function renderZeroStateSummary(input: {
   phase: ZeroStatePhase;
   expectedDeployment: string;
   releaseSha: string | null;
-  authMode: "deploy-key" | "account-login";
+  authMode: "deploy-key" | "account-login" | "self-hosted-admin-key";
 }): string {
   const { report } = input;
   const heading =

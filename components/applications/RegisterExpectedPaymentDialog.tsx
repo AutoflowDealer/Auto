@@ -54,6 +54,12 @@ type RegisterExpectedPaymentDialogProps = {
    * page's own action.
    */
   withTrigger?: boolean;
+  /**
+   * Whether the finance-company cheque is offered. A cheque here is the finance company's cheque, and the server
+   * refuses one on a deal without a finance company (registerExpectedPayment), so a cash deal passes false. Defaults
+   * to true: every financed caller keeps all four methods. Precedent: ResolveGapDialog's `allowFinanceCompany`.
+   */
+  allowCheque?: boolean;
   /** Shown above the form when a submit was refused, alongside the toast. */
   error?: string | null;
   t: (key: string) => string;
@@ -62,6 +68,7 @@ type RegisterExpectedPaymentDialogProps = {
     method: ExpectedPaymentMethod;
     expectedDate: number;
     chequeDetails?: { bank: string; chequeNumber: string };
+    faceAmount?: string;
   }) => void;
 };
 
@@ -71,6 +78,7 @@ export function RegisterExpectedPaymentDialog({
   disabled,
   submitting,
   withTrigger = true,
+  allowCheque = true,
   error = null,
   t,
   onOpenChange,
@@ -83,6 +91,7 @@ export function RegisterExpectedPaymentDialog({
       expectedDate: todayLocalInput(),
       bank: "",
       chequeNumber: "",
+      faceAmount: "",
     },
   });
 
@@ -90,7 +99,7 @@ export function RegisterExpectedPaymentDialog({
 
   useEffect(() => {
     if (method !== "CHEQUE") {
-      form.clearErrors(["bank", "chequeNumber"]);
+      form.clearErrors(["bank", "chequeNumber", "faceAmount"]);
     }
   }, [method, form]);
 
@@ -107,6 +116,7 @@ export function RegisterExpectedPaymentDialog({
         values.method === "CHEQUE"
           ? { bank: values.bank ?? "", chequeNumber: values.chequeNumber ?? "" }
           : undefined,
+      faceAmount: values.method === "CHEQUE" ? values.faceAmount?.trim() : undefined,
     });
   }
 
@@ -143,7 +153,7 @@ export function RegisterExpectedPaymentDialog({
                     <SelectContent>
                       <SelectItem value="CASH">{t("PaymentMethodCash")}</SelectItem>
                       <SelectItem value="INTERNAL_INSTALLMENT">{t("PaymentMethodInternalInstallment")}</SelectItem>
-                      <SelectItem value="CHEQUE">{t("PaymentMethodCheque")}</SelectItem>
+                      {allowCheque && <SelectItem value="CHEQUE">{t("PaymentMethodCheque")}</SelectItem>}
                       <SelectItem value="BANK_TRANSFER">{t("PaymentMethodBankTransfer")}</SelectItem>
                     </SelectContent>
                   </Select>
@@ -190,6 +200,20 @@ export function RegisterExpectedPaymentDialog({
                       <FormControl>
                         <Input {...field} />
                       </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="faceAmount"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("FcChequeFaceLabel")}</FormLabel>
+                      <FormControl>
+                        <Input {...field} inputMode="decimal" dir="ltr" autoComplete="off" />
+                      </FormControl>
+                      <p className="text-xs text-muted-foreground">{t("FcChequeFaceHelp")}</p>
                       <FormMessage />
                     </FormItem>
                   )}

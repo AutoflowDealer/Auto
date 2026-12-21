@@ -1,0 +1,45 @@
+{
+  "id": "manual-journal-legacy-draft-can-still-be-rejected",
+  "fingerprint": "fead4b29beb5d0dae63f6e9a399f83d0eb703549c2cf2283c9c737efa0cb9d37",
+  "domain": "permission",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum795-pilot-off",
+    "firstSeen": "2026-10-19"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance-reviewer",
+        "org": "A"
+      },
+      "action": "financialAudit.rejectManualJournal",
+      "input": {
+        "draft": "legacy-pending"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.draftStatus",
+      "value": "REJECTED"
+    },
+    {
+      "observable": "pendingList.count",
+      "value": 0
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1057#c26401",
+      "digest": "ec8f7c50771689b76aea0b6d0aeaf4e40315eb37e851798f5430fa43fde5bfb6"
+    }
+  ],
+  "impl": {
+    "file": "convex/manualJournalUnrestricted.scrum1057.test.ts",
+    "testName": "a second finance user can reject the legacy draft"
+  },
+  "matrixRow": "SCRUM-50-manual-journal"
+}

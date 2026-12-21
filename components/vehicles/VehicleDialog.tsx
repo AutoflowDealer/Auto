@@ -1,4 +1,5 @@
 "use client";
+import { isRt11DoorDisabled } from "@/convex/utils/rt11DoorContainment";
 
 import { useState, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
@@ -20,6 +21,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -27,6 +29,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { SupplierSelect } from "@/components/suppliers/SupplierSelect";
 import { Button } from "@/components/ui/button";
 import { Upload, X, Search, Loader2, ArrowLeft, ArrowRight, Check } from "lucide-react";
 import {
@@ -36,12 +39,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
+import {
+  ACQUISITION_PAYMENT_METHODS,
+  PaymentMethodSelect,
+  type AcquisitionPaymentMethod,
+} from "@/components/payments/PaymentMethodSelect";
+import { ownershipGaps, type OwnershipGapReason } from "@/lib/vehicles/ownershipGaps";
 
 import { vehicleSchema, VehicleFormValues, VehicleDialogProps } from "./vehicle.schema";
 import { CustomFieldsSection, useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
 import { decodeVinYear, toCarBrand, cleanMfrName, validateVinChecksum } from "@/lib/vinHelpers";
-import { getErrorMessage } from "@/lib/errors";
+import { getLocalizedErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import type { TranslationKey } from "@/lib/i18n/dictionaries";
 
@@ -53,13 +61,49 @@ const VEHICLE_WIZARD_STEPS = [
   "VehicleWizardAvailability",
 ] as const satisfies readonly TranslationKey[];
 
+// The message shown for each unanswered ownership question.
+const OWNERSHIP_GAP_MESSAGE_KEYS = {
+  CHOICE_REQUIRED: "VehicleOwnershipChoiceRequired",
+  SUPPLIER_REQUIRED: "SourceDealerRequired",
+  COST_REQUIRED: "SupplierCostRequired",
+  BUYOUT_TERMS: "VehicleBuyoutTermsRequired",
+  PAYMENT_METHOD: "PurchasePaymentMethodRequired",
+  CREDITOR_REQUIRED: "PurchaseSupplierNameRequired",
+} as const satisfies Record<OwnershipGapReason, TranslationKey>;
+
+/**
+ * Why the ownership toggle is disabled for a saved car, or null when it is free.
+ * The server refuses a type change through an approval request, and refuses
+ * owned -> consignment once the purchase has any accounting exposure; the toggle
+ * says so instead of inviting the click.
+ */
+function getOwnershipChangeBlock(args: {
+  hasVehicle: boolean;
+  canEdit: boolean;
+  storedSourceType: "STOCK" | "SOURCED" | undefined;
+  costLocked: boolean;
+}): "NEEDS_FINANCE" | "POSTED" | null {
+  if (!args.hasVehicle) return null;
+  if (!args.canEdit) return "NEEDS_FINANCE";
+  if (args.storedSourceType === "STOCK" && args.costLocked) return "POSTED";
+  return null;
+}
+
 function getWizardStepIndicatorClass(stepIndex: number, currentStep: number): string {
   if (stepIndex < currentStep) return "border-primary bg-primary text-primary-foreground";
   if (stepIndex === currentStep) return "border-primary text-primary";
   return "border-muted text-muted-foreground";
 }
 
-export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, canEdit = false }: VehicleDialogProps) {
+// A form string can only recover an ID already supplied by Convex or the picker.
+// Table and tenant validation remain the server's responsibility.
+function parseSupplierId(raw: string | undefined, selectedId: Id<"suppliers"> | undefined): Id<"suppliers"> | null | undefined {
+  if (!raw) return undefined;
+  if (raw !== selectedId) return null;
+  return selectedId;
+}
+
+export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, canEdit = false, canViewCost = true }: VehicleDialogProps) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const createVehicle = useMutation(api.vehicles.create);
@@ -74,6 +118,16 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const generateUploadUrl = useMutation(api.vehicles.generateUploadUrl);
   const deleteImage = useMutation(api.vehicles.deleteImage);
 
+  // SCRUM-650: once the acquisition has posted, the purchase price can only change
+  // through "Correct purchase cost". `undefined` while loading: the price is treated
+  // as locked and submit is held, so a posted car never sends a price it cannot change.
+  const costLockState = useQuery(
+    api.vehicles.getPurchaseCostLockState,
+    open && vehicle && activeOrgId ? { orgId: activeOrgId, vehicleId: vehicle._id } : "skip"
+  );
+  const costLockLoading = !!vehicle && costLockState === undefined;
+  const costLocked = !!vehicle && costLockState?.locked !== false;
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isDecoding, setIsDecoding] = useState(false);
@@ -82,6 +136,10 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [wizardStep, setWizardStep] = useState(0);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [supplierIds, setSupplierIds] = useState<{
+    sourcedSupplierId?: Id<"suppliers">;
+    purchaseSupplierId?: Id<"suppliers">;
+  }>({});
   const saveCustomFields = useSaveCustomFieldValues();
 
   const form = useForm<z.infer<typeof vehicleSchema>>({
@@ -98,11 +156,16 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
       transmission: "Automatic",
       purchasePrice: 0,
       purchasePaymentMethod: undefined,
+      bankAccountId: undefined,
+      purchaseSupplierName: "",
+      purchaseSupplierId: undefined,
       minimumProfit: 0,
       sellingPrice: 0,
       status: "AVAILABLE",
-      sourceType: "STOCK",
+      // SCRUM-717 (D-45): no default. The dealer chooses consignment or owned.
+      sourceType: undefined,
       sourcedFromName: "",
+      sourcedSupplierId: undefined,
       sourceCost: 0,
       notes: "",
       imageIds: [],
@@ -116,6 +179,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   useEffect(() => {
     if (open) setWizardStep(0);
     if (vehicle && open) {
+      setSupplierIds({ sourcedSupplierId: vehicle.sourcedSupplierId });
       form.reset({
         vin: vehicle.vin,
         make: vehicle.make,
@@ -127,11 +191,16 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
         fuelType: vehicle.fuelType,
         transmission: vehicle.transmission,
         purchasePrice: vehicle.purchasePrice,
+        purchasePaymentMethod: undefined,
+        bankAccountId: undefined,
+        purchaseSupplierName: "",
+        purchaseSupplierId: undefined,
         minimumProfit: vehicle.minimumProfit,
         sellingPrice: vehicle.sellingPrice,
         status: vehicle.status,
         sourceType: (vehicle as any).sourceType ?? "STOCK",
         sourcedFromName: (vehicle as any).sourcedFromName ?? "",
+        sourcedSupplierId: vehicle.sourcedSupplierId ?? undefined,
         sourceCost: (vehicle as any).sourceCost ?? 0,
         notes: vehicle.notes || "",
         imageIds: vehicle.imageIds || [],
@@ -143,6 +212,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
       setImageIds(vehicle.imageIds || []);
       setImageUrls((vehicle as any).imageUrls || []);
     } else if (open && !vehicle) {
+      setSupplierIds({});
       form.reset({
         vin: "",
         make: "",
@@ -155,11 +225,15 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
         transmission: "Automatic",
         purchasePrice: 0,
         purchasePaymentMethod: undefined,
+        bankAccountId: undefined,
+        purchaseSupplierName: "",
+        purchaseSupplierId: undefined,
         minimumProfit: 0,
         sellingPrice: 0,
         status: "AVAILABLE",
-        sourceType: "STOCK",
+        sourceType: undefined,
         sourcedFromName: "",
+        sourcedSupplierId: undefined,
         sourceCost: 0,
         notes: "",
         imageIds: [],
@@ -178,6 +252,29 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const watchedVin = form.watch("vin");
   const watchedSourceType = form.watch("sourceType");
   const isSourced = watchedSourceType === "SOURCED";
+  const isOwned = watchedSourceType === "STOCK";
+  const watchedPaymentMethod = form.watch("purchasePaymentMethod");
+  const watchedBankAccountId = form.watch("bankAccountId");
+  // SCRUM-717 (D-45): the type a saved vehicle already has. An absent type is legacy owned stock.
+  const storedSourceType: "STOCK" | "SOURCED" | undefined = vehicle ? vehicle.sourceType ?? "STOCK" : undefined;
+  // SOURCED -> STOCK on a saved car is a buy-out: it needs the agreed price and how it was paid.
+  const isBuyout = storedSourceType === "SOURCED" && isOwned;
+  // Settlement fields are asked at creation and for a buy-out, never for an ordinary edit.
+  const asksSettlement = isOwned && (!vehicle || isBuyout);
+  const needsAcquisitionBank = asksSettlement && Number(form.watch("purchasePrice") ?? 0) > 0 &&
+    (watchedPaymentMethod === "BANK_TRANSFER" || watchedPaymentMethod === "CARD" || watchedPaymentMethod === "CHEQUE");
+  const acquisitionBanks = useQuery(
+    api.vehicles.listAcquisitionBankOptions,
+    open && needsAcquisitionBank && activeOrgId ? { orgId: activeOrgId, purpose: vehicle ? "EDIT" : "CREATE" } : "skip"
+  );
+  const selectedAcquisitionBank = acquisitionBanks?.banks?.find((bank) => bank._id === watchedBankAccountId);
+  const ownershipChangeBlocked = getOwnershipChangeBlock({ hasVehicle: !!vehicle, canEdit, storedSourceType, costLocked });
+  // SCRUM-886: on a saved car the server withholds cost and margin from a role without
+  // `view:cost_price`. Those inputs would show an empty box and echo back 0, so they are not
+  // rendered or sent. A buy-out still asks for its price: that is typed, not an echo.
+  const costWithheld = !!vehicle && !canViewCost;
+  const hideSourceCost = costWithheld && storedSourceType === "SOURCED";
+  const hidePurchasePrice = costWithheld && !asksSettlement;
   const showVinChecksumWarning = (watchedVin?.length ?? 0) === 17 && !validateVinChecksum(watchedVin ?? "");
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -291,29 +388,86 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
     }
   };
 
-  const onSubmit = async (values: VehicleFormValues) => {
-    if (!activeOrgId) return;
+  /**
+   * SCRUM-717 (D-45): the ownership decision must be complete before anything is
+   * sent. The server refuses the same cases with coded errors; this only keeps the
+   * dealer from a round trip. Returns true when the decision is complete.
+   */
+  const validateOwnership = (values: VehicleFormValues): boolean => {
+    const gap = ownershipGaps(values, {
+      typeRequired: !vehicle,
+      costRequired: !(vehicle && (costLocked || hideSourceCost)),
+      purchaseTerms: !asksSettlement ? "none" : isBuyout ? "required" : "ifPriced",
+    });
+    if (!gap) return true;
+    form.setError(gap.field, { message: t(OWNERSHIP_GAP_MESSAGE_KEYS[gap.reason]) });
+    return false;
+  };
 
-    // Only relevant when creating a new vehicle — update()/requestUpdate()
-    // don't accept this field at all (purchasePrice locks once GL-posted).
-    if (
-      !vehicle &&
-      values.sourceType !== "SOURCED" &&
-      (values.purchasePrice ?? 0) > 0 &&
-      !values.purchasePaymentMethod
-    ) {
-      form.setError("purchasePaymentMethod", {
-        message: t("PurchasePaymentMethodRequired" as any) || "Payment method is required when a purchase price is entered",
-      });
-      return;
-    }
+  const onSubmit = async (values: VehicleFormValues) => {
+    if (!vehicle && wizardStep < VEHICLE_WIZARD_STEPS.length - 1) return; // SCRUM-939: only the last wizard step saves.
+    if (!activeOrgId || !validateOwnership(values)) return;
 
     setIsSubmitting(true);
     try {
-      const { imageIds: _formImageIds, inspectionStatus, purchasePaymentMethod, ...restValues } = values;
+      const {
+        imageIds: _formImageIds,
+        inspectionStatus,
+        purchasePaymentMethod,
+        bankAccountId: _bankAccountId,
+        // SCRUM-868 P2: the display names are never submitted. Only the supplier ids go to the
+        // server, which resolves them against the supplier master and writes the snapshot.
+        purchaseSupplierName: _purchaseSupplierName,
+        purchaseSupplierId: rawPurchaseSupplierId,
+        purchasePrice,
+        sourcedFromName: _sourcedFromName,
+        sourcedSupplierId: rawSourcedSupplierId,
+        sourceCost,
+        minimumProfit: _minimumProfit,
+        ...baseValuesWithoutMargin
+      } = values;
+      // SCRUM-886: the margin floor is a cost field. A role that cannot read it cannot have seen
+      // the stored value, so the form's copy is not the vehicle's and is not sent.
+      const baseValues = costWithheld
+        ? baseValuesWithoutMargin
+        : { ...baseValuesWithoutMargin, minimumProfit: _minimumProfit };
+      const sourcedSupplierId = parseSupplierId(rawSourcedSupplierId, supplierIds.sourcedSupplierId);
+      const purchaseSupplierId = parseSupplierId(rawPurchaseSupplierId, supplierIds.purchaseSupplierId);
+      if (sourcedSupplierId === null || purchaseSupplierId === null) {
+        toast.error(t("SupplierSelectionStale"));
+        return;
+      }
+      // A posted vehicle's cost fields are never submitted: the backend lock refuses
+      // any purchasePrice/sourceCost key in the patch, even an unchanged one.
+      const costsUnlocked = !vehicle || !costLocked;
+      // The two ownership shapes are mutually exclusive on the wire, whatever the form
+      // still holds from an earlier choice: an owned car never sends consignment fields
+      // (the server refuses them); a consignment intake has no purchase (nothing is paid
+      // and nothing is posted). The server maintains its purchasePrice mirror.
+      const ownershipFields =
+        values.sourceType === "STOCK"
+          ? { ...(costsUnlocked && !hidePurchasePrice ? { purchasePrice } : {}) }
+          : {
+              ...(sourcedSupplierId ? { sourcedSupplierId } : {}),
+              ...(costsUnlocked && !hideSourceCost ? { sourceCost } : {}),
+            };
+      const restValues = { ...baseValues, ...ownershipFields };
+      // The settlement travels only when it is being decided now (creation or a buy-out).
+      const settlement =
+        values.sourceType === "STOCK" && asksSettlement
+          ? {
+              purchasePaymentMethod,
+              ...(needsAcquisitionBank ? { bankAccountId: selectedAcquisitionBank?._id } : {}),
+              ...(purchasePaymentMethod === "ON_ACCOUNT" && purchaseSupplierId
+                ? { purchaseSupplierId }
+                : {}),
+            }
+          : {};
       // PARTNER_VERIFIED is display-only here (locked Select) — none of the
       // backend mutations accept it, so never resubmit it as-is.
-      const trustPassportFields =
+      const trustPassportFields: {
+        inspectionStatus?: Exclude<VehicleFormValues["inspectionStatus"], "PARTNER_VERIFIED">;
+      } =
         inspectionStatus === "PARTNER_VERIFIED" ? {} : { inspectionStatus };
 
       if (vehicle) {
@@ -322,6 +476,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
             orgId: activeOrgId,
             vehicleId: vehicle._id,
             ...restValues,
+            ...settlement,
             ...trustPassportFields,
             imageIds: imageIds as Id<"_storage">[],
           });
@@ -346,20 +501,20 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
             idempotencyKey: createVehicleKeyRef.current,
             orgId: activeOrgId,
             ...restValues,
-            purchasePaymentMethod,
+            ...settlement,
             ...trustPassportFields,
             imageIds: imageIds as Id<"_storage">[],
           });
-          // Only a SUCCESS retires the identity.
-          createVehicleKeyRef.current = null;
+          createVehicleKeyRef.current = null; // Retire only on success.
           if (newId) await saveCustomFields(activeOrgId, "vehicle", newId, customFieldValues);
-          toast.success(t("VehicleAdded" as any));
+          const passiveConfirmation = { pointerEvents: "none" } as const;
+          toast.success(t("VehicleAdded"), { style: passiveConfirmation });
         } else {
           await requestCreate({
             orgId: activeOrgId,
             payload: {
               ...restValues,
-              purchasePaymentMethod,
+              ...settlement,
               ...trustPassportFields,
               imageIds: imageIds as Id<"_storage">[],
             },
@@ -369,7 +524,8 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
       }
       onOpenChange(false);
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      // A refused cost edit (VEHICLE_COST_POSTED) needs the localized, coded message.
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     } finally {
       setIsSubmitting(false);
     }
@@ -383,20 +539,9 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
       ["imageIds"],
     ];
     const fields = fieldsByStep[wizardStep] ?? [];
-    const stepIsValid = await form.trigger(fields);
-    if (!stepIsValid) return;
+    if (!(await form.trigger(fields))) return;
 
-    if (wizardStep === 2) {
-      const values = form.getValues();
-      if (values.sourceType === "SOURCED" && !values.sourcedFromName?.trim()) {
-        form.setError("sourcedFromName", { message: t("SourceDealerRequired") });
-        return;
-      }
-      if (values.sourceType !== "SOURCED" && (values.purchasePrice ?? 0) > 0 && !values.purchasePaymentMethod) {
-        form.setError("purchasePaymentMethod", { message: t("PurchasePaymentMethodRequired") });
-        return;
-      }
-    }
+    if (wizardStep === 2 && !validateOwnership(form.getValues())) return;
 
     setWizardStep((currentStep) => Math.min(currentStep + 1, VEHICLE_WIZARD_STEPS.length - 1));
   };
@@ -458,35 +603,65 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                 <FormItem>
                   <FormLabel>{t("VehicleSource" as any)}</FormLabel>
                   <FormControl>
-                    <div className="flex rounded-md border overflow-hidden">
+                    <div className="flex flex-col sm:flex-row divide-y sm:divide-y-0 sm:divide-x rtl:sm:divide-x-reverse rounded-md border overflow-hidden" role="group" aria-label={t("VehicleSource" as any)}>
                       {(["STOCK", "SOURCED"] as const).map((type) => (
                         <button
                           key={type}
                           type="button"
+                          aria-pressed={field.value === type}
+                          disabled={!!vehicle && type !== storedSourceType && (!!ownershipChangeBlocked || isRt11DoorDisabled("VEHICLE_OWNERSHIP_CHANGE_PILOT_DISABLED"))}
                           onClick={() => {
                             field.onChange(type);
+                            form.setValue("bankAccountId", undefined);
+                            // A saved SOURCED car's stored purchasePrice is its
+                            // consignment-cost mirror, not a purchase. Buying it out
+                            // starts from no price, so the agreed amount must be typed;
+                            // choosing consignment again restores the stored mirror.
+                            if (vehicle && storedSourceType === "SOURCED") {
+                              form.setValue("purchasePrice", type === "STOCK" ? 0 : vehicle.purchasePrice);
+                            }
                             if (type === "SOURCED") {
                               form.setValue("status", "SOURCING");
                             } else if (form.getValues("status") === "SOURCING") {
                               form.setValue("status", "AVAILABLE");
                             }
                           }}
-                          className={`flex-1 py-2 text-sm font-medium transition-colors ${
+                          className={`flex-1 px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                             field.value === type
                               ? "bg-primary text-primary-foreground"
                               : "bg-background text-muted-foreground hover:bg-muted"
                           }`}
                         >
-                          {type === "STOCK" ? t("OwnedStock" as any) : t("SourcedFromDealer" as any)}
+                          {type === "STOCK" ? t("VehicleOwnershipOwned") : t("VehicleOwnershipConsignment")}
                         </button>
                       ))}
                     </div>
                   </FormControl>
-                  {isSourced && (
-                    <p className="text-xs text-muted-foreground">
-                      {t("SourcedVehicleHint" as any)}
+                  {/* Nothing is pre-selected on a new vehicle: the dealer states who owns the car. */}
+                  {!vehicle && !watchedSourceType && (
+                    <p className="text-xs text-muted-foreground" role="status">
+                      {t("VehicleOwnershipChoiceRequired")}
                     </p>
                   )}
+                  {isSourced && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("VehicleOwnershipConsignmentHint")} {t("SourcedVehicleHint" as any)}
+                    </p>
+                  )}
+                  {isOwned && !isBuyout && !vehicle && (
+                    <p className="text-xs text-muted-foreground">{t("VehicleOwnershipOwnedHint")}</p>
+                  )}
+                  {vehicle && isRt11DoorDisabled("VEHICLE_OWNERSHIP_CHANGE_PILOT_DISABLED") && <p className="text-xs text-muted-foreground">{t("ServerError_VEHICLE_OWNERSHIP_CHANGE_PILOT_DISABLED")}</p>}
+                  {isBuyout && (
+                    <p className="text-xs text-muted-foreground">{t("VehicleBuyoutTermsHint")}</p>
+                  )}
+                  {ownershipChangeBlocked === "NEEDS_FINANCE" && (
+                    <p className="text-xs text-muted-foreground">{t("VehicleOwnershipChangeNeedsFinance")}</p>
+                  )}
+                  {ownershipChangeBlocked === "POSTED" && !costLockLoading && (
+                    <p className="text-xs text-muted-foreground">{t("VehicleOwnershipPostedLocked")}</p>
+                  )}
+                  <FormMessage />
                 </FormItem>
               )}
             />
@@ -501,25 +676,40 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                     <FormItem>
                       <FormLabel>{t("SourceDealerName" as any)} *</FormLabel>
                       <FormControl>
-                        <Input placeholder={t("SourceDealerPlaceholder" as any)} {...field} />
+                        <SupplierSelect
+                          orgId={activeOrgId}
+                          value={form.watch("sourcedSupplierId")}
+                          valueLabel={field.value}
+                          ariaLabel={t("SourceDealerName" as any)}
+                          invalid={!!form.formState.errors.sourcedFromName}
+                          dataTestId="vehicle-sourced-supplier"
+                          onChange={(supplier) => {
+                            setSupplierIds((previous) => ({ ...previous, sourcedSupplierId: supplier.id }));
+                            form.setValue("sourcedSupplierId", supplier.id, { shouldDirty: true });
+                            field.onChange(supplier.displayName);
+                            form.clearErrors("sourcedFromName");
+                          }}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-                <FormField
-                  control={form.control}
-                  name="sourceCost"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t("SupplierCost" as any)} *</FormLabel>
-                      <FormControl>
-                        <Input type="number" min="0" step="0.01" {...field} onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {!hideSourceCost && (
+                  <FormField
+                    control={form.control}
+                    name="sourceCost"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t("SupplierCost" as any)} *</FormLabel>
+                        <FormControl>
+                          <Input type="number" min="0" step="0.01" {...field} onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
               </div>
             )}
             </div>
@@ -713,7 +903,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
               </div>
               <div className={vehicle || wizardStep === 2 ? "contents" : "hidden"}>
               {/* For owned vehicles, show purchasePrice directly; for sourced, sourceCost is used (shown in the sourcing section above). */}
-              {!isSourced && (
+              {isOwned && !hidePurchasePrice && (
                 <FormField
                   control={form.control}
                   name="purchasePrice"
@@ -721,8 +911,11 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                     <FormItem>
                       <FormLabel>{t("PurchasePrice" as any) || "Purchase Price"} (JOD)</FormLabel>
                       <FormControl>
-                        <Input type="number" {...field} />
+                        <Input type="number" {...field} readOnly={!!vehicle && costLocked} aria-readonly={!!vehicle && costLocked} />
                       </FormControl>
+                      {vehicle && costLocked && !costLockLoading && (
+                        <p className="text-xs text-muted-foreground">{t("CostCorrectionEditHint" as any)}</p>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -731,7 +924,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
               {/* Only meaningful at creation — drives the one-time acquisition GL
                   posting; editing an existing vehicle's purchasePrice (before it's
                   posted) doesn't repost anything, so there's nothing for this to drive. */}
-              {!isSourced && !vehicle && (
+              {asksSettlement && (
                 <FormField
                   control={form.control}
                   name="purchasePaymentMethod"
@@ -739,10 +932,14 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                     <FormItem>
                       <FormLabel>{t("PaymentMethodLabel" as any)}</FormLabel>
                       <FormControl>
-                        <PaymentMethodSelect
+                        <PaymentMethodSelect<AcquisitionPaymentMethod>
                           t={t as any}
-                          value={field.value as PaymentMethod}
-                          onValueChange={field.onChange}
+                          value={field.value as AcquisitionPaymentMethod | undefined}
+                          onValueChange={(method) => {
+                            field.onChange(method);
+                            form.setValue("bankAccountId", undefined);
+                          }}
+                          methods={ACQUISITION_PAYMENT_METHODS}
                         />
                       </FormControl>
                       <FormMessage />
@@ -750,19 +947,80 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                   )}
                 />
               )}
-              <FormField
-                control={form.control}
-                name="minimumProfit"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("MinimumProfit" as any) || "Minimum Profit Requirement"} (JOD)</FormLabel>
-                    <FormControl>
-                      <Input type="number" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              {/* An OWNED purchase bought on account owes someone. The creditor is its own field:
+                  it is never the consignment supplier and never lands on the vehicle row. */}
+              {needsAcquisitionBank && (
+                <FormField
+                  control={form.control}
+                  name="bankAccountId"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("DirectPaymentBankLabel" as any)} *</FormLabel>
+                      <FormControl>
+                        <select
+                          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
+                          value={selectedAcquisitionBank?._id ?? ""}
+                          onChange={(event) => field.onChange(event.target.value || undefined)}
+                          disabled={acquisitionBanks === undefined || acquisitionBanks.truncated || !acquisitionBanks.banks?.length}
+                          required
+                        >
+                          <option value="">{t((acquisitionBanks === undefined ? "CashDrawerLoadingBanks" : "DirectPaymentBankChoose") as any)}</option>
+                          {(acquisitionBanks?.banks ?? []).map((bank) => (
+                            <option key={bank._id} value={bank._id}>{bank.name} · {bank.currency}</option>
+                          ))}
+                        </select>
+                      </FormControl>
+                      {acquisitionBanks?.truncated && <p role="status" className="text-xs text-muted-foreground">{t("DirectPaymentTooManyBanks" as any)}</p>}
+                      {acquisitionBanks && !acquisitionBanks.truncated && !acquisitionBanks.banks?.length && <p role="status" className="text-xs text-muted-foreground">{t("DirectPaymentNoBank" as any)}</p>}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+              {asksSettlement && watchedPaymentMethod === "ON_ACCOUNT" && (
+                <FormField
+                  control={form.control}
+                  name="purchaseSupplierName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("PurchaseSupplierName")} *</FormLabel>
+                      <FormControl>
+                        <SupplierSelect
+                          orgId={activeOrgId}
+                          value={form.watch("purchaseSupplierId")}
+                          valueLabel={field.value}
+                          ariaLabel={t("PurchaseSupplierName")}
+                          invalid={!!form.formState.errors.purchaseSupplierName}
+                          dataTestId="vehicle-purchase-creditor"
+                          onChange={(supplier) => {
+                            setSupplierIds((previous) => ({ ...previous, purchaseSupplierId: supplier.id }));
+                            form.setValue("purchaseSupplierId", supplier.id, { shouldDirty: true });
+                            field.onChange(supplier.displayName);
+                            form.clearErrors("purchaseSupplierName");
+                          }}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+              {!costWithheld && (
+                <FormField
+                  control={form.control}
+                  name="minimumProfit"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("MinimumPriceUplift")} (JOD)</FormLabel>
+                      <FormControl>
+                        <Input type="number" {...field} />
+                      </FormControl>
+                      <FormDescription>{t("MinimumPriceUpliftHelp")}</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
               <FormField
                 control={form.control}
                 name="sellingPrice"
@@ -977,7 +1235,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                     {t("WizardContinue")}<ArrowRight className="h-4 w-4 ms-2 rtl:rotate-180" />
                   </Button>
                 ) : (
-                  <Button type="submit" disabled={isSubmitting}>
+                  <Button key="vehicle-submit" type="submit" disabled={isSubmitting || costLockLoading || (needsAcquisitionBank && (!selectedAcquisitionBank || acquisitionBanks?.truncated))}>
                     {submitLabel}
                   </Button>
                 )}

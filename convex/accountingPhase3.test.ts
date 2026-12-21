@@ -1,7 +1,14 @@
 import { convexTestWithComponents } from "../test-utils/convexTest";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
+
+// SCRUM-760 ruling 11 legacy-collection-refund opt-out: this suite reverses an allocation through the subledger.reverseAllocationMutation operator door as a FIXTURE.
+// The narrow pilot blocks that internal door by default, so the block is off here. The shipped state is asserted in
+// convex/legacyCollectionRefundContainment.test.ts; the census in scripts/legacyCollectionRefundOptOutCensus.test.ts allows only
+// the files listed there.
+vi.mock("./utils/legacyCollectionRefundContainment", async (importOriginal) =>
+  (await import("../test-utils/legacyCollectionRefundSwitches")).openLegacyCollectionRefund(await importOriginal()));
 
 async function seedPhase3Dealer() {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
@@ -45,7 +52,10 @@ describe("Phase 3 — receivable documents", () => {
       documentType: "INVOICE",
       payerType: "CUSTOMER",
       customerId,
-      sourceType: "sales",
+      // D-20: a `sales` source is the canonical sale invoice, which
+      // subledger.createReceivable now refuses; these subledger-mechanics tests
+      // use a neutral source instead.
+      sourceType: "manual_adjustment",
       sourceId: "sale_sub_001",
       originalAmountMinor: 65000000,
       currency: "JOD",
@@ -64,7 +74,7 @@ describe("Phase 3 — receivable documents", () => {
       documentType: "INVOICE",
       payerType: "CUSTOMER",
       customerId,
-      sourceType: "sales",
+      sourceType: "manual_adjustment", // D-20: see first test in this file
       sourceId: "sale_sub_002",
       originalAmountMinor: 10000,
       currency: "JOD",
@@ -116,7 +126,7 @@ describe("Phase 3 — payment allocations", () => {
 
     const recId = await asUser.mutation(internal.subledger.createReceivable, {
       orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
-      sourceType: "sales", sourceId: "sale_alloc_001",
+      sourceType: "manual_adjustment", sourceId: "sale_alloc_001", // D-20
       originalAmountMinor: 5000, currency: "JOD",
       issueDate: now, dueDate: now + 30 * 86400_000,
     });
@@ -140,7 +150,7 @@ describe("Phase 3 — payment allocations", () => {
 
     const recId = await asUser.mutation(internal.subledger.createReceivable, {
       orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
-      sourceType: "sales", sourceId: "sale_partial_001",
+      sourceType: "manual_adjustment", sourceId: "sale_partial_001", // D-20
       originalAmountMinor: 10000, currency: "JOD",
       issueDate: now, dueDate: now + 30 * 86400_000,
     });
@@ -197,7 +207,7 @@ describe("Phase 3 — payment allocations", () => {
 
     const recId = await asUser.mutation(internal.subledger.createReceivable, {
       orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
-      sourceType: "sales", sourceId: "sale_over_001",
+      sourceType: "manual_adjustment", sourceId: "sale_over_001", // D-20
       originalAmountMinor: 2000, currency: "JOD",
       issueDate: now, dueDate: now + 30 * 86400_000,
     });
@@ -219,7 +229,7 @@ describe("Phase 3 — payment allocations", () => {
 
     const recId = await asUser.mutation(internal.subledger.createReceivable, {
       orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
-      sourceType: "sales", sourceId: "sale_rev_001",
+      sourceType: "manual_adjustment", sourceId: "sale_rev_001", // D-20
       originalAmountMinor: 4000, currency: "JOD",
       issueDate: now, dueDate: now + 30 * 86400_000,
     });
@@ -249,7 +259,7 @@ describe("Phase 3 — payment allocations", () => {
 
     const recId = await asUser.mutation(internal.subledger.createReceivable, {
       orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
-      sourceType: "sales", sourceId: "sale_multi_pay",
+      sourceType: "manual_adjustment", sourceId: "sale_multi_pay", // D-20
       originalAmountMinor: 9000, currency: "JOD",
       issueDate: now, dueDate: now + 30 * 86400_000,
     });
@@ -276,7 +286,7 @@ describe("Phase 3 — payment allocations", () => {
 
     const recId = await asUser.mutation(internal.subledger.createReceivable, {
       orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
-      sourceType: "sales", sourceId: "sale_curr_mismatch",
+      sourceType: "manual_adjustment", sourceId: "sale_curr_mismatch", // D-20
       originalAmountMinor: 5000, currency: "JOD",
       issueDate: now, dueDate: now + 30 * 86400_000,
     });

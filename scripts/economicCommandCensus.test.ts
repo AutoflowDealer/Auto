@@ -1,178 +1,64 @@
 /**
- * The 117-entry economic-command classification ratchet (SCRUM-313; 113 at the
- * RC, +1 for SCRUM-83's `financingEconomics.resolveAppraisalGap`, +1 for
- * SCRUM-215's `financeDealCosts.recordTemplateFeeActual`).
+ * SCRUM-313 requires exactly one classification for every public mutation that
+ * can reach a money-bearing sink. Missing financial writers fail the census.
+ * SCRUM-57's 31-command manifest is a subset of this population.
  *
- * OWNER RULING: every public mutation that can reach a money-bearing sink must
- * carry EXACTLY ONE classification, and this must FAIL whenever a new public
- * financial writer is in none of them. The old 31-command SCRUM-57 manifest is
- * explicitly a SUBSET of this population, not an equal.
+ * IDENTITY_GUARDED supports different proven mechanisms. For example,
+ * vehicles.importBulk uses a stable per-row import identity.
  *
- * The mechanism is recorded per entry, not just the bucket, because
- * IDENTITY_GUARDED can be satisfied by more than one mechanism —
- * `vehicles.importBulk` carries a stable per-row import identity rather than
- * `runWithIdempotency`, and forcing everything through one helper would be a
- * false uniformity.
- *
- * The self-tests at the top come first deliberately, in the same spirit as
- * `tenantWriteGuard.test.ts`: a guard nobody has watched fail is not a guard.
- * They pin the FOUR blind spots this analyzer actually had, each of which
- * produced a wrong census before it was caught. Deleting any of them re-opens a
- * hole that has already cost real analysis once.
+ * The first seven negative controls cover prior analyzer blind spots.
  */
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { expectFinanceAccountingEdges } from "../test-utils/financeCommandCensusAssertions";
+import { commandsMissingIdentity } from "../test-utils/economicCommandCensusIdentity";
+import { CLASSIFICATION } from "../test-utils/economicCommandClassification";
 import {
   buildGraph,
   censusForward,
   censusReverse,
   findSinks,
-  hasCommandIdentity,
+  functionReferenceTargets,
   mintsAndPostsLocally,
   mintsAndPostsTransitively,
   MONEY_TABLES,
+  stripComments,
   type Bucket,
   type SymbolRecord,
 } from "./economicCommandCensus";
 
 const CONVEX_ROOT = path.resolve(__dirname, "..", "convex");
+// The real-tree build runs under CI v8 coverage and takes several seconds since
+// SCRUM-738 parses each file with TypeScript; the default 5 s budget made
+// BLIND SPOT 1 time out in CI run 37418341588.
+const REAL_TREE_BUDGET_MS = 120_000;
 
-const CLASSIFICATION: Record<string, { bucket: Bucket; mechanism: string }> = {
-  "accountingCutover.approveOpeningBalance": { bucket: "STATE_GUARDED", mechanism: "refuses unless the draft is in an approvable state; proven by rehearsal R10-style replay" },
-  "accountingCutover.draftOpeningBalance": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "accountingCutover.postOpeningBalanceDirect": { bucket: "STATE_GUARDED", mechanism: "refuses when an opening balance is already posted or awaiting approval" },
-  "accountingCutover.rejectOpeningBalanceDraft": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "accountingMigration.backfillFixedAssetMinorUnits": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "accountingMigration.backfillPartnerEquityMinorUnits": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "accountingOutbox.retryFailed": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "applications.amendSupplierDisbursementAdvice": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "applications.cancelApplication": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "applications.confirmDisbursement": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "applications.confirmSupplierDisbursement": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "applications.createFromQuote": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "applications.finalizeDeal": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "applications.repairQuoteEconomicsLineage": { bucket: "NON_ECONOMIC", mechanism: "fills missing quotation lineage fields after exact quote and tenant validation; it creates no payment, receivable, journal, or accounting event" },
-  "applications.registerExpectedPayment": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "applications.registerVehicleHandover": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "applications.setSupplierSettlementRoute": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "applications.updateStatus": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "bankReconciliation.confirmMatch": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "branches.migrateToDefaultBranch": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "cashDrawer.approveVariance": { bucket: "STATE_GUARDED", mechanism: "hookCashDrawerDeposited keys on `cash_drawer_deposited_${sessionId}` — the pre-existing session" },
-  "cashDrawer.beginCount": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "cashDrawer.close": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "cashDrawer.open": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "cashDrawer.recordMovement": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "collections.applyRetainedCredit": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.clearCheque": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.createInstallmentPlan": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.createReceivable": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.depositCheque": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "collections.recordPayment": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.registerCheque": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "collections.replaceCheque": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "collections.respondToApproval": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.returnCheque": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "collections.returnClearedCheque": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "collections.reviewCashierReconciliation": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "collections.submitCashierReconciliation": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "customers.softDelete": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "deposits.create": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "deposits.release": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "deposits.releaseVehicleAllocation": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "deposits.resolveReleasedAllocation": { bucket: "STATE_GUARDED", mechanism: "operates on an existing deposit allocation; the application id it posts under pre-exists the call" },
-  "deposits.voidDeposit": { bucket: "STATE_GUARDED", mechanism: "posts only from pre-existing durable state, so its accounting idempotency key is stable across a retry and the posting engine dedupes it" },
-  "expenses.create": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "expenses.remove": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "expenses.reverseExpense": { bucket: "STATE_GUARDED", mechanism: "posts only from pre-existing durable state, so its accounting idempotency key is stable across a retry and the posting engine dedupes it" },
-  "expenses.update": { bucket: "STATE_GUARDED", mechanism: "reverses through hookPrepaidExpenseAmortizationsReversed, whose reversal key is derived from the original posted event, not from a fresh id" },
-  "financeDealCosts.adoptCompanyFeeTemplates": { bucket: "RETIRED", mechanism: "public compatibility endpoint remains source-visible but always throws; fee-template adoption was retired when adminFees became the sole expected execution-fee authority" },
-  "financeDealCosts.classifyDealAccounting": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financeDealCosts.openDealCustody": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted; the ISSUED entry it mints posts under `custody_entry_${entryId}` INSIDE the idempotent section, so a replay returns the stored custody id and never reaches the hook" },
-  "financeDealCosts.planCustodyHandler": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic (a `plannedCustody` patch on financeApplications); names who will handle the handover before any cash moves, audited, and posts nothing" },
-  "financeDealCosts.migrateLegacyCustodyToLedger": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted on the custody id; every posting it makes is keyed on PRE-EXISTING entry, fee and custody ids through the same hooks the product uses, and a fresh key against a record already CANONICAL is refused inside the section" },
-  "financeDealCosts.reconcileDealCustody": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted on custody id, normalised notes and write-off reason; the write-off branch additionally posts CUSTODY_WRITTEN_OFF keyed on the pre-existing custody id plus a stored version, and every mutable-state check is inside the section" },
-  "financeDealCosts.reconcileDealFee": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financeDealCosts.recordActualFeeAmount": { bucket: "STATE_GUARDED", mechanism: "sets a named field on one identified row; the custody posting it re-syncs (`syncCustodyFeePosting`) is keyed on the PRE-EXISTING fee id plus a version stored on the row, so a retry finds `custodyPosted` already matching and posts nothing" },
-  "financeDealCosts.recordCustodyMovement": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "financeDealCosts.recordDealFee": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "financeDealCosts.recordTemplateFeeActual": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted (position included); one live line per (deal, position) refused inside the idempotent section" },
-  "financeDealCosts.recordLegalInvoice": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financeDealCosts.reopenDealCustody": { bucket: "STATE_GUARDED", mechanism: "reverses the stored write-off posting version through reverseEventIfPosted, whose key derives from the pre-existing custody id and version; a retry finds status === OPEN and returns before any posting" },
-  "financeDealCosts.setFeeCustody": { bucket: "STATE_GUARDED", mechanism: "charges or releases an EXISTING fee line: the posting it syncs is keyed on the pre-existing fee id plus a version stored on the row (`custodyPosted`), so a retry after a lost response finds the target state already on the books and posts nothing; a second identical call returns early on `fee.custodyId === args.custodyId`" },
-  "financeDealCosts.voidDealFee": { bucket: "STATE_GUARDED", mechanism: "voids one identified row and reverses its stored custody posting version through reverseEventIfPosted; a retry finds `voidedAt` set and returns before any posting" },
-  "financialAudit.approveManualJournal": { bucket: "STATE_GUARDED", mechanism: "refuses unless status === PENDING_APPROVAL; a second approval cannot produce a second journal (rehearsal R10)" },
-  "financialAudit.createManualJournal": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financialAudit.rejectManualJournal": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financingEconomics.approveDealerPurchaseAmount": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financingEconomics.recordAppraisal": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financingEconomics.recordSubmittedQuotation": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financingEconomics.reopenApproval": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "financingEconomics.resolveAppraisalGap": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table (financeApplications gap shares/destinations) only through the patch heuristic; no posting call is reachable from its own body. Replay-safe by state: refuses once gapResolution is CUSTOMER_ABSORBS/SPLIT/DEALER_ABSORBS and checks the economics stamp before any write (SCRUM-83)" },
-  "financingEconomics.resolveFinancingReconciliation": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "fixedAssets.capitalize": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "fixedAssets.dispose": { bucket: "STATE_GUARDED", mechanism: "hookAssetDisposed keys on `asset_disposed_${assetId}` — the PRE-EXISTING asset, so a retry reproduces the key and the posting engine dedupes it" },
-  "fixedAssets.impair": { bucket: "STATE_GUARDED", mechanism: "hookAssetImpaired keys on `asset_impaired_${assetId}` — pre-existing asset id, stable across a retry" },
-  "fixedAssets.remove": { bucket: "STATE_GUARDED", mechanism: "delegates to dispose; same stable `asset_disposed_${assetId}` key" },
-  "fixedAssets.update": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "orgSettings.upsert": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "partnerEquity.add": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "partnerEquity.recordEquityMovement": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "partnerEquity.remove": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "partnerEquity.update": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "paymentIntents.create": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "paymentIntents.expire": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "paymentIntents.markSettled": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "payroll.approveRun": { bucket: "STATE_GUARDED", mechanism: "hookPayrollAccrued keys on `payroll_accrued_${itemId}`; items are minted by createRun, so at approve time the id pre-exists and the key is stable" },
-  "payroll.cancelRun": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "payroll.createRun": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "payroll.payRun": { bucket: "STATE_GUARDED", mechanism: "hookPayrollPaid keys on `payroll_paid_${itemId}` — pre-existing payroll item" },
-  "payroll.recordAdvance": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "payroll.recoverAdvance": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "prepaidExpenses.approveCorrectionRequest": { bucket: "STATE_GUARDED", mechanism: "refuses unless request.status === PENDING" },
-  "prepaidExpenses.correctSchedule": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "prepaidExpenses.redriveScheduleEvents": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "prepaidExpenses.retryAmortizationFailure": { bucket: "STATE_GUARDED", mechanism: "hookPrepaidExpenseAmortized keys on `prepaid_amort_${scheduleId}_${yearMonth}` — both pre-existing/deterministic, which is precisely what makes a RETRY endpoint safe" },
-  "sales.completeDraft": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "sales.completeFromQuote": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "sales.create": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "sales.createDraft": { bucket: "NON_ECONOMIC", mechanism: "prepareSaleCompletion(DRAFT) writes no rows and insertSaleRecord(PENDING) only inserts the sale; applySaleCompletionSideEffects is never reached" },
-  "sales.markCommissionPaid": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "sales.markCommissionUnpaid": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "sales.recalculateCommission": { bucket: "STATE_GUARDED", mechanism: "makeCommissionHook keys on `${prefix}_${saleId}` — pre-existing sale" },
-  "sales.setCommissionAmount": { bucket: "STATE_GUARDED", mechanism: "convergent set-to-value: commissionAmount is SET, and deltaMinor = next - previous, so a retry computes 0, posts nothing and burns no adjustment sequence" },
-  "sales.softDelete": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "sales.update": { bucket: "STATE_GUARDED", mechanism: "posts only from pre-existing durable state, so its accounting idempotency key is stable across a retry and the posting engine dedupes it" },
-  "sourcingPayables.markPaid": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "sourcingPayables.recordPartialPayment": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "sourcingPayables.setDisputed": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "supplierReceivables.recordReceipt": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "supplierReceivables.setDisputed": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "vehicleEdits.resolve": { bucket: "STATE_GUARDED", mechanism: "refuses unless request.status === PENDING; the same mutation transitions it to APPROVED/REJECTED" },
-  "vehicles.correctAcquisitionCost": { bucket: "STATE_GUARDED", mechanism: "convergent set-to-value: the retry re-reads the patched cost, delta === 0, and throws UNCAUGHT so Convex rolls back before the insert and the hook" },
-  "vehicles.create": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "vehicles.createReservation": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "vehicles.importBulk": { bucket: "IDENTITY_GUARDED", mechanism: "per-row import identity `${importId}:${row.rowId}` — a SECOND valid mechanism, not runWithIdempotency" },
-  "vehicles.releaseReservation": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
-  "vehicles.update": { bucket: "STATE_GUARDED", mechanism: "hookVehicleAcquired keys on `vehicle_acquired_${vehicleId}` — pre-existing vehicle (contrast vehicles.create, where that id is minted in-call, which is why THAT one needs identity)" },
-  "vehicles.upsertLandedCosts": { bucket: "STATE_GUARDED", mechanism: "convergent: accountDeltas = newSums - oldSums against the STORED items, so a retry yields zero deltas and never reaches the posting call. NOTE the posting mints `editToken: crypto.randomUUID()` server-side — that would be a retry hole if the deltas were absolute; it is safe ONLY because the guard above it is convergent" },
-  "workOrders.create": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
-  "workOrders.update": { bucket: "STATE_GUARDED", mechanism: "refuses when the work order already carries expenseId, which this same mutation patches on success" },
-};
+// The real convex/ graph is built at most once per file, on first use.
+let realTree: ReturnType<typeof buildGraph> | undefined;
+function realTreeGraph(): ReturnType<typeof buildGraph> {
+  return (realTree ??= buildGraph(CONVEX_ROOT));
+}
 
-describe("analyzer self-tests — the four blind spots, pinned", () => {
+
+
+describe("analyzer self-tests — the seven blind spots, pinned", () => {
   test("BLIND SPOT 1: a callee is resolved through imports, never by bare name", () => {
     // `create`, `add` and `update` are symbol names in dozens of modules. Bare
     // name resolution fused the graph and reported 348 of 349 public mutations
     // as economic. If a future edit reintroduces name-based linking, the
     // population explodes and this catches it.
-    const g = buildGraph(CONVEX_ROOT);
+    // Same memo as realTreeGraph(). The literal `buildGraph` call stays in this
+    // body because the ECON-1 invariant-catalog proof requires the test to call
+    // the analyzer itself; this test is first in the file, so it builds the tree.
+    const g = (realTree ??= buildGraph(CONVEX_ROOT));
     const population = censusForward(g);
     const publicMutations = [...g.symbols.values()].filter((s) => s.kind === "publicMutation");
     expect(publicMutations.length).toBeGreaterThan(300);
     // A fused graph puts essentially EVERY public mutation in the population.
     expect(population.size).toBeLessThan(publicMutations.length * 0.6);
-  });
+  }, REAL_TREE_BUDGET_MS);
 
   test("BLIND SPOT 2: a financial sink is not only a ledger insert", () => {
     // Defining a sink as a journal/accountingEvents insert dropped seven
@@ -241,18 +127,346 @@ describe("analyzer self-tests — the four blind spots, pinned", () => {
     expect(mintsAndPostsLocally(command.body)).toBe(false);
     expect(mintsAndPostsTransitively(g, command.id)).toBe(true);
   });
+
+  test("BLIND SPOT 7: a Convex function reference is an edge, in every delegation form", () => {
+    // SCRUM-743: runMutation / scheduler.runAfter / runAt / runAction reach the
+    // target through a reference, never a call expression. Each form must link.
+    const body = [
+      "await ctx.runMutation(internal.prepaidExpenses.catchUpScheduleMutation, {});",
+      "await ctx.scheduler.runAfter(0, internal.accountingOutbox.drainPendingAccountingEvents, {});",
+      "await ctx.scheduler.runAt(when, internal.accountingOutbox.claimOutboxRow, {});",
+      "await ctx.runAction(api.nested.dir.doThing, {});",
+    ].join("\n");
+    expect(functionReferenceTargets(body)).toEqual([
+      "prepaidExpenses.catchUpScheduleMutation",
+      "accountingOutbox.drainPendingAccountingEvents",
+      "accountingOutbox.claimOutboxRow",
+      "nested/dir.doThing",
+    ]);
+    // A reference or a call named only in prose is not a delegation.
+    expect(functionReferenceTargets("// see internal.accountingOutbox.redrive\n/* api.a.b */")).toEqual([]);
+    expect(stripComments("x(); // reopen() refuses LOCKED")).not.toMatch(/reopen/);
+    // A URL in a string is not a comment.
+    expect(stripComments('const u = "https://example.com";')).toContain("https://example.com");
+  });
+
+  test("BLIND SPOT 7: the real delegated paths are in the population, the comment edge is not", () => {
+    const g = realTreeGraph();
+    const forward = censusForward(g);
+    const edge = (a: string, b: string) => g.edges.get(a)?.has(b) ?? false;
+    expect(edge("prepaidExpenses.redriveScheduleEvents", "accountingOutbox.drainEntries")).toBe(true);
+    expect(edge("accountingOutbox.drainEntries", "accountingOutbox.claimOutboxRow")).toBe(true);
+    // Period registrations schedule the outbox directly after their guarded writes.
+    for (const door of ["create", "open", "reopen"]) {
+      const operation = `accountingPeriods.${door}`;
+      expect(edge(operation, "accountingOutbox.wakePeriodHeldRows")).toBe(true);
+      if (door !== "create") expect(edge(operation, "accountingOutbox.drainPendingAccountingEvents")).toBe(true);
+    }
+    expect(edge("accountingOutbox.wakePeriodHeldRows", "accountingOutbox.claimOutboxRow")).toBe(true);
+    expect(edge("chartOfAccounts.initialize", "accountingOutbox.drainPendingAccountingEvents")).toBe(true);
+    expect(edge("chartOfAccounts.repairMissingSystemAccounts", "accountingOutbox.drainPendingAccountingEvents")).toBe(true);
+    expect(edge("accountingOutbox.retryFailed", "accountingOutbox.claimOutboxRow")).toBe(true);
+    expect(edge("prepaidExpenses.runAmortizationNow", "prepaidExpenses.catchUpScheduleMutation")).toBe(true);
+    for (const id of [
+      "accountingPeriods.create", "accountingPeriods.open", "accountingPeriods.reopen", "chartOfAccounts.initialize",
+      "chartOfAccounts.repairMissingSystemAccounts", "accountingOutbox.redrive",
+      "accountingMigration.backfillVehicleInventoryOpeningBalances", "prepaidExpenses.runAmortizationNow",
+    ]) expect([...forward], id).toContain(id);
+    // A public ACTION is a seed (ruling A), not only a mutation.
+    expect(g.symbols.get("prepaidExpenses.runAmortizationNow")?.kind).toBe("publicAction");
+    // The false positive: `lock` named `reopen()` in a comment.
+    expect(edge("accountingPeriods.lock", "accountingPeriods.reopen")).toBe(false);
+    expect([...forward]).not.toContain("accountingPeriods.lock");
+  }, REAL_TREE_BUDGET_MS);
+
+  test("BLIND SPOT 5: comment text is not a call (SCRUM-738)", () => {
+    // A body is sliced from its declaration to the NEXT declaration, so the next
+    // function's leading JSDoc lands in the previous symbol's body, and call/hook
+    // tokens were matched over raw text. A JSDoc naming a hook therefore produced
+    // a false money edge. Edge extraction now strips comments with a TypeScript
+    // aware pass; it must stay precise in BOTH directions: no edge from a comment,
+    // and no real call lost to a `//` or `/*` that is only text inside a literal.
+    const BT = "`";
+    const fixture = [
+      "export function foo(x: number) { return x; }",
+      "export function hookX() { return 0; }",
+      "export function runWith(h: unknown) { return h; }",
+      "export function awaitfoo() { return 0; }",
+      // (a) comments only. The JSDoc on nextOne is attributed to commentsOnly.
+      "export function commentsOnly() {",
+      "  // calls foo() and hookX here",
+      "  /** hookX and foo() in a block */",
+      "  return 1; // trailing foo() hookX",
+      "}",
+      "/**",
+      " * Leading JSDoc of the NEXT declaration: names `hookX` and foo().",
+      " */",
+      "export function nextOne() { return 2; }",
+      // (b) real edges that sit beside a trailing comment on the same line.
+      "export function realCall() {",
+      "  const y = foo(1); // mentions runWith() only in a comment",
+      "  return y;",
+      "}",
+      "export function realHookValue() {",
+      "  runWith(hookX); /* trailing */",
+      "}",
+      "export function realHookConst() {",
+      "  const h = hookX; // trailing foo()",
+      "  return h;",
+      "}",
+      // Replacing a comment must not glue its neighbours: awaitfoo is NOT foo.
+      "export function gluing() {",
+      "  return await/**/foo(1);",
+      "}",
+      // (c) comment markers inside literals must not hide a following real call.
+      "export function dqString() {",
+      '  const s = "https://example.com"; foo(1);',
+      "  runWith(2);",
+      "}",
+      "export function sqString() {",
+      "  const s = 'http://x /* y'; foo(1);",
+      "  runWith(2);",
+      "}",
+      "export function templateText() {",
+      "  const t = " + BT + "a // b /* c" + BT + "; foo(1);",
+      "  runWith(2);",
+      "}",
+      "export function regexSlashes() {",
+      String.raw`  const r = /["']\/\//; foo(1);`,
+      "  runWith(2);",
+      "}",
+      "export function regexQuote() {",
+      String.raw`  const r = /"/; foo(1);`,
+      "  runWith(2);",
+      "}",
+      "export function regexBlockOpen() {",
+      String.raw`  const r = /a\/*b/; foo(1);`,
+      "  runWith(2);",
+      "}",
+      // (d) a call inside a template expression is still a call.
+      "export function templateCall() {",
+      "  return " + BT + "x ${foo()} y // z" + BT + ";",
+      "}",
+      "export function nestedTemplateCall() {",
+      "  return " + BT + "a ${" + BT + "b ${runWith(1)}" + BT + "} /* c" + BT + ";",
+      "}",
+    ].join("\n");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "census738-"));
+    try {
+      fs.writeFileSync(path.join(dir, "fx.ts"), fixture);
+      // (e) a JSDoc that is the LAST content of a file hangs off the EndOfFileToken.
+      fs.writeFileSync(
+        path.join(dir, "tail.ts"),
+        "export function foo() { return 0; }\nexport function bar() { return 1; }\n/** foo() */\n",
+      );
+      const g = buildGraph(dir);
+      const edgesOf = (n: string) => [...(g.edges.get(`fx.${n}`) ?? [])].sort();
+
+      // (a) comments create no edge, including the JSDoc the slicer mis-attributes.
+      expect(edgesOf("commentsOnly")).toEqual([]);
+      expect(edgesOf("nextOne")).toEqual([]);
+
+      // (b) real call / hook-as-value edges survive beside a trailing comment.
+      expect(edgesOf("realCall")).toEqual(["fx.foo"]);
+      expect(edgesOf("realHookValue")).toEqual(["fx.hookX", "fx.runWith"]);
+      expect(edgesOf("realHookConst")).toEqual(["fx.hookX"]);
+      expect(edgesOf("gluing")).toEqual(["fx.foo"]);
+
+      // (c) literals that merely contain `//` or `/*` lose nothing after them.
+      for (const n of ["dqString", "sqString", "templateText", "regexSlashes", "regexQuote", "regexBlockOpen"]) {
+        expect(edgesOf(n), n).toEqual(["fx.foo", "fx.runWith"]);
+      }
+
+      // (d) calls inside template expressions are still seen.
+      expect(edgesOf("templateCall")).toEqual(["fx.foo"]);
+      expect(edgesOf("nestedTemplateCall")).toEqual(["fx.runWith"]);
+
+      // (e) terminal JSDoc is comment text too: no edge, and the text is blanked.
+      expect([...(g.edges.get("tail.bar") ?? [])]).toEqual([]);
+      const tail = "export function bar() { return 1; }\n/** foo() */\n";
+      const blanked = stripComments(tail);
+      expect(blanked).toBe("export function bar() { return 1; }\n" + " ".repeat("/** foo() */".length) + "\n");
+      expect(blanked.length).toBe(tail.length);
+      expect(blanked.split("\n").length).toBe(tail.split("\n").length);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("BLIND SPOT 6: a factory-built hook is a real call (SCRUM-738 F1)", () => {
+    // `export const hookCommissionPaid = makeCommissionHook(...)` puts its only
+    // callee on the DECLARATION line, which edge extraction used to skip (it
+    // sliced from the line after). Comment-derived edges had hidden that. The
+    // declaration line's code after the first `=` is now read for `const`/`let`,
+    // minus the Convex builder call (`mutation(`) which would otherwise fuse the
+    // graph, and a call may carry a type-argument list (`make<T>(`).
+    const fixture = [
+      'export function makeHook(name: string) {',
+      '  return async (ctx: any) => { await ctx.db.insert("receivables", { name }); };',
+      '}',
+      'export function makeHook2<T>(opts: T) {',
+      '  return async (ctx: any) => { await ctx.db.insert("receipts" + "x", opts); await ctx.db.insert("deposits", {}); };',
+      '}',
+      'export function plain() { return 1; }',
+      'export function a() { return 1; }',
+      'export const mutation = customMutation(rawMutation);',
+      'export const hookA = makeHook("X");',
+      // A NESTED generic inside the type argument (`Id<"t">`), as the real
+      // reversal hooks in convex/accounting/workflowHooks.ts carry.
+      'export const hookB = makeHook2<{ k: Id<"t"> }>({',
+      '  k: "v",',
+      '});',
+      'export const pubA = mutation({',
+      '  handler: async (ctx: any) => { await hookA(ctx); },',
+      '});',
+      'export const pubB = mutation({',
+      '  handler: async (ctx: any) => { await hookB(ctx); },',
+      '});',
+      'export const pubNoCall = mutation({',
+      '  handler: async (ctx: any) => { return 1; },',
+      '});',
+      'export const pubGeneric = mutation<Args>({',
+      '  handler: async (ctx: any) => { return 1; },',
+      '});',
+      // A comparison is not a type-argument list: no edge to `a`.
+      'export const pubCompare = mutation({',
+      '  handler: async (ctx: any, b: number, c: (n: number) => number) => { return a < b && c(1); },',
+      '});',
+    ].join("\n");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "census738f1-"));
+    try {
+      fs.writeFileSync(path.join(dir, "fx6.ts"), fixture);
+      const g = buildGraph(dir);
+      const edgesOf = (n: string) => [...(g.edges.get(`fx6.${n}`) ?? [])].sort();
+
+      // The factory callee is on the declaration line only.
+      expect(edgesOf("hookA")).toEqual(["fx6.makeHook"]);
+      expect(edgesOf("hookB")).toEqual(["fx6.makeHook2"]);
+      // The builder call never becomes an edge, so the graph cannot fuse.
+      for (const n of ["pubNoCall", "pubGeneric"]) expect(edgesOf(n), n).toEqual([]);
+      expect(edgesOf("pubA")).toEqual(["fx6.hookA"]);
+      expect(edgesOf("pubB")).toEqual(["fx6.hookB"]);
+      // `a < b && c(` is a comparison, not `a<...>(`.
+      expect(edgesOf("pubCompare")).toEqual([]);
+
+      expect(g.sinks.has("fx6.makeHook")).toBe(true);
+      expect(g.sinks.has("fx6.makeHook2")).toBe(true);
+      const forward = censusForward(g);
+      expect(forward.has("fx6.pubA")).toBe(true);
+      expect(forward.has("fx6.pubB")).toBe(true);
+      expect(forward.has("fx6.pubNoCall")).toBe(false);
+      expect(forward.has("fx6.pubGeneric")).toBe(false);
+      expect(forward.has("fx6.pubCompare")).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // ── KNOWN GAPS (SCRUM-742). These two tests assert the gap EXISTS today, so
+  // they are deliberately written to BREAK the moment the analyzer is rewritten
+  // over the TypeScript AST and the gap closes. When they fail: that is the
+  // fix landing. Flip each `toEqual([])` to the control's expectation, rename the
+  // test, and delete the matching SCRUM-742 tripwire below. Neither shape is on a
+  // current money path; the tripwire test over the real tree enforces that.
+  const edgesIn = (file: string, fixture: string, name: string): string[] => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "census742-"));
+    try {
+      fs.writeFileSync(path.join(dir, `${file}.ts`), fixture);
+      const g = buildGraph(dir);
+      return [...(g.edges.get(`${file}.${name}`) ?? [])].sort();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("KNOWN GAP (SCRUM-742): a generic call whose type argument contains parentheses gets no edge", () => {
+    // `(?:<[^()]*>)?` cannot span the `(x: number)` inside the type argument.
+    const fixture = [
+      "export function make<T>(): number { return 1; }",
+      "export const hookGap = make<{ cb: (x: number) => void }>();",
+      // Control: the same call without parentheses in the type argument IS an edge.
+      'export const hookCtl = make<{ k: Id<"t"> }>();',
+    ].join("\n");
+    expect(edgesIn("fx742a", fixture, "hookCtl")).toEqual(["fx742a.make"]);
+    // MUST FLIP to ["fx742a.make"] when SCRUM-742 lands.
+    expect(edgesIn("fx742a", fixture, "hookGap")).toEqual([]);
+  });
+
+  test("KNOWN GAP (SCRUM-742): any call on a `function` declaration line (parameter default or one-line body) gets no edge", () => {
+    // Function declaration lines are not read for edges (only const/let are), so
+    // neither a parameter default nor a body that opens and closes on that line.
+    const fixture = [
+      "export function plain() { return 1; }",
+      "export function fnDefault(x = plain()) { return x; }",
+      "export function one() { return plain(); }",
+      // Control: the same call on a LATER line is an edge.
+      // (Multi-line: the declaration line itself is never read for `function`.)
+      "export function fnBody(x: number) {",
+      "  return plain() + x;",
+      "}",
+    ].join("\n");
+    expect(edgesIn("fx742b", fixture, "fnBody")).toEqual(["fx742b.plain"]);
+    // BOTH MUST FLIP to ["fx742b.plain"] when SCRUM-742 lands.
+    expect(edgesIn("fx742b", fixture, "fnDefault")).toEqual([]);
+    expect(edgesIn("fx742b", fixture, "one")).toEqual([]);
+  });
 });
 
 describe("SCRUM-313 economic command classification ratchet", () => {
-  const g = buildGraph(CONVEX_ROOT);
-  const forward = censusForward(g);
-  const reverse = censusReverse(g);
+  let g: ReturnType<typeof buildGraph>;
+  let forward: Set<string>;
+  let reverse: Set<string>;
+  beforeAll(() => {
+    g = realTreeGraph();
+    forward = censusForward(g);
+    reverse = censusReverse(g);
+  }, REAL_TREE_BUDGET_MS);
 
   test("the population is derived identically in both directions", () => {
     const onlyForward = [...forward].filter((x) => !reverse.has(x)).sort((a, b) => a.localeCompare(b));
     const onlyReverse = [...reverse].filter((x) => !forward.has(x)).sort((a, b) => a.localeCompare(b));
     expect(onlyForward).toEqual([]);
     expect(onlyReverse).toEqual([]);
+  });
+
+  test("no NON_ECONOMIC command reaches the outbox posting worker (SCRUM-743 review F1)", () => {
+    // `retryFailed` and `redriveScheduleEvents` were both labelled NON_ECONOMIC
+    // while scheduling `claimOutboxRow`, which posts. A NON_ECONOMIC label is a
+    // claim that no money moves, so it must never sit on a graph path to a worker
+    // that posts. Over-inclusive on purpose: a false hit costs one re-bucketing.
+    const POSTING_WORKERS = new Set([
+      "accountingOutbox.claimOutboxRow",
+      "accountingOutbox.postOutboxRow",
+      "accountingOutbox.drainEntries",
+      "accountingOutbox.drainPendingAccountingEvents",
+    ]);
+    const reaches = (from: string): boolean => {
+      const seen = new Set<string>([from]);
+      const queue = [from];
+      while (queue.length > 0) {
+        const id = queue.pop()!;
+        for (const next of g.edges.get(id) ?? []) {
+          if (POSTING_WORKERS.has(next)) return true;
+          if (!seen.has(next)) {
+            seen.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      return false;
+    };
+    // Controls: the walk must see the known STATE_GUARDED paths, and every named
+    // worker must still exist, so a rename cannot silently empty the check.
+    for (const worker of POSTING_WORKERS) expect(g.symbols.has(worker)).toBe(true);
+    expect(reaches("prepaidExpenses.redriveScheduleEvents")).toBe(true);
+    expect(reaches("accountingOutbox.retryFailed")).toBe(true);
+    const offenders = Object.entries(CLASSIFICATION)
+      .filter(([id, entry]) => entry.bucket === "NON_ECONOMIC" && forward.has(id) && reaches(id))
+      .map(([id]) => id)
+      .sort((a, b) => a.localeCompare(b));
+    expect(offenders).toEqual([]);
   });
 
   test("the population is exactly the classified set", () => {
@@ -265,17 +479,20 @@ describe("SCRUM-313 economic command classification ratchet", () => {
       .map(([id]) => id)
       .sort((a, b) => a.localeCompare(b));
     const population = [...forward].sort((a, b) => a.localeCompare(b));
-    // Both directions, so a NEW public financial writer fails here rather than
-    // entering the codebase unclassified, and a classification for a command
-    // that no longer exists fails too rather than rotting.
-    expect(population.filter((p) => !CLASSIFICATION[p])).toEqual([]);
-    expect(liveClassified.filter((c) => !forward.has(c))).toEqual([]);
-    expect(retired.filter((c) => forward.has(c))).toEqual([]);
-    // 116 → 117: `applications.repairQuoteEconomicsLineage` (TASK-DEAL-01).
-    // 117 → 119: `financeDealCosts.planCustodyHandler` and `financeDealCosts.setFeeCustody` (AF-80).
-    // Fee-template adoption is classified RETIRED and therefore excluded from
-    // the live population by construction; the live census currently remains 119.
-    expect(population.length).toBe(119);
+    // Set equality in both directions against the source scan (`forward`), never a
+    // count: a NEW public financial writer fails here rather than entering the
+    // codebase unclassified, and a classification for a command that no longer
+    // exists fails too rather than rotting. SCRUM-426 guardrail 4: the previous
+    // `toHaveLength(N)` pin was bumped by hand with every command (about 20 times)
+    // and added nothing these two diffs do not already prove.
+    const unclassified = population.filter((p) => !CLASSIFICATION[p]);
+    const staleClassifications = liveClassified.filter((c) => !forward.has(c));
+    expect(unclassified, "discovered in source but not classified").toEqual([]);
+    expect(staleClassifications, "classified live but no longer discovered in source").toEqual([]);
+    expect(retired.filter((c) => forward.has(c)), "classified RETIRED but still discovered").toEqual([]);
+    // Non-vacuity: an empty scan must not pass as an empty classification.
+    expect(population.length).toBeGreaterThan(0);
+    expect(liveClassified.length).toBeGreaterThan(0);
   });
 
   test("every entry carries exactly one bucket and a stated mechanism", () => {
@@ -287,26 +504,13 @@ describe("SCRUM-313 economic command classification ratchet", () => {
   });
 
   test("every IDENTITY_GUARDED command actually carries identity", () => {
-    // The bucket is a claim about the source. A command may satisfy it through
-    // runWithIdempotency OR a documented equivalent, so the exceptions are named
-    // explicitly rather than the assertion being weakened for everyone.
-    const ALTERNATE_MECHANISM = new Set(["vehicles.importBulk"]);
-    const liars: string[] = [];
-    for (const [id, entry] of Object.entries(CLASSIFICATION)) {
-      if (entry.bucket !== "IDENTITY_GUARDED") continue;
-      if (ALTERNATE_MECHANISM.has(id)) continue;
-      const sym = g.symbols.get(id);
-      if (!sym || !hasCommandIdentity(sym.body)) liars.push(id);
-    }
-    expect(liars).toEqual([]);
+    expect(commandsMissingIdentity(CONVEX_ROOT, CLASSIFICATION, g.symbols)).toEqual([]);
   });
 
+  test("finance accounting operations retain concrete call graph edges", () => expectFinanceAccountingEdges(g));
   test("no public mutation mints an id and posts without an explicit classification", () => {
-    // The safety property, stated as the thing that actually hurts: a command
-    // that creates a row and posts an accounting event keyed on that row's fresh
-    // id is blind to its own retry. Every such command must be consciously
-    // classified — over-inclusion is intended, since a false positive costs one
-    // line here and a false negative duplicates money.
+    // A fresh row ID cannot identify a retry of the command that minted it.
+    // Classify every such posting, favoring false positives over duplicate money.
     const unclassified: string[] = [];
     for (const id of forward) {
       if (!mintsAndPostsTransitively(g, id)) continue;
@@ -323,5 +527,29 @@ describe("SCRUM-313 economic command classification ratchet", () => {
     ];
     for (const id of MANIFEST_SAMPLE) expect([...forward], id).toContain(id);
     expect(forward.size).toBeGreaterThan(31);
+  });
+
+  test("factory-built reversal and commission hooks keep their real edges and reach a sink (SCRUM-738 N1)", () => {
+    // The real `export const hookX = makeY<{ ... Id<"t"> ... }>({` declarations
+    // in the commission adapter. If the declaration-line read or the type-argument
+    // pattern regressed, these hooks would lose their only edge.
+    const H = "accounting/workflow/commissionPosting";
+    const R = "accounting/workflow/reversal";
+    expect(g.edges.get(H + ".hookCommissionReversed")).toContain(R + ".makeReversalHook");
+    expect(g.edges.get(H + ".hookCommissionPaid")).toContain(H + ".makeCommissionHook");
+    const reachesSink = (start: string): boolean => {
+      const seen = new Set([start]);
+      const stack = [start];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (g.sinks.has(cur)) return true;
+        for (const n of g.edges.get(cur) ?? []) {
+          if (!seen.has(n)) { seen.add(n); stack.push(n); }
+        }
+      }
+      return false;
+    };
+    expect(reachesSink(`${H}.hookCommissionPaid`)).toBe(true);
+    expect(reachesSink(`${H}.reverseCommissionForSale`)).toBe(true);
   });
 });

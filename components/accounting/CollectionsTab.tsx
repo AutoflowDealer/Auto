@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { format } from "date-fns";
 import {
@@ -22,12 +22,14 @@ import { Doc, Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { dateInputToUtcMs, todayDateInput, daysFromTodayDateInput } from "@/lib/dateInput";
 import { useOrg } from "@/components/providers/OrgProvider";
+import { isChosenMethod } from "@/components/payments/paymentMethod";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCurrencyFormatter } from "@/hooks/useCurrencyFormatter";
 import { usePermissions } from "@/hooks/use-permissions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -48,10 +50,28 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { toast } from "@/components/ui/sonner";
+import { ReceiptBankSelect, useReceiptBankOptions } from "./ReceiptBankSelect";
+import { ClearChequeBankDialog } from "./ClearChequeBankDialog";
 import { CashDrawerPanel } from "./collections/CashDrawerPanel";
 import { PaymentLinksPanel } from "./collections/PaymentLinksPanel";
 import { InstallmentCalendar } from "./collections/InstallmentCalendar";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
+import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
+import { MoneySurfaceErrorBoundary } from "./MoneySurfaceErrorBoundary";
+import { isClearedChequeReturnDisabled } from "@/convex/utils/postDeliveryDoorContainment";
+import { isLegacyCollectionRefundDisabled } from "@/convex/utils/legacyCollectionRefundContainment";
+
+/** SCRUM-760: returning a cheque the bank already CLEARED is blocked server-side for the pilot. */
+const returnBlockedByPilot = (cheque: { status: string }) => cheque.status === "CLEARED" && isClearedChequeReturnDisabled();
+
+/**
+ * SCRUM-760 ruling 11: a refund against a collection receivable is blocked server-side for the pilot
+ * (`collections.requestApproval` / `respondToApproval` APPROVED). The screen does not offer the action and
+ * says why; the server refusal stays the guarantee. Rejecting a pending refund request stays offered.
+ */
+const REFUND_BLOCKED_KEY = "ServerError_LEGACY_COLLECTION_REFUND_PILOT_DISABLED" as const;
 
 type ReceivableRow = Doc<"receivables"> & {
   customerName: string;
@@ -62,6 +82,11 @@ type ChequeRow = Doc<"postDatedCheques"> & {
   customerName: string;
   vehicleLabel?: string;
   receivableTitle?: string;
+  /** SCRUM-447: the row has finance-company lineage; the drawer is named or unverified. */
+  isFinanceCompanyCheque?: boolean;
+  drawerName?: string | null;
+  /** SCRUM-724: status of the sale this cheque was written for. */
+  invoiceSaleStatus?: string;
 };
 
 type ApprovalRow = Doc<"collectionApprovalRequests"> & {
@@ -117,6 +142,7 @@ export function CollectionsTab() {
   const [approvalTarget, setApprovalTarget] = useState<{ receivable: ReceivableRow; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<ChequeRow | null>(null);
   const [returnTarget, setReturnTarget] = useState<ChequeRow | null>(null);
+  const [clearTarget, setClearTarget] = useState<ChequeRow | null>(null);
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [receivablesView, setReceivablesView] = useState<"list" | "calendar">("list");
 
@@ -162,38 +188,20 @@ export function CollectionsTab() {
   const reconciliations = useQuery(api.collections.listReconciliations, activeOrgId ? { orgId: activeOrgId } : "skip");
 
   const depositCheque = useMutation(api.collections.depositCheque);
-  const clearCheque = useMutation(api.collections.clearCheque);
   const respondApproval = useMutation(api.collections.respondToApproval);
   const reviewReconciliation = useMutation(api.collections.reviewCashierReconciliation);
   const commandId = useCommandIdentity();
-  const [busyChequeAction, setBusyChequeAction] = useState<{ id: string; action: "deposit" | "clear" } | null>(null);
+  const [busyChequeAction, setBusyChequeAction] = useState<{ id: string; action: "deposit" } | null>(null);
 
   if (!activeOrgId) return null;
 
-  async function runChequeAction(action: "deposit" | "clear", cheque: ChequeRow) {
-    const confirmed = window.confirm(
-      action === "deposit"
-        ? t("ConfirmChequeDeposit" as any)
-        : t("ConfirmChequeClear" as any)
-    );
+  async function runChequeAction(cheque: ChequeRow) {
+    const confirmed = window.confirm(t("ConfirmChequeDeposit" as any));
     if (!confirmed) return;
-    setBusyChequeAction({ id: cheque._id, action });
+    setBusyChequeAction({ id: cheque._id, action: "deposit" });
     try {
-      if (action === "deposit") {
-        await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id });
-        toast.success(t("CollectionToastChequeDeposited" as any));
-      } else {
-        // Clearing a cheque moves money, so it carries an identity that is
-        // stable per cheque across retries and retired only once it lands.
-        const intent = `clear-cheque:${cheque._id}`;
-        await clearCheque({
-          orgId: activeOrgId!,
-          chequeId: cheque._id,
-          idempotencyKey: commandId.for(intent),
-        });
-        commandId.retire(intent);
-        toast.success(t("CollectionToastChequeCleared" as any));
-      }
+      await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id });
+      toast.success(t("CollectionToastChequeDeposited" as any));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -215,7 +223,7 @@ export function CollectionsTab() {
       commandId.retire(intent);
       toast.success(status === "APPROVED" ? t("CollectionToastRequestApproved" as any) : t("CollectionToastRequestRejected" as any));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     }
   }
 
@@ -231,11 +239,11 @@ export function CollectionsTab() {
   return (
     <div className="h-full p-6 space-y-6">
       <div className="grid gap-3 md:grid-cols-5">
-        <Metric icon={Landmark} label={t("CollectionOutstanding" as any)} value={formatCurrency(summary?.totalOutstanding ?? 0)} />
-        <Metric icon={AlertTriangle} label={t("CollectionOverdue" as any)} value={formatCurrency(summary?.overdueOutstanding ?? 0)} tone="danger" />
-        <Metric icon={CalendarClock} label={t("CollectionDueToday" as any)} value={formatCurrency(summary?.dueToday ?? 0)} />
-        <Metric icon={HandCoins} label={t("CollectionCollectedToday" as any)} value={formatCurrency(summary?.collectedToday ?? 0)} tone="success" />
-        <Metric icon={FileCheck2} label={t("CollectionUpcomingCheques" as any)} value={formatCurrency(summary?.upcomingChequeTotal ?? 0)} />
+        <Metric icon={Landmark} label={t("CollectionOutstanding" as any)} value={formatCurrency(summary?.totalOutstanding ?? 0)} incomplete={summary?.incomplete?.receivables} />
+        <Metric icon={AlertTriangle} label={t("CollectionOverdue" as any)} value={formatCurrency(summary?.overdueOutstanding ?? 0)} tone="danger" incomplete={summary?.incomplete?.receivables} />
+        <Metric icon={CalendarClock} label={t("CollectionDueToday" as any)} value={formatCurrency(summary?.dueToday ?? 0)} incomplete={summary?.incomplete?.receivables} />
+        <Metric icon={HandCoins} label={t("CollectionCollectedToday" as any)} value={formatCurrency(summary?.collectedToday ?? 0)} tone="success" incomplete={summary?.incomplete?.collectedToday} net uncertain={summary?.paymentDateUncertain?.collectedToday} />
+        <Metric icon={FileCheck2} label={t("CollectionUpcomingCheques" as any)} value={formatCurrency(summary?.upcomingChequeTotal ?? 0)} incomplete={summary?.incomplete?.upcomingCheques} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -256,14 +264,16 @@ export function CollectionsTab() {
       </div>
 
       <Tabs defaultValue="receivables" className="space-y-4">
-        <TabsList className="bg-muted/50 border border-border">
+        {/* SCRUM-724: seven sub-tabs are ~650px wide; on a phone the strip scrolls
+            inside its own frame so Approvals (the refund queue) stays reachable. */}
+        <TabsList className="max-w-full justify-start overflow-x-auto bg-muted/50 border border-border">
           <TabsTrigger value="receivables">{t("Receivables" as any)}</TabsTrigger>
           <TabsTrigger value="cheques">{t("Cheques" as any)}</TabsTrigger>
           <TabsTrigger value="paymentLinks">{t("PaymentLinks" as any)}</TabsTrigger>
           <TabsTrigger value="cashDrawer">{t("CashDrawer" as any)}</TabsTrigger>
           <TabsTrigger value="payments">{t("Payments" as any)}</TabsTrigger>
           <TabsTrigger value="reports">{t("Reports" as any)}</TabsTrigger>
-          {canApprove && <TabsTrigger value="approvals">{t("Approvals" as any)}</TabsTrigger>}
+          {(canApprove || canManage) && <TabsTrigger value="approvals">{t("Approvals" as any)}</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="receivables" className="space-y-3">
@@ -297,6 +307,12 @@ export function CollectionsTab() {
               </Button>
             </div>
           </div>
+
+          {isLegacyCollectionRefundDisabled() && canManage && (
+            <p role="status" className="text-xs text-muted-foreground" data-testid="collection-refund-pilot-notice">
+              {t(REFUND_BLOCKED_KEY as any)}
+            </p>
+          )}
 
           {receivablesView === "calendar" ? (
             <InstallmentCalendar />
@@ -342,7 +358,7 @@ export function CollectionsTab() {
                           <Button aria-label={t("Reschedule" as any)} title={t("Reschedule" as any)} size="sm" variant="outline" onClick={() => setApprovalTarget({ receivable: row, type: "RESCHEDULE" })}>
                             <CalendarClock className="h-3.5 w-3.5" />
                           </Button>
-                          <Button aria-label={t("Refund" as any)} title={t("Refund" as any)} size="sm" variant="outline" onClick={() => setApprovalTarget({ receivable: row, type: "REFUND" })}>
+                          <Button aria-label={t((isLegacyCollectionRefundDisabled() ? REFUND_BLOCKED_KEY : "Refund") as any)} title={t((isLegacyCollectionRefundDisabled() ? REFUND_BLOCKED_KEY : "Refund") as any)} size="sm" variant="outline" disabled={isLegacyCollectionRefundDisabled()} onClick={() => setApprovalTarget({ receivable: row, type: "REFUND" })}>
                             <RotateCcw className="h-3.5 w-3.5" />
                           </Button>
                         </div>}
@@ -393,44 +409,72 @@ export function CollectionsTab() {
                       <TableCell>
                         <div className="font-medium">{cheque.customerName}</div>
                         <div className="text-xs text-muted-foreground">{cheque.receivableTitle || cheque.vehicleLabel || "-"}</div>
+                        {cheque.isFinanceCompanyCheque && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <Badge variant="outline">{t("FcChequeBadge" as any)}</Badge>
+                            <span className="text-xs text-muted-foreground">
+                              {cheque.drawerName ? (
+                                <DrawerLine template={t("FcDrawerLine" as any)} name={cheque.drawerName} />
+                              ) : (
+                                t("FcDrawerUnverified" as any)
+                              )}
+                            </span>
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>{cheque.bank}</TableCell>
                       <TableCell>{cheque.chequeNumber}</TableCell>
-                      <TableCell><StatusBadge status={cheque.status} /></TableCell>
+                      <TableCell>
+                        <StatusBadge status={cheque.status} />
+                        {cheque.invoiceSaleStatus === "CANCELLED" && (cheque.status === "HELD" || cheque.status === "DEPOSITED") && (
+                          <div className="text-xs text-muted-foreground">
+                            {t(cheque.status === "HELD" ? "RetainedCreditChequeCancelledHeld" : "RetainedCreditChequeBecomesCredit" as any)}
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right font-semibold">{formatCurrency(cheque.amount)}</TableCell>
                       <TableCell className="text-right">
                         {canManage && (() => {
                           const isDepositing = busyChequeAction?.id === cheque._id && busyChequeAction?.action === "deposit";
-                          const isClearing = busyChequeAction?.id === cheque._id && busyChequeAction?.action === "clear";
                           const isChequeBusy = busyChequeAction?.id === cheque._id;
                           return (
+                            <div className="flex flex-col items-end gap-1">
                             <div className="flex justify-end gap-1">
                               <Button
                                 size="sm"
                                 variant="outline"
                                 disabled={cheque.status !== "HELD" || isChequeBusy}
-                                onClick={() => runChequeAction("deposit", cheque)}
+                                onClick={() => runChequeAction(cheque)}
                               >
                                 {isDepositing && <Loader2 className="me-1 h-3.5 w-3.5 animate-spin" />}
                                 {t("Deposit" as any)}
                               </Button>
+                              {!cheque.isFinanceCompanyCheque && (
                               <Button
                                 size="sm"
                                 variant="outline"
                                 disabled={(cheque.status !== "HELD" && cheque.status !== "DEPOSITED") || isChequeBusy}
-                                onClick={() => runChequeAction("clear", cheque)}
+                                onClick={() => setClearTarget(cheque)}
                               >
-                                {isClearing && <Loader2 className="me-1 h-3.5 w-3.5 animate-spin" />}
                                 {t("Clear" as any)}
                               </Button>
+                              )}
+                              {!(cheque.isFinanceCompanyCheque && cheque.status === "CLEARED") && (
                               <Button
                                 size="sm"
                                 variant="outline"
-                                disabled={["REPLACED", "CANCELLED"].includes(cheque.status) || isChequeBusy}
+                                disabled={["RETURNED", "REPLACED", "CANCELLED"].includes(cheque.status) || isChequeBusy || returnBlockedByPilot(cheque)}
                                 onClick={() => setReturnTarget(cheque)}
                               >
                                 {t("Return" as any)}
                               </Button>
+                              )}
+                              {returnBlockedByPilot(cheque) && !cheque.isFinanceCompanyCheque && (
+                              <span className="text-xs text-muted-foreground" data-testid="cheque-return-pilot-disabled">
+                                {t("ServerError_CLEARED_CHEQUE_RETURN_PILOT_DISABLED" as any)}
+                              </span>
+                              )}
+                              {!cheque.isFinanceCompanyCheque && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -439,6 +483,13 @@ export function CollectionsTab() {
                               >
                                 {t("Replace" as any)}
                               </Button>
+                              )}
+                            </div>
+                            {cheque.isFinanceCompanyCheque && (
+                              <span className="text-xs text-muted-foreground">
+                                {t("FcHandledFromDeal" as any)}
+                              </span>
+                            )}
                             </div>
                           );
                         })()}
@@ -509,6 +560,7 @@ export function CollectionsTab() {
                 <div className="text-sm font-semibold text-foreground">{formatCurrency(dailyReport?.total ?? 0)}</div>
               </div>
               <MethodTotals totals={dailyReport?.totalsByMethod ?? {}} />
+              <IncompleteReportNotice incomplete={dailyReport?.incomplete} net uncertain={dailyReport?.paymentDateUncertain} />
             </ReportPanel>
 
             <ReportPanel title={t("UpcomingChequeReport" as any)}>
@@ -525,6 +577,7 @@ export function CollectionsTab() {
                   </div>
                 ))}
               </div>
+              <IncompleteReportNotice incomplete={chequeReport?.incomplete} />
             </ReportPanel>
           </div>
 
@@ -544,6 +597,7 @@ export function CollectionsTab() {
                 </div>
               ))}
             </div>
+            <IncompleteReportNotice incomplete={aging?.incomplete} />
           </ReportPanel>
 
           <ReportPanel title={t("CashierReconciliations" as any)}>
@@ -589,9 +643,12 @@ export function CollectionsTab() {
           </ReportPanel>
         </TabsContent>
 
-        {canApprove && (
+        {(canApprove || canManage) && (
           <TabsContent value="approvals">
-            <div className="rounded-md border border-border overflow-x-auto">
+            {/* SCRUM-724: the Approvals tab is shared. The collection-approval table is
+                approver-only; the refund queue serves approvers (decide) and finance
+                managers (pay out) under the default role templates. */}
+            {canApprove && <div className="rounded-md border border-border overflow-x-auto">
               <Table>
                 <TableHeader className="bg-muted/50">
                   <TableRow>
@@ -618,16 +675,32 @@ export function CollectionsTab() {
                         <TableCell className="text-right">{row.requestedAmount ? formatCurrency(row.requestedAmount) : "-"}</TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-1">
-                            <Button size="sm" variant="outline" onClick={() => decideApproval(row, "APPROVED")}>{t("Approve" as any)}</Button>
+                            <Button size="sm" variant="outline" disabled={row.requestType === "REFUND" && isLegacyCollectionRefundDisabled()} title={row.requestType === "REFUND" && isLegacyCollectionRefundDisabled() ? t(REFUND_BLOCKED_KEY as any) : undefined} onClick={() => decideApproval(row, "APPROVED")}>{t("Approve" as any)}</Button>
                             <Button size="sm" variant="outline" onClick={() => decideApproval(row, "REJECTED")}>{t("Reject" as any)}</Button>
                           </div>
+                          {row.requestType === "REFUND" && isLegacyCollectionRefundDisabled() && (
+                            <p className="mt-1 text-xs text-muted-foreground" data-testid="collection-refund-pilot-disabled">
+                              {t(REFUND_BLOCKED_KEY as any)}
+                            </p>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))
                   )}
                 </TableBody>
               </Table>
-            </div>
+            </div>}
+            <MoneySurfaceErrorBoundary
+              key={activeOrgId}
+              fallback={
+                <div role="alert" className="mt-4 rounded-md border border-border px-4 py-6 text-center text-sm text-destructive">
+                  {t("RetainedCreditRefundsLoadFailed")}
+                </div>
+              }
+            >
+              <RetainedCreditRefundsSection orgId={activeOrgId} canApprove={canApprove} canManage={canManage}
+                payoutAvailable={summary?.retainedCreditPayoutAvailable === true} />
+            </MoneySurfaceErrorBoundary>
           </TabsContent>
         )}
       </Tabs>
@@ -636,16 +709,38 @@ export function CollectionsTab() {
         <ReceivableDialog open={receivableDialog} onOpenChange={setReceivableDialog} />
         <PaymentDialog receivable={paymentTarget} onOpenChange={(open) => !open && setPaymentTarget(null)} />
         <ChequeDialog receivable={chequeTarget} onOpenChange={(open) => !open && setChequeTarget(null)} />
-        <ApprovalRequestDialog target={approvalTarget} onOpenChange={(open) => !open && setApprovalTarget(null)} />
+        <KeyedApprovalRequestDialog target={approvalTarget} onOpenChange={(open) => !open && setApprovalTarget(null)} />
         <ReplaceChequeDialog cheque={replaceTarget} onOpenChange={(open) => !open && setReplaceTarget(null)} />
-        <ReturnChequeDialog cheque={returnTarget} onOpenChange={(open) => !open && setReturnTarget(null)} />
+        <ReturnChequeDialog key={returnTarget?._id ?? "closed"} cheque={returnTarget}
+          onOpenChange={(open) => !open && setReturnTarget(null)} />
+        <ClearChequeBankDialog orgId={activeOrgId} chequeId={clearTarget?._id ?? null}
+          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""}
+          onClose={() => setClearTarget(null)}
+          onCleared={() => toast.success(t("CollectionToastChequeCleared" as any))} />
         <ReconciliationDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />
       </>}
     </div>
   );
 }
 
-function Metric({ icon: Icon, label, value, tone }: { icon: React.ComponentType<{ className?: string }>; label: string; value: string; tone?: "success" | "danger" }) {
+/**
+ * "Drawer: {name}" with the drawer name isolated. A finance company's name is
+ * free text (Latin in an Arabic screen, "Co." or "(Jordan)" endings): unisolated,
+ * its trailing punctuation reorders against the surrounding direction.
+ */
+function DrawerLine({ template, name }: { template: string; name: string }) {
+  const [before, after = ""] = template.split("{name}");
+  return (
+    <>
+      {before}
+      <bdi>{name}</bdi>
+      {after}
+    </>
+  );
+}
+
+function Metric({ icon: Icon, label, value, tone, incomplete, net, uncertain }: { icon: React.ComponentType<{ className?: string }>; label: string; value: string; tone?: "success" | "danger"; incomplete?: boolean; net?: boolean; uncertain?: boolean }) {
+  const { t } = useLanguage();
   const color = tone === "success" ? "text-emerald-600 dark:text-emerald-400" : tone === "danger" ? "text-rose-600 dark:text-rose-400" : "text-foreground";
   return (
     <div className="rounded-md border border-border bg-card p-3">
@@ -654,8 +749,23 @@ function Metric({ icon: Icon, label, value, tone }: { icon: React.ComponentType<
         {label}
       </div>
       <p className={`mt-2 text-lg font-semibold ${color}`}>{value}</p>
+      {/* SCRUM-265: a figure built from a capped read is never shown as exact. A figure that nets refunds
+          (`net`) can be hidden-refund overstated, so it is "partial", never "at least". */}
+      {/* SCRUM-264: a payment whose day the stored facts cannot name is left out, so the figure is partial in a way that is neither "at least" nor "at most". */}
+      {incomplete && <p role="status" className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">{t((uncertain ? "CollectionMetricDateUncertain" : net ? "CollectionMetricIncompleteNet" : "CollectionMetricIncomplete") as any)}</p>}
     </div>
   );
+}
+
+/**
+ * SCRUM-265: shown under a report whose backend read stopped at its row cap. `net` is for a report
+ * whose total subtracts refunds: the earliest rows were read, so a hidden refund makes the shown total
+ * too high as easily as a hidden receipt makes it too low.
+ */
+function IncompleteReportNotice({ incomplete, net, uncertain }: { incomplete?: boolean; net?: boolean; uncertain?: boolean }) {
+  const { t } = useLanguage();
+  if (!incomplete) return null;
+  return <p role="alert" className="text-xs font-medium text-amber-700 dark:text-amber-300">{t((uncertain ? "CollectionReportDateUncertain" : net ? "CollectionReportIncompleteNet" : "CollectionReportIncomplete") as any)}</p>;
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -935,11 +1045,21 @@ function PaymentDialog({ receivable, onOpenChange }: { receivable: ReceivableRow
   const [paymentDate, setPaymentDate] = useState(todayInput);
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
+  const [bankAccountId, setBankAccountId] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
+  const needsBank = method === "BANK_TRANSFER" || method === "CARD";
+  const bankOptions = useReceiptBankOptions(activeOrgId ?? undefined, needsBank && !!receivable, bankAccountId);
+
+  function handleOpenChange(open: boolean) {
+    // A new receipt must never inherit a bank; an uncertain retry keeps its original command.
+    if (!open && idempotencyKeyRef.current === null) setBankAccountId("");
+    onOpenChange(open);
+  }
 
   async function submit() {
     if (!activeOrgId || !receivable) return;
+    if (needsBank && !bankOptions.chosenOffered) return;
     setSubmitting(true);
     try {
       idempotencyKeyRef.current ??= `collection-payment:${crypto.randomUUID()}`;
@@ -948,6 +1068,7 @@ function PaymentDialog({ receivable, onOpenChange }: { receivable: ReceivableRow
         receivableId: receivable._id,
         amount: Number(amount),
         method: method as Doc<"collectionPayments">["method"],
+        ...(needsBank ? { bankAccountId: bankAccountId as Id<"bankAccounts"> } : {}),
         paymentDate: dateInputToMs(paymentDate),
         reference: reference || undefined,
         notes: notes || undefined,
@@ -957,17 +1078,18 @@ function PaymentDialog({ receivable, onOpenChange }: { receivable: ReceivableRow
       idempotencyKeyRef.current = null;
       onOpenChange(false);
       setAmount("");
+      setBankAccountId("");
       setReference("");
       setNotes("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Dialog open={!!receivable} onOpenChange={onOpenChange}>
+    <Dialog open={!!receivable} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("RecordPayment" as any)}</DialogTitle>
@@ -978,18 +1100,19 @@ function PaymentDialog({ receivable, onOpenChange }: { receivable: ReceivableRow
           <Select value={method} onValueChange={setMethod}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              {["CASH", "BANK_TRANSFER", "PAYMENT_LINK", "CARD", "OTHER"].map((value) => (
+              {["CASH", "BANK_TRANSFER", "CARD", "OTHER"].map((value) => (
                 <SelectItem key={value} value={value}>{collectionLabel(t, value)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
+          {needsBank && <ReceiptBankSelect value={bankAccountId} onChange={setBankAccountId} bankOptions={bankOptions} />}
           <Input type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} />
           <Input value={reference} onChange={(event) => setReference(event.target.value)} placeholder={t("Reference" as any)} />
           <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={t("NotesLabel" as any)} />
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
-          <Button onClick={submit} disabled={submitting || !amount}>{submitting ? t("Saving" as any) : t("Record" as any)}</Button>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>{t("Cancel" as any)}</Button>
+          <Button onClick={submit} disabled={submitting || !amount || (needsBank && !bankOptions.chosenOffered)}>{submitting ? t("Saving" as any) : t("Record" as any)}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1061,18 +1184,38 @@ function ChequeDialog({ receivable, onOpenChange }: { receivable: ReceivableRow 
 
 type DisbursementMethod = "CASH" | "BANK_TRANSFER" | "CHEQUE" | "CARD";
 
-function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable: ReceivableRow; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null; onOpenChange: (open: boolean) => void }) {
+type ApprovalTarget = { receivable: ReceivableRow; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null;
+
+/**
+ * SCRUM-469: keyed by the target so every open is a NEW intent. The dialog is
+ * permanently mounted, so without the key the refund method (and amount, reason,
+ * date) typed for one receivable survived Cancel into the next. The key returns
+ * to "closed" when the dialog closes, so reopening the same receivable is fresh too.
+ */
+export function KeyedApprovalRequestDialog({ target, onOpenChange }: { target: ApprovalTarget; onOpenChange: (open: boolean) => void }) {
+  return <ApprovalRequestDialog key={target ? `${target.receivable._id}:${target.type}` : "closed"} target={target} onOpenChange={onOpenChange} />;
+}
+
+export function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable: ReceivableRow; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null; onOpenChange: (open: boolean) => void }) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const requestApproval = useMutation(api.collections.requestApproval);
   const [amount, setAmount] = useState("");
   const [dueDate, setDueDate] = useState(todayInput);
-  const [disbursementMethod, setDisbursementMethod] = useState<DisbursementMethod>("CASH");
+  // SCRUM-469: a refund's method is chosen, never assumed - it picks the account
+  // the money is paid out of, and an unstated one used to be sent as CASH.
+  const [disbursementMethod, setDisbursementMethod] = useState<DisbursementMethod | undefined>(undefined);
+  const [refundBankAccountId, setRefundBankAccountId] = useState("");
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const refundMethodMissing = target?.type === "REFUND" && !isChosenMethod(disbursementMethod);
+  const refundNeedsBank = target?.type === "REFUND" && isChosenMethod(disbursementMethod) && disbursementMethod !== "CASH";
+  const refundBankOptions = useReceiptBankOptions(activeOrgId ?? undefined, !!refundNeedsBank, refundBankAccountId);
 
   async function submit() {
     if (!activeOrgId || !target) return;
+    if (refundMethodMissing) return;
+    if (refundNeedsBank && !refundBankOptions.chosenOffered) return;
     setSubmitting(true);
     try {
       await requestApproval({
@@ -1082,15 +1225,17 @@ function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable:
         requestedAmount: target.type === "REFUND" ? Number(amount) : undefined,
         requestedDueDate: target.type === "RESCHEDULE" ? dateInputToMs(dueDate) : undefined,
         disbursementMethod: target.type === "REFUND" ? disbursementMethod : undefined,
+        bankAccountId: refundNeedsBank ? refundBankAccountId as Id<"bankAccounts"> : undefined,
         reason,
       });
       toast.success(t("CollectionToastApprovalSubmitted" as any));
       onOpenChange(false);
       setAmount("");
       setReason("");
-      setDisbursementMethod("CASH");
+      setDisbursementMethod(undefined);
+      setRefundBankAccountId("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     } finally {
       setSubmitting(false);
     }
@@ -1114,9 +1259,9 @@ function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable:
           {target?.type === "REFUND" && (
             <>
               <Input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={t("RefundAmount" as any)} />
-              <Select value={disbursementMethod} onValueChange={(v) => setDisbursementMethod(v as DisbursementMethod)}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t("PaymentMethodLabel" as any)} />
+              <Select value={disbursementMethod ?? ""} onValueChange={(v) => setDisbursementMethod(v as DisbursementMethod)}>
+                <SelectTrigger aria-label={t("PaymentMethodLabel" as any)}>
+                  <SelectValue placeholder={t("RefundChooseMethod" as any)} />
                 </SelectTrigger>
                 <SelectContent>
                   {(Object.keys(disbursementLabels) as DisbursementMethod[]).map((method) => (
@@ -1124,6 +1269,10 @@ function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable:
                   ))}
                 </SelectContent>
               </Select>
+              {refundNeedsBank && <ReceiptBankSelect value={refundBankAccountId} onChange={setRefundBankAccountId} bankOptions={refundBankOptions} />}
+              {refundMethodMissing && (
+                <p className="text-sm font-medium text-destructive" role="status">{t("RefundMethodRequired" as any)}</p>
+              )}
             </>
           )}
           {target?.type === "RESCHEDULE" && <Input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />}
@@ -1131,7 +1280,7 @@ function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable:
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
-          <Button onClick={submit} disabled={submitting || !reason || (target?.type === "REFUND" && !amount)}>{submitting ? t("Submitting" as any) : t("Submit" as any)}</Button>
+          <Button onClick={submit} disabled={submitting || !reason || (target?.type === "REFUND" && !amount) || refundMethodMissing || (refundNeedsBank && !refundBankOptions.chosenOffered)}>{submitting ? t("Submitting" as any) : t("Submit" as any)}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1145,11 +1294,20 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
   const returnClearedCheque = useMutation(api.collections.returnClearedCheque);
   const [reason, setReason] = useState("");
   const [bankFeeMinor, setBankFeeMinor] = useState("");
+  const [bankFeeBankAccountId, setBankFeeBankAccountId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [uncertainReturn, setUncertainReturn] = useState(false);
+  const [attemptedFeeBankName, setAttemptedFeeBankName] = useState("");
   const idempotencyKeyRef = useRef<string | null>(null);
+  const feeNeedsBank = cheque?.status === "CLEARED" && Number(bankFeeMinor) > 0;
+  const feeBankOptions = useReceiptBankOptions(activeOrgId ?? undefined, feeNeedsBank, bankFeeBankAccountId);
 
   async function submit() {
     if (!activeOrgId || !cheque) return;
+    if (feeNeedsBank && !uncertainReturn && !feeBankOptions.chosenOffered) return;
+    if (feeNeedsBank && !uncertainReturn) {
+      setAttemptedFeeBankName(feeBankOptions.banks?.find((bank) => bank._id === bankFeeBankAccountId)?.name ?? bankFeeBankAccountId);
+    }
     setSubmitting(true);
     try {
       if (cheque.status === "CLEARED") {
@@ -1159,9 +1317,12 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
           chequeId: cheque._id,
           returnReason: reason || undefined,
           bankFeeMinor: bankFeeMinor ? Number(bankFeeMinor) : undefined,
+          bankFeeBankAccountId: feeNeedsBank ? bankFeeBankAccountId as Id<"bankAccounts"> : undefined,
           idempotencyKey: idempotencyKeyRef.current,
         });
         idempotencyKeyRef.current = null;
+        setUncertainReturn(false);
+        setAttemptedFeeBankName("");
       } else {
         await returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined });
       }
@@ -1169,8 +1330,19 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
       onOpenChange(false);
       setReason("");
       setBankFeeMinor("");
+      setBankFeeBankAccountId("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      // A server refusal rolled back. A transport error might follow a commit.
+      if (isConvexError(error)) {
+        idempotencyKeyRef.current = null;
+        setUncertainReturn(false);
+        setAttemptedFeeBankName("");
+      } else {
+        // The server may have committed before the response was lost. Keep
+        // every keyed economic input fixed while retrying the original command.
+        if (cheque.status === "CLEARED") setUncertainReturn(true);
+      }
+      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
     } finally {
       setSubmitting(false);
     }
@@ -1188,28 +1360,46 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
             {t("ReturnClearedChequeWarning" as any)}
           </div>
         )}
-        <Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder={t("ReturnReason" as any)} />
+        <Textarea value={reason} onChange={(event) => setReason(event.target.value)}
+          disabled={submitting || uncertainReturn} placeholder={t("ReturnReason" as any)} />
         {cheque?.status === "CLEARED" && (
-          <Input
-            type="number"
-            min="0"
-            step="1"
-            value={bankFeeMinor}
-            onChange={(event) => setBankFeeMinor(event.target.value)}
-            placeholder={t("BankFeeMinorOptional" as any)}
-          />
+          <div className="space-y-2">
+            <Label htmlFor="cheque-return-fee-amount">{t("BankFeeMinorOptional" as any)}</Label>
+            <Input
+              id="cheque-return-fee-amount"
+              type="number"
+              min="0"
+              step="1"
+              value={bankFeeMinor}
+              onChange={(event) => setBankFeeMinor(event.target.value)}
+              disabled={submitting || uncertainReturn}
+              placeholder={t("BankFeeMinorOptional" as any)}
+            />
+          </div>
         )}
+        {feeNeedsBank && <div className="space-y-2">
+          <Label htmlFor="cheque-return-fee-bank">{t("ChequeReturnFeeBank" as any)}</Label>
+          <ReceiptBankSelect id="cheque-return-fee-bank" ariaLabel={t("ChequeReturnFeeBank" as any)} value={bankFeeBankAccountId}
+            onChange={setBankFeeBankAccountId} bankOptions={feeBankOptions} disabled={submitting || uncertainReturn} />
+        </div>}
+        {uncertainReturn && <p role="status" className="text-xs text-muted-foreground">
+          {t("ChequeReturnRetrySameDetails" as any)} {feeNeedsBank && <bdi>{attemptedFeeBankName}</bdi>}
+        </p>}
         <DialogFooter>
           <Button
             variant="outline"
             onClick={() => {
               idempotencyKeyRef.current = null;
+              setUncertainReturn(false);
+              setAttemptedFeeBankName("");
               onOpenChange(false);
             }}
           >
             {t("Cancel" as any)}
           </Button>
-          <Button onClick={submit} disabled={submitting}>{submitting ? t("Saving" as any) : t("Return" as any)}</Button>
+          <Button onClick={submit} disabled={submitting || (feeNeedsBank && !uncertainReturn && !feeBankOptions.chosenOffered)}>
+            {submitting ? t("Saving" as any) : t("Return" as any)}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -1287,6 +1477,17 @@ function ReconciliationDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   );
   const formatCurrency = useCurrencyFormatter();
 
+  let draftDescription: React.ReactNode = t("LoadingExpectedCash" as any);
+  if (draft?.complete) {
+    draftDescription = interpolate(t("CashierReconciliationDraftDesc" as any), { count: draft.paymentCount, amount: formatCurrency(draft.expectedCash) });
+  } else if (draft) {
+    draftDescription = (
+      <span role="alert" className="font-medium text-destructive">
+        {t((draft.reason === "DATE_UNCERTAIN" ? "CashierReconciliationDateUncertain" : "CashierReconciliationIncomplete") as any)}
+      </span>
+    );
+  }
+
   async function submit() {
     if (!activeOrgId) return;
     setSubmitting(true);
@@ -1316,7 +1517,7 @@ function ReconciliationDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("CashierReconciliation" as any)}</DialogTitle>
-          <DialogDescription>{draft ? t("CashierReconciliationDraftDesc" as any).replace("{count}", String(draft.paymentCount)).replace("{amount}", formatCurrency(draft.expectedCash)) : t("LoadingExpectedCash" as any)}</DialogDescription>
+          <DialogDescription>{draftDescription}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
           <Input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} />
@@ -1325,7 +1526,7 @@ function ReconciliationDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
-          <Button onClick={submit} disabled={submitting || !countedCash}>{submitting ? t("Submitting" as any) : t("Submit" as any)}</Button>
+          <Button onClick={submit} disabled={submitting || !countedCash || draft?.complete !== true}>{submitting ? t("Submitting" as any) : t("Submit" as any)}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

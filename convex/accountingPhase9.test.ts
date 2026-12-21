@@ -10,9 +10,30 @@
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
+
+// SCRUM-1057 part 3 (owner ruling c26401): manual journals are available; the pilot switch no longer exists.
+// This suite runs against the shipped build with nothing mocked.
 import schema from "./schema";
-import { settleOutbox, makeDue } from "../test-utils/outboxWork";
+import {
+  settleOutbox, makeDue, outboxRows, quiesceScheduler, settleScheduledOnly, withFrozenScheduler,
+} from "../test-utils/outboxWork";
 import { api, internal } from "./_generated/api";
+import { insertReceiptBank } from "../test-utils/financedDealFixture";
+
+// SCRUM-760: this suite drives the cleared-cheque return, which the narrow pilot blocks by default.
+// It exercises the behaviour that returns when the door is activated, so the block is off here.
+// The shipped state is asserted in convex/postDeliveryDoorContainment.test.ts.
+vi.mock("./utils/postDeliveryDoorContainment", async (importOriginal) =>
+  (await import("../test-utils/postDeliveryDoorSwitches")).openPostDeliveryDoors(await importOriginal()));
+
+// SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
+// cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
+// itself is pinned with the real switch by convex/scrum802CashSaleContainment.test.ts, and the certification
+// files run with it on. The census in convex/scrum802OptOutCensus.test.ts allows only the files listed there.
+vi.mock("./utils/saleDebtContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils/saleDebtContainment")>()),
+  CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED: false,
+}));
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -24,7 +45,7 @@ const MODULE_GLOB = import.meta.glob("./**/*.*s");
 const FINANCE_PERMS = [
   "view:sales", "create:sales", "edit:sales",
   "view:expenses", "create:expenses", "edit:expenses",
-  "manage:finance", "view:finance",
+  "manage:finance", "view:finance", "view:cost_price",
   "view:commissions", "manage:commissions",
   "view:customers", "create:customers",
   "view:vehicles", "create:vehicles", "edit:vehicles",
@@ -81,8 +102,13 @@ async function seedDealer(tag = "p9", openPeriod = true) {
   const customerId = await t.run((ctx) =>
     ctx.db.insert("customers", { orgId, firstName: "Test", lastName: "Customer" })
   );
+  const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Cheque receipt bank", currency: "JOD", openingBalanceMinor: 0,
+    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
 
-  return { t, orgId, userId, roleId, period, asUser, customerId };
+  return { t, orgId, userId, roleId, period, asUser, customerId, bankAccountId };
 }
 
 /** Maps an event's journal lines to { accountCode -> { debit, credit } }. */
@@ -125,7 +151,7 @@ describe("Phase 9 — expense account mapping", () => {
   });
 
   test("bank-transfer expense stores method and credits Bank", async () => {
-    const { t, orgId, asUser } = await seedDealer("exp_method");
+    const { t, orgId, asUser, bankAccountId } = await seedDealer("exp_method");
 
     const expenseId = await asUser.mutation(api.expenses.create, { idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -135,6 +161,7 @@ describe("Phase 9 — expense account mapping", () => {
       category: "REPAIR",
       status: "PAID",
       paymentMethod: "BANK_TRANSFER",
+      bankAccountId,
     });
 
     const event = await eventForSource(asUser, orgId, "expenses", expenseId.toString());
@@ -155,8 +182,22 @@ describe("Phase 9 — expense account mapping", () => {
 
 describe("Phase 9 — supplier payable payment method", () => {
   test("markPaid stores bank-transfer method and credits Bank", async () => {
-    const { t, orgId, userId, asUser } = await seedDealer("supplier_method");
+    const { t, orgId, userId, asUser, bankAccountId } = await seedDealer("supplier_method");
     const now = Date.now();
+    const supplierId = await t.run((ctx) =>
+      ctx.db.insert("suppliers", {
+        orgId,
+        displayName: "Partner Dealer",
+        displayNameKey: "partner dealer",
+        status: "ACTIVE",
+        version: 1,
+        origin: "MANUAL",
+        createdBy: userId,
+        createdAt: now,
+        updatedBy: userId,
+        updatedAt: now,
+      })
+    );
     const vehicleId = await t.run((ctx) =>
       ctx.db.insert("vehicles", {
         orgId,
@@ -170,6 +211,8 @@ describe("Phase 9 — supplier payable payment method", () => {
         transmission: "Automatic",
         sellingPrice: 16_000,
         sourceType: "SOURCED",
+        sourcedFromName: "Partner Dealer",
+        sourcedSupplierId: supplierId,
         sourceCost: 12_000,
         status: "SOLD",
       })
@@ -179,6 +222,7 @@ describe("Phase 9 — supplier payable payment method", () => {
         orgId,
         vehicleId,
         sourcedFromName: "Partner Dealer",
+        supplierId,
         amountDue: 12_000,
         currency: "JOD",
         status: "PENDING",
@@ -192,6 +236,7 @@ describe("Phase 9 — supplier payable payment method", () => {
       orgId,
       payableId,
       paymentMethod: "BANK_TRANSFER",
+      bankAccountId,
       idempotencyKey: "supplier_bank_transfer_1",
     });
 
@@ -346,9 +391,10 @@ describe("Phase 9 — accounting outbox", () => {
     });
 
     // The org works through the year normally, opening one month at a time.
-    // Every open schedules an ORG-WIDE drain, which reaches the December entry
-    // even though December is nowhere near being open. The entry is not broken
-    // and nothing about it failed — it is simply waiting for its own period.
+    // Once parked, the December entry is invisible to the cron and to the
+    // generic drains every open schedules. Each open wakes only parked rows
+    // dated inside the period it opened, so the entry is never reached and
+    // never charged an attempt — it is simply waiting for its own period.
     for (let month = 0; month < 10; month++) {
       await asUser.mutation(api.accountingPeriods.create, {
         orgId,
@@ -367,20 +413,33 @@ describe("Phase 9 — accounting outbox", () => {
     const failed = await asUser.query(api.accountingOutbox.listPending, { orgId, status: "FAILED" });
     expect(failed).toHaveLength(0);
 
-    // December finally opens — the entry must still be drainable and post.
-    await asUser.mutation(api.accountingPeriods.create, {
-      orgId, fiscalYear, periodNumber: 12,
-      startDate: Date.UTC(fiscalYear, 11, 1),
-      endDate: Date.UTC(fiscalYear, 11, 31, 23, 59, 59, 999),
+    // Ten unrelated opens spent nothing: still pending, zero attempts, parked.
+    const waiting = await outboxRows(t, orgId);
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0].status).toBe("PENDING");
+    expect(waiting[0].attempts).toBe(0);
+    expect(waiting[0].dispatchState).toBe("PERIOD_HELD");
+
+    // December finally opens. Only the wake that `open` itself scheduled may
+    // release the entry: no cron or test-supplied drain. The generic drain
+    // scheduled by open itself skips parked rows.
+    // The opens run under the frozen scheduler so the wake is drainable.
+    await quiesceScheduler(t);
+    await withFrozenScheduler(async () => {
+      await asUser.mutation(api.accountingPeriods.create, {
+        orgId, fiscalYear, periodNumber: 12,
+        startDate: Date.UTC(fiscalYear, 11, 1),
+        endDate: Date.UTC(fiscalYear, 11, 31, 23, 59, 59, 999),
+      });
+      const allPeriods = await asUser.query(api.accountingPeriods.list, { orgId });
+      const december = allPeriods.find((p) => p.periodNumber === 12)!;
+      await asUser.mutation(api.accountingPeriods.open, { orgId, periodId: december._id });
+      await settleScheduledOnly(t, orgId);
     });
-    const allPeriods = await asUser.query(api.accountingPeriods.list, { orgId });
-    const december = allPeriods.find((p) => p.periodNumber === 12)!;
-    await asUser.mutation(api.accountingPeriods.open, { orgId, periodId: december._id });
-    await makeDue(t, orgId);
-    await settleOutbox(t, orgId);
 
     const posted = await eventForSource(asUser, orgId, "expenses", decemberExpenseId.toString());
     expect(posted?.status).toBe("POSTED");
+    expect(await outboxRows(t, orgId)).toHaveLength(1);
   });
 
   test("retryFailed resets a FAILED event back to PENDING for another drain attempt", async () => {
@@ -436,29 +495,46 @@ describe("Phase 9 — accounting outbox", () => {
 describe("Phase 9 — idempotency fingerprint", () => {
   test("reusing an idempotency key with a different payload is rejected", async () => {
     const { orgId, asUser, customerId } = await seedDealer("idem");
-
-    await asUser.mutation(api.paymentIntents.create, {
-      orgId, customerId, amountMinor: 1000, currency: "JOD", provider: "tap",
-      idempotencyKey: "reused_key_1",
+    // SCRUM-571 S1: an intent needs a target document, sized above 999_999.
+    const receivableDocumentId = await asUser.mutation(internal.subledger.createReceivable, {
+      orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
+      sourceType: "test_intent", sourceId: "idem_receivable",
+      originalAmountMinor: 2_000_000, currency: "JOD",
+      issueDate: Date.now(), dueDate: Date.now(),
     });
 
-    await expect(
-      asUser.mutation(api.paymentIntents.create, {
-        orgId, customerId, amountMinor: 999999, currency: "JOD", provider: "tap",
-        idempotencyKey: "reused_key_1",
-      })
-    ).rejects.toThrow(/different request content/i);
+    // D-20: create is shut for every request, so the idempotency fingerprint on
+    // paymentIntents.create is no longer reachable; both calls are refused and
+    // neither leaves an idempotency record.
+    for (const amountMinor of [1000, 999999]) {
+      await expect(
+        asUser.mutation(api.paymentIntents.create, {
+          orgId, customerId, receivableDocumentId, amountMinor, currency: "JOD", provider: "tap",
+          idempotencyKey: "reused_key_1",
+        })
+      ).rejects.toMatchObject({ data: { code: "PAYMENT_LINKS_DISABLED" } });
+    }
   });
 
-  test("same key with identical payload still returns the prior result", async () => {
+  // D-20: replay of a prior result is retired with the pilot; a replayed key is refused too.
+  test("same key with identical payload is still refused while payment links are shut", async () => {
     const { orgId, asUser, customerId } = await seedDealer("idem2");
+    const receivableDocumentId = await asUser.mutation(internal.subledger.createReceivable, {
+      orgId, documentType: "INVOICE", payerType: "CUSTOMER", customerId,
+      sourceType: "test_intent", sourceId: "idem2_receivable",
+      originalAmountMinor: 2_000_000, currency: "JOD",
+      issueDate: Date.now(), dueDate: Date.now(),
+    });
     const args = {
-      orgId, customerId, amountMinor: 5000, currency: "JOD", provider: "tap",
+      orgId, customerId, receivableDocumentId, amountMinor: 5000, currency: "JOD", provider: "tap",
       idempotencyKey: "stable_key_1",
     } as const;
-    const a = await asUser.mutation(api.paymentIntents.create, args);
-    const b = await asUser.mutation(api.paymentIntents.create, args);
-    expect(b).toEqual(a);
+    await expect(asUser.mutation(api.paymentIntents.create, args)).rejects.toMatchObject({
+      data: { code: "PAYMENT_LINKS_DISABLED" },
+    });
+    await expect(asUser.mutation(api.paymentIntents.create, args)).rejects.toMatchObject({
+      data: { code: "PAYMENT_LINKS_DISABLED" },
+    });
   });
 });
 
@@ -524,7 +600,7 @@ describe("Phase 9 — manual journal reviewer authority", () => {
 
 describe("Phase 9 — cheque GL posting", () => {
   test("clearing a cheque posts DR Bank / CR AR, and return-after-clearing reverses it", async () => {
-    const { orgId, asUser, customerId } = await seedDealer("chq");
+    const { orgId, asUser, customerId, bankAccountId } = await seedDealer("chq");
 
     const receivableId = await asUser.mutation(api.collections.createReceivable, {
       idempotencyKey: crypto.randomUUID(),
@@ -538,7 +614,7 @@ describe("Phase 9 — cheque GL posting", () => {
     });
 
     const paymentId = await asUser.mutation(api.collections.clearCheque, {
-      orgId, chequeId, idempotencyKey: `clear_${chequeId}`,
+      orgId, chequeId, bankAccountId, idempotencyKey: `clear_${chequeId}`,
     });
 
     // Clearing posted a COLLECTION_PAYMENT to the GL (DR Bank 1110 / CR AR 1200).
@@ -551,6 +627,7 @@ describe("Phase 9 — cheque GL posting", () => {
     // Return after clearing reverses the clearing event and posts the bank fee.
     await asUser.mutation(api.collections.returnClearedCheque, {
       orgId, chequeId, returnReason: "NSF", bankFeeMinor: 5000,
+      bankFeeBankAccountId: bankAccountId,
       idempotencyKey: `return_${chequeId}`,
     });
 
@@ -591,6 +668,8 @@ describe("Phase 9 — finance disbursement receipt", () => {
       ctx.db.insert("financeApplications", {
         orgId, customerId, vehicleId, companyId: financeCompanyId,
         quoteId, salespersonId: userId, status: "CLOSED",
+        // SCRUM-447 B1: confirming consumes a registered tender.
+        expectedPaymentMethod: "BANK_TRANSFER", expectedPaymentDate: Date.now(),
         createdAt: Date.now(), updatedAt: Date.now(),
       })
     );
@@ -610,6 +689,8 @@ describe("Phase 9 — finance disbursement receipt", () => {
     await asUser.mutation(api.applications.confirmDisbursement, {
       orgId, applicationId: appId, disbursedAmountMinor: 10_000_000,
       idempotencyKey: "disb_gl_1",
+      // SCRUM-54: a BANK_TRANSFER receipt names the physical bank (JOD, the receivable's currency).
+      bankAccountId: await insertReceiptBank({ t, orgId, owner: { userId } }),
     });
 
     const event = await eventForSource(asUser, orgId, "financeApplications", `disbursement_${appId}`);
@@ -684,7 +765,7 @@ describe("Phase 9 — commission payment GL posting", () => {
   });
 
   test("markCommissionPaid stores bank-transfer method and credits Bank", async () => {
-    const { t, orgId, asUser, customerId, userId } = await seedDealer("comm_method");
+    const { t, orgId, asUser, customerId, userId, bankAccountId } = await seedDealer("comm_method");
 
     const vehicleId = await t.run((ctx) =>
       ctx.db.insert("vehicles", {
@@ -720,11 +801,13 @@ describe("Phase 9 — commission payment GL posting", () => {
       orgId,
       saleId,
       paymentMethod: "BANK_TRANSFER",
+      bankAccountId,
       idempotencyKey: "comm_method_paid_1",
     });
 
     const event = await eventForSource(asUser, orgId, "sales", `commission_paid_${saleId}`);
     expect((event.payload as { paymentMethod?: string }).paymentMethod).toBe("BANK_TRANSFER");
+    expect((event.payload as { bankAccountId?: string }).bankAccountId).toBe(bankAccountId);
     const byCode = await journalByCode(asUser, orgId, event.journalEntryId);
     expect(byCode["2300"]?.debit).toBe(700_000);
     expect(byCode["1110"]?.credit).toBe(700_000);
@@ -733,6 +816,13 @@ describe("Phase 9 — commission payment GL posting", () => {
     await t.run(async (ctx) => {
       const sale = await ctx.db.get(saleId);
       expect(sale?.commissionPaymentMethod).toBe("BANK_TRANSFER");
+      expect(sale?.commissionBankAccountId).toBe(bankAccountId);
+      const lines = await ctx.db.query("journalLines")
+        .withIndex("by_journal_entry", (q) => q.eq("journalEntryId", event.journalEntryId))
+        .collect();
+      expect(lines.filter((line) => line.bankAccountId === bankAccountId)).toEqual([
+        expect.objectContaining({ creditMinor: 700_000 }),
+      ]);
     });
   });
 });
@@ -740,7 +830,7 @@ describe("Phase 9 — commission payment GL posting", () => {
 // ─── Payment-link settlement must never discard a confirmed payment ──────────
 
 describe("payment intent settlement clamping", () => {
-  test("settles even when the receivable was partly paid through another channel", async () => {
+  test("a capture on a partly-paid receivable is held without throwing while the pilot is shut", async () => {
     const { t, orgId, asUser, customerId, userId } = await seedDealer("clamp");
 
     // A 1,000.000 JOD receivable, and a payment link raised for the full amount.
@@ -764,15 +854,15 @@ describe("payment intent settlement clamping", () => {
       })
     );
 
-    const intentId = await asUser.mutation(api.paymentIntents.create, { idempotencyKey: crypto.randomUUID(),
-      orgId,
-      customerId,
-      amountMinor: 1_000_000,
-      currency: "JOD",
-      provider: "tap",
-      externalId: "tap_clamp_1",
-      receivableDocumentId,
-    });
+    // D-20: create is shut, so the pilot-era intent is seeded directly.
+    const intentId = await t.run((ctx) =>
+      ctx.db.insert("paymentIntents", {
+        orgId, customerId, receivableDocumentId, amountMinor: 1_000_000, currency: "JOD",
+        provider: "tap", externalId: "tap_clamp_1", status: "PENDING",
+        idempotencyKey: crypto.randomUUID(), createdBy: userId,
+        createdAt: Date.now(), updatedAt: Date.now(),
+      })
+    );
 
     // The customer pays 600.000 in cash before the link settles, leaving only
     // 400.000 outstanding — less than the intent's amount.
@@ -793,20 +883,30 @@ describe("payment intent settlement clamping", () => {
     // The provider now confirms the link. This must not throw: a throw rolls
     // back the whole mutation, so a payment the provider has already taken
     // would be lost, and its retries would fail identically.
-    await t.mutation(internal.paymentIntents.settleByExternalId, {
+    // D-22: while the pilot is shut the capture is HELD instead of settled; the
+    // intent goes terminal CAPTURE_HELD, linked to the held row. The no-throw
+    // property (the funds-boundary rule) is what this test still proves.
+    const outcome = await t.mutation(internal.paymentIntents.settleByExternalId, {
       provider: "tap",
       externalId: "tap_clamp_1",
       amountMinor: 1_000_000,
       currency: "JOD",
       providerSignatureVerifiedAt: Date.now(),
     });
+    expect(outcome).toMatchObject({ kind: "HELD" });
 
     const intent = await t.run((ctx) => ctx.db.get(intentId));
-    expect(intent?.status).toBe("SETTLED");
-    // The canonical payment is recorded in full; only the allocation is clamped,
-    // so the extra 600.000 remains as an unapplied balance on the payment.
-    expect(intent?.canonicalPaymentId).toBeTruthy();
+    expect(intent?.status).toBe("CAPTURE_HELD");
+    expect(intent?.heldFundsId).toBe((outcome as { heldId?: unknown }).heldId);
+    expect(intent?.canonicalPaymentId).toBeUndefined();
   });
 });
 
 
+
+// RT11-DOORS: historical lifecycle mechanics with the pilot doors explicitly open.
+// Shipped-state refusals and controls live in rt11DoorContainment.test.ts.
+vi.mock("./utils/rt11DoorContainment", async (importOriginal) =>
+  (await import("../test-utils/rt11DoorSwitches")).openRt11Doors(
+    await importOriginal<typeof import("./utils/rt11DoorContainment")>()
+  ));

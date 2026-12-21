@@ -102,6 +102,12 @@ export const NOTIFICATION_TYPES = {
   "transaction.removed": { category: "finance", priority: "normal", criticalDefault: false },
   "deposit.created": { category: "finance", priority: "normal", criticalDefault: false },
   "deposit.released": { category: "finance", priority: "normal", criticalDefault: false },
+  // SCRUM-444: a salesperson asked the dealership to take a deposit. Urgent and
+  // criticalDefault because it is the ONLY signal that a customer is waiting
+  // for a manager or accountant to confirm receipt.
+  "depositRequest.created": { category: "finance", priority: "urgent", criticalDefault: true },
+  "depositRequest.confirmed": { category: "finance", priority: "normal", criticalDefault: false },
+  "depositRequest.rejected": { category: "finance", priority: "urgent", criticalDefault: true },
   "deposit.expired": { category: "finance", priority: "urgent", criticalDefault: true },
   "claim.updated": { category: "finance", priority: "normal", criticalDefault: false },
   "fixedAsset.changed": { category: "finance", priority: "normal", criticalDefault: false },
@@ -109,6 +115,10 @@ export const NOTIFICATION_TYPES = {
   "accounting.prepaidAmortizationFailed": { category: "finance", priority: "urgent", criticalDefault: true },
   "accounting.prepaidCorrectionRequested": { category: "finance", priority: "urgent", criticalDefault: true },
   "accounting.prepaidCorrectionDecided": { category: "finance", priority: "urgent", criticalDefault: true },
+  // SCRUM-869 S8: in-app only. The sweep inserts these rows itself and never fans out to email,
+  // WhatsApp or push, so `criticalDefault` (which only drives the email default) is false.
+  "accounting.supplierObligationDue": { category: "finance", priority: "normal", criticalDefault: false },
+  "accounting.supplierObligationOverdue": { category: "finance", priority: "urgent", criticalDefault: false },
   "partnerEquity.changed": { category: "finance", priority: "normal", criticalDefault: false },
   "approval.requested": { category: "finance", priority: "urgent", criticalDefault: true },
   "approval.responded": { category: "finance", priority: "urgent", criticalDefault: true },

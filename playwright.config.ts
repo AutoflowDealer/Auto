@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import {
+  EGRESS_CONTEXT_OPTIONS,
+  browserEgressLaunchOptions,
+} from "./scripts/intelligence/browserEgressLaunch.mjs";
 
 function loadEnvLocal(): void {
   const envFile = resolve(process.cwd(), ".env.local");
@@ -30,13 +34,21 @@ loadEnvLocal();
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
 
+// SCRUM-784: when the trusted workflow supplies the egress proxy, every browser
+// (including `browser.newContext()` ones that carry saved QA storageState) is
+// launched through it and service workers are blocked. BROWSER_EGRESS_REQUIRED=1
+// makes a missing proxy a config-load error rather than open egress.
+const egress = browserEgressLaunchOptions(process.env);
+
 export default defineConfig({
   testDir: "./playwright/tests",
+  // This new replay requires the attested, exact-role preview runner.
+  testIgnore: ["**/audit-role-access.spec.ts", "**/role-access.visual.spec.ts"],
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
-  reporter: process.env.CI ? [["html", { open: "never" }], ["list"]] : "list",
+  reporter: process.env.CI ? [["html", { open: "never" }], ["json", { outputFile: "playwright-json/results.json" }], ["list"]] : "list",
   timeout: 60_000,
   expect: {
     timeout: 15_000,
@@ -46,6 +58,7 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
+    ...(egress ? { launchOptions: egress, ...EGRESS_CONTEXT_OPTIONS } : {}),
   },
   projects: [
     {
@@ -74,5 +87,9 @@ export default defineConfig({
         timeout: 180_000,
         stdout: "pipe",
         stderr: "pipe",
+        // SCRUM-892: a local-backend job writes the self-hosted admin key to
+        // GITHUB_ENV for its trusted steps. The app server never needs it, and
+        // Playwright merges this over process.env, so the server never sees it.
+        env: { CONVEX_SELF_HOSTED_ADMIN_KEY: "" },
       },
 });

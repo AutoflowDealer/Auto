@@ -22,3 +22,47 @@ aa12d3c97d707fc8044123167f3dbe49e1ae01c2:.gitleaksignore:generic-api-key:5
 # line is described here, not quoted: a verbatim copy of it would trip the
 # same rule on THIS file, as the aa12d3c97 entry above records.)
 fd9b600387d145e607072200d7409e7af51027ac:convex/dealCustodyAccounting.test.ts:generic-api-key:4172
+
+# SCRUM-350 G4: the offline-swarm Clerk unit test builds a fabricated
+# publishable key whose base64 body decodes to the placeholder frontend host
+# foo.clerk.accounts.dev. Publishable keys are public by design and this one
+# names no real Clerk instance; generic-api-key matched it on entropy.
+cec5f13009eda47dbe6e773a7634ed00cd971ef2:lib/offlineSwarmClerk.test.ts:generic-api-key:14
+
+# SCRUM-858 S1: commit 603e7a436 (the failing-first RED commit) gave the opening-deposit
+# test rows the rowKey literals dep-reservation-1 and dep-reservation-2. These are synthetic
+# fixture row keys with no credential meaning; generic-api-key matched them on entropy beside
+# the word "key". Later commits renamed them to opening-deposit-row-N, so only this historical
+# commit carries them.
+603e7a4360bdce0d8eabb0c1baee371b8e44845a:convex/openingNamedDeposits.scrum858.test.ts:generic-api-key:161
+603e7a4360bdce0d8eabb0c1baee371b8e44845a:convex/openingNamedDeposits.scrum858.test.ts:generic-api-key:270
+603e7a4360bdce0d8eabb0c1baee371b8e44845a:convex/openingNamedDeposits.scrum858.test.ts:generic-api-key:327
+# SCRUM-264: commit 846791bb7 (Seat 2 round-2 fix) listed IANA zone names in the property
+# test; generic-api-key read the "Api" in "Pacific/Apia" as a keyword and the next zone
+# name as its value. Zone names are public identifiers, not credentials. The next commit
+# moved "Pacific/Apia" to the end of the list, so only this historical commit carries it.
+846791bb7c5eb3dec16227222a55284a4ebde891:convex/utils/orgBusinessDayProperty.scrum264.test.ts:generic-api-key:27
+#
+# f5e2307da browserEgressContainment.test.ts:258 - a WebSocket handshake fixture sent the
+# sample nonce published in RFC 6455 section 1.3 (base64 of an English phrase), a
+# protocol example rather than a credential. The fixture now generates a random nonce
+# per handshake (28d471b47); the historical blob is still in the scanned PR range.
+f5e2307da320cbd604c28fd2ca0bd373c4cef017:scripts/intelligence/browserEgressContainment.test.ts:generic-api-key:258
+#
+# SCRUM-868 P5 862a3a74d, the scenario record for the opening payable partial payment,
+# line 69: a descriptive idempotency key for the legacy dispute step. The .gitleaks.toml
+# idempotencyKey allowlist matches the JS form only, not the JSON form, so
+# generic-api-key fired on entropy. 6e00ea095 renamed the key to a low-entropy value;
+# the historical blob is still in the scanned PR range. A dedupe token, not a
+# credential (SCRUM-879).
+862a3a74df20fe433029bab65bbb91714e4cdf4b:regression/scenarios/money/opening-supplier-p5-identified-opening-payable-supports-partial-pay-55bab1fa.scenario.json:generic-api-key:69
+#
+# SCRUM-1026 PR B: scripts/releaseTarget.test.ts:21 (a58c6c279) and
+# scripts/releaseTargetEntrypoints.test.ts:214 (fd8a246c1) assigned a made-up
+# admin-key-shaped test fixture (`const TOKEN = "0123..."`, a counting hex string) to a
+# TOKEN constant; generic-api-key matched it on entropy beside the word "token". It is
+# not a credential: no backend issues it and it only exercises the key-shape parser.
+# The fixture is now built at runtime from a low-entropy string in the fix commit;
+# the historical blobs are still in the scanned PR range.
+a58c6c279e0f3a149c5e18a03371c1cbd8769fd5:scripts/releaseTarget.test.ts:generic-api-key:21
+fd8a246c18903c0928c0f34b68bc75be90f1184a:scripts/releaseTargetEntrypoints.test.ts:generic-api-key:214

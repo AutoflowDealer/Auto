@@ -1,8 +1,6 @@
 "use client";
 
-"use client";
-
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, type FormEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -12,6 +10,7 @@ import { Doc, Id } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { consignedTaxRefusal } from "@/lib/consignedTaxGuard";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { toast } from "@/components/ui/sonner";
 import {
   Dialog,
@@ -39,22 +38,23 @@ import {
 } from "@/components/ui/select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 
-import { saleSchema, SaleFormValues, SaleDialogProps } from "./sale.schema";
-import { getErrorMessage } from "@/lib/errors";
+import { createSaleFormDefaults, saleSchema, SaleFormValues, SaleDialogProps } from "./sale.schema";
+import Link from "next/link";
+import { getLocalizedErrorMessage } from "@/lib/errors";
 import { ConsignedSettlementSection } from "./ConsignedSettlementSection";
-
+import { ProfitApprovalNotice, useProfitApproval } from "./ProfitApprovalNotice";
+import { estimateSalePayment } from "./estimateSalePayment";
 
 export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
+  const money = useMoneyDisplay();
 
-  // Queries for dropdowns
   const { results: customers } = usePaginatedQuery(
     api.customers.list,
     activeOrgId ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
-  // Only fetch AVAILABLE vehicles if we're creating a new sale, or include the current one if editing
   const availableVehicles = useQuery(
     api.vehicles.listAll,
     activeOrgId ? { orgId: activeOrgId, status: "AVAILABLE" } : "skip"
@@ -70,68 +70,23 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
   const completeDraftSale = useMutation(api.sales.completeDraft);
   const updateSale = useMutation(api.sales.update);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const displayedSaleRef = useRef<Doc<"sales"> | null>(null);
   const createSaleIdempotencyKeyRef = useRef<string | null>(null);
   const completeDraftIdempotencyKeyRef = useRef<string | null>(null);
 
   const form = useForm<z.infer<typeof saleSchema>>({
     resolver: zodResolver(saleSchema as any),
-    defaultValues: {
-
-      vehicleId: "",
-      customerId: "",
-      salespersonId: "",
-      salePrice: 0,
-      saleDate: new Date().toISOString().split('T')[0],
-      status: "COMPLETED",
-      taxRate: 0,
-      taxAmount: 0,
-      dealerFees: 0,
-      downPayment: 0,
-      tradeInVehicleId: "",
-      tradeInValue: 0,
-      financingType: "CASH",
-      loanAmount: 0,
-      apr: 0,
-      termMonths: 0,
-      warrantySold: 0,
-      warrantyCost: 0,
-      warrantyTermMonths: 0,
-      gapSold: 0,
-      gapCost: 0,
-      gapTermMonths: 0,
-      // Consigned sales only. THROUGH_DEALERSHIP is what an omitted route has
-      // always meant server-side (see consignedSettlementRoute), so defaulting
-      // to it here changes nothing for a form that never touches the field.
-      supplierSettlementRoute: "THROUGH_DEALERSHIP",
-    },
+    defaultValues: createSaleFormDefaults(),
   });
 
-  // Calculator logic
   const watchAll = form.watch();
-  const estimatedPayment = (() => {
-    if (watchAll.financingType !== "FINANCED") return 0;
+  const estimatedPayment = estimateSalePayment(watchAll);
 
-    const price = Number(watchAll.salePrice) || 0;
-    const taxes = Number(watchAll.taxAmount) || 0;
-    const fees = Number(watchAll.dealerFees) || 0;
-    const warranty = Number(watchAll.warrantySold) || 0;
-    const gap = Number(watchAll.gapSold) || 0;
-    const downPayment = Number(watchAll.downPayment) || 0;
-    const tradeIn = Number(watchAll.tradeInValue) || 0;
-
-    const principal = price + taxes + fees + warranty + gap - downPayment - tradeIn;
-    const apr = Number(watchAll.apr) || 0;
-    const months = Number(watchAll.termMonths) || 1;
-
-    if (principal <= 0) return 0;
-    if (apr === 0) return principal / months;
-
-    const r = (apr / 100) / 12;
-    const payment = (principal * r * Math.pow(1 + r, months)) / (Math.pow(1 + r, months) - 1);
-    return payment;
-  })();
+  // The stored value (never mapped to CASH), for the reset below and for the changed-check on save.
+  const initialFinancingType = sale?.financingType || "CASH";
 
   useEffect(() => {
+    displayedSaleRef.current = open && sale ? sale : null;
     if (sale && open) {
       const date = new Date(sale.saleDate);
       form.reset({
@@ -148,8 +103,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
         downPayment: sale.downPayment || 0,
         tradeInVehicleId: sale.tradeInVehicleId || "none",
         tradeInValue: sale.tradeInValue || 0,
-        financingType: sale.financingType || "CASH",
-        loanAmount: sale.loanAmount || 0,
+        financingType: initialFinancingType,
         apr: sale.apr || 0,
         termMonths: sale.termMonths || 0,
         warrantySold: sale.warrantySold || 0,
@@ -160,199 +114,170 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
         gapTermMonths: sale.gapTermMonths || 0,
       });
     } else if (open && !sale) {
-      form.reset({
-        vehicleId: "",
-        customerId: "",
-        salespersonId: "",
-        salePrice: 0,
-        saleDate: new Date().toISOString().split('T')[0],
-        status: "COMPLETED",
-        taxRate: 0,
-        taxAmount: 0,
-        dealerFees: 0,
-        downPayment: 0,
-        tradeInVehicleId: "none",
-        tradeInValue: 0,
-        financingType: "CASH",
-        loanAmount: 0,
-        apr: 0,
-        termMonths: 0,
-        warrantySold: 0,
-        warrantyCost: 0,
-        warrantyTermMonths: 0,
-        gapSold: 0,
-        gapCost: 0,
-        gapTermMonths: 0,
-      supplierSettlementRoute: "THROUGH_DEALERSHIP",
-      });
+      form.reset(createSaleFormDefaults("none"));
     }
-  }, [sale, open, form]);
+  }, [sale, open, form, initialFinancingType]);
 
-
-  const salePrice = form.watch("salePrice");
-  const taxAmount = form.watch("taxAmount");
-  const dealerFees = form.watch("dealerFees");
-  const downPayment = form.watch("downPayment");
-  const tradeInValue = form.watch("tradeInValue");
-  const warrantySold = form.watch("warrantySold");
-  const gapSold = form.watch("gapSold");
-  const financingType = form.watch("financingType");
-
-  useEffect(() => {
-    const total = (Number(salePrice) || 0) + (Number(taxAmount) || 0) + (Number(dealerFees) || 0) + (Number(warrantySold) || 0) + (Number(gapSold) || 0) - (Number(downPayment) || 0) - (Number(tradeInValue) || 0);
-    form.setValue("loanAmount", total > 0 ? total : 0);
-  }, [salePrice, taxAmount, dealerFees, downPayment, tradeInValue, warrantySold, gapSold, form]);
-
-  // An agency sale has no agreed tax treatment, so the ledger refuses to post
-  // one. Asked here rather than discovered on save: see `consignedTaxRefusal`
-  // for why the server's refusal alone is not enough — with no open period the
-  // sale is accepted and its journal dead-letters silently.
-  //
-  // `undefined` when the vehicle is not among the ones loaded, which is the
-  // case for an already-sold car on an edit. That is deliberately not a
-  // refusal: the server still holds the line, and guessing here would block an
-  // edit that changes nothing about the tax.
+  // An unavailable vehicle is inconclusive. The server still owns the tax decision.
   const selectedVehicleId = sale ? sale.vehicleId : watchAll.vehicleId;
   const selectedVehicle = availableVehicles?.find(
     (v: Doc<"vehicles">) => v._id === selectedVehicleId
   );
   const taxRefusal = consignedTaxRefusal({
-    // Only a vehicle actually in hand answers this. A row with no recorded
-    // basis is not consigned — the server reaches the agency rule only for
-    // SOURCED — so it is answered `false` rather than left unknown.
     isSourced: selectedVehicle ? selectedVehicle.sourceType === "SOURCED" : undefined,
-    taxAmount: Number(taxAmount),
-    // Only the transition that POSTS is refused. Written the other way round
-    // first — anything that was not PENDING counted as COMPLETED — which
-    // caught CANCELLED too, so cancelling a consigned draft that carried tax
-    // was blocked by a message telling the operator to clear the tax "to
-    // record the sale", on a deal they were trying not to record. Cancelling a
-    // draft posts nothing at all (sales.ts gates every reversal on COMPLETED),
-    // so there is nothing there to refuse.
+    taxAmount: Number(watchAll.taxAmount),
+    // Consigned tax blocks completion only. A draft cancellation posts nothing.
     status: watchAll.status === "COMPLETED" ? "COMPLETED" : "PENDING",
   });
 
-  // No settlement-route gate here any more. The direct route on a financed
-  // consigned deal used to be refused because the finance company's side had
-  // nowhere to record it; it is recorded now, and both routes are accepted at
-  // the mutation boundary. The section still never rewrites the operator's
-  // choice — that was the defect, and it is unchanged.
+  // SCRUM-260: profit approval gates financed completion.
+  const profitApproval = useProfitApproval({
+    orgId: activeOrgId,
+    vehicleId: selectedVehicleId as Id<"vehicles"> | undefined,
+    salePrice: Number(watchAll.salePrice) || 0,
+    enabled: (watchAll.financingType ?? "CASH") !== "CASH" && (!sale || sale.status === "PENDING"),
+    // SCRUM-659: a CASH sale has no profit rule but still cannot complete on a deleted car.
+    livenessOnly: (watchAll.financingType ?? "CASH") === "CASH" && (!sale || sale.status === "PENDING"),
+  });
+  const blockedByProfit = watchAll.status === "COMPLETED" && profitApproval.blocked;
+  const isCancelling = sale != null && sale.status !== "CANCELLED" && !sale.applicationId && watchAll.status === "CANCELLED";
+  type SaleSubmission = { orgId: Id<"organizations">; values: SaleFormValues; parsedDate: number };
 
-  const onSubmit = async (values: SaleFormValues) => {
-    if (!activeOrgId) return;
+  async function completeUpdatedDraft(orgId: Id<"organizations">, saleId: Id<"sales">, savedRevision: unknown) {
+    const revision = savedRevision;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return false;
+    const idempotencyKey = completeDraftIdempotencyKeyRef.current ?? `complete-draft-sale:${crypto.randomUUID()}`;
+    if (typeof idempotencyKey !== "string") return false;
+    completeDraftIdempotencyKeyRef.current = idempotencyKey;
+    await completeDraftSale({ orgId, saleId, idempotencyKey, expectedDraftRevision: revision });
+    completeDraftIdempotencyKeyRef.current = null;
+    return true;
+  }
+
+  async function updateExistingSale({ orgId, sale, values, parsedDate }: SaleSubmission & { sale: Doc<"sales"> }) {
+    const completingDraft = sale.status === "PENDING" && values.status === "COMPLETED";
+    const dateUnchanged = values.saleDate === new Date(sale.saleDate).toISOString().split("T")[0];
+    const cashDraft = sale.status === "PENDING" && !sale.applicationId && !sale.quoteId &&
+      (sale.financingType ?? "CASH") === "CASH";
+    const updated = await updateSale({
+      orgId,
+      saleId: sale._id,
+      salePrice: values.salePrice,
+      saleDate: dateUnchanged ? sale.saleDate : parsedDate,
+      ...(cashDraft || completingDraft ? { expectedDraftRevision: sale.draftRevision ?? 0 } : {}),
+      status: completingDraft ? "PENDING" : values.status,
+      taxRate: values.taxRate,
+      taxAmount: values.taxAmount,
+      dealerFees: values.dealerFees,
+      downPayment: values.downPayment,
+      tradeInVehicleId: values.tradeInVehicleId && values.tradeInVehicleId !== "none" ? values.tradeInVehicleId as Id<"vehicles"> : undefined,
+      tradeInValue: values.tradeInValue,
+      // Keep the stored LEASE type unless the operator changes it.
+      ...(values.financingType !== (sale.financingType ?? "CASH") ? { financingType: values.financingType } : {}),
+      apr: values.apr,
+      termMonths: values.termMonths,
+      warrantySold: values.warrantySold,
+      warrantyCost: values.warrantyCost,
+      warrantyTermMonths: values.warrantyTermMonths,
+      gapSold: values.gapSold,
+      gapCost: values.gapCost,
+      gapTermMonths: values.gapTermMonths,
+      // completeDraft uses the route stored on the draft.
+      supplierSettlementRoute: values.supplierSettlementRoute,
+    });
+    if (completingDraft && !(await completeUpdatedDraft(orgId, sale._id, updated?.draftRevision))) {
+      throw new Error(t("ServerError_CASH_DRAFT_CORRECTION_STALE"));
+    }
+  }
+
+  async function createNewSale({ orgId, values, parsedDate }: SaleSubmission) {
+    createSaleIdempotencyKeyRef.current ??= `sale:${crypto.randomUUID()}`;
+    const saleArgs = {
+      orgId,
+      vehicleId: values.vehicleId as Id<"vehicles">,
+      customerId: values.customerId as Id<"customers">,
+      salespersonId: values.salespersonId as Id<"users">,
+      salePrice: values.salePrice,
+      saleDate: parsedDate,
+      taxRate: values.taxRate,
+      taxAmount: values.taxAmount,
+      dealerFees: values.dealerFees,
+      downPayment: values.downPayment,
+      tradeInVehicleId: values.tradeInVehicleId && values.tradeInVehicleId !== "none" ? values.tradeInVehicleId as Id<"vehicles"> : undefined,
+      tradeInValue: values.tradeInValue,
+      financingType: values.financingType,
+      apr: values.apr,
+      termMonths: values.termMonths,
+      warrantySold: values.warrantySold,
+      warrantyCost: values.warrantyCost,
+      warrantyTermMonths: values.warrantyTermMonths,
+      gapSold: values.gapSold,
+      gapCost: values.gapCost,
+      gapTermMonths: values.gapTermMonths,
+      // The backend ignores this for dealer-owned stock.
+      supplierSettlementRoute: values.supplierSettlementRoute,
+      idempotencyKey: createSaleIdempotencyKeyRef.current,
+    };
+    if (values.status === "PENDING") {
+      await createDraftSale({ ...saleArgs, status: "PENDING" });
+    } else {
+      await createSale({ ...saleArgs, status: "COMPLETED" });
+    }
+    createSaleIdempotencyKeyRef.current = null;
+  }
+
+  async function runSubmission({ action, successMessage = "SaleUpdatedSuccess" }: { action: () => Promise<unknown>; successMessage?: string }) {
+    if (isSubmitting) return;
     setIsSubmitting(true);
     try {
-      const parsedDate = new Date(values.saleDate).getTime();
-
-      if (sale) {
-        // Updating
-        const completingDraft = sale.status === "PENDING" && values.status === "COMPLETED";
-        await updateSale({
-          orgId: activeOrgId,
-          saleId: sale._id,
-          salePrice: values.salePrice,
-          saleDate: parsedDate,
-          status: completingDraft ? "PENDING" : values.status,
-          taxRate: values.taxRate,
-          taxAmount: values.taxAmount,
-          dealerFees: values.dealerFees,
-          downPayment: values.downPayment,
-          tradeInVehicleId: values.tradeInVehicleId && values.tradeInVehicleId !== "none" ? values.tradeInVehicleId as Id<"vehicles"> : undefined,
-          tradeInValue: values.tradeInValue,
-          financingType: values.financingType,
-          loanAmount: values.loanAmount,
-          apr: values.apr,
-          termMonths: values.termMonths,
-          warrantySold: values.warrantySold,
-          warrantyCost: values.warrantyCost,
-          warrantyTermMonths: values.warrantyTermMonths,
-          gapSold: values.gapSold,
-          gapCost: values.gapCost,
-          gapTermMonths: values.gapTermMonths,
-          // Still editable while the sale is a draft: completeDraft reads the
-          // route off the stored row rather than taking one, so this is the
-          // last point at which it can be chosen.
-          supplierSettlementRoute: values.supplierSettlementRoute,
-        });
-        if (completingDraft) {
-          completeDraftIdempotencyKeyRef.current ??= `complete-draft-sale:${crypto.randomUUID()}`;
-          await completeDraftSale({
-            orgId: activeOrgId,
-            saleId: sale._id,
-            idempotencyKey: completeDraftIdempotencyKeyRef.current,
-          });
-          completeDraftIdempotencyKeyRef.current = null;
-        }
-        toast.success(t("SaleUpdatedSuccess" as any));
-      } else {
-        if (values.status === "CANCELLED") {
-          toast.error("A new sale cannot be created as cancelled.");
-          return;
-        }
-        // Creating
-        createSaleIdempotencyKeyRef.current ??= `sale:${crypto.randomUUID()}`;
-        const saleArgs = {
-          orgId: activeOrgId,
-          vehicleId: values.vehicleId as Id<"vehicles">,
-          customerId: values.customerId as Id<"customers">,
-          salespersonId: values.salespersonId as Id<"users">,
-          salePrice: values.salePrice,
-          saleDate: parsedDate,
-          taxRate: values.taxRate,
-          taxAmount: values.taxAmount,
-          dealerFees: values.dealerFees,
-          downPayment: values.downPayment,
-          tradeInVehicleId: values.tradeInVehicleId && values.tradeInVehicleId !== "none" ? values.tradeInVehicleId as Id<"vehicles"> : undefined,
-          tradeInValue: values.tradeInValue,
-          financingType: values.financingType,
-          loanAmount: values.loanAmount,
-          apr: values.apr,
-          termMonths: values.termMonths,
-          warrantySold: values.warrantySold,
-          warrantyCost: values.warrantyCost,
-          warrantyTermMonths: values.warrantyTermMonths,
-          gapSold: values.gapSold,
-          gapCost: values.gapCost,
-          gapTermMonths: values.gapTermMonths,
-          // Ignored server-side for dealer-owned stock, which has no supplier
-          // to settle with — so it is sent unconditionally rather than
-          // duplicating the SOURCED test on the client.
-          supplierSettlementRoute: values.supplierSettlementRoute,
-          idempotencyKey: createSaleIdempotencyKeyRef.current,
-        };
-        if (values.status === "PENDING") {
-          await createDraftSale({ ...saleArgs, status: "PENDING" });
-        } else {
-          await createSale({ ...saleArgs, status: "COMPLETED" });
-        }
-        createSaleIdempotencyKeyRef.current = null;
-        toast.success(t("SaleRecordedSuccess" as any));
-      }
+      await action();
+      toast.success(t(successMessage));
       onOpenChange(false);
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      toast.error(getLocalizedErrorMessage(error, t));
     } finally {
       setIsSubmitting(false);
     }
-  };
+  }
+
+  async function onSubmit(values: SaleFormValues) {
+    if (!activeOrgId) return;
+    if (!sale && values.status === "CANCELLED") {
+      toast.error("A new sale cannot be created as cancelled.");
+      return;
+    }
+    const submission = { orgId: activeOrgId, values, parsedDate: new Date(values.saleDate).getTime() };
+    const displayedSale = displayedSaleRef.current;
+    if (sale && displayedSale?._id !== sale._id) return;
+    await runSubmission({
+      action: displayedSale ? () => updateExistingSale({ ...submission, sale: displayedSale }) : () => createNewSale(submission),
+      successMessage: sale ? "SaleUpdatedSuccess" : "SaleRecordedSuccess",
+    });
+  }
+
+  function submitForm(event: FormEvent<HTMLFormElement>) {
+    if (isCancelling && activeOrgId && sale) {
+      // Legacy or unsaved financial fields must not block cancellation.
+      event.preventDefault();
+      const orgId = activeOrgId;
+      const saleId = sale._id;
+      void runSubmission({ action: () => updateSale({ orgId, saleId, status: "CANCELLED" }) });
+      return;
+    }
+    void form.handleSubmit(onSubmit)(event);
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{sale ? (t("EditSale" as any)) : (t("LogSale" as any))}</DialogTitle>
-          <DialogDescription>
-            {sale
-              ? (t("UpdateSaleDesc" as any))
-              : (t("AddSaleDesc" as any))}
-          </DialogDescription>
+          <DialogTitle>{t(sale ? "EditSale" : "LogSale")}</DialogTitle>
+          <DialogDescription>{t(sale ? "UpdateSaleDesc" : "AddSaleDesc")}</DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-
+          <form onSubmit={submitForm} noValidate={isCancelling} className="space-y-4">
             <div className="space-y-6">
-              {/* Vehicle & Customer Section */}
               <div className="bg-muted/30 p-4 rounded-lg border space-y-4">
                 <h3 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">{t("VehicleAndCustomer" as any)}</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -378,7 +303,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                                 options={availableVehicles?.map((v: Doc<"vehicles">) => ({
                                   value: v._id,
                                   label: `${v.year} ${v.make} ${v.model}`,
-                                  subLabel: `${v.vin} · ${v.sellingPrice.toLocaleString()} JOD`,
+                                  subLabel: `${v.vin} · ${money.format(v.sellingPrice)}`,
                                 })) ?? []}
                               />
                             </FormControl>
@@ -458,9 +383,25 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                           <SelectContent>
                             <SelectItem value="PENDING">{t("PendingStatus" as any)}</SelectItem>
                             <SelectItem value="COMPLETED">{t("CompletedStatus" as any)}</SelectItem>
-                            {sale && <SelectItem value="CANCELLED">{t("CancelledStatus" as any)}</SelectItem>}
+                            {/* SCRUM-447 D4: a financed deal is cancelled from the deal
+                                screen, which resolves its cheque; the server refuses
+                                the cancel here too. */}
+                            {sale && (!sale.applicationId || sale.status === "CANCELLED") && (
+                              <SelectItem value="CANCELLED">{t("CancelledStatus" as any)}</SelectItem>
+                            )}
                           </SelectContent>
                         </Select>
+                        {sale?.applicationId && sale.status !== "CANCELLED" && (
+                          <p className="text-xs text-muted-foreground" data-testid="sale-cancel-from-deal">
+                            {t("FcSaleCancelFromDeal" as any)}{" "}
+                            <Link
+                              className="inline-flex min-h-11 items-center font-medium underline underline-offset-2 sm:min-h-0"
+                              href={`/${activeOrgId}/sales/${sale._id}/deal`}
+                            >
+                              {t("FcOpenDeal" as any)}
+                            </Link>
+                          </p>
+                        )}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -468,7 +409,6 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                 </div>
               </div>
 
-              {/* Pricing & Fees Section */}
               <div className="bg-muted/30 p-4 rounded-lg border space-y-4">
                 <h3 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">{t("PricingAndFees" as any)}</h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -490,9 +430,6 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                       <FormItem>
                         <FormLabel>{t("Taxes" as any)}</FormLabel>
                         <FormControl><Input type="number" step="0.01" {...field} /></FormControl>
-                        {/* On the field that is wrong, in the slot the form
-                            already uses for field errors — not a banner
-                            somewhere else explaining a failure after the fact. */}
                         {taxRefusal ? (
                           <p className="text-xs leading-relaxed text-amber-700 dark:text-amber-500">
                             {t("ConsignedTaxUnsupported" as any)}
@@ -516,9 +453,6 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                 </div>
               </div>
 
-              {/* Renders itself only when the selected vehicle is consigned —
-                  a dealer-owned sale has no supplier to settle with, and the
-                  section would be one more thing to read past. */}
               {activeOrgId ? (
               <ConsignedSettlementSection
                 orgId={activeOrgId}
@@ -533,7 +467,6 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
               />
               ) : null}
 
-              {/* Trade-In & Financing Section */}
               <div className="bg-muted/30 p-4 rounded-lg border space-y-4">
                 <h3 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">{t("FinancingAndTradeIn" as any)}</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -595,28 +528,25 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="CASH">{t("Cash" as any)}</SelectItem>
-                            <SelectItem value="FINANCED">{t("Financed" as any)}</SelectItem>
-                            <SelectItem value="LEASE">{t("Lease" as any)}</SelectItem>
+                            {/* SCRUM-504: a financed sale exists only through the deal (its finance application),
+                                so FINANCED is not offered for a sale that has none. A stored FINANCED value
+                                still shows what it is, read-only. */}
+                            {(field.value === "FINANCED" || !!sale?.applicationId) && (
+                              <SelectItem value="FINANCED" disabled={!sale?.applicationId}>{t("Financed" as any)}</SelectItem>
+                            )}
+                            {/* SCRUM-495: LEASE is no longer offered. A stored LEASE sale still
+                                shows what it is, as a disabled, non-selectable item. */}
+                            {field.value === "LEASE" && (
+                              <SelectItem value="LEASE" disabled>{t("LeaseRetired" as any)}</SelectItem>
+                            )}
                           </SelectContent>
                         </Select>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
-
-                  <FormField
-                    control={form.control}
-                    name="loanAmount"
-                    render={({ field }) => (
-                      <FormItem className="md:col-span-2">
-                        <FormLabel>{t("TotalLoanAmount" as any)}</FormLabel>
-                        <FormControl><Input type="number" step="0.01" disabled {...field} className="font-bold bg-muted" /></FormControl>
-                        <p className="text-xs text-muted-foreground">{t("CalculatedAutomatically" as any)}</p>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
                 </div>
+                <ProfitApprovalNotice approval={profitApproval} />
               </div>
             </div>
 
@@ -650,99 +580,106 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                       </FormItem>
                     )}
                   />
-                  <FormField
-                    control={form.control}
-                    name="warrantySold"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t("Warranty" as any)}</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  {!!Number(watchAll.warrantySold) && (
-                    <>
-                      <FormField
-                        control={form.control}
-                        name="warrantyCost"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t("WarrantyCost" as any)}</FormLabel>
-                            <FormControl>
-                              <Input type="number" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="warrantyTermMonths"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t("WarrantyTermMonths" as any)}</FormLabel>
-                            <FormControl>
-                              <Input type="number" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </>
-                  )}
-                  <FormField
-                    control={form.control}
-                    name="gapSold"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t("GAPInsurance" as any)}</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  {!!Number(watchAll.gapSold) && (
-                    <>
-                      <FormField
-                        control={form.control}
-                        name="gapCost"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t("GAPCost" as any)}</FormLabel>
-                            <FormControl>
-                              <Input type="number" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <FormField
-                        control={form.control}
-                        name="gapTermMonths"
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t("GAPTermMonths" as any)}</FormLabel>
-                            <FormControl>
-                              <Input type="number" {...field} />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </>
-                  )}
                 </div>
                 <div className="mt-4 flex items-center justify-between border-t pt-4 border-primary/20">
                   <span className="font-semibold text-lg">{t("EstMonthlyPayment" as any)}</span>
-                  <span className="font-bold text-2xl text-primary">{estimatedPayment.toFixed(2)} JOD / mo</span>
+                  <span className="font-bold text-2xl text-primary">{money.amount(estimatedPayment)} {money.label} / mo</span>
                 </div>
               </div>
             )}
+
+            {/* SCRUM-504: warranty and GAP are billed on any sale, not only a financed one, so their
+                inputs do not live inside the FINANCED block (FINANCED is no longer freely selectable). */}
+            <div className="bg-muted p-4 rounded-lg space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <FormField
+                  control={form.control}
+                  name="warrantySold"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("Warranty" as any)}</FormLabel>
+                      <FormControl>
+                        <Input type="number" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                {!!Number(watchAll.warrantySold) && (
+                  <>
+                    <FormField
+                      control={form.control}
+                      name="warrantyCost"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t("WarrantyCost" as any)}</FormLabel>
+                          <FormControl>
+                            <Input type="number" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="warrantyTermMonths"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t("WarrantyTermMonths" as any)}</FormLabel>
+                          <FormControl>
+                            <Input type="number" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
+                )}
+                <FormField
+                  control={form.control}
+                  name="gapSold"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t("GAPInsurance" as any)}</FormLabel>
+                      <FormControl>
+                        <Input type="number" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                {!!Number(watchAll.gapSold) && (
+                  <>
+                    <FormField
+                      control={form.control}
+                      name="gapCost"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t("GAPCost" as any)}</FormLabel>
+                          <FormControl>
+                            <Input type="number" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                    <FormField
+                      control={form.control}
+                      name="gapTermMonths"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t("GAPTermMonths" as any)}</FormLabel>
+                          <FormControl>
+                            <Input type="number" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
 
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -750,7 +687,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting || taxRefusal !== null}
+                disabled={isSubmitting || taxRefusal !== null || blockedByProfit}
               >
                 {isSubmitting ? (t("Saving" as any)) : sale ? (t("SaveChanges" as any)) : (t("LogSale" as any))}
               </Button>

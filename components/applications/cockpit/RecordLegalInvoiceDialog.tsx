@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,14 +20,44 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { dateInputToUtcMs, msToDateInput, todayDateInput } from "@/lib/dateInput";
+import { parseTypedAmount } from "@/lib/moneyDisplay";
+import {
+  economicDateInputToMs,
+  economicTodayDateInput,
+  msToDateInput,
+  todayDateInput,
+} from "@/lib/dateInput";
 
 function parseMajor(value: string, scale: number): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed <= 0) return null;
-  return Math.round(parsed * Math.pow(10, scale));
+  const { minor } = parseTypedAmount(value, scale);
+  return minor !== null && minor > 0 ? minor : null;
+}
+
+/**
+ * The legal invoice date is a DOCUMENT date — the one printed on the paper — so
+ * it is never pre-filled (SCRUM-411: nothing here may look real before a person
+ * enters it; the sale no longer needs this invoice at all). The server refuses a
+ * day its clock has not reached, so the latest pickable day is the earlier of
+ * the operator's calendar and the ledger's (SCRUM-596).
+ */
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+function invoiceDayBounds() {
+  const localDay = todayDateInput();
+  const ledgerDay = economicTodayDateInput();
+  const localDayNotOpen = localDay > ledgerDay;
+  const nextLedgerDayAt = economicDateInputToMs(ledgerDay) + ONE_DAY_MS;
+  const now = new Date();
+  // Local construction, so a DST change still lands on midnight.
+  const nextLocalDayAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  return {
+    localDayNotOpen,
+    latestDay: localDayNotOpen ? ledgerDay : localDay,
+    /** The operator's clock time at which the ledger's next day begins. */
+    nextLedgerDayAt,
+    /** Either calendar turning over moves the bounds. */
+    nextBoundaryAt: Math.min(nextLedgerDayAt, nextLocalDayAt),
+  };
 }
 
 type IssuedTo = "CUSTOMER" | "FINANCE_COMPANY" | "OTHER";
@@ -38,6 +68,9 @@ export type RecordLegalInvoiceValues = {
   legalInvoiceDate: number;
   issuedTo: IssuedTo;
   issuedToOther?: string;
+  /** A consigned car's invoice is its supplier's or importer's, never the dealership's. */
+  issuedBy: "DEALERSHIP" | "THIRD_PARTY";
+  issuerName?: string;
 };
 
 type RecordLegalInvoiceDialogProps = {
@@ -46,12 +79,16 @@ type RecordLegalInvoiceDialogProps = {
   error: string | null;
   scale: number;
   currency: string;
+  /** The car belongs to a supplier/importer: the issuer is then a named third party. */
+  vehicleIsConsigned?: boolean;
   existing?: {
     amountMinor?: number;
     number?: string;
     date?: number;
     issuedTo?: string;
     issuedToOther?: string;
+    issuedBy?: RecordLegalInvoiceValues["issuedBy"];
+    issuerName?: string;
   };
   t: (key: string) => string;
   onOpenChange: (open: boolean) => void;
@@ -64,6 +101,7 @@ export function RecordLegalInvoiceDialog({
   error,
   scale,
   currency,
+  vehicleIsConsigned = false,
   existing,
   t,
   onOpenChange,
@@ -73,23 +111,49 @@ export function RecordLegalInvoiceDialog({
     existing?.amountMinor !== undefined ? String(existing.amountMinor / Math.pow(10, scale)) : ""
   );
   const [number, setNumber] = useState(() => existing?.number ?? "");
-  const [date, setDate] = useState(() =>
-    existing?.date ? msToDateInput(existing.date) : todayDateInput()
-  );
+  // A stored date was accepted by the server, so it stays saveable even
+  // where it is past this operator's local day (an editor behind UTC).
+  const [storedDate] = useState(existing?.date);
+  const storedDay = storedDate === undefined ? null : msToDateInput(storedDate);
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
   const [issuedTo, setIssuedTo] = useState<IssuedTo>(() =>
     existing?.issuedTo === "CUSTOMER" || existing?.issuedTo === "OTHER"
       ? existing.issuedTo
       : "FINANCE_COMPANY"
   );
   const [issuedToOther, setIssuedToOther] = useState(() => existing?.issuedToOther ?? "");
+  const [issuerName, setIssuerName] = useState(() => existing?.issuerName ?? "");
+  const thirdPartyInvoice = vehicleIsConsigned || existing?.issuedBy === "THIRD_PARTY";
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const { localDayNotOpen, latestDay, nextLedgerDayAt, nextBoundaryAt } = invoiceDayBounds();
+  // Nothing is assumed: the date is the stored one or the one the operator picks.
+  const date = pickedDay ?? storedDay ?? "";
+  const dateHintId = localDayNotOpen ? "legal-invoice-date-hint" : undefined;
+  // The bounds follow both clocks, so re-render when the local or the ledger's
+  // day turns over, and when the tab regains focus or visibility in case its
+  // timer was suspended. The operator's pick is state and survives.
+  const [, refreshBounds] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const refresh = () => refreshBounds((n) => n + 1);
+    // A second late: a timer that fires early would re-render on the old day.
+    const timer = setTimeout(refresh, Math.max(0, nextBoundaryAt - Date.now()) + 1000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [open, nextBoundaryAt]);
   const amountMinor = parseMajor(amount, scale);
   const isInvalid =
     amountMinor === null ||
     !number.trim() ||
     !date ||
-    (issuedTo === "OTHER" && !issuedToOther.trim());
+    (issuedTo === "OTHER" && !issuedToOther.trim()) ||
+    (thirdPartyInvoice && !issuerName.trim());
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -97,14 +161,17 @@ export function RecordLegalInvoiceDialog({
 
     setLocalError(null);
     try {
+      // The caller closes the dialog once the save succeeds; on a refusal it
+      // stays open with the operator's entries and the reason.
       await onSubmit({
         legalInvoiceAmountMinor: amountMinor,
         legalInvoiceNumber: number.trim(),
-        legalInvoiceDate: dateInputToUtcMs(date),
+        legalInvoiceDate: storedDate !== undefined && date === storedDay ? storedDate : economicDateInputToMs(date),
         issuedTo,
         issuedToOther: issuedTo === "OTHER" ? issuedToOther.trim() : undefined,
+        issuedBy: thirdPartyInvoice ? "THIRD_PARTY" : "DEALERSHIP",
+        issuerName: thirdPartyInvoice ? issuerName.trim() : undefined,
       });
-      onOpenChange(false);
     } catch (caught) {
       setLocalError(caught instanceof Error ? caught.message : t("UnexpectedError"));
     }
@@ -134,7 +201,14 @@ export function RecordLegalInvoiceDialog({
               onChange={(e) => setAmount(e.target.value)}
               placeholder="0.00"
               required
+              aria-invalid={amount.trim() !== "" && amountMinor === null}
             />
+            {amount.trim() !== "" && amountMinor === null && (
+              <p role="alert" className="text-xs font-medium text-destructive">
+                {t(parseTypedAmount(amount, scale).tooPrecise ? "AmountTooPrecise" : "CustodyAmountInvalid")}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">{t("LegalInvoiceAmountHint")}</p>
           </div>
 
           <div className="space-y-1.5">
@@ -153,11 +227,32 @@ export function RecordLegalInvoiceDialog({
             <Input
               id="legal-invoice-date"
               type="date"
-              max={todayDateInput()}
+              max={storedDay && storedDay > latestDay ? storedDay : latestDay}
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              onChange={(e) => setPickedDay(e.target.value)}
+              aria-describedby={dateHintId}
               required
             />
+            {localDayNotOpen && (
+              <p id="legal-invoice-date-hint" className="text-xs text-muted-foreground">
+                {/* The time is isolated so Arabic text cannot reorder "03:00 AM". */}
+                {t("LegalInvoiceDateNotOpenYet")
+                  .split("{time}")
+                  .flatMap((part, index) =>
+                    index === 0
+                      ? [part]
+                      : [
+                          <bdi key={index} dir="ltr">
+                            {new Date(nextLedgerDayAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </bdi>,
+                          part,
+                        ]
+                  )}
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -183,6 +278,22 @@ export function RecordLegalInvoiceDialog({
                 onChange={(e) => setIssuedToOther(e.target.value)}
                 required
               />
+            </div>
+          )}
+
+          {thirdPartyInvoice && (
+            <div className="space-y-1.5">
+              <Label htmlFor="legal-invoice-issuer">{t("LegalInvoiceIssuerName")}</Label>
+              <Input
+                id="legal-invoice-issuer"
+                value={issuerName}
+                onChange={(e) => setIssuerName(e.target.value)}
+                aria-describedby="legal-invoice-issuer-hint"
+                required
+              />
+              <p id="legal-invoice-issuer-hint" className="text-xs text-muted-foreground">
+                {t("LegalInvoiceIssuerHintConsigned")}
+              </p>
             </div>
           )}
 

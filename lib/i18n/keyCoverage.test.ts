@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { dictionaries } from "./dictionaries";
+import { salesAr } from "./domains/sales";
 // Imported statically, not with `await import()` inside the test body. Loading
 // the panel drags in React, Convex and the shadcn tree; under a parallel run
 // that transform cost lands inside the 5s per-test budget and the test times
@@ -9,6 +11,10 @@ import { dictionaries } from "./dictionaries";
 // does not time-box per test — makes the guard's result depend on the code
 // rather than on how loaded the machine is.
 import { computeApprovalGate } from "@/components/accounting/setup/OpeningBalanceApprovalPanel";
+
+test("Arabic expected-payment progress and action labels are distinct", () => {
+  expect(salesAr.ChecklistExpectedPaymentRegistered).not.toContain(salesAr.RegisterExpectedPaymentAction);
+});
 
 /**
  * `useLanguage().t` is typed as `keyof typeof dictionaries.en | (string & {})`.
@@ -135,16 +141,13 @@ describe("i18n key coverage", () => {
  * English word "Draft" on an otherwise fully Arabic page, which is the exact
  * defect the table exists to prevent.
  *
- * Scoped to this one file on purpose. A repo-wide sweep of `*_LABEL` maps has
+ * Scoped to the cockpit files on purpose. A repo-wide sweep of `*_LABEL` maps has
  * false positives — `app/(dashboard)/[orgId]/leads/page.tsx`'s `STAGE_LABELS`
  * holds display text ("Test Drive"), not keys — and a test that cries wolf gets
  * deleted. Widen it by adding files here deliberately.
  *
- * The key type is deliberately NOT pinned to `Record<string, string>`: the
- * blocked-profit reasons are keyed by their union (`Record<"NoApproved…" | …,
- * string>`), so a scan written for the looser type covered five maps while its
- * own description claimed all of them — a gate overstating its reach, which is
- * the defect this whole file exists to prevent.
+ * The blocked-profit map uses a union for its keys. Read the TypeScript object
+ * members so the key type, inline comments, and formatting cannot hide entries.
  *
  * Still not covered BY THE SCANS HERE: `t(`Blocker${stage.blocker}`)` builds its
  * key by interpolation rather than by lookup, so neither scan can see it.
@@ -159,27 +162,61 @@ describe("i18n key coverage", () => {
  * predicted; it is done, and this paragraph is no longer a standing exception.
  */
 describe("cockpit label maps resolve through the dictionaries", () => {
-  const COCKPIT = path.join("components", "applications", "cockpit", "DealCockpit.tsx");
-  const source = fs.readFileSync(COCKPIT, "utf8");
-  // `\s*` around the closing `>` because a union-keyed map is written across
-  // several lines, so `string` and `>` are not adjacent.
+  const cockpitDir = path.join("components", "applications", "cockpit");
   const maps = [
-    ...source.matchAll(/const (\w+): Record<[\s\S]*?,\s*string\s*>\s*= \{([\s\S]*?)\n\};/g),
-  ];
-  // Quote style and the trailing comma are conventions nothing enforces — this
-  // repo has an empty `.prettierrc`, `lint` is `eslint .`, and no workflow runs
-  // a format check. A scan that only matched double quotes with a trailing
-  // comma would drop entries silently and still report itself clean.
-  const entries = maps.flatMap(([, name, body]) =>
-    [...body.matchAll(/^\s*[\w"']+:\s*["']([^"']+)["'],?\s*$/gm)].map(([, key]) => ({ name, key }))
-  );
+    "DealStagePresentation.tsx",
+    "DealClosingReadinessPanel.tsx",
+    "DealMoneyPanel.tsx",
+    "DealProfitPresentation.tsx",
+    "useFinancedCreditDecision.ts",
+  ].flatMap((file) => {
+    const source = ts.createSourceFile(
+      file,
+      fs.readFileSync(path.join(cockpitDir, file), "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    return source.statements.filter(ts.isVariableStatement)
+      .flatMap(({ declarationList }) => [...declarationList.declarations])
+      .flatMap(({ name, type, initializer }) => {
+        if (!ts.isIdentifier(name) || !type || !ts.isTypeReferenceNode(type) ||
+          type.typeName.getText(source) !== "Record" ||
+          type.typeArguments?.[1]?.kind !== ts.SyntaxKind.StringKeyword) {
+          return [];
+        }
+        // DealStagePresentation also defines a map of CSS classes.
+        if (name.text === "STAGE_NODE_CLASS") return [];
+        if (!initializer || !ts.isObjectLiteralExpression(initializer)) {
+          throw new Error(`Expected a label map object for ${name.text}`);
+        }
+        const keys = initializer.properties.map((property) => {
+          if (!ts.isPropertyAssignment(property) || !ts.isStringLiteralLike(property.initializer)) {
+            throw new Error(`Expected a literal dictionary key in ${name.text}: ${property.getText(source)}`);
+          }
+          return property.initializer.text;
+        });
+        return [{ name: name.text, keys }];
+      });
+  });
+  const entries = maps.flatMap(({ name, keys }) => keys.map((key) => ({ name, key })));
 
   test("finds the maps to check", () => {
-    // Without this the whole describe passes by matching nothing the moment the
-    // declaration style changes. Floors, not exact counts, so adding a label is
-    // not a failing test — but tight enough that losing a whole map is.
-    expect(maps.length).toBeGreaterThanOrEqual(6);
     expect(entries.length).toBeGreaterThanOrEqual(34);
+    for (const name of [
+      "PROFIT_LINE_LABEL",
+      "PROFIT_BLOCKED_REASON",
+      "PARTY_LABEL",
+      "CREDIT_STATUS_SUCCESS",
+      "STATUS_LABEL",
+      "STAGE_LABEL_KEY",
+      "STAGE_STATE_KEY",
+      "POSITION_LABEL",
+      "PARTY_FACT_LABEL",
+      "LEGAL_INVOICE_ISSUED_TO_LABEL",
+    ]) {
+      const matches = maps.filter((map) => map.name === name);
+      expect(matches, name).toHaveLength(1);
+      expect(matches[0]?.keys.length ?? 0, name).toBeGreaterThan(0);
+    }
   });
 
   test("every mapped key exists in both dictionaries", () => {
@@ -208,6 +245,7 @@ describe("dynamically-referenced i18n keys", () => {
     "OpeningBalanceSegregationOfDutiesNotice",
     "OpeningBalancePreparerUnknown",
     "OpeningBalanceRawMinorUnitsNote",
+    "OpeningBalanceBankMissing",
   ] as const;
 
   test("every key computeApprovalGate can return exists in both dictionaries", () => {
@@ -225,9 +263,11 @@ describe("dynamically-referenced i18n keys", () => {
       for (const busy of [true, false]) {
         for (const balanced of [true, false]) {
           for (const denominationKnown of [true, false]) {
-            const gate = computeApprovalGate({ isOwnDraft, busy, balanced, denominationKnown });
-            if (gate.recoveryKey) produced.add(gate.recoveryKey);
-            gate.blockingFacts.forEach((f) => produced.add(f.key));
+            for (const bankIdentityMissing of [true, false]) {
+              const gate = computeApprovalGate({ isOwnDraft, busy, balanced, denominationKnown, bankIdentityMissing });
+              if (gate.recoveryKey) produced.add(gate.recoveryKey);
+              gate.blockingFacts.forEach((f) => produced.add(f.key));
+            }
           }
         }
       }

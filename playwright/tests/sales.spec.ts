@@ -1,81 +1,90 @@
-import { test, expect } from "@playwright/test";
-import { createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
+import { expect, test, type Browser } from "@playwright/test";
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import type { Locale } from "../../lib/i18n/dictionaries";
+import { recordCashSale } from "../fixtures/cashSale";
+import { newDealLifecycleContext } from "../fixtures/dealLifecycleContext";
+import {
+  authenticatedConvexClient,
+  createVehicle,
+  USER_AUTH_FILE,
+} from "../utils";
 
 test.describe("sales", () => {
-  test("can record a cash sale end to end via the sales wizard", async ({
-    page,
-  }) => {
-    // Self-contained: creates its own vehicle+customer rather than picking
-    // from whatever real inventory exists in the shared QA org, so this test
-    // never depletes stock and never depends on other specs' run order.
-    const { model } = await createVehicle(page);
-    const lastName = `Buyer-${testDataSuffix()}`;
+  async function verifyCashLifecycle(
+    browser: Browser,
+    baseURL: string | undefined,
+    locale: Locale,
+    viewport: "desktop" | "mobile",
+  ): Promise<void> {
+    const setup = await newDealLifecycleContext(browser, baseURL, USER_AUTH_FILE, "desktop");
+    let vehicle: Awaited<ReturnType<typeof createVehicle>>;
+    try {
+      const setupPage = await setup.newPage();
+      await setupPage.addInitScript(() =>
+        window.localStorage.setItem("autoflow-locale", "en"),
+      );
+      vehicle = await createVehicle(setupPage, {
+        requireImmediate: true,
+      });
+    } finally {
+      await setup.close();
+    }
 
-    await gotoOrgRoute(page, "sales");
-    await page.locator("#btn-new-cash-sale").click();
+    const seller = await newDealLifecycleContext(browser, baseURL, USER_AUTH_FILE, viewport);
+    try {
+      const salePrice = 15_000;
+      const page = await seller.newPage();
+      await page.addInitScript(
+        (value) => window.localStorage.setItem("autoflow-locale", value),
+        locale,
+      );
+      await recordCashSale(page, vehicle, salePrice, locale);
+      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
 
-    // Step 1 — vehicle + price
-    await page
-      .getByRole("button", { name: /Select an available vehicle/ })
-      .click();
-    await page.keyboard.type(model);
-    await page.getByRole("button", { name: new RegExp(model) }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+      const match = /\/([^/]+)\/sales\/([^/]+)\/deal$/.exec(new URL(page.url()).pathname);
+      if (!match) throw new Error("Cash completion did not open a sale-keyed Deal Cockpit route.");
+      const client = await authenticatedConvexClient(page);
+      const saleArgs = {
+        orgId: match[1] as Id<"organizations">,
+        saleId: match[2] as Id<"sales">,
+      };
+      const sale = await client.query(api.sales.get, saleArgs);
+      expect(sale).toMatchObject({
+        status: "COMPLETED",
+        salePrice,
+        vehicle: { vin: vehicle.vin },
+      });
+      // The Bill of Sale reads the deposit applied to this sale from the ledger.
+      const economics = await client.query(api.sales.getBillOfSaleEconomics, saleArgs);
+      expect(economics).toMatchObject({
+        kind: "CASH",
+        totalBilled: salePrice,
+        depositsApplied: salePrice,
+        balanceDue: 0,
+      });
+      const dealUrl = page.url();
+      await page.reload();
+      await expect(page).toHaveURL(dealUrl);
+      await expect(page.getByTestId(viewport === "desktop" ? "deal-identity" : "deal-identity-mobile")).toBeVisible();
+    } finally {
+      await seller.close();
+    }
+  }
 
-    // Step 2 — customer (inline create form uses hard-coded English labels,
-    // not t(), so these are stable regardless of app locale)
-    await page
-      .getByRole("button", { name: "Create a new customer", exact: true })
-      .click();
-    await page.getByRole("textbox", { name: /First Name/ }).fill("Playwright");
-    await page.getByRole("textbox", { name: /Last Name/ }).fill(lastName);
-    await page
-      .getByRole("button", { name: "Create & Select", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+  test("can record a cash sale end to end via the sales wizard", async ({ browser, baseURL }) => {
+    await verifyCashLifecycle(browser, baseURL, "en", "desktop");
+  });
 
-    // Step 3 — review + generate the quote (this only creates a Quote row,
-    // not a Sale yet — completeFromQuote below is what actually sells it)
-    await page
-      .getByRole("button", { name: "Generate Quote", exact: true })
-      .click();
-    await expect(page.getByText("Quote generated and saved!")).toBeVisible();
+  test("can record a cash sale end to end via the sales wizard · en · mobile", async ({ browser, baseURL }) => {
+    await verifyCashLifecycle(browser, baseURL, "en", "mobile");
+  });
 
-    // Step 4 — complete the sale. "Done & Close" alone only closes the wizard
-    // after a quote — it never calls sales.completeFromQuote, so no sale is
-    // actually recorded unless "Submit Sale" is clicked.
-    await expect(page.getByText("Quote Generated Successfully!")).toBeVisible();
-    await page
-      .getByRole("button", { name: "Submit Sale", exact: true })
-      .click();
+  test("can record a cash sale end to end via the sales wizard · ar · desktop", async ({ browser, baseURL }) => {
+    await verifyCashLifecycle(browser, baseURL, "ar", "desktop");
+  });
 
-    await expect(
-      page.getByText("Cash sale completed successfully"),
-    ).toBeVisible();
-
-    /**
-     * SCRUM-29: completing a cash sale opens the DEAL, not the sales list.
-     *
-     * This previously asserted a "Sale Completed ✓" link, which pointed at
-     * `/sales?highlightId=…` — it returned the operator to the LIST, which is
-     * the thing this issue exists to stop being the destination. That assertion
-     * failing is how the change was confirmed to reach the real workflow rather
-     * than only the component tests.
-     *
-     * The `href` is asserted as well as the label, because a link whose text
-     * changed while it still went to the list would satisfy a text-only check.
-     */
-    const openDeal = page.getByRole("link", { name: "Open Deal" });
-    await expect(openDeal).toBeVisible();
-    await expect(openDeal).toHaveAttribute("href", /\/sales\/[^/]+\/deal$/);
-
-    // And it actually arrives: the sale-keyed deal route is new in SCRUM-29, so
-    // this is the only place that proves it resolves and renders in a browser
-    // rather than in jsdom. "Status history" is present for every deal, at every
-    // permission level — the money panel is not, so it is the wrong thing to
-    // wait on here.
-    await openDeal.click();
-    await expect(page).toHaveURL(/\/sales\/[^/]+\/deal$/);
-    await expect(page.getByText("Status history")).toBeVisible();
+  test("can record a cash sale end to end via the sales wizard · ar · mobile", async ({ browser, baseURL }) => {
+    await verifyCashLifecycle(browser, baseURL, "ar", "mobile");
   });
 });

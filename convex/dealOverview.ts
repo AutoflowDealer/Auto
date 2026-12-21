@@ -1,43 +1,29 @@
+import { deriveFinancedOverviewFigures } from "./utils/dealOverviewFigures";
+export { frozenExecutionFeeActualMinor, dealerBorneExpected, dealerBorneLinesMixed } from "./utils/dealOverviewFigures";
 import { v } from "convex/values";
 import type { ApiFromModules, FunctionReturnType } from "convex/server";
 import { query } from "./_generated/server";
 import { api } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
 import type * as applicationsModule from "./applications";
 import { getOrgCurrency } from "./accounting/workflowHooks";
-import { deriveExpectedFees, summarizeFees, unreadableFeeAmounts, type ExpectedFeeRow } from "./financeDealCosts";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
-import { loadActiveFees, unrecordedConfiguredFeePositions } from "./utils/settlementDeductions";
-import {
-  composeCustomerGapToDealer,
-  deriveStockManagementProfit,
-  isMinorAmount,
-  withPreparationExpenses,
-  type DealProfit,
-} from "./utils/financingEconomics";
-import {
-  deriveDealFinancialSummary,
-  type DealFinancialSummary,
-  type DealFinancialSummaryInputs,
-  type RecordedCostsReason,
-} from "./utils/dealFinancialSummary";
+import { canReadVehicleCost } from "./utils/vehicleCostVisibility";
+import { loadActiveFees } from "./utils/settlementDeductions";
+import type { DealFinancialSummary } from "./utils/dealFinancialSummary";
 import {
   deriveDealerPreparationExpenses,
   deriveVehicleCostBasis,
-  MAX_COST_BASIS_EXPENSES,
   type DealerPreparationExpenses,
   type VehicleCostBasis,
 } from "./utils/vehicleCostBasis";
-import { toMinorUnits } from "./utils/money";
+import { loadProfitCommissions, loadVehicleProfitExpenses } from "./utils/dealProfitReads";
+import { cashDealSaleEconomics, isCashDealSale } from "./utils/cashDealFigures";
+import { computeVehicleCapitalizedCost } from "./utils/vehicleCost";
+import { applicationProvesFinancing } from "./utils/financingProvenance";
 
-function frozenMajorAmountToMinorOrUnreadable(amount: number, currency: string): number {
-  try {
-    return toMinorUnits(amount, currency);
-  } catch {
-    return Number.NaN;
-  }
-}
+
+
 
 /**
  * The cockpit payload, typed through a one-module api slice for the reason
@@ -48,7 +34,6 @@ type ApplicationsApi = ApiFromModules<{ applications: typeof applicationsModule 
 type DealCockpitPayload = NonNullable<
   FunctionReturnType<ApplicationsApi["applications"]["dealCockpit"]>
 >;
-type CockpitMoney = NonNullable<DealCockpitPayload["money"]>;
 
 /**
  * A cost figure as SERVED: the aggregate, with its line-level rows only when
@@ -115,11 +100,11 @@ export type FinancedDealOverview = Readonly<{
    * figure the cockpit withholds. Every input is FINANCE-class in
    * `financeApplicationProjection` (funding composition, dealer contribution,
    * expected remittance, target selling amount, legal invoice) or is read off
-   * `money` itself. The STOCK profit's VEHICLE_COST line is served under the
-   * same gate the cash cockpit already serves it under (`sales.dealCockpit`
-   * shows `view:finance` the vehicle cost inside the accounting profit).
+   * `money` itself. The management profit and its entire breakdown also require
+   * `view:cost_price`: a headline beside the sale price would otherwise reveal
+   * the cost even if its VEHICLE_COST line alone were removed.
    */
-  financialSummary: DealFinancialSummary | null;
+  financialSummary: (DealFinancialSummary & { profitBeforeCommissions?: DealFinancialSummary["profit"] }) | null;
   /**
    * The vehicle's pre-deal cost basis, or `null` for a caller without
    * `view:cost_price` — the rule the vehicle queries already apply to
@@ -129,226 +114,13 @@ export type FinancedDealOverview = Readonly<{
   vehicleCostBasis: ServedVehicleCostBasis | null;
   /**
    * SOURCED only, under the same `view:cost_price` gate: what the dealership
-   * spent preparing the supplier's car before the deal — shown beside the
-   * supplier's cost, never added to it. `null` on the dealership's own car
-   * (those costs are capitalized into the basis above) and for a caller who
+   * paid in live showroom expenses on the supplier's car, in every category
+   * and regardless of registration date. `null` on the dealership's own car
+   * (its period costs still reduce management net) and for a caller who
    * may not read costs.
    */
   dealerPreparation: ServedDealerPreparation | null;
 }>;
-
-/**
- * The configured fees the DEALERSHIP bears, from the checklist the frozen
- * snapshot implies: the total, and how much of it is not yet covered by a
- * recorded actual. "Dealership-borne" is DEALER or EMPLOYEE — the same two
- * payers the cockpit's expense summary counts as the dealership's money. A
- * template the customer or the financier pays is not the dealership's outlay
- * and is left out of both; the checklist still lists it.
- *
- * Remaining is PER ROW, `max(expected − recorded actual, 0)`: a fee expected
- * at 250 and recorded at 100 so far still has 150 expected, and one recorded
- * above its expectation has nothing left — an actual row's existence alone
- * does not retire the expectation.
- */
-/**
- * Actuals that can consume the frozen single execution-fee expectation.
- *
- * The scalar adminFees authority has no template position, so an arbitrary
- * dealer-borne cost must never retire it. Only a live finance-company fee paid
- * by the dealership is evidence for that position. Invalid/overflowing actuals
- * return NaN deliberately so dealerBorneExpected fails closed as UNSAFE_AMOUNT.
- */
-export function frozenExecutionFeeActualMinor(
-  fees: ReadonlyArray<Doc<"financeDealFees">>,
-  dealCurrency: string
-): number {
-  let total = 0;
-  for (const fee of fees) {
-    if (
-      fee.voidedAt !== undefined ||
-      fee.feeType !== "FINANCE_COMPANY_FEE" ||
-      (fee.paidBy !== "DEALER" && fee.paidBy !== "EMPLOYEE") ||
-      fee.currency !== dealCurrency ||
-      fee.actualAmountMinor === undefined
-    ) {
-      continue;
-    }
-    if (!isMinorAmount(fee.actualAmountMinor)) return Number.NaN;
-    total += fee.actualAmountMinor;
-    if (!Number.isSafeInteger(total)) return Number.NaN;
-  }
-  return total;
-}
-
-export function dealerBorneExpected(
-  source: ReturnType<typeof deriveExpectedFees>["source"],
-  rows: ReadonlyArray<ExpectedFeeRow>,
-  /** The deal's denomination; a matched actual in any other is refused, never netted. */
-  dealCurrency: string,
-  /**
-   * Whether ANY live dealer-borne line — matched to a template or not — is
-   * denominated otherwise (`dealerBorneLinesMixed`). The rows above see only
-   * the configured positions; an unplanned foreign line is invisible to them
-   * and would leave this figure standing beside a recorded total that had
-   * silently dropped it.
-   */
-  dealerBorneLineForeign = false,
-  estimatedDealerBorneExpensesMinor?: number,
-  dealerBorneActualMinor = 0
-): DealFinancialSummaryInputs["expectedDealerBorne"] {
-  // If the application carries a frozen expected fee total (Execution Fees / adminFees):
-  if (estimatedDealerBorneExpensesMinor !== undefined) {
-    if (dealerBorneLineForeign) {
-      return { totalMinor: null, remainingMinor: null, reason: "MIXED_DENOMINATION" };
-    }
-    if (!isMinorAmount(estimatedDealerBorneExpensesMinor) || !isMinorAmount(dealerBorneActualMinor)) {
-      return { totalMinor: null, remainingMinor: null, reason: "UNSAFE_AMOUNT" };
-    }
-    const totalMinor = estimatedDealerBorneExpensesMinor;
-    const remainingMinor = Math.max(0, totalMinor - dealerBorneActualMinor);
-    if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(remainingMinor)) {
-      return { totalMinor: null, remainingMinor: null, reason: "UNSAFE_AMOUNT" };
-    }
-    return { totalMinor, remainingMinor, reason: null };
-  }
-
-  if (source !== "COMPANY_RULE_SNAPSHOT") return { totalMinor: null, remainingMinor: null, reason: "NO_POLICY" };
-  const dealerRows = rows.filter((row) => row.paidBy === "DEALER" || row.paidBy === "EMPLOYEE");
-  // FAIL CLOSED: an actual recorded in another currency cannot be subtracted
-  // from an expectation in this one, and a template estimate the checklist
-  // already withheld (`expectedAmountMinor === null`), or one that reaches
-  // here unreadable anyway, or an actual that is not a readable figure, is
-  // not an operand.
-  if (dealerBorneLineForeign || dealerRows.some((row) => row.actual !== null && row.actual.currency !== dealCurrency)) {
-    return { totalMinor: null, remainingMinor: null, reason: "MIXED_DENOMINATION" };
-  }
-  const readable: Array<{ expectedAmountMinor: number; actualAmountMinor: number | undefined }> = [];
-  for (const row of dealerRows) {
-    const actualAmountMinor = row.actual?.actualAmountMinor;
-    if (
-      row.expectedAmountMinor === null ||
-      !isMinorAmount(row.expectedAmountMinor) ||
-      (actualAmountMinor !== undefined && !isMinorAmount(actualAmountMinor))
-    ) {
-      return { totalMinor: null, remainingMinor: null, reason: "UNSAFE_AMOUNT" };
-    }
-    readable.push({ expectedAmountMinor: row.expectedAmountMinor, actualAmountMinor });
-  }
-  const totalMinor = readable.reduce((sum, row) => sum + row.expectedAmountMinor, 0);
-  const remainingMinor = readable.reduce(
-    (sum, row) => sum + Math.max(0, row.expectedAmountMinor - (row.actualAmountMinor ?? 0)),
-    0
-  );
-  if (!Number.isSafeInteger(totalMinor) || !Number.isSafeInteger(remainingMinor)) {
-    return { totalMinor: null, remainingMinor: null, reason: "UNSAFE_AMOUNT" };
-  }
-  return { totalMinor, remainingMinor, reason: null };
-}
-
-/**
- * Whether any live line the DEALERSHIP bears (paid by it or by an employee)
- * is denominated in a currency other than the deal's.
- *
- * The cockpit's expense total sums same-currency lines only and counts the
- * rest as "awaiting" — right for the screen it serves, but as an operand of
- * an outlay total or a profit it is a partial sum: a 200 USD licensing fee
- * the dealership paid is a real cost that the JOD total does not carry. Every
- * live line is inspected, not just the configured positions, because an
- * UNPLANNED foreign line is exactly the one the checklist cannot see. A
- * customer- or financier-borne foreign line is not the dealership's outlay
- * and does not withhold it.
- */
-export function dealerBorneLinesMixed(
-  fees: ReadonlyArray<Pick<Doc<"financeDealFees">, "paidBy" | "currency" | "voidedAt">>,
-  dealCurrency: string
-): boolean {
-  return fees.some(
-    (fee) =>
-      fee.voidedAt === undefined &&
-      (fee.paidBy === "DEALER" || fee.paidBy === "EMPLOYEE") &&
-      fee.currency !== dealCurrency
-  );
-}
-
-/**
- * The headline, route-specific.
- *
- * SOURCED (consigned): the cockpit's own management profit, consignment
- * economics, untouched (ACC-1). STOCK (the dealership's car): the cockpit
- * reports NoSupplierSettlement because there is no supplier, so the figure is
- * derived here against the vehicle's whole capitalized cost — the same rows
- * the GL's COGS authority sums (purchase price, landed cost, every
- * CAPITALIZED_INVENTORY expense, frozen once the car is SOLD because later
- * expenses are PERIOD_EXPENSE) — through `deriveVehicleCostBasis` with no
- * cutoff, so that an unreadable row REFUSES the profit rather than reading as
- * a zero cost and overstating it. Ownership is the cockpit's verdict
- * (`vehicle.consigned`), never inferred from which fields are populated.
- */
-function routeSpecificProfit(args: {
-  app: Doc<"financeApplications">;
-  consigned: boolean | null;
-  money: CockpitMoney;
-  /** The vehicle's WHOLE book value (no cutoff), or why it cannot be stated. */
-  fullCostBasis: VehicleCostBasis | null;
-  /** SOURCED: the dealership's pre-deal preparation spend, subtracted once. */
-  preparation: DealerPreparationExpenses | null;
-  expectedExpensesMinor?: number;
-  /**
-   * The cockpit's own "fully settled" — money settled AND every cost line
-   * carrying a CHECKED actual — as `buildCockpitMoney` classifies a
-   * consignment figure. A STOCK figure is called actual on the same terms.
-   */
-  fullySettled: boolean;
-  /** A dealer-borne line in another currency: the expense operand is partial, so no figure is stated. */
-  expensesMixed: boolean;
-  /** A live line's amount is not a safe non-negative integer, or the lines overflow: the expense operand is corrupt. */
-  expensesUnreadable: boolean;
-}): DealProfit {
-  const { app, money } = args;
-  // Refused before either route: both derive against `actualExpensesMinor`,
-  // and on a mixed deal that figure is missing a cost the dealership bore.
-  // A profit computed over a partial cost is an overstatement with a reason
-  // nobody would see; this one names it. An unreadable line is the same
-  // refusal for the other failure: the cockpit's total was accumulated
-  // unchecked, and NaN slips past the consignment builder's `< 0` guard.
-  if (args.expensesMixed) return { available: false, reason: "ExpensesMixedDenomination" };
-  if (args.expensesUnreadable) return { available: false, reason: "ExpensesUnreadable" };
-  if (args.consigned === null) return money.profit;
-  if (args.consigned) {
-    // Consignment economics, the cockpit's own, less what the dealership
-    // spent preparing the supplier's car. A management estimate stays one.
-    if (money.profit.available && money.profit.basis !== "MANAGEMENT_ESTIMATE") return money.profit;
-    return withPreparationExpenses(
-      money.profit,
-      args.preparation === null ? { available: false } : args.preparation
-    );
-  }
-
-  const vehicleCostMinor =
-    args.fullCostBasis !== null && args.fullCostBasis.available && !args.fullCostBasis.consigned
-      ? args.fullCostBasis.totalBeforeDealMinor
-      : undefined;
-  // Cancellation first, as the derivers themselves order it: a cancelled
-  // deal has no profit whatever its inputs look like. Then the gap
-  // contribution, composed at the shared boundary with each component
-  // validated BEFORE the addition — added inline, a corrupt pair cancelled
-  // into a safe operand.
-  const dealCancelled = app.status === "CANCELLED";
-  if (dealCancelled) return { available: false, reason: "DealCancelled" };
-  const customerGapToDealer = composeCustomerGapToDealer(app);
-  if (!customerGapToDealer.readable) return { available: false, reason: "CorruptInput" };
-  return deriveStockManagementProfit({
-    dealCancelled,
-    approvedDealerPurchaseAmountMinor: app.approvedDealerPurchaseAmountMinor,
-    vehicleCostMinor,
-    dealerContributionMinor: app.dealerContributionMinor,
-    customerDirectToDealerMinor: customerGapToDealer.amountMinor,
-    actualExpensesMinor: money.expenses.actualTotalMinor,
-    expectedExpensesMinor: args.expectedExpensesMinor,
-    currency: money.currency,
-    fullySettled: args.fullySettled,
-  });
-}
 
 /**
  * The Unified Deal FINANCIAL OVERVIEW read model for a financed deal.
@@ -390,6 +162,13 @@ export const financedDealOverview = query({
     // TEN-1: this handler takes an orgId and a caller-supplied id, so it proves
     // ownership of the row it reads LOCALLY, whatever the cockpit just proved.
     const app = await requireOwnedRow(ctx, args.orgId, "financeApplications", args.applicationId);
+    const owner = isSystemOwnerRole(role);
+    const mayReadCost = canReadVehicleCost(role);
+    // Neither branch of this response is visible to this role. Return after
+    // the existing authorization and ownership checks, before reading costs.
+    if (cockpit.money === null && !mayReadCost) {
+      return { financialSummary: null, vehicleCostBasis: null, dealerPreparation: null };
+    }
     const orgCurrency = await getOrgCurrency(ctx, args.orgId);
     const dealCurrency = app.economicsCurrency ?? orgCurrency;
     const vehicleRow = await ctx.db.get(app.vehicleId);
@@ -401,140 +180,62 @@ export const financedDealOverview = query({
     const expenses =
       vehicle === null
         ? []
-        : await ctx.db
-            .query("expenses")
-            .withIndex("by_org_vehicle", (q) => q.eq("orgId", args.orgId).eq("vehicleId", vehicle._id))
-            .take(MAX_COST_BASIS_EXPENSES + 1);
+        : await loadVehicleProfitExpenses(ctx, vehicle);
     const costBasisFor = (cutoffCreationTime: number | null): VehicleCostBasis | null =>
       vehicle === null
         ? null
         : deriveVehicleCostBasis({ vehicle, expenses, cutoffCreationTime, dealCurrency, orgCurrency });
-    // Ownership is the cockpit's verdict; the preparation figure exists only
-    // for a consigned car, cut off at the deal's registration like the basis.
+    // Management costs have no registration cutoff. STOCK capitalized costs
+    // stay in its full basis; only additional costs enter this operand.
     const consignedByCockpit = cockpit.vehicle?.consigned ?? null;
     const preparation: DealerPreparationExpenses | null =
-      vehicle !== null && consignedByCockpit === true
+      vehicle !== null && !vehicle.isDeleted && consignedByCockpit !== null
         ? deriveDealerPreparationExpenses({
             expenses,
-            cutoffCreationTime: app._creationTime,
+            cutoffCreationTime: null,
             dealCurrency,
             orgCurrency,
+            consigned: consignedByCockpit,
           })
         : null;
 
-    let financialSummary: DealFinancialSummary | null = null;
+    let financialSummary: FinancedDealOverview["financialSummary"] = null;
     if (cockpit.money !== null) {
+      const mayReadCommissions = owner || role.permissions.includes(PERMISSIONS.VIEW_COMMISSIONS);
+      const commissions = await loadProfitCommissions(ctx, {
+        orgId: args.orgId, saleId: app.finalizedSaleId ?? null, currency: cockpit.money.currency,
+        mayReadCommissions,
+      });
       // The configured-fee checklist, as the handover-cost panel derives it —
       // the same function, the same snapshot, the same live lines.
       const fees = await loadActiveFees(ctx, app._id);
-      // The readable-total contract over EVERY live line: a NaN, fractional,
-      // negative or unsafe amount, or lines that overflow, make the cockpit's
-      // unchecked total a non-figure. It is then served nowhere — not as the
-      // checklist's actual, not as the recorded outlay, not inside a profit.
-      const expensesUnreadable = unreadableFeeAmounts(fees) !== null;
-      const expected = deriveExpectedFees({
-        snapshot: app.companyRuleSnapshot,
-        fees,
-        currency: cockpit.money.currency,
-        actualTotalMinor: expensesUnreadable ? null : cockpit.money.expenses.actualTotalMinor,
+      // SCRUM-455 F-1: a finalized CASH deal reads the same figures its standalone twin reports (see `isCashDealSale`).
+      // Its sale price is not a cost, so every viewer of the money gets it; the cost economics and profit need cost access.
+      const finalizedSale = app.finalizedSaleId ? await ctx.db.get(app.finalizedSaleId) : null;
+      const cashDeal = finalizedSale && finalizedSale.orgId === args.orgId && applicationProvesFinancing(app, finalizedSale) &&
+        isCashDealSale(finalizedSale, app)
+        ? finalizedSale
+        : null;
+      const cashSale = mayReadCost && cashDeal
+        ? { sale: cashDeal, vehicle, economics: cashDealSaleEconomics({
+          sale: cashDeal, vehicle, orgCurrency,
+          capitalizedCost: vehicle ? await computeVehicleCapitalizedCost(ctx, vehicle) : 0,
+        }) }
+        : undefined;
+      const figures = deriveFinancedOverviewFigures({
+        cashSale, completedSalePrice: cashDeal?.salePrice,
+        app, money: cockpit.money, consigned: consignedByCockpit,
+        moneySettled: cockpit.stages.find((stage) => stage.key === "SETTLEMENT")?.state === "COMPLETE",
+        fees, commissions, preparation, fullCostBasis: costBasisFor(null), mayReadCost,
       });
-      const consigned = cockpit.vehicle?.consigned ?? null;
-      /**
-       * "Fully settled" on the cockpit's own terms, so a STOCK headline is
-       * called ACTUAL exactly when a consignment one would be. Money settled
-       * is the SETTLEMENT stage, which the cockpit derives from
-       * `settlementFacts.moneySettled`; the expense half is FULL
-       * reconciliation in the closure's own sense: `summarizeFees.fullyReconciled`
-       * (at least one live line, none awaiting an actual, none awaiting a
-       * checked reconciliation), every live line in the deal's currency, and
-       * — per `settlementDeductions` — no configured fee position still
-       * without a recorded actual. A deal with no cost lines at all, or with a
-       * configured fee nobody has recorded, has not finished its costs and is
-       * never called ACTUAL. RECORDED and RECONCILED are different claims.
-       */
-      const moneySettled =
-        cockpit.stages.find((stage) => stage.key === "SETTLEMENT")?.state === "COMPLETE";
-      const sameCurrencyFees = fees.filter((fee) => fee.currency === cockpit.money.currency);
-      const feeSummary = summarizeFees(sameCurrencyFees);
-      const expensesFullyReconciled =
-        sameCurrencyFees.length === fees.length &&
-        feeSummary.fullyReconciled &&
-        unrecordedConfiguredFeePositions(app.companyRuleSnapshot, fees).length === 0;
-      const fullySettled = moneySettled && expensesFullyReconciled;
-      // Every live line, template or unplanned: a dealer-borne one in another
-      // currency withholds the recorded, committed and expected outlay and the
-      // profit built on them, with the reason — never a partial JOD total.
-      const expensesMixed = dealerBorneLinesMixed(fees, cockpit.money.currency);
-      const expensesReason: RecordedCostsReason | null = expensesMixed
-        ? "MIXED_DENOMINATION"
-        : expensesUnreadable
-          ? "UNSAFE_AMOUNT"
-          : null;
-      // The estimate's evidence is EVERY live line, whoever pays it: the
-      // financier's withholdings are settlement-deducted fees of any payer.
-      // The same two verdicts, unreadable first (a corrupt amount is not a
-      // figure in any currency), then denomination across all live lines.
-      const feeEvidence: DealFinancialSummaryInputs["feeEvidence"] = {
-        reason: expensesUnreadable
-          ? "UNSAFE_AMOUNT"
-          : sameCurrencyFees.length !== fees.length
-            ? "MIXED_DENOMINATION"
-            : null,
-      };
-      const frozenEstimatedFees =
-        app.estimatedDealerBorneExpensesMinor ??
-        (app.companyRuleSnapshot?.adminFees !== undefined
-          ? frozenMajorAmountToMinorOrUnreadable(
-              app.companyRuleSnapshot.adminFees,
-              cockpit.money.currency
-            )
-          : undefined);
-      const expectedDealerBorne = dealerBorneExpected(
-        expected.source,
-        expected.rows,
-        cockpit.money.currency,
-        expensesMixed,
-        frozenEstimatedFees,
-        frozenExecutionFeeActualMinor(fees, cockpit.money.currency)
-      );
-      financialSummary = deriveDealFinancialSummary({
-        currency: cockpit.money.currency,
-        routeKnown: cockpit.money.routeKnown,
-        settlesDirectToSupplier: cockpit.money.settlesDirectToSupplier,
-        parties: cockpit.money.parties,
-        expenses:
-          expensesReason !== null
-            ? { actualTotalMinor: null, awaitingActuals: cockpit.money.expenses.awaitingActuals, reason: expensesReason }
-            : { ...cockpit.money.expenses, reason: null },
-        profit: routeSpecificProfit({
-          app,
-          consigned,
-          money: cockpit.money,
-          fullCostBasis: costBasisFor(null),
-          preparation,
-          expectedExpensesMinor: expectedDealerBorne.totalMinor ?? undefined,
-          fullySettled,
-          expensesMixed,
-          expensesUnreadable:
-            expensesUnreadable ||
-            (frozenEstimatedFees !== undefined &&
-              expectedDealerBorne.reason === "UNSAFE_AMOUNT"),
-        }),
-        vehicleConsigned: consigned,
-        app: {
-          ...app,
-          dealerContributionSettlement:
-            app.dealerContributionSettlement ?? app.companyRuleSnapshot?.dealerContributionSettlement,
-        },
-        expectedDealerBorne,
-        feeEvidence,
-      });
+      // The subtotal before commissions is a commission-derived working: only a caller who may read commissions gets it.
+      financialSummary = mayReadCommissions && figures.profitBeforeCommissions.available
+        ? { ...figures.summary, profitBeforeCommissions: figures.profitBeforeCommissions }
+        : figures.summary;
     }
 
     let vehicleCostBasis: ServedVehicleCostBasis | null = null;
     let dealerPreparation: ServedDealerPreparation | null = null;
-    const owner = isSystemOwnerRole(role);
-    const mayReadCost = owner || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE);
     // The LINES are the expense ledger, gated as `expenses.listExpenses` gates it.
     const mayReadLines = owner || role.permissions.includes(PERMISSIONS.VIEW_EXPENSES);
     if (mayReadCost) {
@@ -542,7 +243,7 @@ export const financedDealOverview = query({
       // registration instant.
       const basis = costBasisFor(app._creationTime);
       vehicleCostBasis = basis === null ? null : serveVehicleCostBasis(basis, mayReadLines);
-      dealerPreparation = preparation === null ? null : serveDealerPreparation(preparation, mayReadLines);
+      dealerPreparation = preparation === null || consignedByCockpit !== true ? null : serveDealerPreparation(preparation, mayReadLines);
     }
 
     return { financialSummary, vehicleCostBasis, dealerPreparation };

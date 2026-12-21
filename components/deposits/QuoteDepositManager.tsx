@@ -21,10 +21,12 @@ import {
 import { toast } from "@/components/ui/sonner";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
-import { getErrorMessage } from "@/lib/errors";
+import { isChosenMethod } from "@/components/payments/paymentMethod";
+import { getLocalizedErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { DepositAllocationPanel } from "@/components/sales/wizard/components/DepositAllocationPanel";
 import { DepositSettlementDecision } from "@/components/deposits/DepositSettlementDecision";
+import { DepositRefundBankSelect, useDepositRefundBanks } from "@/components/deposits/DepositRefundBankSelect";
 import { AlertTriangle, Undo2 } from "lucide-react";
 
 /**
@@ -119,6 +121,10 @@ export function QuoteDepositManager({
   // server enforces. Offering them to somebody who cannot pass it turns a
   // permission into an error message.
   const canApprove = hasPermission(PERMISSIONS.APPROVE_REQUESTS);
+  // Taking a share off a deal, or returning / reallocating it, moves held money
+  // and is the same authority as recording the deposit (SCRUM-444). A
+  // salesperson is shown the reason instead of a button that would be refused.
+  const canConfirm = hasPermission(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   const allocation = useQuery(api.deposits.quoteAllocation, { orgId, quoteId });
   const releaseVehicle = useMutation(api.deposits.releaseVehicleAllocation);
   const resolveReleased = useMutation(api.deposits.resolveReleasedAllocation);
@@ -127,22 +133,23 @@ export function QuoteDepositManager({
   const [treatmentByHold, setTreatmentByHold] = useState<Record<string, Treatment>>({});
   const [targetByHold, setTargetByHold] = useState<Record<string, string>>({});
   const [methodByHold, setMethodByHold] = useState<Record<string, RefundMethod>>({});
+  const [bankByHold, setBankByHold] = useState<Record<string, string>>({});
+  const refundBanks = useDepositRefundBanks(orgId, allocation?.currency,
+    Object.values(treatmentByHold).some((treatment) => treatment === "REFUND_TO_CUSTOMER"), "");
   const [reasonByHold, setReasonByHold] = useState<Record<string, string>>({});
 
   const scale = allocation ? 10 ** allocation.scale : 1000;
   const money = useMemo(
     () => (minor: number) =>
       (minor / scale).toLocaleString(isRtl ? "ar-JO" : "en-JO", {
-        maximumFractionDigits: 2,
+        maximumFractionDigits: allocation?.scale ?? 3,
       }),
-    [scale, isRtl]
+    [allocation?.scale, scale, isRtl]
   );
 
   if (!allocation || allocation.totalReceivedMinor === 0) return null;
 
-  // One row per share, carrying its own amount and status. A car can hold more
-  // than one at once, and reading the vehicle's total for each of them showed
-  // two shares of 1,000 and 2,000 as "3,000" twice.
+  // Render each share with its own amount and status.
   const awaiting = allocation.vehicles.flatMap((vehicle) =>
     (vehicle.awaitingDecision ?? []).map((share) => ({ vehicle, ...share }))
   );
@@ -153,7 +160,7 @@ export function QuoteDepositManager({
       await releaseVehicle({ orgId, quoteId, vehicleId });
       toast.success(t("DepositShareReleased" as any));
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      toast.error(getLocalizedErrorMessage(error, t));
     } finally {
       setBusyHoldId(null);
     }
@@ -161,6 +168,13 @@ export function QuoteDepositManager({
 
   const handleResolve = async (holdId: Id<"depositVehicleHolds">) => {
     const treatment = treatmentByHold[holdId] ?? "RETURN_TO_UNALLOCATED";
+    // SCRUM-469: a refund's method is chosen, never assumed. The button is
+    // disabled without one; this is the second line, so none is ever sent.
+    const refundMethod = methodByHold[holdId];
+    if (treatment === "REFUND_TO_CUSTOMER" && !isChosenMethod(refundMethod)) return;
+    const refundNeedsBank = treatment === "REFUND_TO_CUSTOMER" && refundMethod !== "CASH";
+    const selectedBank = bankByHold[holdId];
+    if (refundNeedsBank && !refundBanks.banks?.some((bank) => bank._id === selectedBank)) return;
     setBusyHoldId(holdId);
     try {
       await resolveReleased({
@@ -170,14 +184,13 @@ export function QuoteDepositManager({
         ...(treatment === "REALLOCATE_TO_VEHICLE"
           ? { toVehicleId: targetByHold[holdId] as Id<"vehicles"> | undefined }
           : {}),
-        ...(treatment === "REFUND_TO_CUSTOMER"
-          ? { refundMethod: methodByHold[holdId] ?? "CASH" }
-          : {}),
+        ...(treatment === "REFUND_TO_CUSTOMER" && isChosenMethod(refundMethod) ? { refundMethod } : {}),
+        ...(refundNeedsBank ? { bankAccountId: selectedBank as Id<"bankAccounts"> } : {}),
         ...(reasonByHold[holdId]?.trim() ? { reason: reasonByHold[holdId].trim() } : {}),
       });
       toast.success(t("DepositShareResolved" as any));
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      toast.error(getLocalizedErrorMessage(error, t));
     } finally {
       setBusyHoldId(null);
     }
@@ -185,11 +198,9 @@ export function QuoteDepositManager({
 
   return (
     <section className="space-y-5">
-      {/* Where the money is. Stated as buckets rather than one net figure,
-          because "5,000 held" reads the same whether 2,000 of it was refunded
-          or is sitting there waiting to be allocated. */}
       <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-2 text-sm">
         <Figure label={t("DepositReceived" as any)} value={money(allocation.totalReceivedMinor)} strong />
+        <Figure label={t("DepositAvailableForDeal")} value={money(allocation.availableForAllocationMinor)} />
         {allocation.allocatedMinor > 0 && (
           <Figure label={t("DepositAllocated" as any)} value={money(allocation.allocatedMinor)} />
         )}
@@ -260,7 +271,12 @@ export function QuoteDepositManager({
                     ? t("DepositNotAllocatedYet" as any)
                     : money(vehicle.allocatedMinor)}
                 </span>
-                {vehicle.status === "ALLOCATED" && (
+                {vehicle.status === "ALLOCATED" && !canConfirm && (
+                  <span className="text-xs text-muted-foreground" data-testid="deposit-ask-manager">
+                    {t("DepositAskManagerOrAccountant" as any)}
+                  </span>
+                )}
+                {vehicle.status === "ALLOCATED" && canConfirm && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -314,9 +330,11 @@ export function QuoteDepositManager({
                 <div className="flex flex-wrap items-center gap-2">
                   <Select
                     value={treatment}
-                    onValueChange={(value) =>
-                      setTreatmentByHold((prev) => ({ ...prev, [holdId]: value as Treatment }))
-                    }
+                    onValueChange={(value) => {
+                      setTreatmentByHold((prev) => ({ ...prev, [holdId]: value as Treatment }));
+                      setMethodByHold((prev) => { const next = { ...prev }; delete next[holdId]; return next; });
+                      setBankByHold((prev) => ({ ...prev, [holdId]: "" }));
+                    }}
                   >
                     <SelectTrigger className="h-8 w-full text-xs sm:w-56">
                       <SelectValue />
@@ -375,17 +393,30 @@ export function QuoteDepositManager({
                     <div className="w-full sm:w-40">
                       <PaymentMethodSelect
                         t={t}
-                        value={methodByHold[holdId] ?? "CASH"}
-                        onValueChange={(method) =>
+                        value={methodByHold[holdId]}
+                        onValueChange={(method) => {
+                          setBankByHold((previous) => ({ ...previous, [holdId]: "" }));
                           setMethodByHold((prev) => ({
                             ...prev,
                             [holdId]: method as RefundMethod,
-                          }))
-                        }
+                          }));
+                        }}
                         ariaLabel={t("PaymentMethodLabel" as any)}
+                        placeholder={t("RefundChooseMethod" as any)}
                       />
                     </div>
                   )}
+
+                  {treatment === "REFUND_TO_CUSTOMER" && isChosenMethod(methodByHold[holdId]) &&
+                    methodByHold[holdId] !== "CASH" && (
+                      <div className="w-full sm:w-64">
+                        <DepositRefundBankSelect value={bankByHold[holdId] ?? ""}
+                          onChange={(bankAccountId) => setBankByHold((previous) => ({ ...previous, [holdId]: bankAccountId }))}
+                          bankOptions={{ ...refundBanks,
+                            chosenOffered: refundBanks.banks?.some((bank) => bank._id === bankByHold[holdId]) === true }}
+                          disabled={busyHoldId === holdId} />
+                      </div>
+                    )}
 
                   <Input
                     className="h-8 w-full text-xs sm:w-64"
@@ -402,7 +433,10 @@ export function QuoteDepositManager({
                     disabled={
                       busyHoldId === holdId ||
                       (treatment === "REALLOCATE_TO_VEHICLE" && !targetByHold[holdId]) ||
-                      (movesMoney(treatment) && !canApprove)
+                      (treatment === "REFUND_TO_CUSTOMER" && !isChosenMethod(methodByHold[holdId])) ||
+                      (treatment === "REFUND_TO_CUSTOMER" && methodByHold[holdId] !== "CASH" &&
+                        !refundBanks.banks?.some((bank) => bank._id === bankByHold[holdId])) ||
+                      (movesMoney(treatment) ? !canApprove : !canConfirm)
                     }
                     onClick={() => {
                       // Terminal, and one of them pays a customer. A select
@@ -426,6 +460,16 @@ export function QuoteDepositManager({
                     {t("DepositRecordDecision" as any)}
                   </Button>
                 </div>
+                )}
+                {treatment === "REFUND_TO_CUSTOMER" && !isChosenMethod(methodByHold[holdId]) && !pendingReversal && (
+                  <p className="text-xs font-medium text-destructive" role="status">
+                    {t("RefundMethodRequired" as any)}
+                  </p>
+                )}
+                {!movesMoney(treatment) && !canConfirm && !pendingReversal && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("DepositAskManagerOrAccountant" as any)}
+                  </p>
                 )}
                 {movesMoney(treatment) && !canApprove && !pendingReversal && (
                   <p className="text-xs text-muted-foreground">

@@ -1,4 +1,8 @@
+import type { DefaultAccountDef } from "./chartTypes";
+import { CHART_ADDITION_KEYS, CHART_ADDITION_ROWS } from "./correctionChart";
+
 export const SYSTEM_KEYS = {
+  ...CHART_ADDITION_KEYS,
   CASH_ON_HAND: "CASH_ON_HAND",
   BANK_ACCOUNT: "BANK_ACCOUNT",
   PAYMENT_CLEARING: "PAYMENT_CLEARING",
@@ -141,33 +145,15 @@ export const SYSTEM_KEYS = {
   INSURANCE_EXPENSE: "INSURANCE_EXPENSE",
   OWNERSHIP_TRANSFER_EXPENSE: "OWNERSHIP_TRANSFER_EXPENSE",
   SELLING_EXPENSE: "SELLING_EXPENSE",
+  // Owner ruling 2026-11-04 (SCRUM-858/852): the amount by which an entered opening-balance set fails to
+  // balance is posted here, never to owner's capital, and stays an open item until an accountant
+  // classifies it with a manual journal.
+  OPENING_SUSPENSE: "OPENING_SUSPENSE",
 } as const;
 
 export type SystemKey = typeof SYSTEM_KEYS[keyof typeof SYSTEM_KEYS];
 
-export type AccountType =
-  | "ASSET"
-  | "LIABILITY"
-  | "EQUITY"
-  | "REVENUE"
-  | "COGS"
-  | "EXPENSE"
-  | "OTHER_INCOME"
-  | "OTHER_EXPENSE";
-
-export type NormalBalance = "DEBIT" | "CREDIT";
-
-export interface DefaultAccountDef {
-  code: string;
-  name: string;
-  nameAr: string;
-  type: AccountType;
-  normalBalance: NormalBalance;
-  isControlAccount: boolean;
-  allowManualPosting: boolean;
-  systemKey?: string;
-  subtype?: string;
-}
+export type * from "./chartTypes";
 
 export const DEFAULT_CHART: DefaultAccountDef[] = [
   // ── Assets ───────────────────────────────────────────────────────────────
@@ -353,6 +339,19 @@ export const DEFAULT_CHART: DefaultAccountDef[] = [
     isControlAccount: true,
     allowManualPosting: false,
     systemKey: SYSTEM_KEYS.ACCUMULATED_DEPRECIATION,
+  },
+  {
+    // A clearing account: it may carry either side. Debit-normal because the pilot's first use is a
+    // short opening set; a credit balance shows as a negative and still needs the same classification.
+    // Manual posting stays allowed so an accountant can move the balance to its real account.
+    code: "1900",
+    name: "Opening Balance Suspense",
+    nameAr: "حساب معلق للأرصدة الافتتاحية",
+    type: "ASSET",
+    normalBalance: "DEBIT",
+    isControlAccount: false,
+    allowManualPosting: true,
+    systemKey: SYSTEM_KEYS.OPENING_SUSPENSE,
   },
 
   // ── Liabilities ──────────────────────────────────────────────────────────
@@ -634,6 +633,7 @@ export const DEFAULT_CHART: DefaultAccountDef[] = [
     allowManualPosting: false,
     systemKey: SYSTEM_KEYS.COST_OF_VEHICLES_SOLD,
   },
+  ...CHART_ADDITION_ROWS,
 
   // ── Expenses ─────────────────────────────────────────────────────────────
   {

@@ -62,6 +62,24 @@ export function isConsignedAgentSale(vehicle: OwnershipFacts): boolean {
 }
 
 /**
+ * SCRUM-781 (owner ruling SCRUM-773 c22401). Whether a supplier payable may carry an input-VAT
+ * reclassification when it is settled. The ONE definition of "consigned payable": it is the
+ * complement of this set.
+ *
+ * Only an owned car's ON_ACCOUNT acquisition payable (no linked sale, readable dealer-owned
+ * vehicle) can reclaim VAT. A payable linked to a sale is the consigned sale's payable, and a
+ * SOURCED vehicle's payable is consigned however it was written. A payable whose vehicle cannot
+ * be read is not provably owned, so it fails closed: a consignment books no cost of sales, so a
+ * reclaim against one would drive Cost of Vehicles Sold negative.
+ */
+export function supplierPayableVatReclassAllowed(
+  payable: { saleId?: unknown },
+  vehicle: OwnershipFacts | null
+): boolean {
+  return payable.saleId == null && vehicle !== null && !isConsignedAgentSale(vehicle);
+}
+
+/**
  * Where the buyer's money went on a consigned sale.
  *
  * Unlike ownership this is NOT derivable — the same consigned vehicle can be
@@ -345,6 +363,61 @@ export function recordedConsignedMargin(sale: Doc<"sales">): number | undefined 
 }
 
 /**
+ * The revenue a plan-v3 financed sale earned NET of the showroom's contribution,
+ * frozen at completion, in major units - `financedNetRevenue`. THREE answers:
+ *
+ *   `undefined`  the field is ABSENT: not a v3 financed completion (or one that
+ *                predates it). `saleEconomics` keeps the reading those rows were
+ *                written under.
+ *   `null`       the field is PRESENT and cannot be trusted: a currency that is
+ *                not a supported denomination, a currency that is not the
+ *                organization's (a valid USD on a JOD org is somebody else's
+ *                scale - converting it would need an exchange rate nobody
+ *                recorded), or a minor amount that is not a safe integer. The
+ *                only writer derives this from the same lines the ledger posts,
+ *                so an untrustworthy value is corruption of a booked figure, and
+ *                `saleEconomics` WITHHOLDS revenue and margin instead of falling
+ *                back to the gross the ledger did not post.
+ *   a number     the signed, verified amount.
+ *
+ * SIGNED, unlike the consigned amounts below: a contribution above a consigned
+ * commission is a real loss the ledger booked, and `isValidMinorAmount` would
+ * refuse it. The denomination and integrality guards are the same ones.
+ *
+ * `orgCurrency` is the currency the organization reports in - the one the sale's
+ * ledger entry was posted in (`prepared.currency` in `saleCompletion`).
+ */
+export function recordedFinancedNetRevenue(
+  sale: Doc<"sales">,
+  orgCurrency: string
+): number | null | undefined {
+  const frozen = sale.financedNetRevenue;
+  if (frozen === undefined) return undefined;
+  const denomination = denominationOf(frozen.currency);
+  if (denomination === null || frozen.currency !== orgCurrency || !Number.isSafeInteger(frozen.minor)) {
+    return null;
+  }
+  return frozen.minor / Math.pow(10, denomination.scale);
+}
+
+/**
+ * The consideration K = A + R a plan-v3 financed sale was completed under, frozen beside
+ * `financedNetRevenue` and in major units. It is the most a THROUGH_DEALERSHIP supplier's
+ * entitlement can be on that sale (see `entitlementCeiling`).
+ *
+ * `undefined` for every row that does not carry it (v1/v2, cash, or a v3 completed before it
+ * was recorded): those keep the sale-price ceiling. It must be in the SAME denomination as
+ * the entitlement it bounds, so a currency that is not `consignedMarginCurrency`, an
+ * unsupported one, or an amount that is not a valid minor amount is withheld, never guessed.
+ */
+export function recordedFinancedConsideration(sale: Doc<"sales">): number | undefined {
+  const frozen = sale.financedNetRevenue;
+  if (frozen === undefined || frozen.considerationMinor === undefined) return undefined;
+  if (frozen.currency !== sale.consignedMarginCurrency) return undefined;
+  return recordedConsignedAmount(frozen.considerationMinor, frozen.currency);
+}
+
+/**
  * One reader for all three frozen consigned amounts, because they are one basis.
  *
  * ⚠️ CX-D. Each of the three used to call `fromMinorUnits(minor, currency)`, and
@@ -474,9 +547,19 @@ function entitlementCeiling(
   args: {
     salePrice: number;
     recordedSupplierGrossReceipt?: number;
+    recordedConsideration?: number;
   } & ReceiptAdmissibilityFacts
 ): number {
-  if (!supplierReceiptIsAdmissible(args)) return args.salePrice;
+  if (!supplierReceiptIsAdmissible(args)) {
+    // SCRUM-411 plan v3, THROUGH_DEALERSHIP only: completion measured the supplier's position
+    // against the sale's own consideration K = A + R, which exceeds the operational price when
+    // the customer absorbs a net shortfall. A row without a persisted K (every earlier plan)
+    // keeps the sale price.
+    const throughConsideration = dealershipCollectsGross(consignedSettlementRoute(args))
+      ? args.recordedConsideration
+      : undefined;
+    return throughConsideration ?? args.salePrice;
+  }
   return verifiedSupplierReceiptFor(args.recordedSupplierGrossReceipt) ?? args.salePrice;
 }
 
@@ -601,6 +684,8 @@ export function saleIsAgentSale(args: {
    * economics must not disagree about which entitlements are believable.
    */
   recordedSupplierGrossReceipt?: number;
+  /** `recordedFinancedConsideration` - bounds a THROUGH_DEALERSHIP v3 entitlement; see `entitlementCeiling`. */
+  recordedConsideration?: number;
 } & ReceiptAdmissibilityFacts): boolean {
   if (args.vehicle !== null) return isConsignedAgentSale(args.vehicle);
   // Derived HERE from the route rather than accepted as a boolean. Three call
@@ -659,6 +744,20 @@ export function saleEconomics(args: {
    */
   recordedMargin?: number;
   /**
+   * SCRUM-411 (plan v3): the revenue the sale earned NET of the showroom's
+   * contribution, frozen at completion - what the general ledger nets.
+   *
+   * When present it IS the recognized revenue: on a dealer-owned car the margin
+   * is this less the cost, on a consigned car it is the margin itself. It outranks
+   * `recordedMargin` (a consigned commission before the contribution) and
+   * `salePrice` (the quote's operational price), neither of which the ledger
+   * posts. Absent (`undefined`) means the sale is not a v3 financed completion
+   * and keeps the reading it was written under. `null` means the field is
+   * present and untrustworthy (see `recordedFinancedNetRevenue`): revenue and
+   * margin are WITHHELD, never replaced by the gross the ledger did not post.
+   */
+  recordedNetRevenue?: number | null;
+  /**
    * What the supplier was owed, frozen at completion, when the sale recorded it.
    *
    * `capitalizedCost` is the live vehicle's basis and it moves: a consigned car
@@ -686,6 +785,13 @@ export function saleEconomics(args: {
    * it for the other half of the same question.
    */
   recordedSupplierGrossReceipt?: number;
+  /**
+   * SCRUM-411 plan v3: the consideration K = A + R the sale was completed under
+   * (`recordedFinancedConsideration`). On THROUGH_DEALERSHIP it, not the operational
+   * `salePrice`, bounds the supplier's entitlement, because completion measured his position
+   * against it. Absent keeps the sale-price ceiling; never consulted on the direct route.
+   */
+  recordedConsideration?: number;
   /**
    * Whether the sale carries an `applicationId` — the finance application that
    * approved what the financier would pay.
@@ -757,6 +863,7 @@ export function saleEconomics(args: {
     recordedMargin: args.recordedMargin,
     recordedSupplierEntitlement: args.recordedSupplierEntitlement,
     recordedSupplierGrossReceipt: args.recordedSupplierGrossReceipt,
+    recordedConsideration: args.recordedConsideration,
     supplierSettlementRoute: args.supplierSettlementRoute,
     externallyFinanced: args.externallyFinanced,
   });
@@ -950,14 +1057,22 @@ export function saleEconomics(args: {
   const derivedMargin = salePrice - (eligibleSupplierEntitlement ?? capitalizedCost);
   const derivedMarginIsCorrupt = agent && derivedMargin < 0;
 
+  const { recordedNetRevenue } = args;
+  const netRevenueWithheld = recordedNetRevenue === null;
   const margin =
-    financedDirectUnverified || basisUnknown
+    financedDirectUnverified || basisUnknown || recordedNetRevenue === null
       ? null
-      : agent && args.recordedMargin !== undefined
-        ? args.recordedMargin
-        : evidenceRequired || derivedMarginIsCorrupt
-          ? null
-          : derivedMargin;
+      : recordedNetRevenue !== undefined
+        ? // Plan v3: the ledger's own net. A consigned car's is already the
+          // dealership's margin; an owned car's is revenue, so its cost comes off.
+          agent
+          ? recordedNetRevenue
+          : recordedNetRevenue - capitalizedCost
+        : agent && args.recordedMargin !== undefined
+          ? args.recordedMargin
+          : evidenceRequired || derivedMarginIsCorrupt
+            ? null
+            : derivedMargin;
 
   if (!agent) {
     return {
@@ -973,7 +1088,7 @@ export function saleEconomics(args: {
       // Null exactly when the margin is — the documented contract of this
       // object. Publishing the sale price as turnover for a row whose basis
       // could not be read is the SCRUM-33 defect wearing revenue's name.
-      recognizedRevenue: basisUnknown ? null : salePrice,
+      recognizedRevenue: basisUnknown || netRevenueWithheld ? null : (args.recordedNetRevenue ?? salePrice),
       recognizedCost: capitalizedCost,
     };
   }
@@ -1078,9 +1193,8 @@ export function retroactiveOwnershipChangeRefusal(args: {
  * It refuses rather than clamping the resulting claim to zero. A shortfall means
  * somebody has to fund the difference; treating it as "the dealership simply has
  * no claim" silently elects the supplier to absorb it, and AutoFlow does not
- * model who tops it up. Returned as a message rather than thrown so each caller
- * can raise it as its own error type — a `ConvexError`, so the operator is told
- * which number to fix instead of meeting a redacted "unexpected error".
+ * model who tops it up. Both callers expose this refusal to roles without cost
+ * access, so its localized payload must not contain either amount or the difference.
  *
  * Both amounts are integer minor units in the same currency. A caller that
  * cannot establish the entitlement must not call this and read `null` as
@@ -1090,9 +1204,10 @@ export function directSettlementBelowEntitlementRefusal(args: {
   approvedAmountMinor: number;
   supplierEntitlementMinor: number;
   supplierName?: string;
-}): string | null {
+}): { code: string; message: string } | null {
   if (args.approvedAmountMinor >= args.supplierEntitlementMinor) return null;
-  const shortfall = args.supplierEntitlementMinor - args.approvedAmountMinor;
-  const supplier = args.supplierName ?? "the supplier";
-  return `On this deal the finance company pays ${supplier} directly, so the approved amount is what he actually receives — and ${args.approvedAmountMinor} minor units is ${shortfall} below the ${args.supplierEntitlementMinor} he is owed for the car. Somebody has to cover that difference, and who does is not something the deal can decide for itself. Agree a lower supplier amount, record the shortfall against the supplier agreement, or settle this deal through the dealership instead.`;
+  return {
+    code: "SUPPLIER_DIRECT_SETTLEMENT_REFUSED",
+    message: "The supplier cannot receive less than he is owed. Review the agreement or settle through the dealership.",
+  };
 }

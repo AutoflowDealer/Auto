@@ -50,10 +50,14 @@
  * reads the resulting economic state back — released amount, `releaseCount`,
  * canonical payments, ledger effects, remaining balance — and asserts on that.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import { isPreviewDeployKey } from "./e2ePreviewBootstrap.mjs";
+import { stripVTControlCharacters } from "node:util";
+import { createHash } from "node:crypto";
+import { assertPreviewTargeting, buildConvexRunArgs, isPreviewDeployKey, resolveConvexTarget, runConvex } from "./e2ePreviewBootstrap.mjs";
+import { LOCAL_CONVEX_URL, assertLocalOnly } from "./localConvexBackend.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -72,6 +76,7 @@ export class RehearsalError extends Error {
  * to somebody else's database.
  */
 export function assertRehearsalEnv(env) {
+  if (hasLocalTarget(env)) return assertLocalRehearsalEnv(env);
   const missing = [];
   for (const key of [
     "CONVEX_DEPLOY_KEY",
@@ -103,12 +108,87 @@ export function assertRehearsalEnv(env) {
     );
   }
   return {
+    mode: /** @type {const} */ ("preview"),
     deployKey: env.CONVEX_DEPLOY_KEY,
     previewName: env.CONVEX_PREVIEW_NAME,
     convexUrl: url.replace(/\/$/, ""),
     clerkSecret: env.CLERK_SECRET_KEY,
     salesEmail: env.E2E_LOGIN_USER,
     approverEmail: env.E2E_APPROVER_USER,
+  };
+}
+
+/** Either self-hosted variable selects local mode; `resolveConvexTarget` refuses a half-set pair. */
+function hasLocalTarget(env) {
+  return [env.CONVEX_SELF_HOSTED_URL, env.CONVEX_SELF_HOSTED_ADMIN_KEY].some((value) => value && String(value).trim() !== "");
+}
+
+/**
+ * SCRUM-892: the rehearsal against the runner-local self-hosted backend that
+ * scripts/localConvexBackend.mjs started for this job.
+ *
+ * Owner ruling SCRUM-892 c24441 moves both the pull-request and the release
+ * rehearsal here. The cloud preconditions (1)-(4) in the file header become
+ * their local equivalents: the URL is exactly the loopback backend, the key has
+ * an admin key's shape, no cloud target is present beside them, and
+ * (unchanged) the deployment carries the preview marker recording that same URL.
+ */
+function assertLocalRehearsalEnv(env) {
+  const missing = [
+    "CONVEX_SELF_HOSTED_URL",
+    "CONVEX_SELF_HOSTED_ADMIN_KEY",
+    "NEXT_PUBLIC_CONVEX_URL",
+    "CLERK_SECRET_KEY",
+    "E2E_LOGIN_USER",
+    "E2E_APPROVER_USER",
+  ].filter((key) => !env[key] || String(env[key]).trim() === "");
+  if (missing.length > 0) {
+    throw new RehearsalError(
+      `The local rehearsal cannot run without ${missing.join(", ")}. It refuses rather than falling back to any other deployment.`
+    );
+  }
+  if (env.CONVEX_PREVIEW_NAME && String(env.CONVEX_PREVIEW_NAME).trim()) {
+    throw new RehearsalError("CONVEX_PREVIEW_NAME is set beside the local backend variables. The target is ambiguous, so nothing runs.");
+  }
+  let target;
+  try {
+    assertLocalOnly(env);
+    target = resolveConvexTarget(env);
+  } catch (error) {
+    throw new RehearsalError(String(error?.message ?? error));
+  }
+  if (target.mode !== "local" || env.NEXT_PUBLIC_CONVEX_URL !== LOCAL_CONVEX_URL) {
+    throw new RehearsalError(
+      `NEXT_PUBLIC_CONVEX_URL is not exactly ${LOCAL_CONVEX_URL}, so the cases would drive a different backend than the one seeded.`
+    );
+  }
+  return {
+    mode: /** @type {const} */ ("local"),
+    local: { url: target.url, adminKey: target.adminKey },
+    deployKey: undefined,
+    previewName: null,
+    convexUrl: LOCAL_CONVEX_URL,
+    clerkSecret: env.CLERK_SECRET_KEY,
+    salesEmail: env.E2E_LOGIN_USER,
+    approverEmail: env.E2E_APPROVER_USER,
+  };
+}
+
+/** The evidence fields that name the target. validateAccountingReleaseEvidence compares them exactly. */
+export function targetEvidence(config) {
+  if (config.mode === "local") {
+    return {
+      previewName: null,
+      convexUrl: config.convexUrl,
+      deploymentType: "local",
+      targetVerification: "assertE2EBootstrap agreed: preview marker present, local backend URL matches",
+    };
+  }
+  return {
+    previewName: config.previewName,
+    convexUrl: config.convexUrl,
+    deploymentType: "preview",
+    targetVerification: "assertE2EBootstrap agreed: preview marker present, cloud URL matches",
   };
 }
 
@@ -154,6 +234,8 @@ export async function convexCall(
     ok: false,
     // ConvexError payloads arrive under errorData; plain throws under errorMessage.
     error: String(body.errorData?.message ?? body.errorData ?? body.errorMessage ?? "unknown error"),
+    // Additive: the machine code of a coded refusal, so an expected-refusal case can assert the specific code.
+    ...(typeof body.errorData?.code === "string" ? { errorCode: body.errorData.code } : {}),
   };
 }
 
@@ -353,8 +435,18 @@ export async function resolveIdentity(email, secretKey) {
  * and the failure it protects against — `convex run` silently resolving an
  * unspecified target to the shared DEV deployment — is exactly the one this
  * rehearsal must never hit.
+ *
+ * @param {{
+ *   functionName: string,
+ *   args: Record<string, unknown>,
+ *   previewName?: string,
+ *   deployKey?: string,
+ *   local?: { url: string, adminKey: string },
+ *   env?: Record<string, string | undefined>,
+ *   spawnCli?: (command: string, args: string[], options: object) => { status: number | null, error?: Error },
+ * }} options
  */
-export async function runPreviewFunction({ functionName, args, previewName, deployKey, env = process.env }) {
+export async function runPreviewFunction({ functionName, args, previewName, deployKey, local, env = process.env, spawnCli = spawnSync }) {
   const { buildConvexRunArgs, runConvex } = await import("./e2ePreviewBootstrap.mjs");
   const argv = buildConvexRunArgs({
     functionName,
@@ -362,8 +454,230 @@ export async function runPreviewFunction({ functionName, args, previewName, depl
     previewName,
     deployKey,
     env,
+    local,
   });
-  runConvex(argv, functionName);
+  // The assertion returns bootstrap JSON on stdout. The release workflow
+  // reserves this process's stdout for its single evidence document; letting
+  // the child inherit it produced two adjacent JSON objects and a red verdict
+  // after all 22 cloud cases passed. Keep stderr visible and retain runConvex's
+  // argument/exit checks while capturing only this child command's stdout.
+  runConvex(argv, functionName, (command, commandArgs, options) =>
+    spawnCli(command, commandArgs, { ...options, stdio: ["inherit", "pipe", "inherit"] }), env);
+}
+
+/** @typedef {"DISCOVERY" | "REFERENCE"} CleanupSplitPhase */
+/** @typedef {{ok:true,value:unknown} | {ok:false,refusal:"OPENING_CLEANUP_SPLIT_REQUIRED",phase:CleanupSplitPhase,exitCode:number}} CleanupPreviewReceipt */
+/** @typedef {{status:number|null,stdout?:string|Buffer|null,stderr?:string|Buffer|null,error?:Error,signal?:string|null}} CleanupCliResult */
+const CLEANUP_FUNCTIONS = new Set([
+  "e2eBootstrap:prepareOpeningCleanupFixture",
+  "e2eBootstrap:observeOpeningCleanupFixture",
+  "orgFinancialReset:resetOrgFinancialData",
+  "adminOrgs:runDeletionRequestBatch",
+]);
+const CLEANUP_OUTPUT_LIMIT = 262_144;
+/** Fixed fixture refusals the server may state; the code is the only thing retained, never the stream. */
+const CLEANUP_SERVER_REFUSALS = new Map([
+  ["invalid cleanup fixture scope.", "INVALID_SCOPE"],
+  ["cleanup membership inventory is incomplete.", "INVENTORY_INCOMPLETE"],
+  ["cleanup requires the two active QA identities.", "IDENTITIES_UNAVAILABLE"],
+  ["cleanup QA baseline is unavailable.", "BASELINE_UNAVAILABLE"],
+  ["unexpected cleanup QA membership.", "UNEXPECTED_MEMBERSHIP"],
+  ["cleanup requires a newly created QA fixture.", "FIXTURE_NOT_NEW"],
+  ["cleanup fixture cannot be reused.", "FIXTURE_REUSED"],
+  ["cleanup fixture already has a lifecycle owner.", "LIFECYCLE_OWNED"],
+  ["cleanup reference scan is not ready.", "REFERENCE_NOT_READY"],
+  ["cleanup fixture was already removed.", "FIXTURE_REMOVED"],
+  ["cleanup organization is missing.", "ORG_MISSING"],
+]);
+const cleanupUnavailable = (cleanupReason = "INVOCATION_UNAVAILABLE") => Object.assign(
+  new RehearsalError("Cleanup preview invocation is UNAVAILABLE."), { cleanupReason });
+/** @typedef {{records:unknown[],truncated:boolean,terminal?:unknown,lastUnavailable?:unknown}} CleanupDiagnostics */
+
+/**
+ * A code is named only for a complete, failed child whose stderr carries exactly one line that is, whole, an
+ * allowlisted server message (optionally after "ConvexError: "). Echoed, repeated or competing text names nothing.
+ * The match names an allowlisted message; it does not authenticate who printed the line (the child's stderr can carry
+ * text from any code it ran). The label is therefore diagnostic only: it feeds no acceptance, refusal or retry decision.
+ * @param {CleanupCliResult | undefined} result @returns {string | null}
+ */
+function serverRefusalCode(result) {
+  const stderr = result?.stderr;
+  if (!result || result.error || result.signal || !Number.isInteger(result.status) || result.status === null || result.status < 1) return null;
+  if ((typeof stderr !== "string" && !Buffer.isBuffer(stderr)) || Buffer.byteLength(stderr) > CLEANUP_OUTPUT_LIMIT) return null;
+  const codes = [];
+  for (const line of stripVTControlCharacters(stderr.toString()).split(/\r?\n/).map(entry => entry.trim())) {
+    for (const [message, code] of CLEANUP_SERVER_REFUSALS) {
+      if (line === `E2E_BOOTSTRAP: ${message}` || line === `ConvexError: E2E_BOOTSTRAP: ${message}` ||
+          line === `Uncaught ConvexError: E2E_BOOTSTRAP: ${message}`) codes.push(code);
+    }
+  }
+  return codes.length === 1 ? codes[0] : null;
+}
+
+/** No stream text, arguments, targets or arbitrary exception fields enter evidence.
+ * @param {CleanupCliResult | undefined} result @param {string} functionName
+ * @param {CleanupSplitPhase | undefined} phase @param {string} reason */
+function cleanupDiagnostic(result, functionName, phase, reason) {
+  const complete = result && result.status !== null && Number.isInteger(result.status) && result.status >= 0 &&
+    !result.error && !result.signal;
+  /** @param {unknown} value */
+  const stream = (value) => {
+    if (typeof value !== "string" && !Buffer.isBuffer(value)) return { bytes: null, sha256: null, digestScope: "UNAVAILABLE" };
+    const bytes = Buffer.byteLength(value);
+    return { bytes, sha256: complete && bytes <= CLEANUP_OUTPUT_LIMIT ? createHash("sha256").update(value).digest("hex") : null,
+      digestScope: !complete ? "UNAVAILABLE_INCOMPLETE" : bytes <= CLEANUP_OUTPUT_LIMIT ? "COMPLETE" : "UNAVAILABLE_OVERSIZE" };
+  };
+  const code = result?.error && "code" in result.error ? result.error.code : null;
+  return {
+    functionName: CLEANUP_FUNCTIONS.has(functionName) ? functionName : "UNAVAILABLE",
+    phase: phase === "DISCOVERY" || phase === "REFERENCE" ? phase : null,
+    status: result && Number.isInteger(result.status) && result.status !== null && result.status >= 0 ? result.status : null,
+    signal: result?.signal == null ? null :
+      (["SIGTERM", "SIGKILL", "SIGINT", "SIGABRT", "SIGSEGV", "SIGPIPE", "SIGHUP"].includes(result.signal) ? result.signal : "UNAVAILABLE"),
+    errorCode: code == null ? null :
+      (typeof code === "string" && ["ETIMEDOUT", "ENOBUFS", "ENOENT", "EACCES", "EPERM", "E2BIG"].includes(code) ? code : "UNAVAILABLE"),
+    stdout: stream(result?.stdout), stderr: stream(result?.stderr), reason,
+    serverRefusal: serverRefusalCode(result),
+    stage: reason === "SUCCESS" || reason === "SPLIT_REFUSAL" ? "COMPLETE" :
+      reason.startsWith("REFUSAL_") || reason === "SUCCESS_JSON_UNAVAILABLE" ? "PARSER" :
+      reason === "STREAM_UNAVAILABLE" ? "STREAM" : "INVOCATION",
+  };
+}
+
+/** @param {unknown} value */
+function cleanupOutput(value) {
+  if (value === undefined || value === null) return "";
+  let text;
+  if (typeof value === "string") text = value;
+  // WHATWG decoding, as Buffer's utf8 toString: U+FFFD for invalid bytes, BOM kept.
+  else if (Buffer.isBuffer(value)) text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(value);
+  else throw cleanupUnavailable("STREAM_UNAVAILABLE");
+  if (Buffer.byteLength(value) > CLEANUP_OUTPUT_LIMIT) throw cleanupUnavailable("STREAM_UNAVAILABLE");
+  return stripVTControlCharacters(text).trim();
+}
+
+/**
+ * Recognize only this child invocation's fixed server diagnostic and canonical
+ * CLI refusal. A page probe or arbitrary stderr cannot establish a cap refusal.
+ * @param {CleanupCliResult} result
+ * @param {string} functionName
+ * @param {CleanupSplitPhase | undefined} expectedSplitPhase
+ * @returns {CleanupPreviewReceipt}
+ */
+function cleanupReceipt(result, functionName, expectedSplitPhase) {
+  if (!result || result.error || result.signal || !Number.isInteger(result.status) || result.status === null || result.status < 0) {
+    throw cleanupUnavailable("CHILD_RESULT_UNAVAILABLE");
+  }
+  const stdout = cleanupOutput(result.stdout);
+  const stderr = cleanupOutput(result.stderr);
+  const markers = stderr.match(/OPENING_CLEANUP_SPLIT_REQUIRED_[A-Z_]+/g) ?? [];
+  if (result.status === 0) {
+    if (!stdout || markers.length) throw cleanupUnavailable("SUCCESS_JSON_UNAVAILABLE");
+    try {
+      /** @type {unknown} */
+      const value = JSON.parse(stdout);
+      return { ok: true, value };
+    } catch { throw cleanupUnavailable("SUCCESS_JSON_UNAVAILABLE"); }
+  }
+  if (stdout || functionName !== "orgFinancialReset:resetOrgFinancialData" || !expectedSplitPhase || markers.length !== 1) {
+    throw cleanupUnavailable("REFUSAL_PREREQUISITES");
+  }
+  const marker = `OPENING_CLEANUP_SPLIT_REQUIRED_${expectedSplitPhase}`;
+  const lines = stderr.split(/\r?\n/).map(line => line.trim());
+  const loggerPrefix = `[CONVEX ?(${functionName})] [ERROR] `;
+  const serverMarkers = lines.filter(line => [marker, `'${marker}'`, `"${marker}"`].some(value => line === loggerPrefix + value));
+  const refusedCalls = lines.filter(line => line.replace(/^[✖✘] /, "") === `Failed to run function "${functionName}":`);
+  if (markers[0] !== marker || serverMarkers.length !== 1 || refusedCalls.length !== 1 ||
+      !stderr.includes("Opening cleanup could not be verified. Please contact support.")) throw cleanupUnavailable("REFUSAL_SIGNATURE");
+  return { ok: false, refusal: "OPENING_CLEANUP_SPLIT_REQUIRED", phase: expectedSplitPhase, exitCode: result.status };
+}
+
+/** A local call's child environment carries no cloud target of any kind. */
+function withoutCloudTargets(env) {
+  const { CONVEX_DEPLOY_KEY, CONVEX_DEPLOYMENT, CONVEX_PREVIEW_DEPLOY_KEY, CONVEX_PREVIEW_NAME, ...rest } = env;
+  return rest;
+}
+
+/**
+ * Trusted closure: callback arguments cannot supply a CLI target or environment.
+ * Both output streams are bounded. Only typed receipts and anonymous invocation
+ * diagnostics cross back into the rehearsal's public evidence document.
+ * @param {{mode?:"preview"|"local",deployKey?:string,previewName?:string|null,convexUrl:string,local?:{url:string,adminKey:string}}} config
+ * @param {{env?:Record<string,string|undefined>,spawnCli?:(command:string,args:string[],options:object)=>CleanupCliResult,diagnostics?:CleanupDiagnostics}} dependencies
+ */
+export function createCleanupPreviewCall(config, { env = process.env, spawnCli = spawnSync, diagnostics } = {}) {
+  const { deployKey, previewName, convexUrl } = config;
+  // SCRUM-892: in local mode the target travels in the child environment, the
+  // loopback URL is the only one accepted, and no cloud target survives in it.
+  const local = config.mode === "local" ? { url: config.local?.url, adminKey: config.local?.adminKey } : undefined;
+  const childEnv = local
+    ? { ...withoutCloudTargets(env), CONVEX_SELF_HOSTED_URL: local.url, CONVEX_SELF_HOSTED_ADMIN_KEY: local.adminKey, NEXT_PUBLIC_CONVEX_URL: convexUrl }
+    : { ...env, CONVEX_DEPLOY_KEY: deployKey, CONVEX_PREVIEW_NAME: previewName, NEXT_PUBLIC_CONVEX_URL: convexUrl };
+  try {
+    if (local) {
+      buildConvexRunArgs({ functionName: "e2eBootstrap:assertE2EBootstrap", local, env: childEnv });
+      if (convexUrl !== LOCAL_CONVEX_URL) throw cleanupUnavailable();
+    } else {
+      assertPreviewTargeting({ deployKey, previewName, env: childEnv });
+      if (!isPreviewCloudUrl(convexUrl)) throw cleanupUnavailable();
+    }
+  } catch { throw cleanupUnavailable(); }
+
+  /**
+   * @param {string} functionName
+   * @param {Record<string,unknown>} args
+   * @param {CleanupSplitPhase} [expectedSplitPhase]
+   * @returns {Promise<CleanupPreviewReceipt>}
+   */
+  return async (functionName, args, expectedSplitPhase) => {
+    /** @type {CleanupCliResult | undefined} */
+    let result;
+    let reason = "INVOCATION_UNAVAILABLE";
+    try {
+      if (!CLEANUP_FUNCTIONS.has(functionName) || !args || typeof args !== "object" || Array.isArray(args) ||
+          (expectedSplitPhase !== undefined && expectedSplitPhase !== "DISCOVERY" && expectedSplitPhase !== "REFERENCE")) {
+        throw cleanupUnavailable();
+      }
+      const fixtureCall = functionName.startsWith("e2eBootstrap:");
+      if (fixtureCall && args.expectedCloudUrl !== undefined && args.expectedCloudUrl !== convexUrl) throw cleanupUnavailable();
+      const payload = fixtureCall ? { ...args, expectedCloudUrl: convexUrl } : args;
+      try {
+        const argsJson = JSON.stringify(payload);
+        if (Buffer.byteLength(argsJson) > 65_536) throw cleanupUnavailable();
+        const argv = buildConvexRunArgs({ functionName, argsJson, previewName, deployKey, env: childEnv, local });
+        runConvex(argv, functionName, (command, commandArgs, options) => {
+          result = spawnCli(command, commandArgs, { ...options, env: childEnv, stdio: ["ignore", "pipe", "pipe"],
+            timeout: 60_000, maxBuffer: CLEANUP_OUTPUT_LIMIT, encoding: "utf8", windowsHide: true });
+          return result;
+        }, childEnv);
+      } catch {
+        if (!result || result.status === 0) throw cleanupUnavailable();
+      }
+      if (!result) throw cleanupUnavailable();
+      const receipt = cleanupReceipt(result, functionName, expectedSplitPhase);
+      reason = receipt.ok ? "SUCCESS" : "SPLIT_REFUSAL";
+      return receipt;
+      } catch (error) {
+      if (error instanceof RehearsalError && "cleanupReason" in error &&
+        ["CHILD_RESULT_UNAVAILABLE", "STREAM_UNAVAILABLE", "SUCCESS_JSON_UNAVAILABLE", "REFUSAL_PREREQUISITES", "REFUSAL_SIGNATURE"].includes(error.cleanupReason))
+        reason = error.cleanupReason;
+      throw error;
+    } finally {
+      // Diagnostics cannot promote or replace the original result/rejection.
+      if (diagnostics) {
+        try {
+          const record = cleanupDiagnostic(result, functionName, expectedSplitPhase, reason);
+          diagnostics.terminal = record;
+          // A later success or expected cap refusal cannot erase a real failure.
+          if (reason !== "SUCCESS" && reason !== "SPLIT_REFUSAL") diagnostics.lastUnavailable = record;
+          if (diagnostics.records.length < 256) diagnostics.records.push(record);
+          else diagnostics.truncated = true;
+        } catch {
+          try { diagnostics.truncated = true; } catch { /* Original invocation result takes precedence. */ }
+        }
+      }
+    }
+  };
 }
 
 /**
@@ -474,21 +788,73 @@ export function summarize(results) {
     // The run is only "complete" when nothing was skipped. A green exit code
     // beside a non-empty unproven list is how a partial rehearsal gets quoted
     // as a full one.
-    complete: failed.length === 0 && unprovenCases.length === 0,
+    complete: results.length > 0 && failed.length === 0 && unprovenCases.length === 0,
   };
+}
+
+/**
+ * FD1's SCRUM-54 bank-contract input, from trusted provenance only.
+ *
+ * The tested merge is checked out BESIDE this trusted checkout (`../candidate`) and
+ * read as data; an unreadable source is `undefined`, which leaves FD1 UNPROVEN.
+ * The bank receipt contract itself is unconditional: FD1 fails unless the candidate
+ * source and the deployed backend both take the physical bank.
+ */
+export function fd1BankContractInputs({ env, cwd, readText = (file) => readFileSync(file, "utf8") }) {
+  const candidateSource = (filename) => {
+    try {
+      return readText(path.join(cwd, "..", "candidate", "convex", filename));
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    candidateSource: candidateSource("applications.ts"),
+    directFeeSource: candidateSource("financeDealCosts.ts"),
+    chequeSource: candidateSource("collections.ts"),
+    requireBankContract: env.PR_NUMBER === "602",
+  };
+}
+
+/**
+ * The order in which the trusted driver runs the case groups. The order is load-bearing:
+ *
+ *  1. `runCases`: every case that shares the baseline organization, ending with P1 (which closes its period).
+ *  2. `runCleanup`: the S858 cleanup fixtures. The server (`requireCleanupFixtureScope` and `requireCleanupMemberships` in
+ *     convex/e2eBootstrap.ts) refuses any QA membership that is not in the caller's inventory, or whose role is not the
+ *     fixture's own shape, and bounds the inventory at 12 organizations. The inventory is `createdRehearsalOrgIds` taken at
+ *     the moment cleanup starts, and it already uses 9 of the 12 slots before the four cleanup fixtures.
+ *  3. `runUnwind` (U-RET): it creates two organizations of its own and seats the approver as MANAGER. Run any earlier, those
+ *     two organizations and that seat make every cleanup call refuse with UNEXPECTED_MEMBERSHIP and push the inventory
+ *     past its bound (run 40521502331: S858-CLEANUP-HISTORY and S858-CLEANUP-SPLIT failed for exactly this reason).
+ *     It uses only organizations it creates itself, so it does not need the baseline period that P1 closed.
+ *
+ * Any new case that creates organizations or QA memberships must run after `runCleanup`, not before it.
+ * @param {() => string[]} createdRehearsalOrgIds read at the moment cleanup starts, never earlier
+ * @param {{ runCases: () => Promise<void>, runCleanup: (createdRehearsalOrgIds: string[]) => Promise<void>, runUnwind: () => Promise<void> }} runners
+ */
+export async function runRehearsalSequence(createdRehearsalOrgIds, runners) {
+  await runners.runCases();
+  await runners.runCleanup(createdRehearsalOrgIds());
+  await runners.runUnwind();
 }
 
 /* c8 ignore start — the orchestration below only runs inside CI against a preview. */
 export async function main(env = process.env) {
   const config = assertRehearsalEnv(env);
+  /** @type {CleanupDiagnostics} */
+  const cleanupInvocations = { records: [], truncated: false, terminal: null, lastUnavailable: null };
+  const target = targetEvidence(config);
   const evidence = {
     testedSha: env.REHEARSAL_TESTED_SHA ?? null,
-    previewName: config.previewName,
-    convexUrl: config.convexUrl,
-    deploymentType: "preview",
+    previewName: target.previewName,
+    convexUrl: target.convexUrl,
+    deploymentType: target.deploymentType,
     workflowRunId: env.GITHUB_RUN_ID ?? null,
+    workflowRunAttempt: env.GITHUB_RUN_ATTEMPT ?? null,
     workflowJob: env.GITHUB_JOB ?? null,
     cases: [],
+    cleanupInvocations,
   };
 
   // ── Real Clerk identities, resolved before anything is targeted ───────────
@@ -511,11 +877,12 @@ export async function main(env = process.env) {
       approverClerkUserId: approverUserId,
       expectedCloudUrl: config.convexUrl,
     },
-    previewName: config.previewName,
+    previewName: config.previewName ?? undefined,
     deployKey: config.deployKey,
+    local: config.local,
     env,
   });
-  evidence.targetVerification = "assertE2EBootstrap agreed: preview marker present, cloud URL matches";
+  evidence.targetVerification = target.targetVerification;
 
   const sales = await mintConvexToken({ userId: salesUserId, secretKey: config.clerkSecret });
   const approver = await mintConvexToken({ userId: approverUserId, secretKey: config.clerkSecret });
@@ -539,10 +906,18 @@ export async function main(env = process.env) {
       path: fnPath,
       args,
     });
-  const salesMust = (kind, fnPath, args) =>
-    mustCall({ convexUrl: config.convexUrl, token: sales.jwt, kind, path: fnPath, args });
-  const approverMust = (kind, fnPath, args) =>
-    mustCall({ convexUrl: config.convexUrl, token: approver.jwt, kind, path: fnPath, args });
+  /** @type {Set<string>} */
+  const createdRehearsalOrgIds = new Set();
+  const salesMust = async (kind, fnPath, args) => {
+    const value = await mustCall({ convexUrl: config.convexUrl, token: sales.jwt, kind, path: fnPath, args });
+    if (kind === "mutation" && fnPath === "organizations:create" && typeof value === "string") createdRehearsalOrgIds.add(value);
+    return value;
+  };
+  const approverMust = async (kind, fnPath, args) => {
+    const value = await mustCall({ convexUrl: config.convexUrl, token: approver.jwt, kind, path: fnPath, args });
+    if (kind === "mutation" && fnPath === "organizations:create" && typeof value === "string") createdRehearsalOrgIds.add(value);
+    return value;
+  };
 
   const orgs = await salesMust("query", "organizations:listMine", {});
   if (!Array.isArray(orgs) || orgs.length === 0) {
@@ -554,8 +929,14 @@ export async function main(env = process.env) {
   evidence.orgId = orgId;
 
   const results = evidence.cases;
-  const { runRehearsalCases } = await import("./accountingRehearsalCases.mjs");
-  await runRehearsalCases({
+  const { runRehearsalCases, candidateNamesReceiptBank, candidateCommandNamesBank } = await import("./accountingRehearsalCases.mjs");
+  const fd1Bank = fd1BankContractInputs({ env, cwd: process.cwd() });
+  const context = {
+    rehearsalEvent: env.EVENT_NAME,
+    candidateFinanceReceiptNamesBank: candidateNamesReceiptBank(fd1Bank.candidateSource),
+    candidateDirectFeeNamesBank: candidateCommandNamesBank(fd1Bank.directFeeSource, "recordDirectFeePayment"),
+    candidateChequeClearNamesBank: candidateCommandNamesBank(fd1Bank.chequeSource, "clearCheque"),
+    requireFinanceReceiptBankContract: fd1Bank.requireBankContract,
     results,
     orgId,
     config,
@@ -568,6 +949,17 @@ export async function main(env = process.env) {
     recordCase,
     unproven,
     fireConcurrentReleases,
+  };
+  const { runCleanupRehearsalCases } = await import("./accountingCleanupRehearsal.mjs");
+  const { runUnwindRehearsalCases } = await import("./accountingUnwindRehearsal.mjs");
+  await runRehearsalSequence(() => [...createdRehearsalOrgIds], {
+    runCases: () => runRehearsalCases(context),
+    runCleanup: ids => runCleanupRehearsalCases({ ...context,
+      previewCall: createCleanupPreviewCall(config, { env, diagnostics: cleanupInvocations }),
+      qaIdentities: { primaryClerkUserId: salesUserId, approverClerkUserId: approverUserId },
+      createdRehearsalOrgIds: ids,
+    }),
+    runUnwind: () => runUnwindRehearsalCases(context),
   });
 
   evidence.summary = summarize(results);
@@ -595,12 +987,14 @@ export async function main(env = process.env) {
  * Pure, so it can be unit-tested for every branch without running a rehearsal.
  */
 export function exitCodeForSummary(summary) {
+  if (!Number.isSafeInteger(summary.total) || summary.total === 0 || summary.complete !== true) return 1;
   if (summary.failed > 0) return 1;
   if (summary.unproven > 0) return 1;
   return 0;
 }
 
 export function bannerForSummary(summary) {
+  if (summary.total === 0) return "\nREHEARSAL INCOMPLETE — NOT CERTIFIED: no cloud cases executed.";
   if (summary.failed > 0) {
     const unprovenTail =
       summary.unproven > 0 ? `; ${summary.unproven} UNPROVEN (${summary.unprovenIds.join(", ")})` : "";

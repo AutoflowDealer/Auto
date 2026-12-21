@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EditRoleDialog } from "@/components/team/EditRoleDialog";
+import { syncRolePermissionsMessage } from "@/components/team/syncRolePermissionsMessage";
 import { ChangeMemberRoleDialog } from "@/components/team/ChangeMemberRoleDialog";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { useTableControls } from "@/hooks/useTableControls";
@@ -71,9 +72,10 @@ export default function TeamPage() {
 
   const { results: memberships, status: membershipsStatus, loadMore: loadMoreMemberships } = usePaginatedQuery(api.memberships.list, activeOrgId ? { orgId: activeOrgId } : "skip", { initialNumItems: 100 });
   const myMembership = useQuery(api.memberships.getMyMembership, activeOrgId ? { orgId: activeOrgId } : "skip");
-  const orgSettings = useQuery(api.orgSettings.get, activeOrgId ? { orgId: activeOrgId } : "skip");
   const roles = useQuery(api.roles.list, activeOrgId ? { orgId: activeOrgId } : "skip");
-  const commissionMode = orgSettings?.commissionMode ?? "AUTO_MEMBER";
+  // SCRUM-778: the mode the ledger runs (AUTO_MEMBER until chosen), readable without
+  // VIEW_SETTINGS. Loading or no access shows no mode as active.
+  const commissionMode = useQuery(api.orgSettings.getCommissionMode, activeOrgId ? { orgId: activeOrgId } : "skip");
 
   const removeMember = useAction(api.memberships.remove);
   const updateCommissionRate = useMutation(api.memberships.updateCommissionRate);
@@ -150,8 +152,8 @@ export default function TeamPage() {
     setEditingCommission(null);
   }
 
-  const isOwner = myMembership?.roleName === "OWNER";
-  const canManageUsers = myMembership?.permissions.includes("manage:users") || myMembership?.permissions.includes("MANAGE_USERS") || isOwner;
+  const isOwner = myMembership?.isSystemOwnerRole === true;
+  const canManageUsers = myMembership?.permissions.includes("manage:users") === true;
 
   const handleDelete = async () => {
     if (!activeOrgId || !memberToDelete) return;
@@ -176,8 +178,11 @@ export default function TeamPage() {
                 onClick={async () => {
                   if (!activeOrgId) return;
                   try {
-                    const n = await syncRolePermissions({ orgId: activeOrgId });
-                    toast.success(`Synced ${n} roles to latest permission templates.`);
+                    // A backend older than this page returns a bare count (the frontend
+                    // deploys first); the sync has already written, so never fail here.
+                    const result: Awaited<ReturnType<typeof syncRolePermissions>> | number =
+                      await syncRolePermissions({ orgId: activeOrgId });
+                    toast.success(syncRolePermissionsMessage(result, (key) => t(key as any)));
                   } catch (e: any) {
                     toast.error(e);
                   }
@@ -282,10 +287,10 @@ export default function TeamPage() {
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
-                          <Badge variant={member.roleName === "OWNER" ? "default" : "secondary"}>
+                          <Badge variant={member.isSystemOwnerRole === true ? "default" : "secondary"}>
                             {t(member.roleName as any) || member.roleName}
                           </Badge>
-                          {member.roleName === "OWNER" && (
+                          {member.isSystemOwnerRole === true && (
                             <ShieldAlert className="h-4 w-4 text-primary" />
                           )}
                         </div>
@@ -369,7 +374,7 @@ export default function TeamPage() {
                               variant="outline"
                               size="sm"
                               onClick={() => setMemberToChangeRole(member)}
-                              disabled={member.roleName === "OWNER" && member.userId === myMembership?.userId}
+                              disabled={member.isSystemOwnerRole === true && member.userId === myMembership?.userId}
                             >
                               {t("ChangeRole" as any)}
                             </Button>
@@ -377,10 +382,10 @@ export default function TeamPage() {
                               variant="ghost"
                               size="icon"
                               onClick={() => setMemberToDelete(member)}
-                              disabled={member.roleName === "OWNER" && member.userId === myMembership?.userId}
-                              title={member.roleName === "OWNER" && member.userId === myMembership?.userId ? t("YouCannotRemoveYourself" as any) : t("RemoveMember" as any)}
+                              disabled={member.isSystemOwnerRole === true && member.userId === myMembership?.userId}
+                              title={member.isSystemOwnerRole === true && member.userId === myMembership?.userId ? t("YouCannotRemoveYourself" as any) : t("RemoveMember" as any)}
                             >
-                              <Trash2 className={`h-4 w-4 ${member.roleName === "OWNER" && member.userId === myMembership?.userId ? "text-muted-foreground opacity-50" : "text-red-500"}`} />
+                              <Trash2 className={`h-4 w-4 ${member.isSystemOwnerRole === true && member.userId === myMembership?.userId ? "text-muted-foreground opacity-50" : "text-red-500"}`} />
                             </Button>
                           </div>
                         </TableCell>

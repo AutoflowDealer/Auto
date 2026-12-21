@@ -20,7 +20,7 @@ import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { acquireVehicle, consumeRootForSale } from "./commitments";
+import { acquireVehicle } from "./commitments"; import { consumeRootForSale } from "./utils/commitmentWriters";
 import { observeClaimed, makeDue } from "../test-utils/outboxWork";
 import { COMMITMENT_AUTHORITY_V1 } from "./utils/commitmentKernel";
 
@@ -616,6 +616,7 @@ describe("a rejected eager dispatch after the row is POSTED", () => {
     expect(counters, "the drain reports what it queued, not what it posted").toEqual({
       scheduled: 1,
       alreadyInFlight: 0,
+      periodHeld: 0,
     });
 
     // The journal was not duplicated by the failure.

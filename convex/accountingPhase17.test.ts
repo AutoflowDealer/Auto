@@ -8,7 +8,7 @@
  * still-unmigrated rows.
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
@@ -16,6 +16,12 @@ import { postLegacyTransactionEvent } from "../test-utils/legacyMigrationSeed";
 
 const MODULE_GLOB = import.meta.glob("./**/*.*s");
 
+// SCRUM-560: the fixed-asset lifecycle is OFF for the pilot; this file tests the fixed-asset
+// minor-unit backfill itself, so it opens the switch (refusal: fixedAssetLifecycleContainment.scrum560.test.ts).
+vi.mock("./utils/fixedAssetLifecycleContainment", async (importOriginal) =>
+  (await import("../test-utils/fixedAssetLifecycleSwitch")).openFixedAssetLifecycle(await importOriginal()));
+
+// Retained earnings is a synthetic test offset only; it classifies no real guide amount.
 async function seedCutoverDealer() {
   const t = convexTestWithComponents(schema, MODULE_GLOB);
   const orgId = await t.run((ctx) =>
@@ -104,7 +110,7 @@ describe("Phase 17 — opening balance journal", () => {
   test("drafts, approves (by a different user), posts a balanced entry categorized OPENING_BALANCE, and can only be done once", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const draft = await ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
       orgId: ctx.orgId,
@@ -112,20 +118,20 @@ describe("Phase 17 — opening balance journal", () => {
       asOfDate: Date.now(),
       lines: [
         { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
       ],
     });
     expect(draft.draftId).toBeTruthy();
 
     // The same preparer cannot also approve their own draft.
     await expect(
-      ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+      ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
         orgId: ctx.orgId,
         draftId: draft.draftId as Id<"openingBalanceDrafts">,
       })
     ).rejects.toThrow(/cannot be the same as the preparer/i);
 
-    const result = await ctx.asReviewer.mutation(api.accountingCutover.approveOpeningBalance, {
+    const result = await ctx.asReviewer.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draft.draftId as Id<"openingBalanceDrafts">,
     });
@@ -153,7 +159,7 @@ describe("Phase 17 — opening balance journal", () => {
         asOfDate: Date.now(),
         lines: [
           { accountId: cash._id, debitMinor: 500, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 500 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 500 },
         ],
       })
     ).rejects.toThrow(/already been posted or is awaiting approval/i);
@@ -162,7 +168,7 @@ describe("Phase 17 — opening balance journal", () => {
   test("a rejected draft can be drafted again", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const draft = await ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
       orgId: ctx.orgId,
@@ -170,19 +176,19 @@ describe("Phase 17 — opening balance journal", () => {
       asOfDate: Date.now(),
       lines: [
         { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 1_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000 },
       ],
     });
 
     await expect(
-      ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, {
+      ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, { expectedVersion: 0,
         orgId: ctx.orgId,
         draftId: draft.draftId as Id<"openingBalanceDrafts">,
         rejectionReason: "Wrong numbers",
       })
     ).rejects.toThrow(/cannot be the same as the preparer/i);
 
-    await ctx.asReviewer.mutation(api.accountingCutover.rejectOpeningBalanceDraft, {
+    await ctx.asReviewer.mutation(api.accountingCutover.rejectOpeningBalanceDraft, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draft.draftId as Id<"openingBalanceDrafts">,
       rejectionReason: "Wrong numbers",
@@ -194,34 +200,38 @@ describe("Phase 17 — opening balance journal", () => {
       asOfDate: Date.now(),
       lines: [
         { accountId: cash._id, debitMinor: 2_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 2_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 2_000 },
       ],
     });
     expect(redrafted.draftId).toBeTruthy();
   });
 
-  test("rejects an unbalanced opening balance", async () => {
+  test("an unbalanced opening balance drafts with the difference on the suspense account (owner ruling 2026-11-04)", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
-    await expect(
-      ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
-        orgId: ctx.orgId,
-        expectedCurrency: "JOD",
-        asOfDate: Date.now(),
-        lines: [
-          { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 900 },
-        ],
-      })
-    ).rejects.toThrow(/unbalanced/i);
+    const { draftId } = await ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
+      orgId: ctx.orgId,
+      expectedCurrency: "JOD",
+      asOfDate: Date.now(),
+      lines: [
+        { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 900 },
+      ],
+    });
+    const draft = await ctx.t.run((c) => c.db.get("openingBalanceDrafts", draftId as Id<"openingBalanceDrafts">));
+    const suspense = await ctx.t.run((c) =>
+      c.db.query("chartOfAccounts").withIndex("by_org_systemKey", (q) => q.eq("orgId", ctx.orgId).eq("systemKey", "OPENING_SUSPENSE")).first(),
+    );
+    expect(draft?.lines).toHaveLength(3);
+    expect(draft?.lines.find((line) => line.accountId === suspense?._id)).toMatchObject({ debitMinor: 0, creditMinor: 100 });
   });
 
   test("rejects an opening balance dated outside any open period", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     await expect(
       ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
@@ -230,7 +240,7 @@ describe("Phase 17 — opening balance journal", () => {
         asOfDate: Date.UTC(2010, 0, 1),
         lines: [
           { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000 },
         ],
       })
     ).rejects.toThrow(/no open accounting period/i);
@@ -454,7 +464,7 @@ describe("Phase 17 — parallel reporting and sign-off", () => {
   test("signOffCutover rejects a signer who approved the opening balance themselves", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const draft = await ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
       orgId: ctx.orgId,
@@ -462,10 +472,10 @@ describe("Phase 17 — parallel reporting and sign-off", () => {
       asOfDate: Date.now(),
       lines: [
         { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 1_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000 },
       ],
     });
-    await ctx.asReviewer.mutation(api.accountingCutover.approveOpeningBalance, {
+    await ctx.asReviewer.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draft.draftId as Id<"openingBalanceDrafts">,
     });
@@ -546,7 +556,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
   test("the org currency cannot be changed while a draft is pending", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     await ctx.asReviewer.mutation(api.accountingCutover.draftOpeningBalance, {
       orgId: ctx.orgId,
@@ -555,7 +565,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
       memo: "Cutover",
       lines: [
         { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
       ],
     });
 
@@ -574,7 +584,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
     // resubmission" among its required tests. Raised by CodeRabbit.
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asReviewer.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -585,7 +595,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
         memo: "Cutover",
         lines: [
           { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
@@ -598,7 +608,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
 
     // Rejected by someone other than the preparer, as segregation of duties
     // requires on this path.
-    await ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, {
+    await ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draftId as Id<"openingBalanceDrafts">,
       rejectionReason: "Wrong opening cash figure",
@@ -621,7 +631,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
   test("approval posts in the currency the lines were ENTERED in, not the org's current one", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asReviewer.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -632,7 +642,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
         memo: "Drafted in JOD",
         lines: [
           { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
@@ -649,7 +659,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
       if (settings) await c.db.patch(settings._id, { currency: "USD" });
     });
 
-    await ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+    await ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draftId as Id<"openingBalanceDrafts">,
     });
@@ -678,7 +688,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
     // before this PR nothing in the product could post a draft at all.
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asReviewer.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -689,12 +699,12 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
         memo: "Cutover",
         lines: [
           { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
 
-    await ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+    await ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draftId as Id<"openingBalanceDrafts">,
     });
@@ -721,7 +731,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
   test("a draft with no recorded currency is refused rather than posted on a guess", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asReviewer.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -731,7 +741,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
         asOfDate: Date.now(),
         lines: [
           { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
@@ -742,7 +752,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
     });
 
     await expect(
-      ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+      ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
         orgId: ctx.orgId,
         draftId: draftId as Id<"openingBalanceDrafts">,
       })
@@ -750,7 +760,7 @@ describe("SCRUM-62 — a pending opening balance cannot be re-denominated", () =
 
     // Refusing must not strand it: rejection stays available, so the org can
     // always recover by re-submitting.
-    await ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, {
+    await ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draftId as Id<"openingBalanceDrafts">,
       rejectionReason: "Re-submitting with a recorded currency",
@@ -795,7 +805,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
     test(`the two-person approval refuses a draft denominated "${code}" (${why})`, async () => {
       const ctx = await seedCutoverDealer();
       const cash = account(ctx, "CASH_ON_HAND");
-      const capital = account(ctx, "PARTNER_CAPITAL");
+      const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
       const { draftId } = await ctx.asReviewer.mutation(
         api.accountingCutover.draftOpeningBalance,
@@ -806,7 +816,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
           memo: "Cutover",
           lines: [
             { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-            { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+            { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
           ],
         }
       );
@@ -817,7 +827,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
       });
 
       await expect(
-        ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+        ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
           orgId: ctx.orgId,
           draftId: draftId as Id<"openingBalanceDrafts">,
         })
@@ -833,7 +843,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
 
       // And it is never a dead end: rejection stays available, so the org can
       // re-submit in a denomination that can be vouched for.
-      await ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, {
+      await ctx.asOwner.mutation(api.accountingCutover.rejectOpeningBalanceDraft, { expectedVersion: 0,
         orgId: ctx.orgId,
         draftId: draftId as Id<"openingBalanceDrafts">,
         rejectionReason: "Re-submitting in a supported currency",
@@ -843,7 +853,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
     test(`the owner direct-post refuses an org denominated "${code}" (${why})`, async () => {
       const ctx = await seedCutoverDealer();
       const cash = account(ctx, "CASH_ON_HAND");
-      const capital = account(ctx, "PARTNER_CAPITAL");
+      const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
       // The owner path snapshots `getOrgCurrency` into the draft it creates, so
       // the unvouchable value has to come from the settings row — which is
@@ -864,7 +874,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
           memo: "Cutover",
           lines: [
             { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-            { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+            { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
           ],
         })
       ).rejects.toThrow(/denomination|currency/i);
@@ -893,7 +903,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
   test("a canonical JOD draft still posts, at scale 3, on both paths", async () => {
     const twoPerson = await seedCutoverDealer();
     const cashA = account(twoPerson, "CASH_ON_HAND");
-    const capitalA = account(twoPerson, "PARTNER_CAPITAL");
+    const syntheticOffsetA = account(twoPerson, "RETAINED_EARNINGS");
 
     const { draftId } = await twoPerson.asReviewer.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -904,11 +914,11 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
         memo: "Cutover",
         lines: [
           { accountId: cashA._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capitalA._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffsetA._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
-    await twoPerson.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+    await twoPerson.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
       orgId: twoPerson.orgId,
       draftId: draftId as Id<"openingBalanceDrafts">,
     });
@@ -921,7 +931,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
 
     const direct = await seedCutoverDealer();
     const cashB = account(direct, "CASH_ON_HAND");
-    const capitalB = account(direct, "PARTNER_CAPITAL");
+    const syntheticOffsetB = account(direct, "RETAINED_EARNINGS");
 
     await direct.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
       orgId: direct.orgId,
@@ -930,7 +940,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
       memo: "Cutover",
       lines: [
         { accountId: cashB._id, debitMinor: 1_000_000, creditMinor: 0 },
-        { accountId: capitalB._id, debitMinor: 0, creditMinor: 1_000_000 },
+        { accountId: syntheticOffsetB._id, debitMinor: 0, creditMinor: 1_000_000 },
       ],
     });
 
@@ -948,7 +958,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
   test("the approval queue reports an unvouchable draft as denomination-unknown", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asReviewer.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -959,7 +969,7 @@ describe("SCRUM-62 — an opening balance posts only in a denomination AutoFlow 
         memo: "Cutover",
         lines: [
           { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
@@ -997,9 +1007,9 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
   // Both directions are tested because they fail differently: 3→2 inflates by
   // ten, 2→3 deflates by ten, and a guard that only compares scales rather than
   // codes could pass one while failing the other.
-  const LINES = (cash: Doc<"chartOfAccounts">, capital: Doc<"chartOfAccounts">) => [
+  const LINES = (cash: Doc<"chartOfAccounts">, syntheticOffset: Doc<"chartOfAccounts">) => [
     { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-    { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+    { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
   ];
 
   async function setOrgCurrency(ctx: Awaited<ReturnType<typeof seedCutoverDealer>>, code: string) {
@@ -1047,7 +1057,7 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
     test(`the two-person route refuses ${convertedUnder}-derived amounts once the org is ${switchedTo}`, async () => {
       const ctx = await seedCutoverDealer();
       const cash = account(ctx, "CASH_ON_HAND");
-      const capital = account(ctx, "PARTNER_CAPITAL");
+      const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
       await setOrgCurrency(ctx, switchedTo);
 
@@ -1056,7 +1066,7 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
           orgId: ctx.orgId,
           asOfDate: Date.now(),
           memo: "Cutover",
-          lines: LINES(cash, capital),
+          lines: LINES(cash, syntheticOffset),
           expectedCurrency: convertedUnder,
         })
       ).rejects.toThrow(new RegExp(`entered in ${convertedUnder}.*now ${switchedTo}`, "i"));
@@ -1067,7 +1077,7 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
     test(`the owner direct-post refuses ${convertedUnder}-derived amounts once the org is ${switchedTo}`, async () => {
       const ctx = await seedCutoverDealer();
       const cash = account(ctx, "CASH_ON_HAND");
-      const capital = account(ctx, "PARTNER_CAPITAL");
+      const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
       await setOrgCurrency(ctx, switchedTo);
 
@@ -1076,7 +1086,7 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
           orgId: ctx.orgId,
           asOfDate: Date.now(),
           memo: "Cutover",
-          lines: LINES(cash, capital),
+          lines: LINES(cash, syntheticOffset),
           expectedCurrency: convertedUnder,
         })
       ).rejects.toThrow(new RegExp(`entered in ${convertedUnder}.*now ${switchedTo}`, "i"));
@@ -1093,13 +1103,13 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
   test("an unchanged canonical currency still drafts on the two-person route", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asReviewer.mutation(api.accountingCutover.draftOpeningBalance, {
       orgId: ctx.orgId,
       asOfDate: Date.now(),
       memo: "Cutover",
-      lines: LINES(cash, capital),
+      lines: LINES(cash, syntheticOffset),
       expectedCurrency: "JOD",
     });
     expect(draftId).toBeTruthy();
@@ -1111,13 +1121,13 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
   test("an unchanged canonical currency still posts on the owner direct route, at scale 3", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     await ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
       orgId: ctx.orgId,
       asOfDate: Date.now(),
       memo: "Cutover",
-      lines: LINES(cash, capital),
+      lines: LINES(cash, syntheticOffset),
       expectedCurrency: "JOD",
     });
 
@@ -1135,14 +1145,14 @@ describe("SCRUM-62 — minor units stay bound to the denomination they were conv
     test(`"${alias}" is refused rather than rescued into JOD`, async () => {
       const ctx = await seedCutoverDealer();
       const cash = account(ctx, "CASH_ON_HAND");
-      const capital = account(ctx, "PARTNER_CAPITAL");
+      const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
       await expect(
         ctx.asReviewer.mutation(api.accountingCutover.draftOpeningBalance, {
           orgId: ctx.orgId,
           asOfDate: Date.now(),
           memo: "Cutover",
-          lines: LINES(cash, capital),
+          lines: LINES(cash, syntheticOffset),
           expectedCurrency: alias,
         })
       ).rejects.toThrow(/currency is now JOD|not a currency AutoFlow can price/i);
@@ -1166,7 +1176,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
   test("a pending draft carries the preparer's name and the org currency", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     // Prepared by the ACCOUNTANT so the returned name is unambiguously the
     // preparer's rather than whoever happens to be reading — and so the
@@ -1178,7 +1188,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
       memo: "Cutover",
       lines: [
         { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
       ],
     });
 
@@ -1211,7 +1221,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
     // an argument-validator error.
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asAccountant.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -1221,7 +1231,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
         asOfDate: Date.now(),
         lines: [
           { accountId: cash._id, debitMinor: 1_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000_000 },
         ],
       }
     );
@@ -1239,7 +1249,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
     // And the server refuses it, so UI and backend agree rather than the UI
     // enabling an action the backend then rejects.
     await expect(
-      ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+      ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
         orgId: ctx.orgId,
         draftId: draftId as Id<"openingBalanceDrafts">,
       })
@@ -1249,7 +1259,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
   test("an unresolvable preparer is reported as null, never an English display literal", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const { draftId } = await ctx.asAccountant.mutation(
       api.accountingCutover.draftOpeningBalance,
@@ -1259,7 +1269,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
         asOfDate: Date.now(),
         lines: [
           { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000 },
         ],
       }
     );
@@ -1282,7 +1292,7 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
   test("the owner can approve a draft an accountant prepared, which is the dead-end this fixes", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     // The exact production shape, now genuinely exercised: a NON-OWNER
     // MANAGE_FINANCE user prepares, because canPostDirectly is
@@ -1297,14 +1307,14 @@ describe("SCRUM-52 — the approval UI can actually be built on this query", () 
         memo: "Prepared by the accountant",
         lines: [
           { accountId: cash._id, debitMinor: 4_000_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 4_000_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 4_000_000 },
         ],
       }
     );
 
     // Before SCRUM-52 nothing in the product could reach this call, so the
     // draft sat PENDING_APPROVAL forever and the org's GL never started.
-    const result = await ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, {
+    const result = await ctx.asOwner.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
       orgId: ctx.orgId,
       draftId: draftId as Id<"openingBalanceDrafts">,
     });
@@ -1338,7 +1348,7 @@ describe("Phase 17 — owner-only direct opening balance", () => {
   test("an owner posts an opening balance in one step and it is marked auto-approved", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     const result = await ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
       orgId: ctx.orgId,
@@ -1347,7 +1357,7 @@ describe("Phase 17 — owner-only direct opening balance", () => {
       memo: "Opening cash",
       lines: [
         { accountId: cash._id, debitMinor: 2_500_000, creditMinor: 0 },
-        { accountId: capital._id, debitMinor: 0, creditMinor: 2_500_000 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 2_500_000 },
       ],
     });
     expect(result.journalId).toBeTruthy();
@@ -1374,9 +1384,9 @@ describe("Phase 17 — owner-only direct opening balance", () => {
     expect(cashLine?.creditMinor).toBe(0);
     // Assert the other side too — checking only the debit would pass against a
     // posting that dropped or mis-signed the credit entirely.
-    const capitalLine = lines.find((l) => l.accountId === capital._id);
-    expect(capitalLine?.creditMinor).toBe(2_500_000);
-    expect(capitalLine?.debitMinor).toBe(0);
+    const syntheticOffsetLine = lines.find((l) => l.accountId === syntheticOffset._id);
+    expect(syntheticOffsetLine?.creditMinor).toBe(2_500_000);
+    expect(syntheticOffsetLine?.debitMinor).toBe(0);
   });
 
   test("a finance user who is not an owner cannot skip the second approver", async () => {
@@ -1384,7 +1394,7 @@ describe("Phase 17 — owner-only direct opening balance", () => {
     // finance permissions must not also hand them the bypass.
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
     // Uses the seed's accountant rather than building a second one here: that
     // local copy shared this one's clerkId, so once the seed grew a genuine
@@ -1398,7 +1408,7 @@ describe("Phase 17 — owner-only direct opening balance", () => {
         asOfDate: Date.now(),
         lines: [
           { accountId: cash._id, debitMinor: 1_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 1_000 },
+          { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 1_000 },
         ],
       })
     ).rejects.toThrow(/only an owner/i);
@@ -1410,10 +1420,10 @@ describe("Phase 17 — owner-only direct opening balance", () => {
   test("the owner route still enforces one opening balance per org", async () => {
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
     const lines = [
       { accountId: cash._id, debitMinor: 500_000, creditMinor: 0 },
-      { accountId: capital._id, debitMinor: 0, creditMinor: 500_000 },
+      { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 500_000 },
     ];
 
     await ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
@@ -1433,24 +1443,208 @@ describe("Phase 17 — owner-only direct opening balance", () => {
     ).rejects.toThrow(/already been posted/i);
   });
 
-  test("the owner route still refuses unbalanced lines", async () => {
-    // Skipping the approver must not mean skipping the accounting.
+  test("the owner route posts an unbalanced set balanced, with the difference on suspense (owner ruling 2026-11-04)", async () => {
+    // Skipping the approver must not mean skipping the accounting: the journal still balances.
     const ctx = await seedCutoverDealer();
     const cash = account(ctx, "CASH_ON_HAND");
-    const capital = account(ctx, "PARTNER_CAPITAL");
+    const syntheticOffset = account(ctx, "RETAINED_EARNINGS");
 
+    const { journalId } = await ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
+      orgId: ctx.orgId,
+      expectedCurrency: "JOD",
+      asOfDate: Date.now(),
+      lines: [
+        { accountId: cash._id, debitMinor: 900_000, creditMinor: 0 },
+        { accountId: syntheticOffset._id, debitMinor: 0, creditMinor: 100_000 },
+      ],
+    });
+    const posted = await ctx.t.run((c) =>
+      c.db.query("journalLines").withIndex("by_journal_entry", (q) => q.eq("journalEntryId", journalId as Id<"journalEntries">)).collect(),
+    );
+    const suspense = await ctx.t.run((c) =>
+      c.db.query("chartOfAccounts").withIndex("by_org_systemKey", (q) => q.eq("orgId", ctx.orgId).eq("systemKey", "OPENING_SUSPENSE")).first(),
+    );
+    expect(posted.reduce((sum, line) => sum + line.debitMinor, 0)).toBe(posted.reduce((sum, line) => sum + line.creditMinor, 0));
+    expect(posted.find((line) => line.accountId === suspense?._id)).toMatchObject({ debitMinor: 0, creditMinor: 800_000 });
+  });
+});
+
+describe("SCRUM-850 — an opening balance cannot be posted over posted ledger activity", () => {
+  const LATE = /posted ledger activity/i;
+
+  // Conservative by design: ANY prior POSTED/REVERSED journal, whatever its
+  // category, refuses a new opening — including a new opening after the
+  // reversal of an old one. No correction route is implemented yet; a finance
+  // owner must review a cutover correction.
+  let bizSeq = 0;
+
+  async function insertBusinessJournal(
+    ctx: Ctx,
+    opts: {
+      status?: "POSTED" | "REVERSED" | "DRAFT";
+      category?: "SYSTEM" | "OPENING_BALANCE";
+      periodId?: Id<"accountingPeriods">;
+      date?: number;
+    } = {}
+  ) {
+    const periodId = opts.periodId ?? (await ctx.asOwner.query(api.accountingPeriods.list, { orgId: ctx.orgId }))[0]._id;
+    bizSeq += 1;
+    return await ctx.t.run((c) =>
+      c.db.insert("journalEntries", {
+        orgId: ctx.orgId,
+        periodId,
+        journalNumber: `BIZ-${bizSeq}`,
+        accountingDate: opts.date ?? Date.now(),
+        sourceType: "sales",
+        sourceId: "sale-1",
+        category: opts.category ?? "SYSTEM",
+        memo: "ordinary business posting",
+        status: opts.status ?? "POSTED",
+        currency: "JOD",
+        postedBy: ctx.userId,
+        postedAt: Date.now(),
+        createdAt: Date.now(),
+      })
+    );
+  }
+
+  function obLines(ctx: Ctx) {
+    return [
+      { accountId: account(ctx, "CASH_ON_HAND")._id, debitMinor: 1_000, creditMinor: 0 },
+      { accountId: account(ctx, "RETAINED_EARNINGS")._id, debitMinor: 0, creditMinor: 1_000 },
+    ];
+  }
+
+  /** Full row contents (not counts) of everything a posting would touch, in a stable order. */
+  async function ledgerRows(ctx: Ctx) {
+    return await ctx.t.run(async (c) => {
+      const byId = <T extends { _id: string }>(rows: T[]) => [...rows].sort((x, y) => x._id.localeCompare(y._id));
+      return {
+        entries: byId(await c.db.query("journalEntries").collect()),
+        lines: byId(await c.db.query("journalLines").collect()),
+        snapshots: byId(await c.db.query("accountBalanceSnapshots").collect()),
+      };
+    });
+  }
+
+  async function postedOpeningJournals(ctx: Ctx) {
+    const entries = await ctx.t.run((c) =>
+      c.db.query("journalEntries").withIndex("by_org", (q) => q.eq("orgId", ctx.orgId)).collect()
+    );
+    return entries.filter((e) => e.category === "OPENING_BALANCE" && e.status === "POSTED");
+  }
+
+  test("a clean org posts an opening journal via the two-person route", async () => {
+    const ctx = await seedCutoverDealer();
+    const d = await ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
+      orgId: ctx.orgId, expectedCurrency: "JOD", asOfDate: Date.now(), lines: obLines(ctx),
+    });
+    await ctx.asReviewer.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
+      orgId: ctx.orgId, draftId: d.draftId as Id<"openingBalanceDrafts">,
+    });
+    expect(await postedOpeningJournals(ctx)).toHaveLength(1);
+  });
+
+  test("a clean org posts an opening journal via the owner-direct route", async () => {
+    const ctx = await seedCutoverDealer();
+    await ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
+      orgId: ctx.orgId, expectedCurrency: "JOD", asOfDate: Date.now(), lines: obLines(ctx),
+    });
+    expect(await postedOpeningJournals(ctx)).toHaveLength(1);
+  });
+
+  /** Submit a draft that the preflight must refuse; nothing may be written. */
+  async function expectDraftRefused(ctx: Ctx) {
+    const before = await ledgerRows(ctx);
+    await expect(
+      ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
+        orgId: ctx.orgId, expectedCurrency: "JOD", asOfDate: Date.now(), lines: obLines(ctx),
+      })
+    ).rejects.toThrow(LATE);
+    expect(await ledgerRows(ctx)).toEqual(before);
+    expect(await ctx.t.run((c) => c.db.query("openingBalanceDrafts").collect())).toHaveLength(0);
+  }
+
+  /** Owner-direct post that the guard must refuse; ledger rows must not change. */
+  async function expectDirectRefused(ctx: Ctx) {
+    const before = await ledgerRows(ctx);
     await expect(
       ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
-        orgId: ctx.orgId,
-        expectedCurrency: "JOD",
-        asOfDate: Date.now(),
-        lines: [
-          { accountId: cash._id, debitMinor: 900_000, creditMinor: 0 },
-          { accountId: capital._id, debitMinor: 0, creditMinor: 100_000 },
-        ],
+        orgId: ctx.orgId, expectedCurrency: "JOD", asOfDate: Date.now(), lines: obLines(ctx),
       })
-    ).rejects.toThrow();
+    ).rejects.toThrow(LATE);
+    expect(await ledgerRows(ctx)).toEqual(before);
+  }
 
-    expect(await ctx.t.run((c) => c.db.query("journalEntries").collect())).toHaveLength(0);
+  test("a new opening after a REVERSED opening is refused as posted ledger activity", async () => {
+    const ctx = await seedCutoverDealer();
+    // Reversed history only: no POSTED opening, so the duplicate-opening rule
+    // does not fire and both routes reach the ledger-activity guard.
+    await insertBusinessJournal(ctx, { status: "REVERSED", category: "OPENING_BALANCE" });
+    await expectDraftRefused(ctx);
+    await expectDirectRefused(ctx);
+  });
+
+  test("draft submission refuses prior activity in the same open period", async () => {
+    const ctx = await seedCutoverDealer();
+    await insertBusinessJournal(ctx);
+    await expectDraftRefused(ctx);
+  });
+
+  async function openPriorYearPeriod(ctx: Ctx) {
+    const year = new Date().getUTCFullYear() - 1;
+    await ctx.asOwner.mutation(api.accountingPeriods.create, {
+      orgId: ctx.orgId,
+      startDate: Date.UTC(year, 0, 1),
+      endDate: Date.UTC(year, 11, 31, 23, 59, 59, 999),
+      fiscalYear: year, periodNumber: 1,
+    });
+    const other = (await ctx.asOwner.query(api.accountingPeriods.list, { orgId: ctx.orgId })).find(
+      (p) => p.fiscalYear === year
+    )!;
+    await ctx.asOwner.mutation(api.accountingPeriods.open, { orgId: ctx.orgId, periodId: other._id });
+    return { periodId: other._id, date: Date.UTC(year, 5, 1) };
+  }
+
+  for (const status of ["POSTED", "REVERSED"] as const) {
+    test(`draft submission refuses a ${status} entry in a different open period`, async () => {
+      const ctx = await seedCutoverDealer();
+      const { periodId, date } = await openPriorYearPeriod(ctx);
+      await insertBusinessJournal(ctx, { periodId, date, status });
+      await expectDraftRefused(ctx);
+    });
+  }
+
+  test("activity appearing AFTER the draft blocks approval, leaves the ledger untouched and the draft pending", async () => {
+    const ctx = await seedCutoverDealer();
+    const d = await ctx.asOwner.mutation(api.accountingCutover.draftOpeningBalance, {
+      orgId: ctx.orgId, expectedCurrency: "JOD", asOfDate: Date.now(), lines: obLines(ctx),
+    });
+    await insertBusinessJournal(ctx);
+    const before = await ledgerRows(ctx);
+    await expect(
+      ctx.asReviewer.mutation(api.accountingCutover.approveOpeningBalance, { expectedVersion: 0,
+        orgId: ctx.orgId, draftId: d.draftId as Id<"openingBalanceDrafts">,
+      })
+    ).rejects.toThrow(LATE);
+    expect(await ledgerRows(ctx)).toEqual(before);
+    const draft = await ctx.t.run((c) => c.db.get(d.draftId as Id<"openingBalanceDrafts">));
+    expect(draft?.status).toBe("PENDING_APPROVAL");
+  });
+
+  test("owner-direct route refuses activity and writes no draft, journal or snapshot", async () => {
+    const ctx = await seedCutoverDealer();
+    await insertBusinessJournal(ctx);
+    await expectDirectRefused(ctx);
+    expect(await ctx.t.run((c) => c.db.query("openingBalanceDrafts").collect())).toHaveLength(0);
+  });
+
+  test("an unposted DRAFT journal is not business activity", async () => {
+    const ctx = await seedCutoverDealer();
+    await insertBusinessJournal(ctx, { status: "DRAFT" });
+    await ctx.asOwner.mutation(api.accountingCutover.postOpeningBalanceDirect, {
+      orgId: ctx.orgId, expectedCurrency: "JOD", asOfDate: Date.now(), lines: obLines(ctx),
+    });
+    expect(await postedOpeningJournals(ctx)).toHaveLength(1);
   });
 });
