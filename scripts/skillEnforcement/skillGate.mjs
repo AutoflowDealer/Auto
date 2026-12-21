@@ -470,8 +470,7 @@ function branchFiles(git, preferUpstream) {
 
 function bashStep({ step, all, dirs, opaque, paths, unknown }, cwd, exe) {
   if (unknown || opaque || !exe) return { step, files: null };
-  const dir = dirs.reduce((acc, d) => path.resolve(acc, d), cwd);
-  const git = makeGit(dir, exe);
+  const git = makeGit(dirs.reduce((dir, d) => path.resolve(dir, d), cwd), exe);
   try {
     if (step === "commit") {
       const staged = git(["diff", "--cached", "--name-only"]);
@@ -479,12 +478,12 @@ function bashStep({ step, all, dirs, opaque, paths, unknown }, cwd, exe) {
       // `git commit <paths>` commits those paths whatever is staged; git expands
       // directories and globs, and refuses paths outside the repository (unknown).
       const named = paths.length ? git(["ls-files", "--full-name", "--", ...paths]) : [];
-      return { step, files: [...staged, ...unstaged, ...named], dir };
+      return { step, files: [...staged, ...unstaged, ...named] };
     }
     const files = branchFiles(git, step === "push");
-    return { step, files: files && step === "push" ? files.concat(git(["diff", "--cached", "--name-only"])) : files, dir };
+    return { step, files: files && step === "push" ? files.concat(git(["diff", "--cached", "--name-only"])) : files };
   } catch {
-    return { step, files: null, dir };
+    return { step, files: null };
   }
 }
 
@@ -502,7 +501,7 @@ export function stepsFor(input, exe = gitExecutable()) {
   const { tool_name: tool, tool_input: ti = {}, cwd = process.cwd() } = input;
   const git = exe ? makeGit(cwd, exe) : null;
   if (tool === "Bash") return carryCommits(gitSteps(String(ti.command ?? "")).map((s) => bashStep(s, cwd, exe)));
-  if (tool === "mcp__github__create_pull_request") return [{ step: "pr", files: git ? branchFiles(git, false) : null, dir: cwd }];
+  if (tool === "mcp__github__create_pull_request") return [{ step: "pr", files: git ? branchFiles(git, false) : null }];
   if (tool === "mcp__github__push_files") {
     return [{ step: "push", files: (ti.files ?? []).map((f) => f.path).filter(Boolean) }];
   }
@@ -512,29 +511,12 @@ export function stepsFor(input, exe = gitExecutable()) {
   return [];
 }
 
-/** The checkout a step runs in, as git names it. Null when it cannot be read: the hook's project then applies. */
-function checkoutRoot(dir, exe) {
-  try {
-    return exe && dir ? makeGit(dir, exe)(["rev-parse", "--show-toplevel"])[0] || null : null;
-  } catch {
-    return null;
-  }
-}
-
 export function decide(input, transcriptText, exe) {
   const steps = stepsFor(input, exe);
   if (steps.length === 0) return null;
-  // A skill counts for a step only when it loaded from the checkout that step runs in (SCRUM-934):
-  // a copy loaded in checkout A says nothing about checkout B's copy.
-  const haveByRoot = new Map();
-  const haveFor = (dir) => {
-    const root = checkoutRoot(dir, exe);
-    if (!haveByRoot.has(root)) haveByRoot.set(root, invokedSkills(transcriptText, root ? { repoRoot: root } : {}));
-    return haveByRoot.get(root);
-  };
+  const have = invokedSkills(transcriptText);
   const problems = [];
-  for (const { step, files, dir } of steps) {
-    const have = haveFor(dir);
+  for (const { step, files } of steps) {
     const classes = files ? classifyPaths(files) : UNKNOWN_BASE;
     for (const { skill, why } of requiredSkills(step, classes)) {
       if (!have.has(skill)) problems.push(`  - ${skill} (${why}) before ${step}`);

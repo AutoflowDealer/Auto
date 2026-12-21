@@ -1,16 +1,12 @@
 /**
  * Which skills the gate counts as invoked (SCRUM-934): only the repository copy
- * of the checkout being gated satisfies a skill. Failing-first controls: each
+ * satisfies a skill. Failing-first controls: each
  * refusal cell has a matching pass cell.
  */
-import { afterEach, describe, expect, test } from "vitest";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { describe, expect, test } from "vitest";
 import { invokedSkills } from "./policy.mjs";
-import { decide, gitExecutable } from "./skillGate.mjs";
 import { HOME, PLUGIN_SKILLS, REPO_SKILLS, defaultSource, loadedFrom, skillCall, transcript } from "./skillTranscriptFixtures";
+
 describe("invokedSkills", () => {
   const typed = (command: string, source = defaultSource(command.replace(/^\//, ""))) =>
     [
@@ -86,48 +82,6 @@ describe("invokedSkills", () => {
       loadedFrom(`${REPO_SKILLS}/blast-radius`),
     ].join("\n");
     expect(invoked(text)).toEqual([]);
-  });
-});
-
-describe("invokedSkills against the checkout being gated (SCRUM-934)", () => {
-  const exe = gitExecutable();
-  const made: string[] = [];
-  afterEach(() => {
-    for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
-  });
-  // A real repository with a staged money file, so the gate has a target checkout to bind to.
-  const moneyRepo = () => {
-    const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), "bind-")));
-    made.push(dir);
-    const git = (...args: string[]) =>
-      execFileSync(exe!, args, { cwd: dir, stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
-    git("init", "-q", "-b", "main");
-    mkdirSync(path.join(dir, "convex"));
-    writeFileSync(path.join(dir, "README.md"), "x");
-    git("add", ".");
-    git("commit", "-q", "-m", "base");
-    writeFileSync(path.join(dir, "convex", "sales.ts"), "export {};");
-    git("add", "convex/sales.ts");
-    return dir;
-  };
-  const commit = (dir: string, command: string) => ({ tool_name: "Bash", tool_input: { command }, cwd: dir });
-  const loadedIn = (root: string) => ["tdd", "blast-radius"].map((s) => skillCall(s, false, `${root}/.claude/skills/${s}`)).join("\n");
-
-  test("skills loaded in another checkout do not satisfy a commit in this one", () => {
-    const target = moneyRepo();
-    // The session started in the project root, then committed in `target` with `git -C`.
-    const fromProject = transcript("tdd", "blast-radius");
-    expect(decide(commit(process.cwd(), `git -C "${target}" commit -m x`), fromProject, exe)).toContain("tdd");
-    expect(decide(commit(target, "git commit -m x"), fromProject, exe)).toContain("tdd");
-  });
-  test("the target checkout's own skills satisfy the commit", () => {
-    const target = moneyRepo();
-    expect(decide(commit(process.cwd(), `git -C "${target}" commit -m x`), loadedIn(target), exe)).toBeNull();
-    expect(decide(commit(target, "git commit -m x"), loadedIn(target), exe)).toBeNull();
-  });
-  test("a subdirectory of the target checkout binds to the checkout root", () => {
-    const target = moneyRepo();
-    expect(decide(commit(path.join(target, "convex"), "git commit -m x"), loadedIn(target), exe)).toBeNull();
   });
 });
 

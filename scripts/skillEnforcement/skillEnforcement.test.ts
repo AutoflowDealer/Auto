@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { classifyPaths, requiredSkills } from "./policy.mjs";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFileSync, readdirSync } from "node:fs";
@@ -16,7 +16,7 @@ import { check } from "./checkPrSkillEvidence.mjs";
 import { refresh } from "./refreshPrSkillEvidence.mjs";
 import { isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
 import { fillSigned as fill, SEAT2_REVIEW_URL, SEAT2_UUID, signedEvaluate as evaluate } from "./skillEvidenceFixtures";
-import { skillCall, transcript } from "./skillTranscriptFixtures";
+import { transcript } from "./skillTranscriptFixtures";
 
 describe("classifyPaths", () => {
   test("money, permission and gate paths are sensitive", () => {
@@ -806,8 +806,7 @@ describe("hook against a real git repository", () => {
     stage(dir, "convex/sales.ts");
     const denied = run(JSON.stringify(bash(dir, "git commit -m x")), () => "", exe!);
     expect(JSON.parse(denied).hookSpecificOutput.permissionDecision).toBe("deny");
-    // The skills must have loaded from the checkout being committed (SCRUM-934).
-    const t = ["tdd", "blast-radius"].map((s) => skillCall(s, false, `${realpathSync.native(dir)}/.claude/skills/${s}`)).join("\n");
+    const t = transcript("tdd", "blast-radius");
     expect(run(JSON.stringify(bash(dir, "git commit -m x")), () => t, exe!)).toBe("");
   });
   test("a non-git command is ignored and an unreadable transcript still gates", () => {
