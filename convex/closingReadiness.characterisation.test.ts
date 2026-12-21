@@ -30,17 +30,17 @@ const MODULES = import.meta.glob("./**/*.ts");
 const OWNER_PERMS = ["view:sales", "create:sales", "view:finance_applications", "view:vehicles"];
 const templatePerms = (name: string) => DEFAULT_ROLE_TEMPLATES.find((role) => role.name === name)!.permissions as string[];
 
-type RoleName = "owner" | "manager" | "sales" | "accountant";
-const ROLES: readonly RoleName[] = ["owner", "manager", "sales", "accountant"];
+type RoleName = "owner" | "manager" | "sales" | "accountant" | "viewonly";
+const ROLES: readonly RoleName[] = ["owner", "manager", "sales", "accountant", "viewonly"];
 
 async function seed() {
   const s = await seedFinancedDealership("readiness", {
     modules: MODULES, ownerPerms: OWNER_PERMS, label: "S426R", vinPrefix: "VIN426R",
-    actors: { manager: templatePerms("MANAGER"), sales: templatePerms("SALES"), accountant: templatePerms("ACCOUNTANT") },
+    actors: { manager: templatePerms("MANAGER"), sales: templatePerms("SALES"), accountant: templatePerms("ACCOUNTANT"), viewonly: ["view:sales", "view:finance_applications"] },
   });
   registerRateLimiter(s.t);
   const as: Record<RoleName, typeof s.owner.as> = {
-    owner: s.owner.as, manager: s.actors.manager.as, sales: s.actors.sales.as, accountant: s.actors.accountant.as,
+    owner: s.owner.as, manager: s.actors.manager.as, sales: s.actors.sales.as, accountant: s.actors.accountant.as, viewonly: s.actors.viewonly.as,
   };
   return { ...s, as };
 }
@@ -231,7 +231,7 @@ describe("the first refusal each role meets at each stage", () => {
       expect(readiness.state).toBe(want.state);
       expect(readiness.open).toBe(want.open);
       // SCRUM-117 / SCRUM-414: money is withheld below the accounting-economics tier (owner or view:finance).
-      const withheld = role === "manager" || role === "sales";
+      const withheld = role === "manager" || role === "sales" || role === "viewonly";
       expect(readiness.moneyWithheld).toBe(withheld);
       const first = readiness.checks.find((check) => check.status !== "READY" && check.status !== "NOT_APPLICABLE");
       if (want.first === null) {
@@ -254,6 +254,8 @@ describe("the first refusal each role meets at each stage", () => {
         if (readiness.unavailableReasonCode !== null) {
           expect(readiness.unavailableReasonCode).toBe("WITHHELD_UNAVAILABLE");
           expect(readiness.unavailableReason).toBe("Detail withheld: finance access is required to see it.");
+        } else {
+          expect(readiness.unavailableReason).toBeNull();
         }
       }
     });
