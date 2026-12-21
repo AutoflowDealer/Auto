@@ -152,9 +152,10 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await gotoOrgRoute(page, "sales");
     await dismissOverlays(page);
     const trigger = page.locator("#topnav-messenger-btn");
-    const list = page.getByPlaceholder("Search conversations…");
+    const list = page.getByTestId("messenger-list");
     await trigger.click();
     await expect(list).toBeVisible();
+    await expect(list.getByRole("searchbox", { name: "Find a teammate or group" })).toBeVisible();
     // The trigger must close the list, not close-then-reopen it.
     await trigger.click();
     await expect(list).toHaveCount(0);
@@ -188,7 +189,7 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await page.evaluate(() => document.getElementById("e2e-stand-in-chat")!.remove());
 
     // A modal opened over the list covers it (its backdrop is z-50 too).
-    await page.getByTitle("New message").click();
+    await list.getByRole("button", { name: "New message" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     expect(await listHit()).toBe(false);
     await page.keyboard.press("Escape");
@@ -208,13 +209,13 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await gotoOrgRoute(page, "sales");
     await dismissOverlays(page);
     const trigger = page.locator("#topnav-messenger-btn");
-    const list = page.getByPlaceholder("Search conversations…");
+    const list = page.getByTestId("messenger-list");
     const geometry = () =>
       trigger.evaluate((el) => {
         const t = el.getBoundingClientRect();
         const headerBottom = el.closest("header")!.getBoundingClientRect().bottom;
-        const panel = document.querySelector('input[placeholder="Search conversations…"]')!
-          .closest(".fixed")!.getBoundingClientRect();
+        // The messenger-list panel is itself the fixed element.
+        const panel = document.querySelector('[data-testid="messenger-list"]')!.getBoundingClientRect();
         const hit = document.elementFromPoint(t.x + t.width / 2, t.y + t.height / 2);
         return { gap: Math.round(panel.top - headerBottom), triggerHit: !!hit && el.contains(hit) };
       });
