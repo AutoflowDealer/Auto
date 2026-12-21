@@ -224,6 +224,53 @@ A person or company that buys from the dealership.
 A sales opportunity with a prospective customer, tracked from first contact until it is won or lost.
 _Avoid_: customer (for a lead that has not yet bought)
 
+## Advertising
+
+**Ad lead**:
+A lead whose first contact came from a specific Meta ad on Facebook or Instagram, identified by that ad.
+_Avoid_: Facebook lead, campaign lead (when the ad is not known)
+
+**Unknown-campaign ad lead**:
+A lead who says they came from an ad, but whose ad cannot be identified. It is never credited to any campaign.
+_Avoid_: ad lead (for these)
+
+**Qualified lead**:
+A lead that has ever reached the test-drive stage or a later stage, even if it was lost afterwards.
+_Avoid_: hot lead, serious lead (in code and tickets)
+
+**Uncontacted ad lead**:
+An ad lead that no person at the dealership has yet contacted. Automatic replies do not count as contact.
+
+**Ad credit**:
+The link from a sale to the first ad that brought its customer in. It is made only through the lead the sale is linked to.
+_Avoid_: attribution (in user-facing text), conversion
+
+**Cost per sold car**:
+A campaign's spend divided by the sales credited to it. Both are counted over the leads the campaign brought in during the period.
+_Avoid_: CPA, cost per acquisition, ROAS
+
+**Cost per qualified lead**:
+A campaign's spend divided by its qualified leads in the period. It is the early signal before sales arrive.
+_Avoid_: cost per lead (that counts every lead)
+
+**Target cost per sold car**:
+The highest cost per sold car the dealership accepts. The owner sets it, and budget recommendations are judged against it.
+_Avoid_: CPA goal, benchmark
+
+**Mature cohort**:
+The ad leads created 30 to 60 days ago, with the spend that brought them in. Budget recommendations are judged on it alone.
+
+**Maturing period**:
+A period whose ad leads are younger than 30 days, so their sales are not yet known.
+
+**Cars that need attention**:
+In-stock vehicles that have been in stock a long time and draw little interest. Each may need an ad, a price review or better photos.
+_Avoid_: cars to advertise
+
+**Daily ads summary**:
+An AI draft of up to three recommendations, shown at the top of the ads dashboard. The server decides the recommendations, and the model only words them. It never acts on Meta.
+_Avoid_: AI insights, auto-optimisation
+
 ## Organization and access
 
 **Dealership**:
