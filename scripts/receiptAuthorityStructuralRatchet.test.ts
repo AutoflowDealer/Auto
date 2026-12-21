@@ -87,7 +87,7 @@ const realSource: SourceProvider = (() => {
 const SCHEMA = "convex/schema.ts";
 const MERGE = "convex/utils/mergeHelpers.ts";
 const ADMIN_DATA = "convex/adminData.ts";
-const RESET = "convex/orgFinancialReset.ts";
+const RESET = "convex/utils/orgFinancialReset/resetTables.ts";
 const ADMIN_ORGS = "convex/adminOrgs.ts";
 
 /**
@@ -179,7 +179,7 @@ function absentSurface(): Record<string, string | null> {
     [SCHEMA]: editFile(
       SCHEMA,
       ...AUTHORITY_TABLES.map(
-        (table) => [`  ${table}: defineTable({`, `  unrelated_${table}: defineTable({`] as const
+        (table) => [`  ${table}: `, `  unrelated_${table}: `] as const
       )
     ),
   };
@@ -189,8 +189,8 @@ function absentSurface(): Record<string, string | null> {
 function partialSurface(): Record<string, string | null> {
   return {
     [SCHEMA]: editFile(SCHEMA, [
-      "  receiptApplications: defineTable({",
-      "  unrelated_receiptApplications: defineTable({",
+      "  receiptApplications: ",
+      "  unrelated_receiptApplications: ",
     ]),
   };
 }

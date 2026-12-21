@@ -1,0 +1,46 @@
+{
+  "id": "manual-journal-approve-refused-currency-changed-is-shown-in-arabic",
+  "fingerprint": "5d7de0b03873f4e89b1f6d832414ae8ddf84625e19318a9242ded7d936e7ab87",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1146-journal-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.approveRefusedByServer",
+      "input": {
+        "renderer": "jsdom",
+        "locale": "ar",
+        "code": "MANUAL_JOURNAL_CURRENCY_CHANGED"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.toastIsTranslated",
+      "value": true
+    },
+    {
+      "observable": "step1.rawServerTextHidden",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.expectedCurrency.test.tsx",
+    "testName": "an approval refused because the currency changed is shown in Arabic with both currencies"
+  }
+}

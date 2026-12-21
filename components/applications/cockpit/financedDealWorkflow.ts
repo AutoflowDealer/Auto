@@ -7,6 +7,7 @@ import type { buildDealDocuments } from "./dealDocumentWorkflow";
 import type { buildFinancedDealMoney } from "./financedDealMoneyPresentation";
 import type { FinanceDecisionWiring } from "./DealCockpitViewProps";
 import type { WorkflowAction } from "./DealWorkflowAction";
+import { pendingSetOffOnScreen } from "./forwardSetOffFigures";
 import type { useFinancedClosingReadiness } from "./useClosingReadiness";
 import type { useDealClosingRecords } from "./useDealClosingRecords";
 import type { useDealDisbursementActions } from "./useDealDisbursementActions";
@@ -21,7 +22,7 @@ export function buildFinancedDealWorkflow({
   deal,
   app,
   permissionsLoading,
-  isOwnDeal,
+  ownDeal,
   access,
   documentWorkflow,
   financeDecision,
@@ -38,7 +39,8 @@ export function buildFinancedDealWorkflow({
   deal: ReturnType<typeof useFinancedCockpitReads>["deal"];
   app: ReturnType<typeof useFinancedCockpitReads>["app"];
   permissionsLoading: boolean;
-  isOwnDeal: boolean;
+  /** The caller is the salesperson; and whether `updateStatus(APPROVED)` refuses them as such (see `ownDealApproval`). */
+  ownDeal: Readonly<{ isOwnDeal: boolean; selfApprovalRefused: boolean }>;
   access: Readonly<{
     canApproveApplication: boolean;
     canReviewApplication: boolean;
@@ -158,7 +160,8 @@ export function buildFinancedDealWorkflow({
     app,
     liveStage,
     handoverStage,
-    isOwnDeal,
+    isOwnDeal: ownDeal.isOwnDeal,
+    selfApprovalRefused: ownDeal.selfApprovalRefused,
     canApproveApplication,
     canReviewApplication,
     canViewApplications,
@@ -192,6 +195,7 @@ export function buildFinancedDealWorkflow({
       chequeDisbursementBlockKey,
       forwardBlocksTransfer: forwardActions.blocksTransfer,
       forward: deal.forward,
+      setOffPending: pendingSetOffOnScreen(deal),
       disbursementDenominationBlock,
       disbursementDenominationDetail,
       canConfirmDisbursement,

@@ -1,6 +1,32 @@
 {
   "schemaVersion": 1,
   "maxLines": 600,
+  "sourceLineExceptions": [
+    {
+      "path": "convex/applications.ts",
+      "reason": "Keeps the 21 public registrations, their validators and authorization checks, and six idempotency wrappers together at the existing Convex entry point. The deal domain holds their implementations."
+    },
+    {
+      "path": "convex/vehicles.ts",
+      "reason": "Keeps the 29 deployed vehicle registrations, their validators and authorization checks, and the inspected transaction entry points together. Domain helpers hold the operation implementations."
+    },
+    {
+      "path": "test-utils/supplierNavigationAudit/closurePins.ts",
+      "reason": "One reviewed literal inventory ties every private audit module to its statement and source hashes, with separate lines for each hash."
+    },
+    {
+      "path": "scripts/skillEnforcement/checkPrSkillEvidence.mjs",
+      "reason": "Owner accepted 604 lines on 2026-12-17 (SCRUM-753, PR #1019). Splitting the complexity hot spots to clear Sonar's cognitive-complexity rule added 7 lines to this protected gate entry point. Moving the certificate-carry proofs into their own module is follow-up work."
+    },
+    {
+      "path": "scripts/zeroState.ts",
+      "reason": "Keeps the deployment evidence parsers and fail-closed verdict in one pure, independently testable module for the protected launch check."
+    },
+    {
+      "path": "scripts/intelligence/convexCredentialBoundary.test.ts",
+      "reason": "One suite that checks every workflow's Convex credential boundary. Its pin table moved to convexCredentialWorkflowPins.ts under SCRUM-1005, taking it from 902 to 723 lines; splitting the remaining checks would separate helpers from the only tests that use them."
+    }
+  ],
   "productionRoots": [
     "app/",
     "apps/",
@@ -27,10 +53,6 @@
     {
       "path": "apps/mobile/src/features/workspace/modules/moduleStyles.ts",
       "reason": "React Native StyleSheet data for workspace modules (style tokens, no logic)."
-    },
-    {
-      "path": "convex/schema.ts",
-      "reason": "Single Convex schema; temporary until the SCRUM-282 mechanical split lands, then remove this entry."
     },
     {
       "path": "lib/i18n/domains/common.ts",
@@ -147,12 +169,8 @@
       "reason": "The 249 ISO 3166-1 alpha-2 codes are a fixed external standard, not a collection this repository grows."
     },
     {
-      "path": "scripts/contractSkew/clientPaths.test.ts",
-      "reason": "The 128-arm budget is a deliberate fixed limit under test, not a count of a growing set."
-    },
-    {
       "path": "scripts/contractSkew/convexInventory.test.ts",
-      "reason": "The 54 keys the Convex SDK 1.42.1 exposes are pinned to that exact version and change only with an SDK upgrade."
+      "reason": "The 54 keys verified on Convex SDK 1.48.0 are pinned to that exact version and must be reviewed on SDK upgrades."
     },
     {
       "path": "scripts/reviewActionParity.test.ts",

@@ -1,5 +1,6 @@
 import { buildDealRecordPanels } from "./buildDealRecordPanels";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,8 +18,10 @@ import type { DealCockpitViewProps } from "./DealCockpitViewProps";
 import { nextOutstandingDocument, type RecordedFeedback } from "./recordedFeedback";
 import { useSupplierReceiptAction } from "./useSupplierReceiptAction";
 import { DealPreRailNotices } from "./DealPreRailNotices";
+import { DealQuoteDepositReceipts } from "./DealQuoteDepositReceipts";
 import { useDealAdviceCorrection } from "./useDealAdviceCorrection";
 import { CancelApplicationDialog } from "./CancelApplicationDialog";
+import { CancelCashDealDialog } from "./CancelCashDealDialog";
 import { UnwindDealDialog } from "./UnwindDealDialog";
 import { DealRecordTabs } from "./DealRecordTabs";
 import { DealClosingDialogs } from "./DealClosingDialogs";
@@ -30,6 +33,7 @@ import { useDealMoneyPresentation } from "./useDealMoneyPresentation";
 import { useDealFinanceDecision } from "./useDealFinanceDecision";
 import { DealMoneyRecord } from "./DealMoneyRecord";
 import { isRenderableMoment, renderMoment } from "./dealCockpitDate";
+import { onBooksSetOff } from "./forwardSetOffFigures";
 
 export function DealCockpitView({
   orgId,
@@ -61,8 +65,10 @@ export function DealCockpitView({
   activeAppraisalProvider = null,
   depositAwaitingResolution = false,
   depositRequests,
+  quoteDepositReceipts,
   creditDecision,
   cancel,
+  cashCancel,
   cancelHint,
   unwind,
   forwardCorrection,
@@ -171,6 +177,15 @@ export function DealCockpitView({
   const handoverEvidence =
     deal && "handoverEvidence" in deal ? deal.handoverEvidence : undefined;
 
+  // SCRUM-1018: the deposit dialog, opened by "Deposit receipts" and by the
+  // first-payment "paid at the showroom" choice. The choice is offered exactly
+  // when that section shows "Record deposit" enabled: a receipt quote, the
+  // recording permission (not request-only) and no deposit request waiting.
+  const [depositDialogQuoteId, setDepositDialogQuoteId] = useState<Id<"quotes">>();
+  const showroomDepositQuoteId = quoteDepositReceipts?.canRecord && !quoteDepositReceipts.hasPendingRequest
+    ? quoteDepositReceipts.receiptQuoteId
+    : undefined;
+
   const financeActions = useDealFinanceDecision({
     financeDecision,
     currentEconomicsStamp: deal && "economicsStamp" in deal ? deal.economicsStamp : undefined,
@@ -178,6 +193,7 @@ export function DealCockpitView({
     decisionMoney,
     trackStep,
     t,
+    onRecordShowroomPayment: showroomDepositQuoteId ? () => setDepositDialogQuoteId(showroomDepositQuoteId) : undefined,
   });
 
   if (deal === undefined) {
@@ -226,6 +242,7 @@ export function DealCockpitView({
       case "RECORD_QUOTATION":
       case "RECORD_APPRAISAL":
       case "RECORD_APPROVAL":
+      case "RECORD_MANUAL_LETTER":
         return { ...action, onStart: financeActions.openDialog[action.opens] };
       case "DOCUMENTS":
         return hasDocumentsPane
@@ -267,6 +284,7 @@ export function DealCockpitView({
               moneyIn: (minor: number, currency: string) =>
                 currency === dealCurrency ? money(minor) : custodyMoney(minor, currency),
               formatDate: (ms: number) => renderMoment(ms, "d MMM yyyy", locale),
+              setOffMinor: "pendingForwardSetOff" in deal ? (onBooksSetOff(deal)?.setOffMinor ?? null) : null,
             }
           : undefined
       }
@@ -374,6 +392,7 @@ export function DealCockpitView({
         ownerLabel={live ? stageOwnerLabel(live, activeAppraisalProvider, t) : undefined}
         updatedLabel={identity.updatedLabel}
         cancel={cancel}
+        cashCancel={cashCancel}
         cancelHint={cancelHint}
         chequeReturn={chequeReturn}
         forwardCorrection={forwardCorrection}
@@ -403,8 +422,17 @@ export function DealCockpitView({
         canCorrectAdvice={canCorrectAdvice}
         canRegisterPayment={canRegisterPayment}
         onRegisterCheque={() => expectedPayment?.onOpenChange(true)}
+        formatDealMoney={denominationUnusable ? undefined : money}
         t={t}
       />
+
+      {quoteDepositReceipts && (
+        <DealQuoteDepositReceipts
+          {...quoteDepositReceipts}
+          dialogQuoteId={depositDialogQuoteId}
+          onDialogQuoteIdChange={setDepositDialogQuoteId}
+        />
+      )}
 
       <DealResponsiveStageRail
         stages={railStages}
@@ -499,6 +527,17 @@ export function DealCockpitView({
           t={t}
           onOpenChange={cancel.onOpenChange}
           onSubmit={cancel.onSubmit}
+        />
+      )}
+      {!cancel && cashCancel && (
+        <CancelCashDealDialog
+          open={cashCancel.confirming}
+          submitting={cashCancel.submitting}
+          error={cashCancel.error}
+          isCompleted={cashCancel.isCompleted}
+          t={t}
+          onOpenChange={cashCancel.onOpenChange}
+          onSubmit={cashCancel.onSubmit}
         />
       )}
 

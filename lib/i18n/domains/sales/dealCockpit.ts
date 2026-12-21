@@ -1,6 +1,27 @@
 import { defineBilingualMessages } from "../../defineBilingualMessages";
 import { customerReceiptMessages } from "./customerReceipts";
 
+// SCRUM-969: cancelling a CASH deal from its own screen. Worded for a sale, never for an
+// application; the warnings state only what the server's cancel path does for each status.
+const cashDealCancelMessages = defineBilingualMessages({
+  CancelDealAction: ["Cancel deal", "إلغاء الصفقة"],
+  CancelDealTitle: ["Cancel this deal?", "هل تريد إلغاء هذه الصفقة؟"],
+  CancelDealDraftWarning: [
+    "This cancels the draft sale only. It posts nothing, and any deposit already received and the vehicle's hold are left as they are. A cancelled deal cannot be reopened; record a new sale to redo it.",
+    "سيؤدي هذا إلى إلغاء مسودة البيع فقط. لا يُرحَّل أي قيد محاسبي، ويبقى أي عربون مستلم وحجز المركبة كما هما. لا يمكن إعادة فتح الصفقة الملغاة؛ سجّل عملية بيع جديدة لإعادتها.",
+  ],
+  CancelDealCompletedWarning: [
+    "This deal is completed. Cancelling reverses what the sale posted, including its commission, releases the vehicle from the sale and reverses any deposit applied to it; that money is held until someone decides what happens to it, and is not returned to the customer automatically. If the sale credited a trade-in value, that trade-in vehicle has its purchase cost cleared and, if it was available for sale, moves to inspection. Supplier payables on the sale, any claim on the supplier for a consigned car settled direct to the supplier, and any warranty or GAP deferrals are cancelled. A cancelled deal cannot be reopened. The system refuses and explains if it cannot, for example when the commission was already paid, a supplier payment was already made or received, the trade-in vehicle was already resold or the customer holds invoice credit on this sale.",
+    "هذه الصفقة مكتملة. سيؤدي الإلغاء إلى عكس ما رحّله البيع من قيود، ومنها العمولة، وفكّ ارتباط المركبة بالبيع، وعكس أي عربون طُبّق عليه؛ ويبقى هذا المبلغ معلّقًا بانتظار قرار بشأنه، ولا يُعاد إلى العميل تلقائيًا. وإذا احتُسبت قيمة استبدال في البيع، تُمسح تكلفة شراء مركبة الاستبدال، وإن كانت متاحة للبيع فإنها تنتقل إلى الفحص. وتُلغى مستحقات المورد على الصفقة، وأي مطالبة للمعرض على المورد عن مركبة برسم البيع تُسوّى مباشرة مع المورد، وأي تأجيلات خاصة بالضمان أو GAP. لا يمكن إعادة فتح الصفقة الملغاة. يرفض النظام الإلغاء ويوضّح السبب إن تعذّر، مثلاً إذا كانت العمولة قد دُفعت أو سُدِّدت دفعة للمورد أو سُجّل استلام مقابل المطالبة على المورد أو أُعيد بيع مركبة الاستبدال أو كان للعميل رصيد فاتورة على هذه الصفقة.",
+  ],
+  CancelDealKeep: ["Keep deal", "الإبقاء على الصفقة"],
+  CancelDealSuccess: ["Deal cancelled.", "تم إلغاء الصفقة."],
+  CancelDealChanged: [
+    "The deal's status changed while this window was open, so the confirmation was closed. Open Cancel deal again to read the warning that now applies.",
+    "تغيّرت حالة الصفقة أثناء فتح نافذة التأكيد، فأُغلقت النافذة. افتح «إلغاء الصفقة» من جديد لقراءة التحذير الحالي.",
+  ],
+  CancelDealRefusedLead: ["Could not cancel the deal:", "تعذّر إلغاء الصفقة:"],
+});
 const dealCockpitStages = defineBilingualMessages({
   // --- Financed-deal cockpit -------------------------------------------
   // --- شاشة صفقة التمويل -------------------------------------------------
@@ -24,6 +45,10 @@ const dealCockpitStages = defineBilingualMessages({
   BlockerNoApprovedPurchaseAmount: [
     "The approved purchase amount is not recorded",
     "قيمة الشراء المعتمدة غير مُسجَّلة",
+  ],
+  BlockerNoApprovalLetter: [
+    "The finance company's approval letter is not entered yet",
+    "خطاب موافقة شركة التمويل لم يُدخَل بعد",
   ],
   BlockerDocumentsIncomplete: ["Required documents are outstanding", "مستندات مطلوبة لم تُستكمل"],
   BlockerHandoverBlocked: ["The vehicle cannot be handed over yet", "لا يمكن تسليم المركبة بعد"],
@@ -84,6 +109,10 @@ const dealProfitExpenses = defineBilingualMessages({
     "A recorded cost amount on this deal could not be read, so the figure is withheld rather than computed over a corrupt total.",
     "تعذّرت قراءة أحد مبالغ المصاريف المسجَّلة على هذه الصفقة، فحُجب الرقم بدل احتسابه على مجموع تالف.",
   ],
+  ProfitExpensesAwaitingActual: [
+    "A cost the dealership bore on this deal has no recorded actual amount yet, so the figure is withheld rather than computed over an incomplete total.",
+    "أحد المصاريف التي تحمّلها المعرض على هذه الصفقة لم يُسجَّل مبلغه الفعلي بعد، فحُجب الرقم بدل احتسابه على مجموع غير مكتمل.",
+  ],
   ProfitExecutionFeeUnclassified: [
     "It is not clear which recorded cost is the finance company's execution fee, or the deal's frozen fee total disagrees with it, so the estimate is withheld until an accountant reconciles the deal's costs.",
     "لا يتضح أيّ المصاريف المسجَّلة هو رسوم تنفيذ شركة التمويل، أو أن مجموع الرسوم المجمَّد للصفقة يخالفها، فحُجب التقدير إلى أن يطابق المحاسب مصاريف الصفقة.",
@@ -108,6 +137,10 @@ const dealCockpitMoney = defineBilingualMessages({
   LineCustomerPlannedToDealer: [
     "Customer's planned shortfall contribution to the dealership (allocated, not yet received)",
     "مساهمة العميل المخطَّطة للمعرض من العجز (مخصَّصة، لم تُقبض بعد)",
+  ],
+  LineApprovalExcess: [
+    "Excess: approved financing plus customer payment above the approved purchase amount",
+    "الفائض: مبلغ التمويل المعتمد مع دفعة العميل فوق قيمة الشراء المعتمدة",
   ],
   LineSupplierSettlement: ["Supplier settlement", "تسوية المورد"],
   LineDealerContribution: ["Dealership contribution to financing", "مساهمة المعرض في التمويل"],
@@ -301,6 +334,7 @@ export const dealCockpitEn = {
   ...dealCockpitMoney.en,
   ...customerReceiptMessages.en,
   ...dealSettlementMessages.en,
+  ...cashDealCancelMessages.en,
 };
 
 export const dealCockpitAr = {
@@ -310,4 +344,5 @@ export const dealCockpitAr = {
   ...dealCockpitMoney.ar,
   ...customerReceiptMessages.ar,
   ...dealSettlementMessages.ar,
+  ...cashDealCancelMessages.ar,
 };

@@ -13,7 +13,7 @@ import {
   insertReceiptBank, seedFinancedDealership, newApplication, refusalDataOf,
 } from "../test-utils/financedDealFixture";
 import { seedBank } from "../test-utils/bankFixture";
-import { registerHandover } from "../test-utils/convexTest";
+import { registerHandover, legacyFinancingMinor } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
 import { expectRetiredDealMode } from "../test-utils/retiredDealMode";
 import { supplierIdFor } from "../test-utils/supplierFixture";
@@ -334,7 +334,7 @@ describe("SCRUM-486 literal certification matrix (harness only)", () => {
       orgId: s.orgId, applicationId, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
     });
     await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, basis: "MANUAL",
+      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 87.4, 200_000), basis: "MANUAL",
       notes: "Independent contribution example.",
     });
     const { application, deposit } = await s.t.run(async (ctx) => ({
@@ -555,7 +555,7 @@ describe("SCRUM-486 literal certification matrix (harness only)", () => {
       orgId: s.orgId, applicationId, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
     });
     await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, basis: "MANUAL",
+      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 100), basis: "MANUAL",
       notes: "Certification approval of the full vehicle price.",
     });
     await registerHandover(s.owner.as, api, s.orgId, applicationId);
@@ -1079,8 +1079,11 @@ describe("SCRUM-486 literal certification matrix (harness only)", () => {
       orgId: s.orgId, applicationId, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
     });
     await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, basis: "MANUAL",
+      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 100), basis: "MANUAL",
       notes: "Certification approval of the full vehicle price.",
+    });
+    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, {
+      orgId: s.orgId, applicationId, route,
     });
     await registerHandover(s.owner.as, api, s.orgId, applicationId);
     await s.owner.as.mutation(api.applications.registerExpectedPayment, {
@@ -1096,9 +1099,6 @@ describe("SCRUM-486 literal certification matrix (harness only)", () => {
       orgId: s.orgId, feeId, notes: "No fee to settle.",
       expectedActualAmountMinor: 0,
       expectedActualEvidenceRevision: 0,
-    });
-    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, {
-      orgId: s.orgId, applicationId, route,
     });
     await s.owner.as.mutation(api.applications.finalizeDeal, {
       idempotencyKey: `${tag}-finalize`, orgId: s.orgId, applicationId,
@@ -2098,7 +2098,7 @@ describe("SCRUM-486 literal certification matrix (harness only)", () => {
       orgId: s.orgId, applicationId, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
     });
     await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, basis: "MANUAL",
+      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 87.4, 200_000), basis: "MANUAL",
       notes: "Independent sourced contribution example.",
     });
     const approved = await s.t.run((ctx) => ctx.db.get(applicationId));
@@ -2760,7 +2760,7 @@ async function paidFinancedDealWithDeposit(tag: string, opts: { rail?: "BANK_TRA
     orgId: s.orgId, applicationId, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
   });
   await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, basis: "MANUAL", notes: "Unwind example.",
+    orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 87.4, 200_000), basis: "MANUAL", notes: "Unwind example.",
   });
   await s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "UNDER_REVIEW" });
   await s.approver.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "APPROVED" });
@@ -3150,22 +3150,22 @@ describe("SCRUM-760 deal unwind and vehicle cost correction cells (harness only)
   }, 30_000);
 
   /**
-   * Positive ACTIVE customer credit on the sale invoice: a customer cheque of 10 JOD clears, of which 4 is reserved
-   * against the reopened invoice and 3 activated. The public receipt-application doors are dark in the pilot
-   * (SALE_INVOICE_RECEIPT_DOORS_PILOT_DISABLED), so this setup state can only come from the internal helpers; it models
-   * legacy or pre-pilot data. The unwind under test is still driven through its public doors.
+   * Positive ACTIVE customer credit on the sale invoice: a customer bank transfer of 10 JOD is received, of which 4 is reserved
+   * against the reopened invoice and 3 activated. Since SCRUM-968 PR 4 the receipt doors are open for cash sales, but the
+   * cheque door (SALE_INVOICE_CHEQUE_PILOT_DISABLED) is shut, so this setup state still comes only from the internal
+   * helpers and models legacy data. The unwind under test is still driven through its public doors.
    */
   async function addActiveCustomerCredit(d: PaidDeal) {
     const { s } = d;
     const sale = await s.t.run((ctx) => ctx.db.get(d.saleId));
     const invoiceId = sale!.canonicalReceivableDocumentId!;
     await s.t.run((ctx) => ctx.db.patch(invoiceId, { originalAmountMinor: 4_000, status: "OPEN" }));
-    const chequeId = await s.owner.as.mutation(api.collections.registerCheque, {
-      orgId: s.orgId, customerId: s.customerId, bank: "Customer bank", chequeNumber: "S760-CREDIT",
-      chequeDate: Date.now(), amount: 10,
-    });
-    const collectionId = await s.owner.as.mutation(api.collections.clearCheque, {
-      orgId: s.orgId, chequeId, bankAccountId: d.bankId, idempotencyKey: "s760-credit-clear",
+    // SCRUM-968 PR 4: the 10 JOD credit is a bank-transfer receipt, not a cheque. The shared reservation helper refuses
+    // cheque-sourced credit while the cheque switch is shut, so this setup (which must reach the payout refusal) cannot
+    // use one; a bank receipt posts the same DR 1110 / CR 2110 and the same retained position.
+    const collectionId = await s.owner.as.mutation(api.collections.recordPayment, {
+      orgId: s.orgId, customerId: s.customerId, amount: 10, method: "BANK_TRANSFER", bankAccountId: d.bankId,
+      paymentDate: Date.now(), reference: "S760-CREDIT", idempotencyKey: "s760-credit-clear",
     });
     const movement = await s.t.run((ctx) => ctx.db.query("receiptMovements")
       .withIndex("by_org_payment", (q) => q.eq("orgId", s.orgId).eq("collectionPaymentId", collectionId)).unique());
@@ -3230,7 +3230,7 @@ describe("SCRUM-760 deal unwind and vehicle cost correction cells (harness only)
     expect(await s.t.run(async (ctx) => (await ctx.db.query("accountingEvents")
       .withIndex("by_org", (q) => q.eq("orgId", s.orgId)).collect())
       .filter((event) => event.eventType === "RETAINED_CREDIT_REFUNDED").length)).toBe(0);
-    // Customer money is conserved: the 10 JOD cheque (bank 10,000) stays with the dealership as 2110 customer credit,
+    // Customer money is conserved: the 10 JOD bank transfer (bank 10,000) stays with the dealership as 2110 customer credit,
     // none of it paid out, and the deal's own postings are all reversed.
     expect(netByAccount(await journalRows(s))).toEqual({
       "1100|JOD": -9_800_000, "1110|JOD": 10_000, "1400|JOD": 10_000_000, "2100|JOD": -200_000, "2110|JOD": -10_000,
@@ -3283,8 +3283,9 @@ describe("SCRUM-760 deal unwind and vehicle cost correction cells (harness only)
       orgId: s.orgId, applicationId, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
     });
     await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, basis: "MANUAL", notes: "Full vehicle price.",
+      orgId: s.orgId, applicationId, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 100), basis: "MANUAL", notes: "Full vehicle price.",
     });
+    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { orgId: s.orgId, applicationId, route });
     await registerHandover(s.owner.as, api, s.orgId, applicationId);
     await s.owner.as.mutation(api.applications.registerExpectedPayment, {
       orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
@@ -3298,7 +3299,6 @@ describe("SCRUM-760 deal unwind and vehicle cost correction cells (harness only)
     await s.owner.as.mutation(api.financeDealCosts.reconcileDealFee, {
       orgId: s.orgId, feeId, notes: "No fee to settle.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
     });
-    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { orgId: s.orgId, applicationId, route });
     await s.owner.as.mutation(api.applications.finalizeDeal, { idempotencyKey: `${tag}-finalize`, orgId: s.orgId, applicationId });
     await s.owner.as.mutation(api.bankAccounts.setReconciliationTarget, { orgId: s.orgId, bankAccountId: bankId });
     const saleId = (await s.t.run((ctx) => ctx.db.get(applicationId)))!.finalizedSaleId!;

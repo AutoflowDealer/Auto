@@ -1,6 +1,6 @@
 import { TestConvex as ConvexTestInstance } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
-import { convexTestWithComponents, recordReconciledZeroCost, registerHandover, registerRateLimiter } from "../test-utils/convexTest";
+import { withCommissionMode } from "../test-utils/autoMemberCommission"; import { convexTestWithComponents, recordReconciledZeroCost, registerHandover, registerRateLimiter, legacyFinancingMinor } from "../test-utils/convexTest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
@@ -53,7 +53,7 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
     asOwner: ReturnType<TestConvex["withIdentity"]>;
   }
 
-  async function seed(tag: string, opts: { sourced?: boolean } = {}): Promise<Seed> {
+  async function seed(tag: string, opts: { sourced?: boolean; commissionMode?: "AUTO_MEMBER" } = {}): Promise<Seed> {
     const t = convexTestWithComponents(schema, MODULES);
     const orgId = await t.run((ctx) => ctx.db.insert("organizations", { name: `CF ${tag}`, createdAt: Date.now() }));
     await t.run((ctx) =>
@@ -67,7 +67,7 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
     );
     await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
     await t.run((ctx) =>
-      ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH", "BANK_TRANSFER"] })
+      ctx.db.insert("orgSettings", withCommissionMode({ orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH", "BANK_TRANSFER"] }, opts.commissionMode))
     );
     const asOwner = t.withIdentity({ subject: `cf_${tag}`, clerkId: `cf_${tag}` });
     // A live chart and an open period, so a posting that WOULD happen is observable.
@@ -209,8 +209,8 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
     s.t.run((ctx) => ctx.db.get(applicationId)) as Promise<Doc<"financeApplications">>;
 
   /** seed -> readyToFinalize -> real finalizeDeal -> read the application back. */
-  async function finalizedCash(tag: string, opts: { mode?: Mode; sourced?: boolean } = {}) {
-    const s = await seed(tag, { sourced: opts.sourced });
+  async function finalizedCash(tag: string, opts: { mode?: Mode; sourced?: boolean; commissionMode?: "AUTO_MEMBER" } = {}) {
+    const s = await seed(tag, { sourced: opts.sourced, commissionMode: opts.commissionMode });
     const applicationId = await readyToFinalize(s, { mode: opts.mode ?? "CASH" });
     await finalize(s, applicationId);
     return { s, applicationId, app: await appOf(s, applicationId) };
@@ -651,7 +651,7 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
       .resolves.toBe(expectedVersion);
   });
 
-  test("SCRUM-455: the closeout honors effective Owner permissions without allowing self-confirmation", async () => {
+  test("SCRUM-455: the closeout honors effective Owner permissions", async () => {
     const s = await seed("cash_closeout_legacy_owner");
     const applicationId = await readyToFinalize(s, { mode: "CASH", costCloseout: false });
     const args = { orgId: s.orgId, applicationId };
@@ -671,8 +671,8 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
     await expect(s.asOwner.query(api.cashDealCloseout.getNoCostCloseout, args))
       .resolves.toMatchObject({ canDeclare: true });
     const expectedVersion = await s.asOwner.mutation(api.cashDealCloseout.declareNoCosts, args);
-    await expect(s.asOwner.mutation(api.cashDealCloseout.confirmNoCosts, { ...args, expectedVersion }))
-      .rejects.toThrow(/independent approver/);
+    // SCRUM-968 (owner ruling c26609): the system OWNER may confirm his own cash closeout (see scrum968OwnerSelfApproval.test.ts),
+    // so this test no longer asserts a refusal here; it still proves a second owner confirms from effective permissions.
     await expect(secondOwner.actor.query(api.memberships.getMyMembership, { orgId: s.orgId }))
       .resolves.toMatchObject({ permissions: expect.arrayContaining([PERMISSIONS.APPROVE_REQUESTS]) });
     await expect(secondOwner.actor.query(api.cashDealCloseout.getNoCostCloseout, args))
@@ -703,7 +703,7 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
       canDeclare: false,
       confirmVersion: first,
     });
-    await expect(s.asOwner.mutation(api.cashDealCloseout.confirmNoCosts, confirmArgs)).rejects.toThrow(/independent approver/);
+    // The system OWNER's own confirmation of a cash closeout is allowed since SCRUM-968 c26609 (scrum968OwnerSelfApproval.test.ts).
     await expect(custodian.actor.mutation(api.cashDealCloseout.confirmNoCosts, confirmArgs)).rejects.toThrow(/independent approver/);
     await expect(salesPeer.actor.mutation(api.cashDealCloseout.confirmNoCosts, confirmArgs)).rejects.toThrow(/approve:requests/);
     await expect(reviewer.actor.mutation(api.cashDealCloseout.confirmNoCosts, confirmArgs)).resolves.toBe(first);
@@ -890,7 +890,7 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
       orgId: s.orgId, applicationId, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
     });
     await asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: G, basis: "MANUAL", notes: "Approved at the quotation.",
+      orgId: s.orgId, applicationId, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL", notes: "Approved at the quotation.",
     });
     await registerHandover(s.asOwner, api, s.orgId, applicationId);
     await s.asOwner.mutation(api.applications.registerExpectedPayment, {
@@ -1107,17 +1107,17 @@ describe("SCRUM-567: the financier leg of a finalized CASH deal", () => {
       expect((await cockpitOf(s, applicationId)).settlement.state).not.toBe("COMPLETE");
     });
 
-    test.each(["CASH", "NONE"] as const)("confirmed zero-cost %s reports actual stock profit after settlement", async (mode) => {
-      const { s, applicationId, app } = await finalizedCash(`zero_cost_figures_${mode}`, { mode });
+    // SCRUM-455 F-1 (ruling change, docs/adr/2026-12-05-scrum455-cash-deal-report-figures.md): a finalized cash deal is reported on the
+    // cash basis a standalone cash sale reports (management net over the ledger margin), not as a bank-spread management estimate.
+    test.each(["CASH", "NONE"] as const)("confirmed zero-cost %s reports its cash-basis profit after settlement", async (mode) => {
+      const { s, applicationId, app } = await finalizedCash(`zero_cost_figures_${mode}`, { mode, commissionMode: "AUTO_MEMBER" });
       const { receivableId } = await canonicalReceivable(s, applicationId);
       await payInvoice(s, receivableId, await outstandingOf(s, receivableId));
       const { settlement } = await cockpitOf(s, applicationId);
       expect(settlement.state).toBe("COMPLETE");
       const overview = await s.asOwner.query(api.dealOverview.financedDealOverview, { orgId: s.orgId, applicationId });
       const profit = overview?.financialSummary?.profit;
-      expect(profit).toMatchObject({
-        available: true, basis: "MANAGEMENT_ESTIMATE", classification: "ACTUAL_UNPOSTABLE",
-      });
+      expect(profit).toMatchObject({ available: true, basis: "MANAGEMENT_NET", postable: false });
       const saleId = app.finalizedSaleId;
       if (!profit?.available || !saleId) throw new Error("Missing settled stock profit");
       const sale = await s.t.run(ctx => ctx.db.get(saleId));

@@ -657,7 +657,7 @@ function makeBackend(defects: Defects = {}) {
   const supKeys = new Set<string>();
   const sales = new Map<string, Record<string, any>>();
   let commissionRate = 0;
-  let commissionMode = "AUTO_MEMBER";
+  let commissionMode = "MANUAL";
   let commissionPayableReads = 0;
   let certifiedCashSalePosted = false;
   let m486c5ReportStarted = false;
@@ -1529,7 +1529,7 @@ function makeBackend(defects: Defects = {}) {
         const invoiceId = cashInvoice && !defects.cashSaleMissingInvoice ? id("rdoc") : undefined;
         sales.set(saleId, { _id: saleId, orgId: args.orgId, status: args.status,
           canonicalReceivableDocumentId: invoiceId });
-        if (commissionRate > 0) {
+        if (commissionMode !== "MANUAL" && commissionRate > 0) {
           // Literal S853 fixture: 12,500 sale less 10,000 acquisition, at 10%.
           sales.get(saleId)!.commissionAmount = 250;
           if (!defects.commissionNotAccrued) post("COMMISSION_ACCRUED", "commission", saleId, [
@@ -3542,9 +3542,9 @@ describe("evidence-floor closure — the assertions detect incorrect results", (
     expect(Object.keys(product).length).toBeGreaterThan(5);
     expect(CURRENCY_SCALES).toEqual(product);
     // and the default the product applies when an org never chose a currency
-    const hooks = fs.readFileSync(path.join(__dirname, "..", "convex", "accounting", "workflowHooks.ts"), "utf8");
+    const hooks = fs.readFileSync(path.join(__dirname, "..", "convex", "accounting", "workflow", "posting.ts"), "utf8");
     const def = hooks.match(/settings\?\.currency \?\? "([A-Z]{3})"/);
-    if (!def) throw new Error("getOrgCurrency default not found in workflowHooks.ts");
+    if (!def) throw new Error("getOrgCurrency default not found in the workflow posting module");
     expect(DEFAULT_ORG_CURRENCY).toBe(def[1]);
   });
 
