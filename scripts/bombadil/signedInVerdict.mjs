@@ -5,6 +5,7 @@
 import {
   coverageProblems,
   isSignedInRole,
+  roleMayOpen,
   routeOf,
   sessionIsLost,
 } from "./signedInRules.ts";
@@ -147,7 +148,24 @@ export function decideSignedInVerdict(input) {
         ),
     )
     .map((e) => `${e.slug}: the probe never stayed on its denied route`);
-  const extraProblems = [...coverage, ...probeProblems];
+  // The guard property only looked at a denial if the heading was seen at least once.
+  const unseenDenials = entries
+    .filter((e) => e.probe && (e.deniedStates ?? 0) === 0)
+    .map((e) => `${e.slug}: the denial heading was never seen`);
+  // The money properties only look at a deal workspace. A role that may open
+  // deals and never reached one has had them evaluated on nothing.
+  const moneyNeverEvaluated =
+    roleMayOpen(role, "deals") && dealWorkspaceStates === 0
+      ? [
+          "money properties never evaluated: no deal workspace was reached (e2ePreviewBootstrap seeds no deal)",
+        ]
+      : [];
+  const extraProblems = [
+    ...coverage,
+    ...probeProblems,
+    ...unseenDenials,
+    ...moneyNeverEvaluated,
+  ];
 
   if (base.verdict === "FAIL") {
     return withRole(

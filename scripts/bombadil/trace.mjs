@@ -77,7 +77,24 @@ export function countStatesWhere(jsonLines, origin, predicate) {
   }).length;
 }
 
-/** Names of violated properties.Bombadil 0.8.0 nests them under metadata.violations. */
+/**
+ * On-origin states on a path satisfying `predicate` whose `deniedFacts` snapshot
+ * (the spec's extractor of that name) says the denial heading was on screen.
+ * A guard probe needs at least one, or its property never looked at a denial.
+ */
+export function countDeniedStates(jsonLines, origin, predicate) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).filter((state) => {
+    const url = webUrl(state);
+    if (url?.origin !== wanted || !predicate(url.pathname)) return false;
+    const snapshot = (state.metadata?.snapshots ?? []).find(
+      (s) => s.name === "deniedFacts",
+    );
+    return snapshot?.value?.denied === true;
+  }).length;
+}
+
+/** Names of violated properties. Bombadil 0.8.0 nests them under metadata.violations. */
 export function violatedNames(jsonLines) {
   const names = new Set();
   for (const state of parseStates(jsonLines)) {

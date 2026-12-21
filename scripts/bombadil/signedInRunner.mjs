@@ -20,7 +20,11 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { cannotRun, finish, realDeps, scrubbedEnv } from "./runner.mjs";
-import { isDealWorkspacePath, entryPointsFor } from "./signedInRules.ts";
+import {
+  entryPointsFor,
+  isDealWorkspacePath,
+  routeOf,
+} from "./signedInRules.ts";
 import {
   SIGNED_IN_TIME_LIMIT,
   debuggerRefusal,
@@ -29,6 +33,7 @@ import {
   redactSensitive,
 } from "./signedInVerdict.mjs";
 import {
+  countDeniedStates,
   countStates,
   countStatesWhere,
   firstPage,
@@ -246,6 +251,13 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
     dealWorkspaceStates: countStatesWhere(dump, opts.baseUrl, (p) =>
       isDealWorkspacePath(p, orgId),
     ),
+    deniedStates: entry.probe
+      ? countDeniedStates(
+          dump,
+          opts.baseUrl,
+          (p) => routeOf(p, orgId) === routeOf(entry.path, orgId),
+        )
+      : 0,
   };
   if (result.exitCode !== 0) {
     deps.log(log.split("\n").slice(-12).join("\n"));

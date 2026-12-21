@@ -21,7 +21,11 @@ import {
   parseAttestation,
   redactSensitive,
 } from "./signedInVerdict.mjs";
-import { countStatesWhere, firstPage } from "./trace.mjs";
+import {
+  countDeniedStates,
+  countStatesWhere,
+  firstPage,
+} from "./trace.mjs";
 
 const ORG = "k17abc";
 const BASE = "http://localhost:3000";
@@ -48,7 +52,8 @@ const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => 
   paths: [p],
   violations: [],
   firstPath: p,
-  dealWorkspaceStates: 0,
+  dealWorkspaceStates: 5,
+  deniedStates: 0,
   ...extra,
 });
 const healthy = (role: string, paths: string[]) => ({
@@ -67,7 +72,7 @@ describe("decideSignedInVerdict", () => {
     expect(v.verdict).toBe("PASS");
     expect(v.role).toBe("OWNER");
     expect(v.reachedRoutes).toEqual(["accounting", "deals"]);
-    expect(v.reason).toContain("deal workspace states 0");
+    expect(v.reason).toContain("deal workspace states 10");
   });
 
   it("fails on a violation and names the entry and the property", () => {
@@ -109,6 +114,7 @@ describe("decideSignedInVerdict", () => {
     input.entries.push(
       entry("denied-accounting", `/${ORG}/accounting`, {
         probe: true,
+        deniedStates: 3,
         paths: [`/${ORG}/sales`],
       }),
     );
@@ -120,15 +126,51 @@ describe("decideSignedInVerdict", () => {
   it("passes a probe that stayed on its denied route", () => {
     const input = healthy("SALES", ["sales"]);
     input.entries.push(
-      entry("denied-accounting", `/${ORG}/accounting`, { probe: true }),
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+      }),
     );
     expect(decide(input).verdict).toBe("PASS");
+  });
+
+  it("is CANNOT_RUN when a role that may open deals never reached a deal workspace", () => {
+    const screens: Record<string, string[]> = {
+      OWNER: ["deals", "accounting"],
+      MANAGER: ["deals"],
+      SALES: ["deals"],
+      ACCOUNTANT: ["accounting"],
+      SENIOR_ACCOUNTANT: ["accounting"],
+    };
+    for (const [role, paths] of Object.entries(screens)) {
+      const input = healthy(role, paths);
+      input.entries = input.entries.map((e) => ({ ...e, dealWorkspaceStates: 0 }));
+      const v = decide(input);
+      expect(v.verdict, role).toBe("CANNOT_RUN");
+      expect(v.reason, role).toContain("money properties never evaluated");
+    }
+  });
+
+  it("does not ask a role that may not open deals for a deal workspace", () => {
+    const input = healthy("RECEPTION", ["leads"]);
+    input.entries = input.entries.map((e) => ({ ...e, dealWorkspaceStates: 0 }));
+    expect(decide(input).verdict).toBe("PASS");
+  });
+
+  it("is CANNOT_RUN when a probe never saw the denial heading", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, { probe: true, deniedStates: 0 }),
+    );
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("denied-accounting: the denial heading was never seen");
   });
 
   it("reports the deal workspace states it was given", () => {
     const input = healthy("OWNER", ["deals", "accounting"]);
     input.entries[0] = entry("e0", `/${ORG}/deals`, { dealWorkspaceStates: 7 });
-    expect(decide(input).dealWorkspaceStates).toBe(7);
+    expect(decide(input).dealWorkspaceStates).toBe(12);
   });
 
   it("is CANNOT_RUN for an unknown role, a starved entry and an unhealthy app", () => {
@@ -250,14 +292,42 @@ describe("trace readers for the signed-in verdict", () => {
     expect(firstPage(line("chrome-error://x"))).toBeUndefined();
     expect(countStatesWhere(dump, BASE, (p: string) => p.endsWith("/deal"))).toBe(1);
   });
+  it("counts the states that showed the denial heading, by path", () => {
+    const denied = (url: string, on: boolean) =>
+      JSON.stringify({
+        metadata: {
+          state: { url },
+          snapshots: [{ name: "deniedFacts", value: { denied: on, strayContent: 0 } }],
+        },
+      });
+    const text = [
+      denied(`${BASE}/${ORG}/accounting`, true),
+      denied(`${BASE}/${ORG}/accounting`, false),
+      denied(`${BASE}/${ORG}/deals`, true),
+      line(`${BASE}/${ORG}/accounting`),
+      denied("http://evil.test/x", true),
+    ].join("\n");
+    expect(countDeniedStates(text, BASE, (p: string) => p.endsWith("/accounting"))).toBe(1);
+    expect(countDeniedStates("", BASE, () => true)).toBe(0);
+  });
 });
 
 // --- the runner, in process -----------------------------------------------------
 
 const attestation = JSON.stringify({ orgId: ORG, approver: { roleName: "SALES" } });
-const stateLine = (url: string, violations: string[] = []) =>
+const stateLine = (
+  url: string,
+  violations: string[] = [],
+  denied = false,
+) =>
   JSON.stringify({
-    metadata: { state: { url }, violations: violations.map((name) => ({ name })) },
+    metadata: {
+      state: { url },
+      violations: violations.map((name) => ({ name })),
+      snapshots: [
+        { name: "deniedFacts", value: { denied, strayContent: 0 } },
+      ],
+    },
   });
 
 function rig(plan: {
@@ -310,10 +380,15 @@ const run = (argv: string[], deps: unknown, platform = "linux") =>
 const ARGS = ["--role", "SALES", "--attestation", "seat.json", "--out-dir", "out"];
 /** Every state sits on a SALES-reachable page, 40 per entry. */
 const goodDump = (slug: string) => {
-  const target = slug.startsWith("denied-")
+  const probe = slug.startsWith("denied-");
+  const target = probe
     ? `${BASE}/${ORG}/${slug.slice(7)}`
     : `${BASE}/${ORG}/${slug === "dashboard" ? "sales" : slug}`;
-  return Array.from({ length: 40 }, () => stateLine(target)).join("\n");
+  const states = Array.from({ length: 40 }, () =>
+    stateLine(target, [], probe),
+  );
+  if (!probe) states.push(stateLine(`${BASE}/${ORG}/sales/s1/deal`));
+  return states.join("\n");
 };
 
 describe("runSignedIn", () => {
