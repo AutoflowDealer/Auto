@@ -68,6 +68,14 @@ export function parseTypedAmount(text: string, scale: number): { minor: number |
     : { minor: null, tooPrecise: parsed.problem === "TOO_PRECISE" };
 }
 
+/** Parses a major-unit entry only when the application supports its denomination. */
+export function parseTypedMajorAmount(text: string, currency: string): number | null {
+  const scale = supportedCurrencyScale(currency);
+  if (scale === null) return null;
+  const { minor } = parseTypedAmount(text, scale);
+  return minor === null ? null : minor / 10 ** scale;
+}
+
 /**
  * A minor-unit figure (fils, cents) as a number under the display policy; the
  * scale comes from the factor the caller derived from the currency, so 316_500
@@ -79,7 +87,7 @@ export function formatMinorAmount(minor: number, factor: number): string {
 }
 
 /** Formats an authoritative integer without a lossy conversion through major-unit Number. */
-export function formatExactMinorAmount(minor: number, currency: string): string {
+export function formatExactMinorAmount(minor: number, currency: string, precision: "natural" | "fixed" = "natural"): string {
   const scale = supportedCurrencyScale(currency);
   if (scale === null || !Number.isSafeInteger(minor)) return "—";
   const absolute = BigInt(minor < 0 ? -minor : minor);
@@ -87,7 +95,7 @@ export function formatExactMinorAmount(minor: number, currency: string): string 
   const whole = new Intl.NumberFormat("en-US", { numberingSystem: "latn", maximumFractionDigits: 0 })
     .format(absolute / factor);
   const remainder = absolute % factor;
-  const fraction = remainder === 0n ? "" : `.${remainder.toString().padStart(scale, "0")}`;
+  const fraction = scale === 0 || (remainder === 0n && precision === "natural") ? "" : `.${remainder.toString().padStart(scale, "0")}`;
   return `${minor < 0 ? "-" : ""}${whole}${fraction}`;
 }
 

@@ -12,9 +12,10 @@ import path from "node:path";
 import { readFileSync, readdirSync } from "node:fs";
 import { parse } from "yaml";
 import { decide, gitExecutable, gitSteps, run, stepsFor } from "./skillGate.mjs";
-import { check, scopeDigest } from "./checkPrSkillEvidence.mjs";
+import { check } from "./checkPrSkillEvidence.mjs";
 import { refresh } from "./refreshPrSkillEvidence.mjs";
-import { evaluate, isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
+import { isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
+import { fillSigned as fill, SEAT2_REVIEW_URL, SEAT2_UUID, signedEvaluate as evaluate } from "./skillEvidenceFixtures";
 
 let n = 0;
 // After a skill loads, Claude Code records where it came from in a user-role
@@ -505,36 +506,6 @@ describe("decide (hook)", () => {
   });
 });
 
-const fill = (over: Record<string, string> = {}) => {
-  const base: Record<string, string> = {
-    "Skills run": "tdd, blast-radius, two-axis-review, engineering-principles, technical-writing, unslop",
-    "Seat 1 session": "https://claude.ai/code/session_SEAT1abc",
-    "Seat 1 model": "claude-opus-5-5",
-    "Seat 1 SHA": "abc1234",
-    "Seat 2 model": "gpt-6-sol",
-    "Seat 2 effort": "medium",
-    "Seat 2 SHA": "abc1234",
-    ...over,
-  };
-  return `intro\nhttps://claude.ai/code/session_IMPL999\n\n## Skill evidence
-- Skills run: ${base["Skills run"]}
-- Red run:
-\`\`\`
-FAIL convex/sales.test.ts > refuses X
-AssertionError: expected 5 to be 0
-\`\`\`
-- /simplify output:
-\`\`\`
-Reviewed abc1234 for reuse, simplification and efficiency: no changes needed
-\`\`\`
-- Seat 1 session: ${base["Seat 1 session"]}
-- Seat 1 model: ${base["Seat 1 model"]}
-- Seat 1 SHA: ${base["Seat 1 SHA"]}
-- Seat 2 model: ${base["Seat 2 model"]}
-- Seat 2 effort: ${base["Seat 2 effort"]}
-- Seat 2 SHA: ${base["Seat 2 SHA"]}
-`;
-};
 const money = ["convex/sales.ts", "convex/sales.test.ts"];
 const testsOnly = ["convex/sales.test.ts", "docs/notes.md"];
 
@@ -566,7 +537,7 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
     `Local Claude session: ${session}\nLocal Claude model: claude-opus-5-5\n` +
     `Local Claude effort: high\nLocal Claude SHA: ${sha}\n` +
     `Local Claude verdict: CERTIFY\nSigned: Claude Seat 1\n`;
-  const api = (options: { body?: string; report?: string; association?: string; issue?: string; status?: number; head?: string } = {}) =>
+  const api = (options: { body?: string; report?: string; association?: string; issue?: string; status?: number; head?: string; prCommits?: number } = {}) =>
     (async (url: string) => {
       const u = String(url);
       if (u.endsWith("/issues/comments/123")) return {
@@ -574,9 +545,12 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
         json: async () => ({ html_url: reviewUrl, issue_url: options.issue ?? "https://api.github.com/repos/o/r/issues/7",
           author_association: options.association ?? "OWNER", body: options.report ?? report() }),
       } as Response;
+      if (u.endsWith("/issues/comments/124")) return { ok: true, status: 200, json: async () => ({ html_url: SEAT2_REVIEW_URL,
+        issue_url: "https://api.github.com/repos/o/r/issues/7", author_association: "OWNER", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+        body: `Local Codex session: ${SEAT2_UUID}\nLocal Codex model: gpt-6-sol\nLocal Codex effort: medium\nLocal Codex SHA: ${options.head ?? sha}\nLocal Codex verdict: CERTIFY\nSigned: Codex Seat 2` }) } as Response;
       const json = u.includes("/files") ? money.map((filename) => ({ filename })) :
-        u.includes("/commits") ? [{ sha }, { sha: "b".repeat(40) }, { sha: "abc1234ffff" }] :
-          { state: "open", body: options.body ?? body(), head: { sha: options.head ?? sha }, changed_files: money.length };
+        u.includes("/commits") ? [sha, "b".repeat(40), "c".repeat(40)].map((s) => ({ sha: s, commit: { message: "Implement the change" } })) :
+          { state: "open", body: options.body ?? body(), head: { sha: options.head ?? sha }, changed_files: money.length, commits: options.prCommits ?? 3 };
       return { ok: true, status: 200, json: async () => json } as Response;
     }) as typeof fetch;
   const env = { REPO: "o/r", PR_NUMBER: "7", GH_TOKEN: "test" };
@@ -622,10 +596,11 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
   test("a consistent older own-PR review requires the head when carry evidence is unavailable", async () => {
     const prior = "b".repeat(40);
     const result = await check(env, api({ body: body().replace(`Seat 1 SHA: ${sha}`, `Seat 1 SHA: ${prior}`),
-      report: report().replace(sha, prior) }));
+      report: report().replace(sha, prior), prCommits: 99 }));
     expect(result.exitCode).toBe(1);
     expect(result.lines.filter((text) => text.startsWith("- "))).toEqual([
       "- Local review must certify the full current PR head SHA. Carry refused: PR commit list is incomplete or at the 250-commit limit.",
+      "- Complete PR commit history is required to check review independence.",
     ]);
   });
   test.each(["BLOCK", "deleted"])("revoking a green report to %s publishes a failing check on that PR head", async (revocation) => {
@@ -679,7 +654,7 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
     expect(writes).toEqual(["POST"]);
   });
   test("an unrelated comment does not replace the head's evidence result", async () => {
-    expect(await refresh({ ...env, COMMENT_ID: "124" }, api())).toEqual({ refreshed: false });
+    expect(await refresh({ ...env, COMMENT_ID: "999" }, api())).toEqual({ refreshed: false });
   });
   test("a successful check of a newer head cannot approve the earlier head", async () => {
     const newer = "b".repeat(40);
@@ -717,9 +692,9 @@ describe("evaluate (PR check)", () => {
   });
   test.each([
     ["Seat 1 is the implementer session", { "Seat 1 session": "https://claude.ai/code/session_IMPL999" }, "separate session"],
-    ["Seat 1 not Opus 5.5", { "Seat 1 model": "claude-sonnet-5-5" }, "Opus 5.5"],
-    ["Seat 2 high effort", { "Seat 2 effort": "high" }, "low or medium"],
-    ["Seat 2 wrong model", { "Seat 2 model": "gpt-5" }, "gpt-6-sol or gpt-6.1-sol"],
+    ["Seat 1 and Seat 2 on the same model", { "Seat 1 model": "claude-opus-5-5-20261201", "Seat 2 model": "claude-opus-5-5" }, "two different models"],
+    ["Seat 2 effort above high", { "Seat 2 effort": "xhigh" }, "never above high"],
+    ["Seat 2 model unusable", { "Seat 2 model": "<model>" }, "must name the reviewing model"],
     ["skill missing", { "Skills run": "tdd" }, "blast-radius"],
   ])("rejects: %s", async (_n, over, frag) => {
     const r = await evaluate({ body: fill(over), files: money });
@@ -762,16 +737,13 @@ describe("evaluate (PR check)", () => {
     expect(r.problems.join("\n")).toContain("Red run");
   });
   test.each([
-    ["Seat 1 model", "not-opus-5.5"],
-    ["Seat 1 model", "opus-5.5-mini"],
+    ["Seat 1 model", "<model>"],
+    ["Seat 1 model", "bad;model"],
     ["Seat 2 effort", "medium-high"],
-    ["Seat 2 model", "gpt-6-sol-pro"],
-    ["Seat 2 model", "gpt-6.1-sol-pro"],
-    ["Seat 2 model", "gpt-6.2-sol"],
-    ["Seat 2 model", "gpt-6.10-sol"],
-    ["Seat 2 model", "gpt-6.1sol"],
-    ["Seat 2 model", "gpt-61-sol"],
-    ["Seat 2 model", "gpt-6x1-sol"],
+    ["Seat 2 effort", "max"],
+    ["Seat 2 model", "bad;model"],
+    ["Seat 2 model", "n/a"],
+    ["Seat 2 model", "x".repeat(81)],
   ])("%s %j is rejected", async (label, value) => {
     expect((await evaluate({ body: fill({ [label]: value }), files: money })).ok).toBe(false);
   });
@@ -802,7 +774,7 @@ describe("evaluate (PR check)", () => {
   });
   describe("no behaviour change form", () => {
     const noChange = (over: Record<string, string> = {}) =>
-      fill({ "Seat 1 SHA": "abc1234 no behaviour change", "Seat 2 SHA": "abc1234 no behaviour change", ...over }).replace(
+      fill({ "Seat 1 SHA": `${"a".repeat(40)} no behaviour change`, "Seat 2 SHA": `${"a".repeat(40)} no behaviour change`, ...over }).replace(
         /- Red run:\n```\n[\s\S]*?\n```\n/,
         "- Red run: No behaviour change: comment and rename only, nothing observable differs\n",
       );
@@ -1028,158 +1000,18 @@ describe("hook against a real git repository", () => {
   });
 });
 
-describe("SCRUM-954 non-financial reviewer evidence", () => {
-  const sha = "a".repeat(40);
-  const gemini = "https://autoflow-ncu1880.slack.com/archives/C0CEKAY4GL8/p1794613916827239";
-  const codex = "34ac5a8c-b7c5-4c86-b828-a441cf9d671a";
-  const implementer = "ec2081f1-524c-4529-bd10-f70bf3c03694";
-  const env = { REPO: "o/r", PR_NUMBER: "7", GH_TOKEN: "fixture" };
-  const reviewUrl = (id: number) => `https://github.com/o/r/pull/7#issuecomment-${id}`;
-  const body = fill({
-    "Seat 1 session": gemini, "Seat 1 model": "Gemini 3.8 Flash", "Seat 1 SHA": sha,
-    "Seat 2 model": "gpt-6.1-sol", "Seat 2 effort": "medium", "Seat 2 SHA": sha,
-  }) + `- Implementer session: ${implementer}\n- Seat 1 review: ${reviewUrl(123)}\n` +
-    `- Seat 2 session: local:${codex}\n- Seat 2 review: ${reviewUrl(124)}\n`;
-  const file = (filename: string, previous_filename?: string) => ({
-    filename, status: previous_filename ? "renamed" : "modified", previous_filename,
-    sha, additions: 1, deletions: 1, changes: 2, patch: "@@ -1 +1 @@\n-old\n+new",
-  });
-  const nonfinancial = file("scripts/intelligence/trustedBrowserJevSuggestions.mjs");
-  const registeredDigest = scopeDigest([nonfinancial]);
-  if (!registeredDigest) throw new Error("The registered scope fixture must have a complete patch.");
-  const registry = new Map([[7, { digest: registeredDigest, implementer, Gemini: gemini, Codex: codex }]]);
-  const baseSha = "b".repeat(40);
-  const beforeTree = "c".repeat(40);
-  const headTree = "d".repeat(40);
-
-  function fixture(options: { paths?: ReturnType<typeof file>[]; count?: number; codexVerdict?: string;
-    codexSha?: string; codexSession?: string; geminiAssociation?: string; declaredBody?: string;
-    commitCount?: number; editCodexAfterRead?: boolean; editedCodex?: boolean; missingCommitMessage?: boolean; requestedMode?: string; initiallyUnavailable?: boolean } = {}) {
-    let codexReads = 0;
-    let prReads = 0;
-    const paths = options.paths ?? [nonfinancial];
-    return (async (input: string) => {
-      const url = new URL(String(input));
-      const match = url.pathname.match(/\/issues\/comments\/(123|124)$/);
-      const isGemini = match?.[1] === "123";
-      const codexVerdict = match?.[1] === "124" && ++codexReads > 1 && options.editCodexAfterRead
-        ? "BLOCK" : options.codexVerdict ?? "CERTIFY";
-      const report = match ? {
-        html_url: reviewUrl(Number(match[1])), issue_url: "https://api.github.com/repos/o/r/issues/7",
-        author_association: isGemini ? options.geminiAssociation ?? "OWNER" : "COLLABORATOR",
-        created_at: "2026-11-14T00:00:00Z",
-        updated_at: !isGemini && options.editedCodex ? "2026-11-14T00:01:00Z" : "2026-11-14T00:00:00Z",
-        body: isGemini
-          ? `Gemini review source: ${gemini}\nGemini model: Gemini 3.8 Flash\nGemini SHA: ${sha}\nGemini verdict: CERTIFY\nSigned: Gemini reviewer`
-          : `Local Codex session: ${options.codexSession ?? codex}\nLocal Codex model: gpt-6.1-sol\nLocal Codex effort: medium\nLocal Codex SHA: ${options.codexSha ?? sha}\nLocal Codex verdict: ${codexVerdict}\nSigned: Codex reviewer`,
-      } : null;
-      const commits = [{ sha, commit: options.missingCommitMessage ? undefined : { message: "Implement provider recovery" } }];
-      const pr = { state: "open", body: options.declaredBody ?? body, head: { sha }, base: { ref: "main", sha: baseSha },
-        commits: options.commitCount ?? 1, changed_files: options.count ?? paths.length };
-      const tree = (head: boolean) => ({
-        sha: head ? headTree : beforeTree, truncated: false,
-        tree: [{ path: nonfinancial.filename, mode: head ? options.requestedMode ?? "100644" : "100644",
-          sha: head ? sha : baseSha, type: "blob" }],
-      });
-      if (url.pathname.endsWith("/pulls/7") && ++prReads === 1 && options.initiallyUnavailable) {
-        return { ok: false, status: 503 } as Response;
-      }
-      const json = report ?? (url.pathname.endsWith("/files") ? paths : url.pathname.endsWith("/commits") ? commits : pr);
-      const replies: Record<string, unknown> = {
-        [`compare/${baseSha}...${sha}`]: { base_commit: { sha: baseSha }, merge_base_commit: { sha: baseSha }, status: "ahead", total_commits: 1, commits },
-        [`git/commits/${baseSha}`]: { sha: baseSha, tree: { sha: beforeTree } },
-        [`git/commits/${sha}`]: { sha, tree: { sha: headTree } },
-        [`git/trees/${beforeTree}`]: tree(false),
-        [`git/trees/${headTree}`]: tree(true),
-      };
-      const verification = replies[url.pathname.replace("/repos/o/r/", "")];
-      return { ok: true, status: 200, json: async () => verification ?? json } as Response;
-    }) as typeof fetch;
-  }
-
-  test("accepts two separate exact-head Gemini and Codex reports on registered non-financial scope", async () => {
-    expect((await check(env, fixture(), registry)).exitCode).toBe(0);
-    expect((await check(env, fixture())).exitCode).toBe(1);
-  });
-
-  test.each([
-    ["accounting figures", { paths: [nonfinancial, file("convex/accounting/rules.ts")] }],
-    ["shared financial mutation wiring", { paths: [nonfinancial, file("convex/functions.ts")] }],
-    ["renamed financial source", { paths: [file(nonfinancial.filename, "convex/sales.ts")] }],
-    ["incomplete file list", { count: 2 }],
-    ["missing sensitive path from API", { paths: [file("docs/readme.md")], count: 2 }],
-    ["duplicate file list", { paths: [nonfinancial, nonfinancial] }],
-    ["same filename with a different diff", { paths: [{ ...nonfinancial, patch: "@@ -1 +1 @@\n-old\n+different" }] }],
-    ["same filename with a replaced blob", { paths: [{ ...nonfinancial, sha: "b".repeat(40) }] }],
-    ["same filename with a truncated diff", { paths: [{ ...nonfinancial, patch: "@@ -1 +1 @@\n-old" }] }],
-    ["previously edited report with valid fields", { editedCodex: true }],
-    ["unknown gate scope", { paths: [file("scripts/intelligence/newProvider.mjs")] }],
-    ["external Gemini source", { declaredBody: body.replace(gemini, "https://example.com/review") }],
-    ["missing commit message", { missingCommitMessage: true }],
-    ["different Git mode", { requestedMode: "100755" }],
-    ["different declared implementer", { declaredBody: body.replace(implementer, "838778d3-49bf-4ad4-bd40-14dd12a21307") }],
-    ["incomplete commit history", { commitCount: 2 }],
-    ["Codex changes verdict during verification", { editCodexAfterRead: true }],
-    ["duplicate evidence field", { declaredBody: body + `- Seat 2 SHA: ${"b".repeat(40)}\n` }],
-    ["stale Codex SHA", { codexSha: "b".repeat(40) }],
-    ["noncertifying Codex", { codexVerdict: "CHANGES_REQUESTED" }],
-    ["mismatched Codex identity", { codexSession: implementer }],
-    ["untrusted Gemini report", { geminiAssociation: "NONE" }],
-    ["reused reports", { declaredBody: body.replace(reviewUrl(124), reviewUrl(123)) }],
-    ["same session as implementer", { declaredBody: body.replace(`local:${codex}`, `local:${implementer}`) }],
-  ] satisfies [string, Parameters<typeof fixture>[0]][])("refuses %s", async (_name, options) => {
-    expect((await check(env, fixture(options), registry)).exitCode).toBe(1);
-  });
-
-  test("does not retry a check creation when the API response may hide a successful write", async () => {
-    const read = fixture();
-    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => init?.method === "POST"
-      ? ({ ok: false, status: 502 } as Response)
-      : read(url));
-    await expect(refresh({ ...env, COMMENT_ID: "123" }, fetchImpl as typeof fetch, registry)).rejects.toThrow("502");
-    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
-  });
-
-  test("returns a rate limit without issuing an immediate retry", async () => {
-    const fetchImpl = vi.fn(async () => ({ ok: false, status: 429, headers: new Headers({ "retry-after": "30" }) } as Response));
-    await expect(refresh({ ...env, COMMENT_ID: "123" }, fetchImpl, registry)).rejects.toThrow("429");
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  test.each([429, 403])("does not publish another request after a rate limit (%s) during revalidation", async (status) => {
-    const read = fixture();
-    let prReads = 0;
-    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method) return { ok: true, json: async () => ({ id: 42 }) } as Response;
-      if (String(url).endsWith("/pulls/7") && ++prReads === 2) {
-        const headers = new Headers(status === 429 ? { "retry-after": "30" } : {});
-        return { ok: false, status, headers,
-          json: async () => ({ message: "You have exceeded a secondary rate limit." }) } as Response;
-      }
-      return read(url);
-    });
-    await expect(refresh({ ...env, COMMENT_ID: "123" }, fetchImpl as typeof fetch, registry)).rejects.toThrow(String(status));
-    expect(fetchImpl.mock.calls.flatMap(([, init]) => init?.method ?? [])).toEqual(["POST"]);
-  });
-
-  test.each(["123", "124"])("refresh rechecks a referenced Gemini or Codex report after an edit (%s)", async (commentId) => {
-    const read = fixture({ codexVerdict: "CHANGES_REQUESTED", initiallyUnavailable: true });
-    const fetchImpl = (async (url: string, init?: RequestInit) => init?.method
-      ? ({ ok: true, json: async () => ({ id: 42 }) } as Response)
-      : read(url)) as typeof fetch;
-    expect(await refresh({ ...env, COMMENT_ID: commentId }, fetchImpl, registry)).toEqual({ refreshed: true, head: sha, conclusion: "failure" });
-  });
-});
-
 describe("check (CI entry)", () => {
   const env = { REPO: "o/r", PR_NUMBER: "7", GH_TOKEN: "t" };
   const api = (body: string, files: string[], commits: string[]) => async (url: string) => {
     const u = String(url);
+    if (u.endsWith("/issues/comments/124")) return { ok: true, status: 200, json: async () => ({ html_url: SEAT2_REVIEW_URL,
+      issue_url: "https://api.github.com/repos/o/r/issues/7", author_association: "OWNER", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+      body: `Local Codex session: ${SEAT2_UUID}\nLocal Codex model: gpt-6-sol\nLocal Codex effort: medium\nLocal Codex SHA: ${"a".repeat(40)}\nLocal Codex verdict: CERTIFY\nSigned: Codex Seat 2` }) } as Response;
     const json = u.includes("/files")
       ? files.map((filename) => ({ filename }))
       : u.includes("/commits")
-        ? commits.map((sha) => ({ sha }))
-        : { body, head: { sha: "abc1234567890" }, changed_files: files.length };
+        ? commits.map((sha) => ({ sha, commit: { message: "Implement the change" } }))
+        : { body, head: { sha: "a".repeat(40) }, changed_files: files.length, commits: commits.length };
     return { ok: true, status: 200, json: async () => json } as Response;
   };
   test("rejects bad environment", async () => {
@@ -1196,11 +1028,11 @@ describe("check (CI entry)", () => {
     expect(r.lines.join("\n")).toContain("## Skill evidence");
   });
   test("passes with a filled section whose SHAs belong to the PR", async () => {
-    const r = await check(env, api(fill(), money, ["abc1234ffff"]) as typeof fetch);
+    const r = await check(env, api(fill(), money, ["c".repeat(40)]) as typeof fetch);
     expect(r.lines[0]).toBe("skill-evidence: section present and consistent.");
   });
   test("success and failure output say plainly that only form is verified", async () => {
-    const ok = await check(env, api(fill(), ["convex/sales.ts", "convex/sales.test.ts"], ["abc1234ffff"]) as typeof fetch);
+    const ok = await check(env, api(fill(), ["convex/sales.ts", "convex/sales.test.ts"], ["c".repeat(40)]) as typeof fetch);
     expect(ok.lines.join("\n")).toMatch(/verifies form only/);
     expect(ok.lines.join("\n")).toMatch(/signed PR comments/);
     const bad = await check(env, api("nothing", ["convex/sales.ts"], []) as typeof fetch);

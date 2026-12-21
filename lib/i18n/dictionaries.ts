@@ -17,11 +17,33 @@ import { payrollEn, payrollAr } from "./domains/payroll";
 import { supportInboxEn, supportInboxAr } from "./domains/supportInbox";
 import { suppliersEn, suppliersAr } from "./domains/suppliers";
 import { chartOfAccountsEn, chartOfAccountsAr } from "./domains/chartOfAccounts";
+import { aiAdminEn, aiAdminAr } from "./domains/aiAdmin";
+import { expenseAssistantEn, expenseAssistantAr } from "./domains/expenseAssistant";
+import { treasuryEn, treasuryAr } from "./domains/treasury";
+import { journalEn, journalAr } from "./domains/journal";
+import { cashFlowEn, cashFlowAr } from "./domains/cashFlow";
+import { prepaidReclassificationEn, prepaidReclassificationAr } from "./domains/prepaidReclassification";
+import { prepaidReclassificationErrorsEn, prepaidReclassificationErrorsAr } from "./domains/prepaidReclassificationErrors";
+import { openingExpensePrepaidErrorsEn, openingExpensePrepaidErrorsAr } from "./domains/openingExpensePrepaidErrors";
+import { manualJournalCurrencyErrorsEn, manualJournalCurrencyErrorsAr } from "./domains/manualJournalCurrencyErrors";
+import { openingExpensePrepaidEn, openingExpensePrepaidAr } from "./domains/openingExpensePrepaid";
+import { preSystemRecognitionErrorsEn, preSystemRecognitionErrorsAr } from "./domains/preSystemRecognitionErrors";
+import { preSystemRecognitionEn, preSystemRecognitionAr } from "./domains/preSystemRecognition";
+import { postCutoverCorrectionErrorsEn, postCutoverCorrectionErrorsAr } from "./domains/postCutoverCorrectionErrors";
+import { scrum1082ErrorsEn, scrum1082ErrorsAr } from "./domains/scrum1082Errors";
+import { scrum1083ErrorsEn, scrum1083ErrorsAr } from "./domains/scrum1083Errors";
+import { manualJournalScreenEn, manualJournalScreenAr } from "./domains/manualJournalScreen";
+import { cashBalanceApprovalErrorsEn, cashBalanceApprovalErrorsAr } from "./domains/cashBalanceApprovalErrors";
+import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance";
 
 export type Locale = "en" | "ar";
 
 const en = {
   ...commonEn,
+  NavWorkspaces: "Workspaces",
+  NavFindPage: "Find a page",
+  NavMatches: "Matching pages",
+  NavShortcuts: "Quick access",
   ...dashboardEn,
   ...vehiclesEn,
   ...customersEn,
@@ -40,6 +62,24 @@ const en = {
   ...supportInboxEn,
   ...suppliersEn,
   ...chartOfAccountsEn,
+  ...aiAdminEn,
+  ...expenseAssistantEn,
+  ...treasuryEn,
+  ...journalEn,
+  ...cashFlowEn,
+  ...prepaidReclassificationEn,
+  ...prepaidReclassificationErrorsEn,
+  ...preSystemRecognitionErrorsEn,
+  ...preSystemRecognitionEn,
+  ...openingExpensePrepaidErrorsEn,
+  ...manualJournalCurrencyErrorsEn,
+  ...openingExpensePrepaidEn,
+  ...postCutoverCorrectionErrorsEn,
+  ...scrum1082ErrorsEn,
+  ...scrum1083ErrorsEn,
+  ...manualJournalScreenEn,
+  ...cashBalanceApprovalErrorsEn,
+  ...cashDealBalanceEn,
 };
 
 /**
@@ -64,6 +104,10 @@ const en = {
  */
 const ar: Record<keyof typeof en, string> = {
   ...commonAr,
+  NavWorkspaces: "مساحات العمل",
+  NavFindPage: "ابحث عن صفحة",
+  NavMatches: "الصفحات المطابقة",
+  NavShortcuts: "وصول سريع",
   ...dashboardAr,
   ...vehiclesAr,
   ...customersAr,
@@ -82,6 +126,24 @@ const ar: Record<keyof typeof en, string> = {
   ...supportInboxAr,
   ...suppliersAr,
   ...chartOfAccountsAr,
+  ...aiAdminAr,
+  ...expenseAssistantAr,
+  ...treasuryAr,
+  ...journalAr,
+  ...cashFlowAr,
+  ...prepaidReclassificationAr,
+  ...prepaidReclassificationErrorsAr,
+  ...preSystemRecognitionErrorsAr,
+  ...preSystemRecognitionAr,
+  ...openingExpensePrepaidErrorsAr,
+  ...manualJournalCurrencyErrorsAr,
+  ...openingExpensePrepaidAr,
+  ...postCutoverCorrectionErrorsAr,
+  ...scrum1082ErrorsAr,
+  ...scrum1083ErrorsAr,
+  ...manualJournalScreenAr,
+  ...cashBalanceApprovalErrorsAr,
+  ...cashDealBalanceAr,
 };
 
 export const dictionaries = {

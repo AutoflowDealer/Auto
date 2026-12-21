@@ -48,8 +48,11 @@ export const RESET_SURVIVOR_INDEX = {
   applicationDocuments: "by_org", bankStatementLines: "by_org_bankAccount", cashMovements: "by_org",
   claims: "by_org", collectionReminders: "by_org", dealerProductDeferrals: "by_org",
   dealUnwinds: "by_org_application_status", customerFinanceCompanyPayments: "by_org_application",
-  employeeAdvanceRecoveries: "by_org", fixedAssetEvents: "by_org", manualJournalDrafts: "by_org_status",
-  openingBalanceDrafts: "by_org", partnerEquityTransactions: "by_org", paymentIntents: "by_org_status",
+  firstPaymentEvidenceCorrections: "by_org_application",
+  deliveredLenderCorrections: "by_org_application",
+  deliveredDealIdentityCorrections: "by_org_application",
+  employeeAdvanceRecoveries: "by_org", fixedAssetEvents: "by_org", manualJournalDrafts: "by_org_status", manualJournalReversalRequests: "by_org",
+  openingBalanceDrafts: "by_org", openingPrepaidReclassifications: "by_org", openingPreSystemRecognitions: "by_org", openingExpensePrepaidCorrections: "by_org", partnerEquityTransactions: "by_org", paymentIntents: "by_org_status",
   prepaidExpenseSchedules: "by_org", marketplaceWhatsAppFlows: "by_org",
 } as const satisfies Partial<Record<TableNames, string>>;
 type SurvivorTable = keyof typeof RESET_SURVIVOR_INDEX;

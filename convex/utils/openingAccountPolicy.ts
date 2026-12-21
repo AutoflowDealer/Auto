@@ -45,6 +45,7 @@ const OPENING_POLICIES: Readonly<Record<string, OpeningPolicy | undefined>> = {
   COMMISSION_PAYABLE: "EMPLOYEE_COMMISSION",
   GENERAL_EXPENSE: "LEDGER_ONLY",
   CASH_OVER_SHORT: "LEDGER_ONLY",
+  UNEXPLAINED_CLOSE_DIFFERENCE: "UNSUPPORTED", // SCRUM-1083: only the one-time close entry may move it
   RETAINED_EARNINGS: "LEDGER_ONLY",
   DEPOSIT_FORFEITURE_INCOME: "LEDGER_ONLY",
   ACCOUNTS_PAYABLE_SUPPLIERS: "SUPPLIER_PAYABLE",
@@ -81,6 +82,13 @@ const OPENING_POLICIES: Readonly<Record<string, OpeningPolicy | undefined>> = {
   OWNERSHIP_TRANSFER_EXPENSE: "LEDGER_ONLY",
   SELLING_EXPENSE: "LEDGER_ONLY",
   OPENING_SUSPENSE: "LEDGER_ONLY",
+  // SCRUM-997: only an approved recognition posts to these; an opening line on them is refused.
+  PRE_SYSTEM_SALES: "UNSUPPORTED",
+  PRE_SYSTEM_COST_OF_SALES: "UNSUPPORTED",
+  PRE_SYSTEM_NET_RESULT: "UNSUPPORTED",
+  // SCRUM-1019: only a post-cutover correction posts to these; an opening line on them is refused.
+  THIRD_PARTY_FUNDS_HELD: "UNSUPPORTED",
+  LOANS_FROM_INDIVIDUALS: "UNSUPPORTED",
 } satisfies Record<SystemKey, OpeningPolicy>;
 
 /** The writer and entry UI use one classification authority. A custom equity

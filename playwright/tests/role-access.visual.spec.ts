@@ -62,8 +62,8 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByTestId("pending-deposit-empty")).toHaveCount(0);
           } else {
             // Responsive sales markup includes a hidden counterpart; require
-            // the actual painted copy rather than choosing the first DOM node.
-            await expect(page.getByText(COPY[state][locale], { exact: true }).filter({ visible: true }).first()).toBeVisible();
+            // the actual painted copy rather than choosing the first DOM node. The lead\n            // source label carries a required-field asterisk, so it matches as a substring.
+            await expect(page.getByText(COPY[state][locale], { exact: state !== "lead-source-loading" }).filter({ visible: true }).first()).toBeVisible();
           }
           if (state === "deposit-empty") await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
           if (state === "sales-empty") await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
@@ -100,7 +100,7 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} fits ${width}px`).toBe(true);
           await captureWithDiagnostics(page, {
             path: info.outputPath(`role-access-${state}-${locale}-${width}.png`), fullPage: true, animations: "disabled",
-          }, () => info.outputPath(`role-access-${state}-${locale}-${width}-capture-failure.json`));
+          }, () => info.outputPath(`capture-failure-role-access-${state}-${locale}-${width}.json`));
         } finally { await context.close(); }
       }
     }

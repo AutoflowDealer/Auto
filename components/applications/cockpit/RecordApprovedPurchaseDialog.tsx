@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioCardGroup } from "./RadioCardGroup";
 import { isApprovalFarFromEvidence } from "@/lib/financingEconomics";
+import { deriveApprovedFinancingFigures, validateApprovedFinancingAmount } from "@/lib/approvedFinancing";
 import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
 import {
   Dialog,
@@ -19,6 +20,28 @@ import {
 } from "@/components/ui/dialog";
 
 export type ApprovalBasis = "APPRAISAL" | "QUOTATION_EXCEPTION" | "MANUAL";
+export type DeliveredApprovalCorrection = { economicsStamp: string; currentAmountMinor: number };
+export type ApprovalSubmission = {
+  approvedAmountMinor: number;
+  /** SCRUM-613: the finance company's approved financing amount, entered; the funded authority. */
+  approvedFinancingAmountMinor: number;
+  outlierAcknowledged?: boolean;
+} & (
+  | {
+      kind: "approval";
+      basis: ApprovalBasis;
+      appraisalId?: string;
+      notes?: string;
+      deliveredDealCorrection?: never;
+    }
+  | {
+      kind: "deliveredCorrection";
+      basis: "MANUAL";
+      appraisalId?: never;
+      notes: string;
+      deliveredDealCorrection: { economicsStamp: string; confirmationReference: string };
+    }
+);
 
 export type ApprovalDeparture = {
   enteredMinor: number;
@@ -96,20 +119,9 @@ type RecordApprovedPurchaseDialogProps = {
   factor: number;
   money: (minor: number) => string;
   t: (key: string) => string;
+  deliveredApproval?: DeliveredApprovalCorrection | null;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (values: {
-    approvedAmountMinor: number;
-    basis: ApprovalBasis;
-    appraisalId?: string;
-    notes?: string;
-    /**
-     * Set only when the operator answered the departure question.
-     *
-     * The mutation refuses an outlier without it, so this is the answer being
-     * carried to the server rather than a note about what the screen displayed.
-     */
-    outlierAcknowledged?: boolean;
-  }) => void;
+  onSubmit: (values: ApprovalSubmission) => void;
 };
 
 export function RecordApprovedPurchaseDialog({
@@ -122,13 +134,17 @@ export function RecordApprovedPurchaseDialog({
   factor,
   money,
   t,
+  deliveredApproval,
   onOpenChange,
   onSubmit,
 }: Readonly<RecordApprovedPurchaseDialogProps>) {
   const exceptionAvailable = appraisal !== null && submittedQuotationMinor !== null;
-  const [basis, setBasis] = useState<ApprovalBasis>(appraisal ? "APPRAISAL" : "MANUAL");
+  const [selectedBasis, setBasis] = useState<ApprovalBasis>(appraisal ? "APPRAISAL" : "MANUAL");
+  const basis = deliveredApproval ? "MANUAL" : selectedBasis;
   const [amount, setAmount] = useState("");
+  const [financing, setFinancing] = useState("");
   const [notes, setNotes] = useState("");
+  const [confirmationReference, setConfirmationReference] = useState("");
   /** The departure has been put to the operator and they stood by the figure. */
   const [confirming, setConfirming] = useState(false);
 
@@ -142,7 +158,9 @@ export function RecordApprovedPurchaseDialog({
     if (!justOpened) return;
     setBasis(appraisal ? "APPRAISAL" : "MANUAL");
     setAmount("");
+    setFinancing("");
     setNotes("");
+    setConfirmationReference("");
     setConfirming(false);
   }, [open, appraisal]);
 
@@ -166,7 +184,31 @@ export function RecordApprovedPurchaseDialog({
   const notesRequired = basis === "MANUAL";
   const notesMissing = notesRequired && notes.trim() === "";
 
-  const canSubmit = approvedMinor !== null && approvedMinor > 0 && !notesMissing && !submitting;
+  const correctionComplete = !deliveredApproval ||
+    (confirmationReference.trim() !== "" && approvedMinor !== deliveredApproval.currentAmountMinor);
+  // SCRUM-613: the entered approved financing amount is mandatory; the server enforces the same rule.
+  const financingParsed = parseMajorToMinor(financing, Math.round(Math.log10(factor)));
+  const financingMinor = financingParsed.ok ? financingParsed.minor : null;
+  const financingValidity =
+    financingMinor === null || approvedMinor === null
+      ? { ok: false as const }
+      : validateApprovedFinancingAmount(financingMinor, approvedMinor);
+  const financingInvalid = financing.trim() !== "" && !financingValidity.ok;
+  const financingFigures =
+    financingValidity.ok && financingMinor !== null && approvedMinor !== null
+      ? {
+          percent: deriveApprovedFinancingFigures({
+            approvedFinancingMinor: financingMinor,
+            approvedPurchaseAmountMinor: approvedMinor,
+            quotationMinor: submittedQuotationMinor ?? approvedMinor,
+            customerPaysMinor: 0,
+          }).percentOfApprovedValue,
+        }
+      : null;
+  const aboveConfiguredLtv =
+    financingFigures !== null && appliedLtvPercent !== null && financingFigures.percent > appliedLtvPercent;
+  const canSubmit =
+    approvedMinor !== null && approvedMinor > 0 && financingValidity.ok && !notesMissing && correctionComplete && !submitting;
 
   // Only the typed basis can depart from anything. Under APPRAISAL and
   // QUOTATION_EXCEPTION the amount IS one of the reference figures, so the
@@ -180,9 +222,30 @@ export function RecordApprovedPurchaseDialog({
         })
       : null;
 
-  const submitValues = () =>
+  const submitValues = () => {
+    if (approvedMinor === null || financingMinor === null) return;
+    const amountFields = {
+      approvedAmountMinor: approvedMinor,
+      approvedFinancingAmountMinor: financingMinor,
+      // Set only after the operator answered the amount warning.
+      outlierAcknowledged: departure !== null ? true : undefined,
+    };
+    if (deliveredApproval) {
+      onSubmit({
+        ...amountFields,
+        kind: "deliveredCorrection",
+        basis: "MANUAL",
+        notes: notes.trim(),
+        deliveredDealCorrection: {
+          economicsStamp: deliveredApproval.economicsStamp,
+          confirmationReference: confirmationReference.trim(),
+        },
+      });
+      return;
+    }
     onSubmit({
-      approvedAmountMinor: approvedMinor!,
+      ...amountFields,
+      kind: "approval",
       basis,
       // Named explicitly so the server approves against the appraisal the
       // operator was actually shown, rather than whichever one it would pick
@@ -193,11 +256,8 @@ export function RecordApprovedPurchaseDialog({
       // basis would be stored against an approval the operator never wrote it
       // for.
       notes: notesRequired ? notes.trim() || undefined : undefined,
-      // Sent only when there was a question to answer. Passing it
-      // unconditionally would acknowledge a departure nobody was shown, which
-      // is the same as not having the guard.
-      outlierAcknowledged: departure !== null ? true : undefined,
     });
+  };
 
   const options: Array<{ value: ApprovalBasis; label: string; hint: string; amountMinor: number | null }> =
     [
@@ -233,46 +293,49 @@ export function RecordApprovedPurchaseDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{t("RecordApprovedPurchaseTitle")}</DialogTitle>
-          <DialogDescription>{t("RecordApprovedPurchaseDesc")}</DialogDescription>
+          <DialogTitle>{t(deliveredApproval ? "CorrectDeliveredApprovalAction" : "RecordApprovedPurchaseTitle")}</DialogTitle>
+          <DialogDescription>{t(deliveredApproval ? "CorrectDeliveredApprovalDesc" : "RecordApprovedPurchaseDesc")}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label>{t("ApprovalBasisLabel")}</Label>
-            {!appraisal && (
-              <p className="text-xs text-muted-foreground">{t("NoAppraisalOnFile")}</p>
-            )}
-            <RadioCardGroup
-              ariaLabel={t("ApprovalBasisLabel")}
-              value={basis}
-              idPrefix="approval-basis"
-              // Changing the basis retires the question: only MANUAL can
-              // depart from anything, so leaving `confirming` set left the
-              // footer offering to confirm an amount nothing was asked about.
-              onChange={(next) => {
-                setConfirming(false);
-                setBasis(next);
-              }}
-              options={options.map((option) => ({
-                value: option.value,
-                label: (
-                  <>
-                    {option.label}
-                    {option.amountMinor !== null && (
-                      <>
-                        {" — "}
-                        <bdi className="tabular-nums font-medium">
-                          {money(option.amountMinor)}
-                        </bdi>
-                      </>
-                    )}
-                  </>
-                ),
-                hint: option.hint || undefined,
-              }))}
-            />
-          </div>
+          {deliveredApproval ? (
+            <p className="text-sm text-muted-foreground">
+              {t("CurrentApprovedAmountLabel")} <bdi>{money(deliveredApproval.currentAmountMinor)}</bdi>
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              <Label>{t("ApprovalBasisLabel")}</Label>
+              {!appraisal && (
+                <p className="text-xs text-muted-foreground">{t("NoAppraisalOnFile")}</p>
+              )}
+              <RadioCardGroup
+                ariaLabel={t("ApprovalBasisLabel")}
+                value={basis}
+                idPrefix="approval-basis"
+                onChange={(next) => {
+                  setConfirming(false);
+                  setBasis(next);
+                }}
+                options={options.map((option) => ({
+                  value: option.value,
+                  label: (
+                    <>
+                      {option.label}
+                      {option.amountMinor !== null && (
+                        <>
+                          {" — "}
+                          <bdi className="tabular-nums font-medium">
+                            {money(option.amountMinor)}
+                          </bdi>
+                        </>
+                      )}
+                    </>
+                  ),
+                  hint: option.hint || undefined,
+                }))}
+              />
+            </div>
+          )}
 
           {/* Which rate the split below will be computed at — stated before the
               money decision is committed, not discovered in the result. */}
@@ -308,12 +371,41 @@ export function RecordApprovedPurchaseDialog({
             </div>
           )}
 
+          <div className="space-y-1.5">
+            <Label htmlFor="approved-financing-amount">{t("ApprovedFinancingAmountLabel")}</Label>
+            <Input
+              id="approved-financing-amount"
+              inputMode="decimal"
+              value={financing}
+              aria-invalid={financingInvalid}
+              onChange={(event) => setFinancing(event.target.value)}
+              className="tabular-nums"
+            />
+            {financingInvalid && (
+              <p role="alert" className="text-xs font-medium text-destructive">
+                {t("ApprovedFinancingAmountInvalid")}
+              </p>
+            )}
+            {financingFigures !== null && (
+              <p className="text-xs text-muted-foreground">
+                {t("ApprovedFinancingDerivedPercent")}:{" "}
+                <bdi className="tabular-nums font-medium">{financingFigures.percent.toFixed(2)}%</bdi>
+              </p>
+            )}
+            {aboveConfiguredLtv && (
+              <p role="status" className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                {t("ApprovedFinancingAboveConfiguredLtv")}
+              </p>
+            )}
+          </div>
+
           {notesRequired && (
             <div className="space-y-1.5">
-              <Label htmlFor="approved-purchase-notes">{t("BasisManualNotesLabel")}</Label>
+              <Label htmlFor="approved-purchase-notes">{t(deliveredApproval ? "ReopenApprovalReasonLabel" : "BasisManualNotesLabel")}</Label>
               <Textarea
                 id="approved-purchase-notes"
                 rows={2}
+                maxLength={deliveredApproval ? 1000 : undefined}
                 value={notes}
                 placeholder={t("BasisManualNotesPlaceholder")}
                 aria-invalid={notesMissing}
@@ -324,6 +416,18 @@ export function RecordApprovedPurchaseDialog({
                   {t("BasisManualNotesRequired")}
                 </p>
               )}
+            </div>
+          )}
+
+          {deliveredApproval && (
+            <div className="space-y-1.5">
+              <Label htmlFor="delivered-approval-reference">{t("DeliveredApprovalReferenceLabel")}</Label>
+              <Input
+                id="delivered-approval-reference"
+                maxLength={160}
+                value={confirmationReference}
+                onChange={(event) => setConfirmationReference(event.target.value)}
+              />
             </div>
           )}
 
@@ -400,7 +504,7 @@ export function RecordApprovedPurchaseDialog({
             ) : (
               <Stamp className="h-4 w-4 me-2" />
             )}
-            {confirming ? t("ApprovedAmountConfirmAction") : t("RecordApprovedPurchaseAction")}
+            {t(confirming ? "ApprovedAmountConfirmAction" : deliveredApproval ? "CorrectDeliveredApprovalAction" : "RecordApprovedPurchaseAction")}
           </Button>
         </DialogFooter>
       </DialogContent>

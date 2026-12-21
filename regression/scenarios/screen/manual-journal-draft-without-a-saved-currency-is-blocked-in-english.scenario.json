@@ -1,0 +1,53 @@
+{
+  "id": "manual-journal-draft-without-a-saved-currency-is-blocked-in-english",
+  "fingerprint": "72acc2752a5fe3d4e4aebe16bc783684a558b5bc3e00f43c2c3aa508fa03488e",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1146-journal-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.renderDraftWithoutSavedCurrency",
+      "input": {
+        "renderer": "jsdom",
+        "locale": "en"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.currencyNotRecordedNoteShown",
+      "value": true
+    },
+    {
+      "observable": "step1.amountsHidden",
+      "value": true
+    },
+    {
+      "observable": "step1.approveDisabled",
+      "value": true
+    },
+    {
+      "observable": "step1.rejectEnabled",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.expectedCurrency.test.tsx",
+    "testName": "an English draft with no saved currency shows the note, no amounts, Approve disabled and Reject enabled"
+  }
+}

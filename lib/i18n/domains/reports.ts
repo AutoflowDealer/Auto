@@ -1,3 +1,23 @@
+import { defineBilingualMessages } from "../defineBilingualMessages";
+
+// SCRUM-1086: a balance sheet contra row (Partner Drawings, Accumulated Depreciation) is subtracted from its section
+const balanceSheetContraMessages = defineBilingualMessages({
+  BalanceSheetContraLess: ["Less:", "يُطرح:"],
+  BalanceSheetContraDeducted: ["deducted from the section total", "مطروح من مجموع القسم"],
+});
+
+// SCRUM-997 part D: the recognised pre-system result, shown beside (never inside) the sale-row totals
+const preSystemResultMessages = defineBilingualMessages({
+  ReportPreSystemResultTitle: ["Pre-system result (deals before AutoFlow)", "نتيجة ما قبل النظام (صفقات قبل استخدام أوتوفلو)"],
+  ReportPreSystemWindow: ["Deals from {start} to {end}", "صفقات من {start} إلى {end}"],
+  ReportPreSystemNetPeriod: ["Net profit for the period including pre-system result", "صافي ربح الفترة شاملاً نتيجة ما قبل النظام"],
+  ReportPreSystemNetOnlyNote: [
+    "Sales and cost of these deals are not shown; only their net result was entered.",
+    "لا تظهر مبيعات هذه الصفقات ولا تكلفتها؛ فقد أُدخلت نتيجتها الصافية فقط.",
+  ],
+  ReportPreSystemUnavailable: ["Pre-system result can't be shown for this period", "تعذّر عرض نتيجة ما قبل النظام لهذه الفترة"],
+});
+
 export const reportsEn = {
   // Tab labels
   SalesProfit: "Sales & Profit",
@@ -34,6 +54,16 @@ export const reportsEn = {
   NetProfit: "Net Profit",
   ReportUpdateRequired: "A report update is required before deal-page profit can be shown. These figures are unavailable until the backend update is deployed.",
   ReportDealCosts: "Deal costs and reconciliation",
+  ProfitBeforeCommissionsSubtotal: "Net profit before commissions",
+  ReportRecognizedRevenue: "Recognized revenue",
+  ReportShowWorking: "Show working",
+  ReportEstimateBadge: "Estimate",
+  ReportEstimateNote: "Estimated: still awaiting settlement. Counted in the totals.",
+  ReportRangeTooLong: "Reports are limited to 366 days. Choose a shorter range.",
+  ReportRangeReversed: "The start date must not be after the end date.",
+  ReportRangeNotValid: "Enter a valid start date and end date.",
+  ReportLoadFailed: "The report could not be loaded. Try again.",
+  ReportTryAgain: "Try again",
   ReportDealFiguresHint: "Profit is before commissions and includes fees and showroom expenses. Net after commissions matches the deal page. Revenue is recognized dealership revenue. Costs and reconciliation bridge that revenue to profit before commissions. Supplier car prices are deal volume, not dealership revenue.",
   TotalExpenses: "Total Expenses",
   TotalLeads: "Total Leads",
@@ -108,6 +138,9 @@ export const reportsEn = {
   NoExpensesFoundPeriod: "No expenses found in this period.",
   NoPerformanceData: "No performance data found in this period.",
   NoLeadMetrics: "No lead metrics found in this period.",
+
+  ...balanceSheetContraMessages.en,
+  ...preSystemResultMessages.en,
 };
 
 export const reportsAr = {
@@ -146,6 +179,16 @@ export const reportsAr = {
   NetProfit: "صافي الربح",
   ReportUpdateRequired: "يلزم تحديث التقرير قبل عرض ربح صفحة الصفقة. هذه الأرقام غير متاحة حتى نشر تحديث الخادم.",
   ReportDealCosts: "تكاليف الصفقة وفروق المطابقة",
+  ProfitBeforeCommissionsSubtotal: "صافي الربح قبل العمولات",
+  ReportRecognizedRevenue: "الإيراد المعترف به",
+  ReportShowWorking: "عرض الاحتساب",
+  ReportEstimateBadge: "تقديري",
+  ReportEstimateNote: "تقديري: ما زال بانتظار التسوية. محسوب ضمن الإجماليات.",
+  ReportRangeTooLong: "التقارير محدودة بـ 366 يوماً. اختر نطاقاً أقصر.",
+  ReportRangeReversed: "يجب ألا يكون تاريخ البداية بعد تاريخ النهاية.",
+  ReportRangeNotValid: "أدخل تاريخ بداية وتاريخ نهاية صحيحين.",
+  ReportLoadFailed: "تعذر تحميل التقرير. حاول مرة أخرى.",
+  ReportTryAgain: "حاول مرة أخرى",
   ReportDealFiguresHint: "الربح قبل العمولات ويشمل الرسوم ومصروفات المعرض. الصافي بعد العمولات يطابق صفحة الصفقة. الإيرادات هي إيرادات المعرض المعترف بها. تربط التكاليف وفروق المطابقة هذه الإيرادات بالربح قبل العمولات. أسعار سيارات الموردين تمثل حجم الصفقات وليست إيرادات المعرض.",
   TotalExpenses: "إجمالي المصروفات",
   TotalLeads: "إجمالي العملاء المحتملين",
@@ -208,4 +251,7 @@ export const reportsAr = {
   NoExpensesFoundPeriod: "لم يتم العثور على مصروفات في هذه الفترة.",
   NoPerformanceData: "لم يتم العثور على بيانات أداء في هذه الفترة.",
   NoLeadMetrics: "لم يتم العثور على مقاييس عملاء محتملين في هذه الفترة.",
+
+  ...balanceSheetContraMessages.ar,
+  ...preSystemResultMessages.ar,
 };

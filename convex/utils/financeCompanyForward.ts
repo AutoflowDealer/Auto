@@ -1,20 +1,21 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { assertCashBalanceTermsNotLocked } from "./cashBalanceTermsLock";
 import { AppErrorCode, throwAppError } from "./errors";
+import { forwardTransferRefusal } from "./financeCompanyForwardGate";
 import { isForwardPlanVersion, planVersionOf } from "./financedSalePostingPlan";
+import { forwardEventTypeFor, type ForwardMethod } from "./financeSetOffKeys";
 
 /**
- * SCRUM-435 - the ONE proof that the dealership has (or has not) forwarded the
- * customer's deposit and its own contribution to the finance company.
+ * SCRUM-435 - the ONE proof that the dealership has (or has not) forwarded the customer's deposit and its own
+ * contribution to the finance company.
  *
- * Every consumer asks THIS: the transfer gate in `confirmDisbursement`, the
- * CLOSED cancellation gate, replacement eligibility, the deal cockpit query,
- * closing readiness and the stage rail. There is no second implementation, so
- * no two screens can disagree about whether the forward happened.
+ * Every consumer asks THIS: the transfer gate in `confirmDisbursement`, the CLOSED cancellation gate, replacement
+ * eligibility, the deal cockpit query, closing readiness and the stage rail. There is no second implementation, so no
+ * two screens can disagree about whether the forward happened.
  *
- * The state is DERIVED from the exact versioned accounting events read by their
- * stored idempotency keys - never from a label on the forward row, never from
- * `.first()` on a source. The row carries facts and reversal INTENT only.
+ * The state is DERIVED from the exact versioned accounting events read by their stored idempotency keys - never from a
+ * label on the forward row, never from `.first()` on a source. The row carries facts and reversal INTENT only.
  */
 
 /** The most forward versions one deal may carry; beyond it the proof refuses. */
@@ -47,6 +48,8 @@ export interface ForwardVersionProof {
   forwardId: Id<"financeCompanyForwards">;
   version: number;
   state: ForwardVersionState;
+  /** SCRUM-1068: how it was settled; a SET_OFF is a non-cash version with its own journal. */
+  method: ForwardMethod;
   amountMinor: number;
   /** The sale plan fingerprint this payment was recorded against (SCRUM-411 P2-01), when stamped. */
   planFingerprint?: string;
@@ -77,9 +80,7 @@ export interface ForwardProof {
   /** The version currently ON_BOOKS, if any. */
   onBooksForwardId: Id<"financeCompanyForwards"> | null;
   /**
-   * True from the moment a return is REPORTED (the row carries the RETURNED
-   * intent) until a replacement is SETTLED - whether its reversal is queued,
-   * failed or posted. A take-back before the transfer never opens it.
+   * True from a REPORTED return (RETURNED intent) until a replacement is SETTLED, whether its reversal is queued, failed or posted. A take-back before the transfer never opens it.
    */
   returnedExceptionOpen: boolean;
 }
@@ -142,7 +143,7 @@ async function versionState(
     return "NEEDS_REPAIR";
   }
 
-  if (original.eventType !== "FINANCE_COMPANY_FORWARD_PAID" || original.orgId !== row.orgId) {
+  if (original.eventType !== forwardEventTypeFor(row.method) || original.orgId !== row.orgId) {
     return "NEEDS_REPAIR";
   }
 
@@ -229,6 +230,7 @@ export async function deriveForwardState(
   const versions: ForwardVersionProof[] = [];
   for (const row of [...rows].sort((a, b) => a.version - b.version)) {
     versions.push({
+      method: row.method,
       forwardId: row._id,
       version: row.version,
       state: await versionState(ctx, row),
@@ -279,7 +281,7 @@ export type ForwardCancelRefusal = { code: AppErrorCode; message: string };
 const CANCEL_REFUSAL_ON_BOOKS: ForwardCancelRefusal = {
   code: AppErrorCode.FORWARD_CANCEL_ON_BOOKS,
   message:
-    "The deposit and the dealership's contribution have already been paid to the finance company. A manager reports the payment as returned by the company, or an accountant records the correction, before this deal can be cancelled.",
+    "The payment to the finance company is already on the books. If it was settled by set-off, a manager voids the set-off; if it was paid, a manager reports it as returned by the company, or an accountant records the correction. Then this deal can be cancelled.",
 };
 const CANCEL_REFUSAL_POSTING_UNSETTLED: ForwardCancelRefusal = {
   code: AppErrorCode.FORWARD_CANCEL_POSTING_UNSETTLED,
@@ -434,9 +436,16 @@ export async function depositForwardDisposition(
  */
 export async function assertDepositNotInLiveForward(
   ctx: QueryCtx,
-  deposit: Pick<Doc<"deposits">, "_id" | "orgId" | "quoteId">,
+  deposit: Pick<Doc<"deposits">, "_id" | "orgId" | "quoteId" | "customerId">,
   holdId?: Id<"depositVehicleHolds">
 ): Promise<void> {
+  // SCRUM-968 A1: a deposit is an input of an approved balance; spending or moving it after handover is refused (quote-keyed
+  // by its quote, an opening deposit by its customer). Every deposit-spending door already calls this chokepoint.
+  await assertCashBalanceTermsNotLocked(
+    ctx,
+    deposit.orgId,
+    deposit.quoteId === undefined ? { customerId: deposit.customerId } : { quoteId: deposit.quoteId }
+  );
   const refusePaidOnward = (): never =>
     throwAppError(DEPOSIT_PAID_ONWARD_REFUSAL.code, DEPOSIT_PAID_ONWARD_REFUSAL.message);
   if ((await depositForwardDisposition(ctx, deposit, holdId)) === "FORWARDED") refusePaidOnward();
@@ -476,24 +485,22 @@ export const CUSTOMER_PAYMENT_FORWARD_LIVE_REFUSAL: ForwardCancelRefusal = {
 
 /**
  * SCRUM-411 P2-01 / SCRUM-766 Q2. A confirmed customer payment to the finance company lowers the
- * showroom's contribution D, and the payment the showroom makes BEFORE finalizing is exactly H + D,
- * stamped with the plan fingerprint it was made for. Changing D after that cash left (confirming or
- * taking back the customer's payment) would leave the amount paid, and its fingerprint, describing a
- * plan that no longer exists. So while ANY version of this deal's payment is on the books, or in any
- * unsettled state, or the proof cannot be read (over the version limit), the change is refused.
- * A version that is REVERSED or RETURNED - proven by a POSTED reversal - no longer blocks.
+ * showroom's contribution D, and the payment made BEFORE finalizing is exactly H + D, stamped with
+ * the plan fingerprint it was made for. Changing D after that cash left would leave the amount paid
+ * describing a plan that no longer exists. So while ANY version of this deal's payment is on the
+ * books, unsettled, or unreadable (over the version limit), the change is refused. A version that is
+ * REVERSED or RETURNED (a POSTED reversal) no longer blocks.
  *
  * Judged from the versions alone (`FORWARD_VERSIONS_ONLY`): the deal is not finalized, so there is
- * no plan to compare against, and a plan-version gate would read "nothing due" and pass. Scoped to
- * `app.orgId` by the proof. Call it before any write. Throws a coded refusal with no amounts.
- * Every other writer of D refuses through `assertForwardAllowsEconomicsChange`.
+ * no plan to compare against. Scoped to `app.orgId`. Call it before any write. Throws a coded
+ * refusal with no amounts. Every other writer of D uses `assertForwardAllowsEconomicsChange`.
  */
 export async function assertForwardAllowsContributionChange(ctx: QueryCtx, app: ForwardApp): Promise<void> {
   await refuseWhileForwardLive(ctx, app, CUSTOMER_PAYMENT_FORWARD_LIVE_REFUSAL);
 }
 
-/** The judgment both contribution guards share; only the refusal they throw differs. */
-async function refuseWhileForwardLive(ctx: QueryCtx, app: ForwardApp, refusal: ForwardCancelRefusal): Promise<void> {
+/** The judgment both contribution guards share (and a manual letter change, SCRUM-1067); only the refusal differs. */
+export async function refuseWhileForwardLive(ctx: QueryCtx, app: ForwardApp, refusal: ForwardCancelRefusal): Promise<void> {
   if (forwardIsLive(await deriveForwardState(ctx, app, FORWARD_VERSIONS_ONLY))) {
     throwAppError(refusal.code, refusal.message);
   }
@@ -507,130 +514,28 @@ export const DEAL_ECONOMICS_FORWARD_LIVE_REFUSAL: ForwardCancelRefusal = {
 
 /**
  * SCRUM-411 P2-01, the shared-writer half of `assertForwardAllowsContributionChange`. Every writer of the
- * stored contribution D (the economics recompute behind the quotation, approval, first payment, gap
- * resolution, customer payment and deducted-fee commands, and the two commands that clear D) calls this with
- * the D it is about to store, BEFORE it patches. `nextContributionMinor` of `undefined` is a clear. A write
- * that leaves D exactly as it is (a deducted fee moves the expected remittance, not D) is not a change to the
- * amount paid and passes; any other change is refused while a payment is live, judged as in
- * `assertForwardAllowsContributionChange`. Throws a coded refusal with no amounts.
- *
- * It refuses by throwing, so the caller's earlier input writes in the same mutation roll back with it; a
- * caller must never catch it. Writers that sit behind the handover seal cannot reach a live payment today;
- * the check is what keeps a future or repaired path from doing so silently.
+ * stored contribution D or approval excess E (SCRUM-613; the payment is H - E + D) calls this with the
+ * values it is about to store, BEFORE it patches; an `undefined` D is a clear, an omitted E leaves E alone.
+ * A write that leaves both as they are (a deducted fee moves the expected remittance, not D) passes;
+ * any other change is refused while a payment is live, judged as in `assertForwardAllowsContributionChange`.
+ * Throws a coded refusal with no amounts; it rolls back the caller's earlier writes, so never catch it.
+ * Writers behind the handover seal cannot reach a live payment today; this keeps a future path honest.
  */
 export async function assertForwardAllowsEconomicsChange(
   ctx: QueryCtx,
-  app: ForwardApp & { dealerContributionMinor?: number },
-  nextContributionMinor: number | undefined
+  app: ForwardApp & {
+    dealerContributionMinor?: number;
+    approvalExcessMinor?: number;
+  },
+  nextContributionMinor: number | undefined,
+  nextExcessMinor = app.approvalExcessMinor
 ): Promise<void> {
-  if (nextContributionMinor === app.dealerContributionMinor) return;
+  const dSame = nextContributionMinor === app.dealerContributionMinor;
+  const eSame = (nextExcessMinor ?? 0) === (app.approvalExcessMinor ?? 0);
+  if (dSame && eSame) return;
   await refuseWhileForwardLive(ctx, app, DEAL_ECONOMICS_FORWARD_LIVE_REFUSAL);
 }
 
-/**
- * The FINALIZE gate (SCRUM-411 P2-01). The deposit and the contribution are paid
- * to the finance company BEFORE the deal is finalized, so finalize refuses until
- * the CURRENT amount is on the books against the plan it is about to freeze.
- * `proof` is `deriveForwardState(ctx, app, { dueMinor, fingerprint })`. No amounts.
- */
-export function forwardFinalizeRefusal(proof: ForwardProof): ForwardGateRefusal | null {
-  const block = forwardFinalizeBlock(proof);
-  return block === null ? null : forwardGateRefusal(block, "FINALIZE");
-}
-
-/**
- * Why finalize cannot proceed on this proof, as a code: the one derivation
- * behind `forwardFinalizeRefusal`'s sentence AND the cockpit's pre-finalize
- * status, so the screen names exactly the refusal the server will make.
- * STALE: a payment is on the books but against other figures than the plan
- * finalize would freeze now. `null` when nothing blocks finalize.
- */
-export type ForwardFinalizeBlock =
-  | "UNPAID"
-  | "STALE"
-  | "POSTING_PENDING"
-  | "POSTING_FAILED"
-  | "REVERSAL_PENDING"
-  | "NEEDS_REPAIR";
-
-export function forwardFinalizeBlock(proof: ForwardProof): ForwardFinalizeBlock | null {
-  if (proof.state === "NOT_DUE" || proof.state === "SETTLED") return null;
-  const unsettled = proof.versions.some((version) => FORWARD_UNSETTLED.has(version.state));
-  if (proof.state === "NEEDS_REPAIR" && !unsettled && proof.versions.some((version) => version.state === "ON_BOOKS")) {
-    return "STALE";
-  }
-  return proof.state === "DUE" ? "UNPAID" : proof.state;
-}
-
-/** Which caller is being refused: the sale (`finalizeDeal`) or the finance company's transfer. */
-export type ForwardGate = "FINALIZE" | "TRANSFER";
-
-/** A coded gate refusal: thrown with `throwAppError(code, message)`; the EN dictionary entry `ServerError_<code>` equals `message`. */
-export type ForwardGateRefusal = { code: AppErrorCode; message: string };
-
-const FORWARD_GATE_TAIL: Readonly<Record<ForwardGate, string>> = {
-  FINALIZE: "before finalizing.",
-  TRANSFER: "before the transfer can be confirmed.",
-};
-
-/** The accountant-owned states: the sentence, the action, and one code per gate. No amounts. */
-const FORWARD_GATE_ACCOUNTANT: Readonly<
-  Record<"POSTING_PENDING" | "POSTING_FAILED" | "REVERSAL_PENDING" | "NEEDS_REPAIR", { text: string; codes: Record<ForwardGate, AppErrorCode> }>
-> = {
-  POSTING_PENDING: {
-    text: "The payment to the finance company is recorded but not yet posted to the books. An accountant must post it",
-    codes: { FINALIZE: AppErrorCode.FORWARD_FINALIZE_POSTING_PENDING, TRANSFER: AppErrorCode.FORWARD_TRANSFER_POSTING_PENDING },
-  },
-  POSTING_FAILED: {
-    text: "The payment to the finance company failed to post to the books. An accountant must resolve it",
-    codes: { FINALIZE: AppErrorCode.FORWARD_FINALIZE_POSTING_FAILED, TRANSFER: AppErrorCode.FORWARD_TRANSFER_POSTING_FAILED },
-  },
-  REVERSAL_PENDING: {
-    text: "The payment to the finance company is being reversed and the reversal is not yet posted. An accountant must post it",
-    codes: { FINALIZE: AppErrorCode.FORWARD_FINALIZE_REVERSAL_PENDING, TRANSFER: AppErrorCode.FORWARD_TRANSFER_REVERSAL_PENDING },
-  },
-  NEEDS_REPAIR: {
-    text: "The record of the payment to the finance company does not match the books. An accountant must review it",
-    codes: { FINALIZE: AppErrorCode.FORWARD_FINALIZE_NEEDS_REPAIR, TRANSFER: AppErrorCode.FORWARD_TRANSFER_NEEDS_REPAIR },
-  },
-};
-
-/**
- * The refusal a forward gate makes for a block, for ONE gate. Never echoes H or C
- * (finance tier). STALE is a finalize-only judgment (a payment against other
- * figures than the plan about to be frozen); the transfer gate has no plan to
- * compare, so there it is the books-mismatch refusal.
- */
-export function forwardGateRefusal(block: ForwardFinalizeBlock, gate: ForwardGate): ForwardGateRefusal {
-  if (block === "UNPAID") {
-    return gate === "FINALIZE"
-      ? {
-          code: AppErrorCode.FORWARD_FINALIZE_UNPAID,
-          message:
-            "The deposit and contribution owed to the finance company have not been paid yet. A manager or accountant records the payment to the finance company before finalizing.",
-        }
-      : {
-          code: AppErrorCode.FORWARD_TRANSFER_UNPAID,
-          message:
-            "The deposit and contribution owed to the finance company have not been paid yet. A manager or accountant records that payment before the transfer can be confirmed.",
-        };
-  }
-  if (block === "STALE" && gate === "FINALIZE") {
-    return {
-      code: AppErrorCode.FORWARD_FINALIZE_STALE,
-      message:
-        "The payment to the finance company was recorded against different figures than this deal has now (the approved amount, the deposit or the contribution changed since). A manager or accountant takes that payment back and records it again before finalizing.",
-    };
-  }
-  const entry = FORWARD_GATE_ACCOUNTANT[block === "STALE" ? "NEEDS_REPAIR" : block];
-  return { code: entry.codes[gate], message: `${entry.text} ${FORWARD_GATE_TAIL[gate]}` };
-}
-
-/** The transfer gate's refusal for a proof state, or null when the payment is settled (or nothing is owed). */
-export function forwardTransferRefusal(state: ForwardState): ForwardGateRefusal | null {
-  if (state === "NOT_DUE" || state === "SETTLED") return null;
-  return forwardGateRefusal(state === "DUE" ? "UNPAID" : state, "TRANSFER");
-}
 
 /**
  * The finance company's transfer is confirmed only once the payment to it is
@@ -641,3 +546,5 @@ export async function assertForwardSettledForTransfer(ctx: QueryCtx, app: Forwar
   const refusal = forwardTransferRefusal((await deriveForwardState(ctx, app)).state);
   if (refusal !== null) throwAppError(refusal.code, refusal.message);
 }
+
+export * from "./financeCompanyForwardGate";

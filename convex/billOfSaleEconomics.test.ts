@@ -1,3 +1,4 @@
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
 /**
  * SCRUM-258 / SCRUM-504 - `sales.getBillOfSaleEconomics`, the ONLY source of the totals printed on a
  * Bill of Sale, and the refusal that a financed sale exists only through the Deal.
@@ -10,7 +11,8 @@
  *
  * Evidence boundary: convex-test only - repository behaviour, not the Convex runtime.
  */
-import { convexTestWithComponents, registerHandover, recordReconciledZeroCost } from "../test-utils/convexTest";
+import { convexTestWithComponents, registerHandover, recordReconciledZeroCost, legacyFinancingMinor } from "../test-utils/convexTest";
+import { recordFirstPaymentForHandover } from "../test-utils/firstPaymentEvidenceFixture";
 import { seedBank } from "../test-utils/bankFixture";
 import { expectFinancedSaleRequiresDeal } from "../test-utils/financedSaleRequiresDeal";
 import { expectQuoteEconomicsDrifted } from "../test-utils/quoteEconomicsDrifted";
@@ -134,6 +136,7 @@ async function readyFinancedDeal(s: Seeded, quoteExtra: Record<string, unknown> 
     orgId: s.orgId, applicationId, approvedAmountMinor: 12_000_000, financierName: "Al-Ameen Islamic Finance",
     dealerSendsMinor: 1_650_000,
   });
+  await recordFirstPaymentForHandover({ verifier: s.approver, api, orgId: s.orgId, applicationId });
   await registerHandover(s.as, api, s.orgId, applicationId);
   await s.as.mutation(api.applications.registerExpectedPayment, {
     orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
@@ -889,8 +892,9 @@ describe("SCRUM-528 - finalizeDeal builds the sale only from quote economics tha
         orgId: s.orgId, applicationId, submittedQuotationMinor: 12_000 * SCALE, source: "MANUAL_ENTRY",
       });
       await s.approver.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-        orgId: s.orgId, applicationId, approvedAmountMinor: 12_000 * SCALE, basis: "MANUAL", notes: "Approved.",
+        orgId: s.orgId, applicationId, approvedAmountMinor: 12_000 * SCALE, approvedFinancingAmountMinor: legacyFinancingMinor(12_000 * SCALE, 100), basis: "MANUAL", notes: "Approved.",
       });
+      await recordFirstPaymentForHandover({ verifier: s.approver, api, orgId: s.orgId, applicationId });
       await registerHandover(s.as, api, s.orgId, applicationId);
       await s.as.mutation(api.applications.registerExpectedPayment, {
         orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
@@ -918,6 +922,11 @@ describe("SCRUM-528 - finalizeDeal builds the sale only from quote economics tha
         await ctx.db.patch(applicationId, { customerQuotePricingSnapshot: undefined, quoteModeAtSubmission: undefined });
         await ctx.db.patch(quoteId, { mode: undefined });
       });
+      const legacyFee = await s.t.run((ctx) => ctx.db.query("financeDealFees")
+        .withIndex("by_application", (q) => q.eq("applicationId", applicationId)).unique());
+      if (!legacyFee) throw new Error("Expected the financed fixture fee.");
+      await s.as.mutation(api.financeDealCosts.voidDealFee, { orgId: s.orgId, feeId: legacyFee._id, reason: "Cash mode has no financed fee line." });
+      await confirmCashNoCosts({ salesperson: s.as, approver: s.approver, api, orgId: s.orgId, applicationId });
       // Not compared: the deal finalizes as a plain CASH sale.
       const saleId = (await finalizePaid(s, applicationId)) as Id<"sales">;
       expect(await s.t.run((ctx) => ctx.db.get(saleId))).toMatchObject({ financingType: "CASH", status: "COMPLETED" });

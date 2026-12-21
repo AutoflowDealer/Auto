@@ -8,7 +8,7 @@ import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { disbursementAccountKey } from "./accounting/postingRules";
 import { SYSTEM_KEYS } from "./utils/defaultChart";
 import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
-import { hookFinanceCompanyForwardPaid, hookFinanceCompanyForwardReversed } from "./accounting/workflowHooks";
+import { hookFinanceCompanyForwardPaid } from "./accounting/workflowHooks";
 import { checkPostingAllowed } from "./accountingPeriods";
 import { directPaymentMethodValidator } from "./utils/handoverCostPayment";
 import { isMinorAmount } from "./utils/financingEconomics";
@@ -17,6 +17,7 @@ import { MAX_DIRECT_PAYMENT_REFERENCE_CHARS } from "./utils/feeDocLimits";
 import { isForwardPlanVersion, planVersionOf } from "./utils/financedSalePostingPlan";
 import { manualPayerOf } from "./utils/manualFinancePayer";
 import { prospectiveForwardPlan } from "./applications";
+import { forwardPaymentFigures, forwardPaymentFiguresValidator, type ForwardPlanFigures } from "./utils/forwardPaymentFigures";
 import { heldDepositRowsForVehicle } from "./utils/saleCompletion";
 import { toMinorUnits } from "./utils/money";
 import { mayReadFinanceEconomics } from "./utils/financeApplicationProjection";
@@ -27,12 +28,16 @@ import {
   deriveForwardState,
   forwardCancelRefusal,
   forwardFinalizeBlock,
-  forwardReversalKey,
   type ForwardFinalizeBlock,
   type ForwardProof,
 } from "./utils/financeCompanyForward";
 import { assertNoActiveDealUnwind } from "./utils/dealUnwindGuard";
 import { AppErrorCode, throwAppError } from "./utils/errors";
+import { assertNoFinancierStepOnCashDeal } from "./utils/cashDealApplication";
+import { isUnfinalized, reverseForward } from "./domains/deal";
+
+// SCRUM-1068: the reversal (and the set-off VOID inside it) lives in its own module; this re-export keeps `dealUnwind.ts` unchanged.
+export { reverseForward };
 
 /**
  * SCRUM-435 - the three commands that move the customer's deposit and the
@@ -67,10 +72,6 @@ function cleanReason(raw: string): string {
   return reason;
 }
 
-/** No sale has been created for the deal, so no plan fields are frozen on it. */
-const isUnfinalized = (app: Doc<"financeApplications">): boolean =>
-  app.finalizedSaleId === undefined && app.status !== "CLOSED";
-
 /**
  * The finance company's transfer is confirmed: to the dealership (`disbursedAt`) on the through
  * route, or by a supplier advice on file on the direct route. The advice counts by its amount as
@@ -87,6 +88,7 @@ async function loadV2Application(
   applicationId: Id<"financeApplications">
 ): Promise<Doc<"financeApplications">> {
   const app = await requireOwnedRow(ctx, orgId, "financeApplications", applicationId, APPLICATION_NOT_FOUND);
+  await assertNoFinancierStepOnCashDeal(ctx, app); // SCRUM-455: a cash deal owes no finance company a forward (record, reverse, report returned)
   // SCRUM-411 P2-01: the payment is recorded BEFORE finalizing, when the deal has
   // no frozen plan version yet. Such a deal is judged against the plan finalize
   // would freeze; a deal finalized under an older plan still has nothing to record.
@@ -96,22 +98,6 @@ async function loadV2Application(
     );
   }
   return app;
-}
-
-async function loadForwardRow(
-  ctx: MutationCtx,
-  app: Doc<"financeApplications">,
-  forwardId: Id<"financeCompanyForwards">
-): Promise<Doc<"financeCompanyForwards">> {
-  const row = await requireOwnedRow(ctx, app.orgId, "financeCompanyForwards", forwardId, "Forward record not found in this organization.");
-  if (row.applicationId !== app._id) {
-    throw new ConvexError("That payment record belongs to a different deal. Nothing has been changed.");
-  }
-  return row;
-}
-
-function findOnBooks(proof: ForwardProof, forwardId: Id<"financeCompanyForwards">) {
-  return proof.versions.find((version) => version.forwardId === forwardId);
 }
 
 /** A deposit has a handful of hold rows on one car at most (re-allocations); more cannot be attributed. */
@@ -242,8 +228,7 @@ export const recordFinanceCompanyForward = mutation({
         }),
       },
       async () => {
-        // Judged inside the section: a replay returns the first result even if
-        // the deal has moved on since.
+        // Judged inside the section: a replay returns the first result.
         // SCRUM-693: no payment to the finance company while the deal is being unwound.
         await assertNoActiveDealUnwind(ctx, args.orgId, args.applicationId);
         // SCRUM-411 P2-01. Before the sale the deposit and the contribution are
@@ -267,8 +252,7 @@ export const recordFinanceCompanyForward = mutation({
         }
         const proof = await deriveForwardState(ctx, app, prospective);
         // After the transfer the ONLY payment that may still be recorded is the
-        // replacement for one the finance company sent back: the amount owed is
-        // due again and nothing else can clear it.
+        // replacement for one the finance company sent back: the amount owed is due again and nothing else can clear it.
         if (isTransferConfirmed(app) && !(proof.returnedExceptionOpen && proof.state === "DUE")) {
           throw new ConvexError("The finance company's transfer is already confirmed, so this payment can no longer be recorded here. A manager reviews the deal.");
         }
@@ -315,8 +299,9 @@ export const recordFinanceCompanyForward = mutation({
         // SCRUM-411 P2-02: before the sale the deposit part of H + D is pinned, deposit by
         // deposit, to the rows the plan was derived from. After the sale (a replacement for a
         // returned payment) the deposit is already consumed into it and nothing is sliced.
+        const heldMinor = depositPortionMinor + (app.approvalExcessMinor ?? 0); // H, SCRUM-613
         const depositSlices =
-          prospective === undefined ? [] : await depositSlicesFor(ctx, app, currency, depositPortionMinor);
+          prospective === undefined ? [] : await depositSlicesFor(ctx, app, currency, heldMinor);
 
         const forwardId = await ctx.db.insert("financeCompanyForwards", {
           orgId: args.orgId,
@@ -369,59 +354,6 @@ export const recordFinanceCompanyForward = mutation({
     );
   },
 });
-
-/** Also the forward-return step of a deal unwind (SCRUM-693, `dealUnwind.ts`). */
-export async function reverseForward(
-  ctx: MutationCtx,
-  args: {
-    orgId: Id<"organizations">;
-    applicationId: Id<"financeApplications">;
-    forwardId: Id<"financeCompanyForwards">;
-    reason: string;
-    kind: "VOID" | "RETURNED";
-    actorId: Id<"users">;
-  },
-  app: Doc<"financeApplications">
-): Promise<Id<"financeCompanyForwards">> {
-  const row = await loadForwardRow(ctx, app, args.forwardId);
-  if (row.reversalRequestedAt !== undefined) {
-    throw new ConvexError("This payment is already being taken back. Nothing has been changed.");
-  }
-  // A deal not finalized yet has no frozen plan: list its versions without judging
-  // them against one.
-  const proof = await deriveForwardState(ctx, app, isUnfinalized(app) ? FORWARD_VERSIONS_ONLY : undefined);
-  const version = findOnBooks(proof, row._id);
-  const allowed = args.kind === "RETURNED" ? ["ON_BOOKS"] : ["ON_BOOKS", "POSTING_PENDING", "POSTING_FAILED"];
-  if (version === undefined || !allowed.includes(version.state)) {
-    throw new ConvexError(
-      args.kind === "RETURNED"
-        ? "Only a payment that is on the books can be reported as returned by the finance company. An accountant reviews the deal."
-        : "Only a payment that is recorded and not yet reversed can be taken back. An accountant reviews the deal."
-    );
-  }
-  const now = Date.now();
-  await ctx.db.patch(row._id, {
-    reversalRequestedAt: now,
-    reversalIdempotencyKey: forwardReversalKey(app._id, row.version),
-    reversalKind: args.kind,
-    reverseReason: args.reason,
-    reversalActorId: args.actorId,
-  });
-  const outcome = await hookFinanceCompanyForwardReversed(ctx, {
-    orgId: args.orgId,
-    applicationId: app._id,
-    forwardId: row._id,
-    version: row.version,
-    reason: args.reason,
-    actorId: args.actorId,
-    // A late reversal posts on the first open day; the actual date stays on the row.
-    reversalDate: now,
-  });
-  if (outcome === "REVERSED" || outcome === "NOT_POSTED") {
-    await ctx.db.patch(row._id, { reversedAt: now });
-  }
-  return row._id;
-}
 
 /**
  * Takes a payment back BEFORE the finance company's transfer is confirmed
@@ -570,15 +502,7 @@ export const preFinalizeForwardStatus = query({
       mayRecord: v.boolean(),
       onBooksForwardId: v.union(v.id("financeCompanyForwards"), v.null()),
       blocksCancel: v.boolean(),
-      money: v.union(
-        v.null(),
-        v.object({
-          dueMinor: v.number(),
-          depositMinor: v.number(),
-          contributionMinor: v.number(),
-          onBooksMinor: v.number(),
-        })
-      ),
+      money: v.union(v.null(), forwardPaymentFiguresValidator),
     })
   ),
   handler: async (ctx, args) => {
@@ -593,7 +517,7 @@ export const preFinalizeForwardStatus = query({
     const status = (
       state: PreFinalizeForwardState,
       proof?: ForwardProof,
-      plan?: { forwardDueMinor: number; forwardDepositMinor: number; forwardContributionMinor: number }
+      plan?: ForwardPlanFigures
     ) => ({
       state,
       mayRecord,
@@ -601,15 +525,10 @@ export const preFinalizeForwardStatus = query({
       blocksCancel: forwardCancelRefusal(liveProof) !== null,
       money:
         mayReadMoney && proof !== undefined && plan !== undefined
-          ? {
-              dueMinor: plan.forwardDueMinor,
-              depositMinor: plan.forwardDepositMinor,
-              contributionMinor: plan.forwardContributionMinor,
-              onBooksMinor: proof.versions.reduce(
-                (sum, version) => (version.state === "ON_BOOKS" ? sum + version.amountMinor : sum),
-                0
-              ),
-            }
+          ? forwardPaymentFigures(
+              plan,
+              proof.versions.reduce((sum, version) => (version.state === "ON_BOOKS" ? sum + version.amountMinor : sum), 0)
+            )
           : null,
     });
 

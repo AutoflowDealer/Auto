@@ -10,7 +10,6 @@ import {
   checkLegalInvoiceEvidence,
   isServerDerivedPlanVersion,
   planVersionOf,
-  treatmentPosting,
   type FinancedSalePostingPlan,
   type FinancedSalePostingPlanV2,
   type FinancedSalePostingPlanV3,
@@ -19,6 +18,7 @@ import {
 import { getOpenPeriodForDate } from "../accountingPeriods";
 import { isChartInitialized } from "../chartOfAccounts";
 import { executionFeePosition, executionFeeRefusal } from "./executionFeePosition";
+import { cashRecognitionReadiness, handoverRecognitionDate } from "./cashSaleRecognition";
 import {
   configuredFeesRefusal,
   custodyReadabilityRefusal,
@@ -46,11 +46,16 @@ import { DirectProofBudget, directPaymentLedgerProof } from "./handoverDirectPro
 import { heldDepositRowsForVehicle } from "./saleCompletion";
 import { liveAppliedMinorForDeposit } from "./depositApplications";
 import { toMinorUnits } from "./money";
+import { cashBalanceReadiness } from "./cashBalanceReadiness";
+import { hasSettledAwayQuoteDeposit } from "./quoteDepositSettledAway";
 import { RETIRED_DEAL_MODE_MESSAGE, isRetiredDealMode } from "./dealModes";
 import { isManualFinanceApplication } from "./manualFinancePayer";
+import { dealModeOf, isCashDealApplication, type DealMode } from "./cashDealApplication";
 import { requireCustomerGapToDealer } from "./financingEconomics";
 import { customerPaymentEvidenceOf, loadCustomerFinanceCompanyPayments } from "./customerFinanceCompanyPayments";
-import { summarizeFees } from "./feeSummary";
+import { firstPaymentRefusal, readDeliveredFirstPaymentEvidence, readFirstPaymentEvidence } from "./firstPaymentEvidence";
+import { costsClosableRefusal, currentCashNoCostApprover, humanizeFeeType } from "./dealCostReadiness";
+import { isDealerBorneFee } from "./feeSummary";
 import { consignedSettlementRoute, dealershipCollectsGross, isConsignedAgentSale } from "./vehicleOwnership";
 import {
   blockingHandoverLines,
@@ -89,25 +94,23 @@ export async function dealSettlesDirect(ctx: QueryCtx | MutationCtx, app: Doc<"f
   return vehicle != null && isConsignedAgentSale(vehicle);
 }
 
-/** The deal modes a quote or application carries. */
-export type DealMode = NonNullable<Doc<"financeApplications">["quoteModeAtSubmission"]>;
+// The deal's mode and its cash classifier live in one leaf module (SCRUM-455); re-exported so every importer keeps its path.
+export { dealModeOf, type DealMode };
 
-/**
- * The deal's mode as finalizeDeal reads it: frozen at submission, else the
- * quote's (same organization only).
- */
-export async function dealModeOf(ctx: QueryCtx | MutationCtx, app: Doc<"financeApplications">): Promise<DealMode | undefined> {
-  if (app.quoteModeAtSubmission !== undefined) return app.quoteModeAtSubmission;
-  const quote = await ctx.db.get(app.quoteId);
-  return quote && quote.orgId === app.orgId ? quote.mode : undefined;
+/** The no-cost closeout's scope: an open, undelivered cash deal that settles through the dealership. */
+export function cashCloseoutApplies(
+  app: Doc<"financeApplications">,
+  opts: { settlesDirect: boolean; mode?: DealMode },
+): boolean {
+  return !opts.settlesDirect && isCashDealApplication(app, opts.mode) &&
+    app.finalizedSaleId === undefined && app.status !== "CLOSED";
 }
 
 /**
  * Whether COSTS_CLOSABLE applies (SCRUM-446): the deal settles through the
  * dealership AND either the plan covers it (a configured company) or its mode
- * is a financed one that names no configured company. CASH and an absent mode
- * stay out of scope (deferred to SCRUM-455). The ONE predicate both the
- * readiness query and finalization reach through `evaluateClosingReadiness`.
+ * is a financed one that names no configured company. The separate cash
+ * closeout rule below governs cash and mode-less deals outside the plan.
  */
 export function costsGateApplies(
   app: Doc<"financeApplications">,
@@ -144,71 +147,6 @@ export function financedSaleRecognitionApplies(
   // them, or before plans existed, stays outside it.
   if (opts.settlesDirect) return hasFinancier && (opts.planVersion ?? recognitionPlanVersion(app)) === 3;
   return hasFinancier;
-}
-
-/**
- * What "this deal's costs are closable" means, asked of the live rows at the
- * moment of finalization: at least one live line; every live line in the
- * deal's currency; every live amount a readable figure (the summary's own
- * verdict, which also refuses an overflowing sum); every line carrying an
- * actual; every actual reconciled. An estimate-less line recorded against a
- * configured position passes — it carries a real, reconciled actual — and the
- * configured positions themselves are proven by `assertConfiguredFeesRecorded`.
- */
-function costsClosableRefusal(liveFees: ReadonlyArray<Doc<"financeDealFees">>, currency: string): ClosingReadinessReason | null {
-  if (liveFees.length === 0) {
-    return reasonOf(
-      "COSTS_NONE",
-      "No costs are itemized on this deal, so its accounting cannot be finalized. Record them, or a zero-cost line saying the dealership bore none, before finalizing."
-    );
-  }
-  const foreign = liveFees.filter((fee) => fee.currency !== currency);
-  if (foreign.length > 0) {
-    return reasonOf(
-      "COSTS_FOREIGN_CURRENCY",
-      `${foreign.length} cost line(s) on this deal are not in ${currency}, so its costs cannot be finalized until the records agree.`,
-      { count: foreign.length, currency }
-    );
-  }
-  const summary = summarizeFees([...liveFees]);
-  if (summary.amountsUnreadable !== null) {
-    return reasonOf(
-      "COSTS_AMOUNT_UNREADABLE",
-      "A cost amount on this deal is not a readable figure, so its accounting cannot be finalized until the line is corrected."
-    );
-  }
-  if (summary.linesAwaitingActual > 0) {
-    return reasonOf(
-      "COSTS_AWAITING_ACTUAL",
-      `${summary.linesAwaitingActual} cost(s) on this deal have no actual amount recorded, so its accounting cannot be finalized. Record them before finalizing.`,
-      { count: summary.linesAwaitingActual }
-    );
-  }
-  if (summary.linesAwaitingReconciliation > 0) {
-    return reasonOf(
-      "COSTS_AWAITING_RECONCILIATION",
-      `${summary.linesAwaitingReconciliation} cost(s) on this deal have an amount nobody has checked, so its accounting cannot be finalized. Reconcile them before finalizing.`,
-      { count: summary.linesAwaitingReconciliation }
-    );
-  }
-  if (!summary.fullyReconciled) {
-    return reasonOf("COSTS_NOT_RECONCILED", "This deal's costs are not fully reconciled, so its accounting cannot be finalized.");
-  }
-  // The plan posts every non-zero deducted line to its treatment's account and
-  // refuses a treatment that has none (TREATMENT_UNMAPPED) — asked here too, so
-  // the screen never reports READY for a deal the plan will refuse (Codex R407-2).
-  const unmapped = settlementDeductedFees(liveFees).find(
-    (fee) => fee.actualAmountMinor !== undefined && fee.actualAmountMinor !== 0 && treatmentPosting(fee.accountingTreatment) === null
-  );
-  if (unmapped !== undefined) {
-    const feeLabel = unmapped.description?.trim() || humanizeFeeType(unmapped.feeType);
-    return reasonOf(
-      "COSTS_TREATMENT_UNMAPPED",
-      `"${feeLabel}" is classified as ${unmapped.accountingTreatment}, which has no account to post to. Reclassify it before finalizing — it will not be posted to a general account instead.`,
-      { feeLabel, treatment: unmapped.accountingTreatment }
-    );
-  }
-  return null;
 }
 
 /**
@@ -464,7 +402,7 @@ function rowsUnavailableReason(read: "FEES" | "CUSTODY", error: unknown): Closin
 export async function evaluateClosingReadiness(
   ctx: QueryCtx | MutationCtx,
   app: Doc<"financeApplications">,
-  opts: { settlesDirect: boolean; currency: string; planVersion?: 1 | 2 | 3 }
+  opts: { settlesDirect: boolean; currency: string; planVersion?: 1 | 2 | 3; prospectivePlan?: boolean }
 ): Promise<ClosingReadinessEvaluation> {
   const planCovered = financedSaleRecognitionApplies(app, opts);
   // Absent means the current plan (v3, SCRUM-411); 1 and 2 exist for the legacy
@@ -473,6 +411,7 @@ export async function evaluateClosingReadiness(
   // The scope of the cost gate is decided HERE, once, for the readiness query
   // and for finalization alike (both reach this evaluator).
   const dealMode = await dealModeOf(ctx, app);
+  const cashClosing = cashCloseoutApplies(app, { settlesDirect: opts.settlesDirect, mode: dealMode });
   const costsGateOn = costsGateApplies(app, { settlesDirect: opts.settlesDirect, mode: dealMode });
   const checks: ClosingReadinessCheck[] = [];
   const add = (key: ClosingReadinessCheckKey, status: ClosingReadinessCheckStatus, reason: ClosingReadinessReason | null) => {
@@ -588,13 +527,11 @@ export async function evaluateClosingReadiness(
 
   await onRows("CUSTODY_SETTLED", { onThrow: "BLOCKED" }, ({ fees, custody }) => custodySettledRefusal(custody, fees));
 
-  // The CURRENT state of the deal's costs, judged on the rows just read.
-  // Applies where `costsGateApplies` says (SCRUM-446): plan-covered deals, and
-  // financed-mode deals that name no company. CASH and mode-less deals are out
-  // of scope (SCRUM-455); the direct route is exempt.
-  await onRows("COSTS_CLOSABLE", { onThrow: "BLOCKED", applies: costsGateOn }, ({ fees }) =>
-    costsClosableRefusal(fees, opts.currency)
-  );
+  if (!cashClosing) {
+    await onRows("COSTS_CLOSABLE", { onThrow: "BLOCKED", applies: costsGateOn }, ({ fees }) =>
+      costsClosableRefusal(fees, opts.currency)
+    );
+  }
 
   // Every dealer-borne handover cost is paid from a recorded source — on EVERY
   // route, NOT `planOnly` (SCRUM-443). The blocking lines travel with the
@@ -624,21 +561,40 @@ export async function evaluateClosingReadiness(
       ledgerFeeIds.length > 0 ? ledgerFeeIds : blockingHandoverLines(rows.fees, handoverScope).map((fee) => fee._id as string);
   }
 
-  // An unknown first payment is not zero (SCRUM-373): a quoted, approved deal
-  // without one has no funding split to post from.
-  //
-  // READY asserts only that the AGREED first payment is known — a plan input,
-  // never proof the money was received (SCRUM-629 F-22, ruling c21924; the
-  // receipt gate is SCRUM-635). Without the approval there is nothing to judge
-  // it against yet, which is not ready either — and adds no refusal of its own:
-  // REMITTANCE_KNOWN already refuses a deal with no approval. A deal with no
-  // QUOTATION (manual finance by design, gated on its letter by
-  // `assertDealerEconomicsReady`) is never refused here — requiring one would
-  // leave it unable ever to finalize. It is READY only when its agreed first
-  // payment is actually stored; otherwise this quotation-based check does not
-  // apply to it (NOT_APPLICABLE), rather than claiming a figure nobody recorded.
-  // Not asked on the direct route: the dealership bills the customer nothing for
-  // the car there and holds no deposit, so the first payment is no plan input.
+  // Surface existing payment, posting and reversal failures before cash-specific reconciliation.
+  if (cashClosing) await onRows("COSTS_CLOSABLE", { onThrow: "BLOCKED" }, ({ fees, custody }) => {
+    const refusal = fees.length > 0 ? costsClosableRefusal(fees, opts.currency) : null;
+    if (refusal !== null) return refusal;
+    const dealerFees = fees.filter(isDealerBorneFee);
+    if (dealerFees.length === 0) {
+      const approver = currentCashNoCostApprover(app);
+      if (approver && custody.every((row) => row.orgId === app.orgId && row.userId !== approver)) {
+        return null;
+      }
+      return reasonOf("CASH_CLOSEOUT_REQUIRED", "Record the deal's costs or complete an independently confirmed no-cost declaration before finalizing.");
+    }
+    if (!dealerFees.some((fee) => (fee.actualAmountMinor ?? 0) > 0)) {
+      return reasonOf("CASH_CLOSEOUT_ZERO_ONLY", "Correct the recorded costs, or void any zero-amount placeholders and complete the no-cost declaration before finalizing.");
+    }
+    const unverifiedDealerCost = dealerFees.some((fee) =>
+      (fee.actualAmountMinor ?? 0) > 0 &&
+      handoverPaymentState(fee, handoverScope) === "NOT_HANDOVER_LINE"
+    );
+    if (unverifiedDealerCost) {
+      return reasonOf("CASH_COST_PAYMENT_UNVERIFIED", "A dealership cost uses a type without a supported payment path. Review the cost type and record the payment before closing.");
+    }
+    return null;
+  });
+
+  // SCRUM-968: cash closing only, so every other deal's checks list is unchanged (judged in cashBalanceReadiness).
+  if (cashClosing) {
+    const balance = await cashBalanceReadiness(ctx, app);
+    add("CUSTOMER_BALANCE_COVERED", balance.status, balance.reason);
+  }
+
+  // SCRUM-629 checks the agreed amount. SCRUM-635 checks receipt separately.
+  // REMITTANCE_KNOWN already refuses missing approvals. Only quoted deals
+  // require this input, and direct supplier settlement has no dealer deposit.
   if (opts.settlesDirect) add("FIRST_PAYMENT_RECORDED", "NOT_APPLICABLE", null);
   else planOnly("FIRST_PAYMENT_RECORDED", () => {
     if (app.approvedDealerPurchaseAmountMinor === undefined) {
@@ -664,15 +620,13 @@ export async function evaluateClosingReadiness(
       : ["READY", null];
   });
 
-  // Plans v1/v2 post revenue from the legal invoice, so for them it is a
-  // readiness item the panel offers to record. Plan v3 (SCRUM-411) replaced that
-  // revenue source; for v3 it is optional evidence, as below.
-  //
-  // v3 (SCRUM-411): the invoice is OPTIONAL EVIDENCE. Absent is NOT_APPLICABLE
-  // (the sale closes from the server-derived consideration); present, it must
-  // describe this deal - issued to the company, for the approved amount, by the
-  // right party for the car's ownership - or it is BLOCKED so a wrong document is
-  // never left standing as evidence.
+  if (!opts.prospectivePlan) {
+    const firstPayment = await readFirstPaymentEvidence(ctx, app, { ...opts, now: Date.now() });
+    add("FIRST_PAYMENT_RECEIVED", firstPayment.status, firstPaymentRefusal(firstPayment.status));
+  }
+
+  // Plans v1/v2 post revenue from the invoice. Plan v3 derives consideration
+  // server-side and validates the invoice as optional evidence (SCRUM-411).
   if (!planCovered) {
     add("LEGAL_INVOICE_RECORDED", "NOT_APPLICABLE", null);
   } else if (!isServerDerivedPlanVersion(planVersion)) {
@@ -792,8 +746,11 @@ export async function evaluateClosingReadiness(
   // rather than discovered after the sale exists with its posting queued into a
   // period nobody can post to. A deal whose org has no chart posts nothing
   // anywhere, so there is no period to judge (NOT_APPLICABLE). APPENDED LAST.
-  if (!planCovered || !isServerDerivedPlanVersion(planVersion)) {
+  // SCRUM-455: a cash application is recognised on its handover too, judged by the same rule finalize applies.
+  if (planCovered ? !isServerDerivedPlanVersion(planVersion) : !cashClosing) {
     add("RECOGNITION_PERIOD_OPEN", "NOT_APPLICABLE", null);
+  } else if (!planCovered) {
+    add("RECOGNITION_PERIOD_OPEN", ...(await cashRecognitionReadiness(ctx, app)));
   } else if (app.vehicleHandoverAt === undefined) {
     add(
       "RECOGNITION_PERIOD_OPEN",
@@ -887,21 +844,13 @@ export async function resolveFinancedSalePlan(
      * caller can forget to decide.
      */
     mayReadMoney: boolean;
-    /**
-     * Defaults to 3 (SCRUM-411, server-derived consideration): `finalizeDeal` is
-     * always v3. 1 and 2 exist so the legacy builders stay exercised by their
-     * own tests and are never recomputed for a deal already finalized under them.
-     */
+    // Finalization uses v3. Tests exercise the legacy v1/v2 plan builders.
     planVersion?: 1 | 2 | 3;
   }
 ): Promise<FinancedSalePostingPlan | FinancedSalePostingPlanV2 | FinancedSalePostingPlanV3 | undefined> {
-  // The finalize door re-runs the SAME evaluator the deal screen shows — never
-  // a client's verdict, never the retired stamp — and refuses on the first
-  // unmet condition, before anything is written (SCRUM-407 P1.4) — including a
-  // financing reconciliation flag not yet reviewed (FINANCING_RECONCILED, SCRUM-420).
-  const evaluation = await evaluateClosingReadiness(ctx, app, opts);
-  // Thrown uncaught, before the first write, and redacted by the SAME pure
-  // function the readiness query uses.
+  // Finalization reruns the screen's evaluator before writing (SCRUM-407, SCRUM-420).
+  const evaluation = await evaluateClosingReadiness(ctx, app, { ...opts, prospectivePlan: true });
+  // Keep the first refusal uncaught and use the readiness query's redaction.
   if (!evaluation.ready) {
     throw closingRefusalError(redactClosingRefusal(firstUnmetRefusal(evaluation.readiness), opts.mayReadMoney));
   }
@@ -1101,25 +1050,19 @@ export async function resolveFinancedSalePlan(
         "On a deal financed by a finance company the customer's deposit is forwarded to the company, not applied against the dealer's amount. Choose to apply it to the transaction settlement, or refund or forfeit it, before finalizing."
       );
     }
-    // SCRUM-411 P2-03. The agreed first payment was founded on the customer's
-    // deposit. If that deposit is NOT applied to this purchase - refused here
-    // (refund, forfeiture, offset) or already refunded/forfeited before - H falls
-    // to zero while the first payment is still agreed, and the deal would be
-    // finalized with the customer's first payment funded by nothing. There is no
-    // evidenced replacement-payment path (and no first-payment amendment once
-    // approved), so the combination is refused rather than treated as paid.
+    const proof = await readDeliveredFirstPaymentEvidence(ctx, app, opts);
+    const refusal = proof && firstPaymentRefusal(proof.status);
+    if (refusal) throw closingRefusalError(refusal);
+    const directMinor = proof?.status === "READY" ? proof.directMinor : 0;
+    // A refunded, forfeited or unapplied deposit cannot fund the first payment.
     if (
-      (app.customerFirstPaymentMinor ?? 0) > depositLiabilityAppliedMinor &&
+      (app.customerFirstPaymentMinor ?? 0) - directMinor > depositLiabilityAppliedMinor &&
       ((depositHeldMajor > 0 && !depositIsApplied) || (await hasSettledAwayQuoteDeposit(ctx, app)))
     ) {
       throwAppError(AppErrorCode.FIRST_PAYMENT_UNFUNDED, FIRST_PAYMENT_UNFUNDED_MESSAGE);
     }
-    // SCRUM-27: for a manual company the contribution is NOT a stored figure.
-    // The letter says how much the dealership sends (S); the deposits already
-    // held are part of that, so the dealership's own money is S minus H. It is
-    // derived here, at the moment H is proven, because the deposits can still
-    // change after the letter is entered. Never `?? 0`: an absent letter is
-    // refused, and S below H would mean a negative contribution.
+    // SCRUM-27: derive the dealer contribution from the approval letter less the applied deposit.
+    // Refuse missing letters and negative contributions.
     let contributionForPlanMinor = dealerContributionMinor;
     if (isManualFinanceApplication(app)) {
       const letter = app.manualApproval;
@@ -1145,11 +1088,10 @@ export async function resolveFinancedSalePlan(
       dealerContributionMinor: contributionForPlanMinor,
       customerPaymentToFinanceCompanyMinor: app.customerGapToFinanceCompanyAppliedMinor,
       customerFirstPaymentMinor: app.customerFirstPaymentMinor,
+      approvalExcessMinor: app.approvalExcessMinor, // SCRUM-613, read by v3 only
     };
     if ((opts.planVersion ?? 3) === 3) {
-      // v3: the consideration is A + R, derived here from the frozen economics.
-      // The recorded invoice (if any) was validated as evidence by the readiness
-      // evaluator above and is not an input to the plan.
+      // v3: the consideration is A + R (+ E), from the frozen economics; a recorded invoice is evidence only.
       const v3 = buildFinancedSalePostingPlanV3({ ...forwardPlanInputs, settlesDirect: opts.settlesDirect });
       if (!v3.ok) throw new ConvexError(v3.refusal.message);
       return v3.plan;
@@ -1206,27 +1148,6 @@ export async function resolveFinancedSalePlan(
   return result.plan;
 }
 
-/** Whether a deposit taken for this deal's car was already refunded or forfeited before finalizing. */
-async function hasSettledAwayQuoteDeposit(
-  ctx: QueryCtx | MutationCtx,
-  app: Doc<"financeApplications">
-): Promise<boolean> {
-  for (const status of ["REFUNDED", "FORFEITED"] as const) {
-    for await (const deposit of ctx.db
-      .query("deposits")
-      .withIndex("by_quote_status", (q) => q.eq("quoteId", app.quoteId).eq("status", status))) {
-      if (deposit.isDeleted !== true && deposit.vehicleId === app.vehicleId) return true;
-    }
-  }
-  return false;
-}
-
-/** "OWNERSHIP_TRANSFER" -> "Ownership transfer". Only for a line with no description. */
-function humanizeFeeType(feeType: string): string {
-  const words = feeType.toLowerCase().replace(/_/g, " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 /**
  * THE date a financed sale is recognized on — and therefore the period its
  * revenue, its finance receivable, its deductions and its commission land in.
@@ -1262,18 +1183,7 @@ export function financedSaleRecognitionDate(
   // evidenced server fact - never on an invoice date a person typed. A deal with
   // no recorded handover cannot be dated, so it is refused rather than dated at
   // the wall clock (`finalizeDeal` requires the handover before it gets here).
-  if (isServerDerivedPlanVersion(planVersion)) {
-    const handoverAt = app.vehicleHandoverAt;
-    if (handoverAt === undefined) {
-      throw new ConvexError("The sale is recognised on the vehicle handover date, and the handover is not registered yet. Register it before finalizing.");
-    }
-    if (!Number.isSafeInteger(handoverAt) || handoverAt < 0 || handoverAt > finalizedAt) {
-      throw new ConvexError(
-        `This deal's recorded handover time (${handoverAt}) is not a real past instant, so the sale cannot be dated for recognition. Have the handover reviewed before finalizing.`
-      );
-    }
-    return handoverAt;
-  }
+  if (isServerDerivedPlanVersion(planVersion)) return handoverRecognitionDate(app.vehicleHandoverAt, finalizedAt);
   const invoiceDate = app.legalInvoiceDate;
   if (invoiceDate === undefined) return finalizedAt;
   // A PRESENT date that is not usable is refused, never quietly replaced
