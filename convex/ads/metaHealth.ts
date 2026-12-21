@@ -9,7 +9,7 @@ import { openMetaAdsToken } from "./metaAdsCrypto";
 /**
  * SCRUM-1171 S2 (I6, I7): daily Meta ads connection health.
  *
- * `healthCheckAll` only lists orgs and schedules one `healthCheckOrg` each, so one org's failure (or
+ * `checkAll` only lists orgs and schedules one `healthCheckOrg` each, so one org's failure (or
  * a timeout) cannot stop the rest. Each check decrypts in memory, enumerates the ad accounts
  * completely, and writes through `recordHealth`, which drops the result if the generation moved.
  * Docs: https://docs.convex.dev/scheduling/scheduled-functions and /scheduling/cron-jobs.
@@ -17,7 +17,7 @@ import { openMetaAdsToken } from "./metaAdsCrypto";
 
 type HealthOutcome = Infer<typeof healthOutcomeValidator>;
 
-export const healthCheckAll = internalAction({
+export const checkAll = internalAction({
   args: {},
   handler: async (ctx): Promise<{ scheduled: number }> => {
     try {

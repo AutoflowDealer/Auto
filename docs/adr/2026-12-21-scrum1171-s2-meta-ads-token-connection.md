@@ -45,7 +45,7 @@ No mutation argument, row, log line, error or public response carries the plaint
 
 **Accounts.** `connect` stores discovered accounts as `pendingAccounts` on the connection row (bounded by the 1,000-account page cap; no secret, no money). `selectAccounts` requires every chosen id to be in the pending list of the current generation, or it writes nothing. It upserts by `by_org_metaAccount` so row ids, and with them history, stay valid. Accounts left out become `lost` with reason `deselected`. A zero selection is refused (use `disconnect`).
 
-**Health cron.** A daily cron calls `healthCheckAll`, which only lists live connections and schedules one `healthCheckOrg` per org, so one org's failure or timeout cannot stop the others ([Convex scheduled functions](https://docs.convex.dev/scheduling/scheduled-functions)). The check decrypts in memory and writes through the generation-checked mutation.
+**Health cron.** A daily cron calls `checkAll`, which only lists live connections and schedules one `healthCheckOrg` per org, so one org's failure or timeout cannot stop the others ([Convex scheduled functions](https://docs.convex.dev/scheduling/scheduled-functions)). The check decrypts in memory and writes through the generation-checked mutation.
 
 **Deletion.** `metaAdConnections` is `NOT_APPLICABLE` in `PURGE_IMPACT_MAP` (no ledger, deal or application reference) and is appended to `ORGANIZATION_DELETION_STEPS` next to the other ads tables, so org hard delete removes the sealed token. Disconnect keeps the row (without secret) and the account, campaign and insight history.
 

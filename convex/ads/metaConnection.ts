@@ -4,6 +4,11 @@ import { mutation } from "../functions";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { getValidatedEnv } from "../utils/env";
+import {
+  metaAdAccountStatusValidator,
+  metaAdConnectionStatusValidator,
+  pendingAdAccountValidator,
+} from "../schema/ads.schema";
 import { requireOwner, requireTenantAuth } from "../utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
 import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
@@ -45,6 +50,7 @@ function rethrowFixed(label: string, error: unknown): never {
  */
 export const connect = action({
   args: { orgId: v.any(), token: v.any() },
+  returns: v.object({ generation: v.number(), accountCount: v.number() }),
   handler: async (ctx, args): Promise<{ generation: number; accountCount: number }> => {
     try {
       if (typeof args.orgId !== "string") throw new ConvexError(META_ADS_MESSAGES.unexpected);
@@ -88,6 +94,7 @@ export const connect = action({
  */
 export const selectAccounts = mutation({
   args: { orgId: v.id("organizations"), generation: v.number(), accountIds: v.array(v.string()) },
+  returns: v.object({ selected: v.number() }),
   handler: async (ctx, args): Promise<{ selected: number }> => {
     try {
       await requireOwner(ctx, args.orgId);
@@ -136,6 +143,7 @@ export const selectAccounts = mutation({
 /** Clears the sealed token and bumps the generation so any result already in flight is dropped. */
 export const disconnect = mutation({
   args: { orgId: v.id("organizations") },
+  returns: v.object({ disconnected: v.boolean() }),
   handler: async (ctx, args): Promise<{ disconnected: boolean }> => {
     try {
       await requireOwner(ctx, args.orgId);
@@ -163,6 +171,26 @@ export const disconnect = mutation({
  */
 export const getConnectionStatus = query({
   args: { orgId: v.id("organizations") },
+  returns: v.object({
+    status: metaAdConnectionStatusValidator,
+    reasonCode: v.union(v.string(), v.null()),
+    generation: v.number(),
+    connectedAt: v.union(v.number(), v.null()),
+    lastCheckedAt: v.union(v.number(), v.null()),
+    pendingAccounts: v.array(pendingAdAccountValidator),
+    accounts: v.array(
+      v.object({
+        accountId: v.string(),
+        name: v.string(),
+        currency: v.string(),
+        status: metaAdAccountStatusValidator,
+        reasonCode: v.union(v.string(), v.null()),
+        metaAccountStatus: v.union(v.number(), v.null()),
+        lastSpendSyncAt: v.union(v.number(), v.null()),
+        lastLeadsSyncAt: v.union(v.number(), v.null()),
+      })
+    ),
+  }),
   handler: async (ctx, args) => {
     try {
       const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_ADS_PERFORMANCE]);

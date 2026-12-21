@@ -283,12 +283,12 @@ describe("generation fence on async results (I6, A4)", () => {
 
 describe("daily cron (I7)", () => {
   test("the cron is registered once, against the internal fan-out action", () => {
-    const entries = Object.entries(crons.crons).filter(([name]) => name === "meta-ads-connection-health");
+    const entries = Object.entries(crons.crons).filter(([name]) => name === "meta-ads");
     expect(entries).toHaveLength(1);
     expect(entries[0]?.[1].schedule).toEqual({ type: "cron", cron: "30 3 * * *" });
   });
 
-  test("healthCheckAll visits only live pilot connections, and one org's failure does not stop the next", async () => {
+  test("checkAll visits only live pilot connections, and one org's failure does not stop the next", async () => {
     vi.useFakeTimers();
     const t = newHarness(modules);
     const orgA = await seedOrg(t, "owner_a");
@@ -306,7 +306,7 @@ describe("daily cron (I7)", () => {
       if (call.authorization?.endsWith("-A")) return "throw";
       return call.url.pathname.endsWith("/me/permissions") ? { body: granted("ads_read") } : { body: { data: ACCOUNTS } };
     });
-    await expect(t.action(internal.ads.metaHealth.healthCheckAll, {})).resolves.toEqual({ scheduled: 2 });
+    await expect(t.action(internal.ads.metaHealth.checkAll, {})).resolves.toEqual({ scheduled: 2 });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     const rows = await t.run((ctx) => ctx.db.query("metaAdConnections").collect());
     const byOrg = new Map(rows.map((r) => [r.orgId, r]));
