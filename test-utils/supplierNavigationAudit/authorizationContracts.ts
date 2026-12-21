@@ -187,7 +187,7 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
     "hashes": [
       "01f99c9e668d4ac697f8cb3a192dd2bc983c6ae1f9d2691cfbb04326ab3f0383",
       "7b167e2fde5073fb500bb8f9a6eb898d9a34811e3fa2c4f2499c0f7fc5ac60ec",
-      "8d3a474879ca972656bd9577ffb12ca354154ef38de6ded1bccde35d5a102e0b",
+      "040ebc7e2787b2849fbc044aea38a29414d68e771a683258b177c8304dee6a81",
       "1a9ed4a736bdf8cfdcd319bc666464a93b2d1db976060b0874a2eeb56f3796f4",
       "7282ed2a43092bfe298619a76488ea8cdaa59575c7834046d1ee32dab9781716",
       "8491ae69627ad84858664c9354e53893086d4517ae9eba69765073df15a8d867",
@@ -198,7 +198,7 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       "f51da5c30092bfb655ef96cc23feea645fc0a811520e43949160204dab4a76ef",
       "1ac74a14117e8964cb85da661e647abcadcea1add99887df7a37f9394e6b3792",
       "8f30576c2c9ef5b8783fe584d9ba3ed29da593bf6b04465a81762f98ec87837c",
-      "a76a38eaec7b3a17feffed43f814b6256aa7e503c902d91b6b530b405a31b978"
+      "44e00412fb3710f88fd6da87f5f958878164ef8157d24775a0d068c5bab6557a"
     ]
   },
   {

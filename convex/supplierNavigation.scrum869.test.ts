@@ -2306,7 +2306,7 @@ const NAVIGATION_PERMISSION_UNIVERSE: readonly string[] = [
   "register:expected_payment",
   "marketplace:settings",
   "marketplace:respond",
-  "marketplace:analytics"
+  "marketplace:analytics", "view:ads_performance"
 ];
 test("supplier navigation denied and admitted fixtures pin the full permission complement for every link gate", async () => {
   expect([...NAVIGATION_PERMISSION_UNIVERSE].sort(), "literal permission universe must match production").toStrictEqual(Object.values(PERMISSIONS).sort());
