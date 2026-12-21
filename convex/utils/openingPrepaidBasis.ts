@@ -3,6 +3,8 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { resolveSystemAccount } from "../chartOfAccounts";
 import { SYSTEM_KEYS } from "./defaultChart";
 import { toMinorUnits } from "./money";
+import { verifiedCorrectionBasisDate } from "./openingExpenseCorrectionProof";
+import { verifiedPrepaidReduction } from "./prepaidReclassificationProof";
 
 type PrepaidSource =
   | { kind: "EXPENSE"; expenseId: Id<"expenses">; title: string; basisDate: number | null; taxMinor: number }
@@ -50,13 +52,24 @@ export async function resolvePrepaidScheduleSource(
     return resolveExpensePrepaidSource(ctx, orgId, schedule);
   }
 
+  if (schedule.correctionId !== undefined) {
+    // SCRUM-1054: a schedule made by an approved opening-expense correction has no allocation row; its proof is the correction.
+    if (!validOpeningSchedule(schedule) || references.length !== 0) return unavailable();
+    const basisDate = await verifiedCorrectionBasisDate(ctx, orgId, schedule);
+    return basisDate === null ? unavailable()
+      : { kind: "OPENING", draftId: schedule.openingBalanceDraftId, rowKey: schedule.openingRowKey, title: schedule.title, basisDate, taxMinor: 0 };
+  }
   if (!validOpeningSchedule(schedule) || references.length !== 1) return unavailable();
   const { draft, row } = references[0];
   const matchingRows = draft.allocations?.filter((allocation) => allocation.kind === "PREPAID_EXPENSE" && allocation.rowKey === row.rowKey) ?? [];
   const allocation = matchingRows[0];
+  // SCRUM-961: an approved, fully proven reclassification lowers the schedule below its posted allocation. Anything
+  // else that disagrees with the allocation stays unavailable.
+  const reduction = await verifiedPrepaidReduction(ctx, orgId, schedule._id);
+  if (reduction === null) return unavailable();
   if (draft.status !== "POSTED" || draft._id !== schedule.openingBalanceDraftId || matchingRows.length !== 1 ||
       allocation?.kind !== "PREPAID_EXPENSE" || row.rowKey !== schedule.openingRowKey ||
-      allocation.accountId === undefined || allocation.amountMinor !== schedule.totalMinor ||
+      allocation.accountId === undefined || allocation.amountMinor - reduction !== schedule.totalMinor ||
       allocation.title.trim() !== schedule.title || allocation.startYearMonth !== schedule.startYearMonth ||
       allocation.termMonths !== schedule.termMonths || allocation.expenseSystemKey !== schedule.expenseSystemKey ||
       allocation.attestedUnexpiredBenefit !== true || draft.currency !== schedule.currency ||

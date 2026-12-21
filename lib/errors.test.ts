@@ -281,9 +281,9 @@ describe("getLocalizedErrorMessage - coded server refusals", () => {
     }
   });
 
-  it("SCRUM-795 MANUAL_JOURNALS_DISABLED resolves to Arabic in ar and the server text in en", async () => {
+  it("SCRUM-795 retired MANUAL_JOURNALS_DISABLED still resolves to Arabic in ar and the server text in en", async () => {
     const { dictionaries } = await import("./i18n/dictionaries");
-    const { MANUAL_JOURNALS_DISABLED_MESSAGE } = await import("../convex/utils/manualJournalContainment");
+    const MANUAL_JOURNALS_DISABLED_MESSAGE = "Manual journal entries are turned off during the pilot. Nothing has been changed.";
     const ar = (key: string) => (dictionaries.ar as Record<string, string>)[key] ?? key;
     const en = (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key;
     const error = new ConvexError({ code: "MANUAL_JOURNALS_DISABLED", message: MANUAL_JOURNALS_DISABLED_MESSAGE });
@@ -386,7 +386,7 @@ describe("getLocalizedErrorMessage - coded server refusals", () => {
     const en = (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key;
     // Derived from the server table so a new unwind refusal cannot ship untranslated.
     const codes = Object.keys(DEAL_UNWIND_MESSAGES) as Array<keyof typeof DEAL_UNWIND_MESSAGES>;
-    expect(codes.length).toBe(27);
+    expect(codes.length).toBe(28);
     for (const code of codes) {
       expect(Object.values(AppErrorCode)).toContain(code);
       const error = new ConvexError({ code, message: DEAL_UNWIND_MESSAGES[code] });
@@ -684,7 +684,7 @@ describe("getCodedErrorMessage - SCRUM-724 CR-1: a coded refusal or nothing, nev
     const en = (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key;
     const ar = (key: string) => (dictionaries.ar as Record<string, string>)[key] ?? key;
     for (const code of ["RETAINED_CREDIT_UNAVAILABLE", "SALE_INVOICE_RECEIPT_DOORS_DISABLED",
-      "CHEQUE_INVOICE_UNCOVERED_HELD", "CHEQUE_SALE_CANCELLED_RETURN_TO_CUSTOMER", "CUSTOMER_CREDIT_PAYOUT_DISABLED",
+      "CHEQUE_INVOICE_UNCOVERED_HELD", "CHEQUE_SALE_CANCELLED_RETURN_TO_CUSTOMER", "CUSTOMER_CREDIT_PAYOUT_DISABLED", "SALE_INVOICE_CHEQUE_DISABLED",
       "DEAL_COMMISSION_LINE_DUPLICATES_SALESPERSON"]) {
       const error = new ConvexError({ code, message: "server text" });
       const enText = getCodedErrorMessage(error, en);

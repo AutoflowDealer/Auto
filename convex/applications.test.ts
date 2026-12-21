@@ -1,5 +1,8 @@
-import { convexTestWithComponents } from "../test-utils/convexTest";
+import { financedQuoteTerms } from "../test-utils/financedQuoteTerms";
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
+import { convexTestWithComponents, legacyFinancingMinor } from "../test-utils/convexTest";
 import { registerHandover } from "../test-utils/convexTest";
+import { recordFirstPaymentForHandover } from "../test-utils/firstPaymentEvidenceFixture";
 import { insertReceiptBank, payForwardBeforeFinalize } from "../test-utils/financedDealFixture";
 import { seedBank } from "../test-utils/bankFixture";
 import { forwardPostKey } from "./utils/financeCompanyForward";
@@ -147,6 +150,7 @@ describe("applications.finalizeDeal", () => {
       method: "CASH",
       expectedDate: Date.now(),
     });
+    await confirmCashNoCosts({ salesperson: asUser, approver: asApprover, api, orgId, applicationId });
     await asUser.mutation(api.applications.finalizeDeal, { idempotencyKey: crypto.randomUUID(), orgId, applicationId });
 
     await t.run(async (ctx) => {
@@ -646,6 +650,7 @@ describe("applications hold release and deposit resolution", () => {
       vehiclePrice: 20000,
       downPayment: 3000,
       termMonths: 48,
+      ...(await financedQuoteTerms(t, orgId, 17000)),
     });
     const depositId = await asUser.mutation(api.deposits.create, { method: "CASH", idempotencyKey: crypto.randomUUID(),
       orgId,
@@ -686,6 +691,7 @@ describe("applications hold release and deposit resolution", () => {
       vehiclePrice: 20000,
       downPayment: 3000,
       termMonths: 48,
+      ...(await financedQuoteTerms(t, orgId, 17000)),
     });
     const applicationId = await asUser.mutation(api.applications.createFromQuote, { orgId, quoteId });
 
@@ -737,7 +743,7 @@ describe("applications hold release and deposit resolution", () => {
   });
 
   test("rejected application list can be filtered and reports no pending deposit resolution when none are held", async () => {
-    const { orgId, customerId, vehicleId, asUser } = await setup();
+    const { t, orgId, customerId, vehicleId, asUser } = await setup();
     const quoteId = await asUser.mutation(api.quotes.saveQuote, {
       orgId,
       customerId,
@@ -745,6 +751,7 @@ describe("applications hold release and deposit resolution", () => {
       vehiclePrice: 20000,
       downPayment: 3000,
       termMonths: 48,
+      ...(await financedQuoteTerms(t, orgId, 17000)),
     });
     const applicationId = await asUser.mutation(api.applications.createFromQuote, { orgId, quoteId });
     await asUser.mutation(api.applications.updateStatus, {
@@ -887,8 +894,7 @@ describe("applications hold release and deposit resolution", () => {
       orgId,
       quoteId,
     });
-    // Reproduce a row created by the prior production code while preserving its
-    // modern workflow/rule fields.
+    // Reproduce a row created by the prior production code while preserving its modern workflow/rule fields.
     await t.run((ctx) =>
       ctx.db.patch(applicationId, {
         economicsCurrency: undefined,
@@ -1154,8 +1160,7 @@ describe("applications hold release and deposit resolution", () => {
   // NOTE: the commission here is patched onto the sale AFTER it posted, so no
   // accrual exists to back out and no commission reversal can be asserted from
   // it (the fixture's books do exist since SCRUM-411 P2-01, which pays the
-  // finance company before finalizing). The name used to promise otherwise.
-  // What it actually pins is that
+  // finance company before finalizing). The name used to promise otherwise. What it actually pins is that
   // cancelling a finalized deal cancels the SALE — the reversal itself is
   // covered against real books in convex/commissionAccrualTiming.test.ts
   // ("voiding a sale backs the whole commission out of the ledger"), which
@@ -1251,7 +1256,7 @@ async function recordFinancedDealEconomics(
   await asApprover.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
     orgId,
     applicationId,
-    approvedAmountMinor: vehiclePrice * 1000,
+    approvedAmountMinor: vehiclePrice * 1000, approvedFinancingAmountMinor: legacyFinancingMinor(vehiclePrice * 1000, 100, 3_000_000),
     basis: "MANUAL",
     notes: "Approved at the quotation.",
   });
@@ -1332,8 +1337,7 @@ async function setupFinalizedFinancedDeal() {
       adminFees: 0,
       // The quotation solver refuses a company with no LTV, and the application
       // freezes the company's rules at creation. At 100% the company funds the
-      // whole approval, which keeps these tests about the receivable rather than
-      // about the funding split.
+      // whole approval, which keeps these tests about the receivable rather than about the funding split.
       defaultLtvPercent: 100,
     })
   );
@@ -1373,6 +1377,7 @@ async function setupFinalizedFinancedDeal() {
   });
   // Before handover, which seals the approved amount.
   await recordFinancedDealEconomics({ orgId, applicationId, asUser, asApprover }, 20000);
+  await recordFirstPaymentForHandover({ verifier: asApprover, api, orgId, applicationId });
   await registerHandover(asUser, api, orgId, applicationId);
   await asUser.mutation(api.applications.registerExpectedPayment, {
     orgId,
@@ -1491,8 +1496,7 @@ describe("applications finance-company canonical receivable", () => {
       expect(customerOutstanding + financeOutstanding).toBe(20_000_000);
     });
 
-    // The transfer is refused until the forward is recorded, then confirms the
-    // full approved amount.
+    // The transfer is refused until the forward is recorded, then confirms the full approved amount.
     await expect(
       asUser.mutation(api.applications.confirmDisbursement, { idempotencyKey: crypto.randomUUID(),
         orgId,
@@ -1852,6 +1856,7 @@ describe("applications logs, expected payment, and finalization guards", () => {
         maxTermMonths: 60,
         gracePeriodMonths: 0,
         isActive: true,
+        defaultLtvPercent: 100,
         adminFees: 0,
       });
       const secondCompanyId = await ctx.db.insert("financeCompanies", {
@@ -1880,6 +1885,8 @@ describe("applications logs, expected payment, and finalization guards", () => {
     const applicationId = await asUser.mutation(api.applications.createFromQuote, { orgId, quoteId });
     await asUser.mutation(api.applications.updateStatus, { orgId, applicationId, status: "UNDER_REVIEW" });
     await asApprover.mutation(api.applications.updateStatus, { orgId, applicationId, status: "APPROVED" });
+    await recordFinancedDealEconomics({ orgId, applicationId, asUser, asApprover }, 20000);
+    await recordFirstPaymentForHandover({ verifier: asApprover, api, orgId, applicationId });
     await registerHandover(asUser, api, orgId, applicationId);
     await asUser.mutation(api.applications.registerExpectedPayment, {
       orgId,
@@ -1935,6 +1942,7 @@ async function setupFinalizedFinancedDealWithCheque() {
   await asApprover.mutation(api.applications.updateStatus, { orgId, applicationId, status: "APPROVED" });
   // Before handover, which seals the approved amount.
   await recordFinancedDealEconomics({ orgId, applicationId, asUser, asApprover }, 20000);
+  await recordFirstPaymentForHandover({ verifier: asApprover, api, orgId, applicationId });
   await registerHandover(asUser, api, orgId, applicationId);
   await asUser.mutation(api.applications.registerExpectedPayment, {
     orgId,
@@ -2100,6 +2108,7 @@ async function setupApprovedDealWithCheque(opts: { face?: string; chequeNumber?:
   await asUser.mutation(api.applications.updateStatus, { orgId, applicationId, status: "UNDER_REVIEW" });
   await asApprover.mutation(api.applications.updateStatus, { orgId, applicationId, status: "APPROVED" });
   await recordFinancedDealEconomics({ orgId, applicationId, asUser, asApprover }, 20000);
+  await recordFirstPaymentForHandover({ verifier: asApprover, api, orgId, applicationId });
   await registerHandover(asUser, api, orgId, applicationId);
 
   const registerCheque = (face: string | undefined, chequeNumber: string) =>

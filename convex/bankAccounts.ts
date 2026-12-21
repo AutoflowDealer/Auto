@@ -1,24 +1,21 @@
-import { addBalanceMinor, isUnsafeBalanceError } from "./utils/money";
-/**
- * Phase 41 — Bank Accounts
- *
- * Bank accounts are reference/reconciliation records, not new GL control
- * accounts — there remains exactly one SYSTEM_KEYS.BANK_ACCOUNT control
- * account (see convex/utils/defaultChart.ts). Only one bank account per org
- * may be the reconciliation target; its "book balance" is derived from the
- * GL at query time (see getBookBalance), never posted as a journal entry, so
- * this file never touches the posting engine. `openingBalanceMinor` is
- * reference metadata only.
- */
+// One GL bank control serves every physical bank. The balance reader attributes
+// its journal lines by physical bank; openingBalanceMinor is reference metadata.
 import { v, ConvexError } from "convex/values";
-import { query, MutationCtx, QueryCtx } from "./_generated/server";
+import { query, MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { Doc, Id } from "./_generated/dataModel";
-import { requireTenantAuth } from "./utils/tenancy";
-import { PERMISSIONS } from "./utils/permissions";
-import { SYSTEM_KEYS } from "./utils/defaultChart";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
+import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
+import { AppErrorCode } from "./utils/errors";
+import { runWithIdempotency } from "./utils/idempotency";
+import { postAccountingEvent } from "./accounting/postingEngine";
+import { ensureOpeningSuspenseAccount } from "./accounting/chartAccountsProvision";
+import {
+  bankOpeningEditLock, LATE_BANK_OPENING_EVENT, LATE_BANK_OPENING_SOURCE, LATE_BANK_OPENING_VERSION,
+  lateBankOpeningEventKey, listLateOpeningOffers, planLateBankOpening, refuseLateBankOpening,
+} from "./accounting/lateBankOpening";
 import { computeBankOpeningReconciliation } from "./accounting/bankOpeningReconciliation";
-import { BANK_AGGREGATE_LAYOUT, bankAggregateNamespace, readAttributionRanges, readControlRanges } from "./accounting/bankLineAggregate";
+import { BOOK_BALANCE_READ_BUDGET, computeBankBalances, computeBookBalance } from "./accounting/bankBookBalances";
 
 export const list = query({
   args: { orgId: v.id("organizations") },
@@ -49,8 +46,9 @@ export const create = mutation({
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
     const now = Date.now();
 
-    if (!Number.isFinite(args.openingBalanceMinor) || !Number.isFinite(args.openingBalanceDate)) {
-      throw new ConvexError("Opening balance and date must be valid numbers.");
+    if (!Number.isSafeInteger(args.openingBalanceMinor) || !Number.isSafeInteger(args.openingBalanceDate) ||
+        Math.abs(args.openingBalanceDate) > 8_640_000_000_000_000) {
+      throw new ConvexError("Enter a valid stated bank balance and statement date.");
     }
 
     if (args.isReconciliationTarget) {
@@ -100,6 +98,13 @@ export const update = mutation({
     if (args.openingBalanceDate !== undefined && !Number.isFinite(args.openingBalanceDate)) {
       throw new ConvexError("Opening balance date must be a valid number.");
     }
+    // SCRUM-1012: once an opening line exists for this bank (the organization's opening or its late opening), or while
+    // the organization's opening cannot be proven to exclude it, the stated figure and date are what the ledger was (or
+    // may have been) built on. Re-sending the stored values is not a change.
+    const changesOpening = (args.openingBalanceMinor !== undefined && args.openingBalanceMinor !== account.openingBalanceMinor) ||
+      (args.openingBalanceDate !== undefined && args.openingBalanceDate !== account.openingBalanceDate);
+    const lock = changesOpening ? await bankOpeningEditLock(ctx, args.orgId, args.bankAccountId) : null;
+    if (lock) refuseLateBankOpening(lock);
 
     const patch: Record<string, unknown> = { updatedAt: Date.now() };
     if (args.name !== undefined) patch.name = args.name;
@@ -153,10 +158,13 @@ export const deactivate = mutation({
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
-    const account = await ctx.db.get(args.bankAccountId);
-    if (!account || account.orgId !== args.orgId || account.isDeleted) {
-      throw new ConvexError("Bank account not found in this organization.");
-    }
+    const notFound = "Bank account not found in this organization.";
+    const account = await requireOwnedRow(ctx, args.orgId, "bankAccounts", args.bankAccountId, notFound);
+    if (account.isDeleted) throw new ConvexError(notFound);
+    const reservation = await ctx.db.query("deposits")
+      .withIndex("by_org_refund_bank", q => q.eq("orgId", args.orgId).eq("openingRefundReservation.bankAccountId", account._id))
+      .first();
+    if (reservation) throw new ConvexError("Settle or cancel the opening deposit refunds reserved against this bank account first.");
     await ctx.db.patch(args.bankAccountId, {
       isActive: false,
       isReconciliationTarget: false,
@@ -220,6 +228,9 @@ export const openingReconciliation = query({
       openingLineMinor: v.union(v.number(), v.null()),
       referenceOpeningMinor: v.number(),
       differenceMinor: v.union(v.number(), v.null()),
+      referenceAfterOpening: v.optional(v.literal(true)),
+      referenceNotComparable: v.optional(v.literal(true)),
+      lateOpeningPosted: v.optional(v.literal(true)),
     })),
     controlOpeningMinor: v.union(v.number(), v.null()),
     bankLinesTotalMinor: v.union(v.number(), v.null()),
@@ -240,219 +251,97 @@ export const openingReconciliation = query({
 });
 
 /**
- * Documents one getBookBalance call may read - periods, snapshots, lines and
- * entry lookups together - before it reports BALANCE_HISTORY_INCOMPLETE. A
- * placeholder set well under Convex's per-query read limits; it is not measured
- * on a real deployment, so calibrate it on a preview before relying on it.
+ * SCRUM-1012 (owner ruling 2026-11-26): the banks whose stored opening balance has no opening line yet, each with a
+ * server-computed `canPostLateOpening`. Owner only; every other caller sees nothing, so the screen never offers an
+ * action the server would refuse for the caller's role.
  */
-export const BOOK_BALANCE_READ_BUDGET = 4000;
-
-class ReadBudgetExhausted extends Error {}
-
-/** Missing or inconsistent readiness, history, precision, or accounting period facts. */
-class InconsistentHistory extends Error {}
-
-function chargeDocs(budget: { remaining: number }, count: number): void {
-  if (count > budget.remaining) throw new ReadBudgetExhausted();
-  budget.remaining -= count;
-}
-
-/** An aggregate can be read only after its full control-account history is projected. */
-async function readyBankAggregateNamespace(
-  ctx: QueryCtx,
-  orgId: Id<"organizations">,
-  accountId: Id<"chartOfAccounts">,
-  budget: { remaining: number },
-): Promise<string> {
-  chargeDocs(budget, 1);
-  const org = await ctx.db.get(orgId);
-  if (!org) throw new InconsistentHistory();
-  const resetGeneration = org.financialResetGeneration ?? 0;
-  if ((org.financialResetCompletedGeneration ?? 0) !== resetGeneration) throw new InconsistentHistory();
-  const mappingGeneration = org.bankAggregateMappingGeneration ?? 0;
-  const namespace = bankAggregateNamespace(orgId, resetGeneration, mappingGeneration);
-  const states = await takeWithinBudget(
-    budget,
-    ctx.db.query("bankBalanceAggregateStates").withIndex("by_org", (q) => q.eq("orgId", orgId)),
-  );
-  if (states.length > 1) throw new InconsistentHistory();
-  const state = states[0];
-  if (!state) {
-    // Only a genuinely empty control history may use an empty tree without a
-    // backfill certificate. This is the first-day organization path.
-    chargeDocs(budget, 1);
-    const first = await ctx.db.query("journalLines")
-      .withIndex("by_org_account", (q) => q.eq("orgId", orgId).eq("accountId", accountId))
-      .first();
-    if (first) throw new InconsistentHistory();
-    return namespace;
-  }
-  if (state.status !== "READY" || state.controlAccountId !== accountId ||
-      state.resetGeneration !== resetGeneration || state.mappingGeneration !== mappingGeneration ||
-      state.layout !== BANK_AGGREGATE_LAYOUT ||
-      !Number.isSafeInteger(state.grossAbsMinor)) {
-    throw new InconsistentHistory();
-  }
-  return namespace;
-}
-
-/** Reads at most the remaining budget; one row more proves the budget is exceeded. */
-async function takeWithinBudget<T>(budget: { remaining: number }, query: { take(n: number): Promise<T[]> }): Promise<T[]> {
-  const rows = await query.take(budget.remaining + 1);
-  chargeDocs(budget, rows.length);
-  return rows;
-}
+export const lateOpeningOffers = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.array(v.object({
+    bankAccountId: v.id("bankAccounts"),
+    name: v.string(),
+    currency: v.string(),
+    amountMinor: v.number(),
+    openingBalanceDate: v.number(),
+    canPostLateOpening: v.boolean(),
+    blockedReason: v.optional(v.string()),
+  })),
+  handler: async (ctx, args) => {
+    const { role, membership } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+    if (!isSystemOwnerRole(role) || membership.impersonationGrantId) return [];
+    return await listLateOpeningOffers(ctx, args.orgId);
+  },
+});
 
 /**
- * `resolveSystemAccount(ctx, orgId, SYSTEM_KEYS.BANK_ACCOUNT)` with its read spent
- * from the shared budget (that helper uses an unbounded `.collect()`). The choice
- * is identical: the earliest-created ACTIVE row, a refusal when none is mapped, and
- * a refusal when only inactive rows exist. Keep the two in step.
+ * SCRUM-1012 (owner ruling 2026-11-26): posts the bank's STORED opening balance, once, against Opening suspense
+ * (1900): debit the bank, credit 1900. The caller names only the bank and an identity; the amount, date and currency
+ * are the bank's own and are re-derived by the posting engine. Same authority as `postOpeningBalanceDirect`: an owner
+ * acting as themselves. Not reversible (see `reverseAccountingEvent`).
+ *
+ * `expectedAmountMinor` and `expectedOpeningBalanceDate` are what the screen showed the owner. They are a comparison
+ * only: if another user edited the bank in between, the posting is refused instead of posting a figure the owner did
+ * not confirm. The posted figures still come from the stored bank. They are part of the command fingerprint because
+ * they are the intent that was confirmed: a replay of the same identity with other figures is a different request.
  */
-async function resolveBankControlAccount(
-  ctx: QueryCtx,
-  orgId: Id<"organizations">,
-  budget: { remaining: number }
-): Promise<Id<"chartOfAccounts">> {
-  const systemKey = SYSTEM_KEYS.BANK_ACCOUNT;
-  const accounts = await takeWithinBudget(
-    budget,
-    ctx.db.query("chartOfAccounts").withIndex("by_org_systemKey", (q) => q.eq("orgId", orgId).eq("systemKey", systemKey))
-  );
-  if (accounts.length === 0) {
-    throw new ConvexError(
-      `System account "${systemKey}" is not mapped for this organization. Initialize the chart of accounts first.`
-    );
-  }
-  const active = accounts.filter((a) => a.active);
-  const candidates = active.length > 0 ? active : accounts;
-  // `accounts` is non-empty (checked above), so `candidates` is too and its first row is a valid seed.
-  const account = candidates.reduce((oldest, a) => (a._creationTime < oldest._creationTime ? a : oldest), candidates[0]);
-  if (!account.active) {
-    throw new ConvexError(`System account "${systemKey}" is inactive.`);
-  }
-  return account._id;
-}
-
-/**
- * Bounded book-balance read. Ordinary documents spend one shared read budget;
- * dated control and physical-bank attribution use certified aggregate ranges.
- * Elapsed periods retain authoritative snapshots (ACC-2). An uncertified
- * containing period uses its dated control aggregate. Missing backfill,
- * inconsistent history or exhausted budget withholds the balance.
- */
-export async function computeBookBalance(ctx: QueryCtx, orgId: Id<"organizations">, asOf: number, budgetDocs: number) {
-  if (!Number.isSafeInteger(asOf)) throw new ConvexError("The balance date must be valid.");
-  const budget = { remaining: budgetDocs };
-  let target: Doc<"bankAccounts"> | undefined;
-  try {
-    const accounts = await takeWithinBudget(budget, ctx.db.query("bankAccounts").withIndex("by_org", (q) => q.eq("orgId", orgId)));
-    target = accounts.find((a) => a.isReconciliationTarget && !a.isDeleted);
-    if (!target) return null;
-    const currency = target.currency;
-    const bankChartAccountId = await resolveBankControlAccount(ctx, orgId, budget);
-    const namespace = await readyBankAggregateNamespace(ctx, orgId, bankChartAccountId, budget);
-
-    const periods = await takeWithinBudget(
-      budget,
-      ctx.db.query("accountingPeriods").withIndex("by_org_startDate", (q) => q.eq("orgId", orgId).lte("startDate", asOf))
-    );
-    const snapshotPeriodIds = new Set<string>(periods.filter((p) => p.endDate <= asOf).map((p) => p._id));
-    const containing = periods.find((p) => p.startDate <= asOf && asOf < p.endDate);
-    let containingFromLines = false;
-    if (containing) {
-      containingFromLines = true;
-      if (containing.snapshotFastPathEligible) {
-        chargeDocs(budget, 1);
-        const futureEntry = await ctx.db.query("journalEntries")
-          .withIndex("by_org_period_date", (q) =>
-            q.eq("orgId", orgId).eq("periodId", containing._id).gt("accountingDate", asOf)
-          ).first();
-        if (!futureEntry) {
-          snapshotPeriodIds.add(containing._id);
-          containingFromLines = false;
-        }
+export const postLateOpeningBalance = mutation({
+  args: {
+    orgId: v.id("organizations"), bankAccountId: v.id("bankAccounts"), idempotencyKey: v.string(),
+    expectedAmountMinor: v.number(), expectedOpeningBalanceDate: v.number(),
+  },
+  returns: v.object({ eventId: v.id("accountingEvents"), journalEntryId: v.id("journalEntries") }),
+  handler: async (ctx, args) => {
+    try {
+      const { orgId, bankAccountId, idempotencyKey, expectedAmountMinor, expectedOpeningBalanceDate } = args;
+      const { user, role, membership } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.MANAGE_FINANCE]);
+      if (!isSystemOwnerRole(role) || membership.impersonationGrantId) {
+        refuseLateBankOpening(AppErrorCode.LATE_BANK_OPENING_OWNER_ONLY);
       }
+      return await runWithIdempotency(ctx, {
+        orgId, actorId: user._id, economic: true, operation: "bankAccounts.postLateOpeningBalance", idempotencyKey,
+        fingerprint: JSON.stringify([String(bankAccountId), expectedAmountMinor, expectedOpeningBalanceDate]),
+      }, async () => {
+        const plan = await planLateBankOpening(ctx, orgId, await ctx.db.get(bankAccountId), {
+          amountMinor: expectedAmountMinor, openingBalanceDate: expectedOpeningBalanceDate,
+        });
+        await ensureOpeningSuspenseAccount(ctx, orgId, user._id);
+        const result = await postAccountingEvent(ctx, {
+          orgId, eventType: LATE_BANK_OPENING_EVENT, sourceType: LATE_BANK_OPENING_SOURCE, sourceId: String(bankAccountId),
+          eventVersion: LATE_BANK_OPENING_VERSION, accountingDate: plan.accountingDate, occurredAt: plan.accountingDate,
+          currency: plan.currency, payload: { bankAccountId: String(bankAccountId), amountMinor: plan.amountMinor },
+          actorId: user._id, idempotencyKey: lateBankOpeningEventKey(String(bankAccountId)),
+        });
+        if (!result.eventId || !result.journalEntryId) throw new ConvexError("The opening balance was not posted.");
+        return { eventId: result.eventId, journalEntryId: result.journalEntryId };
+      });
+    } catch (error) {
+      if (error instanceof ConvexError) throw error;
+      console.error("Late bank opening could not be posted", error);
+      throw new ConvexError("The opening balance could not be posted. Please try again later.");
     }
+  },
+});
 
-    // ACC-2: certified elapsed periods (and an eligible containing period)
-    // retain their authoritative GL snapshots. Only an uncertified containing
-    // period takes its control total from posted line aggregates.
-    const snapshots = await takeWithinBudget(
-      budget,
-      ctx.db.query("accountBalanceSnapshots")
-        .withIndex("by_org_account_currency_period_shard", (q) =>
-          q.eq("orgId", orgId).eq("accountId", bankChartAccountId).eq("currency", currency)
-        )
-    );
-    let snapshotDebitMinor = 0;
-    let snapshotCreditMinor = 0;
-    for (const snapshot of snapshots) {
-      if (snapshotPeriodIds.has(snapshot.periodId)) {
-        snapshotDebitMinor = addBalanceMinor(snapshotDebitMinor, snapshot.runningDebitMinor);
-        snapshotCreditMinor = addBalanceMinor(snapshotCreditMinor, snapshot.runningCreditMinor);
-      }
-    }
-    let controlNetMinor = addBalanceMinor(snapshotDebitMinor, -snapshotCreditMinor);
-    if (!Number.isSafeInteger(controlNetMinor)) throw new InconsistentHistory();
-    // Counts detect two equal-and-opposite legacy lines even when their net is
-    // zero. Deactivated or soft-deleted banks still own their historical lines.
-    // One walk per tree: the control ranges together, every bank together.
-    const currentRange = containing && containingFromLines
-      ? [{ fromInclusive: containing.startDate, through: asOf }]
-      : [];
-    const sameCurrency = accounts.filter((bank) => bank.currency === currency);
-    const [controlTotals, attributions] = await Promise.all([
-      readControlRanges(ctx, namespace, bankChartAccountId, currency, [{ through: asOf }, ...currentRange]),
-      readAttributionRanges(ctx, namespace, bankChartAccountId, currency,
-        sameCurrency.map((bank) => ({ bankAccountId: bank._id, range: { through: asOf } }))),
-    ]);
-    const allControl = controlTotals[0];
-    if (currentRange.length > 0) {
-      controlNetMinor = addBalanceMinor(controlNetMinor, controlTotals[1].netMinor);
-      if (!Number.isSafeInteger(controlNetMinor)) throw new InconsistentHistory();
-    }
-    let identifiedCount = 0;
-    let identifiedNetMinor = 0;
-    let targetNetMinor = 0;
-    for (const [index, bank] of sameCurrency.entries()) {
-      const identified = attributions[index];
-      identifiedCount += identified.count;
-      identifiedNetMinor = addBalanceMinor(identifiedNetMinor, identified.netMinor);
-      if (bank._id === target._id) targetNetMinor = identified.netMinor;
-    }
-    const unattributedLineCount = allControl.count - identifiedCount;
-    if (unattributedLineCount < 0 ||
-        !Number.isSafeInteger(identifiedNetMinor) || !Number.isSafeInteger(targetNetMinor)) {
-      throw new InconsistentHistory();
-    }
+const bankBalanceStatus = v.union(
+  v.literal("OK"), v.literal("UNATTRIBUTED_GL_ACTIVITY"), v.literal("BALANCE_HISTORY_INCOMPLETE"),
+);
 
-    const base = { bankAccountId: target._id, name: target.name, currency, asOf };
-    const unmatchedMinor = addBalanceMinor(controlNetMinor, -identifiedNetMinor);
-    if (!Number.isSafeInteger(unmatchedMinor)) throw new InconsistentHistory();
-    if (unmatchedMinor !== 0 || unattributedLineCount > 0) {
-      return {
-        ...base,
-        status: "UNATTRIBUTED_GL_ACTIVITY" as const,
-        balanceMinor: null,
-        unmatchedMinor,
-        unattributedLineCount,
-      };
-    }
-    return { ...base, status: "OK" as const, balanceMinor: targetNetMinor, unmatchedMinor: 0, unattributedLineCount: 0 };
-  } catch (error) {
-    if (!(error instanceof ReadBudgetExhausted || error instanceof InconsistentHistory || isUnsafeBalanceError(error))) {
-      console.error("Bank book balance could not be verified", { orgId, error });
-    }
-    return {
-      bankAccountId: target?._id ?? null,
-      name: target?.name ?? null,
-      currency: target?.currency ?? null,
-      asOf,
-      status: "BALANCE_HISTORY_INCOMPLETE" as const,
-      balanceMinor: null,
-      unmatchedMinor: null,
-      unattributedLineCount: null,
-    };
-  }
-}
+const bankBalanceFields = {
+  bankAccountId: v.union(v.id("bankAccounts"), v.null()),
+  name: v.union(v.string(), v.null()),
+  currency: v.union(v.string(), v.null()),
+  asOf: v.number(),
+  status: bankBalanceStatus,
+  balanceMinor: v.union(v.number(), v.null()),
+  unmatchedMinor: v.union(v.number(), v.null()),
+  unattributedLineCount: v.union(v.number(), v.null()),
+};
+
+export const listBookBalances = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.array(v.object({ ...bankBalanceFields, isDeleted: v.boolean() })),
+  handler: async (ctx, { orgId }) => {
+    await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_FINANCE]);
+    return await computeBankBalances(ctx, orgId, Date.now(), BOOK_BALANCE_READ_BUDGET);
+  },
+});

@@ -1,3 +1,4 @@
+import { confirmCashNoCosts } from "../test-utils/cashCloseoutFixture";
 /**
  * SCRUM-69 / SCRUM-532 — A FINANCE-HELD CAR COMPLETES ONLY THROUGH finalizeDeal.
  *
@@ -18,6 +19,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { convexTestWithComponents, registerHandover } from "../test-utils/convexTest";
 import { expectAppError } from "../test-utils/expectAppError";
+import { financedQuote } from "../test-utils/financedQuoteTerms";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
@@ -149,7 +151,9 @@ async function vehicle(seed: Seed) {
   );
 }
 
-async function quoteFor(seed: Seed, customerId: Id<"customers">, vehicles: Array<Id<"vehicles">>) {
+// SCRUM-455: `financed` makes the quote lender-decided (only a lender rejects; a company-less quote is a cash deal).
+async function quoteFor(seed: Seed, customerId: Id<"customers">, vehicles: Array<Id<"vehicles">>, financed = false) {
+  if (financed) return financedQuote(seed.t, seed.asUser, { orgId: seed.orgId, customerId, vehicleId: vehicles[0], price: PRICE });
   return await seed.asUser.mutation(api.quotes.saveQuote, {
     orgId: seed.orgId,
     customerId,
@@ -270,6 +274,7 @@ async function finalizeDeal(seed: Seed, applicationId: Id<"financeApplications">
     method: "CASH" as const,
     expectedDate: Date.now() + 86_400_000,
   });
+  await confirmCashNoCosts({ salesperson: seed.asUser, approver: seed.asManager, api, orgId: seed.orgId, applicationId });
   return (await seed.asUser.mutation(api.applications.finalizeDeal, {
     idempotencyKey: crypto.randomUUID(),
     orgId: seed.orgId,
@@ -362,8 +367,7 @@ describe("T2 sales.completeFromQuote refuses a car a finance application holds (
     const v = await vehicle(seed);
     const quoteId = await quoteFor(seed, seed.customerA, [v]);
     const applicationId = await applicationIn(seed, quoteId, "PENDING_DOCS");
-    // A stored quote with no mode but a company is the shape that slips past
-    // `completeFromQuote`'s own mode check (it only refuses a non-CASH mode).
+    // A stored quote with no mode but a company is the shape that slips past `completeFromQuote`'s own mode check (it only refuses a non-CASH mode).
     const companyId = await seed.t.run((ctx) =>
       ctx.db.insert("financeCompanies", {
         orgId: seed.orgId,
@@ -392,8 +396,7 @@ describe("T3 sales.completeDraft refuses a stored draft that names the applicati
     const quoteId = await quoteFor(seed, seed.customerA, [v]);
     const applicationId = await applicationIn(seed, quoteId, "APPROVED");
 
-    // `createDraft` never takes a quote (SCRUM-425), so this row can only exist
-    // as legacy data: a PENDING sale carrying valid lineage to the deal.
+    // `createDraft` never takes a quote (SCRUM-425), so this row can only exist as legacy data: a PENDING sale carrying valid lineage to the deal.
     const draftId = await seed.t.run((ctx) =>
       ctx.db.insert("sales", {
         orgId: seed.orgId,
@@ -430,8 +433,7 @@ describe("T4 an application covering several cars holds each of them (Codex D2)"
     const applicationId = await applicationIn(seed, quoteA, "APPROVED");
     const quoteAB = await quoteFor(seed, seed.customerA, [a, b]);
 
-    // `createFromQuote` refuses a multi-vehicle quote, so the second car's
-    // acquisition is written by the SAME acquisition function the real door
+    // `createFromQuote` refuses a multi-vehicle quote, so the second car's acquisition is written by the SAME acquisition function the real door
     // uses, with the FINANCE evidence of the same application, and the
     // application is widened to list both cars.
     await seed.t.run(async (ctx) => {
@@ -490,7 +492,7 @@ describe("T5 controls: what must keep working", () => {
   test.each(["REJECTED", "CANCELLED"] as const)("a %s application no longer holds the car", async (status) => {
     const seed = await seedDealer(`t5-${status}`);
     const v = await vehicle(seed);
-    const quoteId = await quoteFor(seed, seed.customerA, [v]);
+    const quoteId = await quoteFor(seed, seed.customerA, [v], status === "REJECTED");
     const applicationId = await applicationFor(seed, quoteId);
     if (status === "REJECTED") {
       await toUnderReview(seed, applicationId);

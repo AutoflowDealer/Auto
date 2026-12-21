@@ -777,9 +777,9 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
       "Manual journals must post using the declared accounting date, and ordinary posting into a closed accounting period must be rejected.",
     sourceAreas: [
       "convex/financialAudit.ts",
-      "convex/accountingPeriods.ts",
+      "convex/accountingPeriods.ts", "convex/utils/accountingDate.ts",
       "components/accounting/**",
-      // SCRUM-849 / SCRUM-795: the accounting-date swarm mission (attack, oracle and their tests) judges STATE_TRANSITION. It now covers only the refused create door while manual journals are off; the date and closed-period rules are proven by the backend tests below.
+      // SCRUM-849 / SCRUM-795: the accounting-date swarm mission (attack, oracle and their tests) judges STATE_TRANSITION. It now covers only the accepted create door (one pending draft, nothing posted); the date and closed-period rules are proven by the backend tests below.
       "scripts/intelligence/browserSwarmAccountingDate*",
     ],
     profile: profile({ economicImpact: "INDIRECT" }),
@@ -817,7 +817,7 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
       ),
     ]),
     evidenceBoundary:
-      "This exact manual-journal and ordinary-posting period contract is executed. The manual-journal proof (convex/manualJournalAccountingDate.test.ts) runs with the SCRUM-795 pilot switch MOCKED OFF: the shipped pilot build refuses createManualJournal and approveManualJournal (MANUAL_JOURNALS_DISABLED, owner ruling SCRUM-760 c22474/c22479), so this proves the contract that returns when the switch is flipped, not behaviour reachable in the pilot build. Specialized reopen, migration, and opening-balance policies have separate rules and are not implied by this invariant.",
+      "This exact manual-journal and ordinary-posting period contract is executed. The manual-journal proof (convex/manualJournalAccountingDate.test.ts) runs against the shipped build with nothing mocked: manual journals are available (owner ruling SCRUM-1057 c26401, the pilot switch is gone), so this proves behaviour reachable in the pilot build. Specialized reopen, migration, and opening-balance policies have separate rules and are not implied by this invariant.",
   },
   {
     id: "CONS-1",
@@ -894,14 +894,14 @@ export const AUTOFLOW_INVARIANTS: readonly InvariantDefinition[] = [
       "Cancellation, void, return, reopen, or reversal of an economic lifecycle must unwind effects owned by that lifecycle without erasing independent surviving obligations.",
     sourceAreas: [
       "convex/sales.ts",
-      "convex/collections.ts",
+      "convex/collections.ts", "convex/collections/**",
       "convex/financeDealCosts.ts",
-      "convex/commitments.ts",
-      // SCRUM-350: voiding a directly paid deal cost must unwind only that cost's posting (STATE_TRANSITION).
+      "convex/utils/financeDealCosts/**",
+      "convex/utils/handoverFeeProjection.ts",
+      "convex/commitments.ts", "convex/utils/commitments/**", "convex/utils/commitmentWriters.ts",
+      // SCRUM-350 fee-void isolates its posting, shares its dispatcher with ACC-1, and shares seeds with financed and consigned sales.
       "scripts/intelligence/browserSwarmFeeVoid*",
-      // The MONEY_BOUNDARY dispatcher sends STATE_TRANSITION missions to the fee-void scenario (it is also ACC-1's).
       "scripts/intelligence/browserSwarmMoneyBoundaryAttack.ts",
-      // The seed steps this scenario shares with the consignment and financed-sale scenarios (and their test).
       "scripts/intelligence/browserSwarmSeedHelpers*",
     ],
     profile: profile({

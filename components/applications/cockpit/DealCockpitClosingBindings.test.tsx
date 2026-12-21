@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Id } from "../../../convex/_generated/dataModel";
+import type { FunctionReturnType } from "convex/server";
+import type { api } from "@/convex/_generated/api";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { DealCockpit } from "./DealCockpit";
 
@@ -77,6 +79,10 @@ const { queryResults, permissions, mutationCalls } = stubs;
 const ORG = "org1" as Id<"organizations">;
 const APP = "app_1" as Id<"financeApplications">;
 
+// jsdom implements none of the pointer-capture surface Radix Select reaches for (precedent: ApprovalRequestDialog.test.tsx).
+beforeAll(() => void Object.assign(Element.prototype, {
+  hasPointerCapture: () => false, setPointerCapture: () => {}, releasePointerCapture: () => {}, scrollIntoView: () => {},
+}));
 afterEach(() => {
   cleanup();
   queryResults.clear();
@@ -84,7 +90,11 @@ afterEach(() => {
   mutationCalls.clear();
 });
 
-function setupDeal() {
+type RecordedInvoiceFixture = Pick<FunctionReturnType<typeof api.financeDealCosts.listDealCosts>,
+  "legalInvoiceAmountMinor" | "legalInvoiceNumber" | "legalInvoiceDate" | "legalInvoiceIssuedTo" |
+  "legalInvoiceIssuedToOther" | "legalInvoiceIssuedBy" | "legalInvoiceIssuerName" | "legalInvoiceRevision">;
+
+function setupDeal(invoice?: RecordedInvoiceFixture) {
   permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
   permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
@@ -98,6 +108,7 @@ function setupDeal() {
     status: "APPROVED",
     createdAt: Date.UTC(2026, 6, 28),
     updatedAt: Date.UTC(2026, 7, 9),
+    economicsStamp: "v2|7",
     customer: { id: "c1", name: "سامر الخطيب", phone: "0790112233" },
     vehicle: {
       id: "v1",
@@ -166,10 +177,47 @@ function setupDeal() {
     custody: [],
     custodyTruncated: false,
     legalInvoiceAmountMinor: undefined,
+    ...invoice,
   });
 }
 
 describe("DealCockpit closing bindings (TASK-DEAL-04)", () => {
+  test("SCRUM-966 corrects the invoice number from completed handover with the recorded version and other evidence", async () => {
+    const recordedDate = Date.UTC(2026, 9, 1, 11, 17);
+    setupDeal({
+      legalInvoiceAmountMinor: 10_850_000,
+      legalInvoiceNumber: "INV-77",
+      legalInvoiceDate: recordedDate,
+      legalInvoiceIssuedTo: "OTHER",
+      legalInvoiceIssuedToOther: "Fleet office",
+      legalInvoiceIssuedBy: "THIRD_PARTY",
+      legalInvoiceIssuerName: "Original issuer",
+      legalInvoiceRevision: 3,
+    });
+    render(<DealCockpit orgId={ORG} applicationId={APP} stageDeepLink={{ value: "HANDOVER", onChange: vi.fn() }} />);
+
+    const step = within(screen.getByTestId("deal-stage-view"));
+    fireEvent.click(step.getByRole("button", { name: "CorrectRecordedLegalInvoiceAction" }));
+    const dialog = await screen.findByRole("dialog", { name: "RecordLegalInvoice" });
+    const numberInput = within(dialog).getByLabelText(/LegalInvoiceNumber/i);
+    expect(within(dialog).getByDisplayValue("INV-77")).toBe(numberInput);
+    expect(mutationCalls.get("financeDealCosts:recordLegalInvoice")).toBeUndefined();
+    fireEvent.change(numberInput, { target: { value: "INV-78" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /SubmitLegalInvoice/i }));
+    await waitFor(() => expect(mutationCalls.get("financeDealCosts:recordLegalInvoice")).toEqual([
+      expect.objectContaining({
+        legalInvoiceNumber: "INV-78",
+        legalInvoiceDate: recordedDate,
+        issuedTo: "OTHER",
+        issuedToOther: "Fleet office",
+        issuedBy: "THIRD_PARTY",
+        issuerName: "Original issuer",
+        expectedEconomicsStamp: "v2|7",
+        expectedInvoiceRevision: 3,
+      }),
+    ]));
+  });
+
   test("renders Record Legal Invoice trigger and binds recordLegalInvoice mutation", async () => {
     setupDeal();
     render(<DealCockpit orgId={ORG} applicationId={APP} />);
@@ -301,6 +349,38 @@ describe("DealCockpit closing bindings (TASK-DEAL-04)", () => {
     expect(mutationCalls.size).toBe(0);
   });
 
+  test("confirms the exact cash closeout version from the checklist without the disbursement permission", async () => {
+    setupDeal();
+    permissions.delete(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
+    permissions.add(PERMISSIONS.APPROVE_REQUESTS);
+    queryResults.set("applications:getClosingReadiness", {
+      state: "BLOCKED",
+      open: true,
+      moneyWithheld: true,
+      checks: [{ key: "COSTS_CLOSABLE", status: "BLOCKED", reason: null }],
+    });
+    queryResults.set("cashDealCloseout:getNoCostCloseout", {
+      state: "AWAITING_APPROVAL",
+      canDeclare: false,
+      confirmVersion: 7,
+    });
+    stubs.mutationFailures.set("cashDealCloseout:confirmNoCosts", "Private backend detail");
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    const card = await screen.findByTestId("deal-closing-checklist");
+    expect(within(card).queryByRole("button", { name: "CashNoCostDeclare" })).toBeNull();
+    const confirm = within(card).getByRole("button", { name: "CashNoCostConfirm" });
+    fireEvent.click(confirm);
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    expect(within(card).getAllByRole("status").some((status) => status.textContent === "Saving")).toBe(true);
+    expect((await within(card).findByRole("alert")).textContent).toBe("CashNoCostSaveFailed");
+    expect(confirm.hasAttribute("disabled")).toBe(false);
+    expect(within(card).queryByText("Private backend detail")).toBeNull();
+    expect(mutationCalls.get("cashDealCloseout:confirmNoCosts")).toEqual([
+      { orgId: ORG, applicationId: APP, expectedVersion: 7 },
+    ]);
+  });
+
   test("shows a loading line while the readiness read is in flight, never an empty verdict", async () => {
     setupDeal();
     render(<DealCockpit orgId={ORG} applicationId={APP} />);
@@ -308,6 +388,21 @@ describe("DealCockpit closing bindings (TASK-DEAL-04)", () => {
     const card = await screen.findByTestId("deal-closing-checklist");
     expect(within(card).getByTestId("closing-readiness-loading")).toBeTruthy();
     expect(within(card).queryByTestId("closing-readiness")).toBeNull();
+  });
+
+  test("offers narrow cash confirmation without finance application visibility or readiness", async () => {
+    setupDeal();
+    permissions.delete(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
+    permissions.add(PERMISSIONS.APPROVE_REQUESTS);
+    queryResults.set("cashDealCloseout:getNoCostCloseout", {
+      state: "AWAITING_APPROVAL", canDeclare: false, confirmVersion: 9,
+    });
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    fireEvent.click(await screen.findByRole("button", { name: "CashNoCostConfirm" }));
+    await waitFor(() => expect(mutationCalls.get("cashDealCloseout:confirmNoCosts")).toEqual([
+      { orgId: ORG, applicationId: APP, expectedVersion: 9 },
+    ]));
+    expect(screen.queryByTestId("deal-closing-checklist")).toBeNull();
   });
 
   // SCRUM-414 Codex R2: the frontend auto-deploys from main while the Convex
@@ -383,5 +478,122 @@ describe("DealCockpit closing bindings (TASK-DEAL-04)", () => {
 
     const card = await screen.findByTestId("deal-closing-checklist");
     expect(within(card).queryByRole("button", { name: /RecordLegalInvoice/i })).toBeNull();
+  });
+});
+
+// SCRUM-968 PR 3: the salesperson's unpaid-balance approval sits in the closing checklist of a CASH deal, read from
+// cashBalanceViews.cashBalanceApplicationView (view:sales). The promised date is registered through the existing
+// expected-payment dialog (registerExpectedPayment), which a cash application may now use before handover.
+describe("DealCockpit cash balance approval mount (SCRUM-968)", () => {
+  const VIEW = "cashBalanceViews:cashBalanceApplicationView";
+  const cashView = {
+    applicationId: APP, approvalAvailable: true, handedOver: false,
+    terms: { currency: "JOD", invoiceMinor: 10_000_000, appliedMinor: 2_000_000, balanceMinor: 8_000_000 },
+    promisedDate: null, canRequest: true, canCancel: false, latest: null,
+  };
+  // A cash application is one whose quote was CASH at submission (the server's own test in registerExpectedPayment).
+  function setupCashDeal(mode: "CASH" | "MANUAL_FINANCE_COMPANY" = "CASH") {
+    setupDeal();
+    const app = queryResults.get("applications:get") as { quote: Record<string, unknown> };
+    queryResults.set("applications:get", { ...app, quoteModeAtSubmission: mode, quote: { ...app.quote, mode } });
+    queryResults.set(VIEW, cashView);
+  }
+
+  test("a cash deal shows the balance approval in the closing checklist; its promised-date button opens the register dialog", async () => {
+    setupCashDeal();
+    permissions.add(PERMISSIONS.VIEW_SALES);
+    permissions.add(PERMISSIONS.REGISTER_EXPECTED_PAYMENT);
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    const card = await screen.findByTestId("deal-closing-checklist");
+    const panel = within(card).getByRole("region", { name: "CashBalanceTitle" });
+    expect(within(panel).getByText("CashBalancePromisedDateMissing")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "CashBalanceRegisterPromisedDate" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(mutationCalls.size).toBe(0);
+  });
+
+  /** Opens the register form's method list and returns what it offers. */
+  async function offeredPaymentMethods() {
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(within(dialog).getByRole("combobox", { name: "PaymentMethodLabel" }), { key: "Enter", code: "Enter" });
+    return (await screen.findAllByRole("option")).map((option) => option.textContent);
+  }
+
+  // Seat 1 follow-up 15: registerExpectedPayment refuses CHEQUE without a finance company (expectedPayment.ts).
+  test("on a cash deal the register form offers every method except a finance-company cheque", async () => {
+    setupCashDeal();
+    permissions.add(PERMISSIONS.VIEW_SALES);
+    permissions.add(PERMISSIONS.REGISTER_EXPECTED_PAYMENT);
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    const panel = await screen.findByRole("region", { name: "CashBalanceTitle" });
+    fireEvent.click(within(panel).getByRole("button", { name: "CashBalanceRegisterPromisedDate" }));
+    expect(await offeredPaymentMethods()).toEqual(["PaymentMethodCash", "PaymentMethodInternalInstallment", "PaymentMethodBankTransfer"]);
+  });
+
+  test("on a financed deal the same form, opened from the rail, still offers the finance-company cheque", async () => {
+    setupCashDeal("MANUAL_FINANCE_COMPANY");
+    const deal = queryResults.get("dealWorkspace:financedDealCockpit") as { stages: Array<Record<string, string>> };
+    const stages = [...deal.stages.slice(0, 3), { key: "SETTLEMENT", state: "BLOCKED", blocker: "AwaitingSettlement" }];
+    queryResults.set("dealWorkspace:financedDealCockpit", { ...deal, stages });
+    permissions.add(PERMISSIONS.REGISTER_EXPECTED_PAYMENT);
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    fireEvent.click(await screen.findByRole("button", { name: "RegisterExpectedPaymentAction" }));
+    expect(await offeredPaymentMethods()).toEqual(
+      ["PaymentMethodCash", "PaymentMethodInternalInstallment", "PaymentMethodCheque", "PaymentMethodBankTransfer"]);
+  });
+
+  // Seat 1 follow-up 12: while the switch is dark the server's canRequest is false for everyone, so the cockpit passes
+  // create:finance_application to say who could request; only they see the disabled request and its reason.
+  async function renderDarkSwitchPanel() {
+    queryResults.set(VIEW, { ...cashView, approvalAvailable: false, canRequest: false });
+    permissions.add(PERMISSIONS.VIEW_SALES);
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    return screen.findByRole("region", { name: "CashBalanceTitle" });
+  }
+
+  test("switch dark: a caller with create:finance_application sees the disabled request and why", async () => {
+    setupCashDeal();
+    const panel = await renderDarkSwitchPanel();
+    const request = within(panel).getByRole("button", { name: "CashBalanceRequestSubmit" }) as HTMLButtonElement;
+    expect(request.disabled).toBe(true);
+    expect(within(panel).getByText("CashBalanceUnavailable")).toBeTruthy();
+  });
+
+  test("switch dark: a caller without create:finance_application sees no request and no not-available hint", async () => {
+    setupCashDeal();
+    permissions.delete(PERMISSIONS.CREATE_FINANCE_APPLICATION);
+    const panel = await renderDarkSwitchPanel();
+    expect(within(panel).queryByRole("button", { name: "CashBalanceRequestSubmit" })).toBeNull();
+    expect(within(panel).queryByText("CashBalanceUnavailable")).toBeNull();
+  });
+
+  test("without register:expected_payment the panel says the date is missing but offers no register button", async () => {
+    setupCashDeal();
+    permissions.add(PERMISSIONS.VIEW_SALES);
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    const panel = await screen.findByRole("region", { name: "CashBalanceTitle" });
+    expect(within(panel).getByText("CashBalancePromisedDateMissing")).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "CashBalanceRegisterPromisedDate" })).toBeNull();
+  });
+
+  test("a caller without view:sales is not shown the balance approval", async () => {
+    setupCashDeal();
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    await screen.findByTestId("deal-closing-checklist");
+    expect(screen.queryByRole("region", { name: "CashBalanceTitle" })).toBeNull();
+    expect(screen.queryByText("CashBalanceLoading")).toBeNull();
+  });
+
+  test("a financed deal never shows the cash balance approval", async () => {
+    setupCashDeal("MANUAL_FINANCE_COMPANY");
+    permissions.add(PERMISSIONS.VIEW_SALES);
+    render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    await screen.findByTestId("deal-closing-checklist");
+    expect(screen.queryByRole("region", { name: "CashBalanceTitle" })).toBeNull();
   });
 });

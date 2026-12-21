@@ -3,6 +3,8 @@ import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation } from "./functions";
 import { requireTenantAuth, requireOwner, requireOwnedRow } from "./utils/tenancy";
+import { readActiveApplicationDocuments } from "./utils/activeApplicationDocuments";
+import { documentRuleAppliesToDeal, isCashDeal } from "./utils/cashDealApplication";
 import { IN_FLIGHT_FINANCE_STATUSES, SETTLED_FINANCE_STATUSES } from "./utils/financeStatuses";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { checkTenantWriteLimit } from "./rateLimit";
@@ -16,19 +18,6 @@ function hasAnyPermission(role: { permissions: string[]; isSystemOwnerRole?: boo
   return isSystemOwnerRole(role) || permissions.some((permission) => role.permissions.includes(permission));
 }
 
-/**
- * Whether a document rule applies to a deal: an org-wide rule, or one for the
- * deal's own finance company. The SAME predicate `createFromQuote` uses to
- * materialize rows and `assertRequiredApplicationDocumentsComplete` uses to
- * refuse approval — a checklist that counted a different set would name rows
- * the gate ignores, or hide rows the gate demands.
- */
-function ruleAppliesToQuote(
-  rule: Pick<Doc<"companyDocumentRules">, "companyId">,
-  quote: Pick<Doc<"quotes">, "companyId"> | null
-) {
-  return !rule.companyId || rule.companyId === quote?.companyId;
-}
 
 // --- Rules ---
 
@@ -98,7 +87,7 @@ export const removeRule = mutation({
  *
  * SCRUM-421: "applies" is EXACTLY the set
  * `assertRequiredApplicationDocumentsComplete` refuses approval on and
- * `dealCockpit` counts — live rules, through `ruleAppliesToQuote`. The active
+ * `dealCockpit` counts — live rules, through `documentRuleAppliesToDeal` (none on a cash deal). The active
  * checklist (`getForApplication`) and the history (`getHistoryForApplication`)
  * split the stored rows under this one predicate, so no row is in both.
  */
@@ -122,7 +111,8 @@ async function loadApplicationDocumentScope(
 
 /**
  * The org's rules, and the subset that currently applies to this (already
- * tenant-checked) application's deal — through `ruleAppliesToQuote`. The one
+ * tenant-checked) application's deal — through `documentRuleAppliesToDeal`, the one predicate
+ * the approval gate, the intake rows and the cockpit also use (SCRUM-455: it says "none" for a cash deal). The one
  * applicability computation behind the active list, the history split and the
  * active-document command guard below: a row is "active" exactly when its rule
  * is in `applicableById`.
@@ -140,7 +130,8 @@ async function loadApplicableRules(
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .collect();
   const rulesById = new Map(rules.map((rule) => [rule._id, rule]));
-  const applicableRules = rules.filter((rule) => ruleAppliesToQuote(rule, dealQuote));
+  const cashDeal = await isCashDeal(ctx, application);
+  const applicableRules = rules.filter((rule) => documentRuleAppliesToDeal(rule, dealQuote, cashDeal));
   const applicableById = new Map(applicableRules.map((rule) => [rule._id, rule]));
   return { rulesById, applicableRules, applicableById };
 }
@@ -173,7 +164,7 @@ async function assertDocumentRowIsActive(
   doc: Doc<"applicationDocuments">
 ) {
   const { applicableById } = await loadApplicableRules(ctx, orgId, application);
-  if (!applicableById.has(doc.ruleId)) {
+  if (doc.supersededAt !== undefined || !applicableById.has(doc.ruleId)) {
     throw new ConvexError("This document is no longer required for this deal, so it can't be changed.");
   }
 }
@@ -198,7 +189,7 @@ export const getForApplication = query({
      * round 2, S421-R2-3/R2-4). Its file stays reachable, view-only, through
      * `getHistoryForApplication` (round 3, Codex S417-R3-1).
      */
-    const activeDocs = docs.filter((doc) => applicableById.has(doc.ruleId));
+    const activeDocs = docs.filter((doc) => doc.supersededAt === undefined && applicableById.has(doc.ruleId));
 
     const materialized = await Promise.all(
       activeDocs.map(async (doc) => {
@@ -225,7 +216,7 @@ export const getForApplication = query({
      * closed or rejected deal would be a control guaranteed to fail.
      */
     if (!IN_FLIGHT_FINANCE_STATUSES.includes(application.status)) return materialized;
-    const materializedRuleIds = new Set(docs.map((doc) => doc.ruleId));
+    const materializedRuleIds = new Set(activeDocs.map((doc) => doc.ruleId));
     const unmaterialized = applicableRules
       .filter((rule) => !materializedRuleIds.has(rule._id))
       .map((rule) => ({
@@ -268,7 +259,7 @@ export const getHistoryForApplication = query({
 
     const history = await Promise.all(
       docs
-        .filter((doc) => !applicableById.has(doc.ruleId) && doc.fileId !== undefined)
+        .filter((doc) => (doc.supersededAt !== undefined || !applicableById.has(doc.ruleId)) && doc.fileId !== undefined)
         .map(async (doc) => ({
           _id: doc._id,
           ruleId: doc.ruleId,
@@ -333,15 +324,16 @@ export const ensureApplicationDocument = mutation({
       application.quoteId,
       "Application quote not found."
     );
-    if (!ruleAppliesToQuote(rule, quote)) {
+    // SCRUM-455 c26716: a cash buyer owes no documents, so no requirement can be added to a cash deal.
+    if (await isCashDeal(ctx, application)) {
+      throw new ConvexError("A cash deal has no document requirements, so none can be added to it.");
+    }
+    if (!documentRuleAppliesToDeal(rule, quote, false)) {
       throw new ConvexError("This document rule does not apply to this deal's finance company.");
     }
 
-    const rows = await ctx.db
-      .query("applicationDocuments")
-      .withIndex("by_application", (q) => q.eq("applicationId", args.applicationId))
-      .collect();
-    const existing = rows.find((row) => row.ruleId === args.ruleId && row.orgId === args.orgId);
+    const rows = await readActiveApplicationDocuments(ctx, application);
+    const existing = rows.find((row) => row.ruleId === args.ruleId);
     if (existing) return existing._id;
 
     return await ctx.db.insert("applicationDocuments", {
@@ -377,6 +369,7 @@ export const generateUploadUrl = mutation({
       const application = await ctx.db.get(doc.applicationId);
       if (!application || application.orgId !== args.orgId) throw new ConvexError("Application not found");
       assertApplicationDocumentsOpen(application);
+      await assertDocumentRowIsActive(ctx, args.orgId, application, doc);
     }
 
     const statusLimit = await checkTenantWriteLimit(ctx, "upload", args.orgId);

@@ -24,6 +24,7 @@ export const CLOSING_READINESS_CHECK_KEYS = [
   "COSTS_CLOSABLE",
   "HANDOVER_COSTS_PAID",
   "FIRST_PAYMENT_RECORDED",
+  "FIRST_PAYMENT_RECEIVED",
   "LEGAL_INVOICE_RECORDED",
   // SCRUM-420: the financing figures are not flagged for reconciliation review. Appended after LEGAL_INVOICE_RECORDED.
   "FINANCING_RECONCILED",
@@ -31,6 +32,8 @@ export const CLOSING_READINESS_CHECK_KEYS = [
   "CUSTOMER_FINANCE_COMPANY_PAYMENT_CONFIRMED",
   // SCRUM-411 (plan v3): the handover date the sale is recognised on falls in an open accounting period. Appended after the SCRUM-766 check.
   "RECOGNITION_PERIOD_OPEN",
+  // SCRUM-968: a cash deal that closes with an unpaid balance carries a valid balance approval. Appended after the SCRUM-411 check.
+  "CUSTOMER_BALANCE_COVERED",
 ] as const;
 
 export type ClosingReadinessCheckKey = (typeof CLOSING_READINESS_CHECK_KEYS)[number];
@@ -59,6 +62,9 @@ export const CLOSING_READINESS_REASON_PARAMS = {
   CUSTODY_AMOUNT_UNREADABLE: [],
   // COSTS_CLOSABLE
   COSTS_NONE: [],
+  CASH_CLOSEOUT_REQUIRED: [],
+  CASH_CLOSEOUT_ZERO_ONLY: [],
+  CASH_COST_PAYMENT_UNVERIFIED: [],
   COSTS_FOREIGN_CURRENCY: ["count", "currency"],
   COSTS_AMOUNT_UNREADABLE: [],
   COSTS_AWAITING_ACTUAL: ["count"],
@@ -93,6 +99,8 @@ export const CLOSING_READINESS_REASON_PARAMS = {
   HANDOVER_DIRECT_LEDGER_UNVERIFIABLE: [],
   // FIRST_PAYMENT_RECORDED
   FIRST_PAYMENT_MISSING: [],
+  FIRST_PAYMENT_PROOF_MISSING: [],
+  FIRST_PAYMENT_PROOF_UNAVAILABLE: [],
   // SCRUM-629 F-22: the finance company's approval is not on file yet.
   FIRST_PAYMENT_INPUTS_PENDING: [],
   // LEGAL_INVOICE_RECORDED
@@ -105,12 +113,24 @@ export const CLOSING_READINESS_REASON_PARAMS = {
   // RECOGNITION_PERIOD_OPEN (SCRUM-411): the sale is recognised on the handover date.
   RECOGNITION_HANDOVER_PENDING: [],
   RECOGNITION_PERIOD_NOT_OPEN: [],
+  // SCRUM-455: a cash deal's recorded handover is not a real past instant (fractional, negative or in the future).
+  RECOGNITION_HANDOVER_INVALID: [],
   // FINANCING_RECONCILED (SCRUM-420): the deal's financing figures are flagged for a reconciliation review.
   FINANCING_RECONCILIATION_FLAGGED: [],
   // CUSTOMER_FINANCE_COMPANY_PAYMENT_CONFIRMED (SCRUM-766 PR-B): part of what the customer agreed to pay the finance company has no confirmed payment behind it.
   CUSTOMER_FINANCE_COMPANY_PAYMENT_UNCONFIRMED: [],
   // ... and a confirmed payment that belongs to an agreement since withdrawn is on file with nothing accounting for it.
   CUSTOMER_FINANCE_COMPANY_PAYMENT_SUPERSEDED: [],
+  // SCRUM-613: a deal whose approval pays the dealership more than the approved value (an excess) that the
+  // posting leg cannot post; stated by `approvalExcessLeg.ts`, before any write, by the readiness read and every door.
+  EXCESS_SHAPE_UNSUPPORTED: [],
+  EXCESS_FIRST_PAYMENT_UNPROVEN: [],
+  EXCESS_EXCEEDS_HELD_DEPOSIT: [],
+  EXCESS_DIRECT_EXCEEDS_UNFUNDED: [],
+  // CUSTOMER_BALANCE_COVERED (SCRUM-968): the cash deal has an unpaid balance and no valid, unconsumed approval covers it.
+  CUSTOMER_BALANCE_NOT_COVERED: [],
+  // ... and the car has already left, so the payment can no longer be recorded as a deposit (SCRUM-968 PR 2, A5).
+  CUSTOMER_BALANCE_NOT_COVERED_AFTER_HANDOVER: [],
   // A check refused for a reason the evaluator does not classify.
   CHECK_REFUSED: [],
   // No verdict could be formed (`getClosingReadiness.unavailableReason`).

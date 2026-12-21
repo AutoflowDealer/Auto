@@ -17,6 +17,8 @@ import {
 } from "@/components/ui/dialog";
 import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
 import { economicDateInputToMs, economicTodayDateInput, msToDateInput } from "@/lib/dateInput";
+import { evidenceTimeInMs, PaymentEvidenceTimeInput, usePaymentEvidenceClock, type EvidenceTime } from "./PaymentEvidenceTimeInput";
+import { FirstPaymentWherePaidDialog } from "./FirstPaymentWherePaidDialog";
 
 /**
  * SCRUM-766 PR-B - the evidence that the customer paid the finance company.
@@ -36,24 +38,31 @@ import { economicDateInputToMs, economicTodayDateInput, msToDateInput } from "@/
  * against an agreement since withdrawn is listed (it can be taken back) but is
  * marked as not counted.
  */
-export type CustomerFinanceCompanyPayment = {
-  _id: string;
+export type CustomerFinanceCompanyPayment<PaymentId extends string = string> = {
+  _id: PaymentId;
   status: "CONFIRMED" | "VOIDED";
   /** Whether it backs the agreement the deal holds now. */
   agreement: "CURRENT" | "PRIOR";
   amountMinor: number;
   paidAt: number;
   reference: string;
+  kind?: "RECEIPT" | "CONFIRMATION";
   voidReason?: string;
+  canCorrectEvidence?: boolean;
+  lenderReturn?: { reference: string; refundedAt: number };
 };
 
-type CustomerFinanceCompanyPaymentCardProps = {
+type Confirmation = { amountMinor: number; paidAt: number; reference: string };
+type EvidenceKind = "RECEIPT" | "CONFIRMATION";
+export type FirstPaymentConfirmation = Confirmation & { kind: EvidenceKind; verifiedReplacementAgreement?: true };
+
+type CustomerFinanceCompanyPaymentCardProps<PaymentId extends string> = {
   agreedMinor: number;
   confirmedMinor: number;
   /** What is still to be confirmed, as the server stores it. */
   awaitingMinor: number;
   /** `undefined` while the evidence list loads. */
-  payments: ReadonlyArray<CustomerFinanceCompanyPayment> | undefined;
+  payments: ReadonlyArray<CustomerFinanceCompanyPayment<PaymentId>> | undefined;
   /** Finance authority and not the deal's own salesperson. */
   canRecord: boolean;
   closed: boolean;
@@ -61,60 +70,79 @@ type CustomerFinanceCompanyPaymentCardProps = {
   factor: number;
   money: (minor: number) => string;
   t: (key: string) => string;
-  /** Resolve `true` only when the server accepted the command, so a refusal leaves the dialog open. */
-  onConfirm: (values: { amountMinor: number; paidAt: number; reference: string }) => Promise<boolean>;
-  onVoid: (values: { paymentId: string; reason: string }) => Promise<boolean>;
-};
+  onVoid: (values: { paymentId: PaymentId; reason: string }) => Promise<boolean>;
+  onCorrectEvidence?: (payment: CustomerFinanceCompanyPayment<PaymentId>) => void;
+} & (
+  | { firstPayment?: undefined; onConfirm: (values: Confirmation) => Promise<boolean>; onRecordShowroomPayment?: undefined }
+  | {
+    firstPayment: {
+      heldMinor: number; canConfirm: boolean; replacementAgreementStartsAt?: number;
+    } | { heldMinor?: undefined; canConfirm: false; replacementAgreementStartsAt?: undefined };
+    onConfirm: (values: FirstPaymentConfirmation) => Promise<boolean>;
+    /** SCRUM-1018: opens the page's deposit dialog; absent when "Record deposit" is not offered. */
+    onRecordShowroomPayment?: () => void;
+  }
+);
 
 function toMinor(value: string, factor: number): number | null {
   const parsed = parseMajorToMinor(value, Math.round(Math.log10(factor)));
   return parsed.ok && parsed.minor > 0 ? parsed.minor : null;
 }
 
-export function CustomerFinanceCompanyPaymentCard({
-  agreedMinor,
-  confirmedMinor,
-  awaitingMinor,
-  payments,
-  canRecord,
-  closed,
-  factor,
-  money,
-  t,
-  onConfirm,
-  onVoid,
-}: Readonly<CustomerFinanceCompanyPaymentCardProps>) {
+export function CustomerFinanceCompanyPaymentCard<PaymentId extends string>(
+  props: Readonly<CustomerFinanceCompanyPaymentCardProps<PaymentId>>,
+) {
+  const { agreedMinor, confirmedMinor, awaitingMinor, payments, canRecord, closed, firstPayment, factor, money, t, onVoid } = props;
   const [confirming, setConfirming] = useState(false);
-  const [voiding, setVoiding] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState<PaymentId | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [amount, setAmount] = useState("");
-  const [paidOn, setPaidOn] = useState(economicTodayDateInput);
+  const [paidOn, setPaidOn] = useState<EvidenceTime>(() => ({ local: economicTodayDateInput() }));
   const [reference, setReference] = useState("");
+  const [kind, setKind] = useState<EvidenceKind>("RECEIPT");
+  const [verifiedReplacementAgreement, setVerifiedReplacementAgreement] = useState(false);
   const [reason, setReason] = useState("");
+  const [choosingWhere, setChoosingWhere] = useState(false);
+  const replacementAgreementStartsAt = firstPayment?.replacementAgreementStartsAt;
+  const replacementProofRequired = replacementAgreementStartsAt !== undefined;
+  const now = usePaymentEvidenceClock(confirming && replacementProofRequired);
 
   // An earlier agreement's evidence keeps the card on screen so it can be taken back.
   if (agreedMinor <= 0 && (payments ?? []).length === 0) return null;
   const amountMinor = toMinor(amount, factor);
-  const confirmInvalid = amountMinor === null || amountMinor > awaitingMinor || reference.trim() === "" || paidOn === "";
+  const paymentTime = replacementProofRequired ? evidenceTimeInMs(paidOn) : economicDateInputToMs(paidOn.local);
+  const invalidReplacementTime = replacementProofRequired && paidOn.local !== "" &&
+    (!Number.isSafeInteger(paymentTime) || paymentTime < replacementAgreementStartsAt || paymentTime > now);
+  const confirmInvalid = amountMinor === null || amountMinor > awaitingMinor || reference.trim() === "" || paidOn.local === "" || invalidReplacementTime ||
+    (replacementProofRequired && !verifiedReplacementAgreement);
   const offered = canRecord && !closed;
+  const canConfirm = offered && (firstPayment?.canConfirm ?? true);
+  const showBalances = !firstPayment || firstPayment.heldMinor !== undefined;
+  const idPrefix = firstPayment ? "first-payment-proof" : "cust-fc-pay";
 
   const openConfirm = () => {
     setAmount((awaitingMinor / factor).toString());
-    setPaidOn(economicTodayDateInput());
+    setPaidOn({ local: replacementProofRequired ? "" : economicTodayDateInput() });
     setReference("");
+    setKind("RECEIPT");
+    setVerifiedReplacementAgreement(false);
     setConfirming(true);
   };
 
   const submitConfirm = async () => {
-    if (amountMinor === null || confirmInvalid) return;
+    if (amountMinor === null || confirmInvalid || !canConfirm || (replacementProofRequired && paymentTime > Date.now())) return;
     setSubmitting(true);
     try {
-      // UTC midnight of the chosen day: the ledger calendar, never in the future.
-      const recorded = await onConfirm({
+      // Ordinary receipts use a ledger day. A replacement receipt needs its actual timestamp.
+      const values = {
         amountMinor,
-        paidAt: economicDateInputToMs(paidOn),
+        paidAt: paymentTime,
         reference: reference.trim(),
-      });
+      };
+      if (!Number.isSafeInteger(values.paidAt)) return;
+      const recorded = await (props.firstPayment ? props.onConfirm({
+        ...values, kind, ...(replacementProofRequired ? { verifiedReplacementAgreement: true as const } : {}),
+      }) : props.onConfirm(values));
       if (recorded) setConfirming(false);
     } finally {
       setSubmitting(false);
@@ -122,7 +150,7 @@ export function CustomerFinanceCompanyPaymentCard({
   };
 
   const submitVoid = async () => {
-    if (voiding === null || reason.trim() === "") return;
+    if (!offered || voiding === null || reason.trim() === "") return;
     setSubmitting(true);
     try {
       if (await onVoid({ paymentId: voiding, reason: reason.trim() })) {
@@ -135,18 +163,24 @@ export function CustomerFinanceCompanyPaymentCard({
   };
 
   return (
-    <Card data-testid="customer-finance-company-payment-card">
+    <Card data-testid={firstPayment ? "first-payment-evidence-card" : "customer-finance-company-payment-card"}>
       <CardHeader className="pb-2">
-        <CardTitle className="text-base">{t("CustFcPayTitle")}</CardTitle>
+        <CardTitle className="text-base">{t(firstPayment ? "FirstPaymentProofTitle" : "CustFcPayTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        <dl className="grid gap-2 sm:grid-cols-3">
+        {showBalances && <dl className={firstPayment ? "grid gap-2 sm:grid-cols-2" : "grid gap-2 sm:grid-cols-3"}>
           <div>
-            <dt className="text-muted-foreground">{t("CustFcPayAgreed")}</dt>
+            <dt className="text-muted-foreground">{t(firstPayment ? "FirstPaymentProofAgreed" : "CustFcPayAgreed")}</dt>
             <dd className="tabular-nums font-semibold"><bdi>{money(agreedMinor)}</bdi></dd>
           </div>
+          {firstPayment?.heldMinor !== undefined && (
+            <div>
+              <dt className="text-muted-foreground">{t("FirstPaymentProofDealerReceived")}</dt>
+              <dd className="tabular-nums font-semibold"><bdi>{money(firstPayment.heldMinor)}</bdi></dd>
+            </div>
+          )}
           <div>
-            <dt className="text-muted-foreground">{t("CustFcPayConfirmed")}</dt>
+            <dt className="text-muted-foreground">{t(firstPayment ? "FirstPaymentProofDirectConfirmed" : "CustFcPayConfirmed")}</dt>
             <dd className="tabular-nums font-semibold" data-testid="customer-finance-company-confirmed">
               <bdi>{money(confirmedMinor)}</bdi>
             </dd>
@@ -157,10 +191,12 @@ export function CustomerFinanceCompanyPaymentCard({
               <bdi>{money(awaitingMinor)}</bdi>
             </dd>
           </div>
-        </dl>
-        {awaitingMinor > 0 && <p className="text-xs text-muted-foreground">{t("CustFcPayAwaitingNote")}</p>}
+        </dl>}
+        {awaitingMinor > 0 && (
+          <p className="text-xs text-muted-foreground">{t(firstPayment ? "FirstPaymentProofNeeded" : "CustFcPayAwaitingNote")}</p>
+        )}
         {(payments ?? []).some((payment) => payment.status === "CONFIRMED" && payment.agreement === "PRIOR") && (
-          <p className="text-xs text-muted-foreground">{t("CustFcPayPriorNote")}</p>
+          <p className="text-xs text-muted-foreground">{t(firstPayment ? "FirstPaymentProofPriorNote" : "CustFcPayPriorNote")}</p>
         )}
 
         {(payments ?? []).length > 0 && (
@@ -173,27 +209,39 @@ export function CustomerFinanceCompanyPaymentCard({
                   <bdi>{msToDateInput(payment.paidAt)}</bdi>
                   {" · "}
                   <bdi>{payment.reference}</bdi>
+                  {payment.kind && <>{" · "}{t(payment.kind === "RECEIPT" ? "FirstPaymentProofReceipt" : "FirstPaymentProofConfirmation")}</>}
                 </span>
                 {payment.status === "CONFIRMED" && payment.agreement === "PRIOR" && (
                   <span className="text-xs font-medium text-amber-700">{t("CustFcPayPriorAgreement")}</span>
                 )}
                 {payment.status === "VOIDED" ? (
                   <span className="text-xs text-muted-foreground">
-                    {t("CustFcPayVoided")}
+                    {payment.lenderReturn ? <>
+                      {t("FirstPaymentProofReturnedByLender")}{" · "}
+                      <bdi>{payment.lenderReturn.reference}</bdi>{" · "}
+                      <bdi>{msToDateInput(payment.lenderReturn.refundedAt)}</bdi>
+                    </> : t("CustFcPayVoided")}
                     {payment.voidReason ? `: ${payment.voidReason}` : ""}
                   </span>
                 ) : (
                   offered && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setReason("");
-                        setVoiding(payment._id);
-                      }}
-                    >
-                      {t("CustFcPayVoidAction")}
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      {props.onCorrectEvidence && payment.canCorrectEvidence && (
+                        <Button size="sm" variant="outline" onClick={() => props.onCorrectEvidence?.(payment)}>
+                          {t("FirstPaymentCorrectionRequest")}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setReason("");
+                          setVoiding(payment._id);
+                        }}
+                      >
+                        {t("CustFcPayVoidAction")}
+                      </Button>
+                    </div>
                   )
                 )}
               </li>
@@ -201,8 +249,9 @@ export function CustomerFinanceCompanyPaymentCard({
           </ul>
         )}
 
-        {offered && awaitingMinor > 0 && (
-          <Button size="sm" onClick={openConfirm}>
+        {canConfirm && awaitingMinor > 0 && (
+          // A first payment is asked where it was paid before any form opens (SCRUM-1018).
+          <Button size="sm" onClick={firstPayment ? () => setChoosingWhere(true) : openConfirm}>
             {t("CustFcPayConfirmAction")}
           </Button>
         )}
@@ -211,17 +260,47 @@ export function CustomerFinanceCompanyPaymentCard({
         )}
       </CardContent>
 
+      {firstPayment && (
+        <FirstPaymentWherePaidDialog
+          open={choosingWhere}
+          onOpenChange={setChoosingWhere}
+          onShowroom={props.onRecordShowroomPayment && (() => {
+            setChoosingWhere(false);
+            props.onRecordShowroomPayment?.();
+          })}
+          onFinanceCompany={() => {
+            setChoosingWhere(false);
+            openConfirm();
+          }}
+          t={t}
+        />
+      )}
+
       <Dialog open={confirming} onOpenChange={setConfirming}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{t("CustFcPayDialogTitle")}</DialogTitle>
-            <DialogDescription>{t("CustFcPayDialogDesc")}</DialogDescription>
+            <DialogDescription>{t(firstPayment ? "FirstPaymentProofDialogDescription" : "CustFcPayDialogDesc")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            {firstPayment && (
+              <div className="space-y-1.5">
+                <Label htmlFor={`${idPrefix}-kind`}>{t("FirstPaymentProofSource")}</Label>
+                <select
+                  id={`${idPrefix}-kind`}
+                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value === "CONFIRMATION" ? "CONFIRMATION" : "RECEIPT")}
+                >
+                  <option value="RECEIPT">{t("FirstPaymentProofReceipt")}</option>
+                  <option value="CONFIRMATION">{t("FirstPaymentProofConfirmation")}</option>
+                </select>
+              </div>
+            )}
             <div className="space-y-1.5">
-              <Label htmlFor="cust-fc-pay-amount">{t("CustFcPayAmountLabel")}</Label>
+              <Label htmlFor={`${idPrefix}-amount`}>{t("CustFcPayAmountLabel")}</Label>
               <Input
-                id="cust-fc-pay-amount"
+                id={`${idPrefix}-amount`}
                 inputMode="decimal"
                 value={amount}
                 aria-invalid={amountMinor === null || amountMinor > awaitingMinor}
@@ -232,19 +311,21 @@ export function CustomerFinanceCompanyPaymentCard({
               </p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="cust-fc-pay-date">{t("CustFcPayDateLabel")}</Label>
-              <Input
-                id="cust-fc-pay-date"
-                type="date"
-                max={economicTodayDateInput()}
-                value={paidOn}
-                onChange={(event) => setPaidOn(event.target.value)}
-              />
+              <Label htmlFor={`${idPrefix}-date`}>{t("CustFcPayDateLabel")}</Label>
+              {replacementProofRequired ? <PaymentEvidenceTimeInput id={`${idPrefix}-date`} value={paidOn} onChange={setPaidOn}
+                invalid={invalidReplacementTime} errorText={t("FirstPaymentProofReplacementTimeInvalid")} t={t} />
+                : <Input id={`${idPrefix}-date`} type="date" max={economicTodayDateInput()} value={paidOn.local}
+                  onChange={(event) => setPaidOn({ local: event.target.value })} />}
             </div>
+            {replacementProofRequired && <Label className="flex items-start gap-2">
+              <input type="checkbox" checked={verifiedReplacementAgreement}
+                onChange={(event) => setVerifiedReplacementAgreement(event.target.checked)} />
+              {t("FirstPaymentProofVerifyReplacementAgreement")}
+            </Label>}
             <div className="space-y-1.5">
-              <Label htmlFor="cust-fc-pay-reference">{t("CustFcPayReferenceLabel")}</Label>
+              <Label htmlFor={`${idPrefix}-reference`}>{t("CustFcPayReferenceLabel")}</Label>
               <Input
-                id="cust-fc-pay-reference"
+                id={`${idPrefix}-reference`}
                 value={reference}
                 aria-invalid={reference.trim() === ""}
                 onChange={(event) => setReference(event.target.value)}
@@ -255,7 +336,7 @@ export function CustomerFinanceCompanyPaymentCard({
             <Button variant="outline" onClick={() => setConfirming(false)}>
               {t("Cancel")}
             </Button>
-            <Button disabled={confirmInvalid || submitting} onClick={submitConfirm}>
+            <Button disabled={!canConfirm || confirmInvalid || submitting} onClick={submitConfirm}>
               {submitting && <Loader2 className="h-4 w-4 animate-spin me-2" />}
               {t("CustFcPayConfirmAction")}
             </Button>
@@ -267,12 +348,12 @@ export function CustomerFinanceCompanyPaymentCard({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>{t("CustFcPayVoidTitle")}</DialogTitle>
-            <DialogDescription>{t("CustFcPayVoidDesc")}</DialogDescription>
+            <DialogDescription>{t(firstPayment ? "FirstPaymentProofVoidDescription" : "CustFcPayVoidDesc")}</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label htmlFor="cust-fc-pay-void-reason">{t("CustFcPayVoidReasonLabel")}</Label>
+            <Label htmlFor={`${idPrefix}-void-reason`}>{t("CustFcPayVoidReasonLabel")}</Label>
             <Textarea
-              id="cust-fc-pay-void-reason"
+              id={`${idPrefix}-void-reason`}
               rows={3}
               value={reason}
               aria-invalid={reason.trim() === ""}

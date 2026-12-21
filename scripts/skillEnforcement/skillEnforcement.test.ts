@@ -14,7 +14,8 @@ import { parse } from "yaml";
 import { decide, gitExecutable, gitSteps, run, stepsFor } from "./skillGate.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { refresh } from "./refreshPrSkillEvidence.mjs";
-import { evaluate, isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
+import { isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
+import { fillSigned as fill, SEAT2_REVIEW_URL, SEAT2_UUID, signedEvaluate as evaluate } from "./skillEvidenceFixtures";
 
 let n = 0;
 const skillCall = (skill: string, isError = false) => {
@@ -434,36 +435,6 @@ describe("decide (hook)", () => {
   });
 });
 
-const fill = (over: Record<string, string> = {}) => {
-  const base: Record<string, string> = {
-    "Skills run": "tdd, blast-radius, two-axis-review, engineering-principles, technical-writing, unslop",
-    "Seat 1 session": "https://claude.ai/code/session_SEAT1abc",
-    "Seat 1 model": "claude-opus-5-5",
-    "Seat 1 SHA": "abc1234",
-    "Seat 2 model": "gpt-6-sol",
-    "Seat 2 effort": "medium",
-    "Seat 2 SHA": "abc1234",
-    ...over,
-  };
-  return `intro\nhttps://claude.ai/code/session_IMPL999\n\n## Skill evidence
-- Skills run: ${base["Skills run"]}
-- Red run:
-\`\`\`
-FAIL convex/sales.test.ts > refuses X
-AssertionError: expected 5 to be 0
-\`\`\`
-- /simplify output:
-\`\`\`
-Reviewed abc1234 for reuse, simplification and efficiency: no changes needed
-\`\`\`
-- Seat 1 session: ${base["Seat 1 session"]}
-- Seat 1 model: ${base["Seat 1 model"]}
-- Seat 1 SHA: ${base["Seat 1 SHA"]}
-- Seat 2 model: ${base["Seat 2 model"]}
-- Seat 2 effort: ${base["Seat 2 effort"]}
-- Seat 2 SHA: ${base["Seat 2 SHA"]}
-`;
-};
 const money = ["convex/sales.ts", "convex/sales.test.ts"];
 const testsOnly = ["convex/sales.test.ts", "docs/notes.md"];
 
@@ -495,7 +466,7 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
     `Local Claude session: ${session}\nLocal Claude model: claude-opus-5-5\n` +
     `Local Claude effort: high\nLocal Claude SHA: ${sha}\n` +
     `Local Claude verdict: CERTIFY\nSigned: Claude Seat 1\n`;
-  const api = (options: { body?: string; report?: string; association?: string; issue?: string; status?: number; head?: string } = {}) =>
+  const api = (options: { body?: string; report?: string; association?: string; issue?: string; status?: number; head?: string; prCommits?: number } = {}) =>
     (async (url: string) => {
       const u = String(url);
       if (u.endsWith("/issues/comments/123")) return {
@@ -503,9 +474,12 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
         json: async () => ({ html_url: reviewUrl, issue_url: options.issue ?? "https://api.github.com/repos/o/r/issues/7",
           author_association: options.association ?? "OWNER", body: options.report ?? report() }),
       } as Response;
+      if (u.endsWith("/issues/comments/124")) return { ok: true, status: 200, json: async () => ({ html_url: SEAT2_REVIEW_URL,
+        issue_url: "https://api.github.com/repos/o/r/issues/7", author_association: "OWNER", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+        body: `Local Codex session: ${SEAT2_UUID}\nLocal Codex model: gpt-6-sol\nLocal Codex effort: medium\nLocal Codex SHA: ${options.head ?? sha}\nLocal Codex verdict: CERTIFY\nSigned: Codex Seat 2` }) } as Response;
       const json = u.includes("/files") ? money.map((filename) => ({ filename })) :
-        u.includes("/commits") ? [{ sha }, { sha: "b".repeat(40) }, { sha: "abc1234ffff" }] :
-          { state: "open", body: options.body ?? body(), head: { sha: options.head ?? sha } };
+        u.includes("/commits") ? [sha, "b".repeat(40), "c".repeat(40)].map((s) => ({ sha: s, commit: { message: "Implement the change" } })) :
+          { state: "open", body: options.body ?? body(), head: { sha: options.head ?? sha }, changed_files: money.length, commits: options.prCommits ?? 3 };
       return { ok: true, status: 200, json: async () => json } as Response;
     }) as typeof fetch;
   const env = { REPO: "o/r", PR_NUMBER: "7", GH_TOKEN: "test" };
@@ -551,10 +525,11 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
   test("a consistent older own-PR review requires the head when carry evidence is unavailable", async () => {
     const prior = "b".repeat(40);
     const result = await check(env, api({ body: body().replace(`Seat 1 SHA: ${sha}`, `Seat 1 SHA: ${prior}`),
-      report: report().replace(sha, prior) }));
+      report: report().replace(sha, prior), prCommits: 99 }));
     expect(result.exitCode).toBe(1);
     expect(result.lines.filter((text) => text.startsWith("- "))).toEqual([
       "- Local review must certify the full current PR head SHA. Carry refused: PR commit list is incomplete or at the 250-commit limit.",
+      "- Complete PR commit history is required to check review independence.",
     ]);
   });
   test.each(["BLOCK", "deleted"])("revoking a green report to %s publishes a failing check on that PR head", async (revocation) => {
@@ -578,8 +553,37 @@ describe("verified local Claude evidence (SCRUM-760)", () => {
     expect(writes[2]).toMatchObject({ name: "skill-evidence", head_sha: sha, status: "in_progress" });
     expect(writes[3]).toMatchObject({ status: "completed", conclusion: "failure" });
   });
+  test.each([429, 403])("preserves a rate limit during Opus carry (%s)", async (status) => {
+    const prior = "b".repeat(40);
+    const original = api({ body: body().replace(`Seat 1 SHA: ${sha}`, `Seat 1 SHA: ${prior}`),
+      report: report().replace(sha, prior) });
+    const writes: string[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      if (init?.method) {
+        writes.push(init.method);
+        return { ok: true, json: async () => ({ id: 42 }) } as Response;
+      }
+      const endpoint = String(url);
+      if (endpoint.includes("/compare/") || endpoint.includes("/git/commits/")) {
+        return { ok: false, status, headers: new Headers(status === 429
+          ? { "retry-after": "30" } : {}),
+          json: async () => ({ message: "You have exceeded a secondary rate limit." }) } as Response;
+      }
+      if (endpoint.endsWith("/pulls/7")) {
+        const pr = await (await original(url)).json();
+        return { ok: true, json: async () => ({ ...pr, commits: 2,
+          base: { ref: "main", repo: { full_name: "o/r" }, sha: "c".repeat(40) } }) } as Response;
+      }
+      if (endpoint.includes("/pulls/7/commits")) {
+        return { ok: true, json: async () => [{ sha: prior }, { sha }] } as Response;
+      }
+      return original(url);
+    }) as typeof fetch;
+    await expect(refresh({ ...env, COMMENT_ID: "123" }, fetchImpl)).rejects.toThrow(String(status));
+    expect(writes).toEqual(["POST"]);
+  });
   test("an unrelated comment does not replace the head's evidence result", async () => {
-    expect(await refresh({ ...env, COMMENT_ID: "124" }, api())).toEqual({ refreshed: false });
+    expect(await refresh({ ...env, COMMENT_ID: "999" }, api())).toEqual({ refreshed: false });
   });
   test("a successful check of a newer head cannot approve the earlier head", async () => {
     const newer = "b".repeat(40);
@@ -617,9 +621,9 @@ describe("evaluate (PR check)", () => {
   });
   test.each([
     ["Seat 1 is the implementer session", { "Seat 1 session": "https://claude.ai/code/session_IMPL999" }, "separate session"],
-    ["Seat 1 not Opus 5.5", { "Seat 1 model": "claude-sonnet-5-5" }, "Opus 5.5"],
-    ["Seat 2 high effort", { "Seat 2 effort": "high" }, "low or medium"],
-    ["Seat 2 wrong model", { "Seat 2 model": "gpt-5" }, "gpt-6-sol or gpt-6.1-sol"],
+    ["Seat 1 and Seat 2 on the same model", { "Seat 1 model": "claude-opus-5-5-20261201", "Seat 2 model": "claude-opus-5-5" }, "two different models"],
+    ["Seat 2 effort above high", { "Seat 2 effort": "xhigh" }, "never above high"],
+    ["Seat 2 model unusable", { "Seat 2 model": "<model>" }, "must name the reviewing model"],
     ["skill missing", { "Skills run": "tdd" }, "blast-radius"],
   ])("rejects: %s", async (_n, over, frag) => {
     const r = await evaluate({ body: fill(over), files: money });
@@ -662,16 +666,13 @@ describe("evaluate (PR check)", () => {
     expect(r.problems.join("\n")).toContain("Red run");
   });
   test.each([
-    ["Seat 1 model", "not-opus-5.5"],
-    ["Seat 1 model", "opus-5.5-mini"],
+    ["Seat 1 model", "<model>"],
+    ["Seat 1 model", "bad;model"],
     ["Seat 2 effort", "medium-high"],
-    ["Seat 2 model", "gpt-6-sol-pro"],
-    ["Seat 2 model", "gpt-6.1-sol-pro"],
-    ["Seat 2 model", "gpt-6.2-sol"],
-    ["Seat 2 model", "gpt-6.10-sol"],
-    ["Seat 2 model", "gpt-6.1sol"],
-    ["Seat 2 model", "gpt-61-sol"],
-    ["Seat 2 model", "gpt-6x1-sol"],
+    ["Seat 2 effort", "max"],
+    ["Seat 2 model", "bad;model"],
+    ["Seat 2 model", "n/a"],
+    ["Seat 2 model", "x".repeat(81)],
   ])("%s %j is rejected", async (label, value) => {
     expect((await evaluate({ body: fill({ [label]: value }), files: money })).ok).toBe(false);
   });
@@ -702,7 +703,7 @@ describe("evaluate (PR check)", () => {
   });
   describe("no behaviour change form", () => {
     const noChange = (over: Record<string, string> = {}) =>
-      fill({ "Seat 1 SHA": "abc1234 no behaviour change", "Seat 2 SHA": "abc1234 no behaviour change", ...over }).replace(
+      fill({ "Seat 1 SHA": `${"a".repeat(40)} no behaviour change`, "Seat 2 SHA": `${"a".repeat(40)} no behaviour change`, ...over }).replace(
         /- Red run:\n```\n[\s\S]*?\n```\n/,
         "- Red run: No behaviour change: comment and rename only, nothing observable differs\n",
       );
@@ -932,11 +933,14 @@ describe("check (CI entry)", () => {
   const env = { REPO: "o/r", PR_NUMBER: "7", GH_TOKEN: "t" };
   const api = (body: string, files: string[], commits: string[]) => async (url: string) => {
     const u = String(url);
+    if (u.endsWith("/issues/comments/124")) return { ok: true, status: 200, json: async () => ({ html_url: SEAT2_REVIEW_URL,
+      issue_url: "https://api.github.com/repos/o/r/issues/7", author_association: "OWNER", created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z",
+      body: `Local Codex session: ${SEAT2_UUID}\nLocal Codex model: gpt-6-sol\nLocal Codex effort: medium\nLocal Codex SHA: ${"a".repeat(40)}\nLocal Codex verdict: CERTIFY\nSigned: Codex Seat 2` }) } as Response;
     const json = u.includes("/files")
       ? files.map((filename) => ({ filename }))
       : u.includes("/commits")
-        ? commits.map((sha) => ({ sha }))
-        : { body, head: { sha: "abc1234567890" } };
+        ? commits.map((sha) => ({ sha, commit: { message: "Implement the change" } }))
+        : { body, head: { sha: "a".repeat(40) }, changed_files: files.length, commits: commits.length };
     return { ok: true, status: 200, json: async () => json } as Response;
   };
   test("rejects bad environment", async () => {
@@ -953,11 +957,11 @@ describe("check (CI entry)", () => {
     expect(r.lines.join("\n")).toContain("## Skill evidence");
   });
   test("passes with a filled section whose SHAs belong to the PR", async () => {
-    const r = await check(env, api(fill(), money, ["abc1234ffff"]) as typeof fetch);
+    const r = await check(env, api(fill(), money, ["c".repeat(40)]) as typeof fetch);
     expect(r.lines[0]).toBe("skill-evidence: section present and consistent.");
   });
   test("success and failure output say plainly that only form is verified", async () => {
-    const ok = await check(env, api(fill(), ["convex/sales.ts", "convex/sales.test.ts"], ["abc1234ffff"]) as typeof fetch);
+    const ok = await check(env, api(fill(), ["convex/sales.ts", "convex/sales.test.ts"], ["c".repeat(40)]) as typeof fetch);
     expect(ok.lines.join("\n")).toMatch(/verifies form only/);
     expect(ok.lines.join("\n")).toMatch(/signed PR comments/);
     const bad = await check(env, api("nothing", ["convex/sales.ts"], []) as typeof fetch);
@@ -968,7 +972,7 @@ describe("check (CI entry)", () => {
       const u = String(url);
       const page = Number(new URL(u).searchParams.get("page") ?? 1);
       const rows = Math.max(0, Math.min(100, total - (page - 1) * 100));
-      const json = u.includes("/files") ? Array.from({ length: rows }, (_, i) => ({ filename: `d${page}-${i}.md` })) : u.includes("/commits") ? [] : { body: "", head: { sha: "abc1234" } };
+      const json = u.includes("/files") ? Array.from({ length: rows }, (_, i) => ({ filename: `d${page}-${i}.md` })) : u.includes("/commits") ? [] : { body: "", head: { sha: "abc1234" }, changed_files: total };
       return { ok: true, status: 200, json: async () => json };
     }) as unknown as typeof fetch;
     expect((await check(env, paged(3000))).exitCode).toBe(0);

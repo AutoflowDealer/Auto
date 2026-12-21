@@ -16,7 +16,8 @@
  * Evidence boundary: convex-test only - repository behaviour, not the Convex
  * runtime and not production data.
  */
-import { convexTestWithComponents, registerHandover, recordReconciledZeroCost } from "../test-utils/convexTest";
+import { convexTestWithComponents, registerHandover, recordReconciledZeroCost, legacyFinancingMinor } from "../test-utils/convexTest";
+import { recordFirstPaymentForHandover } from "../test-utils/firstPaymentEvidenceFixture";
 import { expectFinancedSaleRequiresDeal } from "../test-utils/financedSaleRequiresDeal";
 import { payForwardBeforeFinalize } from "../test-utils/financedDealFixture";
 import { describe, expect, test, vi } from "vitest";
@@ -143,12 +144,13 @@ type Seeded = Awaited<ReturnType<typeof seedDealership>>;
 /** The finishing steps every finalizable deal shares. */
 async function finishDeal(s: Seeded, applicationId: Id<"financeApplications">, firstPaymentMinor: number) {
   // No legal invoice (SCRUM-411): the server derives the consideration (approved + customer gap).
+  await s.t.run((ctx) => ctx.db.patch(applicationId, { customerFirstPaymentMinor: firstPaymentMinor }));
+  await recordFirstPaymentForHandover({ verifier: s.approver, api, orgId: s.orgId, applicationId });
   await registerHandover(s.as, api, s.orgId, applicationId);
   await s.as.mutation(api.applications.registerExpectedPayment, {
     orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
   });
   await recordReconciledZeroCost(s.as, api, s.orgId, applicationId);
-  await s.t.run((ctx) => ctx.db.patch(applicationId, { customerFirstPaymentMinor: firstPaymentMinor }));
 }
 
 /**
@@ -170,7 +172,7 @@ async function readyConfiguredDeal(s: Seeded, o: { price: number; g: number; c: 
     orgId: s.orgId, applicationId, submittedQuotationMinor: o.g, source: "MANUAL_ENTRY",
   });
   await s.approver.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    orgId: s.orgId, applicationId, approvedAmountMinor: o.g, basis: "MANUAL", notes: "Approved.",
+    orgId: s.orgId, applicationId, approvedAmountMinor: o.g, approvedFinancingAmountMinor: legacyFinancingMinor(o.g, 85), basis: "MANUAL", notes: "Approved.",
   });
   await finishDeal(s, applicationId, o.first);
   await s.t.run((ctx) => ctx.db.patch(applicationId, {
@@ -185,7 +187,7 @@ async function readyConfiguredDeal(s: Seeded, o: { price: number; g: number; c: 
 async function readyManualDeal(s: Seeded, o: { price: number; g: number; sends: number; h: number }) {
   const quoteId = await s.as.mutation(api.quotes.saveQuote, {
     orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId,
-    vehiclePrice: o.price, downPayment: 0, termMonths: 48,
+    vehiclePrice: o.price, downPayment: o.h / SCALE, termMonths: 48,
     mode: "MANUAL_FINANCE_COMPANY", manualProviderName: "Other finance option",
     manualAdminFees: 0, manualProfitRate: 5,
   });
@@ -196,16 +198,13 @@ async function readyManualDeal(s: Seeded, o: { price: number; g: number; sends: 
     orgId: s.orgId, applicationId, approvedAmountMinor: o.g, financierName: "Al-Ameen Islamic Finance",
     dealerSendsMinor: o.sends,
   });
-  await finishDeal(s, applicationId, o.h);
   if (o.h > 0) {
-    await s.t.run(async (ctx) => {
-      await ctx.db.insert("deposits", {
-        orgId: s.orgId, vehicleId: s.vehicleId, customerId: s.customerId, quoteId,
-        amount: o.h / SCALE, amountMinor: o.h, currency: "JOD", method: "CASH", status: "HELD", holdActive: true,
-        createdBy: s.userId, createdAt: Date.now(),
-      } as never);
+    await s.as.mutation(api.deposits.create, {
+      orgId: s.orgId, quoteId, amount: o.h / SCALE, method: "CASH",
+      idempotencyKey: `commission-fixture-deposit-${applicationId}`,
     });
   }
+  await finishDeal(s, applicationId, o.h);
   return { applicationId, quoteId };
 }
 
