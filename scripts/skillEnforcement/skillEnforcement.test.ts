@@ -4,7 +4,7 @@
  * passes, or always blocks, turns a test red.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
+import { classifyPaths, requiredSkills } from "./policy.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,16 +16,7 @@ import { check } from "./checkPrSkillEvidence.mjs";
 import { refresh } from "./refreshPrSkillEvidence.mjs";
 import { isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
 import { fillSigned as fill, SEAT2_REVIEW_URL, SEAT2_UUID, signedEvaluate as evaluate } from "./skillEvidenceFixtures";
-
-let n = 0;
-const skillCall = (skill: string, isError = false) => {
-  const id = `toolu_${++n}`;
-  return [
-    JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Skill", input: { skill } }] } }),
-    JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: "ok" }] } }),
-  ].join("\n");
-};
-const transcript = (...skills: string[]) => skills.map((s) => skillCall(s)).join("\n");
+import { transcript } from "./skillTranscriptFixtures";
 
 describe("classifyPaths", () => {
   test("money, permission and gate paths are sensitive", () => {
@@ -54,31 +45,6 @@ describe("classifyPaths", () => {
     expect(c.sensitive).toHaveLength(10);
     expect(c.sensitive).not.toContain("convex/_generated/api.d.ts");
     expect(c.gate).toEqual([]);
-  });
-});
-
-describe("invokedSkills", () => {
-  test("counts successful Skill calls, strips namespaces, and typed commands", () => {
-    const text =
-      transcript("tdd", "plugin:blast-radius") +
-      "\n" +
-      JSON.stringify({ type: "user", message: { role: "user", content: "<command-name>/unslop</command-name>" } });
-    expect([...invokedSkills(text)].sort()).toEqual(["blast-radius", "tdd", "unslop"]);
-  });
-  test("a Skill call that errored (unknown skill) does not count", () => {
-    expect(invokedSkills(skillCall("tdd", true)).size).toBe(0);
-  });
-  test("a call with no result does not count", () => {
-    const only = skillCall("tdd").split("\n")[0];
-    expect(invokedSkills(only).size).toBe(0);
-  });
-  test("assistant prose naming a skill or writing the command marker counts for nothing", () => {
-    const text = [
-      JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "I ran tdd <command-name>/tdd</command-name>" }] } }),
-      JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "<command-name>/blast-radius</command-name>" }] } }),
-      "not json",
-    ].join("\n");
-    expect(invokedSkills(text).size).toBe(0);
   });
 });
 
@@ -419,6 +385,11 @@ describe("decide (hook)", () => {
     expect(
       decide(push("convex/sales.ts"), transcript("tdd", "blast-radius")),
     ).toBeNull();
+  });
+  test("the plugin tdd does not unblock a money push (SCRUM-934)", () => {
+    const msg = decide(push("convex/sales.ts"), transcript("mattpocock-skills:tdd", "blast-radius"));
+    expect(msg).toContain("tdd (money/permission code changed");
+    expect(msg).not.toContain("blast-radius (");
   });
   test("a gate-only change needs blast-radius but not tdd", () => {
     expect(decide(push(".github/workflows/x.yml"), transcript())).toContain("blast-radius");

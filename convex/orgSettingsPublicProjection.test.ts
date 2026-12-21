@@ -47,6 +47,7 @@ const SERVER_ONLY_VALUES = {
   instagramSmartReplyEnabled: true,
   facebookSmartReplyEnabled: true,
   smartReplyDefaultLocale: "ar" as const,
+  ads: { usdRate: SENTINEL("ads"), targetMaximumMinor: 250_000, targetCurrency: "AED", aiSummaryEnabled: true },
 } satisfies Partial<Doc<"orgSettings">>;
 
 /** A value for every public field except `orgId` (seeded separately) and the two that need a real foreign id. */

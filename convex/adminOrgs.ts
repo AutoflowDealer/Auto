@@ -14,25 +14,12 @@ import { toPublicOrgSettings } from "./utils/orgSettingsProjection";
 import { ensureRegistryState } from "./utils/supplierRegistry";
 import { detachQuoteDealBatch } from "./utils/quotedCommercialDeal";
 import { FINANCE_EVIDENCE_DELETION_STEPS, PRE_DRAIN_TABLES } from "./utils/orgResetReferences";
-import { deletionRequestStatusValidator } from "./utils/orgDeletionStatus";
+import { deletionRequestStatusValidator, type DeletionStep, type OrgScopedDeletionStep } from "./utils/orgDeletionStatus";
 import { countDeletedRows, type DeletedCounts, mergeDeletedCounts } from "./utils/orgDeletionCounts";
 import { addStorageCount, deleteStorageIds } from "./utils/orgDeletionStorage";
 import { ORG_DELETION_BATCH_SIZE, deleteDmConversationBatch, deleteLiveChatThreadBatch } from "./utils/orgDeletionChatBatches";
 
-
 type DeletionRequestStatus = Doc<"organizationDeletionRequests">["status"];
-type OrgScopedDeletionStep = { kind: "orgRows"; table: TableNames; index: string };
-type StorageDeletionStep =
-  | { kind: "vehiclesWithStorage" }
-  | { kind: "vehicleEditsWithStorage" }
-  | { kind: "applicationDocumentsWithStorage" }
-  | { kind: "financeAppraisalsWithStorage" }
-  | { kind: "financeDealFeesWithStorage" }
-  | { kind: "vehicleOwnershipConversionsWithStorage" }
-  | { kind: "orgSettingsWithStorage" }
-  | { kind: "socialPostsWithStorage" };
-type SpecialDeletionStep = StorageDeletionStep | { kind: "dmConversations" } | { kind: "liveChatThreads" } | { kind: "retainTaskAlarmHistory" };
-type DeletionStep = OrgScopedDeletionStep | SpecialDeletionStep;
 const PRE_DRAIN_STEPS: readonly OrgScopedDeletionStep[] = [
   ...PRE_DRAIN_TABLES.map((table): OrgScopedDeletionStep => ({ kind: "orgRows", table, index: "by_org" })),
   ...FINANCE_EVIDENCE_DELETION_STEPS,
@@ -272,6 +259,10 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "cashSaleBalanceApprovals", index: "by_org" },
   // SCRUM-1068: set-off requests, also drained first (FINANCE_EVIDENCE_DELETION_STEPS); the order is pinned, so the manifest entry sits here.
   { kind: "orgRows", table: "financeCompanyForwardSetOffRequests", index: "by_org_application_status" },
+  // SCRUM-1171: ads dashboard data, deleted with the org (insights first, then campaigns, then accounts); appended before the retention marker because the order is pinned.
+  { kind: "orgRows", table: "adInsightsDaily", index: "by_org" },
+  { kind: "orgRows", table: "adCampaigns", index: "by_org" },
+  { kind: "orgRows", table: "metaAdAccounts", index: "by_org" },
   // Keep the last step as a retention marker. Task alarm delivery history must survive org deletion.
   { kind: "retainTaskAlarmHistory" },
 ];

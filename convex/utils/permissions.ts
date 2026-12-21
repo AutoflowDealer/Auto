@@ -137,6 +137,10 @@ export const PERMISSIONS = {
   MARKETPLACE_SETTINGS: "marketplace:settings",
   MARKETPLACE_RESPOND: "marketplace:respond",
   MARKETPLACE_ANALYTICS: "marketplace:analytics",
+
+  // Advertising (SCRUM-1171 D7): the ads performance dashboard. Held by default
+  // by the owner and the MANAGER template only; the owner may grant it to any role.
+  VIEW_ADS_PERFORMANCE: "view:ads_performance",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -404,6 +408,7 @@ export const DEFAULT_ROLE_TEMPLATES: { name: string; permissions: Permission[] }
       PERMISSIONS.MARKETPLACE_SETTINGS,
       PERMISSIONS.MARKETPLACE_RESPOND,
       PERMISSIONS.MARKETPLACE_ANALYTICS,
+      PERMISSIONS.VIEW_ADS_PERFORMANCE,
     ],
   },
   {

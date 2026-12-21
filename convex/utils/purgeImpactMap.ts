@@ -62,6 +62,8 @@ export const PURGE_IMPACT_MAP: Readonly<Record<string, PurgeImpactClass>> = {
   accountingCutoverSignOffs: "NOT_APPLICABLE",
   accountingEvents: "LEDGER",
   accountingPeriods: "KEEP",
+  adCampaigns: "NOT_APPLICABLE",
+  adInsightsDaily: "NOT_APPLICABLE",
   adminAuditLog: "AUDIT",
   // Added by main (SCRUM-980, #880) after this map was first written: holds customer and user ids and draft
   // text only, no deal, application or ledger id. Classified when the census test forced it (2026-11-27).
@@ -180,6 +182,7 @@ export const PURGE_IMPACT_MAP: Readonly<Record<string, PurgeImpactClass>> = {
   marketplaceWhatsAppFlows: "NOT_APPLICABLE",
   membershipOffboardingJobs: "NOT_APPLICABLE",
   memberships: "KEEP",
+  metaAdAccounts: "NOT_APPLICABLE",
   mobileAppReleases: "NOT_APPLICABLE",
   mobilePushTokens: "NOT_APPLICABLE",
   notificationBroadcasts: "NOT_APPLICABLE",

@@ -105,6 +105,9 @@ export const SERVER_ONLY_ORG_SETTINGS_FIELDS = [
   "instagramSmartReplyEnabled",
   "facebookSmartReplyEnabled",
   "smartReplyDefaultLocale",
+  // SCRUM-1171: the ads target, USD rate and AI switch. Not secret, but the ads dashboard query
+  // (gated by view:ads_performance) serves them, so the general settings query does not.
+  "ads",
 ] as const satisfies readonly OrgSettingsField[];
 
 type PublicField = (typeof PUBLIC_ORG_SETTINGS_FIELDS)[number];
