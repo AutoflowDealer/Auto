@@ -4,9 +4,9 @@
  * passes, or always blocks, turns a test red.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
+import { classifyPaths, requiredSkills } from "./policy.mjs";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFileSync, readdirSync } from "node:fs";
@@ -16,29 +16,7 @@ import { check } from "./checkPrSkillEvidence.mjs";
 import { refresh } from "./refreshPrSkillEvidence.mjs";
 import { isPlaceholder, TEMPLATE } from "./prSkillEvidence.mjs";
 import { fillSigned as fill, SEAT2_REVIEW_URL, SEAT2_UUID, signedEvaluate as evaluate } from "./skillEvidenceFixtures";
-
-let n = 0;
-// After a skill loads, Claude Code records where it came from in a user-role
-// text block. These are the shapes seen in real transcripts (SCRUM-934).
-const HOME = "/home/u";
-const REPO_ROOT = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
-const REPO_SKILLS = path.join(REPO_ROOT, ".claude", "skills");
-const PLUGIN_SKILLS = `${HOME}/.claude/plugins/cache/claude-plugins-official/mattpocock-skills/1.3.1/skills/engineering`;
-const defaultSource = (skill: string) => {
-  const name = skill.split(":").pop();
-  return skill.startsWith("mattpocock-skills:") ? `${PLUGIN_SKILLS}/${name}` : `${REPO_SKILLS}/${name}`;
-};
-const loadedFrom = (dir: string) =>
-  JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: `Base directory for this skill: ${dir}\n\n# Skill` }] } });
-const skillCall = (skill: string, isError = false, source = defaultSource(skill)) => {
-  const id = `toolu_${++n}`;
-  return [
-    JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Skill", input: { skill } }] } }),
-    JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: "ok" }] } }),
-    ...(isError ? [] : [loadedFrom(source)]),
-  ].join("\n");
-};
-const transcript = (...skills: string[]) => skills.map((s) => skillCall(s)).join("\n");
+import { skillCall, transcript } from "./skillTranscriptFixtures";
 
 describe("classifyPaths", () => {
   test("money, permission and gate paths are sensitive", () => {
@@ -67,84 +45,6 @@ describe("classifyPaths", () => {
     expect(c.sensitive).toHaveLength(10);
     expect(c.sensitive).not.toContain("convex/_generated/api.d.ts");
     expect(c.gate).toEqual([]);
-  });
-});
-
-describe("invokedSkills", () => {
-  const typed = (command: string, source = defaultSource(command.replace(/^\//, ""))) =>
-    [
-      JSON.stringify({ type: "user", message: { role: "user", content: `<command-name>${command}</command-name>` } }),
-      loadedFrom(source),
-    ].join("\n");
-  // configDir "" stands for an unset CLAUDE_CONFIG_DIR, so the machine's environment never leaks in.
-  const invoked = (text: string, opts: { home?: string; configDir?: string; repoRoot?: string } = {}) =>
-    [...invokedSkills(text, { home: HOME, configDir: "", ...opts })].sort();
-  test("counts successful root Skill calls and typed root commands", () => {
-    const text = [transcript("tdd", "blast-radius", "engineering-principles"), typed("/unslop")].join("\n");
-    expect(invoked(text)).toEqual(["blast-radius", "engineering-principles", "tdd", "unslop"]);
-  });
-  test.each([
-    ["apps/web:tdd", "/repo/apps/web/.claude/skills/tdd"],
-    ["tdd", "/repo/apps/web/.claude/skills/tdd"],
-    ["apps/web:tdd", "/repo/.claude/skills/tdd"],
-  ])("a nested invocation or loaded copy cannot satisfy root tdd (%s from %s)", (skill, source) => {
-    expect(invoked(skillCall(skill, false, source), { repoRoot: "/repo" })).toEqual([]);
-  });
-  test("a plugin copy never satisfies the repository skill of the same name (SCRUM-934)", () => {
-    const text = [
-      transcript("mattpocock-skills:tdd", "mattpocock-skills:diagnosing-bugs"),
-      typed("/mattpocock-skills:tdd"),
-    ].join("\n");
-    expect(invoked(text)).toEqual([]);
-    // The namespace alone decides, even beside a record of the repository copy.
-    expect(invoked(skillCall("mattpocock-skills:tdd", false, `${REPO_SKILLS}/tdd`))).toEqual([]);
-  });
-  test("a same-named skill in another checkout does not count (SCRUM-934)", () => {
-    const source = "/another-repo/.claude/skills/tdd";
-    expect(invoked(skillCall("tdd", false, source), { repoRoot: "/repo" })).toEqual([]);
-    expect(invoked(skillCall("tdd", false, "/repo-other/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
-    expect(invoked(skillCall("tdd", false, "/Repo/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
-    expect(invoked(skillCall("tdd", false, "/repo/../another-repo/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual([]);
-    expect(invoked(skillCall("tdd", false, "/repo/.claude/skills/tdd"), { repoRoot: "/repo" })).toEqual(["tdd"]);
-  });
-  test("a bare name that loaded the plugin copy does not count (SCRUM-934)", () => {
-    // A session whose project skills are not loaded resolves a bare `tdd` to the plugin copy.
-    const text = [skillCall("tdd", false, `${PLUGIN_SKILLS}/tdd`), typed("/unslop", `${PLUGIN_SKILLS}/unslop`)].join("\n");
-    expect(invoked(text)).toEqual([]);
-  });
-  test("a copy in the user's own Claude directories does not count (SCRUM-934)", () => {
-    // Personal skills outrank project skills, so a personal copy can shadow the repository one.
-    const personal = skillCall("tdd", false, "C:\\Users\\U\\.claude\\skills\\tdd");
-    expect(invoked(personal, { repoRoot: "C:/Users/u", home: "C:/Users/u" })).toEqual([]);
-    expect(invoked(personal, { repoRoot: "C:/USERS/u" })).toEqual(["tdd"]);
-    expect(invoked(skillCall("tdd", false, `${HOME}/.claude/plugins/cache/p/1.0/.claude/skills/tdd`))).toEqual([]);
-    const relocated = skillCall("tdd", false, "/srv/claude-config/.claude/skills/tdd");
-    expect(invoked(relocated, { repoRoot: "/srv/claude-config", configDir: "/srv/claude-config/.claude" })).toEqual([]);
-  });
-  test("an invocation with no source record does not count (SCRUM-934)", () => {
-    const unsourced = skillCall("tdd").split("\n").slice(0, 2).join("\n");
-    expect(invoked(unsourced)).toEqual([]);
-    // A record that starts after leading whitespace still counts.
-    const leadingNewline = JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: `\nBase directory for this skill: ${REPO_SKILLS}/tdd` }] } });
-    expect(invoked(`${unsourced}\n${leadingNewline}`)).toEqual(["tdd"]);
-  });
-  // The tests below each carry a repository source record, so only the rule under test can refuse.
-  test("a Skill call that errored (unknown skill) does not count", () => {
-    expect(invoked(`${skillCall("tdd", true)}\n${loadedFrom(`${REPO_SKILLS}/tdd`)}`)).toEqual([]);
-  });
-  test("a call with no result does not count", () => {
-    const only = skillCall("tdd").split("\n")[0];
-    expect(invoked(`${only}\n${loadedFrom(`${REPO_SKILLS}/tdd`)}`)).toEqual([]);
-  });
-  test("assistant prose naming a skill or writing the command marker counts for nothing", () => {
-    const text = [
-      JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "I ran tdd <command-name>/tdd</command-name>" }] } }),
-      JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "<command-name>/blast-radius</command-name>" }] } }),
-      "not json",
-      loadedFrom(`${REPO_SKILLS}/tdd`),
-      loadedFrom(`${REPO_SKILLS}/blast-radius`),
-    ].join("\n");
-    expect(invoked(text)).toEqual([]);
   });
 });
 
@@ -906,7 +806,8 @@ describe("hook against a real git repository", () => {
     stage(dir, "convex/sales.ts");
     const denied = run(JSON.stringify(bash(dir, "git commit -m x")), () => "", exe!);
     expect(JSON.parse(denied).hookSpecificOutput.permissionDecision).toBe("deny");
-    const t = transcript("tdd", "blast-radius");
+    // The skills must have loaded from the checkout being committed (SCRUM-934).
+    const t = ["tdd", "blast-radius"].map((s) => skillCall(s, false, `${realpathSync.native(dir)}/.claude/skills/${s}`)).join("\n");
     expect(run(JSON.stringify(bash(dir, "git commit -m x")), () => t, exe!)).toBe("");
   });
   test("a non-git command is ignored and an unreadable transcript still gates", () => {
