@@ -51,6 +51,7 @@ const REFUSALS = {
   INVALID: /Invalid finance application status transition/,
   REOPEN: /has already left the finance pipeline and cannot be reopened yet/,
 } as const;
+const REFUSAL_KEYS = Object.keys(REFUSALS) as Array<keyof typeof REFUSALS>;
 type Outcome = keyof typeof REFUSALS | "ACCEPTED";
 
 function expectedOutcome(from: Status, to: Target): Outcome {
@@ -150,18 +151,18 @@ describe("updateStatus: every other pair is refused and writes nothing", () => {
     const observed: Record<string, Outcome> = {};
     const expected: Record<string, Outcome> = {};
     for (const to of TARGETS) {
-      if (expectedOutcome(from, to) === "ACCEPTED") continue;
+      const want = expectedOutcome(from, to);
+      if (want === "ACCEPTED") continue;
       const message = await refusalMessageOf(
         s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: to })
       );
       expect(message, `${from} -> ${to} must be refused`).not.toBeNull();
-      observed[to] = (Object.keys(REFUSALS) as Array<keyof typeof REFUSALS>).find((key) => REFUSALS[key].test(message!))!;
-      expected[to] = expectedOutcome(from, to);
+      observed[to] = REFUSAL_KEYS.find((key) => REFUSALS[key].test(message!))!;
+      expected[to] = want;
     }
     expect(observed).toEqual(expected);
     expect(await dbSnapshot(s.t, tables)).toEqual(before);
   });
-
 });
 
 describe("status writers outside the transition map", () => {

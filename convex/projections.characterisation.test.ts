@@ -165,11 +165,12 @@ describe("finance application projection through get, list and dealCockpit", () 
     "canChangeSettlementRoute", "canSettleDirectToSupplier", "company", "customer", "deposits", "directRouteRefusal", "economicsStamp", "handoverEvidence",
     "hasExternalFinancier", "quote", "salesperson", "vehicle",
   ];
+  // Every non-OPEN class except FINANCE is probed in full by PROBE_FIELDS, so its key list is the probe list.
   const KEYS_BY_CLASS: Record<Exclude<VisibilityClass, "OPEN">, readonly string[]> = {
-    QUOTATION_WORKFLOW: ["submittedQuotationMinor"],
-    APPROVAL_WORKFLOW: ["approvedDealerPurchaseAmountMinor", "rawAppraisalGapMinor"],
-    DISBURSEMENT_WORKFLOW: ["disbursementVersion", "financedSaleNetReceivableMinor", "plannedCustody"],
-    COST: ["vehiclePurchaseCostMinor"],
+    QUOTATION_WORKFLOW: PROBE_FIELDS.QUOTATION_WORKFLOW,
+    APPROVAL_WORKFLOW: PROBE_FIELDS.APPROVAL_WORKFLOW,
+    DISBURSEMENT_WORKFLOW: PROBE_FIELDS.DISBURSEMENT_WORKFLOW,
+    COST: PROBE_FIELDS.COST,
     FINANCE: [
       "appliedLtvPercent", "approvalExcessMinor", "approvedFinancingAmountMinor", "approvedPurchaseNotes", "companyRuleSnapshot", "customerFirstPaymentMinor", "customerGapToFinanceCompanyAppliedMinor",
       "customerGapToFinanceCompanyUnconfirmedMinor", "customerQuotePricingSnapshot", "dealerContributionMinor", "estimatedClosingExpensesMinor",
@@ -180,14 +181,14 @@ describe("finance application projection through get, list and dealCockpit", () 
   };
   const classKeysFor = (role: RoleName) =>
     (Object.keys(KEYS_BY_CLASS) as Array<keyof typeof KEYS_BY_CLASS>).filter((cls) => MAY_READ[role].has(cls)).flatMap((cls) => KEYS_BY_CLASS[cls]);
-  const definedKeys = (row: Row) => Object.keys(row).filter((key) => row[key] !== undefined);
+  const definedKeys = (row: Row) => Object.keys(row).filter((key) => PRESENT(row[key]));
+  const LIST_BASE = [...GET_BASE.filter((key) => !GET_ONLY.includes(key)), ...LIST_ENRICHMENT];
 
   test.each(ROLES)("get as %s: the served key set equals the base plus the classes the role may read", (role) => {
     expect(new Set(pinnedFor(role, definedKeys(rows[role]!.get)))).toEqual(new Set(pinnedFor(role, [...GET_BASE, ...classKeysFor(role)])));
   });
   test.each(ROLES)("list row as %s: the served key set equals the list base plus the classes the role may read", (role) => {
-    const listBase = [...GET_BASE.filter((key) => !GET_ONLY.includes(key)), ...LIST_ENRICHMENT];
-    expect(new Set(pinnedFor(role, definedKeys(rows[role]!.listRow)))).toEqual(new Set(pinnedFor(role, [...listBase, ...classKeysFor(role)])));
+    expect(new Set(pinnedFor(role, definedKeys(rows[role]!.listRow)))).toEqual(new Set(pinnedFor(role, [...LIST_BASE, ...classKeysFor(role)])));
   });
   // characterises applications.ts:1779 dealCockpit: the top-level keys every role receives; no ruling.
   const COCKPIT_KEYS = [

@@ -23,7 +23,7 @@ import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
 import { legacyFinancingMinor, registerHandover, registerRateLimiter } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
 import {
-  G, newApplication, payForwardAsOwner, readyDeal, refusalDataOf, seedFinancedDealership,
+  approved, G, newApplication, payForwardAsOwner, readyDeal, refusalDataOf, seedFinancedDealership, underReview,
 } from "../test-utils/financedDealFixture";
 
 const MODULES = import.meta.glob("./**/*.ts");
@@ -58,56 +58,40 @@ async function newVehicle(s: Seeded) {
   );
 }
 const freshApplication = async (s: Seeded) => (await newApplication({ ...s, vehicleId: await newVehicle(s) })).applicationId;
-async function approve(s: Seeded, applicationId: Id<"financeApplications">) {
-  await s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "UNDER_REVIEW" });
-  await s.approver.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "APPROVED" });
-}
-async function approvePurchase(s: Seeded, applicationId: Id<"financeApplications">) {
+const readApp = (s: Seeded, id: Id<"financeApplications">) => s.t.run((ctx) => ctx.db.get(id));
+
+// ---- the stages, each built through the public doors on its own vehicle; each builds on the one before it ----
+const approvedDeal = async (s: Seeded) => await approved({ ...s, vehicleId: await newVehicle(s) });
+async function purchaseApproved(s: Seeded) {
+  const applicationId = await approvedDeal(s);
   await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
     orgId: s.orgId, applicationId, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
   });
   await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
     orgId: s.orgId, applicationId, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL", notes: "Approved at the quotation.",
   });
+  return applicationId;
+}
+async function handedOver(s: Seeded) {
+  const applicationId = await purchaseApproved(s);
+  await registerHandover(s.owner.as, api, s.orgId, applicationId);
+  return applicationId;
 }
 
-// ---- the stages, each built through the public doors on its own vehicle ----
 const STAGE_BUILDERS = {
-  PENDING_DOCS: async (s: Seeded) => await freshApplication(s),
-  APPROVED_NO_ECONOMICS: async (s: Seeded) => {
-    const id = await freshApplication(s);
-    await approve(s, id);
-    return id;
-  },
-  PURCHASE_APPROVED: async (s: Seeded) => {
-    const id = await freshApplication(s);
-    await approve(s, id);
-    await approvePurchase(s, id);
-    return id;
-  },
-  HANDED_OVER: async (s: Seeded) => {
-    const id = await freshApplication(s);
-    await approve(s, id);
-    await approvePurchase(s, id);
-    await registerHandover(s.owner.as, api, s.orgId, id);
-    return id;
-  },
+  PENDING_DOCS: freshApplication,
+  APPROVED_NO_ECONOMICS: approvedDeal,
+  PURCHASE_APPROVED: purchaseApproved,
+  HANDED_OVER: handedOver,
   EXPECTED_PAYMENT_NO_COSTS: async (s: Seeded) => {
-    const id = await freshApplication(s);
-    await approve(s, id);
-    await approvePurchase(s, id);
-    await registerHandover(s.owner.as, api, s.orgId, id);
+    const id = await handedOver(s);
     await s.owner.as.mutation(api.applications.registerExpectedPayment, {
       orgId: s.orgId, applicationId: id, method: "BANK_TRANSFER", expectedDate: Date.now(),
     });
     return id;
   },
   READY_FORWARD_UNPAID: async (s: Seeded) => (await readyDeal({ ...s, vehicleId: await newVehicle(s) })).applicationId,
-  UNDER_REVIEW: async (s: Seeded) => {
-    const id = await freshApplication(s);
-    await s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId: id, status: "UNDER_REVIEW" });
-    return id;
-  },
+  UNDER_REVIEW: async (s: Seeded) => await underReview({ ...s, vehicleId: await newVehicle(s) }),
   CANCELLED: async (s: Seeded) => {
     const id = await freshApplication(s);
     await s.owner.as.mutation(api.applications.cancelApplication, { orgId: s.orgId, applicationId: id, idempotencyKey: `cancel-${id}` });
@@ -240,7 +224,6 @@ describe("the first refusal each role meets at each stage", () => {
     for (const stage of STAGE_NAMES) deals.set(stage, await STAGE_BUILDERS[stage](s));
   }, 180_000);
 
-
   describe.each(STAGE_NAMES)("stage %s", (stage) => {
     test.each(ROLES)("getClosingReadiness as %s: verdict and first unmet check", async (role) => {
       const readiness = await readinessOf(s, role, deals.get(stage)!);
@@ -294,12 +277,12 @@ describe("the doors that succeed or move the verdict", () => {
     expect(stale).toEqual({
       message: "The deal's approved figures changed while you were confirming the handover. Re-check them on the deal before handing the vehicle over.",
     });
-    expect((await s.t.run((ctx) => ctx.db.get(applicationId)))!.handoverStatus).toBe("READY");
+    expect((await readApp(s, applicationId))!.handoverStatus).toBe("READY");
 
     const stamp = await s.as.sales.query(api.applications.handoverStamp, { orgId: s.orgId, applicationId });
     expect(stamp).not.toBeNull();
     await s.as.sales.mutation(api.applications.registerVehicleHandover, { orgId: s.orgId, applicationId, economicsStamp: stamp as string, notes: "Keys handed over." });
-    const app = (await s.t.run((ctx) => ctx.db.get(applicationId)))!;
+    const app = (await readApp(s, applicationId))!;
     expect(app.handoverStatus).toBe("HANDED_OVER");
     expect(app.vehicleHandoverBy).toBe(s.actors.sales.userId);
     expect(app.vehicleHandoverNotes).toBe("Keys handed over.");
@@ -314,7 +297,7 @@ describe("the doors that succeed or move the verdict", () => {
     const saleId = await s.as.accountant.mutation(api.applications.finalizeDeal, {
       orgId: s.orgId, applicationId, idempotencyKey: "char-accountant-closes",
     });
-    expect((await s.t.run((ctx) => ctx.db.get(applicationId)))!.status).toBe("CLOSED");
+    expect((await readApp(s, applicationId))!.status).toBe("CLOSED");
     // characterises applications.ts:4522 (a CLOSED deal with a sale returns it, before any permission-tier refusal); no ruling.
     expect(await s.as.manager.mutation(api.applications.finalizeDeal, { orgId: s.orgId, applicationId, idempotencyKey: "char-manager-repeat" })).toBe(saleId);
     const afterClose = await readinessOf(s, "owner", applicationId);
