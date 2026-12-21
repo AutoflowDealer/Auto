@@ -1,0 +1,177 @@
+// SCRUM-1177: pure decision logic of the signed-in Bombadil runner (no I/O,
+// unit-tested). It builds on the signed-out verdict (./verdict.mjs): same
+// FAIL / CANNOT_RUN / PASS words, no skip path, FAIL wins over CANNOT_RUN, except
+// that a run that never was signed in is CANNOT_RUN because nothing it saw counts.
+import {
+  coverageProblems,
+  isSignedInRole,
+  routeOf,
+  sessionIsLost,
+} from "./signedInRules.ts";
+import { LOOPBACK_HOSTS, decideVerdict } from "./verdict.mjs";
+
+/** About six minutes of exploration per role, split across its entry points. */
+export const SIGNED_IN_TIME_LIMIT = "6m";
+
+/**
+ * Why a remote debugger address may not be used, or null. It must be a plain
+ * loopback http origin with a port: the browser holds a signed-in session, so
+ * nothing but this machine may be able to drive it.
+ */
+export function debuggerRefusal(address) {
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    return `remote debugger ${String(address)} is not a URL`;
+  }
+  const loopback = LOOPBACK_HOSTS.includes(url.hostname);
+  const plain =
+    url.protocol === "http:" &&
+    url.port !== "" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.pathname === "/" &&
+    url.search === "" &&
+    url.hash === "";
+  if (loopback && plain) return null;
+  return `remote debugger ${url.origin} must be exactly http://127.0.0.1:<port> (loopback, no path)`;
+}
+
+/**
+ * The organisation id out of the output of
+ * `node scripts/e2ePreviewBootstrap.mjs --assert-hunt OWNER <ROLE>`, after proving
+ * that the approver seat really holds `role`. Returns { orgId } or { error }.
+ */
+export function parseAttestation(text, role) {
+  const start = String(text).indexOf("{");
+  const end = String(text).lastIndexOf("}");
+  if (start < 0 || end < start) return { error: "seat attestation has no JSON" };
+  let data;
+  try {
+    data = JSON.parse(String(text).slice(start, end + 1));
+  } catch {
+    return { error: "seat attestation is not valid JSON" };
+  }
+  if (typeof data?.orgId !== "string" || data.orgId === "") {
+    return { error: "seat attestation has no orgId" };
+  }
+  if (data.approver?.roleName !== role) {
+    return {
+      error: `seat attestation says the approver seat is ${String(data.approver?.roleName)}, not ${role}`,
+    };
+  }
+  return { orgId: data.orgId };
+}
+
+// Credentials that can appear in a URL, a header or a log line of a signed-in run.
+const SENSITIVE_PARAM =
+  /(__clerk_db_jwt|__clerk_handshake|__clerk_synced|__clerk_hs_reason|__session|__client_uat|__client|__dev_session|token|code)=[^&\s"'<>;]+/gi;
+const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/g;
+const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;
+
+/** Text safe to upload: session parameters, bearer tokens and JWTs replaced. */
+export function redactSensitive(text) {
+  return String(text)
+    .replace(SENSITIVE_PARAM, "$1=REDACTED")
+    .replace(BEARER, "Bearer REDACTED")
+    .replace(JWT, "JWT-REDACTED");
+}
+
+/**
+ * Pure verdict for one role. `input` is the signed-out verdict input
+ * (platform, arch, hostname, allowHost, minStates, healthStatus) plus
+ * { role, orgId, entries }, each entry { slug, path, probe, exitCode, spawnError,
+ * traceError, states, offOriginStates, paths, violations, firstPath,
+ * dealWorkspaceStates }.
+ */
+export function decideSignedInVerdict(input) {
+  const { role, orgId } = input;
+  const entries = (input.entries ?? []).map((e) => ({
+    ...e,
+    violations: e.violations ?? [],
+  }));
+  const withRole = (result, extra = {}) => ({
+    ...result,
+    role,
+    ...extra,
+    entries,
+  });
+  if (!isSignedInRole(role)) {
+    const reason = `unknown role ${String(role)}`;
+    return withRole({
+      verdict: "CANNOT_RUN",
+      reason,
+      violations: [],
+      problems: [reason],
+    });
+  }
+  const base = decideVerdict({ ...input, entries });
+  if (entries.length === 0) return withRole(base);
+
+  const unauthenticated = entries.filter(
+    (e) => e.firstPath !== undefined && sessionIsLost(e.firstPath),
+  );
+  if (unauthenticated.length > 0) {
+    const slugs = unauthenticated.map((e) => e.slug).join(", ");
+    const reason = `not authenticated: ${slugs} started on a Clerk sign-in page`;
+    return withRole(
+      {
+        verdict: "CANNOT_RUN",
+        reason,
+        violations: base.violations,
+        problems: [reason, ...base.problems],
+      },
+      {},
+    );
+  }
+
+  const paths = entries.flatMap((e) => e.paths ?? []);
+  const reachedRoutes = [
+    ...new Set(paths.map((p) => routeOf(p, orgId)).filter((r) => r !== null)),
+  ].sort((a, b) => a.localeCompare(b));
+  const dealWorkspaceStates = entries.reduce(
+    (sum, e) => sum + (e.dealWorkspaceStates ?? 0),
+    0,
+  );
+  const extra = { reachedRoutes, dealWorkspaceStates };
+
+  const coverage = coverageProblems(role, orgId, paths);
+  // A denied-route probe that never stayed on its route proves nothing about the guard.
+  const probeProblems = entries
+    .filter((e) => e.probe)
+    .filter(
+      (e) =>
+        !(e.paths ?? []).some(
+          (p) => routeOf(p, orgId) === routeOf(e.path, orgId),
+        ),
+    )
+    .map((e) => `${e.slug}: the probe never stayed on its denied route`);
+  const extraProblems = [...coverage, ...probeProblems];
+
+  if (base.verdict === "FAIL") {
+    return withRole(
+      { ...base, problems: [...base.problems, ...extraProblems] },
+      extra,
+    );
+  }
+  if (base.verdict === "CANNOT_RUN") return withRole(base, extra);
+  if (extraProblems.length > 0) {
+    return withRole(
+      {
+        verdict: "CANNOT_RUN",
+        reason: extraProblems.join("; "),
+        violations: [],
+        problems: extraProblems,
+      },
+      extra,
+    );
+  }
+  return withRole(
+    {
+      ...base,
+      reason: `${role}: ${base.reason}; deal workspace states ${dealWorkspaceStates}`,
+    },
+    extra,
+  );
+}

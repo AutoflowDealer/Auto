@@ -53,7 +53,31 @@ export function offOriginStates(jsonLines, origin) {
   }).length;
 }
 
-/** Names of violated properties. Bombadil 0.8.0 nests them under metadata.violations. */
+/**
+ * Origin and pathname of the FIRST parsed state, or undefined when the trace has
+ * no state or the first one is not an http(s) page (chrome-error://). A signed-in
+ * run uses it to see whether the session was alive when exploration began.
+ */
+export function firstPage(jsonLines) {
+  for (const state of parseStates(jsonLines)) {
+    const url = webUrl(state);
+    return url === undefined
+      ? undefined
+      : { origin: url.origin, pathname: url.pathname };
+  }
+  return undefined;
+}
+
+/** Parsed on-origin states whose pathname satisfies `predicate`. */
+export function countStatesWhere(jsonLines, origin, predicate) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).filter((state) => {
+    const url = webUrl(state);
+    return url?.origin === wanted && predicate(url.pathname);
+  }).length;
+}
+
+/** Names of violated properties.Bombadil 0.8.0 nests them under metadata.violations. */
 export function violatedNames(jsonLines) {
   const names = new Set();
   for (const state of parseStates(jsonLines)) {

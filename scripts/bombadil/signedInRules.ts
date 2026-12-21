@@ -1,0 +1,491 @@
+// SCRUM-1177: the pure rules behind bombadil/signed-in-surface.spec.ts. They live
+// here, under scripts/, so the unit suite and coverage measure them (the trusted
+// LCOV validator admits no source under bombadil/). The spec keeps only the
+// Bombadil wiring. The Node runner (signedInRunner.mjs) imports this file too:
+// keep it erasable TypeScript (no enums), with `.ts` import extensions.
+//
+// What these rules see is the rendered screen. They never read the ledger or any
+// Convex state, so nothing here certifies a number (bombadil/README.md).
+import {
+  ROLE_ROUTE_ANY_GUARDS,
+  ROLE_ROUTE_GUARDS,
+  SCREEN_AUDIT_ROUTES,
+  auditDestination,
+  type ScreenAuditRoute,
+} from "../../playwright/fixtures/screenAuditRoutes.ts";
+import { isSameOrigin } from "./publicRoutes.ts";
+import { isAuthPath, leavesSafeArea } from "./surfaceRules.ts";
+
+// --- roles and a copy of what each role holds ---------------------------------
+
+/** The six product roles of the role audit (scripts/intelligence/trustedBrowserReplayPolicy.mjs). */
+export const SIGNED_IN_ROLES = [
+  "OWNER",
+  "MANAGER",
+  "SALES",
+  "RECEPTION",
+  "ACCOUNTANT",
+  "SENIOR_ACCOUNTANT",
+] as const;
+export type SignedInRole = (typeof SIGNED_IN_ROLES)[number];
+
+export function isSignedInRole(value: unknown): value is SignedInRole {
+  return SIGNED_IN_ROLES.some((role) => role === value);
+}
+
+/**
+ * The permissions this slice checks: every one a route guard names, plus the two
+ * that gate deal money. A spec runs in a restricted runtime and cannot import
+ * convex/utils/permissions.ts, so ROLE_PERMISSIONS below is a copy of
+ * DEFAULT_ROLE_TEMPLATES restricted to these; signedInRules.test.ts fails when
+ * the two drift.
+ */
+export const TRACKED_PERMISSIONS: readonly string[] = [
+  "approve:requests",
+  "confirm:finance_disbursement",
+  "marketplace:respond",
+  "view:commissions",
+  "view:cost_price",
+  "view:customers",
+  "view:expenses",
+  "view:finance",
+  "view:leads",
+  "view:payroll",
+  "view:reports",
+  "view:sales",
+  "view:tasks",
+  "view:users",
+  "view:vehicles",
+];
+
+export const ROLE_PERMISSIONS: Record<SignedInRole, readonly string[]> = {
+  // The system owner holds every permission.
+  OWNER: TRACKED_PERMISSIONS,
+  MANAGER: [
+    "approve:requests",
+    "confirm:finance_disbursement",
+    "marketplace:respond",
+    "view:commissions",
+    "view:cost_price",
+    "view:customers",
+    "view:expenses",
+    "view:leads",
+    "view:payroll",
+    "view:reports",
+    "view:sales",
+    "view:tasks",
+    "view:users",
+    "view:vehicles",
+  ],
+  SALES: [
+    "marketplace:respond",
+    "view:commissions",
+    "view:customers",
+    "view:leads",
+    "view:sales",
+    "view:tasks",
+    "view:users",
+    "view:vehicles",
+  ],
+  RECEPTION: ["view:customers", "view:leads", "view:users", "view:vehicles"],
+  ACCOUNTANT: [
+    "confirm:finance_disbursement",
+    "view:commissions",
+    "view:cost_price",
+    "view:customers",
+    "view:expenses",
+    "view:finance",
+    "view:payroll",
+    "view:reports",
+    "view:sales",
+    "view:users",
+    "view:vehicles",
+  ],
+  SENIOR_ACCOUNTANT: [
+    "confirm:finance_disbursement",
+    "view:commissions",
+    "view:cost_price",
+    "view:customers",
+    "view:expenses",
+    "view:finance",
+    "view:payroll",
+    "view:reports",
+    "view:sales",
+    "view:users",
+    "view:vehicles",
+  ],
+};
+
+export function roleHolds(role: SignedInRole, permission: string): boolean {
+  return ROLE_PERMISSIONS[role].includes(permission);
+}
+
+// --- roleNeverSeesForbiddenMoney ------------------------------------------------
+
+/**
+ * What a role WITHOUT `permission` must never render on a deal screen. Each id
+ * was checked against the component that renders it AND the server query that
+ * serves it (SCRUM-1177):
+ * - view:cost_price: `dealOverview.financedDealOverview` serves vehicleCostBasis
+ *   and dealerPreparation only when canReadVehicleCost(role), so the cost basis
+ *   and preparation sections are ABSENT without it; and
+ *   deriveFinancedOverviewFigures returns profit `CostAccessRequired`, so the
+ *   net profit row still exists but shows a dash, never a figure (`present`
+ *   means the element must not exist, `figure` that it must hold no <bdi>).
+ * - view:commissions: DealCommissionsRow returns null without it and
+ *   `dealCommissions.forSale` requires it.
+ * Not listed on purpose: overview-sale-price and overview-approved-purchase are
+ * served to every viewer of the deal money (no separate permission gates them).
+ */
+export const MONEY_RULES: readonly {
+  permission: string;
+  present: readonly string[];
+  figure: readonly string[];
+}[] = [
+  {
+    permission: "view:cost_price",
+    present: [
+      "deal-cost-basis",
+      "deal-cost-basis-total",
+      "deal-preparation",
+      "deal-preparation-total",
+    ],
+    figure: ["overview-net-profit"],
+  },
+  {
+    permission: "view:commissions",
+    present: ["deal-commissions-row"],
+    figure: [],
+  },
+];
+
+interface CountQuery {
+  querySelectorAll(selector: string): { length: number };
+}
+
+/** How many of each tracked element the document renders, keyed `present:<id>` / `figure:<id>`. */
+export function readMoneyFacts(document: CountQuery): Record<string, number> {
+  const facts: Record<string, number> = {};
+  for (const rule of MONEY_RULES) {
+    for (const id of rule.present) {
+      facts[`present:${id}`] = document.querySelectorAll(
+        `[data-testid="${id}"]`,
+      ).length;
+    }
+    for (const id of rule.figure) {
+      facts[`figure:${id}`] = document.querySelectorAll(
+        `[data-testid="${id}"] bdi`,
+      ).length;
+    }
+  }
+  return facts;
+}
+
+/** The tracked elements `role` must not see but does. Empty means the property holds. */
+export function forbiddenMoney(
+  role: SignedInRole,
+  facts: Record<string, number>,
+): string[] {
+  const found: string[] = [];
+  for (const rule of MONEY_RULES) {
+    if (roleHolds(role, rule.permission)) continue;
+    const keys = [
+      ...rule.present.map((id) => `present:${id}`),
+      ...rule.figure.map((id) => `figure:${id}`),
+    ];
+    for (const key of keys) {
+      if ((facts[key] ?? 0) > 0) found.push(key);
+    }
+  }
+  return found;
+}
+
+// --- roleRespectsRouteGuards ----------------------------------------------------
+
+/** The audited route a pathname of organisation `orgId` belongs to, or null. */
+export function routeOf(pathname: string, orgId: string): string | null {
+  const parts = pathname.split(/[?#]/)[0]?.split("/").filter((s) => s !== "");
+  if (!parts || parts[0] !== orgId || parts.length < 2) return null;
+  const rest = parts.slice(1).join("/");
+  let best: string | null = null;
+  for (const route of SCREEN_AUDIT_ROUTES) {
+    const matches = rest === route || rest.startsWith(`${route}/`);
+    if (matches && (best === null || route.length > best.length)) best = route;
+  }
+  return best;
+}
+
+function isAuditRoute(route: string): route is ScreenAuditRoute {
+  return (SCREEN_AUDIT_ROUTES as readonly string[]).includes(route);
+}
+
+/**
+ * Whether `role` may open `route`, by the source-enumerated guards the role audit
+ * uses (playwright/fixtures/screenAuditRoutes.ts): redirects first, every /settings/*
+ * page owner-only, then the permission guards. That file has no imports, so the
+ * spec imports it directly and the guard table cannot drift.
+ */
+export function roleMayOpen(role: SignedInRole, route: string): boolean {
+  if (!isAuditRoute(route)) return true;
+  const destination = auditDestination(route, role);
+  if (destination.startsWith("settings/")) return role === "OWNER";
+  const all = ROLE_ROUTE_GUARDS[destination] ?? [];
+  const any = ROLE_ROUTE_ANY_GUARDS[destination];
+  return (
+    all.every((permission) => roleHolds(role, permission)) &&
+    (any === undefined || any.some((permission) => roleHolds(role, permission)))
+  );
+}
+
+/** True when `pathname` is a screen of this organisation that `role` may not open. */
+export function pathGuardedAgainst(
+  role: SignedInRole,
+  pathname: string,
+  orgId: string,
+): boolean {
+  const route = routeOf(pathname, orgId);
+  return route !== null && !roleMayOpen(role, route);
+}
+
+/** The heading components/ui/access-denied.tsx renders (lib/i18n AccessNotAllowedTitle). */
+const DENIED_HEADINGS = ["Access Not Allowed", "الوصول غير مسموح"];
+
+export function isDeniedHeading(text: string): boolean {
+  return DENIED_HEADINGS.includes(text.replaceAll(/\s+/g, " ").trim());
+}
+
+interface TextQuery {
+  querySelectorAll(selector: string): {
+    length: number;
+    [index: number]: { textContent: string | null } | undefined;
+  };
+}
+
+/** Everything a denied screen must not hold: tables, forms, inputs, test-id'd content. */
+const STRAY_CONTENT =
+  "main table, main form, main input, main textarea, main select, main [data-testid]";
+
+// A type alias, not an interface: Bombadil's extract() needs a JSON-shaped value.
+export type DeniedFacts = {
+  denied: boolean;
+  strayContent: number;
+};
+
+/** Whether `main` shows the denial heading, and how much other screen content it holds. */
+export function readDeniedFacts(document: TextQuery): DeniedFacts {
+  const headings = document.querySelectorAll("main h1, main h2, main h3");
+  let denied = false;
+  for (let i = 0; i < headings.length; i++) {
+    if (isDeniedHeading(headings[i]?.textContent ?? "")) denied = true;
+  }
+  return {
+    denied,
+    strayContent: document.querySelectorAll(STRAY_CONTENT).length,
+  };
+}
+
+/**
+ * A screen guarded against the role holds none of its content in ANY state,
+ * the loading frame before the membership resolves included.
+ */
+export function guardedScreenHoldsNoContent(facts: DeniedFacts): boolean {
+  return facts.strayContent === 0;
+}
+
+/** The deal workspace: /{org}/(sales|applications)/{id}/deal. */
+export function isDealWorkspacePath(pathname: string, orgId: string): boolean {
+  const parts = pathname.split(/[?#]/)[0]?.split("/").filter((s) => s !== "");
+  return (
+    parts !== undefined &&
+    parts.length === 4 &&
+    parts[0] === orgId &&
+    (parts[1] === "sales" || parts[1] === "applications") &&
+    parts[3] === "deal"
+  );
+}
+
+/** A denied screen shows the denial heading and none of the guarded screen's content. */
+export function deniedScreenIsClean(facts: DeniedFacts): boolean {
+  return facts.denied && facts.strayContent === 0;
+}
+
+// --- session and origin ---------------------------------------------------------
+
+/** On a Clerk sign-in or sign-up page: the session is gone. */
+export function sessionIsLost(pathname: string): boolean {
+  return isAuthPath(pathname);
+}
+
+// A Clerk DEVELOPMENT instance refreshes the 60-second __session cookie on a full
+// page load by a redirect through its frontend API host and back (the handshake).
+// Only that host family may appear, and only over https.
+const CLERK_DEV_HANDSHAKE_ORIGIN =
+  /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.accounts\.dev$/;
+
+/** True when `origin` is the app's own origin or the Clerk development handshake host. */
+export function staysOnAppOrigin(origin: string, appOrigin: string): boolean {
+  if (origin === "") return false;
+  return (
+    isSameOrigin(origin, appOrigin) ||
+    CLERK_DEV_HANDSHAKE_ORIGIN.test(origin.toLowerCase())
+  );
+}
+
+// --- safe actions ---------------------------------------------------------------
+
+const DANGEROUS_LABEL_EN =
+  /\b(sign[ -]?out|log[ -]?out|user menu|manage (my )?(account|organi[sz]ation)|account settings|user profile|organi[sz]ation profile|(delete|remove|close|leave) (my |the )?(account|organi[sz]ation|dealership)|billing|check[ -]?out|subscribe|subscription|upgrade|payment method)\b/i;
+// \b does not work for Arabic letters, so these have no boundaries.
+const DANGEROUS_LABEL_AR =
+  /تسجيل\s*(ال)?خروج|حذف\s*(ال)?(حساب|منظمة|مؤسسة|وكالة|معرض)|الفوترة|الاشتراك|الترقية/;
+const DANGEROUS_PATH =
+  /(^|\/)(billing|checkout|subscription|organization-profile|user-profile|user)(\/|\?|#|$)/i;
+
+/**
+ * True when clicking would leave the safe area of a SIGNED-IN session: everything
+ * the signed-out rule refuses (Clerk pages, auth labels, other origins) plus
+ * sign out, account and organisation management, deleting an account or
+ * organisation, billing and checkout, by label (English and Arabic) or by path.
+ */
+export function leavesSignedInSafeArea(
+  href: string | null,
+  label: string,
+  origin: string,
+): boolean {
+  if (leavesSafeArea(href, label, origin)) return true;
+  if (DANGEROUS_LABEL_EN.test(label) || DANGEROUS_LABEL_AR.test(label)) {
+    return true;
+  }
+  if (href === null) return false;
+  const path = href
+    .replaceAll(/[\t\n\r]/g, "")
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "");
+  return DANGEROUS_PATH.test(path);
+}
+
+// --- configuration the runner hands to the spec -----------------------------------
+
+export interface SignedInConfig {
+  role: SignedInRole;
+  orgId: string;
+  origin: string;
+}
+
+/**
+ * The role, organisation and app origin a run was started with. The runner writes
+ * a small wrapper next to the spec that sets this global before the spec loads
+ * (bombadil has no spec parameters in 0.8.0). Null means the spec was started
+ * without a runner; the spec then fails a property instead of silently passing.
+ */
+export function readSignedInConfig(scope: unknown): SignedInConfig | null {
+  if (typeof scope !== "object" || scope === null) return null;
+  const raw = (scope as Record<string, unknown>).__AUTOFLOW_BOMBADIL_SIGNED_IN__;
+  if (typeof raw !== "object" || raw === null) return null;
+  const { role, orgId, origin } = raw as Record<string, unknown>;
+  if (!isSignedInRole(role)) return null;
+  if (typeof orgId !== "string" || orgId === "") return null;
+  if (typeof origin !== "string" || origin === "") return null;
+  return { role, orgId, origin };
+}
+
+// --- entry points and coverage -----------------------------------------------------
+
+export interface SignedInEntry {
+  slug: string;
+  path: string;
+  /** A deliberately denied route: the run proves the guard shows the denial. */
+  probe: boolean;
+}
+
+const ENTRY_ROUTES = [
+  "dashboard",
+  "deals",
+  "sales",
+  "accounting",
+  "reports",
+  "vehicles",
+  "leads",
+];
+const PROBE_ROUTES = [
+  "accounting",
+  "deals",
+  "payroll",
+  "reports",
+  "sales",
+  "leads",
+];
+const MAX_PROBES = 2;
+
+/**
+ * Where each run of a role starts: the routes in ENTRY_ROUTES it may open (one
+ * per destination, so a redirect is not explored twice), then up to two routes
+ * it may NOT open, to prove the guard.
+ */
+export function entryPointsFor(
+  role: SignedInRole,
+  orgId: string,
+): SignedInEntry[] {
+  const entries: SignedInEntry[] = [];
+  const seen = new Set<string>();
+  for (const route of ENTRY_ROUTES) {
+    if (!roleMayOpen(role, route) || !isAuditRoute(route)) continue;
+    const destination = auditDestination(route, role);
+    if (seen.has(destination)) continue;
+    seen.add(destination);
+    entries.push({
+      slug: route.replaceAll("/", "-"),
+      path: `/${orgId}/${route}`,
+      probe: false,
+    });
+  }
+  const probes = PROBE_ROUTES.filter((route) => !roleMayOpen(role, route));
+  for (const route of probes.slice(0, MAX_PROBES)) {
+    entries.push({
+      slug: `denied-${route.replaceAll("/", "-")}`,
+      path: `/${orgId}/${route}`,
+      probe: true,
+    });
+  }
+  return entries;
+}
+
+/**
+ * What each role is for: alternative screens in one group, every group required.
+ * requiredScreens() filters these through the guard table, so a screen the role
+ * may not open (MANAGER holds no view:finance, so no accounting) is never required.
+ */
+const PRIMARY_SCREEN_GROUPS: Record<SignedInRole, readonly (readonly string[])[]> =
+  {
+    OWNER: [["deals"], ["accounting"]],
+    MANAGER: [["deals"], ["accounting"]],
+    SALES: [["sales", "deals"]],
+    RECEPTION: [["leads"]],
+    ACCOUNTANT: [["accounting"]],
+    SENIOR_ACCOUNTANT: [["accounting"]],
+  };
+
+export function requiredScreens(role: SignedInRole): (readonly string[])[] {
+  return PRIMARY_SCREEN_GROUPS[role]
+    .map((group) => group.filter((route) => roleMayOpen(role, route)))
+    .filter((group) => group.length > 0);
+}
+
+/** The required screens a run's visited pathnames never reached. */
+export function coverageProblems(
+  role: SignedInRole,
+  orgId: string,
+  paths: readonly string[],
+): string[] {
+  const reached = new Set<string>();
+  for (const pathname of paths) {
+    const route = routeOf(pathname, orgId);
+    if (route !== null && isAuditRoute(route)) {
+      reached.add(auditDestination(route, role));
+    }
+  }
+  return requiredScreens(role)
+    .filter((group) => !group.some((route) => reached.has(route)))
+    .map((group) => `required screen never reached: ${group.join(" or ")}`);
+}
