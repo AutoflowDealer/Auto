@@ -800,12 +800,8 @@ describe("the analyzer's coverage does not shrink silently", () => {
   // The public doors that now allocate a number (insertSaleRecord's callers and applications.createFromQuote) already derive the
   // org through requireTenantAuth and are counted as analysed already.
   test("the analysed surface matches the pinned counts", () => {
-    // SCRUM-907 adds vehicles.backfillSourcedCostMirror: one internal, global cursor walk,
-    // no caller-supplied org/document id. Measured delta: total +1, no-org +1; analysed unchanged.
-    // Merged with SCRUM-908 (both sides added one org-less backfill to 568/383/15/170), re-measured
-    // FROM THE ANALYSER at the merge: 570/383/15/172.
-    // Merged with SCRUM-808 (#773 adds dealNumberBackfill:runPage, one more org-less backfill), re-measured
-    // FROM THE ANALYSER at the merge: 571/383/15/173.
+    // SCRUM-907 adds vehicles.backfillSourcedCostMirror (one internal, global cursor walk, no caller-supplied org/document id: total +1, no-org +1),
+    // merged with SCRUM-908 and SCRUM-808 (#773), each one more org-less backfill; re-measured FROM THE ANALYSER at the merges: 570/383/15/172, then 571/383/15/173.
     // SCRUM-850 adds three explicit org/document-id commands. All three are
     // analysed and call requireOwnedRow; neither skipped population grows.
     // SCRUM-949 adds two internal maintenance mutations: the resumable
@@ -815,12 +811,8 @@ describe("the analyzer's coverage does not shrink silently", () => {
     // and without an orgId argument. The analysed orgId population stays 387.
     // 2026-11-13 SCRUM-949 round 7b: re-measured FROM THE ANALYSER:
     // 580/387/15/178 -> 582/387/15/180 (+2 total, +2 skippedNoOrgId).
-    // socialOwnNumberMigration.adoptLegacyRepairsPage and .restartBlockedRepairs
-    // are internalMutation({ args: {} }): no caller-supplied org or row id.
-    // Both patch only socialOwnNumberRepairs rows just read through a bounded
-    // index page (32); adoption additionally writes the single migration:v1
-    // state row. Adoption keeps its child rollback boundary before drive catches
-    // failure; rebuildPage's existing contract advances bootstrap independently.
+    // socialOwnNumberMigration.adoptLegacyRepairsPage and .restartBlockedRepairs are internalMutation({ args: {} }): no caller-supplied org or row id.
+    // Both patch only socialOwnNumberRepairs rows just read through a bounded index page (32); adoption also writes the single migration:v1 state row.
     // The analysed population remains 387. No public permission door is added.
     // SCRUM-956 adds five, SCRUM-455 two, and SCRUM-961 three tenant-scoped commands.
     // Measured from the merged source: all ten additions are analyzed.
@@ -830,11 +822,17 @@ describe("the analyzer's coverage does not shrink silently", () => {
     // SCRUM-966 adds request, approve, and withdraw in firstPaymentEvidenceCorrections.
     // Lender and buyer/vehicle corrections each add three analyzed org-scoped mutations.
     // The pre-handover identity correction checks both caller-supplied rows and adds one analysed mutation.
+    // SCRUM-980 adds one analysed org AI mutation and three platform-level super-admin mutations with no org or row ID.
+    // SCRUM-987 adds one internal correction whose fixed org is not caller-supplied (+1 skippedNoOrgId).
+    // SCRUM-992 adds two analysed bank transfer mutations; SCRUM-968 adds analysed collections.releaseSaleInvoiceReceipt. Neither skipped count increases. SCRUM-1012 adds analysed bankAccounts.postLateOpeningBalance.
+    // The AI draft writer adds three in convex/aiDrafts.ts: public requestDraft takes an orgId and checks EDIT_LEADS (analysed, +1); the internal
+    // completeDraft (a draft id and an outcome) and expireDraft (a draft id) take no org id and write only while that row is pending (+2 skippedNoOrgId). Re-measured from the analyser: 613/413/15/185 -> 616/414/15/187; re-derived after merging main 3d2735d45 (SCRUM-1012 adds one analysed mutation) -> 617/415/15/187. SCRUM-961 adds three analysed mutations in convex/openingPrepaidReclassification.ts (request, approve, dismiss; each takes an orgId and checks the owned row) -> 620/418/15/187.
+    // The existing saveManualReply mutations in instagramEngagement and facebookEngagement also patch the linked aiDrafts row (sentAt, link cleared) after checking the draft belongs to the same org, customer and platform; they were already counted, so the totals do not move. SCRUM-1039 adds three in convex/aiAssistant.ts (requestExpenseProposal analysed +1; completeExpenseProposal and expireExpenseProposal take no org id, +2 skippedNoOrgId): 620/418/15/187 -> 623/419/15/189. SCRUM-997 adds three analysed mutations in convex/openingPreSystemRecognition.ts (requestRecognition, dismissRecognition, approveRecognition; each takes an orgId; requestRecognition inserts under the authenticated organisation, the other two read the row through requireOwnedRow) -> 626/422/15/189. SCRUM-1019 (2026-11-29) adds applyScrum1019 (one internal mutation that takes no org id: the organization is pinned in code and the actor is re-proven as an owner of it) -> 627/422/15/190. SCRUM-997 PR B replaces the internal approval with the public approveRecognition and adds requestUndo, approveUndo and dismissUndo in convex/openingPreSystemUndo.ts, each with a literal orgId argument, requireTenantAuth and requireOwnedRow (three more analysed) -> 630/425/15/190. SCRUM-1054 adds three analysed mutations (request, dismiss, approve in convex/openingExpenseToPrepaid.ts) -> 633/428/15/190. SCRUM-1057 stage B adds three analysed mutations in convex/manualJournalReversal.ts (request, approve, dismiss; each takes an orgId and checks the owned row) -> 636/431/15/190 (re-measured from the analyser after merging origin/main ef0aae0e7). SCRUM-1019 (2026-11-30) adds applyScrum1019OpeningClaim in convex/scrum1019OpeningClaimCorrection.ts (one internal mutation that takes no org id: the organization is pinned in code and the actor is re-proven as an owner of it; its read-only twin is an internalQuery): 636/431/15/190 + 1 -> 637/431/15/191. SCRUM-968 PR 1 adds three analysed mutations in convex/cashSaleBalanceApprovals.ts (request, decide, cancel; each takes an orgId, and decide and cancel read the approval and the application through requireOwnedRow; request reads the application through requireOwnedRow) -> 640/434/15/191. SCRUM-968 PR 2 adds one analysed mutation, collections.voidSaleInvoiceReceipt (it takes an orgId and reads the sale and the payment through requireOwnedRow) -> 641/435/15/191. 1083 adds applyScrum1083 in convex/scrum1083NovemberClose.ts (one internal mutation that takes no org id: the organization is pinned in code and the actor is re-proven as the pinned owner): 640/434/15/191 + 1 -> 641/434/15/192; merged with SCRUM-968 PR 2 (one more analysed) -> 642/435/15/192. SCRUM-1082 adds applyScrum1082 in convex/scrum1082EstarRetire.ts (one internal mutation that takes no org id: the organization is pinned in code and the actor is re-proven as the pinned owner): 642/435/15/192 + 1 -> 643/435/15/193. SCRUM-1068 adds three analysed mutations in convex/financeCompanyForwardSetOff.ts (request, approve, cancel; each takes an orgId, requireTenantAuth, and approve and cancel read the request through requireOwnedRow) -> 646/438/15/193.
     expect(summarizeCoverage(CONVEX_ROOT)).toEqual({
-      totalMutations: 605,
-      analysed: 409,
+      totalMutations: 647,
+      analysed: 438,
       skippedNoArgsBlock: 15,
-      skippedNoOrgId: 181,
+      skippedNoOrgId: 194, // SCRUM-1170 takes no caller org or row IDs and verifies the configured owner and rows.
     });
   });
 });

@@ -1,0 +1,45 @@
+{
+  "id": "manual-journal-draft-with-a-canonical-saved-currency-is-approvable",
+  "fingerprint": "4d2a8bc9d267bcc2de8df6dd2d8208f2e31e67e4f525ac82582ece6942028b23",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1146-journal-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.renderDraftSavedInCanonicalCurrency",
+      "input": {
+        "renderer": "jsdom",
+        "savedCurrency": "JOD"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.currencyNotRecordedNoteShown",
+      "value": false
+    },
+    {
+      "observable": "step1.approveEnabled",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.expectedCurrency.test.tsx",
+    "testName": "a canonical saved currency (JOD) is approvable"
+  }
+}

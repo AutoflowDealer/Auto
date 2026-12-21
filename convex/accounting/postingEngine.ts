@@ -18,19 +18,22 @@ import { supplierPayableVatReclassAllowed } from "../utils/vehicleOwnership";
 import { ConvexError } from "convex/values";
 import { Id } from "../_generated/dataModel";
 import { MutationCtx } from "../_generated/server";
-import { assertPostingAllowed } from "../accountingPeriods";
+import { assertPostingAllowed } from "../utils/postingPeriod";
 import { resolveSystemAccount } from "../chartOfAccounts";
 import { scaleForCurrency, assertValidMinorAmount } from "../utils/money";
-import { SYSTEM_KEYS, SystemKey } from "../utils/defaultChart";
+import { SYSTEM_KEYS } from "../utils/defaultChart";
 import {
   applyPostingRule,
   validateBalance,
   simplePayloadHash,
   ALL_EVENT_TYPES,
-  LineSpec,
 } from "./postingRules";
-import { auditLog } from "../financialAudit";
+import { auditLog } from "../utils/financialAuditWriter";
 import { incrementAccountSnapshot } from "./accountSnapshots";
+import { requireEventPosting } from "./postingHooks";
+import { resolveAccountIdLines } from "./manualJournalProof";
+import { MANUAL_JOURNAL_EVENT } from "../utils/manualJournalPayload";
+import { retiredPostingRefusal } from "./retiredPostings";
 import {
   ReceiptOccurrenceIdentity,
   assertOccurrenceAuthorizes,
@@ -86,91 +89,7 @@ export interface PostResult {
   skipped?: boolean;
 }
 
-/**
- * Event types that may never post again, whatever queued or called them.
- *
- * SCRUM-51 retired the Claims lifecycle: it opened finance-company
- * receivables with no originating GL debit and then credited them. The rules
- * themselves (`ruleClaimSettled`, `ruleClaimWrittenOff`) are deliberately
- * LEFT IN PLACE — they are how a historical, already-posted claim event is
- * still described when something reads it back. What is removed is the
- * ability to post a NEW one.
- */
-const RETIRED_EVENT_TYPES = new Set<string>(["CLAIM_SETTLED", "CLAIM_WRITTEN_OFF"]);
-
-/**
- * Source families that may no longer ORIGINATE a forward accounting occurrence.
- *
- * `transactions` is the legacy cashbook projection. Under the clean-slate v2
- * model it is not an accounting source authority: the owning domain workflow
- * posts under its own source identity, and the legacy row is a projection of
- * that, not a second economic event.
- *
- * SCRUM-234 retired `accountingMigration.migrateUnpostedTransactions`, the only
- * production function that ever minted one. Retiring the CALLER is not the same
- * as retiring the AUTHORITY, and the difference is exactly what a repository
- * scan cannot enforce: `postAccountingEvent` takes a caller-supplied
- * `sourceType`, `accountingLedger.post` exposes it as a free-form `v.string()`,
- * and the outbox forwards a stored one on redrive. Two successive static guards
- * over the source tree failed to close that, in ten separate ways, because a
- * textual scan certifies recognition rather than authority. This is the
- * authority boundary, and it is the same one SCRUM-51 chose for retired EVENT
- * types directly above — the single place every posting path must pass.
- *
- * SCOPE, deliberately narrow:
- *
- *   - It refuses the creation of a NEW forward occurrence only. Reading,
- *     auditing and linking historical `transactions`-sourced events is
- *     untouched, and so are the rules that describe them.
- *   - `reverseAccountingEvent` does NOT route through this function — it writes
- *     its own event and journal rows directly (see the standing note in
- *     `postingRules.ts` beside JOURNAL_REVERSAL). A historical reversal is
- *     therefore unaffected, which is intended: reversing a legacy event is not
- *     minting a new forward one.
- *
- * A queued POST that reaches this refuses, is marked failed by the drain's own
- * error handling and eventually dead-letters — the same disposition, and for
- * the same reason, as a retired event type: it will never become postable, so
- * retrying forever would misrepresent what is waiting.
- */
-const RETIRED_SOURCE_TYPES = new Set<string>(["transactions"]);
-
-/**
- * The single runtime definition of "this forward posting is permanently
- * retired", shared by the engine and the outbox.
- *
- * Extracted because the outbox needs the SAME answer EARLIER than the engine
- * can give it. `drainEntries` classifies temporary holds — no open period, a
- * prepaid/payroll/commission dependency not yet posted — before it calls the
- * engine at all, and a held entry `continue`s without consuming an attempt.
- * A retired posting caught by one of those guards would therefore sit PENDING
- * forever: never posted (correct) but never dead-lettered either, blocking
- * period close with a row no operator action can ever resolve.
- *
- * That was a real defect, reproduced: a `transactions`-sourced
- * PREPAID_EXPENSE_AMORTIZED with no schedule reference survived ten redrives
- * at `attempts: 0`. The controls isolate it to guard ORDERING rather than the
- * fixture — the same event under a modern source is held identically, and the
- * same source under an event with no hold guard reaches the engine and
- * dead-letters as intended.
- *
- * Returning the reason string rather than a boolean keeps one wording for both
- * call sites, so the message an operator reads in `lastError` is the message
- * the engine would have thrown.
- */
-export function retiredPostingRefusal(cmd: { eventType: string; sourceType: string }): string | null {
-  if (RETIRED_EVENT_TYPES.has(cmd.eventType)) {
-    return `The ${cmd.eventType} accounting event is retired and can no longer post. Finance-company receivables are originated and settled through the Finance Application, which is the only authority for them.`;
-  }
-  if (RETIRED_SOURCE_TYPES.has(cmd.sourceType)) {
-    return (
-      `The "${cmd.sourceType}" accounting source is retired and can no longer originate an accounting event (SCRUM-234). ` +
-      "The legacy cashbook is a projection, not an accounting authority: the owning domain workflow posts under its own source identity. " +
-      "Historical events already sourced this way remain readable and reversible."
-    );
-  }
-  return null;
-}
+export { retiredPostingRefusal } from "./retiredPostings";
 
 /**
  * SCRUM-249 — a generic posting ingress may not claim the reserved receipt
@@ -194,10 +113,8 @@ export function proveReservedReceiptAuthority(
     isReservedReceiptTuple(cmd.eventType, cmd.sourceType) ||
     isReservedReceiptKey(cmd.idempotencyKey);
   if (!reserved) {
-    // An authority carried on a non-reserved command would mean the tuple and
-    // the identity disagree, which `assertOccurrenceAuthorizes` would catch —
-    // but reaching here at all is a programming error, not a caller's, so say
-    // so rather than letting it look like a refused attack.
+    // An authority on a non-reserved command means the tuple and the identity disagree. Reaching here
+    // is a programming error, not a caller's: say so rather than look like a refused attack.
     if (cmd.receiptAuthority) {
       throw new Error(
         `receipt occurrence authority supplied for a non-reserved posting ` +
@@ -325,11 +242,8 @@ export function assertExistingRowIsSameOccurrence(
     divergent.push(`currency ${String(existing.currency)} != ${cmd.currency}`);
   }
   if (existing.accountingDate !== cmd.accountingDate) {
-    // Says what it KNOWS. An earlier wording called this "(different period)",
-    // which this function cannot establish — it has not resolved a period, and
-    // two timestamps milliseconds apart produced that message during testing.
-    // A different accounting date MAY select a different period; the refusal
-    // reports the fact and leaves the inference to the reader.
+    // Says what it KNOWS: no period has been resolved here, so the refusal reports the
+    // differing date and does not claim a "different period".
     divergent.push(`accountingDate ${String(existing.accountingDate)} != ${cmd.accountingDate}`);
   }
   if (existing.occurredAt !== cmd.occurredAt) {
@@ -574,6 +488,7 @@ export async function postAccountingEvent(
   const replay = await findPostedAccountingEvent(ctx, cmd);
   if (replay) return replay;
 
+  await requireEventPosting(ctx, cmd);
   const supplierVatRefusal = await supplierPaymentVatPostingRefusal(ctx, cmd);
   if (supplierVatRefusal) throw new ConvexError(supplierVatRefusal);
 
@@ -620,13 +535,12 @@ export async function postAccountingEvent(
     );
   }
 
-  // The GL bank control is attributable only when its physical bank is
-  // identified. This is the final posting boundary for direct and queued
-  // events, including event types whose old payloads predate bank identity.
-  // Validate before the first event/journal insert: a caller that catches this
-  // refusal may commit its own status, but it cannot leave an unbanked GL line.
-  for (const spec of ruleResult.lines) {
-    if (spec.accountSystemKey !== SYSTEM_KEYS.BANK_ACCOUNT) {
+  // Verify physical bank attribution before any posting write (a caller that catches the refusal leaves no unattributed line).
+  // SCRUM-1057: account-id lines (manual journal only) are proven to belong to the org and be active; the bank check keys on the resolved system key.
+  const accountIdLines = await resolveAccountIdLines(ctx, cmd, ruleResult.lines);
+  const bankIds = new Map<number, Id<"bankAccounts">>(); // H3: lines store the loaded row's own id, never the payload spelling
+  for (const [lineIdx, spec] of ruleResult.lines.entries()) {
+    if ((accountIdLines.get(lineIdx)?.systemKey ?? spec.accountSystemKey) !== SYSTEM_KEYS.BANK_ACCOUNT) {
       if (spec.bankAccountId !== undefined) {
         throw new ConvexError("A non-bank journal line cannot name a physical bank account.");
       }
@@ -640,12 +554,11 @@ export async function postAccountingEvent(
     if (!bank || bank.orgId !== cmd.orgId || bank.currency.toUpperCase() !== currency) {
       throw new ConvexError("The bank posting's physical account cannot be verified. Nothing was posted.");
     }
+    bankIds.set(lineIdx, bank._id);
   }
 
-  // 7. Validate balance before resolving accounts
   validateBalance(ruleResult.lines);
 
-  // 8. Resolve account IDs from system keys and validate amounts
   const resolvedLines = await Promise.all(
     ruleResult.lines.map(async (spec, idx) => {
       let accountId:Id<"chartOfAccounts">;
@@ -658,6 +571,10 @@ export async function postAccountingEvent(
         const basis=await requireOpeningSettlementBasis(ctx,cmd.orgId,{draftId,rowKey:row.rowKey},row.kind,openingReader);
         if(basis.kind!=="AVAILABLE")throw new ConvexError("The opening posting control cannot be verified.");
         accountId=basis.accountId;
+      }else if(spec.accountId!==undefined){
+        const proven=accountIdLines.get(idx);
+        if(!proven)throw new ConvexError("The posting account cannot be verified.");
+        accountId=proven._id;
       }else{
         if(!spec.accountSystemKey)throw new ConvexError("The posting account cannot be verified.");
         accountId=await resolveSystemAccount(ctx,cmd.orgId,spec.accountSystemKey);
@@ -713,9 +630,9 @@ export async function postAccountingEvent(
   const journalNumber = `JE-${journalEntryId.toString().replace(/[^a-z0-9]/gi, "").slice(-10).toUpperCase()}`;
   await ctx.db.patch(journalEntryId, { journalNumber });
 
-  // 11. Create journal lines atomically, keeping each account's running
-  // balance snapshot (GL Phase 18) synchronously up to date so reports never
-  // need to re-scan this org's full posting history.
+  // 11. Create journal lines atomically, keeping each account's running balance snapshot (GL Phase 18) up to date in the same mutation.
+  // SCRUM-1057 3a: only a manual journal that passed requireEventPosting above is marked; never read from the payload.
+  const manual = cmd.eventType === MANUAL_JOURNAL_EVENT;
   for (const l of resolvedLines) {
     await ctx.db.insert("journalLines", {
       orgId: cmd.orgId,
@@ -734,8 +651,9 @@ export async function postAccountingEvent(
       financeCompanyId: (l.financeCompanyId || undefined) as Id<"financeCompanies"> | undefined,
       // SCRUM-27: a manual finance company's name, so its lines are attributable.
       payerNameSnapshot: l.payerNameSnapshot || undefined,
-      bankAccountId: (l.bankAccountId || undefined) as Id<"bankAccounts"> | undefined,
+      bankAccountId: bankIds.get(l.lineNumber - 1),
       description: l.description,
+      ...(manual ? { manualJournal: true as const } : {}),
     });
     await incrementAccountSnapshot(ctx, {
       orgId: cmd.orgId,
@@ -744,6 +662,7 @@ export async function postAccountingEvent(
       periodId,
       debitMinor: l.debitMinor,
       creditMinor: l.creditMinor,
+      manual,
     });
   }
 

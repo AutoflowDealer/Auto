@@ -1,5 +1,5 @@
 import { ConvexError, v, type Value } from "convex/values";
-import { assertRt11DoorAllowed } from "./utils/rt11DoorContainment";
+import * as ml from "./utils/manualFinanceLetter";
 import { resolveDealCurrency, settlementDeductedTotalMinor } from "./utils/settlementDeductions";
 import {
   customerPaymentEvidenceOf,
@@ -37,6 +37,7 @@ import {
 } from "./utils/financeQuotationRules";
 
 import { isManualFinanceApplication, isManualLetterUnitIntact, MANUAL_GAP_TO_FINANCIER_REFUSAL, normalizeManualPayerName } from "./utils/manualFinancePayer";
+import { assertNoFinancierStepOnCashDeal } from "./utils/cashDealApplication";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import {
   applicationVehicleIds,
@@ -54,6 +55,7 @@ import {
   FinancingEconomicsError,
   isApprovalFarFromEvidence,
 } from "../lib/financingEconomics";
+import { validateApprovedFinancingAmount } from "../lib/approvedFinancing";
 import {
   resolveCreationEconomicsInputs,
   resolveCreationRuleSnapshot,
@@ -246,26 +248,15 @@ async function recomputeAndPatchEconomics(
     // the customer's behalf: for a RETAINED_BY_COMPANY company it subtracted
     // the full amount from the expected remittance on the unproven assumption
     // that the dealership never received it. The field is documented as "what
-    // the customer pays, whoever receives it" — so the server must not guess
-    // who did.
+    // the customer pays, whoever receives it" — so the server must not guess who did.
     customerContributionToFinanceCompanyMinor:
       app.customerContributionToFinanceCompanyMinor ?? 0,
-    // What the company actually withholds, read from the deal's own recorded
-    // cost lines.
-    //
-    // This was a literal zero, described as the correct reading of "no fees have
-    // been recorded". It was that on the day it was written and stopped being it
-    // the moment fee rows existed: the stored remittance then asserted that a
-    // company withholding a commission would nonetheless transfer the whole
-    // gross. Every consumer read that number as authoritative, so the overstatement
-    // was invisible — there was nothing to compare it against.
-    //
-    // Recorded actuals only, and a line still awaiting one contributes nothing.
-    // That is not a claim it withholds nothing: finalization's automatic
-    // readiness check refuses while any line lacks a reconciled actual
-    // (`evaluateClosingReadiness`), so no journal is ever posted from a
-    // partially-recorded settlement.
+    // What the company actually withholds: recorded actuals from the deal's own
+    // cost lines. A line awaiting an actual contributes nothing, which is not a
+    // claim it withholds nothing: `evaluateClosingReadiness` refuses finalization
+    // while any line lacks a reconciled actual.
     feeDeductionsMinor,
+    approvedFinancingMinor: app.approvedFinancingAmountMinor,
     customerDirectToDealerMinor: customerGapToDealer,
     // The baseline the net shortfall is measured against: the quotation's OWN
     // frozen LTV and first payment, never the row's `appliedLtvPercent` (which
@@ -283,15 +274,13 @@ async function recomputeAndPatchEconomics(
     dealerBorneExpensesMinor:
       app.actualClosingExpensesMinor ?? app.estimatedClosingExpensesMinor ?? 0,
     // The profit figures are not stored yet, so the vehicle's cost is not read
-    // here — it cost a ctx.db.get on every quotation and approval write to
-    // compute a number nothing consumed.
+    // here — it cost a ctx.db.get on every quotation and approval write to compute a number nothing consumed.
   });
   const derived = firstPaymentUnknown ? null : deriveFor(settledSplit);
 
   // The company's LTV rule names an amount nobody has recorded — commonly a
   // manual approval under a company that lends against the appraisal. Leave
-  // every derived figure unset rather than storing one computed against a
-  // substitute basis, and say so.
+  // every derived figure unset rather than storing one computed against a substitute basis, and say so.
   if (!derived) {
     // Clearing the contribution changes the amount a live payment to the finance company was made for.
     await assertForwardAllowsEconomicsChange(ctx, app, undefined);
@@ -303,6 +292,7 @@ async function recomputeAndPatchEconomics(
       financeCompanyFundedPortionMinor: undefined,
       unfinancedPortionMinor: undefined,
       dealerContributionMinor: undefined,
+      approvalExcessMinor: undefined,
       customerGapToFinanceCompanyAppliedMinor: undefined,
       customerGapToFinanceCompanyUnconfirmedMinor: undefined,
       expectedDealerRemittanceMinor: undefined,
@@ -374,8 +364,7 @@ async function recomputeAndPatchEconomics(
   })();
   // An agreement the resolver would refuse is void, not merely flagged: an unsealed
   // recompute (a corrected first payment, say) can leave the customer's payment to
-  // the finance company larger than the contribution it replaces even though the
-  // shortfall itself did not move.
+  // the finance company larger than the contribution it replaces even though the shortfall itself did not move.
   const creditOverrun =
     !sealed &&
     derived.customerPayment.excessMinor > 0 &&
@@ -385,8 +374,7 @@ async function recomputeAndPatchEconomics(
     : shortfallResolutionPatch;
   // A voided split takes the customer's payment to the finance company with it
   // (SCRUM-766 PR-B): the contribution and remittance stored below must come
-  // from the same row state as the patch, or a cleared agreement would leave its
-  // reduced contribution behind.
+  // from the same row state as the patch, or a cleared agreement would leave its reduced contribution behind.
   const splitVoided = "customerGapToFinanceCompanyMinor" in resolutionPatch;
   const stored = splitVoided
     ? (deriveFor({ customerGapShareMinor: 0, customerGapToFinanceCompanyMinor: 0 }) ?? derived)
@@ -428,9 +416,8 @@ async function recomputeAndPatchEconomics(
       ? undefined
       : remittanceReason;
 
-  // SCRUM-411 P2-01: a recompute that would move the contribution while a payment to the finance company
-  // is live is refused before it patches. It throws, so the input write that led here rolls back with it.
-  await assertForwardAllowsEconomicsChange(ctx, app, stored.customerPayment.dealerContributionMinor);
+  const { dealerContributionMinor: nextD } = stored.customerPayment;
+  await assertForwardAllowsEconomicsChange(ctx, app, nextD, derived.composition.excessMinor);
   await ctx.db.patch(app._id, {
     economicsCurrency: currency,
     // The shared recompute — the writer the first pass at this missed, and the
@@ -440,6 +427,7 @@ async function recomputeAndPatchEconomics(
     economicsRevision: (app.economicsRevision ?? 0) + 1,
     financeCompanyFundedPortionMinor: derived.composition.financeCompanyFundedPortionMinor,
     unfinancedPortionMinor: derived.composition.unfinancedPortionMinor,
+    approvalExcessMinor: derived.composition.excessMinor,
     dealerContributionMinor: stored.customerPayment.dealerContributionMinor,
     customerGapToFinanceCompanyAppliedMinor: stored.customerPayment.appliedMinor,
     // Written with the applied part from the same derivation, so the two cannot disagree.
@@ -891,6 +879,7 @@ export const suggestQuotationForApplication = query({
      * rule version, the composition and the projected proceeds are accounting
      * economics and stay behind `view:finance` either way.
      */
+    if (isManualFinanceApplication(app)) return ml.noQuotationAnswer(currency);
     let solved: Awaited<ReturnType<typeof solveQuotationForApplication>>;
     try {
       solved = await solveQuotationForApplication(ctx, app, args);
@@ -1380,6 +1369,8 @@ export async function applySubmittedQuotation(
     recordedVia: QuotationRecordedVia;
   }
 ): Promise<Id<"financeApplications">> {
+  if (isManualFinanceApplication(app)) ml.refuseQuotation(); // SCRUM-1067: the one writer both callers go through
+  await assertNoFinancierStepOnCashDeal(ctx, app); // SCRUM-455: a cash deal has no financier to quote
   if (financeCorrectionClosed(app)) {
     throw new ConvexError(
       "This application is closed. Its submitted quotation can no longer be changed."
@@ -1942,6 +1933,7 @@ export const recordAppraisal = mutation({
       args.applicationId,
       APPLICATION_NOT_FOUND
     );
+    await assertNoFinancierStepOnCashDeal(ctx, app); // SCRUM-455
     if (financeCorrectionClosed(app)) {
       throw new ConvexError("This application is closed. No further appraisal can be recorded.");
     }
@@ -2056,6 +2048,8 @@ export const recordAppraisal = mutation({
       ...(supersedesApproval
         ? {
             approvedDealerPurchaseAmountMinor: undefined,
+            approvedFinancingAmountMinor: undefined,
+            approvalExcessMinor: undefined,
             approvedPurchaseBasis: undefined,
             approvedPurchaseAppraisalId: undefined,
             approvedPurchaseExceptionRuleVersion: undefined,
@@ -2179,19 +2173,13 @@ export const approveDealerPurchaseAmount = mutation({
     appraisalId: v.optional(v.id("financeAppraisals")),
     appliedLtvPercent: v.optional(v.number()),
     notes: v.optional(v.string()),
+    /** The finance company's approved financing amount (SCRUM-613), the funded authority; percentages derive from it. */
+    approvedFinancingAmountMinor: v.number(),
     /**
      * The operator was shown how far this amount sits from the deal's own
-     * figures, and stood by it.
-     *
-     * Required only for an amount unlike EVERY figure on file. The dialog sets
-     * it when the person answers the question; without it the mutation refuses
-     * and names the figures, so the challenge cannot be skipped by a stale tab
-     * or any caller that is not this dialog. That is the whole point — a check
-     * that exists only in a React component is not a check on the data.
-     *
-     * It gates, it does not cap: an acknowledged outlier is recorded exactly as
-     * typed. AutoFlow is not entitled to decide the finance company's number is
-     * impossible, only to make sure a person meant to type it.
+     * figures, and stood by it. Required only for an amount unlike EVERY figure
+     * on file; without it the mutation refuses and names the figures, so a
+     * stale tab cannot skip the challenge. It gates, it does not cap.
      */
     outlierAcknowledged: v.optional(v.boolean()),
     expectedEconomicsStamp: v.optional(v.string()),
@@ -2241,6 +2229,10 @@ export const approveDealerPurchaseAmount = mutation({
     if (args.approvedAmountMinor <= 0) {
       throw new ConvexError("The approved purchase amount must be greater than zero.");
     }
+    // SCRUM-613: an entered amount is a positive integer no larger than the approved value.
+    if (!validateApprovedFinancingAmount(args.approvedFinancingAmountMinor, args.approvedAmountMinor).ok) {
+      throw new ConvexError("The approved financing amount must be a positive whole amount no larger than the approved purchase amount.");
+    }
 
     // Inline rather than behind a helper on purpose: scripts/tenantWriteGuard
     // only accepts proof it can see inside the handler, and "the ownership
@@ -2252,6 +2244,7 @@ export const approveDealerPurchaseAmount = mutation({
       args.applicationId,
       APPLICATION_NOT_FOUND
     );
+    await assertNoFinancierStepOnCashDeal(ctx, app); // SCRUM-455
     if (financeCorrectionClosed(app)) {
       throw new ConvexError("This application is closed. Its approval can no longer be changed.");
     }
@@ -2564,6 +2557,7 @@ export const approveDealerPurchaseAmount = mutation({
       // have moved. See `economicsRevision` in the schema.
       economicsRevision: (app.economicsRevision ?? 0) + 1,
       approvedDealerPurchaseAmountMinor: args.approvedAmountMinor,
+      approvedFinancingAmountMinor: args.approvedFinancingAmountMinor,
       approvedPurchaseBasis: args.basis,
       approvedPurchaseAppraisalId: appraisal?._id,
       approvedPurchaseExceptionRuleVersion:
@@ -2579,18 +2573,9 @@ export const approveDealerPurchaseAmount = mutation({
       ...(correction ? { approvedPurchaseCorrectedAfterHandoverAt: now } : {}),
       approvedPurchaseNotes: args.notes?.trim(),
       appliedLtvPercent,
-      // Only claim a finalized appraisal when one exists AND the company
-      // approved against it. A MANUAL approval needs no appraisal, and writing
-      // FINALIZED there asserted a fact that never happened — in a dimension
-      // PR 2 and PR 3 gate handover on.
-      //
-      // The basis condition is not redundant with `appraisal` being present.
-      // Under MANUAL an appraisal can now be adopted as the company's LTV BASE,
-      // which is a different fact from the company having approved against it —
-      // and without this the row would say RECORDED while the application said
-      // FINALIZED about the same event. Three facts, three conditions: the LTV
-      // base is resolved above, the row's own status flips only for an
-      // appraisal-based approval, and this dimension follows the same rule.
+      // FINALIZED only when an appraisal exists AND the company approved against
+      // it: a MANUAL approval may adopt an appraisal as LTV BASE without having
+      // approved against it, and handover gates on this dimension.
       ...(appraisal && args.basis !== "MANUAL"
         ? { appraisalStatus: "FINALIZED" as const }
         : {}),
@@ -2732,6 +2717,8 @@ export const reopenApproval = mutation({
       // See `economicsRevision` in the schema.
       economicsRevision: (app.economicsRevision ?? 0) + 1,
       approvedDealerPurchaseAmountMinor: undefined,
+      approvedFinancingAmountMinor: undefined,
+      approvalExcessMinor: undefined,
       approvedPurchaseBasis: undefined,
       approvedPurchaseAppraisalId: undefined,
       approvedPurchaseExceptionRuleVersion: undefined,
@@ -3003,6 +2990,7 @@ export const resolveAppraisalGap = mutation({
       "financeApplications",
       args.applicationId
     );
+    await assertNoFinancierStepOnCashDeal(ctx, app); // SCRUM-455
 
     // Separation of duties, the same one `approveDealerPurchaseAmount` and
     // `reopenApproval` enforce. Deciding where the customer's share of a
@@ -3440,17 +3428,12 @@ export const recordManualFinanceApproval = mutation({
   },
   returns: v.id("financeApplications"),
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [
-      PERMISSIONS.APPROVE_FINANCE_APPLICATION,
-    ]);
-    assertRt11DoorAllowed("MANUAL_FINANCE_APPROVAL_PILOT_DISABLED");
+    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_FINANCE_APPLICATION]);
     assertMinorAmount(args.approvedAmountMinor, "Approved amount");
-    if (args.approvedAmountMinor <= 0) {
-      throw new ConvexError("The approved amount must be greater than zero.");
-    }
+    if (args.approvedAmountMinor <= 0) throw new ConvexError("The approved amount must be greater than zero.");
     // 0 is a real answer ("send nothing"); a missing or malformed one is not.
     assertMinorAmount(args.dealerSendsMinor, "Amount the dealership sends the finance company");
-    const financierName = normalizeManualPayerName(args.financierName);
+    const typedName = normalizeManualPayerName(args.financierName);
 
     const app = await requireOwnedRow(
       ctx,
@@ -3459,14 +3442,10 @@ export const recordManualFinanceApproval = mutation({
       args.applicationId,
       APPLICATION_NOT_FOUND
     );
-    if (!isManualFinanceApplication(app)) {
-      throw new ConvexError(
-        "This application is financed by a configured finance company. Record its approval with the purchase-amount approval instead."
-      );
-    }
-    if (app.status === "CLOSED" || app.status === "CANCELLED") {
-      throw new ConvexError("This application is closed. Its approval can no longer be changed.");
-    }
+    if (!isManualFinanceApplication(app))
+      throw new ConvexError("This application is financed by a configured finance company. Record its approval with the purchase-amount approval instead.");
+    if (app.status === "CLOSED" || app.status === "CANCELLED") throw new ConvexError("This application is closed. Its approval can no longer be changed.");
+    const { financierName, nameKey } = await ml.payerFor(ctx, app, typedName); // SCRUM-1067: APPROVED only, one payer name
     const previous = app.manualApproval;
     // After handover and before finalize the letter is frozen EXCEPT for S alone:
     // G and the name are sealed with the handover, but S is checked against the
@@ -3476,11 +3455,8 @@ export const recordManualFinanceApproval = mutation({
       previous !== undefined &&
       previous.approvedAmountMinor === args.approvedAmountMinor &&
       previous.financierName === financierName;
-    if (app.financedSalePlanVersion !== undefined || (app.vehicleHandoverAt && !sameLetter)) {
-      throw new ConvexError(
-        "This deal has already been finalized or handed over, so the approval letter can no longer be changed. Cancel the application to reverse it instead."
-      );
-    }
+    if (app.financedSalePlanVersion !== undefined || (app.vehicleHandoverAt && !sameLetter))
+      throw new ConvexError("This deal has already been finalized or handed over, so the approval letter can no longer be changed. Cancel the application to reverse it instead.");
     assertSupportedDenomination(app.economicsCurrency, "recording this approval");
     if (user._id === app.salespersonId) {
       throw new ConvexError("You cannot approve the purchase amount on your own application.");
@@ -3489,6 +3465,7 @@ export const recordManualFinanceApproval = mutation({
     const now = Date.now();
     if (app.vehicleHandoverAt && previous !== undefined) {
       if (previous.dealerSendsMinor === args.dealerSendsMinor) return args.applicationId;
+      await ml.assertLetterChangeAllowed(ctx, app); // SCRUM-1067 F4
       // ONLY S, with the audit row and the revision; G, the gap and the split are untouched.
       await recordOverride(ctx, {
         orgId: args.orgId,
@@ -3517,6 +3494,7 @@ export const recordManualFinanceApproval = mutation({
     // approval, a legacy row) is re-derived from the letter, never left half-written.
     if (!changed && isManualLetterUnitIntact(app)) return args.applicationId;
     if (previous !== undefined) {
+      await ml.assertLetterChangeAllowed(ctx, app);
       await recordOverride(ctx, {
         orgId: args.orgId,
         applicationId: args.applicationId,
@@ -3535,11 +3513,8 @@ export const recordManualFinanceApproval = mutation({
     // for a manual deal), NOT the legal invoice, which is recorded later. It is
     // not optional: a gap measured against an unknown price would read as none.
     const salePriceMinor = app.targetSellingAmountMinor;
-    if (salePriceMinor === undefined) {
-      throw new ConvexError(
-        "This application carries no sale price, so the shortfall against the approval letter cannot be measured. Reconcile the quotation economics first."
-      );
-    }
+    if (salePriceMinor === undefined)
+      throw new ConvexError("This application carries no sale price, so the shortfall against the approval letter cannot be measured. Reconcile the quotation economics first.");
     const gapMinor = computeAppraisalGap({
       submittedQuotationMinor: salePriceMinor,
       approvedDealerPurchaseAmountMinor: args.approvedAmountMinor,
@@ -3563,7 +3538,7 @@ export const recordManualFinanceApproval = mutation({
       economicsRevision: (app.economicsRevision ?? 0) + 1,
       manualApproval: {
         approvedAmountMinor: args.approvedAmountMinor,
-        financierName,
+        financierName, financierNameKey: nameKey,
         dealerSendsMinor: args.dealerSendsMinor,
         enteredBy: user._id,
         enteredAt: now,

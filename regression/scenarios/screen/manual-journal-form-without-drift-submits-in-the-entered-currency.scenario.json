@@ -1,0 +1,50 @@
+{
+  "id": "manual-journal-form-without-drift-submits-in-the-entered-currency",
+  "fingerprint": "75dcda1dc652cbe98f7760ea21943314addbd42b8f2d1f62517184bbe1dc580a",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1146-journal-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.enterAmountsOnUnrestrictedAccounts",
+      "input": {
+        "renderer": "jsdom",
+        "orgCurrency": "JOD",
+        "amount": "12.50"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.driftNoteShown",
+      "value": false
+    },
+    {
+      "observable": "step1.submitEnabled",
+      "value": true
+    },
+    {
+      "observable": "step1.expectedCurrencySent",
+      "value": "JOD"
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.expectedCurrency.test.tsx",
+    "testName": "with no drift Submit is enabled, no note is shown and the journal is sent in the entered currency"
+  }
+}

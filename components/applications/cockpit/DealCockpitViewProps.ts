@@ -17,14 +17,14 @@ import type {
 import type { FinancedDealOverviewData } from "./DealFinancialOverview";
 import type { DealCommissionsSlot } from "./DealMoneyPanel";
 import type { DealCockpitData } from "./DealStagePresentation";
+import type { DealQuoteDepositReceiptsProps } from "./DealQuoteDepositReceipts";
 import type { StageDeepLink } from "./dealStepView";
 import type { WorkflowAction } from "./DealWorkflowAction";
 import type { FinanceDecisionFacts } from "./FinanceCompanyDecisionCard";
 import type { FinancingPlanFacts } from "./FinancingPlanPanel";
-import type {
-  DirectPaymentBankOptions,
-  HandoverCostsPanel,
-} from "./HandoverCostsPanel";
+import type { ManualFinanceWiring } from "./manualFinanceLetterActions";
+import type { DirectPaymentBankOptions } from "./handoverCosts/types";
+import type { HandoverCostsPanel } from "./HandoverCostsPanel";
 import type { AppraisalProviderType } from "./RecordAppraisalDialog";
 import type {
   ApprovalSubmission,
@@ -68,6 +68,8 @@ export type ActiveAppraisalProvider = "FINANCE_COMPANY" | "INDEPENDENT" | null;
  */
 export type FinanceDecisionWiring = {
   facts: FinanceDecisionFacts;
+  /** SCRUM-1067: present exactly when the finance company is not set up ("Other"); its letter replaces the quotation. */
+  manual?: ManualFinanceWiring;
   /** The application's OWN pinned currency, which need not be the org's. */
   currency: string | null;
   canRecordQuotation: boolean;
@@ -178,6 +180,7 @@ export type DealCockpitViewProps = Readonly<{
       currency: string;
     }>;
   };
+  quoteDepositReceipts?: DealQuoteDepositReceiptsProps;
   /** Where the header's back link goes — the deals list. Absent, no link. */
   backHref?: string;
   /** The credit-decision dialog's own state. Financed only. */
@@ -201,6 +204,21 @@ export type DealCockpitViewProps = Readonly<{
     error: string | null;
     onOpenChange: (open: boolean) => void;
     onSubmit: (values: CancelApplicationValues) => void | Promise<void>;
+  };
+  /**
+   * SCRUM-969: cancelling a CASH deal (a sale with no application). Takes the
+   * same header slot as `cancel` but opens its own confirmation: the application
+   * dialog's fields and wording do not apply to a sale. Never set together with
+   * `cancel`. Present only for a caller holding edit:sales and approve:requests,
+   * on a PENDING or COMPLETED sale; the server still decides.
+   */
+  cashCancel?: {
+    isCompleted: boolean;
+    confirming: boolean;
+    submitting: boolean;
+    error: string | null;
+    onOpenChange: (open: boolean) => void;
+    onSubmit: () => void | Promise<void>;
   };
   /**
    * SCRUM-435: shown where the cancel action would be when this caller may open
@@ -241,6 +259,8 @@ export type DealCockpitViewProps = Readonly<{
   forwardCorrection?: {
     /** Before the finance company's transfer is confirmed a payment can be voided. */
     canVoid: boolean;
+    /** SCRUM-1068 D1: the payment on the books was settled by set-off: void only, never "report returned". */
+    setOff?: boolean;
     open: ForwardCorrectionKind | null;
     submitting: boolean;
     onOpen: (kind: ForwardCorrectionKind) => void;
@@ -265,6 +285,8 @@ export type DealCockpitViewProps = Readonly<{
     canSettleDirectToSupplier: boolean;
     directRouteRefusal: DirectRouteRefusal;
     supplierName: string | undefined;
+    /** SCRUM-1017: the vehicle is handed over on a recorded route, so the server refuses any change. */
+    locked?: boolean;
     onChoose: (route: SupplierSettlementRoute) => void | Promise<void>;
   };
   /**
@@ -307,6 +329,8 @@ export type DealCockpitViewProps = Readonly<{
       confirming: boolean;
       submitting: boolean;
       amountLabel: string;
+      /** SCRUM-1068 D6: the purchase amount and the set-off the net is made of, when one is on the books. */
+      setOff?: ComponentProps<typeof DisbursementConfirmationDialog>["setOff"];
       /** SCRUM-54: present while the receipt must name its bank (not CASH). */
       bank?: ComponentProps<typeof DisbursementConfirmationDialog>["bank"];
       onOpenChange: (open: boolean) => void;
@@ -319,6 +343,8 @@ export type DealCockpitViewProps = Readonly<{
       dueMinor: number;
       totalLabel: string;
       depositLabel: string;
+      /** Present only when the approval has an excess kept as dealer income. */
+      excessLabel?: string;
       contributionLabel: string;
       bankOptions: DirectPaymentBankOptions;
       onOpenChange: (open: boolean) => void;
@@ -467,6 +493,8 @@ export type DealCockpitViewProps = Readonly<{
     registering: boolean;
     submitting: boolean;
     error: string | null;
+    /** False on a cash deal: the server refuses a finance-company cheque without a finance company (SCRUM-968). */
+    allowCheque: boolean;
     onOpenChange: (open: boolean) => void;
     onSubmit: (values: {
       method: ExpectedPaymentMethod;

@@ -92,6 +92,16 @@ export const dealStageMessages = defineBilingualMessages({
     "A manager or accountant records the payment to the finance company.",
     "يسجّل المدير أو المحاسب الدفع لشركة التمويل.",
   ],
+  // SCRUM-1122: the cash payment is not offered while a set-off of the same payment awaits approval. The words
+  // match the set-off strip's own buttons ("Cancel request"); the requester's variant says another person approves.
+  ForwardSetOffPendingReason: [
+    "A set-off of this payment awaits approval. Approve it, or cancel the request, before recording a cash payment.",
+    "مقاصة هذه الدفعة بانتظار الاعتماد. اعتمدها أو اختر «إلغاء الطلب» قبل تسجيل دفعة نقدية.",
+  ],
+  ForwardSetOffPendingRequesterReason: [
+    "Your set-off request for this payment awaits another person's approval. To record a cash payment instead, cancel the request first.",
+    "طلب المقاصة الذي قدّمته لهذه الدفعة بانتظار اعتماد شخص آخر. لتسجيل دفعة نقدية بدلاً منها، اختر «إلغاء الطلب» أولاً.",
+  ],
   ForwardNotSettledReason: [
     "An accountant resolves the payment to the finance company before the transfer can be confirmed.",
     "يعالج المحاسب الدفع لشركة التمويل قبل أن يمكن تأكيد التحويل.",
@@ -146,11 +156,12 @@ export const dealStageMessages = defineBilingualMessages({
     "تسجيل الدفع لشركة التمويل",
   ],
   RecordForwardDesc: [
-    "The finance company sends the full approved amount. Record here what the dealership pays it back: the customer's deposit and the dealership's own contribution. Nothing is deducted.",
-    "ترسل شركة التمويل المبلغ المعتمد كاملاً. سجّل هنا ما يدفعه المعرض لها: عربون العميل ومساهمة المعرض. لا يُخصم شيء.",
+    "The finance company sends the full approved amount. Record here what the dealership pays it back: the deposit forwarded and the dealership's own contribution. Nothing is deducted.",
+    "ترسل شركة التمويل المبلغ المعتمد كاملاً. سجّل هنا ما يدفعه المعرض لها: العربون المحوَّل ومساهمة المعرض. لا يُخصم شيء.",
   ],
   RecordForwardAmount: ["Amount to pay", "المبلغ المستحق الدفع"],
-  RecordForwardDeposit: ["Customer deposit", "عربون العميل"],
+  RecordForwardDeposit: ["Deposit forwarded", "العربون المحوَّل لشركة التمويل"],
+  RecordForwardExcess: ["Kept as dealer income (excess)", "يحتفظ به المعرض كإيراد (الفائض)"],
   RecordForwardContribution: ["Dealership contribution", "مساهمة المعرض"],
   RecordForwardConfirm: ["Record payment", "تسجيل الدفع"],
   ForwardRecordedSuccess: [
@@ -300,6 +311,35 @@ export const dealStageMessages = defineBilingualMessages({
   CreditDecisionNeedsPermission: [
     "A Manager records the finance company's decision.",
     "يسجّل المدير قرار شركة التمويل.",
+  ],
+  // SCRUM-455: the server refuses REJECTED on a cash deal, so the dialog offers only the approval and says this.
+  CreditDecisionCashDealNoReject: [
+    "A cash deal has no lender, so it is not rejected. To stop it, cancel the deal.",
+    "لا توجد جهة تمويل في الصفقة النقدية، لذلك لا تُرفض. لإيقافها، ألغِ الصفقة.",
+  ],
+  /**
+   * SCRUM-455: the same dialog and cockpit step on a CASH deal. The dealership's manager approves the sale itself; no
+   * finance company decides anything, so none of these lines may name one.
+   */
+  ApproveCashDealAction: ["Approve this cash deal", "اعتماد الصفقة النقدية"],
+  CashDealApprovalTitle: ["Approve this cash deal", "اعتماد الصفقة النقدية"],
+  CashDealApprovalDesc: [
+    "A manager approves the sale before the car is handed over. The customer pays the dealership directly.",
+    "يعتمد المدير البيع قبل تسليم السيارة، والعميل يدفع للمعرض مباشرة.",
+  ],
+  CashDealApproveOption: ["Approve the sale", "اعتماد البيع"],
+  CashDealApproveHint: ["The deal moves on to the handover.", "بعد الاعتماد تنتقل الصفقة إلى تسليم السيارة."],
+  CashDealApproveConfirm: ["Approve", "اعتماد"],
+  CashDealApproveNeedsPermission: ["A Manager approves cash deals.", "يعتمد المدير الصفقات النقدية."],
+  // Owner ruling c26609: the salesperson may not approve their own deal; another Manager or an owner may. A genuine owner
+  // may approve even their own deal whose mode is CASH, so on one of those this note is not shown to them.
+  CashDealOwnDeal: [
+    "You opened this deal, so another Manager or an owner approves it.",
+    "أنت من فتح هذه الصفقة، لذا يعتمدها مدير آخر أو أحد المالكين.",
+  ],
+  CashDealDecisionNeedsPermission: [
+    "A Manager reviews and approves cash deals.",
+    "يراجع المدير الصفقات النقدية ويعتمدها.",
   ],
 
   /**

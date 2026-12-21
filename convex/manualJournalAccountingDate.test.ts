@@ -23,9 +23,8 @@
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
 
-// SCRUM-795: manual journals are OFF in the shipped pilot build. This suite proves
-// the ENABLED behaviour (the switch is reversible), so it runs with the leaf off.
-vi.mock("./utils/pilotSwitches", async (importOriginal) => ({ ...(await importOriginal<typeof import("./utils/pilotSwitches")>()), MANUAL_JOURNALS_PILOT_DISABLED: false }));
+// SCRUM-1057 part 3 (owner ruling c26401): manual journals are available; the pilot switch no longer exists.
+// This suite runs against the shipped build with nothing mocked.
 import schema from "./schema";
 import { api } from "./_generated/api";
 
@@ -191,7 +190,7 @@ describe("SCRUM-54 — manual journals cannot create unbanked control lines", ()
         { accountId: bank._id, debitMinor: 50_000, creditMinor: 0 },
         { accountId: s.manualAccounts[0]._id, debitMinor: 0, creditMinor: 50_000 },
       ],
-      accountingDate: s.declaredDate,
+      accountingDate: s.declaredDate, currency: "JOD",
       idempotencyKey: "scrum54-manual-bank-approve",
       createdBy: s.userId,
       createdAt: Date.now(),
@@ -450,7 +449,7 @@ describe("SCRUM-50 — the declared date is validated, never guessed", () => {
         orgId: s.orgId,
         status: "PENDING_APPROVAL" as const,
         memo: "Pre-SCRUM-50 draft",
-        lines: s.lines,
+        lines: s.lines, currency: "JOD",
         idempotencyKey: "s50-legacy",
         createdBy: s.userId,
         createdAt: Date.now(),
@@ -574,7 +573,7 @@ describe("SCRUM-50 — the declared date is validated, never guessed", () => {
         status: "PENDING_APPROVAL" as const,
         memo: "Written past the Date domain",
         lines: s.lines,
-        accountingDate: 8_640_000_000_000_001,
+        accountingDate: 8_640_000_000_000_001, currency: "JOD",
         idempotencyKey: "s50-poisoned",
         createdBy: s.userId,
         createdAt: Date.now(),

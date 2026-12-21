@@ -3,6 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getReceivableOutstandingMinor } from "../subledger";
 import { loadRetainedPosition, MAX_REVOCABLE_APPLICATIONS } from "./receiptMovement";
+import { refuseChequeSourcedReceiptCredit } from "../utils/chequeSourcedReceiptCredit";
 import { AppErrorCode, throwAppError } from "../utils/errors";
 import { RETAINED_CREDIT_MESSAGES } from "../utils/retainedCreditMessages";
 
@@ -210,6 +211,8 @@ export async function reservePendingInvoiceReceipt(
   ) {
     throw new ConvexError("Receipt and sale invoice do not describe the same customer credit.");
   }
+  // SCRUM-968 PR 4 round 2: credit that came from a cheque has no bank-return exit, so it never backs a sale-invoice claim.
+  await refuseChequeSourcedReceiptCredit(ctx, args.orgId, movement._id);
   const position = await loadRetainedPosition(ctx, args.orgId, movement._id);
   if (
     position.customerId !== movement.customerId ||
@@ -261,16 +264,17 @@ export async function reservePendingInvoiceReceipt(
 export async function cancelPendingInvoiceReceipt(
   ctx: MutationCtx,
   orgId: Id<"organizations">,
-  applicationId: Id<"invoiceReceiptApplications">
+  applicationId: Id<"invoiceReceiptApplications">,
+  actorId?: Id<"users">,
 ): Promise<void> {
   const application = await ctx.db.get(applicationId);
   if (!application || application.orgId !== orgId || (application.status !== "PENDING" && application.status !== "CANCELLED")) {
-    throw new ConvexError("Pending application not found in this organization.");
+    throwAppError(AppErrorCode.VALIDATION_FAILED, "Pending application not found in this organization.");
   }
   if (application.status === "CANCELLED") return;
   const position = await loadRetainedPosition(ctx, orgId, application.receiptMovementId);
   const now = Date.now();
-  await ctx.db.patch(application._id, { status: "CANCELLED", cancelledAt: now });
+  await ctx.db.patch(application._id, { status: "CANCELLED", cancelledAt: now, cancelledBy: actorId });
   await ctx.db.patch(position._id, { updatedAt: now });
 }
 

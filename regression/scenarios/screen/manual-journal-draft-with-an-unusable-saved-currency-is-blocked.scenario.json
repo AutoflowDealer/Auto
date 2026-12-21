@@ -1,0 +1,49 @@
+{
+  "id": "manual-journal-draft-with-an-unusable-saved-currency-is-blocked",
+  "fingerprint": "f72d208305bf4f36fb8989f5453e0df08c646393fc13d2c2fbb01e9442b91e6d",
+  "domain": "screen",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1146-journal-screen",
+    "firstSeen": "2026-12-15"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "finance",
+        "org": "A"
+      },
+      "action": "manualJournalTab.renderDraftSavedInUnsupportedCurrency",
+      "input": {
+        "renderer": "jsdom",
+        "savedCurrency": "XXX"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.amountsHidden",
+      "value": true
+    },
+    {
+      "observable": "step1.approveDisabled",
+      "value": true
+    },
+    {
+      "observable": "step1.rejectEnabled",
+      "value": true
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1142#c26963",
+      "digest": "222d5a9d14e8134fba57c1ebc50ebd01922da5e4b2ef46f4ecfc079f6df1f88c"
+    }
+  ],
+  "impl": {
+    "file": "components/accounting/ManualJournalTab.expectedCurrency.test.tsx",
+    "testName": "a saved currency the product cannot price (XXX) is not approvable"
+  }
+}
