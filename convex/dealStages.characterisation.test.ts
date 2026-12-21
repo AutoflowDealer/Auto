@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
-import { registerHandover, registerRateLimiter } from "../test-utils/convexTest";
+import { legacyFinancingMinor, registerHandover, registerRateLimiter } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
 import {
   finalizeAsOwner, G, newApplication, readyDeal, refusalMessageOf, seedFinancedDealership,
@@ -218,7 +218,7 @@ describe("handover, settlement and credit decision as dealCockpit returns them",
       orgId: s.orgId, applicationId, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
     });
     await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-      orgId: s.orgId, applicationId, approvedAmountMinor: G, basis: "MANUAL", notes: "Approved at the quotation.",
+      orgId: s.orgId, applicationId, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL", notes: "Approved at the quotation.",
     });
     expect(await dimensions(applicationId)).toMatchObject({ handoverStatus: "READY", settlementStatus: "NOT_READY", gapResolution: "NOT_REQUIRED" });
     expect(await stagesOf(applicationId)).toEqual([

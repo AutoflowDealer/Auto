@@ -20,7 +20,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
-import { registerHandover, registerRateLimiter } from "../test-utils/convexTest";
+import { legacyFinancingMinor, registerHandover, registerRateLimiter } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
 import {
   G, newApplication, payForwardAsOwner, readyDeal, refusalDataOf, seedFinancedDealership,
@@ -67,7 +67,7 @@ async function approvePurchase(s: Seeded, applicationId: Id<"financeApplications
     orgId: s.orgId, applicationId, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
   });
   await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    orgId: s.orgId, applicationId, approvedAmountMinor: G, basis: "MANUAL", notes: "Approved at the quotation.",
+    orgId: s.orgId, applicationId, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL", notes: "Approved at the quotation.",
   });
 }
 
@@ -219,7 +219,7 @@ const FORBIDDEN_HANDOVER: Refusal = { code: "FORBIDDEN", message: "Forbidden: Mi
 // DEAL_MODE_RETIRED (SCRUM-495) is in that module's list but is not served for an operated (CONFIGURED_FINANCE_COMPANY) deal; no ruling.
 const CHECK_KEYS = [
   "REMITTANCE_KNOWN", "CONFIGURED_FEES_RECORDED", "CUSTODY_ON_LEDGER", "CUSTODY_SETTLED", "COSTS_CLOSABLE",
-  "HANDOVER_COSTS_PAID", "FIRST_PAYMENT_RECORDED", "LEGAL_INVOICE_RECORDED", "FINANCING_RECONCILED",
+  "HANDOVER_COSTS_PAID", "FIRST_PAYMENT_RECEIVED", "FIRST_PAYMENT_RECORDED", "LEGAL_INVOICE_RECORDED", "FINANCING_RECONCILED",
   "CUSTOMER_FINANCE_COMPANY_PAYMENT_CONFIRMED", "RECOGNITION_PERIOD_OPEN",
 ];
 

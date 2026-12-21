@@ -154,15 +154,15 @@ describe("finance application projection through get, list and dealCockpit", () 
   // follows the header rulings #1-#5, the base keys are "characterises; no ruling". Written independently of the code's output order.
   const GET_BASE = [
     "_creationTime", "_id", "appraisalStatus", "approvedAt", "approvedBy", "approvedPurchaseApprovedAt", "approvedPurchaseApprovedBy",
-    "approvedPurchaseBasis", "canSettleDirectToSupplier", "company", "companyId", "createdAt", "creditDecision", "currentCommitmentClaims",
-    "customer", "customerId", "dealNumber", "deposits", "directRouteRefusal", "economicsCurrency", "economicsRevision", "economicsStamp",
+    "approvedPurchaseBasis", "canChangeSettlementRoute", "canSettleDirectToSupplier", "company", "companyId", "createdAt", "creditDecision", "currentCommitmentClaims",
+    "customer", "customerId", "dealId", "dealNumber", "deposits", "directRouteRefusal", "economicsCurrency", "economicsRevision", "economicsStamp",
     "expectedPaymentDate", "expectedPaymentMethod", "expectedPaymentRegisteredAt", "expectedPaymentRegisteredBy", "gapResolution",
     "handoverEvidence", "handoverStatus", "hasExternalFinancier", "orgId", "quote", "quoteId", "quoteModeAtSubmission", "salesperson",
     "salespersonId", "settlementStatus", "status", "submittedQuotationAt", "submittedQuotationBy", "submittedQuotationSource", "updatedAt",
     "vehicle", "vehicleHandoverAt", "vehicleHandoverBy", "vehicleId",
   ];
   const GET_ONLY = [
-    "canSettleDirectToSupplier", "company", "customer", "deposits", "directRouteRefusal", "economicsStamp", "handoverEvidence",
+    "canChangeSettlementRoute", "canSettleDirectToSupplier", "company", "customer", "deposits", "directRouteRefusal", "economicsStamp", "handoverEvidence",
     "hasExternalFinancier", "quote", "salesperson", "vehicle",
   ];
   const KEYS_BY_CLASS: Record<Exclude<VisibilityClass, "OPEN">, readonly string[]> = {
@@ -171,7 +171,7 @@ describe("finance application projection through get, list and dealCockpit", () 
     DISBURSEMENT_WORKFLOW: ["disbursementVersion", "financedSaleNetReceivableMinor", "plannedCustody"],
     COST: ["vehiclePurchaseCostMinor"],
     FINANCE: [
-      "appliedLtvPercent", "approvedPurchaseNotes", "companyRuleSnapshot", "customerFirstPaymentMinor", "customerGapToFinanceCompanyAppliedMinor",
+      "appliedLtvPercent", "approvalExcessMinor", "approvedFinancingAmountMinor", "approvedPurchaseNotes", "companyRuleSnapshot", "customerFirstPaymentMinor", "customerGapToFinanceCompanyAppliedMinor",
       "customerGapToFinanceCompanyUnconfirmedMinor", "customerQuotePricingSnapshot", "dealerContributionMinor", "estimatedClosingExpensesMinor",
       "estimatedDealerBorneExpensesMinor", "expectedDealerRemittanceMinor", "financeCompanyFundedPortionMinor", "financingTermsShortfallMinor",
       "netShortfallMethod", "netShortfallMinor", "quotationCalculationSnapshot", "targetNetProceedsMinor", "targetSellingAmountMinor",
@@ -194,7 +194,7 @@ describe("finance application projection through get, list and dealCockpit", () 
     "applicationId", "canonicalSaleId", "chequeFaceAttested", "chequeFaceUnrecorded", "chequeNeedsAccountingReview", "chequeNeedsCorrection",
     "chequePaymentRegistered", "createdAt", "customer", "customerInvoiceState", "dealKind", "dealNumber", "dealRef", "denomination",
     "disbursementReturn", "documents", "economicsRecorded", "economicsStamp", "expectedPaymentCorrectable", "expectedPaymentReRegistrable",
-    "expectedPaymentRegistered", "financeCompanyName", "firstPaymentCorrection", "forward", "handoverEvidence", "money", "saleId",
+    "expectedPaymentRegistered", "financeCompanyName", "firstPaymentCorrection", "forward", "handoverEvidence", "money", "pendingForwardSetOff", "saleId",
     "salespersonName", "settlementAdviceDiscrepancy", "settlementAdviceRequiresReconciliation", "stages", "status",
     "supplierSettlementRouteRequired", "timeline", "unattestedChequeId", "updatedAt", "vehicle",
   ];
