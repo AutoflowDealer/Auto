@@ -51,6 +51,11 @@ beforeEach(() => {
     "quality/guardrailsx/a.mjs",
     "quality/guardrails.mjs",
     "quality/a/guardrails/b.mjs",
+    "quality/eslint/autoflowRules.mjs",
+    "quality/eslint-evil/x.mjs",
+    "quality/other/x.mjs",
+    "quality/eslint.mjs",
+    "quality/a/eslint/b.mjs",
   ]) {
     touch(f);
   }
@@ -67,6 +72,21 @@ describe("validateLcovSources", () => {
 
   test("accepts a source under quality/guardrails/", () => {
     expect(validate(rec("quality/guardrails/astCounts.mjs"))).toBe(1);
+  });
+
+  test("accepts a lint-rule source under quality/eslint/", () => {
+    expect(validate(rec("quality/eslint/autoflowRules.mjs"))).toBe(1);
+  });
+
+  test.each([
+    "quality/eslint-evil/x.mjs",
+    "quality/other/x.mjs",
+    "quality/eslint.mjs",
+    "quality/a/eslint/b.mjs",
+    "../quality/eslint/x.mjs",
+    "/quality/eslint/autoflowRules.mjs",
+  ])("refuses %s: only the exact quality/eslint/ directory is admitted", (sf) => {
+    expect(() => validate(rec(sf))).toThrow(/refuses/);
   });
 
   test.each(["quality/other.mjs", "quality/guardrailsx/a.mjs", "quality/guardrails.mjs", "quality/a/guardrails/b.mjs"])(
