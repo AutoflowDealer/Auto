@@ -170,11 +170,11 @@ export const checkClosureRefusesCompilerAnnotationsInsidePinnedStatements = () =
 const EXECUTION_INPUTS: readonly { file: string; hash: string }[] = [
   {
     "file": "package.json",
-    "hash": "3c73cfcf76455a4e9a93e3c359ecf94e7bb5df0cea1d9f4b366ffab0214be3da"
+    "hash": "d03b261c9718acd34415468ae7d5d6318dd01750345e794bd515969524f51d72"
   },
   {
     "file": "pnpm-lock.yaml",
-    "hash": "f13d235fd8c104e40db52296a049ab7b38acd3c54e5f67f7bf2f170aefa2a22f"
+    "hash": "c40ca100988ba8f1670ab8b16cf856a59eaf25b5f2a2da78a0bb3804d0968c69"
   },
   {
     "file": "pnpm-workspace.yaml",
