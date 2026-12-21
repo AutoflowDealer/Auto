@@ -7,6 +7,7 @@ import {
   OTHER_MASTER_KEY,
   SYNTHETIC_TOKEN,
   acct,
+  adsModules,
   captureConsole,
   dumpEverything,
   granted,
@@ -22,9 +23,7 @@ import {
 // and never erases history. The Graph API is mocked; the harness cannot prove real concurrency, so the
 // fence tests interleave deterministically from inside the fetch mock instead.
 
-const modules = Object.fromEntries(
-  Object.entries(import.meta.glob("../**/*.*s")).map(([key, load]) => [key.startsWith("./") ? `../ads/${key.slice(2)}` : key, load])
-);
+const modules = adsModules(import.meta.glob("../**/*.*s"));
 
 const ACCOUNTS = [acct("1001", "Bloom Main"), acct("1002", "Bloom Used", "JOD")];
 let logged: string[] = [];

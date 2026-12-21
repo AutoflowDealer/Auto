@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
-import { action, mutation, query } from "../_generated/server";
+import { action, query } from "../_generated/server";
+import { mutation } from "../functions";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { getValidatedEnv } from "../utils/env";

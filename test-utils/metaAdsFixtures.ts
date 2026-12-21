@@ -12,8 +12,18 @@ export const OTHER_MASTER_KEY = btoa(String.fromCharCode(...new Uint8Array(32).f
 
 export type Harness = ReturnType<typeof convexTestWithComponents>;
 
-export function newHarness(modules: Record<string, () => Promise<unknown>>): Harness {
-  return convexTestWithComponents(schema, modules as never);
+export type ModuleMap = Record<string, () => Promise<unknown>>;
+
+/**
+ * Vite lists a test's own directory with "./" keys while convex-test needs every key under the
+ * convex root, so those entries are rewritten to "../ads/" (the tests live in convex/ads).
+ */
+export function adsModules(glob: ModuleMap): ModuleMap {
+  return Object.fromEntries(Object.entries(glob).map(([key, load]) => [key.startsWith("./") ? `../ads/${key.slice(2)}` : key, load]));
+}
+
+export function newHarness(modules: ModuleMap): Harness {
+  return convexTestWithComponents(schema, modules);
 }
 
 export async function seedOrg(t: Harness, ownerClerkId: string) {

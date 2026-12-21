@@ -6,6 +6,7 @@ import {
   MASTER_KEY,
   SYNTHETIC_TOKEN,
   acct,
+  adsModules,
   addMember,
   captureConsole,
   dumpEverything,
@@ -22,9 +23,7 @@ import {
 
 // Vite lists this test's own directory with "./" keys; convex-test needs every key under one root,
 // so those entries are rewritten to "../ads/".
-const modules = Object.fromEntries(
-  Object.entries(import.meta.glob("../**/*.*s")).map(([key, load]) => [key.startsWith("./") ? `../ads/${key.slice(2)}` : key, load])
-);
+const modules = adsModules(import.meta.glob("../**/*.*s"));
 
 interface Setup {
   t: Harness;
@@ -100,7 +99,7 @@ describe("owner and pilot gates (I1, I5)", () => {
   });
 
   test("an unset or empty pilot list admits nobody", async () => {
-    const { t, orgId, owner } = await setup("none");
+    const { orgId, owner } = await setup("none");
     mockGraph(healthyGraph(ACCOUNTS));
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/not available/);
   });
