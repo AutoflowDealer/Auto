@@ -20,7 +20,7 @@ function stubModelAnswer(answer: unknown, stopReason = "end_turn"): void {
           id: "msg_test",
           type: "message",
           role: "assistant",
-          model: "claude-opus-5-5",
+          model: "claude-opus-5-6",
           content: [{ type: "text", text: JSON.stringify(answer) }],
           stop_reason: stopReason,
           stop_sequence: null,
@@ -83,7 +83,7 @@ describe("generateDraftOutcome", () => {
       status: "ready",
       text: "Hello from SENTINEL_GREETING_EN.\nSENTINEL_PRICE_EN costs 424242 SAR.",
       handoverFallback: false,
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       inputTokens: 90,
       outputTokens: 12,
     });
@@ -110,7 +110,7 @@ describe("generateDraftOutcome", () => {
     stubModelAnswer({ outcome: "needs_person", answers: [] });
     await expect(
       generateDraftOutcome({ apiKey: DUMMY_KEY, sentences: SENTENCES, conversation: ENGLISH })
-    ).resolves.toEqual({ status: "needs_person", model: "claude-opus-5-5", inputTokens: 90, outputTokens: 12 });
+    ).resolves.toEqual({ status: "needs_person", model: "claude-opus-5-6", inputTokens: 90, outputTokens: 12 });
   });
 
   test("a model that writes text instead of choosing answers fails as invalid output", async () => {
@@ -137,7 +137,7 @@ describe("generateDraftOutcome", () => {
     const body: { model: string; messages: { content: string }[] } = JSON.parse(bodies[0] ?? "{}");
     expect(body).not.toHaveProperty("tools");
     expect(body).not.toHaveProperty("temperature");
-    expect(body.model).toBe("claude-opus-5-5");
+    expect(body.model).toBe("claude-opus-5-6");
     const user = body.messages[0]?.content ?? "";
     expect(user).toContain("Is the Camry available?");
     expect(user).toContain("price: the listed price of the vehicle in this conversation");

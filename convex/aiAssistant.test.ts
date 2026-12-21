@@ -291,7 +291,7 @@ describe("a request runs to a proposal", () => {
       outcome: {
         status: "ready",
         proposal: { amount: -4, category: "TRANSPORT", date: "2026-11-28", title: "Fuel" },
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         inputTokens: 1,
         outputTokens: 1,
       },

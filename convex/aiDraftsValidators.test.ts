@@ -253,11 +253,11 @@ describe("handlers and their validators agree on every variant", () => {
         requestedBy: d.userId,
         requestedAt: Date.now(),
         status: "pending",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       })
     );
 
-  const usage = { model: "claude-opus-5-5", inputTokens: 10, outputTokens: 5 };
+  const usage = { model: "claude-opus-5-6", inputTokens: 10, outputTokens: 5 };
 
   test.each([
     ["ready", { status: "ready", text: "Hello", handoverFallback: false, ...usage }, { status: "ready", handoverFallback: false }],
