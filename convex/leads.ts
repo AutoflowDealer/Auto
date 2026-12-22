@@ -8,6 +8,8 @@ import { PERMISSIONS } from "./utils/permissions";
 import { projectOptionalVehicleForRole } from "./utils/vehicleCostVisibility";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
+import { stageChangePatch } from "./utils/leadStageHelpers";
+import { unansweredMessages } from "../lib/leads/waitingForReply";
 import {
   MAX_NOTE_LENGTH,
   recordLeadActivity,
@@ -281,9 +283,8 @@ export const customerMessages = query({
 
     return {
       total: merged.length,
-      // An auto-reply is not an answer — a canned "thanks, we'll be in touch"
-      // shouldn't make a question look handled, so only a manual reply counts.
-      unansweredCount: merged.filter(({ ev }) => !ev.manualRepliedAt).length,
+      // The same rule as the list's `leadReplies.waiting`.
+      unansweredCount: unansweredMessages(merged.map(({ platform, ev }) => ({ ...ev, platform }))).length,
       messages: merged.slice(0, MAX_CUSTOMER_MESSAGES).map(({ platform, ev }) => ({
         id: ev._id,
         platform,
@@ -450,7 +451,7 @@ export const update = mutation({
     if (args.assignedUserId !== undefined) patch.assignedUserId = args.assignedUserId;
     if (args.vehicleId !== undefined) patch.vehicleId = args.vehicleId;
     if (args.source !== undefined) patch.source = args.source.trim();
-    if (args.stage !== undefined) patch.stage = args.stage;
+    if (args.stage !== undefined) Object.assign(patch, stageChangePatch(lead.stage, args.stage));
     if (args.notes !== undefined) patch.notes = args.notes;
 
     // Diff before patching, while `lead` still holds the old values. The count

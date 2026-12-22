@@ -263,6 +263,8 @@ import type * as importMappings from "../importMappings.js";
 import type * as instagramEngagement from "../instagramEngagement.js";
 import type * as journalReportEligibility from "../journalReportEligibility.js";
 import type * as leadActivities from "../leadActivities.js";
+import type * as leadLifecycle from "../leadLifecycle.js";
+import type * as leadReplies from "../leadReplies.js";
 import type * as leads from "../leads.js";
 import type * as liveChat from "../liveChat.js";
 import type * as manualFinancierNames from "../manualFinancierNames.js";
@@ -1043,6 +1045,8 @@ declare const fullApi: ApiFromModules<{
   instagramEngagement: typeof instagramEngagement;
   journalReportEligibility: typeof journalReportEligibility;
   leadActivities: typeof leadActivities;
+  leadLifecycle: typeof leadLifecycle;
+  leadReplies: typeof leadReplies;
   leads: typeof leads;
   liveChat: typeof liveChat;
   manualFinancierNames: typeof manualFinancierNames;

@@ -5,6 +5,12 @@ import { recordLeadActivity } from "./leadActivity";
 
 const stageIndex = (stage: LeadStage) => LEAD_STAGES.indexOf(stage);
 
+/** The fields a manual stage edit writes: only a lost lead keeps a lost reason and time. */
+export function stageChangePatch(from: LeadStage, to: LeadStage) {
+  if (from === to) return { stage: to };
+  return { stage: to, lostReason: undefined, lostAt: to === "LOST" ? Date.now() : undefined };
+}
+
 /**
  * Moves a lead forward to `targetStage`, never backward and never once it's
  * WON/LOST — those are terminal and shouldn't be disturbed by automation.

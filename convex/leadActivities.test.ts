@@ -327,6 +327,26 @@ describe("leads.customerMessages — read-only social summary", () => {
     expect(result.unansweredCount).toBe(1);
   });
 
+  test("a reply to the latest direct message answers the earlier ones", async () => {
+    const { t, orgId, customerId, asUser } = await setup();
+
+    const leadId = await asUser.mutation(api.leads.create, {
+      orgId, customerId, source: "Instagram DM",
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("instagramEvents", {
+        orgId, customerId, kind: "dm", externalId: "ig3", text: "Hi", senderInstagramId: "sender_3",
+      });
+      await ctx.db.insert("instagramEvents", {
+        orgId, customerId, kind: "dm", externalId: "ig4", text: "Still there?", senderInstagramId: "sender_3",
+        manualRepliedAt: Date.now() + 1_000,
+      });
+    });
+
+    const result = await asUser.query(api.leads.customerMessages, { orgId, leadId });
+    expect(result.unansweredCount).toBe(0);
+  });
+
   test("returns nothing for a lead with no social history", async () => {
     const { orgId, customerId, asUser } = await setup();
 
