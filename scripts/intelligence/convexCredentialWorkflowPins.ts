@@ -199,4 +199,12 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // and holds no secret; only the app step reads the two Clerk values.
   "bombadil-explorer.yml":
     "b90bd209372a11c6cb2b87d6901341abb3679cae7fe7a9ce3aace2128ff9c2f8",
+  // SCRUM-1177: advisory signed-in Bombadil explorer, one job per product role (main,
+  // nightly, manual; no pull_request trigger). Only the sign-in step holds the E2E
+  // seat credentials; the explorer step blanks the local admin key and holds no
+  // secret; the session state file is deleted by an always() step and never uploaded.
+  // The repository is public: only verdict.json is uploaded, and output that can name
+  // or carry a seat session stays on the runner.
+  "bombadil-explorer-signed-in.yml":
+    "ff60eba9f457c361b830c723addfceb8b4592553ec01ebe6b83455455f00bf9c",
 };

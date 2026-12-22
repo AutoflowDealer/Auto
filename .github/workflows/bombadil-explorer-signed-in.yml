@@ -1,0 +1,263 @@
+name: Bombadil Explorer (signed-in roles, advisory)
+
+# SCRUM-1177: the signed-in slice of the Bombadil explorer (SCRUM-1005 did the
+# signed-out pages). One job per product role. Each job has its own disposable
+# local Convex backend, moves the approver seat to that role, signs it in through
+# the real Clerk UI, and lets Bombadil explore the real app as that role. It
+# checks the properties in bombadil/signed-in-surface.spec.ts: crashes, console
+# and HTTP errors, language direction, broken value text, the session never lost,
+# a role never seeing money it has no permission for, and route guards showing
+# "Access Not Allowed". It sees the screen only, never ledger or backend state,
+# so it certifies no money (bombadil/README.md).
+#
+# Advisory: not in branch protection, so it cannot block a merge, but nothing is
+# continue-on-error: a violation, or a role that could not be explored, shows RED.
+# It never skips.
+#
+# Trust boundary:
+# - No pull_request or pull_request_target trigger. PR workflows may reference no
+#   secrets (scripts/intelligence/prWorkflowSecretBoundary.test.ts); this one
+#   needs the E2E seat credentials, so it runs on main only.
+# - Only the sign-in step holds the E2E seat credentials (and the Clerk secret key
+#   for the seat re-role steps). The explorer step holds NO secret: it blanks the
+#   local backend admin key and the runner scrubs the child environment again.
+# - The sign-in writes playwright/.auth/approver.json, a credential. It is never
+#   uploaded (the upload lists files by name), never logged, and an always() step
+#   deletes it.
+# - This repository is public, so the artifact and the job log are public. Only
+#   verdict.json is uploaded (redacted by the runner). Output that can name a seat
+#   or carry its session (seeding, re-roling, attestation errors, sign-in, the app
+#   log, Bombadil's own log) stays on the runner; the job log gets exit codes and
+#   counts.
+# - The backend is a disposable runner-local Convex container (SCRUM-892), so the
+#   explorer's random form input can only write to a database that the always()
+#   stop step removes.
+#
+# No push trigger for now: deal-capable roles are CANNOT_RUN until a deal is seeded
+# (the E2E bootstrap seeds none), so a push would burn six builds on a result known
+# in advance. The push trigger returns once SCRUM-1178 deal seed fixture lands.
+on:
+  schedule:
+    - cron: "43 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bombadil-explorer-signed-in-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  roles:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        role: [OWNER, MANAGER, SALES, RECEPTION, ACCOUNTANT, SENIOR_ACCOUNTANT]
+    runs-on: ubuntu-latest
+    # Each matrix job has its own runner, so each can bind 127.0.0.1:3210 (Convex),
+    # :3000 (the app) and :9222 (the explorer's Chrome). Do not merge roles onto one runner.
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 11.13.0
+
+      - name: Use Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.21.1"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # Only the sign-in step drives Playwright's Chromium; the explorer uses the
+      # runner's Google Chrome, like the signed-out explorer.
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start the local Convex backend
+        run: node scripts/localConvexBackend.mjs start
+
+      # Before the deploy: convex/auth.config.ts is evaluated at deploy time.
+      - name: Set and verify the local backend environment allowlist
+        run: node scripts/localConvexBackend.mjs env
+        env:
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000"
+
+      - name: Deploy main to the local Convex backend
+        run: pnpm exec convex deploy --typecheck enable --yes
+        env:
+          CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
+
+      - name: Mint the disposable-preview marker and record the tripwire baseline
+        run: node scripts/localConvexBackend.mjs mark
+        env:
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000"
+
+      - name: Seed the QA dealership on the local backend
+        run: |
+          node scripts/e2ePreviewBootstrap.mjs > "$RUNNER_TEMP/seed.log" 2>&1 || {
+            echo "seeding failed with exit code $?"
+            exit 1
+          }
+        env:
+          CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
+      - name: Set exact product role templates on the local backend
+        run: |
+          set -euo pipefail
+          {
+            node scripts/e2ePreviewBootstrap.mjs --set-role approver MANAGER &&
+              node scripts/e2ePreviewBootstrap.mjs --set-role approver "$AUDIT_ROLE"
+          } > "$RUNNER_TEMP/set-role.log" 2>&1 || {
+            echo "setting the seat role failed with exit code $?"
+            exit 1
+          }
+        env:
+          AUDIT_ROLE: ${{ matrix.role }}
+          CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
+      # The role audit's own attestation (playwright/role-audit/runtime.ts runs the
+      # same function): it fails unless the approver seat really holds the role,
+      # and it prints the organisation id the explorer uses to build its routes.
+      - name: Attest the seat role and record the organisation
+        run: |
+          set -euo pipefail
+          node scripts/e2ePreviewBootstrap.mjs --assert-hunt OWNER "$AUDIT_ROLE" > "$RUNNER_TEMP/seat-attestation.json" 2> "$RUNNER_TEMP/attest.log" || {
+            echo "attesting the seat role failed with exit code $?"
+            exit 1
+          }
+          # The approver seat's Clerk user id (an identifier, not a secret): the
+          # explorer proves the signed-in session is that user, not only that org.
+          node scripts/bombadil/resolveSeatClerkId.mjs > "$RUNNER_TEMP/seat-clerk-id.json"
+        env:
+          AUDIT_ROLE: ${{ matrix.role }}
+          CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
+      # Same build and start as Playwright's webServer (playwright.config.ts), run
+      # in the background; the admin key is blanked so the app never sees it.
+      - name: Build and start the app
+        run: |
+          set -euo pipefail
+          pnpm build
+          # setsid gives the server its own process group, so the stop step can
+          # end pnpm AND the next-server child it spawns.
+          setsid nohup pnpm start > app.log 2>&1 &
+          echo "$!" > app.pid
+          for _ in $(seq 1 60); do
+            if curl -fsS http://localhost:3000/api/health > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "app.log has $(wc -l < app.log) lines (kept on the runner)"
+          echo "the app did not become healthy" >&2
+          exit 1
+        env:
+          AUTOFLOW_LOCAL_CONVEX_CI: "1"
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          NEXT_PUBLIC_APP_URL: ${{ secrets.NEXT_PUBLIC_APP_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ""
+          CI: true
+
+      # The existing E2E auth setup (playwright/tests/auth.setup.ts), approver seat
+      # only, through the role audit's config so trace, video and screenshot are
+      # off and the typed credentials are never recorded. It writes
+      # playwright/.auth/approver.json (cookies of every domain plus localStorage).
+      - name: Sign the role seat in through the Clerk UI
+        # A Playwright failure log can quote page URLs and typed values, so the
+        # output stays on the runner.
+        run: |
+          pnpm exec playwright test -c playwright.role-audit.config.ts --project=setup -g "authenticate the approver" --reporter=line > "$RUNNER_TEMP/sign-in.log" 2>&1 || {
+            echo "sign-in failed with exit code $?"
+            exit 1
+          }
+        env:
+          PLAYWRIGHT_SKIP_WEBSERVER: "1"
+          PLAYWRIGHT_BASE_URL: "http://localhost:3000"
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ""
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+          E2E_APPROVER_PASSWORD: ${{ secrets.E2E_APPROVER_PASSWORD }}
+          E2E_LOGIN_VERIFICATION_CODE: ${{ secrets.E2E_LOGIN_VERIFICATION_CODE }}
+          CI: true
+
+      # ubuntu-latest ships Google Chrome. Bombadil's explorer Chrome is started by
+      # scripts/bombadil/signedInBrowser.mjs from PATH.
+      - name: Confirm Chrome is on PATH
+        run: google-chrome --version
+
+      # NO secret here: the Clerk and E2E values are absent and the backend admin
+      # key is blanked. The session reaches Chrome through the state file only.
+      - name: Explore the signed-in surface as the role
+        run: node scripts/bombadil/runSignedInSurface.mjs --role "$AUDIT_ROLE" --attestation "$RUNNER_TEMP/seat-attestation.json" --seat-clerk-id "$RUNNER_TEMP/seat-clerk-id.json"
+        env:
+          AUDIT_ROLE: ${{ matrix.role }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ""
+          BOMBADIL_BASE_URL: "http://localhost:3000"
+          BOMBADIL_TIME_LIMIT: 6m
+          BOMBADIL_OUT_DIR: test-results/bombadil-signed-in
+
+      - name: Delete the signed-in session state
+        if: always()
+        run: rm -f playwright/.auth/*.json
+
+      - name: Verify the local backend was not changed during the run
+        if: always()
+        run: node scripts/localConvexBackend.mjs verify
+        env:
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000"
+
+      - name: Stop the app
+        if: always()
+        run: |
+          if [ -f app.pid ]; then
+            kill -TERM -- "-$(cat app.pid)" 2>/dev/null || true
+            sleep 2
+            kill -KILL -- "-$(cat app.pid)" 2>/dev/null || true
+          fi
+
+      - name: Stop the local Convex backend
+        if: always()
+        run: node scripts/localConvexBackend.mjs stop
+
+      # Only the verdict, listed by name: the repository is public. The Bombadil
+      # traces (screenshots of signed-in pages), its logs, browser.log and the
+      # generated spec stay on the runner.
+      - name: Upload the Bombadil result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: bombadil-signed-in-${{ matrix.role }}
+          path: test-results/bombadil-signed-in/verdict.json
+          if-no-files-found: warn
+          retention-days: 14
