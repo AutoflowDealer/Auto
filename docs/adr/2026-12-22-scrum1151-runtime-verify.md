@@ -86,7 +86,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 4. Generic spec and config.
 5. Advisory workflow job. Gate change.
 6. Evidence publication and `report`.
-7. Fill the map; derive `screenAuditRoutes.ts` from it.
+7. Fill the map; derive `screenAuditRoutes.ts` from it. A mapped screen's `sources` must also include the backend modules its queries come from, checked by the census and not by hand (today a change to `convex/sales.ts` selects no Deals cell, though the Deals list reads `api.sales.list`).
 
 ## The feature map
 

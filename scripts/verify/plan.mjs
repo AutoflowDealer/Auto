@@ -20,7 +20,10 @@ const FULL_MATRIX = [["en", "desktop"], ["en", "phone"], ["ar", "desktop"], ["ar
 const WIDE_MATRIX = [["en", "desktop"], ["ar", "phone"]];
 
 /** One fixed order, so a plan does not depend on the order of its input. */
-const byName = (a, b) => a.localeCompare(b, "en");
+function byName(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
 
 /** A plan that cannot be made. The command reports it as "could not run", never as a pass. */
 export class CannotPlan extends Error {}
@@ -55,7 +58,7 @@ function select(files, features) {
 const isDocumentation = (entry) =>
   classifyChange({ event: "pull_request", changed: [entry], baseCoverageAvailable: true }).mode === "docs-only";
 function cellsFor(feature, roles, matrix) {
-  return roles.flatMap((role) =>
+  const cells = roles.flatMap((role) =>
     matrix
       .filter(([language]) => feature.languages.includes(language))
       .map(([language, viewport]) => ({
@@ -68,6 +71,11 @@ function cellsFor(feature, roles, matrix) {
         expect: feature.access.allowed.includes(role) ? "ready" : "denied",
       })),
   );
+  // Screen by screen: another screen's cells must not hide one that lost its own.
+  if (cells.length !== roles.length * matrix.length) {
+    throw new CannotPlan(`${feature.id} does not offer every language its plan has to cover`);
+  }
+  return cells;
 }
 
 /**
@@ -81,7 +89,9 @@ export function planVerify({ changed, map }) {
   assertUsable(map);
   if (!changed.length) throw new CannotPlan("the change list is empty");
   // Judged file by file, so one more file can only add cells.
-  const code = changed.filter((entry) => !isDocumentation(entry)).map((entry) => entry.path);
+  // A file a screen lists as its source is matched first: that screen reads it, whatever its kind.
+  const listed = (file) => map.features.some((feature) => feature.sources.some((source) => sourceMatches(source, file)));
+  const code = changed.filter((entry) => listed(entry.path) || !isDocumentation(entry)).map((entry) => entry.path);
   if (!code.length) {
     const reason = "only documentation no test reads changed";
     return { scope: "NOT_APPLICABLE", reason, cells: [], changedPending: [], notExercised: [] };

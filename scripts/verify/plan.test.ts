@@ -1,7 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { DOCS_ONLY_PREFIXES } from "../ci/unitTestSelection.mjs";
 import { resolveGit, runGitText } from "../contractSkew/gitExecutable.mjs";
 import { runCli } from "./cli.mjs";
 import { CannotPlan, planVerify } from "./plan.mjs";
@@ -9,6 +11,8 @@ import { CannotPlan, planVerify } from "./plan.mjs";
 const root = path.resolve(import.meta.dirname, "../..");
 const map = JSON.parse(readFileSync(path.join(root, "regression/feature-map.json"), "utf8"));
 
+/** Built, not written out: a test that names a docs-only folder is taken to read it. */
+const NOTES = `${DOCS_ONLY_PREFIXES[0]}notes.md`;
 const changedFile = (file: string) => ({ status: "M", path: file, oldMode: "100644", newMode: "100644" });
 const plan = (...files: string[]) => planVerify({ changed: files.map(changedFile), map });
 const routes = (result: ReturnType<typeof plan>) => [...new Set(result.cells.map((cell) => cell.route))];
@@ -50,7 +54,7 @@ describe("verify plan", () => {
     "app/(dashboard)/[orgId]/settings/layout.tsx",
     "convex/schema.ts",
     "lib/money.ts",
-    "docs/agents/notes.md",
+    NOTES,
     map.pending[0] as string,
   ];
 
@@ -74,7 +78,7 @@ describe("verify plan", () => {
   });
 
   test("a documentation file of an unusual kind does not narrow or widen by its neighbour", () => {
-    const linked = { status: "M", path: "docs/agents/notes.md", oldMode: "100644", newMode: "120000" };
+    const linked = { status: "M", path: NOTES, oldMode: "100644", newMode: "120000" };
     const code = changedFile("components/accounting/CostAccessNote.tsx");
     const alone = planVerify({ changed: [linked], map }).cells.map(key);
     const together = new Set(planVerify({ changed: [linked, code], map }).cells.map(key));
@@ -82,7 +86,7 @@ describe("verify plan", () => {
   });
 
   test("the changed pages that are only pending are listed as such", () => {
-    expect(plan(map.pending[1], map.pending[0]).changedPending).toEqual([map.pending[0], map.pending[1]].sort((a: string, b: string) => a.localeCompare(b, "en")));
+    expect(plan(map.pending[1], map.pending[0]).changedPending).toEqual([map.pending[0], map.pending[1]].sort((a: string, b: string) => (a < b ? -1 : 1)));
     expect(plan("lib/money.ts").changedPending).toEqual([]);
   });
 
@@ -92,7 +96,26 @@ describe("verify plan", () => {
   });
 
   test("documentation no test reads is not applicable", () => {
-    expect(plan("docs/agents/notes.md")).toMatchObject({ scope: "NOT_APPLICABLE", cells: [] });
+    expect(plan(NOTES)).toMatchObject({ scope: "NOT_APPLICABLE", cells: [] });
+  });
+
+  test("a documentation file a screen lists in its sources selects that screen", () => {
+    const listed = structuredClone(map);
+    listed.features[2].sources.push(NOTES);
+    const result = planVerify({ changed: [changedFile(NOTES)], map: listed });
+    expect(result.scope).toBe("SELECTED");
+    expect(routes(result)).toEqual([listed.features[2].route]);
+  });
+
+  test.each([[[]], [["en"]]])("a selected screen whose languages are %j cannot be planned, whatever else is selected", (languages) => {
+    const narrowed = structuredClone(map);
+    narrowed.features[2].languages = languages;
+    const changed = [changedFile("components/accounting/CostAccessNote.tsx"), changedFile("components/deals/a.tsx")];
+    expect(() => planVerify({ changed, map: narrowed })).toThrow(CannotPlan);
+  });
+
+  test("two paths that only compare equal by locale give the same plan in either order", () => {
+    expect(plan("lib/caf\u00e9.ts", "lib/cafe\u0301.ts")).toEqual(plan("lib/cafe\u0301.ts", "lib/caf\u00e9.ts"));
   });
 
   test("an empty change list cannot be planned", () => {
@@ -146,6 +169,23 @@ describe("verify plan command", { timeout: 60_000 }, () => {
     const result = run("plan", "--base", "no-such-revision", "--head", "HEAD");
     expect(result.code).toBe(2);
     expect(result.text).toContain("CANNOT_RUN");
+  });
+
+  test("started through a linked path it still runs, and never ends silently with 0", () => {
+    const holder = mkdtempSync(path.join(os.tmpdir(), "verify-link-"));
+    const link = path.join(holder, "linked");
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    symlinkSync(path.join(root, "scripts"), link, "junction");
+    try {
+      const args = [path.join(link, "verify/cli.mjs"), "plan", "--base", "no-such-revision", "--head", "HEAD"];
+      const result = spawnSync(process.execPath, args, { encoding: "utf8" });
+      expect(result.stderr).toContain("CANNOT_RUN");
+      expect(result.status).toBe(2);
+    } finally {
+      // The link itself first, never what it points at.
+      rmSync(link, { force: true });
+      rmSync(holder, { recursive: true, force: true });
+    }
   });
 
   test("an empty range exits 2", () => {

@@ -5,7 +5,7 @@
  * Exit: 0 planned or not applicable, 2 could not run, 3 bad arguments.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseRawDiff } from "../ci/unitTestSelection.mjs";
@@ -57,8 +57,10 @@ export function runCli(argv, { root, stdout, stderr }) {
   }
 }
 
-const invoked = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (invoked && invoked === fileURLToPath(import.meta.url)) {
-  const root = path.resolve(path.dirname(invoked), "../..");
+// Real paths on both sides: started through a link, the two spellings differ, and a command that then
+// did nothing would exit 0, which reads as a pass.
+const here = fileURLToPath(import.meta.url);
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(here)) {
+  const root = path.resolve(path.dirname(here), "../..");
   process.exitCode = runCli(process.argv.slice(2), { root, stdout: process.stdout, stderr: process.stderr });
 }
