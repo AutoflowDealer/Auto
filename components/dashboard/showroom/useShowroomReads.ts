@@ -64,16 +64,23 @@ export function useShowroomReads(
 
   // Convex keeps a result while anything subscribes to it, so a request is asked
   // again by dropping its subscription: for one turn, or for a while after a failure.
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // A timer belongs to one attempt, not to its id: the same request may be let go and asked for again meanwhile.
+  const timers = useRef(new Map<Attempt, ReturnType<typeof setTimeout>>());
   useEffect(() => {
-    for (const [id, { name, wait, failure }] of Object.entries(attempts)) {
-      if (wait === null || timers.current.has(id)) continue;
-      if (wait === AUTO_RETRY_MS) reportWidgetError(WIDGETS[name], failure);
+    const kept = new Set(Object.values(attempts));
+    timers.current.forEach((timer, made) => {
+      if (kept.has(made)) return;
+      clearTimeout(timer);
+      timers.current.delete(made);
+    });
+    for (const [id, made] of Object.entries(attempts)) {
+      if (made.wait === null || timers.current.has(made)) continue;
+      if (made.wait === AUTO_RETRY_MS) reportWidgetError(WIDGETS[made.name], made.failure);
       const resume = () => {
-        timers.current.delete(id);
-        setAttempts((all) => ({ ...all, [id]: { ...all[id], wait: null } }));
+        timers.current.delete(made);
+        setAttempts((all) => (all[id] === made ? { ...all, [id]: { ...made, wait: null } } : all));
       };
-      timers.current.set(id, setTimeout(resume, wait));
+      timers.current.set(made, setTimeout(resume, made.wait));
     }
   }, [attempts]);
   useEffect(() => {
@@ -103,6 +110,13 @@ export function useShowroomReads(
   const results = useQueries(queries);
 
   const currentId = (name: ReadName) => requestId(orgId, name, name === "payments" ? askedKey : refreshKey);
+  // An attempt lives as long as its request: one let go and asked for again later starts afresh.
+  const live = new Set([
+    ...READ_NAMES.filter((name) => allowed[name]).map(currentId),
+    ...DATED.filter((name) => allowed[name]).map((name) => requestId(orgId, name, settledKey)),
+  ]);
+  if (Object.keys(attempts).some((id) => !live.has(id)))
+    setAttempts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => live.has(id))));
   /** The current request's result. A first failure is no result yet: it is about to be asked again. */
   function current(name: ReadName) {
     const id = currentId(name);

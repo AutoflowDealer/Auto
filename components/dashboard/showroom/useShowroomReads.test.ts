@@ -226,6 +226,66 @@ test("Try again works while other reads of the new day are still on their way", 
   expect(asks(`${SOLD} ${MIDNIGHT}`)).toBe(3);
 });
 
+test("a day that failed, asked for again after another one settled, has its automatic try back", () => {
+  const first = `${SOLD} ${NINE}`;
+  server.answers[first] = [failure("one"), failure("two"), failure("later"), today];
+  server.answers[`${SOLD} ${MIDNIGHT}`] = [yesterday];
+  const page = open("sold", { sales: true });
+  wait(2100);
+  expect(page.state()).toBe("failed");
+  page.rerender({ org: "org", key: MIDNIGHT });
+  expect(page.data()).toBe(yesterday);
+  page.rerender({ org: "org", key: NINE });
+  expect(asks(first)).toBe(3);
+  expect(page.data()).toBe(yesterday);
+  wait(2100);
+  expect(asks(first)).toBe(4);
+  expect(page.data()).toBe(today);
+});
+
+test("a new day that failed without settling has its automatic try back when it is asked for again", () => {
+  const page = overMidnight(failure("one"), failure("two"), failure("later"), today);
+  wait(2100);
+  expect(page.state()).toBe("failed");
+  page.rerender({ org: "org", key: NINE });
+  expect(page.data()).toBe(yesterday);
+  page.rerender({ org: "org", key: MIDNIGHT });
+  expect(asks(`${SOLD} ${MIDNIGHT}`)).toBe(3);
+  expect(page.data()).toBe(yesterday);
+  wait(2100);
+  expect(asks(`${SOLD} ${MIDNIGHT}`)).toBe(4);
+  expect(page.data()).toBe(today);
+});
+
+test.each([
+  ["dealership", "waiting", WAITING, { org: "org", key: NINE }, { org: "other", key: NINE }],
+  ["day", "sold", `${SOLD} ${MIDNIGHT}`, { org: "org", key: MIDNIGHT }, { org: "org", key: NINE }],
+] as const)("leaving a %s while its read waits, and coming back, waits the full time once", (_case, name, request, here, away) => {
+  server.answers[`${SOLD} ${NINE}`] = [yesterday];
+  const page = open(name, { sales: true });
+  page.rerender(away);
+  server.answers[request] = [failure("one"), failure("two"), deals];
+  server.asked = [];
+  server.open.delete(request);
+  page.rerender(here);
+  expect(asks(request)).toBe(1);
+  wait(1000);
+  page.rerender(away);
+  expect(vi.getTimerCount()).toBe(0);
+  wait(500);
+  page.rerender(here);
+  expect(asks(request)).toBe(2);
+  expect(vi.getTimerCount()).toBe(1);
+  // The first wait would have ended here.
+  wait(1900);
+  expect(asks(request)).toBe(2);
+  wait(200);
+  expect(asks(request)).toBe(3);
+  expect(page.data()).toBe(deals);
+  expect(page.seen).not.toContain("failed");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("another dealership starts afresh while the last one's failed read is waiting", () => {
   const other = "dashboardShowroom:waitingDeals other";
   server.answers[WAITING] = [failure("org")];
