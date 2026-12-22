@@ -64,6 +64,10 @@ _Avoid_: delivery (as a synonym for handover)
 Handing the vehicle over to the customer.
 _Avoid_: delivery
 
+**Conversation handover**:
+The lead agent stops answering and a salesperson takes over the customer's conversation.
+_Avoid_: handover (on its own, which means handing over the vehicle)
+
 **Settlement**:
 The deal stage that is complete when every money obligation on the deal is finished. The obligations are the customer's, the finance company's and the supplier's, and one that never existed counts as finished.
 

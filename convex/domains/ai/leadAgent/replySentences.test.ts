@@ -2,7 +2,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { REPLY_SENTENCES } from "./replySentences";
+import { LOCATION_CLAUSES, REPLY_SENTENCES } from "./replySentences";
+
+test.each(["ar", "en"] as const)("each %s location clause occurs exactly once in the location sentence", (locale) => {
+  const sentence: string = REPLY_SENTENCES.location[locale];
+  for (const clause of Object.values(LOCATION_CLAUSES[locale])) {
+    const message = `LOCATION_CLAUSES.${locale} "${clause}" must occur exactly once in "${sentence}"`;
+    expect(sentence.indexOf(clause), message).toBeGreaterThanOrEqual(0);
+    expect(sentence.indexOf(clause), message).toBe(sentence.lastIndexOf(clause));
+  }
+});
 
 test("the sentence table equals docs/lead-agent/reply-sentences.md", () => {
   const markdown = readFileSync(path.join(process.cwd(), "docs/lead-agent/reply-sentences.md"), "utf8");

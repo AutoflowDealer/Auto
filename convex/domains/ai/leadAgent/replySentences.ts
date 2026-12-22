@@ -77,3 +77,11 @@ export const REPLY_SENTENCES = {
 } as const satisfies Record<string, Record<DraftLocale, string>>;
 
 export type ReplyKey = keyof typeof REPLY_SENTENCES;
+
+/** Cut from `location` when a value is missing; each must match the location sentence above exactly. */
+export const LOCATION_CLAUSES: Record<DraftLocale, { address: string; hours: string }> = {
+  ar: { address: "معرضنا في {address}، و", hours: "، ودوامنا {hours}" },
+  en: { address: "at {address}, ", hours: ", open {hours}" },
+};
+
+export const LIST_SEPARATOR: Record<DraftLocale, string> = { ar: "، ", en: ", " };

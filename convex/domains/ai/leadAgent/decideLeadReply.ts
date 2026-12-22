@@ -5,10 +5,10 @@
  * a person takes over.
  */
 import type { Doc } from "../../../_generated/dataModel";
-import { MAX_DRAFT_BYTES, type DraftLocale } from "../draftAnswers";
+import { MAX_DRAFT_BYTES, utf8Bytes, type DraftLocale } from "../draftAnswers";
 import { calendarDayNumber } from "../expenseProposal";
 import type { LeadIntent, LeadReading } from "./leadReading";
-import { REPLY_SENTENCES, type ReplyKey } from "./replySentences";
+import { LIST_SEPARATOR, LOCATION_CLAUSES, REPLY_SENTENCES, type ReplyKey } from "./replySentences";
 
 /** The vehicle fields a reply may use. No price field, so none can be quoted. */
 export type LeadVehicleFacts = Pick<
@@ -93,7 +93,7 @@ function specsLine(vehicle: LeadVehicleFacts, locale: DraftLocale): Line | null 
 
   // The clauses are the comma-separated parts between the colon and the inspection slot.
   const [lead, body] = REPLY_SENTENCES.specs[locale].split(": ");
-  const separator = locale === "ar" ? "، " : ", ";
+  const separator = LIST_SEPARATOR[locale];
   const clauses = body
     .replace("{inspectionClause}.", "")
     .split(separator)
@@ -108,11 +108,11 @@ function locationLine(dealership: LeadReplyInput["dealership"], locale: DraftLoc
   const template: string = REPLY_SENTENCES.location[locale];
   if (address && hours) return line("location", locale, { address, hours });
   if (address) {
-    const addressOnly = template.replace(locale === "ar" ? "، ودوامنا {hours}" : ", open {hours}", "");
+    const addressOnly = template.replace(LOCATION_CLAUSES[locale].hours, "");
     return { key: "location", text: fillSlots(addressOnly, { address }) };
   }
   if (hours) {
-    const hoursOnly = template.replace(locale === "ar" ? "معرضنا في {address}، و" : "at {address}, ", "");
+    const hoursOnly = template.replace(LOCATION_CLAUSES[locale].address, "");
     return { key: "location", text: fillSlots(hoursOnly, { hours }) };
   }
   return null;
@@ -125,7 +125,7 @@ function formatDay(date: string, locale: DraftLocale): string {
   const parsed = new Date(dayNumber * 86_400_000);
   const weekday = WEEKDAYS[locale][parsed.getUTCDay()];
   const month = MONTHS[locale][parsed.getUTCMonth()];
-  const separator = locale === "ar" ? "، " : ", ";
+  const separator = LIST_SEPARATOR[locale];
   return `${weekday}${separator}${parsed.getUTCDate()} ${month}`;
 }
 
@@ -196,7 +196,7 @@ export function decideLeadReply(input: LeadReplyInput): LeadReplyDecision {
 
   const present = (items: (Line | null)[]): Line[] => items.filter((item): item is Line => item !== null);
   const joined = (items: Line[]): string => items.map((item) => item.text).join("\n");
-  const tooLong = (items: Line[]): boolean => new TextEncoder().encode(joined(items)).length > MAX_DRAFT_BYTES;
+  const tooLong = (items: Line[]): boolean => utf8Bytes(joined(items)) > MAX_DRAFT_BYTES;
 
   let lines = present([opening, ...shown, closing]);
   if (tooLong(lines)) {
