@@ -4,8 +4,9 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
-import { main } from "./e2eDealSeed.mjs";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { createVehicleForRehearsal } from "./accountingRehearsalCases.mjs";
+import { main, type seedE2EDeals } from "./e2eDealSeed.mjs";
 
 /** SCRUM-1178: the command line entry. Every outside effect is injected; nothing here reaches a network. */
 const ENV = {
@@ -21,7 +22,7 @@ const ENV = {
 type Options = {
   orgsFor?: (token: string) => unknown;
   assertion?: string | null;
-  cli?: { status: number | null; error?: Error };
+  cli?: { status: number | null; error?: Error; stderr?: string };
   limited?: string[];
   seedFails?: boolean;
   argv?: string[];
@@ -97,7 +98,7 @@ describe("refuses before any lookup, token or write", () => {
       NEXT_PUBLIC_CONVEX_URL: "https://some-preview.convex.cloud",
     }, ["--out", "s.json"], "only against the runner-local backend"],
     ["another local address", { ...ENV, NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:9999" }, ["--out", "s.json"],
-      "NEXT_PUBLIC_CONVEX_URL is not exactly"],
+      "The environment check failed."],
   ])("%s", async (_label, env, argv, message) => {
     const run = harness({ argv });
     await expect(main(env, run.deps)).rejects.toThrow(message);
@@ -107,8 +108,8 @@ describe("refuses before any lookup, token or write", () => {
 });
 
 test.each<[string, Options["cli"], string]>([
-  ["is refused by the backend", { status: 1 }, "failed with exit code 1"],
-  ["cannot start", { status: null, error: new Error("ENOENT") }, "Could not start the Convex CLI"],
+  ["is refused by the backend", { status: 1 }, "The bootstrap assertion failed (exit code 1)."],
+  ["cannot start", { status: null, error: new Error("ENOENT") }, "The bootstrap assertion failed."],
 ])("a bootstrap assertion that %s stops before any token", async (_label, cli, message) => {
   const run = harness({ cli });
   await expect(main(ENV, run.deps)).rejects.toThrow(message);
@@ -157,7 +158,7 @@ test("an earlier run's output file is gone when the marker check fails", async (
     const file = path.join(directory, "seed.json");
     writeFileSync(file, "stale");
     const run = harness({ cli: { status: 1 }, argv: ["--out", file] });
-    await expect(main(ENV, { ...run.deps, removeFile: undefined })).rejects.toThrow("failed with exit code 1");
+    await expect(main(ENV, { ...run.deps, removeFile: undefined })).rejects.toThrow("The bootstrap assertion failed (exit code 1).");
     expect(existsSync(file)).toBe(false);
     expect(run.steps.filter((step) => step === "mint" || step.startsWith("call"))).toEqual([]);
     expect(run.written).toEqual([]);
@@ -174,16 +175,20 @@ test("an output path that cannot be removed fails the run before any lookup", as
   });
 });
 
+function runProcess(env: Record<string, string>, args: string[] = []) {
+  // Only what Node needs to start: no target, key or secret is inherited.
+  const inherited = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+  return spawnSync(process.execPath, [fileURLToPath(new URL("./e2eDealSeed.mjs", import.meta.url)), ...args], {
+    env: { ...inherited, ...env, NODE_ENV: "test" }, encoding: "utf8", timeout: 60_000,
+  });
+}
+
 /** The real entry point. Both cases stop at the first two guards, before any import can spawn or connect. */
 test.each<[string, Record<string, string>, string]>([
   ["outside GitHub Actions", {}, "only inside GitHub Actions"],
   ["without --out", { GITHUB_ACTIONS: "true" }, "--out <path>"],
 ])("the real process exits non-zero %s", (_label, env, message) => {
-  // Only what Node needs to start: no target, key or secret is inherited.
-  const inherited = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./e2eDealSeed.mjs", import.meta.url))], {
-    env: { ...inherited, ...env, NODE_ENV: "test" }, encoding: "utf8", timeout: 60_000,
-  });
+  const result = runProcess(env);
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("E2E deal seed failed: ");
   expect(result.stderr).toContain(message);
@@ -196,7 +201,120 @@ test("retries the product's rate-limit refusal and no other error", async () => 
   expect(limited.written).toHaveLength(1);
 
   const refused = harness({ limited: ["Not permitted."] });
-  await expect(main(ENV, refused.deps)).rejects.toThrow("organizations:listMine failed: Not permitted.");
+  await expect(main(ENV, refused.deps)).rejects.toThrow("The product command organizations:listMine failed.");
   expect(refused.sleeps).toEqual([]);
   expect(refused.steps.filter((step) => step.startsWith("call"))).toHaveLength(1);
+});
+
+describe("what a failure prints, in job logs that are public", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  const CANARIES = ["user_canary", "canary@example", "canary-token", "canary-target", "canary-domain"];
+  const LEAK = "user_canary canary@example canary-token";
+
+  /** Everything the run could put in a log: the console, the injected log and the error itself. */
+  function capture(logged: string[]) {
+    const printed: string[] = [];
+    const keep = (...parts: unknown[]) => { printed.push(parts.map(String).join(" ")); };
+    vi.spyOn(console, "log").mockImplementation(keep);
+    vi.spyOn(console, "info").mockImplementation(keep);
+    vi.spyOn(console, "warn").mockImplementation(keep);
+    vi.spyOn(console, "error").mockImplementation(keep);
+    vi.spyOn(console, "debug").mockImplementation(keep);
+    return async (run: Promise<unknown>) => {
+      const error = await run.then(() => new Error("the run did not fail"), (reason: Error) => reason);
+      const everything = [...printed, ...logged, error.message, String(error.stack), String(error.cause ?? "")].join("\n");
+      expect(CANARIES.filter((canary) => everything.includes(canary))).toEqual([]);
+      return error;
+    };
+  }
+
+  test("the assertion child's output is captured, never inherited or printed", async () => {
+    const run = harness();
+    const stdio: unknown[] = [];
+    const spawnCli = (_command: string, _args: string[], options: object) => {
+      const wanted = (options as { stdio: unknown }).stdio;
+      stdio.push(wanted);
+      // An inherited stream reaches the job log without passing through this process.
+      if (!Array.isArray(wanted) || wanted[2] !== "pipe") console.error(LEAK);
+      return { status: 1, stdout: LEAK, stderr: LEAK };
+    };
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, spawnCli }));
+    expect(stdio).toEqual([["ignore", "pipe", "pipe"]]);
+    expect(error.message).toBe("The bootstrap assertion failed (exit code 1).");
+  });
+
+  test("an identity lookup refusal keeps only its status", async () => {
+    vi.stubGlobal("fetch", async () => new Response(LEAK, { status: 401 }));
+    const run = harness();
+    const env = { ...ENV, E2E_LOGIN_USER: "canary-person@canary-domain.example" };
+    const error = await capture(run.logged)(main(env, { ...run.deps, resolveId: undefined }));
+    expect(error.message).toBe("The identity lookup failed (HTTP 401).");
+  });
+
+  test.each<[string, number]>([["the session", 0], ["the token", 1]])(
+    "a Clerk refusal of %s keeps only its status", async (_label, succeeded) => {
+      let calls = 0;
+      const fetchImpl = (async () => calls++ < succeeded
+        ? new Response('{"id":"sess_abcdefgh12345678"}')
+        : new Response(LEAK, { status: 422 })) as typeof fetch;
+      const run = harness();
+      const error = await capture(run.logged)(main(ENV, { ...run.deps, mintToken: undefined, fetchImpl }));
+      expect(error.message).toBe("The token mint failed (HTTP 422).");
+    });
+
+  test("a refused product command names its path and nothing the server said", async () => {
+    const run = harness({ limited: [LEAK] });
+    const error = await capture(run.logged)(main(ENV, run.deps));
+    expect(error.message).toBe("The product command organizations:listMine failed.");
+  });
+
+  test("a command refused during the seed names its path, and the vehicle retry still reads the refusal", async () => {
+    const limit = "Rate limit exceeded. Try again in 1s";
+    // mustCall gives up after five refusals; the sixth attempt is the vehicle helper's own retry.
+    const replies = [...Array<string>(5).fill(limit), LEAK];
+    let attempts = 0;
+    const run = harness();
+    const fetchImpl = (async (url: string, init: { headers: Record<string, string>; body: string }) => {
+      if (!init.body.includes("vehicles:create")) return run.deps.fetchImpl(url, init);
+      return new Response(JSON.stringify({ status: "error", errorMessage: replies[attempts++] }));
+    }) as typeof fetch;
+    const seed: typeof run.deps.seed = async (input) => {
+      const { primary } = input as unknown as Parameters<typeof seedE2EDeals>[0];
+      await createVehicleForRehearsal(primary, {}, { sleep: async () => {} });
+      return { orgId: "org-1" };
+    };
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, fetchImpl, seed }));
+    expect(attempts).toBe(6);
+    expect(error.message).toBe("The product command vehicles:create failed.");
+  });
+
+  test("a wrong organization is reported by its label alone", async () => {
+    const run = harness({ orgsFor: () => [{ _id: "org-canary-token" }] });
+    const error = await capture(run.logged)(main(ENV, run.deps));
+    expect(error.message).toBe("organizations of an E2E seat: not exactly the asserted organization");
+  });
+
+  test.each<[string, Record<string, string | undefined>]>([
+    ["a cloud target", {
+      CONVEX_SELF_HOSTED_URL: undefined, CONVEX_SELF_HOSTED_ADMIN_KEY: undefined, CONVEX_DEPLOY_KEY: "preview:team:project|abc",
+      CONVEX_PREVIEW_NAME: "pr-1", NEXT_PUBLIC_CONVEX_URL: "https://canary-target.example.com",
+    }],
+    ["a local target", { CONVEX_SELF_HOSTED_URL: "http://canary-target.example.com" }],
+  ])("a refused environment does not print %s", async (_label, overrides) => {
+    const run = harness();
+    const error = await capture(run.logged)(main({ ...ENV, ...overrides }, run.deps));
+    expect(error.message).toBe("The environment check failed.");
+  });
+
+  test("the real process prints a fixed text for an error that is not the seed's own", async () => {
+    await inTemporaryDirectory(async (directory) => {
+      // A directory at --out makes the removal throw, before anything reads a target.
+      const result = runProcess({ GITHUB_ACTIONS: "true" }, ["--out", directory]);
+      expect(result.status).toBe(1);
+      // Node may add its own module warnings, so only the seed's line is matched exactly.
+      expect(result.stderr.split(/\r?\n/)).toContain("E2E deal seed failed: unexpected error");
+      expect(result.stderr).not.toContain("e2e-deal-seed-");
+    });
+  }, 90_000);
 });

@@ -70,7 +70,10 @@ function utcMonth(at) {
 /** @param {Caller} primary @param {string} orgId */
 async function assertEmptyOrganization(primary, orgId) {
   const paginationOpts = { numItems: 1, cursor: null };
-  for (const path of ["vehicles:list", "sales:list", "applications:list", "accountingLedger:listJournalEntries"]) {
+  // customers:list too: a run that stops before its first vehicle has already written a customer.
+  for (const path of [
+    "customers:list", "vehicles:list", "sales:list", "applications:list", "accountingLedger:listJournalEntries",
+  ]) {
     const result = await primary("query", path, { orgId, paginationOpts });
     if (result?.page?.length !== 0 || result.isDone !== true) {
       throw new SeedError(`The organization is not empty (${path}). The seed runs once, on a fresh backend.`);
@@ -362,6 +365,36 @@ function assertedOrgId(stdout) {
   return orgId;
 }
 
+/**
+ * This repository's job logs are public, so a failure from Clerk, the Convex CLI or a product command
+ * is replaced by its stage and a number. Nothing those systems said is kept, not even as a cause.
+ * @param {string} stage
+ * @param {unknown} error
+ * @param {number | null} [exitCode]
+ */
+function stageFailure(stage, error, exitCode) {
+  const http = /\(HTTP (\d{3})\)/.exec(error instanceof Error ? error.message : "")?.[1];
+  let number = "";
+  if (typeof exitCode === "number") number = ` (exit code ${exitCode})`;
+  else if (http) number = ` (HTTP ${http})`;
+  return new SeedError(`${stage} failed${number}.`);
+}
+
+/**
+ * @template T
+ * @param {string} stage
+ * @param {() => T | Promise<T>} step
+ * @param {() => number | null | undefined} [exitCode]
+ * @returns {Promise<T>}
+ */
+async function redacted(stage, step, exitCode) {
+  try {
+    return await step();
+  } catch (error) {
+    throw stageFailure(stage, error, exitCode?.());
+  }
+}
+
 /** @param {string[]} argv */
 function outputPath(argv) {
   const at = argv.indexOf("--out");
@@ -374,7 +407,10 @@ function outputPath(argv) {
 async function assertSoleOrganization(/** @type {Caller[]} */ people, /** @type {string} */ orgId) {
   for (const person of people) {
     const orgs = await person("query", "organizations:listMine", {});
-    expectEqual(orgs?.map((/** @type {{_id?: string} | null} */ org) => org?._id), [orgId], "organizations of an E2E seat");
+    // No values here: another organization's id has no place in a public log.
+    if (orgs?.length !== 1 || orgs[0]?._id !== orgId) {
+      throw new SeedError("organizations of an E2E seat: not exactly the asserted organization");
+    }
   }
 }
 
@@ -400,46 +436,69 @@ export async function main(env = process.env, {
   const file = outputPath(argv);
   // A failed run must leave no output, not even an earlier run's ids. Only a missing file is ignored.
   removeFile(file);
-  const config = assertRehearsalEnv(env);
+  // Its refusals can quote the target URL.
+  const config = await redacted("The environment check", () => assertRehearsalEnv(env));
   if (config.mode !== "local") throw new SeedError("The E2E deal seed runs only against the runner-local backend.");
 
-  const primaryClerkUserId = await resolveId(config.salesEmail, config.clerkSecret);
-  const approverClerkUserId = await resolveId(config.approverEmail, config.clerkSecret);
+  const [primaryClerkUserId, approverClerkUserId] = await redacted("The identity lookup", async () => [
+    await resolveId(config.salesEmail, config.clerkSecret),
+    await resolveId(config.approverEmail, config.clerkSecret),
+  ]);
 
   // Marker, deployment class, recorded URL and both seats, BEFORE any token or write.
-  /** @type {string | Uint8Array | null | undefined} */
-  let stdout;
-  await runFunction({
+  /** @type {{status: number | null, stdout?: string | Uint8Array | null} | undefined} */
+  let child;
+  await redacted("The bootstrap assertion", () => runFunction({
     functionName: "e2eBootstrap:assertE2EBootstrap",
     args: { primaryClerkUserId, approverClerkUserId, expectedCloudUrl: config.convexUrl },
     local: config.local,
     env,
+    // Both streams are captured and never printed: the backend's refusals name Clerk users.
     spawnCli: (command, commandArgs, options) => {
-      const result = spawnCli(command, commandArgs, options);
-      stdout = result.stdout;
+      const result = spawnCli(command, commandArgs, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+      child = result;
       return result;
     },
-  });
-  const orgId = assertedOrgId(stdout);
+  }), () => child?.status);
+  const orgId = assertedOrgId(child?.stdout);
+
+  /** The command each failure came from. The error itself stays intact for the rate-limit retries. */
+  const commandOf = new Map();
 
   /** @param {string} userId @returns {Promise<Caller>} */
   const callerFor = async (userId) => {
-    const { jwt } = await mintToken({ userId, secretKey: config.clerkSecret }, fetchImpl);
-    return (kind, path, args) =>
-      mustCall({ convexUrl: config.convexUrl, token: jwt, kind, path, args }, fetchImpl, sleepImpl);
+    const { jwt } = await redacted("The token mint", () => mintToken({ userId, secretKey: config.clerkSecret }, fetchImpl));
+    return async (kind, path, args) => {
+      try {
+        return await mustCall({ convexUrl: config.convexUrl, token: jwt, kind, path, args }, fetchImpl, sleepImpl);
+      } catch (error) {
+        commandOf.set(error, path);
+        throw error;
+      }
+    };
   };
   const primary = await callerFor(primaryClerkUserId);
   const approver = await callerFor(approverClerkUserId);
-  await assertSoleOrganization([primary, approver], orgId);
 
-  const seeded = await seed({ primary, approver, orgId, now });
+  let seeded;
+  try {
+    await assertSoleOrganization([primary, approver], orgId);
+    seeded = await seed({ primary, approver, orgId, now });
+  } catch (error) {
+    const path = commandOf.get(error);
+    if (path) throw stageFailure(`The product command ${path}`, error);
+    throw error;
+  }
   writeFile(file, `${JSON.stringify(seeded, null, 2)}\n`);
   log(`E2E deal seed written to ${file}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  main().catch((error) => {
-    console.error(`E2E deal seed failed: ${error instanceof Error ? error.message : "unknown error"}`);
+  try {
+    await main();
+  } catch (error) {
+    // Only the seed's own messages are known to be safe for a public log.
+    console.error(`E2E deal seed failed: ${error instanceof SeedError ? error.message : "unexpected error"}`);
     process.exit(1);
-  });
+  }
 }

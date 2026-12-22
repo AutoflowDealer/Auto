@@ -51,9 +51,11 @@ The third is the real protection. The first is only an environment variable that
 
 ### Repeat and partial runs
 
-The seed runs once per fresh backend. It refuses if the organization already holds a vehicle, sale, application or journal entry. A failure part-way exits non-zero, writes no output file, and is not resumed or cleaned up, because the backend is discarded with the job. It retries only the product's own rate-limit refusal, which happens before the handler writes.
+The seed runs once per fresh backend. It refuses if the organization already holds a customer, vehicle, sale, application or journal entry. A failure part-way exits non-zero, writes no output file, and is not resumed or cleaned up, because the backend is discarded with the job. It retries only the product's own rate-limit refusal, which happens before the handler writes.
 
 It opens the current UTC month if no accounting period is open, and fails if the month changes while it runs.
+
+Because the job logs are public, a failure prints only the seed's own messages: the stage, the command path and any HTTP status or exit code for a Clerk, bootstrap assertion or product command failure, the expected and actual fixture figures and ids for a read-back mismatch, and `unexpected error` for anything else.
 
 ## Consequences
 

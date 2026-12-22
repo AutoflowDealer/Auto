@@ -94,7 +94,7 @@ test("seeds one cash and one financed deal whose public read-backs are the ADR f
   const mutations: string[] = [];
   const recording = tap(primary, (kind, name) => { if (kind === "mutation") mutations.push(name); });
   await expect(seedE2EDeals({ primary: recording, approver, orgId, now: () => Date.now() }))
-    .rejects.toThrow("The organization is not empty (vehicles:list)");
+    .rejects.toThrow("The organization is not empty (customers:list)");
   expect(mutations).toEqual([]);
 }, 60000);
 
@@ -196,7 +196,7 @@ test("a command that fails at financed settlement leaves a partial deal, and a r
   expect(await left(t)).toEqual(partial);
 
   await expect(seedE2EDeals({ primary, approver, orgId, now: () => Date.now() }))
-    .rejects.toThrow("The organization is not empty (vehicles:list)");
+    .rejects.toThrow("The organization is not empty (customers:list)");
   expect(await left(t)).toEqual(partial);
 }, 60000);
 
@@ -209,6 +209,49 @@ test("an approver seat without the approval permission stops the seed at the fir
     .rejects.toThrow("Missing required permissions: approve:finance_application");
   // The cash deal is already written; the financed one stops under review.
   expect(await left(t)).toEqual({ vehicles: 2, sales: 1, applications: ["UNDER_REVIEW"], journalEntries: 5 });
+}, 60000);
+
+const NOT_EMPTY = "The organization is not empty";
+
+/** Records every mutation name a run attempts, then runs it through the real handler. */
+function recordingMutations(call: Call, mutations: string[]): Call {
+  return tap(call, (kind, name) => { if (kind === "mutation") mutations.push(name); });
+}
+
+test("a run that stops after the customer is written cannot be run again", async () => {
+  const { t, orgId, primary, approver, asPrimary } = await deployment();
+  const paginationOpts = { numItems: 1, cursor: null };
+  expect(await asPrimary.query(api.customers.list, { orgId, paginationOpts })).toMatchObject({ page: [], isDone: true });
+  const vehicleRefused: Call = async (kind, name, args) => {
+    if (name === "vehicles:create") throw new Error("vehicles:create failed: refused");
+    return primary(kind, name, args);
+  };
+  await expect(seedE2EDeals({ primary: vehicleRefused, approver, orgId, now: () => Date.now() })).rejects.toThrow("refused");
+  const customers = () => t.run(async (ctx) => (await ctx.db.query("customers").collect()).length);
+  expect(await customers()).toBe(1);
+
+  const mutations: string[] = [];
+  await expect(seedE2EDeals({ primary: recordingMutations(primary, mutations), approver, orgId, now: () => Date.now() }))
+    .rejects.toThrow(`${NOT_EMPTY} (customers:list)`);
+  expect(mutations).toEqual([]);
+  expect(await customers()).toBe(1);
+}, 60000);
+
+test.each<[string, { page: unknown[]; isDone: boolean }]>([
+  ["customers:list", { page: [{ _id: "x" }], isDone: true }],
+  ["vehicles:list", { page: [{ _id: "x" }], isDone: true }],
+  ["sales:list", { page: [{ _id: "x" }], isDone: true }],
+  ["applications:list", { page: [{ _id: "x" }], isDone: true }],
+  ["accountingLedger:listJournalEntries", { page: [{ _id: "x" }], isDone: true }],
+  // An empty first page that is not the last one does not prove the table is empty.
+  ["vehicles:list", { page: [], isDone: false }],
+])("writes nothing when %s answers %j", async (target, reply) => {
+  const { orgId, primary, approver } = await deployment();
+  const mutations: string[] = [];
+  const answering = tap(recordingMutations(primary, mutations), (_kind, name) => name === target ? reply : undefined);
+  await expect(seedE2EDeals({ primary: answering, approver, orgId, now: () => Date.now() }))
+    .rejects.toThrow(`${NOT_EMPTY} (${target})`);
+  expect(mutations).toEqual([]);
 }, 60000);
 
 /** What each default role receives from the two deal page queries. Deal money needs VIEW_FINANCE, cost VIEW_COST_PRICE. */
