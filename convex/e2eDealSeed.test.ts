@@ -3,6 +3,8 @@ import type { FunctionArgs, FunctionReference } from "convex/server";
 import { convexTestWithComponents, registerRateLimiter } from "../test-utils/convexTest";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
 import { seedE2EDeals } from "../scripts/e2eDealSeed.mjs";
 
 /** SCRUM-1178: the real seed sequence through the real public handlers on a marked, bootstrapped organization. */
@@ -22,7 +24,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-type Call = (kind: "query" | "mutation", name: string, args: Record<string, unknown>) => Promise<any>;
+type Call = (kind: "query" | "mutation", name: string, args: Record<string, unknown>) => Promise<unknown>;
 
 async function deployment() {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
@@ -42,11 +44,26 @@ async function deployment() {
         : await actor.query(ref as FunctionReference<"query">, args as FunctionArgs<FunctionReference<"query">>);
     };
   };
-  return { t, orgId: orgId as string, primary: as(PRIMARY.clerkUserId), approver: as(APPROVER.clerkUserId) };
+  return {
+    t, orgId, primary: as(PRIMARY.clerkUserId), approver: as(APPROVER.clerkUserId),
+    // The generated client, for the reads this file asserts itself.
+    asPrimary: t.withIdentity({ subject: PRIMARY.clerkUserId }),
+    asApprover: t.withIdentity({ subject: APPROVER.clerkUserId }),
+  };
+}
+
+/** What a failed part-way or refused run has left behind. */
+async function left(t: Awaited<ReturnType<typeof deployment>>["t"]) {
+  return await t.run(async (ctx) => ({
+    vehicles: (await ctx.db.query("vehicles").collect()).length,
+    sales: (await ctx.db.query("sales").collect()).length,
+    applications: (await ctx.db.query("financeApplications").collect()).map((row) => row.status),
+    journalEntries: (await ctx.db.query("journalEntries").collect()).length,
+  }));
 }
 
 test("seeds one cash and one financed deal whose public read-backs are the ADR figures", async () => {
-  const { orgId, primary, approver } = await deployment();
+  const { orgId, primary, approver, asPrimary } = await deployment();
   const seeded = await seedE2EDeals({ primary, approver, orgId, now: () => Date.now() });
 
   expect(seeded.cash.path).toBe(`/${orgId}/sales/${seeded.cash.saleId}/deal`);
@@ -58,8 +75,8 @@ test("seeds one cash and one financed deal whose public read-backs are the ADR f
   });
 
   // Read the ledger independently of the script's own expectations: [account code, debit, credit].
-  const report = await primary("query", "accountingReports:trialBalance", { orgId, toDate: Date.UTC(2026, 11, 31, 23, 59, 59, 999) });
-  expect(report.rows.map((row: any) => [row.code, row.debitMinor, row.creditMinor]).sort()).toEqual([
+  const report = await asPrimary.query(api.accountingReports.trialBalance, { orgId, toDate: Date.UTC(2026, 11, 31, 23, 59, 59, 999) });
+  expect(report.rows.map((row) => [row.code, row.debitMinor, row.creditMinor]).sort()).toEqual([
     ["1100", 12500000, 21000000],
     ["1200", 12500000, 12500000],
     ["1210", 15000000, 0],
@@ -70,7 +87,7 @@ test("seeds one cash and one financed deal whose public read-backs are the ADR f
     ["5100", 21000000, 0],
     ["6100", 350000, 0],
   ]);
-  expect(await primary("query", "accountingLedger:listJournalEntries", { orgId, paginationOpts: { numItems: 100, cursor: null } }))
+  expect(await asPrimary.query(api.accountingLedger.listJournalEntries, { orgId, paginationOpts: { numItems: 100, cursor: null } }))
     .toMatchObject({ isDone: true, page: { length: 8 } });
 
   // A second run finds the seeded rows and writes nothing.
@@ -82,7 +99,7 @@ test("seeds one cash and one financed deal whose public read-backs are the ADR f
 }, 60000);
 
 /** Runs every call through the real handler, then lets `after` see (or replace) what came back. */
-function tap(call: Call, after: (kind: string, name: string, result: any) => unknown): Call {
+function tap(call: Call, after: (kind: string, name: string, result: unknown) => unknown): Call {
   return async (kind, name, args) => {
     const result = await call(kind, name, args);
     const replaced = after(kind, name, result);
@@ -98,10 +115,13 @@ test("without a recorded commission the deal page withholds net profit and the s
     .rejects.toThrow('cash deal page net profit [available, amountMinor, reason]: expected [true,2400000,null], got [false,null,"CommissionsPending"]');
 }, 60000);
 
-/** Each case corrupts one public read-back; every command underneath really ran. */
+/**
+ * Each case corrupts one public read-back; every command underneath really ran.
+ * The reply is `any` on purpose: it is picked by name at run time, and each case rewrites a different shape.
+ */
 test.each<[string, string, (result: any) => unknown, string]>([
   ["one journal line", "accountingLedger:getJournalEntry",
-    (result) => ({ ...result, lines: result.lines.map((line: any, i: number) => i === 0 ? { ...line, debitMinor: line.debitMinor + 1 } : line) }),
+    (result) => ({ ...result, lines: result.lines.map((line: { debitMinor: number }, i: number) => i === 0 ? { ...line, debitMinor: line.debitMinor + 1 } : line) }),
     "VEHICLE_ACQUIRED journal lines"],
   ["an extra journal entry", "accountingLedger:listJournalEntries",
     (result) => result.page.length === 0 ? undefined : { ...result, page: [...result.page, { _id: "extra-entry" }] },
@@ -118,7 +138,27 @@ test.each<[string, string, (result: any) => unknown, string]>([
   ["a missing financed profit", "dealOverview:financedDealOverview",
     (result) => ({ ...result, financialSummary: null }),
     "expected [true,3750000,null], got [null,null,null]"],
-  ["an unreadable journal entry", "accountingLedger:getJournalEntry", () => null, "VEHICLE_ACQUIRED journal lines"],
+  ["an extra accounting event", "accountingLedger:listAccountingEvents",
+    (result) => [...result, { eventType: "EXTRA", sourceId: "x" }], "accounting events: expected"],
+  ["an unposted accounting event", "accountingLedger:listAccountingEvents",
+    (result) => result.map((event: object) => ({ ...event, status: "PENDING" })),
+    'status: expected "POSTED", got "PENDING"'],
+  ["a truncated journal listing", "accountingLedger:listJournalEntries",
+    (result) => result.page.length === 0 ? undefined : { ...result, isDone: false },
+    "journal entry listing is complete: expected true, got false"],
+  ["an unbalanced trial balance", "accountingReports:trialBalance",
+    (result) => ({ ...result, isBalanced: false }), "trial balance is balanced: expected true, got false"],
+  ["wrong total debits", "accountingReports:trialBalance",
+    (result) => ({ ...result, totalDebits: 1 }), "trial balance total debits: expected 94850000, got 1"],
+  ["wrong total credits", "accountingReports:trialBalance",
+    (result) => ({ ...result, totalCredits: 1 }), "trial balance total credits: expected 94850000, got 1"],
+  ["a wrong outstanding balance", "subledger:getReceivableBalance",
+    (result) => ({ ...result, outstandingMinor: 1 }), "receivable documents"],
+  ["an application that is not closed", "applications:get",
+    (result) => ({ ...result, status: "APPROVED" }), 'financed application status: expected "CLOSED", got "APPROVED"'],
+  ["an application linked to another sale", "applications:get",
+    (result) => ({ ...result, finalizedSaleId: "other-sale" }), "financed application sale"],
+  ["an unreadable journal entry","accountingLedger:getJournalEntry", () => null, "VEHICLE_ACQUIRED journal lines"],
   ["an unreadable currency", "orgSettings:get", () => null, 'organization currency: expected "JOD", got undefined'],
   ["a seat with no user id", "users:getMe", () => ({}), "The primary seat has no user id."],
   ["no active eligibility status", "orgCustomerStatuses:list", () => [], "No active customer eligibility status exists."],
@@ -144,8 +184,47 @@ test("a run that crosses the UTC month is refused", async () => {
     .rejects.toThrow("UTC accounting month changed during the run");
 }, 60000);
 
-test("role baseline: what each template role receives from the two deal page queries", async () => {
+test("a command that fails at financed settlement leaves a partial deal, and a rerun refuses", async () => {
   const { t, orgId, primary, approver } = await deployment();
+  const failing: Call = async (kind, name, args) => {
+    if (name === "applications:finalizeDeal") throw new Error("applications:finalizeDeal failed: settlement refused");
+    return primary(kind, name, args);
+  };
+  await expect(seedE2EDeals({ primary: failing, approver, orgId, now: () => Date.now() }))
+    .rejects.toThrow("settlement refused");
+  const partial = { vehicles: 2, sales: 1, applications: ["APPROVED"], journalEntries: 5 };
+  expect(await left(t)).toEqual(partial);
+
+  await expect(seedE2EDeals({ primary, approver, orgId, now: () => Date.now() }))
+    .rejects.toThrow("The organization is not empty (vehicles:list)");
+  expect(await left(t)).toEqual(partial);
+}, 60000);
+
+test("an approver seat without the approval permission stops the seed at the first approval", async () => {
+  const { t, orgId, primary, approver } = await deployment();
+  await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+    seat: "approver", clerkUserId: APPROVER.clerkUserId, role: "SALES", expectedCloudUrl: CLOUD_URL,
+  });
+  await expect(seedE2EDeals({ primary, approver, orgId, now: () => Date.now() }))
+    .rejects.toThrow("Missing required permissions: approve:finance_application");
+  // The cash deal is already written; the financed one stops under review.
+  expect(await left(t)).toEqual({ vehicles: 2, sales: 1, applications: ["UNDER_REVIEW"], journalEntries: 5 });
+}, 60000);
+
+/** What each default role receives from the two deal page queries. Deal money needs VIEW_FINANCE, cost VIEW_COST_PRICE. */
+const SEES_ALL = { cashProfit: 2400000, financedProfit: 3750000, financedCostBasis: true };
+const ROLE_BASELINE: Record<string, { cashProfit: number | string | null; financedProfit: number | string | null; financedCostBasis: boolean | string }> = {
+  OWNER: SEES_ALL,
+  MANAGER: { cashProfit: null, financedProfit: null, financedCostBasis: true },
+  SALES: { cashProfit: null, financedProfit: null, financedCostBasis: false },
+  RECEPTION: { cashProfit: "refused", financedProfit: "refused", financedCostBasis: "refused" },
+  ACCOUNTANT: SEES_ALL,
+  SENIOR_ACCOUNTANT: SEES_ALL,
+};
+
+test("role baseline: what every default role receives from the two deal page queries", async () => {
+  expect(DEFAULT_ROLE_TEMPLATES.map((template) => template.name).sort()).toEqual(Object.keys(ROLE_BASELINE).sort());
+  const { t, orgId, primary, approver, asApprover } = await deployment();
   // An already open period is used as it is.
   await primary("mutation", "accountingPeriods:create", {
     orgId, fiscalYear: 2026, periodNumber: 12, startDate: Date.UTC(2026, 11, 1),
@@ -153,23 +232,27 @@ test("role baseline: what each template role receives from the two deal page que
   });
   const seeded = await seedE2EDeals({ primary, approver, orgId, now: () => Date.now() });
 
-  const received = async (role: string) => {
-    await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
-      seat: "approver", clerkUserId: APPROVER.clerkUserId, role, expectedCloudUrl: CLOUD_URL,
-    });
-    const cash = await approver("query", "sales:dealCockpit", { orgId, saleId: seeded.cash.saleId });
-    const financed = await approver("query", "dealOverview:financedDealOverview", {
-      orgId, applicationId: seeded.financed.applicationId,
-    });
-    return {
-      cashProfit: cash.money === null ? null : cash.money.managementNetProfit.amountMinor,
-      financedProfit: financed.financialSummary?.profit.amountMinor ?? null,
-      financedCostBasis: financed.vehicleCostBasis !== null,
-    };
+  // The queries take the typed ids; the seed returns them as plain strings.
+  const sale = { orgId, saleId: seeded.cash.saleId as Id<"sales"> };
+  const application = { orgId, applicationId: seeded.financed.applicationId as Id<"financeApplications"> };
+  const amount = (profit: { available: boolean; amountMinor?: number; reason?: string } | undefined) =>
+    profit === undefined ? null : profit.available ? profit.amountMinor ?? null : profit.reason ?? null;
+  const refused = (error: unknown) => {
+    expect(String(error)).toContain("Missing required permissions: view:sales");
+    return "refused" as const;
   };
 
-  // Deal money needs VIEW_FINANCE (ACCOUNTANT only); the cost basis needs VIEW_COST_PRICE.
-  expect(await received("MANAGER")).toEqual({ cashProfit: null, financedProfit: null, financedCostBasis: true });
-  expect(await received("SALES")).toEqual({ cashProfit: null, financedProfit: null, financedCostBasis: false });
-  expect(await received("ACCOUNTANT")).toEqual({ cashProfit: 2400000, financedProfit: 3750000, financedCostBasis: true });
+  for (const { name } of DEFAULT_ROLE_TEMPLATES) {
+    await t.mutation(internal.e2eBootstrap.setHuntSeatRole, {
+      seat: "approver", clerkUserId: APPROVER.clerkUserId, role: name, expectedCloudUrl: CLOUD_URL,
+    });
+    const cash = await asApprover.query(api.sales.dealCockpit, sale)
+      .then((page) => amount(page?.money?.managementNetProfit), refused);
+    const financed = await asApprover.query(api.dealOverview.financedDealOverview, application).then(
+      (page) => ({ profit: amount(page?.financialSummary?.profit), basis: page !== null && page.vehicleCostBasis !== null }),
+      (error: unknown) => ({ profit: refused(error), basis: "refused" as const }),
+    );
+    expect({ name, cashProfit: cash, financedProfit: financed.profit, financedCostBasis: financed.basis })
+      .toEqual({ name, ...ROLE_BASELINE[name] });
+  }
 }, 60000);
