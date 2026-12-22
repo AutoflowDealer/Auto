@@ -31,7 +31,10 @@ an excess above the held deposit. The unproven-payment reason is already refused
 
 `register:vehicle_handover` stays the only permission for the action. The excess is a finance figure, so the handover
 message is one sentence for every caller: the approved figures need the accountant's review. It does not mention an
-excess or an amount. A caller with finance access sees the exact reason in the deal's closing readiness.
+excess or an amount. A caller with finance access sees a reason in the deal's closing readiness. Before handover that
+reason can be wrong when part of the first payment was paid directly to the finance company: readiness reads the payment
+evidence only for a delivered deal, so it reports the payment as unproven. That fault is older than this change and is
+tracked separately.
 
 ## Consequences
 
