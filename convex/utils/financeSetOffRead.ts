@@ -2,6 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { DEAL_UNWIND_MESSAGES } from "./dealUnwindMessages";
 import { AppErrorCode, throwAppError } from "./errors";
+import { refuseSetOff } from "./financeSetOffMessages";
 import {
   FORWARD_BLOCKS_CANCEL,
   deriveForwardState,
@@ -101,4 +102,24 @@ export async function assertNoLiveSetOff(ctx: QueryCtx, app: Doc<"financeApplica
   if (liveSetOffVersion(proof) !== undefined) {
     throwAppError(AppErrorCode.DEAL_UNWIND_SET_OFF_UNSUPPORTED, DEAL_UNWIND_MESSAGES.DEAL_UNWIND_SET_OFF_UNSUPPORTED);
   }
+}
+
+/**
+ * SCRUM-1198: true while a set-off request on this deal waits for its second person. The index range it reads is part
+ * of the transaction's read set, so a request made concurrently conflicts with the mutation that asked.
+ */
+export async function hasPendingSetOffRequest(ctx: QueryCtx, app: Doc<"financeApplications">): Promise<boolean> {
+  const pending = await ctx.db
+    .query("financeCompanyForwardSetOffRequests")
+    .withIndex("by_org_application_status", (q) => q.eq("orgId", app.orgId).eq("applicationId", app._id).eq("status", "PENDING"))
+    .first();
+  return pending !== null;
+}
+
+/**
+ * SCRUM-1198: a deal is not cancelled or unwound while a set-off request waits, or the request would be left on a
+ * reversed sale. Asked by the closed-deal cancel, `startDealUnwind` and `finishDealUnwind` (and `unwindStatus`).
+ */
+export async function assertNoPendingSetOffRequest(ctx: QueryCtx, app: Doc<"financeApplications">): Promise<void> {
+  if (await hasPendingSetOffRequest(ctx, app)) refuseSetOff("DEAL_EXIT_SET_OFF_PENDING");
 }

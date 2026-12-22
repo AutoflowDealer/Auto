@@ -44,6 +44,8 @@ export const FINANCE_SET_OFF_MESSAGES = {
     "The reversal of the set-off could not be confirmed as posted on the books now, so it was not recorded. Nothing has been changed. An accountant reviews the deal.",
   FORWARD_SET_OFF_VERSION_LIMIT:
     "This deal has been paid, settled and taken back too many times. An accountant reviews the deal. Nothing has been changed.",
+  DEAL_EXIT_SET_OFF_PENDING:
+    "A set-off request is waiting for approval on this deal. Approve, reject or withdraw the request first, then cancel or unwind the deal. Nothing has been changed.",
   FORWARD_SET_OFF_RECEIPT_SHAPE:
     "This deal's receivable carries a settlement that is not exactly the recorded set-off, so the finance company's payment cannot be received. Nothing has been changed. An accountant reviews the deal.",
 } as const;

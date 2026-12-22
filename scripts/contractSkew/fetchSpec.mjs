@@ -13,9 +13,13 @@
  * that reports success is worse than no check.
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseSelfHostedUrl } from "../releaseTarget.ts";
+import { compareCodeUnits } from "./compareCodeUnits.mjs";
+import { specProblems } from "./specIndex.mjs";
 
 /**
  * Strip anything credential-shaped before it reaches a log.
@@ -103,12 +107,6 @@ export function readSpecFile(specFile) {
 /** Ladder rungs, most-preferred first. Each names WHY it is where it is. */
 export const RUNGS = [
   {
-    name: "REPO_READ_KEY",
-    env: "CONVEX_PROD_READ_KEY",
-    unattended: true,
-    note: "environment secret in `contract-skew-prod-read` (main-only, read-only scope) — the only rung a scheduled run can reach",
-  },
-  {
     name: "ENV_OPERATOR_KEY",
     env: "CONVEX_PROD_OPERATOR_KEY",
     unattended: false,
@@ -126,24 +124,117 @@ export const RUNGS = [
 const IS_WINDOWS = process.platform === "win32";
 const PNPM = IS_WINDOWS ? "pnpm.cmd" : "pnpm";
 
-function runConvex(args, env) {
+export function runConvex(args, env, options = {}) {
   return execFileSync(PNPM, ["exec", "convex", ...args], {
     shell: IS_WINDOWS,
     env: { ...process.env, ...env },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
+    ...options,
   });
 }
 
+// Key-sorted at every level, so the same spec has one digest.
+const canonical = (value) =>
+  JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort(compareCodeUnits).map((k) => [k, v[k]]))
+      : v
+  );
+
+/** @param {unknown} spec */
+export const specDigest = (spec) => createHash("sha256").update(canonical(spec)).digest("hex");
+
+/** @param {unknown} attempt the locator's answer, as an object or its JSON */
+function parseAttempt(attempt) {
+  try {
+    const a = typeof attempt === "string" ? JSON.parse(attempt) : attempt;
+    const started = Date.parse(a.startedAt);
+    const completed = Date.parse(a.completedAt);
+    if (!Number.isSafeInteger(a.runId) || !Number.isSafeInteger(a.runAttempt)) return null;
+    return Number.isFinite(started) && Number.isFinite(completed) ? { ...a, started, completed } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * @param {{ specFile?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
+ * SCRUM-1070: is this document the release's read-back of the expected
+ * self-hosted instance at the expected commit, whole and unmodified, and (for
+ * the monitor) from the expected deploy attempt? Anything else is no evidence.
+ * `attempt` is omitted only by the capture, whose attempt has not finished.
+ *
+ * @param {any} doc
+ * @param {{ instance: string|undefined, commit: string|undefined, attempt?: unknown }} expected
+ * @returns {{ ok: true, spec: any } | { ok: false, reason: string }}
+ */
+export function checkEvidence(doc, expected) {
+  const { instance, commit } = expected;
+  const no = (/** @type {string} */ reason) => /** @type {{ok: false, reason: string}} */ ({ ok: false, reason });
+  if (typeof doc?.unavailable === "string") return no(doc.unavailable);
+  if (doc?.schema !== 1) return no("not a live-spec evidence document (unknown schema)");
+  if (!instance || doc.instance !== instance) {
+    return no(`the evidence is from instance ${JSON.stringify(doc.instance)}, not the expected ${JSON.stringify(instance)}`);
+  }
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || doc.commit !== commit) {
+    return no(`the evidence commit ${JSON.stringify(doc.commit)} is not the deployed commit ${JSON.stringify(commit)}`);
+  }
+  if (!/^\d{4}-\d\d-\d\dT/.test(doc.capturedAt) || !Number.isFinite(Date.parse(doc.capturedAt))) {
+    return no("the evidence has no readable capture timestamp");
+  }
+  if (!parseSelfHostedUrl(String(doc.spec?.url ?? "")).ok) return no("the spec's URL is not a self-hosted https origin");
+  if (!Array.isArray(doc.spec.functions) || doc.spec.functions.length === 0) return no("the spec lists no functions");
+  const problems = specProblems(doc.spec);
+  if (problems.length) return no(`the spec is not in the shape this control understands: ${problems.slice(0, 3).join("; ")}`);
+  if (doc.entryCount !== doc.spec.functions.length) {
+    return no(`the evidence declares ${JSON.stringify(doc.entryCount)} entries and holds ${doc.spec.functions.length}`);
+  }
+  if (doc.specSha256 !== specDigest(doc.spec)) return no("the spec does not match its recorded digest");
+  const unbound = "attempt" in expected ? attemptProblem(doc, expected.attempt) : null;
+  if (unbound) return no(unbound);
+  return { ok: true, spec: doc.spec };
+}
+
+/** Why the evidence is not from this deploy attempt, or null when it is. */
+function attemptProblem(doc, attempt) {
+  const deploy = parseAttempt(attempt);
+  if (!deploy) return "the deploy attempt to check the evidence against is unknown";
+  if (doc.runId !== deploy.runId) return `the evidence is from run ${JSON.stringify(doc.runId)}, not ${deploy.runId}`;
+  if (doc.runAttempt !== deploy.runAttempt) {
+    return `the evidence is from attempt ${JSON.stringify(doc.runAttempt)}, not ${deploy.runAttempt}`;
+  }
+  const captured = Date.parse(doc.capturedAt);
+  return captured < deploy.started || captured > deploy.completed ? "the evidence was captured outside that deploy attempt" : null;
+}
+
+/**
+ * @param {Parameters<typeof fetchDeployedSpec>[0] & {}} options
+ * @returns {ReturnType<typeof fetchDeployedSpec>}
+ */
+function fromEvidence({ evidenceFile, expectedDeployment, deployedSha, attempt }) {
+  let checked;
+  try {
+    checked = checkEvidence(readSpecFile(evidenceFile), { instance: expectedDeployment, commit: deployedSha, attempt });
+  } catch (error) {
+    checked = { ok: /** @type {const} */ (false), reason: `no readable live-spec evidence: ${/** @type {Error} */ (error).message}` };
+  }
+  if (!checked.ok) return { ok: false, unavailable: true, reason: checked.reason, tried: [] };
+  return { ok: true, spec: checked.spec, url: checked.spec.url, rung: "DEPLOY_EVIDENCE" };
+}
+
+/**
+ * @param {{ specFile?: string, evidenceFile?: string, attempt?: unknown, deployedSha?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
  * @returns {{ ok: true, spec: object, url: string, rung: string }
  *          | { ok: false, unavailable: true, reason: string, tried: string[] }}
  */
 export function fetchDeployedSpec(options = {}) {
   const { specFile, expectedDeployment, allowWorkstation = false } = options;
   const tried = [];
+
+  // The monitor's source. It returns or refuses here: it never reaches a
+  // credential rung, so there is nothing for it to fall back to.
+  if (options.evidenceFile) return fromEvidence(options);
 
   // An explicitly supplied spec file is not a credential rung — it is evidence
   // handed in by the caller, and it is still identity-checked below.
