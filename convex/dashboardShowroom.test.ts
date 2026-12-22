@@ -37,6 +37,8 @@ async function setup() {
       const orgId = await ctx.db.insert("organizations", { name, createdAt: 0 });
       await ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"] });
       const userId = await ctx.db.insert("users", { clerkId: `${name}_seller`, email: `${name}@example.test`, name: `${name} seller` });
+      const sellerRoleId = await ctx.db.insert("roles", { orgId, name: "seller", permissions: [] });
+      await ctx.db.insert("memberships", { orgId, userId, roleId: sellerRoleId });
       const customerId = await ctx.db.insert("customers", { orgId, firstName: "Private", lastName: "Buyer" });
       const companyId = await ctx.db.insert("financeCompanies", {
         orgId, name: `${name} Finance`, profitRate: 5, maxTermMonths: 60,
@@ -60,13 +62,16 @@ async function setup() {
       }));
     };
 
-    const application = async (over: Partial<Doc<"financeApplications">> = {}) => {
+    const application = async (
+      over: Partial<Doc<"financeApplications">> = {},
+      quoteOver: Partial<Doc<"quotes">> = {},
+    ) => {
       const vehicleId = over.vehicleId ?? (await vehicle({ status: "SOLD" }));
       return t.run(async (ctx) => {
         const quoteId = await ctx.db.insert("quotes", {
           orgId: ids.orgId, customerId: ids.customerId, vehicleId, vehiclePrice: 12_000, downPayment: 0,
           termMonths: 48, mode: "CONFIGURED_FINANCE_COMPANY", createdBy: ids.userId,
-          totalFinancedAmount: 12_000, status: "ACCEPTED", createdAt: Date.now(),
+          totalFinancedAmount: 12_000, status: "ACCEPTED", createdAt: Date.now(), ...quoteOver,
         });
         return ctx.db.insert("financeApplications", {
           orgId: ids.orgId, quoteId, customerId: ids.customerId, salespersonId: ids.userId,
@@ -242,6 +247,58 @@ describe("waitingDeals", () => {
     expect(deliveries.items[1].companyName).toBe("mine Finance");
   });
 
+  test("names a salesperson only while a membership still ties them to this org", async () => {
+    const { t, mine } = await setup();
+    const userOf = (name: string, member: boolean) =>
+      t.run(async (ctx) => {
+        const userId = await ctx.db.insert("users", { clerkId: name, email: `${name}@example.test`, name });
+        const roleId = await ctx.db.insert("roles", { orgId: mine.orgId, name, permissions: [] });
+        const membershipId = member ? await ctx.db.insert("memberships", { orgId: mine.orgId, userId, roleId }) : null;
+        return { userId, membershipId };
+      });
+    const removed = await userOf("removed", true);
+    const never = await userOf("never", false);
+    await t.run((ctx) => ctx.db.delete(removed.membershipId!));
+    for (const salespersonId of [mine.userId, removed.userId, never.userId]) {
+      await mine.application({ status: "APPROVED", salespersonId });
+    }
+
+    const { deliveries } = await mine.owner.query(api.dashboardShowroom.waitingDeals, { orgId: mine.orgId });
+
+    expect(deliveries.items.map((item) => item.salespersonName)).toEqual([null, null, "mine seller"]);
+  });
+
+  test("reads the lease label from the deal's own quote and ignores another org's quote", async () => {
+    const { t, mine, other } = await setup();
+    const lease = { mode: "LEASE" as const };
+    const foreignApp = await other.application({}, lease);
+    const foreignQuoteId = (await t.run((ctx) => ctx.db.get(foreignApp)))!.quoteId;
+    const noCompany = { status: "APPROVED" as const, companyId: undefined };
+    await mine.application(noCompany, lease);
+    await mine.application({ ...noCompany, quoteId: foreignQuoteId });
+
+    const { deliveries } = await mine.owner.query(api.dashboardShowroom.waitingDeals, { orgId: mine.orgId });
+
+    expect(deliveries.items.map((item) => [item.companyName, item.companyLabelKey])).toEqual([
+      ["Cash / Direct", "CashOrDirect"],
+      ["Lease", "LeaseFinancing"],
+    ]);
+  });
+
+  test("says the deliveries list past the cap is incomplete", async () => {
+    const { mine } = await setup();
+    const vehicleId = await mine.vehicle({ status: "SOLD" });
+    for (let index = 0; index <= WAITING_APPLICATIONS_CAP; index++) {
+      await mine.application({ vehicleId, status: "APPROVED" });
+    }
+
+    const result = await mine.owner.query(api.dashboardShowroom.waitingDeals, { orgId: mine.orgId });
+
+    expect(result.deliveries.complete).toBe(false);
+    expect(result.deliveries.items).toHaveLength(WAITING_APPLICATIONS_CAP);
+    expect(result.payouts.complete).toBe(true);
+  }, HEAVY);
+
   test.each([
     { name: "approved only", seedDeal: (s: Dealership) => approved(s), handedOver: false },
     { name: "handover registered", seedDeal: async (s: Dealership) => (await readyDeal(s)).applicationId, handedOver: true },
@@ -305,6 +362,19 @@ describe("quietLeads", () => {
 
     expect(result).toMatchObject({ activeCount: ACTIVE_LEADS_CAP, longestQuietDays: null, complete: false });
   }, HEAVY);
+
+  test("counts a soft-deleted row against the cap, so the read is still incomplete", async () => {
+    const { t, mine } = await setup();
+    await t.run(async (ctx) => {
+      const lead = { orgId: mine.orgId, customerId: mine.customerId, source: "walk-in", stage: "NEW" as const };
+      await ctx.db.insert("leads", { ...lead, isDeleted: true });
+      for (let index = 0; index < ACTIVE_LEADS_CAP; index++) await ctx.db.insert("leads", lead);
+    });
+
+    const result = await mine.owner.query(api.dashboardShowroom.quietLeads, { orgId: mine.orgId });
+
+    expect(result).toMatchObject({ activeCount: ACTIVE_LEADS_CAP - 1, complete: false });
+  }, HEAVY);
 });
 
 describe("agingStock", () => {
@@ -362,6 +432,87 @@ describe("agingStock", () => {
 
     expect(result).toMatchObject({ complete: false, askingTotal: null, pricedCount: AVAILABLE_VEHICLES_CAP });
   }, HEAVY);
+
+  test("counts a soft-deleted row against the cap, so the read is still incomplete", async () => {
+    const { t, mine } = await setup();
+    await t.run(async (ctx) => {
+      const car = {
+        orgId: mine.orgId, make: "Kia", model: "Rio", year: 2024, mileage: 1, color: "Blue",
+        fuelType: "Gasoline", transmission: "Automatic", sellingPrice: 1, status: "AVAILABLE" as const, ...aged(70),
+      };
+      await ctx.db.insert("vehicles", { ...car, isDeleted: true });
+      for (let index = 0; index < AVAILABLE_VEHICLES_CAP; index++) await ctx.db.insert("vehicles", car);
+    });
+
+    const result = await mine.owner.query(api.dashboardShowroom.agingStock, { orgId: mine.orgId });
+
+    expect(result).toMatchObject({ availableCount: AVAILABLE_VEHICLES_CAP - 1, complete: false, askingTotal: null });
+  }, HEAVY);
+
+  test.each([
+    { name: "a three-decimal sum is exact", prices: [1234.567, 0.005], total: 1234.572 },
+    { name: "a price finer than a thousandth withholds it", prices: [0.0001, 0.0002], total: null },
+    { name: "a sum past exact integers withholds it", prices: [9_000_000_000_000, 9_000_000_000_000], total: null },
+  ])("asking total: $name", async ({ prices, total }) => {
+    const { mine } = await setup();
+    for (const sellingPrice of prices) await mine.vehicle({ ...aged(70), sellingPrice });
+
+    const result = await mine.owner.query(api.dashboardShowroom.agingStock, { orgId: mine.orgId });
+
+    expect(result).toMatchObject({ askingTotal: total, pricedCount: 2 });
+  });
+});
+
+describe("clock freshness", () => {
+  const NONSENSE_KEY = Date.parse("1999-01-01T00:00:00.000Z");
+
+  test.each(["soldCars", "quietLeads", "agingStock"] as const)(
+    "%s answers from the server clock whatever refreshKey says",
+    async (name) => {
+      const { mine } = await setup();
+      await mine.sale();
+      await mine.lead();
+      await mine.vehicle({ createdAt: NOW - 70 * DAY });
+      const read = api.dashboardShowroom[name];
+
+      const plain = await mine.owner.query(read, { orgId: mine.orgId });
+
+      await expect(mine.owner.query(read, { orgId: mine.orgId, refreshKey: NONSENSE_KEY })).resolves.toEqual(plain);
+    },
+  );
+
+  test("a new key after the organization's month-end midnight returns the new month", async () => {
+    vi.setSystemTime(JANUARY - 60_000);
+    const { mine } = await setup();
+    const before = await mine.owner.query(api.dashboardShowroom.soldCars, { orgId: mine.orgId, refreshKey: 1 });
+    vi.setSystemTime(JANUARY + 60_000);
+
+    const after = await mine.owner.query(api.dashboardShowroom.soldCars, { orgId: mine.orgId, refreshKey: 2 });
+
+    expect(before.current).toMatchObject({ year: 2026, month: 12 });
+    expect(after.current).toMatchObject({ year: 2027, month: 1 });
+  });
+});
+
+describe("organization time zone", () => {
+  test("uses the saved zone for the day and the month edges", async () => {
+    // 1 December in Amman, still 30 November in New York.
+    vi.setSystemTime(Date.parse("2026-12-01T03:00:00.000Z"));
+    const { t, mine } = await setup();
+    await t.run(async (ctx) => {
+      const settings = await ctx.db.query("orgSettings").withIndex("by_org", (q) => q.eq("orgId", mine.orgId)).unique();
+      await ctx.db.patch(settings!._id, { timezone: "America/New_York" });
+    });
+    const novemberStart = Date.parse("2026-11-01T04:00:00.000Z");
+    const firstInstant = await mine.sale({ saleDate: novemberStart });
+    await mine.sale({ saleDate: novemberStart - 1 });
+
+    const result = await mine.owner.query(api.dashboardShowroom.soldCars, { orgId: mine.orgId });
+
+    expect(result).toMatchObject({ today: 30, daysLeft: 0 });
+    expect(result.current).toMatchObject({ month: 11, start: novemberStart });
+    expect(result.current.cars.map((car) => car.saleId)).toEqual([firstInstant]);
+  });
 });
 
 describe("permissions", () => {

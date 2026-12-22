@@ -15,11 +15,11 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { vehicleCreatedAt } from "./aggregates";
 import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
-import { ExactSum } from "./utils/dashboardExpenseSummary";
+import { toThousandths } from "./utils/dashboardExpenseSummary";
 import { financierDisplay } from "./utils/financierDisplay";
 import { calendarDateInTimeZone, getOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
-import { requireTenantAuth } from "./utils/tenancy";
+import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
 import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
 
@@ -85,7 +85,8 @@ async function soldCar(ctx: QueryCtx, sale: Doc<"sales">) {
     vehicle: await ownVehicle(ctx, sale.orgId, sale.vehicleId),
     saleDate: sale.saleDate,
     dealNumber: sale.dealNumber ?? null,
-    payoutPending: app !== null && (await queueReason(ctx, app)) === "AWAITING_RECEIPT",
+    // Only a CLOSED deal can await a receipt, so other statuses skip the reads.
+    payoutPending: app?.status === "CLOSED" && (await queueReason(ctx, app)) === "AWAITING_RECEIPT",
   };
 }
 
@@ -139,8 +140,15 @@ const soldMonthValidator = v.object({
   complete: v.boolean(),
 });
 
+/**
+ * A subscription does not re-run when time passes, so the client changes `refreshKey` hourly and at
+ * the month boundary. It is never read: the server clock alone decides every date.
+ * https://docs.convex.dev/understanding/best-practices/#dont-use-datenow-in-queries
+ */
+const clockedArgs = { orgId: v.id("organizations"), refreshKey: v.optional(v.number()) };
+
 export const soldCars = query({
-  args: { orgId: v.id("organizations") },
+  args: clockedArgs,
   returns: v.object({
     current: soldMonthValidator,
     previous: soldMonthValidator,
@@ -199,8 +207,12 @@ async function payoutItem(ctx: QueryCtx, app: Doc<"financeApplications">) {
   return { ...(await waitingItem(ctx, app)), saleId: sale?._id ?? null, since: sale?.saleDate ?? null };
 }
 
-async function deliveryItem(ctx: QueryCtx, app: Doc<"financeApplications">) {
-  const salesperson = await ctx.db.get(app.salespersonId);
+async function deliveryItem(
+  ctx: QueryCtx,
+  app: Doc<"financeApplications">,
+  readOrgUser: ReturnType<typeof createOrgUserReader>
+) {
+  const salesperson = await readOrgUser(app.salespersonId);
   return {
     ...(await waitingItem(ctx, app)),
     saleId: (await completedSale(ctx, app))?._id ?? null,
@@ -243,13 +255,14 @@ export const waitingDeals = query({
     const approved = await applicationsInStatus(ctx, args.orgId, "APPROVED");
     const unpaid = await matching(ctx, closed.rows, "AWAITING_RECEIPT");
     const ready = await matching(ctx, approved.rows, "READY_FOR_HANDOVER");
+    const readOrgUser = createOrgUserReader(ctx, args.orgId);
     return {
       payouts: {
         items: await Promise.all(unpaid.map((app) => payoutItem(ctx, app))),
         complete: closed.complete,
       },
       deliveries: {
-        items: await Promise.all(ready.map((app) => deliveryItem(ctx, app))),
+        items: await Promise.all(ready.map((app) => deliveryItem(ctx, app, readOrgUser))),
         complete: approved.complete,
       },
     };
@@ -275,7 +288,7 @@ async function activeLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
 }
 
 export const quietLeads = query({
-  args: { orgId: v.id("organizations") },
+  args: clockedArgs,
   returns: v.object({
     activeCount: v.number(),
     quietCount: v.number(),
@@ -300,8 +313,20 @@ export const quietLeads = query({
   },
 });
 
+/** Null unless every price is a whole number of thousandths and their sum stays an exact integer. */
+function exactTotal(amounts: number[]): number | null {
+  let thousandths = 0;
+  for (const amount of amounts) {
+    const next = toThousandths(amount);
+    if (next === null) return null;
+    thousandths += next;
+    if (!Number.isSafeInteger(thousandths)) return null;
+  }
+  return thousandths / 1000;
+}
+
 export const agingStock = query({
-  args: { orgId: v.id("organizations") },
+  args: clockedArgs,
   returns: v.object({
     availableCount: v.number(),
     cars: v.array(v.object({ vehicleId: v.id("vehicles"), ...vehicleFields, ageDays: v.number() })),
@@ -329,14 +354,8 @@ export const agingStock = query({
       .filter(({ ageDays }) => ageDays + AGING_LOOKAHEAD_DAYS >= AGED_STOCK_DAYS)
       .sort((a, b) => b.ageDays - a.ageDays);
 
-    const total = new ExactSum();
-    let pricedCount = 0;
-    for (const { vehicle } of listed) {
-      // The schema requires a number, so "no asking price" is stored as zero or less.
-      if (!(vehicle.sellingPrice > 0)) continue;
-      total.addAmount(vehicle.sellingPrice);
-      pricedCount += 1;
-    }
+    // The schema requires a number, so "no asking price" is stored as zero or less.
+    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
     const settings = await ctx.db
       .query("orgSettings")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
@@ -352,8 +371,8 @@ export const agingStock = query({
         ageDays,
       })),
       agedCount: listed.filter(({ ageDays }) => ageDays >= AGED_STOCK_DAYS).length,
-      askingTotal: complete && pricedCount === listed.length ? total.value() : null,
-      pricedCount,
+      askingTotal: complete && prices.length === listed.length ? exactTotal(prices) : null,
+      pricedCount: prices.length,
       currency: settings?.currency ?? "JOD",
       complete,
     };
