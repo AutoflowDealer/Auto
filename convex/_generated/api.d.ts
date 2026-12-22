@@ -215,6 +215,7 @@ import type * as domains_deal_applicationStatus from "../domains/deal/applicatio
 import type * as domains_deal_cancelCashReceiptCredit from "../domains/deal/cancelCashReceiptCredit.js";
 import type * as domains_deal_cancellation from "../domains/deal/cancellation.js";
 import type * as domains_deal_cancellationTeardown from "../domains/deal/cancellationTeardown.js";
+import type * as domains_deal_closeRefusals from "../domains/deal/closeRefusals.js";
 import type * as domains_deal_closingReadiness from "../domains/deal/closingReadiness.js";
 import type * as domains_deal_cockpitMoney from "../domains/deal/cockpitMoney.js";
 import type * as domains_deal_cockpitProjection from "../domains/deal/cockpitProjection.js";
@@ -995,6 +996,7 @@ declare const fullApi: ApiFromModules<{
   "domains/deal/cancelCashReceiptCredit": typeof domains_deal_cancelCashReceiptCredit;
   "domains/deal/cancellation": typeof domains_deal_cancellation;
   "domains/deal/cancellationTeardown": typeof domains_deal_cancellationTeardown;
+  "domains/deal/closeRefusals": typeof domains_deal_closeRefusals;
   "domains/deal/closingReadiness": typeof domains_deal_closingReadiness;
   "domains/deal/cockpitMoney": typeof domains_deal_cockpitMoney;
   "domains/deal/cockpitProjection": typeof domains_deal_cockpitProjection;
