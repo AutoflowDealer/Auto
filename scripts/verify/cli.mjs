@@ -4,8 +4,9 @@
  *   JSON. Exit: 0 planned or not applicable, 2 could not run.
  * - `node scripts/verify/cli.mjs run --plan <file> --out <dir>` drives the plan in CI and prints the
  *   verdict. Exit: the judge's exit code.
- * - `node scripts/verify/cli.mjs report --run <id> [--attempt <n>] [--commit <sha>]` reads what a swarm run
- *   published, with the GitHub CLI. Exit: the verdict's code, or the code of why there is none (report.mjs).
+ * - `node scripts/verify/cli.mjs report --pr <number>` or `report --run <id> [--attempt <n>]` reads what a
+ *   swarm run published, with the GitHub CLI. Exit: the verdict's code, or the code of why there is none
+ *   (report.mjs).
  *
  * Bad arguments exit 3. The map is read from this checkout.
  */
@@ -22,19 +23,25 @@ import { mapDigestOf, runVerify } from "./run.mjs";
 const USAGE =
   "Usage: node scripts/verify/cli.mjs plan --base <revision> --head <revision>\n" +
   "       node scripts/verify/cli.mjs run --plan <file> --out <directory>\n" +
-  "       node scripts/verify/cli.mjs report --run <id> [--attempt <number>] [--commit <tested merge sha>]\n";
+  "       node scripts/verify/cli.mjs report --pr <number>\n" +
+  "       node scripts/verify/cli.mjs report --run <id> [--attempt <number>]\n";
 const ANY = /[^]/;
 const NUMBER = /^[1-9]\d{0,14}$/;
 /** Each command's options, the required ones first, and what each value must look like. */
 const COMMANDS = {
   plan: { required: { "--base": ANY, "--head": ANY } },
   run: { required: { "--plan": ANY, "--out": ANY } },
-  report: { required: { "--run": NUMBER }, optional: { "--attempt": NUMBER, "--commit": /^[a-f0-9]{40}$/ } },
+  report: {
+    required: {},
+    optional: { "--run": NUMBER, "--pr": NUMBER, "--attempt": NUMBER },
+    // A run or a pull request, never both; an attempt belongs to a run.
+    allows: (found) => found.has("--run") !== found.has("--pr") && !(found.has("--pr") && found.has("--attempt")),
+  },
 };
 
 function parse([command, ...rest]) {
   if (!Object.hasOwn(COMMANDS, command ?? "") || rest.length % 2) return null;
-  const { required, optional = {} } = COMMANDS[command];
+  const { required, optional = {}, allows = () => true } = COMMANDS[command];
   const options = { ...required, ...optional };
   const found = new Map();
   for (let i = 0; i < rest.length; i += 2) {
@@ -42,7 +49,7 @@ function parse([command, ...rest]) {
     if (!Object.hasOwn(options, name) || found.has(name) || !options[name].test(value)) return null;
     found.set(name, value);
   }
-  if (!Object.keys(required).every((name) => found.has(name))) return null;
+  if (!Object.keys(required).every((name) => found.has(name)) || !allows(found)) return null;
   return { command, values: Object.keys(options).map((name) => found.get(name)) };
 }
 
@@ -77,11 +84,11 @@ export function runCli(argv, { root, stdout, stderr, env = process.env, github }
   }
   try {
     if (wanted.command === "report") {
-      const [runId, attempt, commit] = wanted.values;
+      const [runId, prNumber, attempt] = wanted.values.map((value) => (value ? Number(value) : undefined));
       const report = reportRun({
-        runId: Number(runId),
-        attempt: attempt ? Number(attempt) : undefined,
-        commit,
+        runId,
+        prNumber,
+        attempt,
         github: github ?? createGitHub({ root, env }),
       });
       stdout.write([`Outcome: ${report.outcome} (exit ${report.exitCode})`, ...report.lines, ""].join("\n"));

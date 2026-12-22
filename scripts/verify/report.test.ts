@@ -1,15 +1,21 @@
 import { createHash } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
 import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 import { runCli } from "./cli.mjs";
-import { createGitHub, GitHubError, REPORT_EXIT, reportRun } from "./report.mjs";
+import { createGitHub, GitHubError, NAMES, REPORT_EXIT, reportRun } from "./report.mjs";
 
 const RUN = 500;
 const REPO = 77;
 const CONTROLLER = "c".repeat(40);
 const TESTED = "a".repeat(40);
 const NAME = `trusted-verify-screens-${RUN}-1`;
+const PR = 12;
+const PR_HEAD = "e".repeat(40);
+const gate = (external_id: string, extra = {}) => ({ name: "authenticated-pr-e2e", app: { slug: "github-actions" }, external_id, ...extra });
 
 /** A stored (uncompressed) zip, enough for unzip to list and read. */
 function zip(entries: Record<string, string>) {
@@ -57,6 +63,8 @@ const passing = {
   verdict: "PASS",
   exitCode: 0,
   reasons: [],
+  prNumber: PR,
+  prHead: PR_HEAD,
   head: TESTED,
   mapDigest: "d".repeat(64),
   required: 2,
@@ -96,9 +104,13 @@ type World = {
   entries?: Record<string, string>;
   artifact?: Record<string, unknown> | null;
   fail?: { route: RegExp; error: Error };
+  headRepo?: number;
+  checks?: unknown[];
 };
 
-function fakeGitHub({ run, jobs = jobsWith("success"), verdict = passing, entries, artifact = {}, fail }: World = {}) {
+function fakeGitHub(world: World = {}) {
+  const { run, jobs = jobsWith("success"), verdict = passing, entries, artifact = {}, fail } = world;
+  const { headRepo = REPO, checks = [gate(`g5:${PR}:${RUN}:1`)] } = world;
   const bytes = zip(entries ?? { "verdict.json": JSON.stringify(verdict), "evidence.tar.gpg": "sealed" });
   const listed =
     artifact === null
@@ -122,6 +134,11 @@ function fakeGitHub({ run, jobs = jobsWith("success"), verdict = passing, entrie
   const answer = (route: string): unknown => {
     if (route === "") return { id: REPO, full_name: "o/r" };
     if (route === "/actions/workflows/browser-attack-swarm.yml") return { id: 3 };
+    if (route === `/pulls/${PR}`) return { number: PR, head: { sha: PR_HEAD, repo: { id: headRepo } } };
+    if (route === `/commits/${PR_HEAD}/check-runs?check_name=authenticated-pr-e2e&filter=all&per_page=100`) {
+      return { total_count: checks.length, check_runs: checks };
+    }
+    if (route === "/actions/runs/400") return { id: 400, path: ".github/workflows/authenticated-pr-e2e.yml" };
     if (route.includes("/jobs?")) return { total_count: jobs.length, jobs };
     if (route.includes("/artifacts?")) {
       const wanted = new URL(route, "https://x").searchParams.get("name");
@@ -155,7 +172,8 @@ function fakeGitHub({ run, jobs = jobsWith("success"), verdict = passing, entrie
   };
 }
 
-type Asked = { attempt?: number; commit?: string };
+type Asked = { attempt?: number; prNumber?: number };
+const BY_PR = { prNumber: PR };
 const ask = (world: World = {}, extra: Asked = {}) => reportRun({ runId: RUN, github: fakeGitHub(world), ...extra });
 const outcomeOf = (world: World = {}, extra: Asked = {}) => {
   const { outcome, exitCode } = ask(world, extra);
@@ -187,7 +205,7 @@ describe("verify report: a published verdict", () => {
     expect(text).toContain("passed deals-list /[orgId]/deals OWNER en desktop ready");
     expect(text).toContain("41 pages are not mapped");
     expect(text).toContain(`Tested commit: ${TESTED}`);
-    expect(text).toContain("Pull request head: not named by verdict.json");
+    expect(text).toContain(`Pull request: #${PR} at head ${PR_HEAD}`);
     expect(text).toContain(`Encrypted evidence: evidence.tar.gpg in artifact ${NAME}`);
     expect(text).toContain("https://github.com/o/r/actions/runs/500/artifacts/9");
     expect(text).toContain("It does not show that their actions work");
@@ -205,8 +223,10 @@ describe("verify report: a published verdict", () => {
   });
 
   test("a run that wrote no verdict is read as published", () => {
-    const verdict = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the run wrote no verdict"] };
-    expect(outcomeOf({ verdict, jobs: jobsWith("failure") })).toBe("CANNOT_RUN 2");
+    const verdict = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the run wrote no verdict"], prNumber: PR, prHead: PR_HEAD, testedSha: TESTED };
+    const world = { verdict, jobs: jobsWith("failure") };
+    expect(outcomeOf(world)).toBe("CANNOT_RUN 2");
+    expect(textOf(world)).toContain("Cells: not stated");
   });
 
   test("text from the artifact cannot add a line, colour the terminal or run long", () => {
@@ -248,15 +268,6 @@ describe("verify report: no verdict is never a pass", () => {
     expect(outcomeOf({ artifact: { expired: true } })).toBe("EXPIRED 8");
     const gone = { fail: { route: /\/zip$/, error: new GitHubError("Gone", 410) } };
     expect(outcomeOf(gone)).toBe("EXPIRED 8");
-  });
-
-  test("a verdict for another commit than the one asked for", () => {
-    expect(outcomeOf({}, { commit: "b".repeat(40) })).toBe("OTHER_COMMIT 9");
-    expect(outcomeOf({}, { commit: TESTED })).toBe("PASS 0");
-    const bare = { verdict: { verdict: "CANNOT_RUN", exitCode: 2, reasons: [] }, jobs: jobsWith("failure") };
-    expect(outcomeOf(bare, { commit: TESTED })).toBe("CANNOT_RUN 2");
-    expect(textOf(bare, { commit: TESTED })).toContain("The verdict names no commit");
-    expect(textOf(bare)).toContain("Cells: not stated");
   });
 
   test("a pass without sealed evidence", () => {
@@ -332,12 +343,95 @@ describe("verify report: what it will not believe", () => {
     ["a pass whose record is for another commit", { head: "b".repeat(40) }],
     ["a pass of another controller", { controllerSha: TESTED }],
     ["a pass that does not list what was left out", { notExercised: undefined }],
+    ["no pull request number", { prNumber: undefined }],
+    ["no pull request head", { prHead: undefined }],
+    ["a pull request head that is no commit", { prHead: "main" }],
+    ["no tested commit", { verdict: "CANNOT_RUN", exitCode: 2, testedSha: undefined }],
   ])("%s", (_name, change) => {
     expect(outcomeOf({ verdict: { ...passing, ...change } })).toBe("UNTRUSTED 10");
   });
 
   test.each(["failure", "cancelled"])("a pass from a job that ended %s", (conclusion) => {
     expect(outcomeOf({ jobs: jobsWith(conclusion) })).toBe("UNTRUSTED 10");
+  });
+});
+
+describe("verify report: by pull request", () => {
+  const answerOf = (world: World = {}) => outcomeOf(world, BY_PR);
+  const linesOf = (world: World = {}) => textOf(world, BY_PR);
+
+  test("finds the run the head's check names and reports its verdict", () => {
+    expect(answerOf()).toBe("PASS 0");
+    expect(linesOf()).toContain(`Asked for pull request #${PR}, current head ${PR_HEAD}`);
+  });
+
+  test("takes the newest run when the head has more than one record", () => {
+    expect(answerOf({ checks: [gate(`g5:${PR}:400:1`), gate(`g5:${PR}:${RUN}:1`)] })).toBe("PASS 0");
+  });
+
+  test.each([
+    ["another head", { prHead: "b".repeat(40) }],
+    ["another pull request", { prNumber: PR + 1 }],
+  ])("a verdict about %s is not the answer", (_name, change) => {
+    const world = { verdict: { ...passing, ...change } };
+    expect(answerOf(world)).toBe("OTHER_COMMIT 9");
+    expect(linesOf(world)).toContain("not about the pull request and head asked for");
+  });
+
+  test.each([
+    ["no check on the head", [], "no run is linked to this head"],
+    ["only the admission run", [gate(`g5:${PR}:400:1`)], "the swarm has not taken this head yet"],
+    ["a check of another app", [gate(`g5:${PR}:${RUN}:1`, { app: { slug: "other" } })], "no run is linked to this head"],
+    ["a check of another pull request", [gate(`g5:${PR + 1}:${RUN}:1`)], "no run is linked to this head"],
+    ["a check that names no run", [gate("forged")], "no run is linked to this head"],
+  ])("%s", (_name, checks, reason) => {
+    expect(answerOf({ checks })).toBe("NOTHING_PUBLISHED 7");
+    expect(linesOf({ checks })).toContain(reason);
+  });
+
+  test("a pull request from a fork is skipped", () => {
+    expect(answerOf({ headRepo: 1 })).toBe("SKIPPED 6");
+  });
+
+  test("a run that is not finished, and a GitHub that refuses", () => {
+    expect(answerOf({ run: { status: "in_progress" } })).toBe("NOT_FINISHED 5");
+    for (const route of [/pulls/, /check-runs/]) {
+      expect(answerOf({ fail: { route, error: new GitHubError("Not Found", 404) } })).toBe("GITHUB_UNAVAILABLE 11");
+    }
+  });
+});
+
+/**
+ * The job that publishes the verdict arrives with a later pull request (#1095). The names every run has
+ * today are checked today. The rest is checked from the moment the workflow or the publisher exists.
+ */
+describe("verify report: the names it shares with the workflow", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const workflow = readFileSync(path.join(root, ".github/workflows/browser-attack-swarm.yml"), "utf8").replaceAll("\r\n", "\n");
+  const publisherFile = path.join(root, "scripts/verify/publish.mjs");
+
+  type Step = { uses?: string; with?: { name?: string; path?: string } };
+  const jobs: Record<string, { name?: string; steps?: Step[] }> = parse(workflow).jobs;
+  const jobNames = Object.values(jobs).map((entry) => entry.name);
+
+  test("the workflow files and the earlier jobs", () => {
+    expect(existsSync(path.join(root, ".github/workflows", NAMES.workflow))).toBe(true);
+    expect(existsSync(path.join(root, NAMES.admissionWorkflow))).toBe(true);
+    expect(jobNames).toEqual(expect.arrayContaining([NAMES.startJob, NAMES.prepareJob, ...NAMES.buildJobs]));
+  });
+
+  test("the screen job, the artifact and its files", () => {
+    if (!existsSync(publisherFile) && !workflow.includes("scripts/verify/")) return;
+    const publisher = readFileSync(publisherFile, "utf8");
+    const screens = jobs["verify-screens"];
+    const upload = screens?.steps?.find((step) => step.uses?.startsWith("actions/upload-artifact@"))?.with;
+    expect(jobNames).toContain(NAMES.screenPlanJob);
+    expect(screens?.name).toBe(`${NAMES.screenJobPrefix}\${{ matrix.worker_index }}`);
+    expect(upload?.name).toBe(`${NAMES.artifactPrefix}-\${{ github.run_id }}-\${{ github.run_attempt }}`);
+    for (const file of [NAMES.verdictFile, NAMES.evidenceFile]) {
+      expect(upload?.path).toContain(`verify-public/${file}\n`);
+      expect(publisher).toContain(`"${file}"`);
+    }
   });
 });
 
@@ -353,7 +447,8 @@ describe("verify report: the command", () => {
     const { code, text } = run(["report", "--run", "500"]);
     expect(code).toBe(0);
     expect(text.split("\n")[0]).toBe("Outcome: PASS (exit 0)");
-    expect(run(["report", "--run", "500", "--attempt", "1", "--commit", "b".repeat(40)]).code).toBe(9);
+    expect(run(["report", "--pr", String(PR)]).code).toBe(0);
+    expect(run(["report", "--run", "500", "--attempt", "1"]).code).toBe(0);
   });
 
   test.each([
@@ -362,8 +457,11 @@ describe("verify report: the command", () => {
     [["report", "--run", "5/jobs"]],
     [["report", "--run", "500", "--run", "501"]],
     [["report", "--run", "500", "--attempt", "x"]],
-    [["report", "--run", "500", "--commit", "abc"]],
+    [["report", "--run", "500", "--commit", "a".repeat(40)]],
     [["report", "--run", "500", "--pr", "1"]],
+    [["report", "--pr", "1", "--attempt", "1"]],
+    [["report", "--attempt", "1"]],
+    [["report", "--pr", "x"]],
   ])("bad arguments exit 3: %j", (argv) => {
     expect(run(argv).code).toBe(3);
   });

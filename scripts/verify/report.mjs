@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { matchesTrustedRunArtifact } from "../intelligence/trustedG5Artifact.mjs";
+import { PR_E2E_CHECK } from "../intelligence/trustedPrE2eGate.mjs";
 import { matchesTrustedRunIdentity } from "../regression/trustedBrowserReceipt.mjs";
 import { EXIT } from "./judge.mjs";
 import { cellTitle } from "./results.mjs";
@@ -28,8 +29,20 @@ export const REPORT_EXIT = Object.freeze({
   GITHUB_UNAVAILABLE: 11,
 });
 
-const WORKFLOW = "browser-attack-swarm.yml";
-const ARTIFACT_PREFIX = "trusted-verify-screens";
+/** The names this command shares with the workflows. A test holds them to the workflow text. */
+export const NAMES = Object.freeze({
+  workflow: "browser-attack-swarm.yml",
+  admissionWorkflow: ".github/workflows/authenticated-pr-e2e.yml",
+  startJob: "authenticated-pr-e2e-start",
+  prepareJob: "trusted-plan",
+  buildJobs: ["exact-candidate-source-data", "exact-candidate-build"],
+  screenPlanJob: "verify-plan",
+  screenJobPrefix: "verify-screens-",
+  artifactPrefix: "trusted-verify-screens",
+  verdictFile: "verdict.json",
+  evidenceFile: "evidence.tar.gpg",
+});
+const SHA = /^[a-f0-9]{40}$/;
 const UNZIP = process.platform === "win32" ? "C:/Program Files/Git/usr/bin/unzip.exe" : "/usr/bin/unzip";
 const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024;
 const MAX_VERDICT_BYTES = 2 * 1024 * 1024;
@@ -119,8 +132,11 @@ const verdictSchema = z.object({
   verdict: z.enum(["PASS", "FAIL", "CANNOT_RUN", "NOT_PROVEN"]),
   exitCode: z.number(),
   reasons: z.array(text),
+  // Published with every verdict, also when the run wrote none.
+  prNumber: z.number().int().positive(),
+  prHead: z.string().regex(SHA),
+  testedSha: z.string().regex(SHA),
   head: text.nullish(),
-  testedSha: text.nullish(),
   controllerSha: text.nullish(),
   required: z.number().int().optional(),
   executed: z.number().int().optional(),
@@ -137,7 +153,7 @@ function passFault(verdict, job) {
   }
   if (!cells.every((cell) => cell.status === "passed" && cell.attempts === 1)) return "a cell did not pass at its first attempt";
   if (verdict.reasons.length || !verdict.notExercised) return "it has reasons, or does not say what was left out";
-  if (!/^[a-f0-9]{40}$/.test(testedSha ?? "") || head !== testedSha) return "it does not name one tested commit";
+  if (head !== testedSha) return "it does not name one tested commit";
   return null;
 }
 
@@ -163,16 +179,15 @@ function parseVerdict(json, { run, job }) {
 }
 
 /** The run of the asked attempt, only if it is this repository's swarm workflow run from `main`. */
-function trustedRun(github, runId, attempt) {
-  const repository = github.api("");
-  const workflow = github.api(`/actions/workflows/${WORKFLOW}`);
+function trustedRun(github, repository, runId, attempt) {
+  const workflow = github.api(`/actions/workflows/${NAMES.workflow}`);
   const run = github.api(attempt ? `/actions/runs/${runId}/attempts/${attempt}` : `/actions/runs/${runId}`);
   const asked = attempt ?? run?.run_attempt;
   const identity = { runId, attempt: asked, workflowId: workflow?.id, repositoryId: repository?.id, controllerSha: run?.head_sha };
   // An answer with a missing id must not match an expectation that is missing too.
   const known = [identity.attempt, identity.workflowId, identity.repositoryId].every((id) => Number.isSafeInteger(id));
   if (!known || !matchesTrustedRunIdentity(run, identity)) {
-    stop("UNTRUSTED", `Run ${runId} is not a run of ${WORKFLOW} from this repository's main branch.`);
+    stop("UNTRUSTED", `Run ${runId} is not a run of ${NAMES.workflow} from this repository's main branch.`);
   }
   return { repository, run, attempt: asked };
 }
@@ -188,13 +203,13 @@ function inventory(payload, field) {
 /** Why the screen job was skipped. GitHub reports a skipped job as successful. */
 function skipReason(run, jobs) {
   const ended = (name) => jobs.find((job) => job?.name === name)?.conclusion ?? "missing";
+  const { startJob, prepareJob, buildJobs, screenPlanJob } = NAMES;
   if (run.conclusion === "cancelled") return "the run was cancelled";
-  if (ended("authenticated-pr-e2e-start") === "skipped") return "the run was not for a pull request from this repository (a fork, or a push)";
-  if (ended("authenticated-pr-e2e-start") === "success" && ended("trusted-plan") === "skipped") {
+  if (ended(startJob) === "skipped") return "the run was not for a pull request from this repository (a fork, or a push)";
+  if (ended(startJob) === "success" && ended(prepareJob) === "skipped") {
     return "the Playwright run that started it did not succeed, or named no pull request";
   }
-  const needed = ["authenticated-pr-e2e-start", "trusted-plan", "exact-candidate-source-data", "exact-candidate-build", "verify-plan"];
-  const failed = needed.find((name) => ended(name) !== "success");
+  const failed = [startJob, prepareJob, ...buildJobs, screenPlanJob].find((name) => ended(name) !== "success");
   if (failed) return `an earlier job did not succeed: ${failed} ended ${ended(failed)}`;
   return "every earlier job succeeded, so by the job's condition the plan selected no screen";
 }
@@ -203,7 +218,7 @@ function skipReason(run, jobs) {
 function screenJob(github, { run, attempt }) {
   const jobs = inventory(github.api(`/actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100`), "jobs");
   // A skipped matrix job keeps the unexpanded name.
-  const screens = jobs.filter((job) => String(job?.name).startsWith("verify-screens-"));
+  const screens = jobs.filter((job) => String(job?.name).startsWith(NAMES.screenJobPrefix));
   if (screens.length > 1) stop("UNTRUSTED", "The run has more than one verify-screens job.");
   if (!screens.length) stop("NOTHING_PUBLISHED", "This run attempt has no verify-screens job, so it verified no screen.");
   const [job] = screens;
@@ -213,7 +228,7 @@ function screenJob(github, { run, attempt }) {
 
 /** The one artifact this job of this run published. The name alone is not trusted. */
 function screenArtifact(github, { repository, run, attempt, job }) {
-  const name = `${ARTIFACT_PREFIX}-${run.id}-${attempt}`;
+  const name = `${NAMES.artifactPrefix}-${run.id}-${attempt}`;
   const listed = inventory(github.api(`/actions/runs/${run.id}/artifacts?name=${name}&per_page=100`), "artifacts");
   if (!listed.length) {
     const earlier = attempt > 1 ? [`If this attempt did not run the job again, ask with --attempt ${attempt - 1}.`] : [];
@@ -266,8 +281,8 @@ function readArchive(github, artifact) {
     if (digestOf(archive) !== artifact.digest) stop("UNTRUSTED", "The downloaded bytes are not the ones GitHub lists for the artifact.");
     try {
       const names = unzip(["-Z1", archive]).split(/\r?\n/);
-      if (names.filter((name) => name === "verdict.json").length !== 1) throw new Error("no single verdict.json");
-      return { json: unzip(["-p", archive, "verdict.json"]), sealed: names.includes("evidence.tar.gpg") };
+      if (names.filter((name) => name === NAMES.verdictFile).length !== 1) throw new Error("no single verdict.json");
+      return { json: unzip(["-p", archive, NAMES.verdictFile]), sealed: names.includes(NAMES.evidenceFile) };
     } catch {
       return stop("UNTRUSTED", "The artifact holds no single readable verdict.json within its size limit.");
     }
@@ -290,10 +305,9 @@ function describeVerdict(verdict) {
   );
   return [
     ...section("Reasons", verdict.reasons),
-    `Head the verdict names: ${verdict.head ?? "none"}`,
-    `Tested commit: ${verdict.testedSha ?? "none"}`,
+    `Pull request: #${verdict.prNumber} at head ${verdict.prHead}`,
+    `Tested commit: ${verdict.testedSha}`,
     `Controller commit: ${verdict.controllerSha ?? "none"}`,
-    "Pull request head: not named by verdict.json",
     `Cells required: ${verdict.required ?? "unknown"}, executed: ${verdict.executed ?? "unknown"}`,
     ...section("Cells", cells),
     ...section("Not exercised", verdict.notExercised),
@@ -304,34 +318,57 @@ function describeVerdict(verdict) {
 function evidenceLines({ repository, run }, artifact, sealed) {
   if (!sealed) return ["Encrypted evidence: none in the artifact"];
   return [
-    `Encrypted evidence: evidence.tar.gpg in artifact ${artifact.name}, until ${artifact.expires_at}`,
+    `Encrypted evidence: ${NAMES.evidenceFile} in artifact ${artifact.name}, until ${artifact.expires_at}`,
     `  https://github.com/${repository.full_name}/actions/runs/${run.id}/artifacts/${artifact.id}`,
     `  gh run download ${run.id} --name ${artifact.name} --dir <folder>`,
   ];
 }
 
-function answerFor(github, { runId, attempt, commit }) {
-  const found = trustedRun(github, runId, attempt);
-  const header = [`Run ${runId}, attempt ${found.attempt}: https://github.com/${found.repository.full_name}/actions/runs/${runId}`];
-  try {
-    if (found.run.status !== "completed") stop("NOT_FINISHED", `The run is ${found.run.status}. It has no result to read yet.`);
-    const job = screenJob(github, found);
-    const artifact = screenArtifact(github, { ...found, job });
-    const { json, sealed } = readArchive(github, artifact);
-    const verdict = parseVerdict(json, { run: found.run, job });
-    // Every passed cell leaves a screenshot, so a pass without sealed evidence does not hold together.
-    if (verdict.verdict === "PASS" && !sealed) stop("UNTRUSTED", "verdict.json says PASS, but there is no sealed evidence.");
-    const lines = [...describeVerdict(verdict), ...evidenceLines(found, artifact, sealed)];
-    if (commit && verdict.head && verdict.head !== commit) {
-      stop("OTHER_COMMIT", `The verdict is not for ${commit}. It says ${verdict.verdict} about the commit below.`, ...lines);
-    }
-    // Only a verdict that is no pass can name no commit, so it keeps its outcome.
-    const unnamed = commit && !verdict.head ? [`The verdict names no commit, so it is not shown to be about ${commit}.`] : [];
-    return { outcome: verdict.verdict, lines: [...header, ...unnamed, ...lines] };
-  } catch (error) {
-    if (!(error instanceof Answer)) throw error;
-    return { outcome: error.outcome, lines: [...header, ...error.lines] };
+/**
+ * The run the swarm's check names for the pull request's current head. The check is only a pointer: the
+ * verdict has to name the same pull request and head. GitHub sets the check's details URL to the check's
+ * own page, so the run is read from `external_id` (`g5:<pull request>:<run>:<attempt>`).
+ */
+function pointedRun(github, repository, prNumber, header) {
+  const pull = github.api(`/pulls/${prNumber}`);
+  const head = pull?.head?.sha;
+  if (pull?.number !== prNumber || !SHA.test(head ?? "")) stop("UNTRUSTED", `GitHub did not answer with pull request #${prNumber}.`);
+  header.push(`Asked for pull request #${prNumber}, current head ${head}`);
+  if (pull.head.repo?.id !== repository.id) stop("SKIPPED", "The pull request comes from a fork, which the swarm does not verify.");
+  const route = `/commits/${head}/check-runs?check_name=${PR_E2E_CHECK}&filter=all&per_page=100`;
+  const [newest] = inventory(github.api(route), "check_runs")
+    .filter((check) => check?.name === PR_E2E_CHECK && check.app?.slug === "github-actions")
+    .flatMap((check) => {
+      const [, pr, runId, attempt] = /^g5:(\d+):([1-9]\d{0,14}):([1-9]\d{0,14})$/.exec(check.external_id ?? "") ?? [];
+      return Number(pr) === prNumber ? [{ runId: Number(runId), attempt: Number(attempt) }] : [];
+    })
+    .sort((a, b) => b.runId - a.runId || b.attempt - a.attempt);
+  if (!newest) stop("NOTHING_PUBLISHED", `There is no ${PR_E2E_CHECK} check that names a run, so no run is linked to this head.`);
+  // Before the swarm starts, the check names the admission run.
+  if (github.api(`/actions/runs/${newest.runId}`)?.path === NAMES.admissionWorkflow) {
+    stop("NOTHING_PUBLISHED", `The check still names the admission run ${newest.runId}: the swarm has not taken this head yet.`);
   }
+  return { ...newest, head };
+}
+
+/** The verdict and its lines. `header` collects what is known so far, for an answer that stops early. */
+function answerFor(github, { runId, attempt, prNumber }, header) {
+  const repository = github.api("");
+  const target = prNumber ? pointedRun(github, repository, prNumber, header) : { runId, attempt };
+  const found = trustedRun(github, repository, target.runId, target.attempt);
+  header.push(`Run ${target.runId}, attempt ${found.attempt}: https://github.com/${repository.full_name}/actions/runs/${target.runId}`);
+  if (found.run.status !== "completed") stop("NOT_FINISHED", `The run is ${found.run.status}. It has no result to read yet.`);
+  const job = screenJob(github, found);
+  const artifact = screenArtifact(github, { ...found, job });
+  const { json, sealed } = readArchive(github, artifact);
+  const verdict = parseVerdict(json, { run: found.run, job });
+  // Every passed cell leaves a screenshot, so a pass without sealed evidence does not hold together.
+  if (verdict.verdict === "PASS" && !sealed) stop("UNTRUSTED", "verdict.json says PASS, but there is no sealed evidence.");
+  const lines = [...describeVerdict(verdict), ...evidenceLines(found, artifact, sealed)];
+  if (prNumber && (verdict.prNumber !== prNumber || verdict.prHead !== target.head)) {
+    stop("OTHER_COMMIT", `The verdict is not about the pull request and head asked for. It says ${verdict.verdict} about the one below.`, ...lines);
+  }
+  return { outcome: verdict.verdict, lines };
 }
 
 /** One line of output from anything: no control or direction characters, and a bounded length. */
@@ -341,24 +378,28 @@ function printable(line) {
 }
 
 /**
- * @param {{ runId: number, attempt?: number, commit?: string,
- *   github: { api(route: string): any, download(route: string, file: string): void } }} input
+ * @param {{ runId?: number, attempt?: number, prNumber?: number,
+ *   github: { api(route: string): any, download(route: string, file: string): void } }} input one of `runId`
+ *   and `prNumber`
  * @returns {{ outcome: keyof typeof REPORT_EXIT, exitCode: number, lines: string[] }}
  */
 export function reportRun({ github, ...asked }) {
+  const header = [];
   let answer;
   try {
-    answer = answerFor(github, asked);
+    answer = answerFor(github, asked, header);
   } catch (error) {
     if (error instanceof Answer) {
       answer = error;
     } else if (error instanceof GitHubError) {
+      header.length = 0;
       const how = error.status ? `GitHub refused the request (HTTP ${error.status})` : "GitHub could not be reached";
       answer = { outcome: "GITHUB_UNAVAILABLE", lines: [`${how}: ${error.message}`] };
     } else {
+      header.length = 0;
       // A local fault. Its message can quote what GitHub sent, so it is printed like the rest.
       answer = { outcome: "CANNOT_RUN", lines: [`The report could not be made: ${error instanceof Error ? error.message : "unknown error"}`] };
     }
   }
-  return { outcome: answer.outcome, exitCode: REPORT_EXIT[answer.outcome], lines: answer.lines.map(printable) };
+  return { outcome: answer.outcome, exitCode: REPORT_EXIT[answer.outcome], lines: [...header, ...answer.lines].map(printable) };
 }
