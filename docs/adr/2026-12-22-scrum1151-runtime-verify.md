@@ -59,11 +59,11 @@ Exit: 0 PASS or NOT_APPLICABLE; 1 FAIL; 2 CANNOT_RUN; 3 bad arguments; 4 NOT_PRO
 - **Network:** existing egress proxy; wait with `requireReadyScreen`, not sleeps.
 - **Animations:** `reducedMotion`; screenshots with animations disabled.
 - **Retries:** 0, plus [`--fail-on-flaky-tests`](https://playwright.dev/docs/test-cli) and `--forbid-only`; never `--pass-with-no-tests`. A test that passes on [retry is "flaky"](https://playwright.dev/docs/test-retries); today's gate accepts it (#1056: 74/74, 1 flaky).
-- **Could not run:** missing secret, fork, refused stage, failed sign-in, seed, or build, missing cell, or an empty plan for a code change: exit 2 and a red check.
+- **Could not run:** missing secret, refused stage, failed sign-in, seed, or build, missing cell, or an empty plan for a code change: exit 2 and a red check. A fork gets no run at all (see The workflow job).
 
 ## Where it runs, cost, security
 
-A worktree has no Clerk secret by design (SCRUM-701): locally only `plan`. Execution is a new advisory job in the trusted `workflow_run` lane with its own backend, reusing the candidate build. Code and map come from `main`; the candidate's map may only add cells.
+A worktree has no Clerk secret by design (SCRUM-701): locally only `plan`. Execution is a new advisory job in the trusted `workflow_run` lane with its own backend, reusing the candidate build. Code and map come from `main`. Letting a candidate's map add cells is not built.
 
 Cost (estimate, unmeasured): about 5 min setup; a two-route PR (48 cells) adds about 4 min; a wide plan (420 cells) about 35 min, to be sharded by role if real.
 
@@ -107,7 +107,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 - **Selection:** a file selects the screens whose `sources` match it. A shared file (layout, providers, `components/ui`, schema, `convex/utils`) or a file no screen lists adds every other mapped screen, in English desktop and Arabic phone. A screen with a changed source keeps all four combinations. Adding a file to a change never removes a required cell.
 - **Any doubt is wide or refused:** an empty change list, a map that leaves a role undecided, or a code change that needs no cell exits 2.
 - **What it cannot select:** pending pages have no access rule, so they cannot be driven. A changed pending page is named in `notExercised`; the judge (part 3) ends such a run as `NOT_PROVEN`, never verified, for every pending page and not only money screens (decided 2026-12-22).
-- **Map in use:** the one in the checkout that runs the command, identified by `mapDigest`. Letting a candidate's map add cells belongs to the workflow job (part 5).
+- **Map in use:** the one in the checkout that runs the command, identified by `mapDigest`. Letting a candidate's map add cells is not built.
 
 ## The judge
 
@@ -150,11 +150,11 @@ Two jobs in `browser-attack-swarm.yml`, beside `trusted-e2e`: `verify-plan`, whi
 - **The two commits:** fetched by full id, as git objects, in a step with no secret in its environment and no kept credential, and never checked out. The plan runs before any step that holds a secret.
 - **Trust:** main's code, map, judge and spec. Only the staged backend and the candidate frontend are the candidate's. Letting a candidate's map add cells is not built.
 - **Published:** `verdict.json`, and one archive of `screen.png`, `console.json` and `network.json` that only the audit recipient can open. `private/`, which now also holds Playwright's own output, is never uploaded, not even encrypted.
-- **Verdicts:** the drive step continues after a non-zero exit, so the backend check and the publication run after every verdict, and the last step turns the job red for `FAIL`, `CANNOT_RUN` and `NOT_PROVEN`. A `FAIL` or `CANNOT_RUN` is published as written. Any other verdict becomes `CANNOT_RUN` if something besides the drive failed, or if the drive failed and the verdict says it passed. With no readable verdict, the job publishes `CANNOT_RUN`.
+- **Verdicts:** the drive step continues after a non-zero exit, so the backend check and the publication run after every verdict, and the last step turns the job red for `FAIL`, `CANNOT_RUN` and `NOT_PROVEN`. A `FAIL` or `CANNOT_RUN` is published as written. Any other verdict becomes `CANNOT_RUN` if something besides the drive failed, or if the drive failed and the verdict says it passed. With no readable verdict, the job publishes `CANNOT_RUN`. A passing verdict whose evidence cannot be sealed becomes `CANNOT_RUN` too. A drive stopped by its time limit has written no verdict, so a cell that had already failed is then reported only as `CANNOT_RUN`.
 - **Time:** the drive step stops at 15 minutes and the job at 25, so that a slow run fails and still publishes. Both limits are estimates until real runs.
-- **Sign-in limits:** `trusted-e2e`, six role audits and this job may sign the same test users in at once, which is untested. There is no wait loop: a refused sign-in fails this advisory job visibly. If role audits turn red because of it, this job moves behind `role-proof`.
+- **Sign-in limits:** this job signs the two test users in while `trusted-e2e`, or the six role audits that start after it, may be signing the same users in. That is untested. There is no wait loop: a refused sign-in fails this advisory job visibly. If role audits turn red because of it, this job moves behind `role-proof`.
 - **Waiting consumers:** the scenario completion waits for the whole swarm run, so these two jobs can delay it.
 - **Not yet covered:** there are no interaction scenarios, so a `PASS` proves that the screens render, not that their actions work.
-- **No verdict at all:** for a fork, and when `prepare`, `candidate-build` or `candidate-source` fails, `verify-screens` is skipped. A failed `verify-plan` also skips it. A skipped job publishes no verdict. GitHub [reports a skipped job as successful](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions), so only a published `verdict.json` says anything about the screens.
+- **No verdict at all:** for a fork, for a plan that selects no screen, and when `prepare`, `candidate-build`, `candidate-source` or `verify-plan` fails, `verify-screens` is skipped. A skipped job publishes no verdict. When the controller checkout or the dependency install fails inside the job, nothing is published either, and the job is red. GitHub [reports a skipped job as successful](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions), so only a published `verdict.json` says anything about the screens.
 - **First real runs:** red runs caused by the harness are accepted while the job is advisory. Record here what they show, the sign-in limits included.
 - **Seen from outside:** a `workflow_run` job does not appear on the pull request; until `report` exists the verdict is read from the run page.

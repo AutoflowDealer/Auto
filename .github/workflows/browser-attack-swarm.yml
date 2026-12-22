@@ -2041,7 +2041,7 @@ jobs:
       - *runtime-finalFresh
 
       # A verdict other than a pass is a non-zero exit. The step continues so that the backend check and the
-      # publication run after every verdict; the last step turns the job red.
+      # publication run after every verdict. The last step turns the job red.
       - name: Drive the planned screens against the exact candidate
         id: drive
         continue-on-error: true

@@ -2,12 +2,12 @@
  * What leaves the runner: the verdict, and one archive only the audit recipient can open. Uses a real,
  * disposable GPG key, as the role audit's tests do.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { encryptAuditArchive, gpgArgumentPath } from "../pilotRoleAuditEvidence.mjs";
+import { encryptAuditArchive, gpgArgumentPath, stopGpgAgent } from "../pilotRoleAuditEvidence.mjs";
 import { publishEvidence } from "./publish.mjs";
 
 const windows = process.platform === "win32";
@@ -40,8 +40,7 @@ beforeAll(() => {
 }, 180_000);
 
 afterAll(() => {
-  const gpgconf = windows ? path.join(path.dirname(gpg), "gpgconf.exe") : "gpgconf";
-  spawnSync(gpgconf, ["--homedir", gpgArgumentPath(gpg, keyHome), "--kill", "all"], { timeout: 10_000, stdio: "ignore" });
+  stopGpgAgent(gpg, gpgArgumentPath(gpg, keyHome));
   rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
@@ -162,9 +161,19 @@ describe("publishing a run", () => {
     expect(readdirSync(paths.publicRoot)).toEqual(["verdict.json"]);
   }, 120_000);
 
-  test("leaves the verdict and no archive when it cannot encrypt", async () => {
+  const unsealed = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the evidence could not be sealed"] };
+
+  test("does not leave a PASS published when it cannot encrypt, and publishes no archive", async () => {
     const paths = output(passed);
     await expect(publish(paths, { recipient: { ...recipient, fingerprint: "0".repeat(40) } })).rejects.toThrow();
     expect(readdirSync(paths.publicRoot)).toEqual(["verdict.json"]);
+    expect(published(paths.publicRoot)).toEqual(unsealed);
+  }, 120_000);
+
+  test("keeps a FAIL when it cannot encrypt", async () => {
+    const failed = { verdict: "FAIL", exitCode: 1, reasons: ["a cell failed"] };
+    const paths = output(failed);
+    await expect(publish(paths, { driveOutcome: "failure", tarBinary: path.join(root, "no-such-tar") })).rejects.toThrow();
+    expect(published(paths.publicRoot)).toEqual(failed);
   }, 120_000);
 });

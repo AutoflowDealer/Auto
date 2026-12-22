@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 import { AuditEvidenceError, encryptAuditArchive, importAuditRecipient, recipientSchema, stopGpgAgent } from "../pilotRoleAuditEvidence.mjs";
+import { EXIT } from "./judge.mjs";
 
 const EVIDENCE = ["screen.png", "console.json", "network.json"];
 const RECIPIENT_FILE = ".github/pilot-role-evidence-recipient.json";
@@ -25,7 +26,9 @@ function evidenceFiles(out) {
     .filter((file) => lstatSync(path.join(out, file), { throwIfNoEntry: false })?.isFile());
 }
 
-const cannotRun = (reason) => ({ verdict: "CANNOT_RUN", exitCode: 2, reasons: [reason] });
+const cannotRun = (reason) => ({ verdict: "CANNOT_RUN", exitCode: EXIT.CANNOT_RUN, reasons: [reason] });
+/** Neither is a pass, so nothing that goes wrong later rewrites it. */
+const stands = ({ verdict }) => verdict === "FAIL" || verdict === "CANNOT_RUN";
 
 /** The run's own verdict, or null when it wrote none or was stopped while writing it. */
 function readVerdict(out) {
@@ -41,7 +44,7 @@ function readVerdict(out) {
  * check is one such thing), and a drive that failed cannot have passed.
  */
 function settled(verdict, jobStatus, driveOutcome) {
-  if (verdict.verdict === "FAIL" || verdict.verdict === "CANNOT_RUN") return verdict;
+  if (stands(verdict)) return verdict;
   const driveAgrees = driveOutcome === "success" || (driveOutcome === "failure" && verdict.exitCode !== 0);
   if (jobStatus === "success" && driveAgrees) return verdict;
   return { ...verdict, ...cannotRun("the job did not end cleanly, so this run proves nothing") };
@@ -74,10 +77,17 @@ export async function publishEvidence({ out, publicRoot, recipient, jobStatus, d
   mkdirSync(publicRoot);
   const written = readVerdict(out);
   const verdict = written ? settled(written, jobStatus, driveOutcome) : cannotRun("the run wrote no verdict");
-  writeFileSync(path.join(publicRoot, "verdict.json"), JSON.stringify(verdict, null, 2));
+  const publish = (value) => writeFileSync(path.join(publicRoot, "verdict.json"), JSON.stringify(value, null, 2));
+  publish(verdict);
   const files = evidenceFiles(out);
   if (files.length > 0) {
-    await seal({ out, files, destination: path.join(publicRoot, "evidence.tar.gpg"), recipient, gpgBinary, tarBinary });
+    try {
+      await seal({ out, files, destination: path.join(publicRoot, "evidence.tar.gpg"), recipient, gpgBinary, tarBinary });
+    } catch (error) {
+      // The upload still runs, so a pass must not stay behind a step that failed.
+      if (!stands(verdict)) publish({ ...verdict, ...cannotRun("the evidence could not be sealed") });
+      throw error;
+    }
   }
   // A drive step that succeeded leaves a verdict; without one the job must not stay green.
   if (!written && driveOutcome === "success") throw new Error("the drive step succeeded but the run wrote no verdict");
