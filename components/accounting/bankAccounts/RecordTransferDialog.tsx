@@ -101,10 +101,10 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
   /** Null until somebody picks a date: the field then follows the UTC day, which passes while the form stays mounted. */
   const [chosenDate, setChosenDate] = useState<string | null>(null);
   /**
-   * The date each transfer without a confirmed answer was sent with. The date is part of the intent: a retry
+   * Every transfer sent without a confirmed answer, the latest last. The date is part of the intent: a retry
    * after midnight must be the same command, not a second transfer.
    */
-  const [sentDates, setSentDates] = useState<ReadonlyMap<string, string>>(new Map());
+  const [unconfirmed, setUnconfirmed] = useState<readonly { details: string; date: string }[]>([]);
   const [reference, setReference] = useState("");
   const fromBank = accounts?.find(bank => bank._id === from);
   const toBank = accounts?.find(bank => bank._id === to);
@@ -116,9 +116,10 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
   const today = economicTodayDateInput();
   const confirmation = reference.trim();
   const details = JSON.stringify([from, to, currency, amountMinor, confirmation]);
-  const date = chosenDate ?? sentDates.get(details) ?? today;
+  const sentDates = unconfirmed.filter(sent => sent.details === details).map(sent => sent.date);
+  const date = chosenDate ?? sentDates.at(-1) ?? today;
   /** Recording what is on screen would send the same command again, which posts nothing if the first one arrived. */
-  const repeat = !busy && sentDates.get(details) === date;
+  const repeat = !busy && sentDates.includes(date);
   const selectedAccountingDate = economicDateInputToMs(date);
   const valid = fromBankAccountId !== undefined && toBankAccountId !== undefined && fromBankAccountId !== toBankAccountId &&
     !differentCurrencies && amountMinor !== null && amountMinor > 0 && Number.isSafeInteger(selectedAccountingDate) &&
@@ -148,13 +149,14 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
     const intent = JSON.stringify([orgId, fromBankAccountId, toBankAccountId, currency, amountMinor, accountingDate, confirmation]);
     const idempotencyKey = command.for(intent);
     if (typeof idempotencyKey !== "string") return;
-    setSentDates(sent => new Map(sent).set(details, date));
+    const others = unconfirmed.filter(sent => sent.details !== details || sent.date !== date);
+    setUnconfirmed([...others, { details, date }]);
     setBusy(true);
     try {
       await record({ orgId, fromBankAccountId, toBankAccountId, amountMinor, currency, accountingDate,
         reference: confirmation, idempotencyKey });
       command.retire(intent);
-      setSentDates(sent => new Map([...sent].filter(([transfer]) => transfer !== details)));
+      setUnconfirmed(others);
       changeOpen(false);
       setFrom("");
       setTo("");

@@ -266,6 +266,55 @@ test("a transfer that was sent and not confirmed says that recording it again is
   expect(said()).toEqual(help);
 });
 
+test("every date a transfer was sent with is remembered until that date is confirmed", async () => {
+  clockAt(DAY_2 + 9 * 3_600_000);
+  render(card());
+  let form = openTransfer();
+  const date = () => form.getByLabelText<HTMLInputElement>("BankTransferDate");
+  const pick = (value: string) => fireEvent.change(date(), { target: { value } });
+  const note = () => form.getByRole("status").textContent;
+  const send = () => fireEvent.click(form.getByRole("button", { name: "BankTransferRecord" }));
+  const fail = async () => {
+    mocks.record.mockRejectedValueOnce(new Error("Lost response"));
+    send();
+    await waitFor(() => expect(note()).toBe("BankTransferRepeat"));
+  };
+  /** Success empties the form, so the next date is untouched. */
+  const succeedAndRefill = async () => {
+    mocks.record.mockResolvedValueOnce({});
+    send();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    form = openTransfer();
+    fillTransfer(form);
+  };
+  fillTransfer(form);
+  pick("2026-12-21");
+  await fail();
+  pick("2026-12-22");
+  await fail();
+  pick("2026-12-21");
+  expect(note()).toBe("BankTransferRepeat");
+  pick("2026-12-20");
+  expect(note()).toBe("");
+
+  // Another transfer succeeds: both dates are still remembered, and the latest one is offered.
+  fireEvent.change(form.getByLabelText("BankTransferReference"), { target: { value: "TR-106" } });
+  await succeedAndRefill();
+  expect([date().value, note()]).toEqual(["2026-12-22", "BankTransferRepeat"]);
+  pick("2026-12-21");
+  await succeedAndRefill();
+  expect([date().value, note()]).toEqual(["2026-12-22", "BankTransferRepeat"]);
+  pick("2026-12-21");
+  expect(note()).toBe("");
+  pick("2026-12-22");
+  await succeedAndRefill();
+  expect([date().value, note()]).toEqual(["2026-12-23", ""]);
+
+  const [[first], [second], , [firstAgain], [secondAgain]] = mocks.record.mock.calls;
+  expect(firstAgain).toEqual(first);
+  expect(secondAgain).toEqual(second);
+});
+
 test("the way to all transfers is closed while one is being sent", async () => {
   let lose = () => {};
   mocks.record.mockReturnValue(new Promise((_resolve, reject) => { lose = () => reject(new Error("Lost response")); }));
