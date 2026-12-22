@@ -23,7 +23,11 @@ import { translateLeadStage } from "@/lib/i18n/statusLabels";
 import { NEXT_ACTION_TRANSLATION_KEYS, type LeadStage } from "./LeadStage";
 const LEAD_VIEW_OPTIONS = ["table", "kanban"] as const;
 type LeadView = (typeof LEAD_VIEW_OPTIONS)[number];
-export type Scope = "all" | "active" | "new" | "quiet" | "closing" | "won";
+const SCOPES = ["all", "active", "new", "quiet", "closing", "won"] as const;
+export type Scope = (typeof SCOPES)[number];
+/** The queue a `?scope=` link names; anything else opens the whole list. */
+const linkedScope = (value: string | null): Scope =>
+  SCOPES.find((scope) => scope === value) ?? "all";
 export function useLeadQueue() {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
@@ -80,6 +84,9 @@ export function useLeadQueue() {
     );
   const [conversationCustomerId, setConversationCustomerId] =
     useState<Id<"customers"> | null>(null);
+  const [scope, setScope] = useState<Scope>(() =>
+    linkedScope(searchParams.get("scope")),
+  );
 
   const {
     search: searchQuery,
@@ -89,6 +96,7 @@ export function useLeadQueue() {
     toggleSort,
     setSort,
     rows: searchedLeads,
+    isAutoLoading,
   } = useTableControls({
     data: leads,
     searchFields: (l) => [
@@ -107,7 +115,13 @@ export function useLeadQueue() {
       createdAt: (l) => l._creationTime,
       updatedAt: (l) => l.updatedAt ?? l._creationTime,
     },
-    pagination: { status: leadsStatus, loadMore: loadMoreLeads, batchSize: 25 },
+    pagination: {
+      status: leadsStatus,
+      loadMore: loadMoreLeads,
+      batchSize: 25,
+      // Leads load newest first, so the quiet ones sit on the last pages.
+      exhaustWhen: scope === "quiet",
+    },
   });
 
   const sourceOptions = useMemo(
@@ -130,7 +144,6 @@ export function useLeadQueue() {
 
   const isStaleLead = (lead: LeadListItem) => isQuietLead(lead, currentTime);
 
-  const [scope, setScope] = useState<Scope>("all");
   const [owner, setOwner] = useState("ALL");
   const active = (lead: LeadListItem) =>
     lead.stage !== "WON" && lead.stage !== "LOST";
@@ -383,6 +396,8 @@ export function useLeadQueue() {
     setSort,
     sourceOptions,
     filteredLeads,
+    /** No match yet, but the pages that may hold one are still arriving. */
+    stillLooking: isAutoLoading && filteredLeads.length === 0,
     allFilteredSelected,
     highlightedLeadId,
     handleEdit,
