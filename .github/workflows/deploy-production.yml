@@ -150,7 +150,8 @@ jobs:
     # The binding control. Secrets below are unreachable until a human approves
     # this specific run against this specific commit.
     environment: production
-    timeout-minutes: 90
+    # 90 for the release, plus 3 + 3 for the live-spec evidence steps below.
+    timeout-minutes: 96
     # Read-only, and enough to re-derive the CI verdict after approval.
     permissions:
       actions: read
@@ -443,6 +444,7 @@ jobs:
         id: live_spec
         if: ${{ steps.target.outputs.target == 'self-hosted' }}
         continue-on-error: true
+        timeout-minutes: 3
         env:
           CONVEX_SELF_HOSTED_URL: ${{ vars.CONVEX_PROD_SELF_HOSTED_URL }}
           CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ secrets.CONVEX_PROD_SELF_HOSTED_ADMIN_KEY }}
@@ -454,15 +456,16 @@ jobs:
         id: publish_spec
         if: ${{ steps.live_spec.outcome == 'success' }}
         continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: production-function-spec
+          # One artifact per attempt: a re-run cannot lend an earlier one.
+          name: production-function-spec-${{ github.run_id }}-${{ github.run_attempt }}
           path: live-function-spec.json
           # The maximum for a public repository. A longer gap between releases
           # makes the monitor UNAVAILABLE until the next one.
           retention-days: 90
           if-no-files-found: error
-          overwrite: true
 
       - name: Flag missing live evidence
         if: ${{ steps.target.outputs.target == 'self-hosted' && (steps.live_spec.outcome != 'success' || steps.publish_spec.outcome != 'success') }}

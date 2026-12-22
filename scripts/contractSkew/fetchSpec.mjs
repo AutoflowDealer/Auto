@@ -13,10 +13,12 @@
  * that reports success is worse than no check.
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseSelfHostedUrl } from "../releaseTarget.ts";
+import { compareCodeUnits } from "./compareCodeUnits.mjs";
 import { specProblems } from "./specIndex.mjs";
 
 /**
@@ -122,25 +124,53 @@ export const RUNGS = [
 const IS_WINDOWS = process.platform === "win32";
 const PNPM = IS_WINDOWS ? "pnpm.cmd" : "pnpm";
 
-export function runConvex(args, env) {
+export function runConvex(args, env, options = {}) {
   return execFileSync(PNPM, ["exec", "convex", ...args], {
     shell: IS_WINDOWS,
     env: { ...process.env, ...env },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
+    ...options,
   });
+}
+
+// Key-sorted at every level, so the same spec has one digest.
+const canonical = (value) =>
+  JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort(compareCodeUnits).map((k) => [k, v[k]]))
+      : v
+  );
+
+/** @param {unknown} spec */
+export const specDigest = (spec) => createHash("sha256").update(canonical(spec)).digest("hex");
+
+/** @param {unknown} attempt the locator's answer, as an object or its JSON */
+function parseAttempt(attempt) {
+  try {
+    const a = typeof attempt === "string" ? JSON.parse(attempt) : attempt;
+    const started = Date.parse(a.startedAt);
+    const completed = Date.parse(a.completedAt);
+    if (!Number.isSafeInteger(a.runId) || !Number.isSafeInteger(a.runAttempt)) return null;
+    return Number.isFinite(started) && Number.isFinite(completed) ? { ...a, started, completed } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * SCRUM-1070: is this document the release's read-back of the expected
- * self-hosted instance at the expected commit? Anything else is no evidence.
+ * self-hosted instance at the expected commit, whole and unmodified, and (for
+ * the monitor) from the expected deploy attempt? Anything else is no evidence.
+ * `attempt` is omitted only by the capture, whose attempt has not finished.
  *
  * @param {any} doc
- * @param {{ instance: string|undefined, commit: string|undefined }} expected
+ * @param {{ instance: string|undefined, commit: string|undefined, attempt?: unknown }} expected
  * @returns {{ ok: true, spec: any } | { ok: false, reason: string }}
  */
-export function checkEvidence(doc, { instance, commit }) {
+export function checkEvidence(doc, expected) {
+  const { instance, commit } = expected;
   const no = (/** @type {string} */ reason) => /** @type {{ok: false, reason: string}} */ ({ ok: false, reason });
   if (typeof doc?.unavailable === "string") return no(doc.unavailable);
   if (doc?.schema !== 1) return no("not a live-spec evidence document (unknown schema)");
@@ -157,11 +187,29 @@ export function checkEvidence(doc, { instance, commit }) {
   if (!Array.isArray(doc.spec.functions) || doc.spec.functions.length === 0) return no("the spec lists no functions");
   const problems = specProblems(doc.spec);
   if (problems.length) return no(`the spec is not in the shape this control understands: ${problems.slice(0, 3).join("; ")}`);
+  if (doc.entryCount !== doc.spec.functions.length) {
+    return no(`the evidence declares ${JSON.stringify(doc.entryCount)} entries and holds ${doc.spec.functions.length}`);
+  }
+  if (doc.specSha256 !== specDigest(doc.spec)) return no("the spec does not match its recorded digest");
+  const unbound = "attempt" in expected ? attemptProblem(doc, expected.attempt) : null;
+  if (unbound) return no(unbound);
   return { ok: true, spec: doc.spec };
 }
 
+/** Why the evidence is not from this deploy attempt, or null when it is. */
+function attemptProblem(doc, attempt) {
+  const deploy = parseAttempt(attempt);
+  if (!deploy) return "the deploy attempt to check the evidence against is unknown";
+  if (doc.runId !== deploy.runId) return `the evidence is from run ${JSON.stringify(doc.runId)}, not ${deploy.runId}`;
+  if (doc.runAttempt !== deploy.runAttempt) {
+    return `the evidence is from attempt ${JSON.stringify(doc.runAttempt)}, not ${deploy.runAttempt}`;
+  }
+  const captured = Date.parse(doc.capturedAt);
+  return captured < deploy.started || captured > deploy.completed ? "the evidence was captured outside that deploy attempt" : null;
+}
+
 /**
- * @param {{ specFile?: string, evidenceFile?: string, deployedSha?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
+ * @param {{ specFile?: string, evidenceFile?: string, attempt?: unknown, deployedSha?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
  * @returns {{ ok: true, spec: object, url: string, rung: string }
  *          | { ok: false, unavailable: true, reason: string, tried: string[] }}
  */
@@ -174,7 +222,11 @@ export function fetchDeployedSpec(options = {}) {
   if (options.evidenceFile) {
     let checked;
     try {
-      checked = checkEvidence(readSpecFile(options.evidenceFile), { instance: expectedDeployment, commit: options.deployedSha });
+      checked = checkEvidence(readSpecFile(options.evidenceFile), {
+        instance: expectedDeployment,
+        commit: options.deployedSha,
+        attempt: options.attempt,
+      });
     } catch (error) {
       checked = { ok: /** @type {const} */ (false), reason: `no readable live-spec evidence: ${/** @type {Error} */ (error).message}` };
     }

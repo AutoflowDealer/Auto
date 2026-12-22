@@ -247,7 +247,7 @@ let deployed;
 try {
   deployed = fetchDeployedSpec({
     specFile: strArg("spec"),
-    evidenceFile: strArg("live-evidence"),
+    evidenceFile: strArg("live-evidence"), attempt: process.env.DEPLOY_ATTEMPT,
     deployedSha: strArg("deployed-sha"),
     expectedDeployment,
     allowWorkstation: arg("allow-workstation") === true,

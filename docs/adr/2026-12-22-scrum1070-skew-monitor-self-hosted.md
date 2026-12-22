@@ -10,19 +10,31 @@ Convex Cloud, to source, or to a pass.
 
 - `deploy-production.yml`, after the rollout, reads `convex function-spec` back from
   the live self-hosted backend with the key the job already holds, and uploads
-  `production-function-spec` (spec, commit, instance, run id, timestamp).
-- `contract-skew.yml` takes that artifact from the latest successful deploy on `main`.
-  It holds no Convex credential and no environment.
-- UNAVAILABLE when: no artifact or expired; instance, commit or run id differ;
-  malformed spec; or a later or still-running deploy reached the deploy step
-  without succeeding.
-- The read-back and upload are `continue-on-error` with an error annotation, so they
-  cannot turn a completed deploy red and invite a repeat deploy.
+  `production-function-spec-<run id>-<attempt>`: spec, commit, instance, run id,
+  attempt, capture time, entry count and a SHA-256 of the key-sorted spec.
+- `contract-skew.yml` takes that artifact from the latest successful attempt of a
+  `workflow_dispatch` run on `main` whose head repository is this one. That filter
+  matters: the repository is public, and a fork's pull request from its own `main`
+  is listed with the same branch name. The monitor holds no Convex credential and no
+  environment.
+- UNAVAILABLE when: no artifact or expired; instance, commit, run id or attempt
+  differ; captured outside the attempt; entry count or digest differ; the download
+  step did not succeed; malformed spec; a later or still-running deploy reached the
+  deploy step without succeeding; or the locator's answer changed between the start
+  and the end of the comparison.
+- The read-back and upload are `continue-on-error`, limited to 3 minutes each, and
+  the job limit grew by the same 6 minutes. A failed or stalled step is annotated and
+  does not change the job's result. They do lengthen the run, and with it the
+  `deploy-production` concurrency slot, by up to 6 minutes. A runner loss or a manual
+  cancel during them still marks the run not successful.
+- The capture logs only a fixed category and exit codes.
 
-`function-spec` carries function identifiers, types, visibility, argument and return
-validators, HTTP routes and the backend URL. No data or environment variables. The
-writer copies only those fields, because artifacts of a public repository are
-downloadable by any signed-in GitHub user.
+The artifact carries function identifiers, types, visibility, argument validators
+(including literal values), HTTP routes, the backend origin and instance name, and
+the release commit and time. No return validators (the comparison does not read
+them), data or environment variables. Artifacts of a public repository are
+downloadable by any signed-in GitHub user. The validators themselves are not treated
+as secret: they are already public in this repository's source.
 
 ## Alternatives
 
@@ -38,6 +50,12 @@ downloadable by any signed-in GitHub user.
 - Artifacts live 90 days at most (public repository). A longer gap between releases
   turns the monitor UNAVAILABLE until the next release.
 - The instance name is self-declared: a targeting check, not authentication.
+- The count and digest detect an incomplete or altered transfer, not a forger who
+  can write the artifact. Provenance rests on the run filter.
+- Two false refusals, both failing closed until the next release: a deploy queued
+  before an earlier one failed is still refused after it succeeds; and a dispatch
+  whose input SHA differs from the run's `head_sha` (main moved in between) is refused.
+- The recheck narrows the race, it does not remove it: a deploy can start after it.
 - A run during a deploy, and every run before the first release with this change,
   is UNAVAILABLE.
 

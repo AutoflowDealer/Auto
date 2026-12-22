@@ -114,13 +114,14 @@ jobs:
         run: node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json
 
       - name: Download that release's live spec
+        id: download
         if: ${{ steps.deployed.outputs.run_id != '' }}
-        # A failed download leaves no file, which the comparison reports as
+        # The comparison drops the file unless this step succeeded, and reports
         # UNAVAILABLE with its exit code, so the notify job still carries one.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: production-function-spec
+          name: production-function-spec-${{ steps.deployed.outputs.run_id }}-${{ steps.deployed.outputs.run_attempt }}
           path: live-evidence
           run-id: ${{ steps.deployed.outputs.run_id }}
           github-token: ${{ github.token }}
@@ -130,7 +131,14 @@ jobs:
         env:
           EXPECTED_INSTANCE: autoflow-selfhosted
           DEPLOYED_SHA: ${{ steps.deployed.outputs.sha }}
+          DEPLOY_ATTEMPT: ${{ steps.deployed.outputs.attempt }}
+          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # A transfer that did not succeed may have left part of a file.
+          if [ -n "$DEPLOY_ATTEMPT" ] && [ "$DOWNLOAD_OUTCOME" != "success" ]; then
+            rm -f live-evidence/live-function-spec.json
+          fi
           set +e
           args=(--mode production --json skew-report.json --live-evidence live-evidence/live-function-spec.json --expect-deployment "$EXPECTED_INSTANCE")
           if [ -f current-spec.json ]; then
@@ -141,6 +149,10 @@ jobs:
           fi
           node scripts/contractSkew/cli.mjs "${args[@]}"
           code=$?
+          # A deploy may have started while the comparison ran.
+          if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
+            code=3
+          fi
           set -e
           echo "code=$code" >> "$GITHUB_OUTPUT"
           # ⚠️ THE DEPLOY INSTRUCTION BELONGS TO CODE 7 AND NOTHING ELSE.

@@ -149,8 +149,10 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // failure. The two that can fail are continue-on-error. No gate, deploy or
     // rollout step changed. contract-skew.yml left this list because it no longer
     // holds any Convex credential.
+    // Seat review of PR #1058: `capture` and `publish` are time-boxed (3 minutes
+    // each, job 90 -> 96) and the artifact is named for the run attempt.
     // Previous pin af2a043a4ec175b71910507a3914e773bae0f5e63302110b77e97d00e9790c1f.
-    "293fe983e8916e701a4333d304b8f82cd9f168c132847c65855bed8cc507fe2f",
+    "d6b0a537d33359c06cac72701af65d80a684a26e57ad310743e6a66b1c71a364",
   // SCRUM-883: PR-only trusted Git path gate before provisioning, neutral
   // NOT_APPLICABLE check and gate evidence. Credential commands, provenance,
   // staged deployment and exact-SHA release verdict remain unchanged.

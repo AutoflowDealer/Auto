@@ -6,9 +6,12 @@
  *   capture <file>  in `deploy-production.yml`, after the rollout: ask the live
  *                   backend (never the source) what it serves.
  *   locate <file>   in `contract-skew.yml`: name the latest successful
- *                   production deploy whose artifact may be trusted (outputs
- *                   `run_id`, `sha`) for `download-artifact` to fetch. When
- *                   there is none, <file> is `{ "unavailable": reason }`.
+ *                   production deploy attempt whose artifact may be trusted
+ *                   (outputs `run_id`, `run_attempt`, `sha`, `attempt`) for
+ *                   `download-artifact` to fetch. When there is none, <file>
+ *                   is `{ "unavailable": reason }`.
+ *   recheck         after the comparison: exit 3 unless `locate` still answers
+ *                   `DEPLOY_ATTEMPT` and `DEPLOYED_SHA`.
  *
  * Design and limits: docs/adr/2026-12-22-scrum1070-skew-monitor-self-hosted.md
  */
@@ -21,68 +24,122 @@ import {
   parseSelfHostedUrl,
   requireBoundSelfHostedKey,
 } from "../releaseTarget.ts";
-import { checkEvidence, redact, runConvex } from "./fetchSpec.mjs";
+import { checkEvidence, redact, runConvex, specDigest } from "./fetchSpec.mjs";
 import { isRunDirectly } from "./runDirectly.mjs";
 
 export { checkEvidence };
 
 export const EVIDENCE_ARTIFACT = "production-function-spec";
 export const EVIDENCE_FILE = "live-function-spec.json";
+/** Inside the capture step's `timeout-minutes`, so the category is still printed. */
+const CLI_TIMEOUT_MS = 120_000;
 
 /** @param {string} reason */
 const refuse = (reason) => /** @type {{ok: false, reason: string}} */ ({ ok: false, reason });
+/** `category` is one of a fixed set: it is all a public log gets. */
+const failed = (/** @type {string} */ category, /** @type {string} */ reason, /** @type {number|null} */ cliExit = null) => ({
+  ...refuse(reason),
+  category,
+  cliExit,
+});
 
-// Only argument-contract metadata leaves the release job; anything else the CLI
-// might one day add is dropped rather than published.
-const FIELDS = ["identifier", "functionType", "visibility", "args", "returns", "method", "path"];
+// Only what the comparison reads leaves the release job (`returns` is not read).
+const FIELDS = ["identifier", "functionType", "visibility", "args", "method", "path"];
 const publicFields = (/** @type {any} */ entry) =>
   Object.fromEntries(FIELDS.filter((key) => entry?.[key] !== undefined).map((key) => [key, entry[key]]));
 
 /**
  * @param {Record<string, string|undefined>} env
- * @param {{ readSpec?: () => any, fetchImpl?: typeof fetch, now?: () => Date }} [deps]
+ * @param {{ runCli?: typeof runConvex, fetchImpl?: typeof fetch, now?: () => Date }} [deps]
  */
 export async function captureLiveEvidence(env, deps = {}) {
-  const {
-    readSpec = () => JSON.parse(runConvex(["function-spec"], {})),
-    fetchImpl = fetch,
-    now = () => new Date(),
-  } = deps;
+  const { runCli = runConvex, fetchImpl = fetch, now = () => new Date() } = deps;
   const cli = assertSelfHostedCliEnv(env);
-  if (!cli.ok) return cli;
+  if (!cli.ok) return failed("target-refused", cli.reason);
   const url = parseSelfHostedUrl(env.CONVEX_SELF_HOSTED_URL);
-  if (!url.ok) return url;
+  if (!url.ok) return failed("target-refused", url.reason);
   const key = requireBoundSelfHostedKey(env.CONVEX_SELF_HOSTED_ADMIN_KEY, env.CONVEX_PROD_DEPLOYMENT);
-  if (!key.ok) return key;
+  if (!key.ok) return failed("target-refused", key.reason);
   const named = await fetchInstanceName(url.origin, key.instance, fetchImpl);
-  if (!named.ok) return named;
+  if (!named.ok) return failed("backend-identity", named.reason);
 
-  const spec = readSpec();
+  let output;
+  try {
+    output = runCli(["function-spec"], {}, { timeout: CLI_TIMEOUT_MS });
+  } catch (error) {
+    const { code, status } = /** @type {any} */ (error);
+    if (code === "ETIMEDOUT") return failed("cli-timeout", "the Convex CLI did not answer in time");
+    return failed("cli-failed", "the Convex CLI failed", Number.isInteger(status) ? status : null);
+  }
+  let spec;
+  try {
+    spec = JSON.parse(output);
+  } catch {
+    return failed("spec-unreadable", "the Convex CLI did not print JSON");
+  }
   const identity = assertSelfHostedDeploymentIdentity(spec?.url, url.origin);
-  if (!identity.ok) return identity;
+  if (!identity.ok) return failed("spec-refused", identity.reason);
+  const published = { url: spec.url, functions: Array.isArray(spec.functions) ? spec.functions.map(publicFields) : [] };
   const evidence = {
     schema: 1,
     instance: key.instance,
     commit: env.RELEASE_SHA,
     runId: Number(env.GITHUB_RUN_ID),
+    runAttempt: Number(env.GITHUB_RUN_ATTEMPT),
     capturedAt: now().toISOString(),
-    spec: { url: spec.url, functions: Array.isArray(spec.functions) ? spec.functions.map(publicFields) : [] },
+    entryCount: published.functions.length,
+    specSha256: specDigest(published),
+    spec: published,
   };
   const checked = checkEvidence(evidence, { instance: key.instance, commit: env.RELEASE_SHA });
-  return checked.ok ? { ok: /** @type {const} */ (true), evidence } : checked;
+  return checked.ok ? { ok: /** @type {const} */ (true), evidence } : failed("spec-refused", checked.reason);
+}
+
+/**
+ * The capture command. A public log gets a fixed category and exit codes, never
+ * CLI output or exception text.
+ *
+ * @param {string} file
+ * @param {Record<string, string|undefined>} env
+ * @param {Parameters<typeof captureLiveEvidence>[1]} [deps]
+ */
+export async function runCapture(file, env, deps, log = console.log) {
+  let category = "unexpected";
+  let cliExit = null;
+  try {
+    const result = await captureLiveEvidence(env, deps);
+    if (result.ok) {
+      fs.writeFileSync(file, JSON.stringify(result.evidence));
+      log(`Read ${result.evidence.entryCount} function spec entries from instance ${result.evidence.instance}.`);
+      return 0;
+    }
+    ({ category, cliExit } = result);
+  } catch {
+    // The category stays "unexpected".
+  }
+  const cliPart = cliExit === null ? "" : "CLI exit " + cliExit + ", ";
+  log(`::error::Live spec capture failed: ${category} (${cliPart}step exit 1)`);
+  return 1;
 }
 
 /**
  * The latest successful production deploy on `main`, provided nothing newer
  * touched the backend and it still holds the artifact.
  *
- * @param {{ api: (route: string) => Promise<any> }} deps
+ * @param {{ api: (route: string) => Promise<any>, repository: string|undefined }} deps
  */
-export async function locateLiveEvidence({ api }) {
+export async function locateLiveEvidence({ api, repository }) {
   try {
     const listed = await api("actions/workflows/deploy-production.yml/runs?branch=main&per_page=50");
-    // A dispatch from a branch runs that branch's workflow file, so its artifact proves nothing.
-    const runs = listed.workflow_runs.filter((/** @type {any} */ run) => run.head_branch === "main");
+    // Only our own dispatch of `main`'s workflow file proves anything. A branch runs
+    // its own copy, and a fork's pull request from ITS `main` is listed here too.
+    const runs = listed.workflow_runs.filter(
+      (/** @type {any} */ run) =>
+        run.head_branch === "main" &&
+        run.event === "workflow_dispatch" &&
+        Boolean(repository) &&
+        run.head_repository?.full_name === repository
+    );
     const latest = runs
       .filter((/** @type {any} */ run) => run.conclusion === "success")
       .sort((/** @type {any} */ a, /** @type {any} */ b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at))[0];
@@ -107,46 +164,77 @@ export async function locateLiveEvidence({ api }) {
       }
     }
 
-    const { artifacts } = await api(`actions/runs/${latest.id}/artifacts?name=${EVIDENCE_ARTIFACT}`);
-    const artifact = artifacts.find((/** @type {any} */ a) => a.name === EVIDENCE_ARTIFACT);
+    // The name binds the artifact to the attempt: an earlier attempt's cannot stand in.
+    const name = `${EVIDENCE_ARTIFACT}-${latest.id}-${latest.run_attempt}`;
+    const { artifacts } = await api(`actions/runs/${latest.id}/artifacts?name=${name}`);
+    const artifact = artifacts.find((/** @type {any} */ a) => a.name === name);
     if (!artifact) {
       return refuse(
-        `the latest successful deploy run ${latest.id} published no ${EVIDENCE_ARTIFACT} artifact ` +
+        `the latest successful deploy run ${latest.id} attempt ${latest.run_attempt} published no ${EVIDENCE_ARTIFACT} artifact ` +
           `(it predates SCRUM-1070, targeted Convex Cloud, or its read-back failed). The next self-hosted release publishes one.`
       );
     }
     if (artifact.expired) {
       return refuse(`the ${EVIDENCE_ARTIFACT} artifact of deploy run ${latest.id} has expired (90 days at most). Release again to renew it.`);
     }
-    return { ok: /** @type {const} */ (true), commit: String(latest.head_sha), runId: Number(latest.id) };
+    return {
+      ok: /** @type {const} */ (true),
+      commit: String(latest.head_sha),
+      runId: Number(latest.id),
+      runAttempt: Number(latest.run_attempt),
+      startedAt: String(latest.run_started_at),
+      completedAt: String(latest.updated_at),
+    };
   } catch (error) {
     return refuse(`the production deploy record could not be read: ${redact(String(/** @type {any} */ (error)?.message ?? error)).split("\n")[0]}`);
   }
 }
 
+const locate = () =>
+  locateLiveEvidence({
+    repository: process.env.GITHUB_REPOSITORY,
+    api: async (route) => {
+      const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${route}`, {
+        headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) throw new Error(`GitHub API answered HTTP ${response.status}`);
+      return response.json();
+    },
+  });
+
+/** What the monitor hands from `locate` to the reader and to `recheck`. */
+const attemptOf = (/** @type {any} */ { runId, runAttempt, startedAt, completedAt }) =>
+  JSON.stringify({ runId, runAttempt, startedAt, completedAt });
+
+/**
+ * Is the locator's answer after the comparison the one the comparison used?
+ *
+ * @param {Awaited<ReturnType<typeof locateLiveEvidence>>} current
+ * @param {Record<string, string|undefined>} env
+ */
+export const unchanged = (current, env) =>
+  current.ok && current.commit === env.DEPLOYED_SHA && attemptOf(current) === env.DEPLOY_ATTEMPT;
+
 /** @param {string[]} argv */
 async function main([command, file]) {
-  if (command === "capture" && file) {
-    const result = await captureLiveEvidence(process.env);
-    if (!result.ok) throw new Error(result.reason);
-    fs.writeFileSync(file, JSON.stringify(result.evidence));
-    console.log(`Read ${result.evidence.spec.functions.length} function spec entries from instance ${result.evidence.instance}.`);
-    return 0;
+  if (command === "capture" && file) return runCapture(file, process.env);
+  if (command === "recheck") {
+    const current = await locate();
+    if (unchanged(current, process.env)) return 0;
+    console.log(
+      `::error::The production deploy record changed during the comparison, so its verdict is withdrawn (UNAVAILABLE). ${current.ok ? "" : current.reason}`
+    );
+    return 3;
   }
   if (command === "locate" && file) {
-    const result = await locateLiveEvidence({
-      api: async (route) => {
-        const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${route}`, {
-          headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!response.ok) throw new Error(`GitHub API answered HTTP ${response.status}`);
-        return response.json();
-      },
-    });
+    const result = await locate();
     if (result.ok) {
-      console.log(`Live spec evidence: deploy run ${result.runId}, commit ${result.commit}.`);
-      fs.appendFileSync(String(process.env.GITHUB_OUTPUT), `run_id=${result.runId}\nsha=${result.commit}\n`);
+      console.log(`Live spec evidence: deploy run ${result.runId} attempt ${result.runAttempt}, commit ${result.commit}.`);
+      fs.appendFileSync(
+        String(process.env.GITHUB_OUTPUT),
+        `run_id=${result.runId}\nrun_attempt=${result.runAttempt}\nsha=${result.commit}\nattempt=${attemptOf(result)}\n`
+      );
     } else {
       console.log(`::error::Live spec UNAVAILABLE: ${result.reason}`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -154,7 +242,7 @@ async function main([command, file]) {
     }
     return 0;
   }
-  console.error("usage: liveEvidence.mjs <capture|locate> <file>");
+  console.error("usage: liveEvidence.mjs <capture <file>|locate <file>|recheck>");
   return 2;
 }
 
@@ -164,7 +252,7 @@ if (isRunDirectly(import.meta.url)) {
       process.exitCode = code;
     },
     (error) => {
-      console.error(redact(`::error::${String(error?.stderr || error?.message || error)}`));
+      console.error(redact(`::error::${String(error?.message || error)}`));
       process.exitCode = 1;
     }
   );
