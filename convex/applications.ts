@@ -598,7 +598,7 @@ export const confirmDisbursement = mutation({
         economic: true,
         idempotencyKey: args.idempotencyKey,
         actorId: actor.user._id,
-        ...confirmDisbursementReplayKey(args, version),
+        ...confirmDisbursementReplayKey(args, version, actor.role),
       },
       () =>
         executeConfirmDisbursement(

@@ -10,6 +10,7 @@
       },
       "action": "applications.confirmDisbursement",
       "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedFace": "NOT_SHOWN"
       }
     }
@@ -41,5 +42,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "3b86db1929e7fbb3d10a8f0d9e54db58854423cb621b7babbdb908c084f7e887"
+  "fingerprint": "930528c1e60f24ea98e6c777a4f1d722e573b798e5cd3af17fb15586ad1e827d"
 }

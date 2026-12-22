@@ -2442,3 +2442,5 @@ Every test is in `convex/chequeReviewedState.test.ts`. Rows are serial `convex-t
 | That caller sends a right face, a wrong face or `null` | The same `CHEQUE_FACE_NOT_SHOWN`, nothing written | "a face sent by someone who is not shown it is refused alike, whether right, wrong or none" |
 | Every other command that takes a face | `CHEQUE_FACE_NOT_SHOWN`, nothing written | "no door that takes a face accepts one from a caller who is not shown it" |
 | `"NOT_SHOWN"` sent back | Rejected by the argument validator | "the not-shown marker cannot be sent back as a face" |
+| Exact or altered retry of confirm or clear after finance access is removed | `CHEQUE_FACE_NOT_SHOWN` for the same face, another face and `null`; nothing written | "a retry after finance access is revoked is refused the same way by confirm and clear, and writes nothing" |
+| System owner whose role lacks an explicit `view:finance` | Shown the face; a sent face is compared | "a system owner without an explicit view:finance is shown the face and may send it" |

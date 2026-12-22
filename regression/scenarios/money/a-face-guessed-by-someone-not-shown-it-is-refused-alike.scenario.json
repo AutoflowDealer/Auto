@@ -10,6 +10,7 @@
       },
       "action": "applications.confirmDisbursement",
       "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedStatus": "HELD",
         "expectedFace": {
           "amountMinor": 12500000,
@@ -24,6 +25,7 @@
       },
       "action": "applications.confirmDisbursement",
       "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedStatus": "HELD",
         "expectedFace": {
           "amountMinor": 1,
@@ -38,6 +40,7 @@
       },
       "action": "applications.confirmDisbursement",
       "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedStatus": "HELD",
         "expectedFace": null
       }
@@ -86,5 +89,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "00ceb6a95b81dffbe219314b8c7c71a9de6ba372d1a19445827f92cf89689aaa"
+  "fingerprint": "42449272586da65d7f99ea5b835a2e1e192ac89ea6b4def3788aa0fc2388ad5e"
 }

@@ -238,15 +238,15 @@ function holdsTheFrozenOwnerSet(permissions: readonly string[]): boolean {
   return PRE_413_OWNER_FALLBACK_PERMISSIONS.every((permission) => permissionSet.has(permission));
 }
 
-/**
- * OWNER is a system role, not a mutable display-name convention. The fallback
- * keeps old seeded OWNER rows working until the backfill marks them explicitly.
- */
 /** Who is shown finance figures, a cheque's face among them. */
 export function canViewFinance(role: RoleLike): boolean {
   return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
 }
 
+/**
+ * OWNER is a system role, not a mutable display-name convention. The fallback
+ * keeps old seeded OWNER rows working until the backfill marks them explicitly.
+ */
 export function isSystemOwnerRole(role: RoleLike | null | undefined): boolean {
   if (!role || role.isDeleted) return false;
   if (role.isSystemOwnerRole === true) return true;

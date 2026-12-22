@@ -10,7 +10,37 @@
       },
       "action": "applications.correctExpectedPayment",
       "input": {
-        "expectedChequeId": "THE_CHEQUE_BEFORE_THE_SWAP"
+        "expectedChequeId": null
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "DEPOSITED",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedChequeId": "THE_CHEQUE_BEFORE_THE_SWAP",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
       }
     }
   ],
@@ -21,6 +51,22 @@
     },
     {
       "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step3.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step3.writes.rowCount",
       "value": 0
     }
   ],
@@ -41,5 +87,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "a56c6ece024c4505b6165a72990a6b97f7dc8493b9a9eb1f0366fec41ca9aca9"
+  "fingerprint": "691ce2cd387fb7dd2ad315819aa92ceaefae7922fcd3096ee0bc00a91d826c0c"
 }

@@ -10,8 +10,9 @@
       },
       "action": "collections.clearCheque",
       "input": {
-        "expectedStatus": "DEPOSITED",
-        "actualStatus": "HELD"
+        "expectedStatus": "HELD",
+        "expectedFace": null,
+        "actualStatus": "DEPOSITED"
       }
     }
   ],
@@ -42,5 +43,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "8c286c414ffa8e5cde55c16bc50d4e4724a1827fdbc84be6896c9af982e35562"
+  "fingerprint": "9ed88c78e3e7e9c3a3fc5828152f26fb9afbfb0a20483d2ad532407622c77804"
 }

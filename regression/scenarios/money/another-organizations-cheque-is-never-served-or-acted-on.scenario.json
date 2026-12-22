@@ -20,7 +20,12 @@
       },
       "action": "applications.correctExpectedPayment",
       "input": {
-        "expectedChequeId": "THE_ORG_B_ROW"
+        "expectedChequeId": "THE_ORG_B_ROW",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
       }
     }
   ],
@@ -55,5 +60,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "7d8951d37965cad3ef81f1453397cb6eb23a3b76c63247e52b958a8342134d4a"
+  "fingerprint": "86d0d46da84144673e85129f5a78166c642de53afb4d8572a70a6ed983b83447"
 }

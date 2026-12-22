@@ -11,7 +11,23 @@
       "action": "applications.attestChequeFace",
       "input": {
         "expectedStatus": "DEPOSITED",
+        "expectedFace": null,
         "actualStatus": "HELD"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.attestChequeFace",
+      "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        },
+        "actualFace": null
       }
     }
   ],
@@ -22,6 +38,14 @@
     },
     {
       "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step2.writes.rowCount",
       "value": 0
     }
   ],
@@ -42,5 +66,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "68ca8993e4060e875fc0ee7fa0c4f4208bdd9363e8f388597e3309af92a81626"
+  "fingerprint": "234df416728f19b12a1e0e8b730b425f840e3cc21905ac1cd9fb98c9f346feba"
 }

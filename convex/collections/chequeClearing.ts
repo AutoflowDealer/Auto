@@ -63,7 +63,7 @@ export async function clearChequeHandler(
         chequeId: args.chequeId,
         clearedAt: args.clearedAt ?? null,
         bankAccountId: args.bankAccountId,
-        ...reviewedFingerprint(args),
+        ...reviewedFingerprint(args, role),
       }),
     },
     async () => {

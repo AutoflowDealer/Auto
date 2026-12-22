@@ -64,7 +64,7 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 
 ## PR B2: the confirm-only role
 
-**Invariant.** Whoever may confirm a disbursement is served enough to name the cheque they confirm, and never an amount they may not see.
+**Invariant.** Whoever may open the deal and confirm its disbursement is served enough to name the cheque they confirm, and never an amount they may not see.
 
 `CONFIRM_FINANCE_DISBURSEMENT` without `VIEW_FINANCE` is the default MANAGER role. After PR B that role was served `HIDDEN`, so its screen could name no cheque.
 
@@ -72,10 +72,13 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 
 **Attack on the design.**
 - *Guessing through a refusal.* A face sent by a caller without `VIEW_FINANCE` would be compared, and accept or refuse would answer the guess. Every compare now takes the caller's role as a required argument, decides finance visibility itself (`canViewFinance`, `utils/permissions.ts`) and refuses `CHEQUE_FACE_NOT_SHOWN` before it looks at the row, with the same answer for a right face, a wrong one and `null`. This covers deposit, clear, return, replace, attest, correct and confirm; a census test reads every public function's `exportArgs()` and fails when one takes `expectedFace` without a case here.
+- *Replaying a key.* Confirm and clear answer an exact retry from the stored fingerprint, which holds `expectedFace`, without reaching the compare. The function that builds the reviewed fingerprint takes the role and refuses there, so after finance access is removed a retry with the same face, another face or `null` gets the same refusal, and no idempotent command can fingerprint a face without the guard.
 - *Echoing the marker.* `"NOT_SHOWN"` is not a valid `expectedFace`: the argument validator rejects it. It is never read as `null`.
 - *Confirm's own amount rules.* The confirm holder is already served `financeReceiptDueMinor`, the amount they send. The existing face-equals-receipt rule still tells them whether the face matches that figure, as a fixed message with no number. Unchanged here.
 
 **What PR D will require from this role.** `expectedChequeId` and `expectedStatus`, never `expectedFace`. A face is required only from a caller who holds `VIEW_FINANCE`.
+
+**Not covered.** A custom role with `CONFIRM_FINANCE_DISBURSEMENT` and without `VIEW_SALES` cannot open the cockpit, so it is served no cheque. This is older than this change, and such a role cannot open the deal page where the confirm button is. Once PR D requires `expectedChequeId`, such a role can no longer confirm by calling the API directly.
 
 **Where the new refusal can be seen.** Only when finance access is removed while a dialog holding a face is open; it has English and Arabic text. The `VALIDATION_FAILED` refusal for a status or face sent with no named cheque is not reachable from a screen (screens send all of them or none), so it keeps its English text; a dictionary entry for that shared code would replace the messages of every other use of it.
 

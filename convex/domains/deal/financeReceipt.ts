@@ -77,14 +77,18 @@ type ConfirmDisbursementInput = {
 } & ReviewedCheque;
 
 /** What makes a confirm the same request again. Each optional part joins only when sent, so older keys still replay. */
-export function confirmDisbursementReplayKey(args: ConfirmDisbursementInput, version: number) {
+export function confirmDisbursementReplayKey(
+  args: ConfirmDisbursementInput,
+  version: number,
+  role: Doc<"roles">,
+) {
   return {
     fingerprint: JSON.stringify({
       applicationId: args.applicationId,
       disbursedAmountMinor: args.disbursedAmountMinor,
       ...(version > 1 ? { disbursementVersion: version } : {}),
       ...(args.bankAccountId ? { bankAccountId: args.bankAccountId } : {}),
-      ...reviewedFingerprint(args),
+      ...reviewedFingerprint(args, role),
     }),
     ...(version > 1
       ? { onFingerprintConflict: (): never => refuseFinanceReturn("FINANCE_CONFIRM_STALE_REQUEST") }

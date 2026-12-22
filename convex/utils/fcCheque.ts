@@ -370,8 +370,15 @@ export function assertLiveChequeAsReviewed(
   assertChequeAsReviewed(seen, reviewed, role);
 }
 
-/** Only what was sent joins an idempotency fingerprint, so keys minted before these fields still replay. */
-export function reviewedFingerprint({ expectedChequeId, expectedStatus, expectedFace }: ReviewedCheque) {
+/**
+ * Only what was sent joins an idempotency fingerprint, so keys minted before these fields still replay. A replay
+ * is answered from this fingerprint without reaching the compare, so the face guard runs here too.
+ */
+export function reviewedFingerprint(
+  { expectedChequeId, expectedStatus, expectedFace }: ReviewedCheque,
+  role: Doc<"roles">,
+) {
+  assertMayReviewFace(expectedFace, role);
   return {
     ...(expectedChequeId !== undefined ? { expectedChequeId } : {}),
     ...(expectedStatus !== undefined ? { expectedStatus } : {}),

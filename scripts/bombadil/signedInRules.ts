@@ -136,9 +136,9 @@ export function roleHolds(role: SignedInRole, permission: string): boolean {
  *   (`managementNetProfit`) and deriveFinancedOverviewFigures answer
  *   `CostAccessRequired`: the headline has no figure and the overview row, which
  *   still exists, shows a dash.
- * - view:finance: cockpitProjection.ts (and sales.ts for the cash cockpit) sets
- *   `canSeeMoney = isSystemOwnerRole(role) || VIEW_FINANCE` and serves
- *   `money: null` without it; dealOverview.financedDealOverview builds
+ * - view:finance: cockpitProjection.ts sets `canSeeMoney = canViewFinance(role)`
+ *   (utils/permissions.ts: the system owner or VIEW_FINANCE; sales.ts spells the
+ *   same test out for the cash cockpit) and serves `money: null` without it; dealOverview.financedDealOverview builds
  *   `financialSummary` only when `cockpit.money !== null`, and DealMoneyPanel
  *   renders DealFinancialOverview only when that summary exists. So a role
  *   without view:finance renders NONE of the overview figures (sale price, costs,

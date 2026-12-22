@@ -182,6 +182,7 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       // Merge of SCRUM-1195 and SCRUM-974: both refusal codes are in AppErrorCode. Superseded a5e6197f... and a6822940...: re-measured from the analyser on the merged source.
       "d92672595e01efc96b177b3a645ef554becd8cd0bce42e99d9f179487b15d801",
       // SCRUM-1195 adds CHEQUE_DUPLICATE_BANK_NUMBER to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
+      // SCRUM-974 B2 adds CHEQUE_FACE_NOT_SHOWN to AppErrorCode and drops one history comment line (refusal code only; no authorization helper or decision changes). Superseded 5ebfd584...: re-measured from the analyser at this commit.
       "d64e1f558f5581487544b0a24cbf9ad7d91dd05072cd676c54ea701d6aac35c0"
     ]
   },

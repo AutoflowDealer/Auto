@@ -10,7 +10,7 @@
       },
       "action": "applications.attestChequeFace",
       "input": {
-        "faceAmount": "100.000"
+        "faceAmount": "12500.000"
       }
     },
     {
@@ -20,6 +20,7 @@
       },
       "action": "collections.depositCheque",
       "input": {
+        "expectedStatus": "HELD",
         "expectedFace": null
       }
     }
@@ -55,5 +56,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "8cfe29e48ebe49d681e5f4267df5ba70424be5109d09a506fe501e122cdb5723"
+  "fingerprint": "bb823448c626e72369de86547c72210ab57cb16b30b733dafb6968edbee93af0"
 }

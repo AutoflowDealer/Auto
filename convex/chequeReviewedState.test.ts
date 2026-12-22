@@ -12,6 +12,8 @@ import {
   approved, finalizeAsOwner, G, insertReceiptBank, legacyFinancingMinor, SCALE, seedFinancedDealership,
 } from "../test-utils/financedDealFixture";
 import { describe, expect, test, vi } from "vitest";
+import { mutationGeneric } from "convex/server";
+import { v } from "convex/values";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -39,6 +41,8 @@ async function seed(tag: string) {
       confirmer: ["view:sales", "confirm:finance_disbursement", "view:cost_price"],
       // May manage money and may not see finance figures (only a custom role can be shaped so).
       blindManager: ["view:sales", "manage:finance"],
+      // Sees finance and may clear and confirm, until a test takes the finance view away.
+      reviewer: ["view:sales", "view:finance", "manage:finance", "confirm:finance_disbursement"],
     }, label: "S974", vinPrefix: "VIN974",
   });
   const snapshot = () => dbSnapshot(s.t, Object.keys(schema.tables));
@@ -71,7 +75,7 @@ async function customerCheque(tag: string) {
   const giveBackCleared = (idempotencyKey: string) =>
     s.owner.as.mutation(api.collections.returnClearedCheque, { ...ids, idempotencyKey });
   const softDelete = () => s.t.run((ctx) => ctx.db.patch(chequeId, { isDeleted: true }));
-  return { ...s, chequeId, deposit, giveBack, replace, clear, giveBackCleared, softDelete };
+  return { ...s, chequeId, bankAccountId, deposit, giveBack, replace, clear, giveBackCleared, softDelete };
 }
 
 /** A financed deal whose finance-company cheque is HELD, APPROVED or finalized (CLOSED). */
@@ -505,6 +509,24 @@ test("no door that takes a face accepts one from a caller who is not shown it", 
   }
 });
 
+/** Whether a function's exported argument validator names `expectedFace`. */
+function takesExpectedFace(exportedArgs: string): boolean {
+  const names = (node: unknown): boolean =>
+    typeof node === "object" && node !== null &&
+    Object.entries(node).some(([field, value]) => field === "expectedFace" || names(value));
+  return names(JSON.parse(exportedArgs));
+}
+
+test("the census finds expectedFace at any depth of a validator", () => {
+  const nested = mutationGeneric({
+    args: {
+      lines: v.array(v.union(v.number(), v.object({ reviewed: v.optional(v.object({ expectedFace: v.null() })) }))),
+    },
+    handler: async () => null,
+  }) as unknown as { exportArgs: () => string };
+  expect(takesExpectedFace(nested.exportArgs())).toBe(true);
+});
+
 test("every public function that takes expectedFace has a not-shown case", async () => {
   const taking: string[] = [];
   // Config modules declare no functions and do not load under the test runner.
@@ -513,8 +535,55 @@ test("every public function that takes expectedFace has a not-shown case", async
     for (const [name, value] of Object.entries((await (load as () => Promise<Record<string, unknown>>)()))) {
       const fn = value as { isPublic?: boolean; exportArgs?: () => string } | null | undefined;
       if (!fn?.isPublic || !fn.exportArgs) continue;
-      if ("expectedFace" in (JSON.parse(fn.exportArgs()).value ?? {})) taking.push(`${path.slice(2, -3)}:${name}`);
+      if (takesExpectedFace(fn.exportArgs())) taking.push(`${path.slice(2, -3)}:${name}`);
     }
   }
   expect(taking.sort()).toEqual(Object.keys(FACE_DOORS).sort());
 }, 120_000);
+
+/** Takes the finance view away from one role of the dealership. */
+const revokeFinanceView = (s: CustomerCheque | DealCheque, roleName: string) =>
+  s.t.run(async (ctx) => {
+    for (const role of (await ctx.db.query("roles").collect()).filter((row) => row.name === roleName)) {
+      await ctx.db.patch(role._id, { permissions: role.permissions.filter((permission) => permission !== "view:finance") });
+    }
+  });
+
+test("a retry after finance access is revoked is refused the same way by confirm and clear, and writes nothing", async () => {
+  const cheque = await customerCheque("revoked-clear");
+  const recorded = { amountMinor: 100_000, currency: "JOD" };
+  await cheque.t.run((ctx) => ctx.db.patch(cheque.chequeId, recorded));
+  const deal = await dealCheque("revoked-confirm", true);
+  const commands = [
+    {
+      on: cheque, face: recorded,
+      send: (idempotencyKey: string, expectedFace: typeof recorded | null) =>
+        cheque.actors.reviewer.as.mutation(api.collections.clearCheque, {
+          orgId: cheque.orgId, chequeId: cheque.chequeId, bankAccountId: cheque.bankAccountId, idempotencyKey,
+          expectedStatus: "HELD", expectedFace,
+        }),
+    },
+    {
+      on: deal, face: FACE,
+      send: (idempotencyKey: string, expectedFace: typeof recorded | null) =>
+        deal.confirm(idempotencyKey, { expectedChequeId: deal.first._id, expectedStatus: "HELD", expectedFace },
+          deal.actors.reviewer.as),
+    },
+  ];
+  for (const { on, face, send } of commands) {
+    const idempotencyKey = key();
+    await send(idempotencyKey, face);
+    await revokeFinanceView(on, "REVIEWER");
+    for (const expectedFace of [face, { ...face, amountMinor: 1 }, null]) {
+      await on.refused(() => send(idempotencyKey, expectedFace), "CHEQUE_FACE_NOT_SHOWN");
+    }
+  }
+});
+
+test("a system owner without an explicit view:finance is shown the face and may send it", async () => {
+  const d = await dealCheque("owner-role", true);
+  await revokeFinanceView(d, "OWNER");
+  expect(await live(d)).toMatchObject({ kind: "ONE", face: FACE });
+  await d.confirm(key(), named(d.first._id));
+  expect((await d.cheque(d.first._id))!.status).toBe("CLEARED");
+});

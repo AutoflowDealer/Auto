@@ -12,6 +12,17 @@
       "input": {
         "cheque": "DELETED"
       }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.returnClearedCheque",
+      "input": {
+        "cheque": "DELETED",
+        "idempotencyKey": "THAT_OF_AN_EARLIER_SUCCESS"
+      }
     }
   ],
   "expected": [
@@ -21,6 +32,14 @@
     },
     {
       "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.outcome",
+      "value": "REPLAYED"
+    },
+    {
+      "observable": "step2.writes.rowCount",
       "value": 0
     }
   ],
@@ -41,5 +60,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "9ae5682e62074e19b53546d3f4bfe2c9d9e4fd6168d4a6e8d9f9baca630ab71d"
+  "fingerprint": "901dbe41caea2e5b758e60f74bf91fca02bf1f01abbfae7fc42fdc04a9249619"
 }

@@ -12,6 +12,22 @@
       "input": {
         "heldCheques": 2
       }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "heldCheques": 2,
+        "expectedChequeId": "THE_FIRST_HELD_CHEQUE",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
     }
   ],
   "expected": [
@@ -21,6 +37,14 @@
     },
     {
       "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES"
+    },
+    {
+      "observable": "step2.writes.rowCount",
       "value": 0
     }
   ],
@@ -41,5 +65,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "02b0e584cc37e861c54ceba81c0d8cbdb7538327b76d50ce911c85a89709189d"
+  "fingerprint": "5b471c5787123e64ecaa21f9af2d525f90378b8c490ab2ab023fec39259a7f5b"
 }
