@@ -63,13 +63,14 @@ The query returns no amount, name, reference or free text.
 
 Reading needs `view:sales` and ownership by the caller's organisation, as the deal page does today. That is not enough
 for every fact. Closing readiness and the payment owed to the finance company need `view:finance_applications` today,
-and first-payment evidence needs `view:finance`. The query evaluates those only for a caller who passes the same
-permission. Anyone else gets one general "with accounting" wait that is the same whatever the finance facts are.
+and first-payment evidence needs `view:finance`. A caller learns a refusal code when one of two things is true: they hold the
+read permission for that evidence today, or they hold the permission for the command itself, because the command already
+tells them the same code when they try it. Anyone else gets one general wait that is the same whatever the finance facts
+are.
 
-A person who holds the command's permission but not the read permission for its evidence keeps the action, as today: the
-command decides. A caller without the permission gets `WAIT` with the kind of work it is, not a role name, because roles
-are customisable. The rules on the deal's own salesperson, on the second person and on impersonated sessions come from
-each command.
+A caller without the command's permission gets `WAIT` with the kind of work it is, not a role name, because roles are
+customisable. The rules on the deal's own salesperson, on the second person and on impersonated sessions come from each
+command.
 
 ## Time and limits
 
@@ -82,12 +83,14 @@ Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is re
 ## Delivery, one PR each
 
 1. Handover generator, no change in behaviour.
-2. The query up to handover, financed and cash. Later situations return `NOT_COVERED`.
-3. Close generator and the closing step.
-4. Collection, stopped deals with money held, reversal and corrections.
-5. The new page, once 1 to 4 are deployed.
+2. The query and its contract, answering the handover step for financed and cash deals. Everything else returns
+   `NOT_COVERED`.
+3. The agreement steps, from sending the application to the approved amount.
+4. Close generator and the closing step.
+5. Collection, stopped deals with money held, reversal and corrections.
+6. The new page, once 1 to 5 are deployed.
 
-The current page keeps its own rules until step 5. Old sales without an application keep their own page. Employee
+The current page keeps its own rules until step 6. Old sales without an application keep their own page. Employee
 custody is not offered as an action; a deal with open custody still reports the blocker the command raises.
 
 ## Changes to the approved screens

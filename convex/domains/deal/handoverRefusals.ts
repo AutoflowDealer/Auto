@@ -30,6 +30,7 @@ import { CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED, isCashBalanceApprovalDisabled } 
 import { requireOwnedRow } from "../../utils/tenancy";
 import { assertDealerEconomicsReady, settlesDirectToSupplier } from "./settlementRouting";
 
+/** The deal page query's own vocabulary; a code need not equal the thrown error's `data.code`. */
 export type HandoverRefusalCode =
   | "NOT_APPROVED"
   | "ALREADY_HANDED_OVER"

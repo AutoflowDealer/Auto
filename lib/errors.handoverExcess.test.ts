@@ -1,10 +1,10 @@
 import { ConvexError } from "convex/values";
 import { describe, expect, it } from "vitest";
 import { getLocalizedErrorMessage } from "./errors";
+import { dictionaries } from "./i18n/dictionaries";
 
 describe("SCRUM-1202 handover refusal for an approval the close cannot post", () => {
-  it("resolves to its English and Arabic text", async () => {
-    const { dictionaries } = await import("./i18n/dictionaries");
+  it("resolves to its English and Arabic text", () => {
     const error = new ConvexError({ code: "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE", message: "server text" });
     const localized = (locale: "en" | "ar") =>
       getLocalizedErrorMessage(error, (key) => (dictionaries[locale] as Record<string, string>)[key] ?? key);
