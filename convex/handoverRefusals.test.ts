@@ -283,9 +283,12 @@ describe("handover money refusals", () => {
     const before = await row(d);
     const broken = vi.spyOn(depositGuards, "assertNoPendingDepositRequest")
       .mockRejectedValue(new Error("index unavailable"));
-    await expect(handOver(d)).rejects.toThrow("index unavailable");
-    await expect(entries(d, "money")).rejects.toThrow("index unavailable");
-    broken.mockRestore();
+    try {
+      await expect(handOver(d)).rejects.toThrow("index unavailable");
+      await expect(entries(d, "money")).rejects.toThrow("index unavailable");
+    } finally {
+      broken.mockRestore();
+    }
     expect(await row(d)).toEqual(before);
   });
 
