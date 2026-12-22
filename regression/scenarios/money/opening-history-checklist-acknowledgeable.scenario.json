@@ -58,7 +58,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.readBudget.test.ts",
     "testName": "R15f retained source history becomes an acknowledgeable checklist unavailable warning"
   },
   "matrixRow": "SCRUM-858-opening-read-headroom-class",
