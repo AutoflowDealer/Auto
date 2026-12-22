@@ -10,6 +10,7 @@ const messages = defineBilingualMessages({
     "Use this when the opening entry's expense includes something paid in advance for several months, such as a contract or a supply. It is moved to Prepaid Expenses and recognised back into the expense month by month, from the opening month on. Each item is its own request, and a second person approves it.",
     "استخدم هذا الإجراء عندما يتضمن مصروف قيد الافتتاح مبلغاً دُفع مقدماً عن عدة أشهر، مثل عقد أو توريد. يُنقل المبلغ إلى المصروفات المدفوعة مقدماً ويُعاد الاعتراف به في المصروف شهراً بشهر بدءاً من شهر الافتتاح. كل بند طلب مستقل، ويعتمده شخص ثانٍ.",
   ],
+  JournalPostedSeeLedger: ["Posted. See the general ledger.", "مرحَّل. راجع دفتر الأستاذ العام."],
   ExpPrepaidLoading: ["Loading the opening expense corrections…", "جارٍ تحميل تصحيحات المصروفات الافتتاحية…"],
   ExpPrepaidUnavailable: ["Opening expense corrections are unavailable right now.", "تصحيحات المصروفات الافتتاحية غير متاحة حالياً."],
   ExpPrepaidNoOpening: ["There is no posted opening entry yet. Post the opening entry first.", "لا يوجد قيد افتتاح مرحّل بعد. رحّل قيد الافتتاح أولاً."],

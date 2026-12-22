@@ -181,7 +181,9 @@ test("a posted recognition shows its journal, journal date and the undo action",
   renderCard();
   const item = screen.getByRole("listitem");
   expect(within(item).getByText(words().PreSystemStatus_APPROVED)).toBeTruthy();
-  expect(figure(item, words().PreSystemJournal)).toBe("journal-77");
+  // SCRUM-1199: the journal's record id is not shown; the screen says where the entry is.
+  expect(figure(item, words().PreSystemJournal)).toBe(words().JournalPostedSeeLedger);
+  expect(item.textContent).not.toContain("journal-77");
   expect(figure(item, words().PreSystemJournalDate)).toBe(date(openingDate));
   expect(within(item).getByRole("button", { name: words().PreSystemUndoAction })).toBeTruthy();
   expect(figure(screen.getByRole("region"), words().PreSystemCeilingRemaining)).toBe("JOD 6500.000");
@@ -207,7 +209,7 @@ test("an undone recognition shows both journals and offers no action", () => {
   renderCard();
   const item = screen.getByRole("listitem");
   expect(within(item).getByText(words().PreSystemStatus_UNDONE)).toBeTruthy();
-  expect(figure(item, words().PreSystemUndoJournal)).toBe("journal-78");
+  expect(figure(item, words().PreSystemUndoJournal)).toBe(words().JournalPostedSeeLedger);
   expect(within(item).queryAllByRole("button")).toHaveLength(0);
 });
 

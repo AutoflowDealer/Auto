@@ -11,6 +11,10 @@ export const dealCommissionMessages = defineBilingualMessages({
   DealCommissionsHide: ["Hide breakdown", "إخفاء التفاصيل"],
   DealCommissionsNone: ["No commissions registered", "لا توجد عمولات مسجلة"],
   DealCommissionsLoading: ["Loading commissions…", "جارٍ تحميل العمولات…"],
+  DealCommissionsLoadFailed: [
+    "Commissions could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
+    "تعذّر تحميل العمولات. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
+  ],
   DealCommissionsNetAfter: ["Net profit after commissions", "صافي الربح بعد العمولات"],
   DealCommissionsNetUnavailable: [
     "Net profit after commissions is not available until the profit is known.",
