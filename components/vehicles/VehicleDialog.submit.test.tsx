@@ -107,3 +107,44 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     await waitFor(() => expect(mutations.get("vehicles:update")).toHaveBeenCalledTimes(1));
   });
 });
+
+/** SCRUM-711: a failed photo upload must not put a missing storage id into the save. */
+describe("vehicle photo upload", () => {
+  const vehicle: Doc<"vehicles"> = {
+    _id: "vehicle_1" as Id<"vehicles">, _creationTime: 1, orgId: "org_1" as Id<"organizations">,
+    make: "Toyota", model: "Synthetic", year: 2024, mileage: 100,
+    color: "Black", fuelType: "Gasoline", transmission: "Automatic",
+    sourceType: "STOCK", status: "AVAILABLE", purchasePrice: 0, sellingPrice: 100,
+  };
+
+  /** Uploads one photo against the given server answer, then saves and returns the ids sent. */
+  async function uploadThenSave(answer: Response) {
+    const upload = vi.fn(async () => answer);
+    vi.stubGlobal("fetch", upload);
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:synthetic" }));
+    render(<VehicleDialog open onOpenChange={() => undefined} vehicle={vehicle} canEdit />);
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    if (!input) throw new Error("Photo input missing");
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(["x"], "car.png", { type: "image/png" })] } });
+    });
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "SaveChanges" })); });
+    await waitFor(() => expect(mutations.get("vehicles:update")).toHaveBeenCalledTimes(1));
+    return mutations.get("vehicles:update")?.mock.calls[0][0].imageIds;
+  }
+
+  test.each([
+    ["the upload is refused", new Response(JSON.stringify({ code: "BadRequest" }), { status: 400 })],
+    ["a refusal carries an id anyway", new Response(JSON.stringify({ storageId: "stale" }), { status: 500 })],
+    ["the answer has no storage id", new Response(JSON.stringify({}), { status: 200 })],
+    ["the storage id is empty", new Response(JSON.stringify({ storageId: "" }), { status: 200 })],
+  ])("nothing is added when %s", async (_name, answer) => {
+    expect(await uploadThenSave(answer)).toEqual([]);
+    expect(toast.error).toHaveBeenCalledWith("FailedToUploadImage");
+  });
+
+  test("a successful upload is saved with the vehicle", async () => {
+    expect(await uploadThenSave(new Response(JSON.stringify({ storageId: "storage_1" }), { status: 200 }))).toEqual(["storage_1"]);
+  });
+});

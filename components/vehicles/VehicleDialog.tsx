@@ -298,7 +298,8 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
           headers: { "Content-Type": file.type },
           body: file,
         });
-        const { storageId } = await result.json();
+        const { storageId } = result.ok ? await result.json() : {};
+        if (typeof storageId !== "string" || !storageId) throw new Error("Image upload refused");
         newImageIds.push(storageId);
         newImageUrls.push(URL.createObjectURL(file));
       }
