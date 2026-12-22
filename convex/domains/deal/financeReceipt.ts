@@ -2,7 +2,7 @@ import { resolveFinancierLeg } from "../../utils/dealSettlementFigures";
 import { ConvexError } from "convex/values";
 import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
-import { requireOwnedRow } from "../../utils/tenancy";
+import { requireOwnedRow, type TenantAuthContext } from "../../utils/tenancy";
 import { assertNoActiveDealUnwind } from "../../utils/dealUnwindGuard";
 import { notifyManagers, getActorName } from "../../utils/notifications";
 import {
@@ -23,6 +23,7 @@ import {
   isLiveFcCheque,
   hasClearedLinkedCheque,
   assertLiveChequeAsReviewed,
+  canViewFinance,
   reviewedFingerprint,
   type ReviewedCheque,
 } from "../../utils/fcCheque";
@@ -109,8 +110,7 @@ export function confirmDisbursementReplayKey(args: ConfirmDisbursementInput, ver
 export async function executeConfirmDisbursement(
   ctx: MutationCtx,
   args: ConfirmDisbursementInput,
-  user: Doc<"users">,
-  seesFace: boolean,
+  { user, role }: TenantAuthContext,
   version: number,
   markChequeClearedCore: (
     ctx: MutationCtx,
@@ -147,7 +147,7 @@ export async function executeConfirmDisbursement(
     );
   if (app.disbursedAt) refuseFinanceReturn("FINANCE_CONFIRM_ALREADY_CONFIRMED");
   // SCRUM-974 (520): before any other cheque refusal, so a swapped cheque is named as a change.
-  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.orgId, args.applicationId), args, seesFace);
+  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.orgId, args.applicationId), args, canViewFinance(role));
   if (!app.companyId && manualPayerOf(app) === null) {
     // Same resolver as the cockpit, so the screen and this guard cannot
     // disagree about whether a finance company pays on this deal.

@@ -4,7 +4,7 @@ import { assertRt11DoorAllowed } from "../../utils/rt11DoorContainment";
 import { isCashBalanceApprovalDisabled } from "../../utils/saleDebtContainment";
 import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
-import { requireOwnedRow } from "../../utils/tenancy";
+import { requireOwnedRow, type TenantAuthContext } from "../../utils/tenancy";
 import { assertNoActiveDealUnwind } from "../../utils/dealUnwindGuard";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { fromMinorUnits } from "../../utils/money";
@@ -17,6 +17,7 @@ import {
   dealChequeCurrency,
   ATTESTATION_NOTE_MAX_LENGTH,
   assertChequeAsReviewed,
+  canViewFinance,
   assertLiveChequeAsReviewed,
   type ReviewedCheque,
   type ReviewedState,
@@ -205,8 +206,7 @@ export async function executeCorrectExpectedPayment(
   ctx: MutationCtx,
   args: CorrectExpectedPaymentInput,
   app: Doc<"financeApplications">,
-  user: Doc<"users">,
-  seesFace: boolean,
+  { user, role }: TenantAuthContext,
   reason: string,
   assertNoActiveAllocations: (
     ctx: QueryCtx | MutationCtx,
@@ -253,7 +253,7 @@ export async function executeCorrectExpectedPayment(
   }
 
   const rows = await chequesForApplication(ctx, args.orgId, args.applicationId);
-  assertLiveChequeAsReviewed(rows, args, seesFace);
+  assertLiveChequeAsReviewed(rows, args, canViewFinance(role));
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
@@ -321,8 +321,7 @@ type AttestChequeFaceInput = {
 export async function executeAttestChequeFace(
   ctx: MutationCtx,
   args: AttestChequeFaceInput,
-  user: Doc<"users">,
-  seesFace: boolean,
+  { user, role }: TenantAuthContext,
 ) {
   const note = args.note.trim();
   if (!note)
@@ -340,7 +339,7 @@ export async function executeAttestChequeFace(
     "Cheque not found.",
   );
   if (cheque.isDeleted === true) throw new ConvexError("Cheque not found.");
-  assertChequeAsReviewed(cheque, args, seesFace);
+  assertChequeAsReviewed(cheque, args, canViewFinance(role));
   if (!cheque.applicationId) {
     throw new ConvexError(
       "Only a finance-deal cheque can have its face attested here.",

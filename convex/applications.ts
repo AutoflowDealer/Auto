@@ -1,5 +1,5 @@
 import { economicsStamp, projectApplicationCockpit } from "./domains/deal";
-import { canViewFinance, reviewedChequeArgs, reviewedStateArgs } from "./utils/fcCheque";
+import { reviewedChequeArgs, reviewedStateArgs } from "./utils/fcCheque";
 import {
   closeOutCancelledApplication as completeCancelledApplication,
   cancelClosedApplicationTeardown as tearDownClosedApplication,
@@ -430,7 +430,7 @@ export const correctExpectedPayment = mutation({
     ...reviewedChequeArgs,
   },
   handler: async (ctx, args) => {
-    const { user, role } = await requireTenantAuth(ctx, args.orgId, [
+    const actor = await requireTenantAuth(ctx, args.orgId, [
       PERMISSIONS.MANAGE_FINANCE,
     ]);
     const reason = args.reason.trim();
@@ -450,8 +450,7 @@ export const correctExpectedPayment = mutation({
       ctx,
       args,
       app,
-      user,
-      canViewFinance(role),
+      actor,
       reason,
       (tx, command) => assertNoActiveAllocations(tx, command),
     );
@@ -467,10 +466,10 @@ export const attestChequeFace = mutation({
     ...reviewedStateArgs,
   },
   handler: async (ctx, args) => {
-    const { user, role } = await requireTenantAuth(ctx, args.orgId, [
+    const actor = await requireTenantAuth(ctx, args.orgId, [
       PERMISSIONS.MANAGE_FINANCE,
     ]);
-    return executeAttestChequeFace(ctx, args, user, canViewFinance(role));
+    return executeAttestChequeFace(ctx, args, actor);
   },
 });
 
@@ -586,7 +585,7 @@ export const confirmDisbursement = mutation({
   },
   handler: async (ctx, args) => {
     assertValidMinorAmount(args.disbursedAmountMinor, "disbursed amount");
-    const { user, role } = await requireTenantAuth(ctx, args.orgId, [
+    const actor = await requireTenantAuth(ctx, args.orgId, [
       PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT,
     ]);
     const version = await readDisbursementVersion(ctx, args);
@@ -598,15 +597,14 @@ export const confirmDisbursement = mutation({
         operation: "applications.confirmDisbursement",
         economic: true,
         idempotencyKey: args.idempotencyKey,
-        actorId: user._id,
+        actorId: actor.user._id,
         ...confirmDisbursementReplayKey(args, version),
       },
       () =>
         executeConfirmDisbursement(
           ctx,
           args,
-          user,
-          canViewFinance(role),
+          actor,
           version,
           (tx, command) => markChequeClearedCore(tx, command),
           (tx, command) => allocatePaymentToReceivable(tx, command),
