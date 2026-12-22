@@ -4,7 +4,7 @@
  *
  * Evidence boundary: convex-test only (no OCC, no production data).
  */
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -28,8 +28,24 @@ const MODULES = import.meta.glob("./**/*.ts");
 const byText = (a: unknown, b: unknown) => String(a).localeCompare(String(b));
 const templatePerms = (name: string) => DEFAULT_ROLE_TEMPLATES.find((role) => role.name === name)!.permissions as string[];
 
+/** Every dealership the running test seeded, so its scheduled work can be finished before the test ends. */
+const seeded: Array<Awaited<ReturnType<typeof seedFinancedDealership>>["t"]> = [];
+
+beforeEach(() => {
+  // Scheduled functions run only when drained below. Date stays real.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  // The delivery actions run in the drain: nothing may leave the machine.
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+});
+
+afterEach(async () => {
+  for (const t of seeded.splice(0)) await t.finishAllScheduledFunctions(vi.runAllTimers);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
 async function seed(tag: string) {
-  return await seedFinancedDealership(tag, {
+  const dealership = await seedFinancedDealership(tag, {
     modules: MODULES, ownerPerms: ALL_PERMISSIONS, label: "Finance read limits", vinPrefix: "FRL",
     actors: {
       officeadmin: ["view:org", "view:users", "manage:users"],
@@ -44,6 +60,8 @@ async function seed(tag: string) {
       outboxviewer: ["view:finance", "view:cost_price"],
     },
   });
+  seeded.push(dealership.t);
+  return dealership;
 }
 type Seed = Awaited<ReturnType<typeof seed>>;
 type Actor = keyof Seed["actors"] | "owner";
