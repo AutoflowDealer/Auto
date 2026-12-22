@@ -4,9 +4,11 @@
  * functions, and the component tests use it as their mocked server, so a screen test
  * cannot invent a refusal (or a success) the backend would not give.
  */
-export type ReadRule = Readonly<{ permission: string; needsSocialInbox: boolean }>;
+/** `permission: null` means any member of the organisation may read it. */
+export type ReadRule = Readonly<{ permission: string | null; needsSocialInbox: boolean }>;
 
 export const VEHICLE_PAGE_READ_RULES: Readonly<Record<string, ReadRule>> = {
+  "subscriptions:getMySubscription": { permission: null, needsSocialInbox: false },
   "socialIntegrations:getConnectionStatus": { permission: "view:settings", needsSocialInbox: true },
   "facebookIntegrations:getConnectionStatus": { permission: "view:settings", needsSocialInbox: true },
   "socialPostingData:listForVehicle": { permission: "view:vehicle_info", needsSocialInbox: true },
@@ -27,7 +29,7 @@ export function readRefusal(
 ): string | null {
   const rule = VEHICLE_PAGE_READ_RULES[key];
   if (!rule) return null;
-  if (!permissions.includes(rule.permission)) {
+  if (rule.permission && !permissions.includes(rule.permission)) {
     return `Forbidden: Missing required permissions: ${rule.permission}`;
   }
   if (rule.needsSocialInbox && !hasSocialInbox) {

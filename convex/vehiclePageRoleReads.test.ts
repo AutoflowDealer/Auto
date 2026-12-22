@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { convexTestWithComponents } from "../test-utils/convexTest";
-import { readRefusal } from "../test-utils/vehiclePageReadRules";
+import { readRefusal, VEHICLE_PAGE_READ_RULES } from "../test-utils/vehiclePageReadRules";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
@@ -45,6 +45,7 @@ async function setup(permissions: string[], plan: "professional" | "free", isOwn
   );
   const paginationOpts = { numItems: 1, cursor: null };
   const reads: Record<string, () => Promise<unknown>> = {
+    "subscriptions:getMySubscription": () => asUser.query(api.subscriptions.getMySubscription, { orgId }),
     "customers:list": () => asUser.query(api.customers.list, { orgId, paginationOpts }),
     "memberships:list": () => asUser.query(api.memberships.list, { orgId, paginationOpts }),
     "test_drives:create": () =>
@@ -61,6 +62,8 @@ async function setup(permissions: string[], plan: "professional" | "free", isOwn
 
 async function expectServerToMatchRules(permissions: string[], plan: "professional" | "free", isOwner: boolean) {
   const reads = await setup(permissions, plan, isOwner);
+  // Every call is in the table and every table row is called.
+  expect(Object.keys(reads).sort()).toEqual(Object.keys(VEHICLE_PAGE_READ_RULES).sort());
   for (const [key, read] of Object.entries(reads)) {
     const refusal = readRefusal(key, permissions, plan === "professional");
     if (refusal === null) await expect(read(), key).resolves.toBeDefined();

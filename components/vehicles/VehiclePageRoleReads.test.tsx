@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   completed: [] as unknown[],
   listReads: [] as string[],
   listsLoading: false,
+  permissionsLoading: false,
   customers: [] as unknown[],
   staff: [] as unknown[],
 }));
@@ -73,9 +74,10 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 }));
 vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => ({}) }));
 vi.mock("@/hooks/use-permissions", () => ({
+  // As the real hook does, permissions still loading hold nothing.
   usePermissions: () => ({
-    hasPermission: (permission: string) => state.permissions.includes(permission),
-    isLoading: false,
+    hasPermission: (permission: string) => !state.permissionsLoading && state.permissions.includes(permission),
+    isLoading: state.permissionsLoading,
   }),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -128,6 +130,7 @@ beforeEach(() => {
   state.completed = [];
   state.listReads = [];
   state.listsLoading = false;
+  state.permissionsLoading = false;
   state.customers = [{ _id: "cust_1", firstName: "Dana", lastName: "K" }];
   state.staff = [{ userId: "user_1", userName: "Sam Seller" }];
 });
@@ -207,6 +210,96 @@ describe("losing Marketing while it is showing", () => {
     state.permissions = ["view:vehicles", "view:vehicle_tasks"];
     view.rerender(details(true));
     expectShowing("Operations");
+  });
+
+  test("any other tab that stops being offered falls back the same way", () => {
+    const view = showMarketing();
+    fireEvent.click(screen.getByRole("button", { name: "Operations" }));
+    state.permissions = state.permissions.filter(
+      (held) => held !== "view:vehicle_tasks" && held !== "view:vehicle_work_orders",
+    );
+    view.rerender(details(true));
+    expectShowing("Overview");
+  });
+});
+
+describe("test drive rights withdrawn while the dialog is open", () => {
+  const DENIED = "AccessNotAllowedActionDescription";
+  const details = () => (
+    <VehicleDetailsDialog vehicle={vehicle} open onOpenChange={() => undefined} canViewPurchasePrice={false} />
+  );
+  const submit = (name: "StartDrive" | "CompleteDrive") =>
+    screen.getAllByRole("button", { name, hidden: true }).at(-1) as HTMLButtonElement;
+  const open = async (action: "LogTestDrive" | "CompleteDrive") => {
+    signInAs("MANAGER");
+    state.testDrives = [inProgress];
+    const view = render(details());
+    await click(action);
+    return () => view.rerender(details());
+  };
+  const without = (permission: string) => state.permissions.filter((held) => held !== permission);
+  const choose = (picker: HTMLElement, option: string) => {
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("option", { name: option }));
+  };
+
+  test("a new drive cannot be submitted, says why, and keeps what was typed", async () => {
+    const update = await open("LogTestDrive");
+    const [customer, salesperson] = pickers("LogTestDriveDesc");
+    choose(customer, "Dana K");
+    choose(salesperson, "Sam Seller");
+    fireEvent.change(screen.getByPlaceholderText("AnyIssuesReported"), { target: { value: "scratch on door" } });
+    expect(submit("StartDrive").disabled).toBe(false);
+    expect(screen.queryByText(DENIED)).toBeNull();
+
+    const held = state.permissions;
+    state.permissions = without("create:sales");
+    update();
+    expect(submit("StartDrive").disabled).toBe(true);
+    expect(screen.getByText(DENIED)).toBeTruthy();
+
+    state.permissions = held;
+    update();
+    expect(submit("StartDrive").disabled).toBe(false);
+    expect(screen.queryByText(DENIED)).toBeNull();
+    expect((screen.getByPlaceholderText("AnyIssuesReported") as HTMLTextAreaElement).value).toBe("scratch on door");
+    expect(pickers("LogTestDriveDesc").map((picker) => picker.textContent)).toEqual(["Dana K", "Sam Seller"]);
+  });
+
+  test.each([
+    ["view:customers", 0],
+    ["view:users", 1],
+  ] as const)("without %s the open picker says no access, not that it is empty", async (permission, index) => {
+    const update = await open("LogTestDrive");
+    fireEvent.click(pickers("LogTestDriveDesc")[index]);
+    state.permissions = without(permission);
+    update();
+    expect(screen.queryByText("No options available.")).toBeNull();
+    expect(screen.getByText("NoAccess")).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "zz" } });
+    expect(screen.queryByText("No results found.")).toBeNull();
+    expect(screen.getByText("NoAccess")).toBeTruthy();
+    expect(submit("StartDrive").disabled).toBe(true);
+  });
+
+  test("a saved drive cannot be completed without edit:sales", async () => {
+    const update = await open("CompleteDrive");
+    expect(submit("CompleteDrive").disabled).toBe(false);
+    state.permissions = without("edit:sales");
+    update();
+    expect(submit("CompleteDrive").disabled).toBe(true);
+    expect(screen.getByText(DENIED)).toBeTruthy();
+  });
+
+  test("permissions still loading shows no refusal", async () => {
+    const update = await open("LogTestDrive");
+    state.permissionsLoading = true;
+    update();
+    expect(screen.queryByText(DENIED)).toBeNull();
+    fireEvent.click(pickers("LogTestDriveDesc")[0]);
+    expect(screen.queryByText("NoAccess")).toBeNull();
+    expect(screen.queryByText("No options available.")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Loading");
   });
 });
 

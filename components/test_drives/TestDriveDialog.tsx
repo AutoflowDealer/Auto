@@ -54,7 +54,9 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
 
   // This dialog stays mounted while closed, so the lists are read only once it is open,
   // and only by someone the server would answer.
-  const { canReadCustomers, canReadStaff } = useTestDriveAccess();
+  const { isLoading: permissionsLoading, canReadCustomers, canReadStaff, canLog, canComplete } = useTestDriveAccess();
+  // The same right as the button that opened the dialog, which can be withdrawn while it is open.
+  const allowed = testDrive ? canComplete : canLog;
   const { results: customers, status: customersStatus } = usePaginatedQuery(
     api.customers.list,
     open && activeOrgId && canReadCustomers ? { orgId: activeOrgId } : "skip",
@@ -66,8 +68,11 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
     { initialNumItems: 100 }
   );
   // A skipped query reports the same status, so it only means "loading" for a list we read.
-  const customersLoading = canReadCustomers && customersStatus === "LoadingFirstPage";
-  const staffLoading = canReadStaff && staffStatus === "LoadingFirstPage";
+  const customersLoading = permissionsLoading || (canReadCustomers && customersStatus === "LoadingFirstPage");
+  const staffLoading = permissionsLoading || (canReadStaff && staffStatus === "LoadingFirstPage");
+  // A picker without its list says why, never that there is nothing to choose.
+  const customersRefused = canReadCustomers ? undefined : t("NoAccess");
+  const staffRefused = canReadStaff ? undefined : t("NoAccess");
 
   const createTestDrive = useMutation(api.test_drives.create);
   const completeTestDrive = useMutation(api.test_drives.complete);
@@ -168,6 +173,8 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                       })) ?? []}
                       loading={customersLoading}
                       loadingLabel={t("Loading")}
+                      emptyLabel={customersRefused}
+                      noResultsLabel={customersRefused}
                       // A saved drive names its own customer while the list cannot.
                       selectedFallbackLabel={testDrive?.customerName}
                     />
@@ -196,6 +203,8 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                       })) ?? []}
                       loading={staffLoading}
                       loadingLabel={t("Loading")}
+                      emptyLabel={staffRefused}
+                      noResultsLabel={staffRefused}
                       selectedFallbackLabel={testDrive?.salespersonName}
                     />
                   </FormControl>
@@ -232,11 +241,15 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
               )}
             />
 
+            {!permissionsLoading && !allowed && (
+              <p role="status" className="text-sm text-muted-foreground">{t("AccessNotAllowedActionDescription")}</p>
+            )}
+
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {t("Cancel" as any)}
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button type="submit" disabled={isSubmitting || !allowed}>
                 {isSubmitting ? (t("Saving" as any)) : testDrive ? (t("CompleteDrive" as any)) : (t("StartDrive" as any))}
               </Button>
             </div>

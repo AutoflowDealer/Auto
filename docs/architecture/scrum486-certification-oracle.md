@@ -2420,10 +2420,12 @@ Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `comp
 
 | Cell | Required result | Bound test |
 | --- | --- | --- |
-| Each default role, each restricted read or write behind the page | the real function refuses or answers exactly as the table says | `%s is refused exactly what the table says` |
+| Each default role, each read or write listed in `test-utils/vehiclePageReadRules.ts` (the gated ones and the subscription read, not every read behind the page) | the real function refuses or answers exactly as the table says | `%s is refused exactly what the table says` |
 | Custom roles holding one permission | the same | `a custom role with %s %s is refused exactly what the table says` |
 | Plan without Social Inbox, owner included | marketing reads refused | `a plan without Social Inbox refuses the marketing reads even for the owner` |
 | Each default role opens a vehicle | no crash; Marketing only with `view:settings` | `%s can open a vehicle; Marketing is offered only with view:settings` |
 | Test drive controls per default role | only what the server accepts | `%s is offered only the test drive actions the server accepts` |
+| Right to log a drive withdrawn with the dialog open | submit disabled, refusal shown, typed values kept | `a new drive cannot be submitted, says why, and keeps what was typed` |
+| Right to complete a drive withdrawn with the dialog open | submit disabled, refusal shown | `a saved drive cannot be completed without edit:sales` |
 
 Harness evidence only (convex-test and jsdom): no production or real-backend certification.

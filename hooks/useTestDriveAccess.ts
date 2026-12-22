@@ -14,6 +14,7 @@ export function useTestDriveAccess() {
   const canReadCustomers = can(PERMISSIONS.VIEW_CUSTOMERS);
   const canReadStaff = can(PERMISSIONS.VIEW_USERS);
   return {
+    isLoading,
     canReadCustomers,
     canReadStaff,
     /** A new drive has to be given a customer and a salesperson from those lists. */
