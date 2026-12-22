@@ -60,6 +60,30 @@ export function RowSkeleton() {
   );
 }
 
+/**
+ * A name as someone typed it, in whichever language: isolated so that it cannot
+ * reorder the words and amounts around it. A space at its end would be lost with
+ * it, so it goes (https://www.w3.org/International/articles/inline-bidi-markup/).
+ */
+export function StoredName({ children }: { children: string }) {
+  return <bdi>{children.trim()}</bdi>;
+}
+
+/** Stands for the name while the sentence around it is put together. */
+const NAME_SLOT = "\uFFFC";
+
+/** A sentence with a stored name inside it. */
+export function sentenceWithName(name: string, sentence: (slot: string) => string): ReactNode {
+  const [before, after] = sentence(NAME_SLOT).split(NAME_SLOT);
+  return (
+    <>
+      {before}
+      <StoredName>{name}</StoredName>
+      {after}
+    </>
+  );
+}
+
 export const comma = ({ locale }: Wording) => (locale === "ar" ? "، " : ", ");
 
 /** Facts beside each other, whichever of them are known. */
@@ -110,7 +134,9 @@ export function DealCars<T extends Payout | Delivery>({ deals, tone, href, capti
               className="flex min-h-11 flex-col justify-center rounded-lg text-center text-sm font-medium leading-snug text-(--show-amber-text) outline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
             >
               <CarShape shape={carShapeFor(deal.vehicle)} tone={tone} />
-              <span className="sr-only">{name} </span>
+              <span className="sr-only">
+                <StoredName>{name}</StoredName>{" "}
+              </span>
               {words && <span className="whitespace-nowrap">{words}</span>}
             </Link>
           </li>
