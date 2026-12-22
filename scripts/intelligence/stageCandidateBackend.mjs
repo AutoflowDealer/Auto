@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 
 /**
  * Stages the PR candidate's Convex backend as DATA for a trusted deploy
@@ -99,38 +99,35 @@ function blobId(bytes, expected) {
 }
 
 /**
- * The bytes of a regular file, opened once and checked on that handle: null when there is no such
- * file, undefined when it is something else. A link is not followed where the platform can say so.
+ * The bytes of one side's dependency file, opened once and checked on that handle: null when there is
+ * no such file. Anything but a regular file is refused; a link is not followed where the platform can
+ * say so.
  */
-function readRegularFile(file) {
+function readRegularFile(side, root, name) {
+  const refusal = () => new StageRefusal(side + " " + name + " is not a regular file.");
   let handle;
   try {
-    handle = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    handle = openSync(path.join(root, name), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
     if (error.code === "ENOENT") return null;
-    if (error.code === "ELOOP") return undefined;
+    if (error.code === "ELOOP") throw refusal();
     throw error;
   }
   try {
-    return fstatSync(handle).isFile() ? readFileSync(handle) : undefined;
+    if (!fstatSync(handle).isFile()) throw refusal();
+    return readFileSync(handle);
   } finally {
     closeSync(handle);
   }
-}
-
-/** Trusted's copy of a dependency file, null when it has none. Anything but a regular file is refused. */
-function readTrusted(trustedRoot, name) {
-  const bytes = readRegularFile(path.join(trustedRoot, name));
-  if (bytes === undefined) throw new StageRefusal("Trusted " + name + " is not a regular file.");
-  return bytes;
 }
 
 /** Trusted's bytes by name, the ones compared here and the ones to stage. */
 function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base) {
   const staged = new Map();
   for (const name of DEPENDENCY_SURFACE) {
-    const candidate = readRegularFile(path.join(candidateRoot, name));
-    const trusted = readTrusted(trustedRoot, name);
+    // Trusted first: when both sides are wrong, the refusal names trusted.
+    const trusted = readRegularFile("Trusted", trustedRoot, name);
+    const candidate = readRegularFile("Candidate", candidateRoot, name);
     if ((candidate === null) !== (trusted === null)) {
       throw new StageRefusal(
         "Candidate " + (candidate === null ? "removes" : "adds") + " " + name +
@@ -138,9 +135,6 @@ function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base) {
       );
     }
     if (candidate === null) continue;
-    if (candidate === undefined) {
-      throw new StageRefusal("Candidate " + name + " is not a regular file.");
-    }
     const keptFromBase = base.has(name) && blobId(candidate, base.get(name)) === base.get(name);
     if (!trusted?.equals(candidate) && !keptFromBase) {
       throw new StageRefusal(
@@ -295,8 +289,8 @@ export function runStageCli(env, stdout, stderr) {
   }
 }
 
-const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (invokedPath && invokedPath === fileURLToPath(import.meta.url)) {
+// The shared check follows links: a step that staged nothing would exit 0.
+if (isRunDirectly(import.meta.url)) {
   const code = runStageCli(process.env, process.stdout, process.stderr);
   if (code !== 0) process.exit(code);
 }

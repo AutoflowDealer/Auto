@@ -158,6 +158,8 @@ jobs:
 
           echo "TESTED_SHA=$FETCHED_MERGE" >> "$GITHUB_ENV"
           echo "base_sha=$FIRST_PARENT" >> "$GITHUB_OUTPUT"
+          # Read from git here, where the history is: the staging step gets blob ids, not a checkout.
+          BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs
           echo "tested_sha=$FETCHED_MERGE" >> "$GITHUB_OUTPUT"
           echo "preview_ref=refs/pull/${PR_NUMBER}/merge" >> "$GITHUB_OUTPUT"
           echo "stale=false" >> "$GITHUB_OUTPUT"
@@ -245,7 +247,8 @@ jobs:
       # SCRUM-350: the candidate backend is never deployed by candidate code.
       # Staging holds no secret: it copies convex/ and lib/ as data, refuses
       # links, .wasm and nested package.json, and requires the candidate's
-      # dependency files to be byte-identical to trusted's. The audit then runs
+      # dependency files to be byte-identical to trusted's, or to the blob their
+      # own merge base holds (SCRUM-1151). The audit then runs
       # the trusted CLI's bundle calls with no credential and no network, and
       # requires every file they are modelled reading to lie inside the stage
       # or trusted node_modules (a model, not a proof: SCRUM-745).
@@ -258,6 +261,7 @@ jobs:
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ steps.provenance.outputs.tested_sha }}
+          BASE_DEPENDENCIES: ${{ steps.provenance.outputs.base_dependencies }}
 
       - name: Audit staged backend inputs without credentials
         if: steps.provenance.outputs.stale == 'false' && (github.event_name == 'repository_dispatch' || steps.backend_inputs.outputs.run_rehearsal == 'true')
