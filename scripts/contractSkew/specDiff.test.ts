@@ -535,7 +535,7 @@ describe("fetchDeployedSpec refuses the wrong deployment", () => {
       expect(got.unavailable).toBe(true);
       // Every rung must say why it was not used, so "no result" is never
       // mistakable for "nothing to report".
-      expect(got.tried).toHaveLength(3);
+      expect(got.tried).toHaveLength(2);
     } finally {
       if (saved.read) process.env.CONVEX_PROD_READ_KEY = saved.read;
       if (saved.operator) process.env.CONVEX_PROD_OPERATOR_KEY = saved.operator;

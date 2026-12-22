@@ -30,6 +30,14 @@ export default defineConfig({
       CLERK_JWT_ISSUER_DOMAIN: "https://test.clerk.accounts.dev",
       NEXT_PUBLIC_APP_URL: "http://localhost:3000",
     },
+    // Vitest 4.1.11 forwards each console line from the worker over rpc, and one
+    // still unanswered when the worker closes fails the whole run with every test
+    // passing (vitest-dev/vitest#11153; fixed in Vitest 5.1, not backported to 4.x).
+    // Unintercepted, a log goes straight to the worker's stdout/stderr, so there
+    // is no rpc to leave pending. Costs: no "stdout | file > test" header, and
+    // --silent and onConsoleLog no longer apply. Remove once on a Vitest that has
+    // the fix.
+    disableConsoleIntercept: true,
     include: ["**/*.test.ts", "**/*.test.tsx"],
     exclude: [
       "node_modules",

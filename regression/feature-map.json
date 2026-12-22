@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "about": "Screens, who may open them and what proves them. Permission is the source of truth; allowed and denied are only what the default role templates derive, and custom roles exist. Every page is in features or in pending. Checked by scripts/verify/featureMap.test.ts.",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "SALES",
+    "RECEPTION",
+    "ACCOUNTANT",
+    "SENIOR_ACCOUNTANT"
+  ],
+  "languages": [
+    "en",
+    "ar"
+  ],
+  "features": [
+    {
+      "id": "sale-wizard",
+      "route": "/[orgId]/sales",
+      "pageFile": "app/(dashboard)/[orgId]/sales/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/sales/page.tsx",
+        "components/sales/**",
+        "convex/sales.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Sales"
+        },
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/deals/client.tsx",
+          "note": "newDealHref (create:sales)"
+        },
+        {
+          "kind": "link",
+          "from": "components/customers/CustomerDetailsDialog.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/vehicles/VehicleDetailsDialog.tsx",
+          "note": "?sourceLikeVehicleId"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:sales"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Quote and record a cash or financed sale",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/sales.spec.ts",
+          "testName": "can record a cash sale end to end via the sales wizard"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/profit-approval.spec.ts",
+          "testName": "a rejected below-minimum deal stays blocked in the wizard"
+        }
+      ]
+    },
+    {
+      "id": "deals-list",
+      "route": "/[orgId]/deals",
+      "pageFile": "app/(dashboard)/[orgId]/deals/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/deals/**",
+        "components/deals/**"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "DealsTitle"
+        },
+        {
+          "kind": "redirect",
+          "from": "app/(dashboard)/[orgId]/applications/page.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/applications/cockpit/DealCockpit.tsx",
+          "note": "backHref"
+        },
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:sales"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Find a deal and open it",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
+        }
+      ]
+    },
+    {
+      "id": "accounting",
+      "route": "/[orgId]/accounting",
+      "pageFile": "app/(dashboard)/[orgId]/accounting/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/accounting/**",
+        "components/accounting/**",
+        "convex/accounting*.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Accounting"
+        },
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/reports/page.tsx",
+          "note": "?section=reconcile"
+        },
+        {
+          "kind": "redirect",
+          "from": "app/(dashboard)/[orgId]/dashboard/page.tsx",
+          "note": "(ACCOUNTANT, SENIOR_ACCOUNTANT)"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:finance"
+        ],
+        "allowed": [
+          "OWNER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Review ledger, receivables and period state",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "pilot Accounting traversal paints every section and nested reader"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/accounting.spec.ts",
+          "testName": "manual journals are available: no pilot notice, New manual journal enabled"
+        }
+      ]
+    },
+    {
+      "id": "approvals",
+      "route": "/[orgId]/approvals",
+      "pageFile": "app/(dashboard)/[orgId]/approvals/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/approvals/**",
+        "components/approvals/**",
+        "convex/approvals.ts",
+        "convex/depositRequests.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "/approvals"
+        },
+        {
+          "kind": "notification",
+          "from": "convex/approvals.ts",
+          "note": ""
+        },
+        {
+          "kind": "notification",
+          "from": "convex/depositRequests.ts",
+          "note": ""
+        }
+      ],
+      "access": {
+        "any": [
+          "approve:requests",
+          "confirm:finance_disbursement"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Approve or reject below-minimum profit and confirm deposits",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": "[data-testid=approval-card] or the empty state",
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "approval screen renders authorized queue or explicit role refusal"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/profit-approval.spec.ts",
+          "testName": "an approved below-minimum deal unblocks the wizard"
+        }
+      ]
+    },
+    {
+      "id": "settings-finance",
+      "route": "/[orgId]/settings/finance",
+      "pageFile": "app/(dashboard)/[orgId]/settings/finance/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/finance/**",
+        "app/(dashboard)/[orgId]/settings/layout.tsx"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "FinanceSettings"
+        }
+      ],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Configure finance companies",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "nightly role matrix only; no per-PR or interaction proof"
+        }
+      ]
+    }
+  ],
+  "pending": [
+    "app/(dashboard)/[orgId]/applications/[applicationId]/deal/page.tsx",
+    "app/(dashboard)/[orgId]/applications/page.tsx",
+    "app/(dashboard)/[orgId]/commissions/page.tsx",
+    "app/(dashboard)/[orgId]/customers/page.tsx",
+    "app/(dashboard)/[orgId]/dashboard/page.tsx",
+    "app/(dashboard)/[orgId]/expenses/page.tsx",
+    "app/(dashboard)/[orgId]/leads/[leadId]/page.tsx",
+    "app/(dashboard)/[orgId]/leads/page.tsx",
+    "app/(dashboard)/[orgId]/marketplace/requests/page.tsx",
+    "app/(dashboard)/[orgId]/messages/page.tsx",
+    "app/(dashboard)/[orgId]/notifications/page.tsx",
+    "app/(dashboard)/[orgId]/payroll/page.tsx",
+    "app/(dashboard)/[orgId]/reports/page.tsx",
+    "app/(dashboard)/[orgId]/sales/[saleId]/deal/page.tsx",
+    "app/(dashboard)/[orgId]/sales/[saleId]/print/page.tsx",
+    "app/(dashboard)/[orgId]/sales/sales/page.tsx",
+    "app/(dashboard)/[orgId]/settings/billing/page.tsx",
+    "app/(dashboard)/[orgId]/settings/branches/page.tsx",
+    "app/(dashboard)/[orgId]/settings/commission/page.tsx",
+    "app/(dashboard)/[orgId]/settings/custom-fields/page.tsx",
+    "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
+    "app/(dashboard)/[orgId]/settings/general/page.tsx",
+    "app/(dashboard)/[orgId]/settings/integrations/page.tsx",
+    "app/(dashboard)/[orgId]/settings/lead-sources/page.tsx",
+    "app/(dashboard)/[orgId]/settings/marketplace/page.tsx",
+    "app/(dashboard)/[orgId]/settings/pipeline/page.tsx",
+    "app/(dashboard)/[orgId]/settings/valuation-companies/page.tsx",
+    "app/(dashboard)/[orgId]/settings/website/page.tsx",
+    "app/(dashboard)/[orgId]/social-inbox/page.tsx",
+    "app/(dashboard)/[orgId]/sourcing/page.tsx",
+    "app/(dashboard)/[orgId]/suppliers/[supplierId]/page.tsx",
+    "app/(dashboard)/[orgId]/suppliers/balances/page.tsx",
+    "app/(dashboard)/[orgId]/suppliers/page.tsx",
+    "app/(dashboard)/[orgId]/tasks/page.tsx",
+    "app/(dashboard)/[orgId]/team/page.tsx",
+    "app/(dashboard)/[orgId]/vehicles/page.tsx",
+    "app/(dashboard)/dashboard/page.tsx",
+    "app/accept-invite/page.tsx",
+    "app/admin/ai/page.tsx",
+    "app/admin/analytics/page.tsx",
+    "app/admin/audit/page.tsx",
+    "app/admin/changelog/page.tsx",
+    "app/admin/data/page.tsx",
+    "app/admin/feedback/page.tsx",
+    "app/admin/marketplace-listings/page.tsx",
+    "app/admin/marketplace/page.tsx",
+    "app/admin/notifications/page.tsx",
+    "app/admin/organizations/[orgId]/page.tsx",
+    "app/admin/organizations/page.tsx",
+    "app/admin/page.tsx",
+    "app/admin/reviews/page.tsx",
+    "app/admin/support-agents/page.tsx",
+    "app/admin/support/page.tsx",
+    "app/admin/users/page.tsx",
+    "app/contact/page.tsx",
+    "app/data-deletion-status/page.tsx",
+    "app/dealer-site/[[...slug]]/page.tsx",
+    "app/marketplace/cars/page.tsx",
+    "app/marketplace/dealers/page.tsx",
+    "app/marketplace/my-listings/page.tsx",
+    "app/marketplace/request/page.tsx",
+    "app/marketplace/sell/page.tsx",
+    "app/marketplace/status/[id]/page.tsx",
+    "app/marketplace/tradein/[id]/page.tsx",
+    "app/marketplace/tradein/page.tsx",
+    "app/page.tsx",
+    "app/privacy/page.tsx",
+    "app/setup-account/page.tsx",
+    "app/sign-in/[[...sign-in]]/page.tsx",
+    "app/sign-up/[[...sign-up]]/page.tsx",
+    "app/support/page.tsx",
+    "app/terms/page.tsx"
+  ]
+}

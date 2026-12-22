@@ -38,11 +38,25 @@ const messages = defineBilingualMessages({
   BankTransferFrom: ["From", "من"],
   BankTransferTo: ["To", "إلى"],
   BankTransferChooseAccount: ["Choose an account", "اختر حساباً"],
+  BankTransferSwap: ["Swap the two accounts", "تبديل الحسابين"],
+  BankTransferBalance: ["Balance", "الرصيد"],
+  BankTransferNoAccounts: [
+    "There is no active bank account to transfer to or from. Add one in Accounting first.",
+    "لا يوجد حساب بنكي نشط للتحويل منه أو إليه. أضف حساباً من صفحة المحاسبة أولاً.",
+  ],
+  BankTransferAccountsUnavailable: [
+    "The accounts could not be loaded. Close this window and try again.",
+    "تعذّر تحميل الحسابات. أغلق هذه النافذة وحاول مرة أخرى.",
+  ],
   BankTransferDate: ["Transfer date", "تاريخ التحويل"],
   BankTransferReference: ["Confirmation reference", "مرجع التأكيد"],
   BankTransferEvidenceHelp: [
     "Enter a transfer that has already been confirmed. Cash transfers require a settled drawer.",
     "سجّل تحويلاً تم تأكيده بالفعل. تتطلب التحويلات النقدية صندوقاً تمت تسويته.",
+  ],
+  BankTransferRepeat: [
+    "Sent before but not confirmed. Recording again won't duplicate it. For a new transfer, change the reference.",
+    "سبق إرسال هذا التحويل ولم يتأكد. إعادة تسجيله لن تكرّره. لتحويل جديد، غيّر المرجع.",
   ],
   BankTransferCurrencyMismatch: ["Choose two accounts in the same currency.", "اختر حسابين بالعملة نفسها."],
   BankTransferRecorded: ["Transfer recorded.", "تم تسجيل التحويل."],

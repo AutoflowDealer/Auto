@@ -67,7 +67,8 @@ test("seeds one cash and one financed deal whose public read-backs are the ADR f
   const seeded = await seedE2EDeals({ primary, approver, orgId, now: () => Date.now() });
 
   expect(seeded.cash.path).toBe(`/${orgId}/sales/${seeded.cash.saleId}/deal`);
-  expect(seeded.financed.path).toBe(`/${orgId}/applications/${seeded.financed.applicationId}/deal`);
+  // A finalized application only redirects, so the page is the sale's.
+  expect(seeded.financed.path).toBe(`/${orgId}/sales/${seeded.financed.saleId}/deal`);
   expect(seeded.confirmed).toEqual({
     currency: "JOD",
     cash: { salePriceMinor: 12500000, netProfitMinor: 2400000, customerOutstandingMinor: 0 },
@@ -112,7 +113,17 @@ test("without a recorded commission the deal page withholds net profit and the s
   const skipCommission: Call = async (kind, name, args) =>
     name === "sales:setCommissionAmount" ? null : primary(kind, name, args);
   await expect(seedE2EDeals({ primary: skipCommission, approver, orgId, now: () => Date.now() }))
-    .rejects.toThrow('cash deal page net profit [available, amountMinor, reason]: expected [true,2400000,null], got [false,null,"CommissionsPending"]');
+    .rejects.toThrow("cash deal page net profit [available, amountMinor, reason] is not as expected");
+}, 60000);
+
+test("a mismatch names the check and prints nothing the backend returned", async () => {
+  const { orgId, primary, approver } = await deployment();
+  const corrupted = tap(primary, (_kind, name, result) => name === "sales:dealCockpit"
+    ? { ...(result as object), money: { managementNetProfit: { available: false, reason: "canary-backend-text" } } }
+    : undefined);
+  const error = await seedE2EDeals({ primary: corrupted, approver, orgId, now: () => Date.now() })
+    .then(() => new Error("the run did not fail"), (reason: Error) => reason);
+  expect(error.message).toBe("cash deal page net profit [available, amountMinor, reason] is not as expected");
 }, 60000);
 
 /**
@@ -125,41 +136,41 @@ test.each<[string, string, (result: any) => unknown, string]>([
     "VEHICLE_ACQUIRED journal lines"],
   ["an extra journal entry", "accountingLedger:listJournalEntries",
     (result) => result.page.length === 0 ? undefined : { ...result, page: [...result.page, { _id: "extra-entry" }] },
-    "journal entries: expected"],
+    "journal entries is not as expected"],
   ["a trial balance row", "accountingReports:trialBalance",
     (result) => ({ ...result, rows: result.rows.slice(1) }),
     "trial balance rows"],
   ["gross profit instead of net", "sales:dealCockpit",
     (result) => ({ ...result, money: { ...result.money, managementNetProfit: { available: true, amountMinor: 2500000 } } }),
-    "expected [true,2400000,null], got [true,2500000,null]"],
+    "cash deal page net profit [available, amountMinor, reason] is not as expected"],
   ["cross-wired deal profits", "dealOverview:financedDealOverview",
     (result) => ({ ...result, financialSummary: { ...result.financialSummary, profit: { available: true, amountMinor: 2400000 } } }),
-    "financed deal page net profit [available, amountMinor, reason]: expected [true,3750000,null], got [true,2400000,null]"],
+    "financed deal page net profit [available, amountMinor, reason] is not as expected"],
   ["a missing financed profit", "dealOverview:financedDealOverview",
     (result) => ({ ...result, financialSummary: null }),
-    "expected [true,3750000,null], got [null,null,null]"],
+    "financed deal page net profit [available, amountMinor, reason] is not as expected"],
   ["an extra accounting event", "accountingLedger:listAccountingEvents",
-    (result) => [...result, { eventType: "EXTRA", sourceId: "x" }], "accounting events: expected"],
+    (result) => [...result, { eventType: "EXTRA", sourceId: "x" }], "accounting events is not as expected"],
   ["an unposted accounting event", "accountingLedger:listAccountingEvents",
     (result) => result.map((event: object) => ({ ...event, status: "PENDING" })),
-    'status: expected "POSTED", got "PENDING"'],
+    "VEHICLE_ACQUIRED status is not as expected"],
   ["a truncated journal listing", "accountingLedger:listJournalEntries",
     (result) => result.page.length === 0 ? undefined : { ...result, isDone: false },
-    "journal entry listing is complete: expected true, got false"],
+    "journal entry listing completeness is not as expected"],
   ["an unbalanced trial balance", "accountingReports:trialBalance",
-    (result) => ({ ...result, isBalanced: false }), "trial balance is balanced: expected true, got false"],
+    (result) => ({ ...result, isBalanced: false }), "trial balance balanced flag is not as expected"],
   ["wrong total debits", "accountingReports:trialBalance",
-    (result) => ({ ...result, totalDebits: 1 }), "trial balance total debits: expected 94850000, got 1"],
+    (result) => ({ ...result, totalDebits: 1 }), "trial balance total debits is not as expected"],
   ["wrong total credits", "accountingReports:trialBalance",
-    (result) => ({ ...result, totalCredits: 1 }), "trial balance total credits: expected 94850000, got 1"],
+    (result) => ({ ...result, totalCredits: 1 }), "trial balance total credits is not as expected"],
   ["a wrong outstanding balance", "subledger:getReceivableBalance",
     (result) => ({ ...result, outstandingMinor: 1 }), "receivable documents"],
   ["an application that is not closed", "applications:get",
-    (result) => ({ ...result, status: "APPROVED" }), 'financed application status: expected "CLOSED", got "APPROVED"'],
+    (result) => ({ ...result, status: "APPROVED" }), "financed application status is not as expected"],
   ["an application linked to another sale", "applications:get",
     (result) => ({ ...result, finalizedSaleId: "other-sale" }), "financed application sale"],
   ["an unreadable journal entry","accountingLedger:getJournalEntry", () => null, "VEHICLE_ACQUIRED journal lines"],
-  ["an unreadable currency", "orgSettings:get", () => null, 'organization currency: expected "JOD", got undefined'],
+  ["an unreadable currency", "orgSettings:get", () => null, "organization currency is not JOD"],
   ["a seat with no user id", "users:getMe", () => ({}), "The primary seat has no user id."],
   ["no active eligibility status", "orgCustomerStatuses:list", () => [], "No active customer eligibility status exists."],
   ["an unrecorded zero fee", "financeDealCosts:listDealCosts", () => ({ fees: [] }), "The recorded zero fee was not read back."],
@@ -181,7 +192,7 @@ test("a run that crosses the UTC month is refused", async () => {
     if (name === "dealOverview:financedDealOverview") vi.setSystemTime(Date.UTC(2027, 0, 1));
   });
   await expect(seedE2EDeals({ primary: crossing, approver, orgId, now: () => Date.now() }))
-    .rejects.toThrow("UTC accounting month changed during the run");
+    .rejects.toThrow("UTC accounting month at the end of the run is not as expected");
 }, 60000);
 
 test("a command that fails at financed settlement leaves a partial deal, and a rerun refuses", async () => {

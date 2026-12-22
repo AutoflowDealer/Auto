@@ -69,6 +69,13 @@ const { queryResults, replace } = stubs;
 
 import { DealCockpit } from "./DealCockpit";
 import { SaleDealCockpit } from "./SaleDealCockpit";
+import {
+  SIGNED_IN_ROLES,
+  forbiddenMoney,
+  readDealFacts,
+  readMoneyFacts,
+} from "../../../scripts/bombadil/signedInRules";
+import { parseDeals } from "../../../scripts/bombadil/signedInVerdict.mjs";
 
 const ORG = "org1" as Id<"organizations">;
 const SALE = "sale1" as Id<"sales">;
@@ -297,6 +304,48 @@ describe("the application URL hands a finalized deal to the sale", () => {
     expect(screen.getAllByText("ProfitEstimatedAwaitingSettlement").length).toBeGreaterThan(0);
   });
 
+  /**
+   * SCRUM-1178: the signed-in explorer starts on the page the deal seed wrote and
+   * reads these facts off it. The seed finalizes its financed deal, so only the
+   * sale page of that deal ever loads.
+   */
+  describe("the seeded financed deal", () => {
+    const seededPath = `/${ORG}/sales/${SALE}/deal`;
+
+    function finalizedDeal() {
+      queryResults.set("sales:dealCockpit", cashDeal({ financingApplicationId: APP, money: null }));
+      queryResults.set("dealWorkspace:financedDealCockpit", financedDeal({ saleId: SALE, canonicalSaleId: SALE }));
+      queryResults.set("dealOverview:financedDealOverview", financedOverview());
+    }
+
+    test("the application URL never loads the deal and redirects to the sale page", () => {
+      finalizedDeal();
+      render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+      expect(readDealFacts(document)).toEqual({ loaded: false, overviewLoading: false, netProfitFigures: 0 });
+      expect(replace).toHaveBeenCalledWith(seededPath);
+    });
+
+    test("the page the explorer accepts from the deals file loads with a net profit figure", () => {
+      finalizedDeal();
+      const deals = parseDeals(
+        JSON.stringify({
+          orgId: ORG,
+          cash: { saleId: "cash1", path: `/${ORG}/sales/cash1/deal` },
+          financed: { applicationId: APP, saleId: SALE, path: seededPath },
+        }),
+        ORG,
+      );
+      expect(deals).toHaveProperty("financed", seededPath);
+
+      render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
+
+      const facts = readDealFacts(document);
+      expect(facts.loaded).toBe(true);
+      expect(facts.netProfitFigures).toBeGreaterThan(0);
+    });
+  });
+
   test("a deal still loading is not redirected on absent evidence", () => {
     // `useQuery` returns undefined while in flight. Redirecting here would send
     // the operator away from a deal that may have no sale at all.
@@ -305,5 +354,60 @@ describe("the application URL hands a finalized deal to the sale", () => {
     render(<DealCockpit orgId={ORG} applicationId={APP} />);
 
     expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * SCRUM-1178: a cash sale page has no financial overview; its net profit is only
+ * the headline. The explorer's facts must be read off that page as it renders.
+ */
+describe("the signed-in explorer's facts on a cash sale page", () => {
+  /** `money.managementNetProfit` as `sales.dealCockpit` serves it to a caller who may see it. */
+  const served = {
+    available: true,
+    basis: "MANAGEMENT_NET",
+    amountMinor: 3_000 * SCALE,
+    currency: "JOD",
+    lines: [{ key: "SALE_PRICE", sign: 1, amountMinor: 20_000 * SCALE }],
+    postable: false,
+  };
+
+  function renderCashSale(managementNetProfit: Record<string, unknown>) {
+    const money = (cashDeal() as { money: Record<string, unknown> }).money;
+    queryResults.set("sales:dealCockpit", cashDeal({ money: { ...money, managementNetProfit } }));
+    render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
+  }
+
+  const flaggedRoles = () =>
+    SIGNED_IN_ROLES.filter((role) => forbiddenMoney(role, readMoneyFacts(document)).length > 0);
+
+  test("a rendered net profit is one figure", () => {
+    renderCashSale(served);
+
+    expect(readDealFacts(document)).toEqual({ loaded: true, overviewLoading: false, netProfitFigures: 1 });
+  });
+
+  test("a rendered net profit is forbidden to exactly the roles the server withholds it from", () => {
+    renderCashSale(served);
+
+    expect(flaggedRoles()).toEqual(["MANAGER", "SALES", "RECEPTION"]);
+  });
+
+  test.each(["CostAccessRequired", "CommissionAccessRequired"])(
+    "a net profit withheld as %s is no figure and flags nobody",
+    (reason) => {
+      renderCashSale({ available: false, reason });
+
+      expect(readDealFacts(document)).toEqual({ loaded: true, overviewLoading: false, netProfitFigures: 0 });
+      expect(flaggedRoles()).toEqual([]);
+    },
+  );
+
+  test("a caller served no money at all gets no figure and nothing is flagged", () => {
+    queryResults.set("sales:dealCockpit", cashDeal({ money: null }));
+    render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
+
+    expect(readDealFacts(document)).toEqual({ loaded: true, overviewLoading: false, netProfitFigures: 0 });
+    expect(flaggedRoles()).toEqual([]);
   });
 });

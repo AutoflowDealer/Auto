@@ -939,3 +939,11 @@ The owner directed this change in Jira SCRUM-1067 (ruling 2026-11-30, comment 26
 // exact candidate with the existing independent review seats.
 // Previous postimage: 18635 bytes, sha256 b02d35ea76b40397707a53d0042da52dd70ce55818c7203c5c3e522278254a60.
 ~~~~
+
+## convex/domains/deal/financeReceipt.ts
+
+~~~~text
+// SCRUM-31 RENEWAL 2026-12-22: the disbursement-confirmed manager notice no longer passes the amount (its recipients
+// need not hold view:finance). No posting, guard or write changed. Recheck on the exact candidate with the review seats.
+// Previous postimage: 16885 bytes, sha256 47b990fba7f2c4232d98c85c3686dbb2cabddaf18b4a802bfe1cc165fbe17cfd.
+~~~~

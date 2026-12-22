@@ -2399,3 +2399,17 @@ Owner ruling 2026-12-01: custody on a cancelled deal never left the cash box ([S
 | Declared `cashNoCostCloseout` refuses | `convex/scrum1076Deal6Correction.refusals.test.ts`, `a cashNoCostCloseout declaration refuses and the plan says so (M1)` |
 
 The records cite `SCRUM-1019#c26519` (digested text: the ruling paragraph of the comment, from `[Claude Update]` to `did not leave cash.`) and `SCRUM-1076#description` (digested text: its first paragraph). Harness evidence only (convex-test): no production run, no real-backend rehearsal, no review seat.
+
+## SCRUM-728 / SCRUM-31: finance amounts and raw outbox rows (2026-12-22)
+
+All tests in `convex/financeReadLimits.scrum728.test.ts`. Design: `docs/adr/2026-12-22-scrum526-role-limited-reads.md`.
+
+| Cell | Required result | Bound test |
+| --- | --- | --- |
+| `listPending` with `view:finance` and `view:cost_price`, without `manage:finance` | refused in every status branch | `status=%s is refused without manage:finance` |
+| `listPending` as owner or accountant (positive control) | the named fields and nothing else | `%s is served the named fields and nothing else` |
+| Disbursement notice to a `manage:users` holder | delivered, no amount stored or served | `%s is still told, and no amount is stored or served` |
+| Stored legacy amount read by a role that may not see it | cut in `list` and `listPage` | `a finance cheque notice is cut for a manager and served to a finance role` |
+| Amount on write, per type and role | served only to the permitted roles, on every channel | `the amount rule on write` |
+
+Harness evidence only (convex-test): no production or browser certification.

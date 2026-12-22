@@ -63,6 +63,7 @@ import { reinstateDirectDepositHold } from "./utils/commitmentWriters";
 import { checkPostingAllowed } from "./accountingPeriods";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
+import { outboxListRow } from "./utils/roleLimitedFields";
 import { requireFeature } from "./subscriptions";
 
 export {
@@ -2156,21 +2157,18 @@ export const listPending = query({
     limit: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE, PERMISSIONS.VIEW_COST_PRICE]);
+    // SCRUM-728: payload and raw error text are for finance managers who may also read cost.
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_FINANCE, PERMISSIONS.VIEW_COST_PRICE, PERMISSIONS.MANAGE_FINANCE]);
     await requireFeature(ctx, args.orgId, "accounting");
-    const limit = Math.min(args.limit ?? 50, 200);
-    if (args.status) {
-      return ctx.db
-        .query("pendingAccountingEvents")
-        .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", args.status!))
-        .order("desc")
-        .take(limit);
-    }
-    return ctx.db
+    const rows = await ctx.db
       .query("pendingAccountingEvents")
-      .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId))
+      .withIndex("by_org_status", (q) => {
+        const org = q.eq("orgId", args.orgId);
+        return args.status ? org.eq("status", args.status) : org;
+      })
       .order("desc")
-      .take(limit);
+      .take(Math.min(args.limit ?? 50, 200));
+    return rows.map(outboxListRow);
   },
 });
 
