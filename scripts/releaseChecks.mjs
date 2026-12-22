@@ -28,14 +28,15 @@ const TRUSTED_REHEARSAL_WORKFLOW = ".github/workflows/trusted-accounting-rehears
 
 /**
  * Drops a check run that was read twice. The list is newest first (measured, not documented), so a run created between
- * two page requests pushes the last row of one page onto the next. Only an exact repeat is dropped. A changed state
- * under one id, a second id, and rows without an id all stay, so the guard still refuses them as ambiguous.
+ * two page requests pushes the last row of one page onto the next. A row is a repeat only when its id and every field
+ * this file decides on (name, app slug, check suite, details_url, status, conclusion) match an earlier row. A change in
+ * any of them under one id, a second id, and rows without an id all stay.
  */
 function withoutRepeats(runs) {
   const seen = new Set();
   return runs.filter((run) => {
     if (!Number.isSafeInteger(run.id) || run.id <= 0) return true;
-    const identity = JSON.stringify([run.id, run.name, run.app?.slug, run.check_suite?.id, run.status, run.conclusion]);
+    const identity = JSON.stringify([run.id, run.name, run.app?.slug, run.check_suite?.id, run.details_url, run.status, run.conclusion]);
     if (seen.has(identity)) return false;
     seen.add(identity);
     return true;
