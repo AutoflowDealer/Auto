@@ -198,6 +198,7 @@ function financedDirectDeal(): FinancedDealCockpitData {
     chequeNeedsCorrection: false,
     chequeNeedsAccountingReview: false,
     chequeFaceAttested: false,
+    fcCheque: { live: { kind: "NONE" } },
     supplierSettlementRouteRequired: false,
     economicsRecorded: true,
     economicsStamp: "fixture-economics-stamp",

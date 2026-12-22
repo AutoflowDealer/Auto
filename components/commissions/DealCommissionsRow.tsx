@@ -8,6 +8,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
+import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 
 type Translate = (key: string) => string;
 
@@ -21,19 +22,25 @@ type Translate = (key: string) => string;
  * `profitMinor` is the final server management net, already after commissions.
  * Read it unchanged; subtracting this row's total again would charge pay twice.
  */
-export function DealCommissionsRow({
-  orgId,
-  saleId,
-  profitMinor,
-  money,
-  t,
-}: Readonly<{
+export function DealCommissionsRow(props: RowProps) {
+  // SCRUM-1199: a failed read stays inside this row; the rest of the deal page works on.
+  return (
+    <MoneySurfaceErrorBoundary key={`${props.orgId}:${props.saleId}`}
+      fallback={<p role="alert" className="text-sm text-destructive">{props.t("DealCommissionsLoadFailed")}</p>}>
+      <DealCommissionsRead {...props} />
+    </MoneySurfaceErrorBoundary>
+  );
+}
+
+type RowProps = Readonly<{
   orgId: Id<"organizations"> | undefined;
   saleId: Id<"sales"> | null | undefined;
   profitMinor: number | null;
   money: (minor: number) => string;
   t: Translate;
-}>) {
+}>;
+
+function DealCommissionsRead({ orgId, saleId, profitMinor, money, t }: RowProps) {
   const { hasPermission, isLoading } = usePermissions();
   const canView = !isLoading && hasPermission(PERMISSIONS.VIEW_COMMISSIONS);
   const view = useQuery(

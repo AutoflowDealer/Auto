@@ -33,7 +33,7 @@ export async function readCockpitWorkflow(
   // SCRUM-447 D0/D6: the LIVE finance-company cheque(s) for this deal. A cheque
   // registered as the payment method counts as "registered" only while a live
   // row exists — a retired (returned/cancelled/replaced) one does not.
-  const linkedCheques = await chequesForApplication(ctx, app._id);
+  const linkedCheques = await chequesForApplication(ctx, app.orgId, app._id);
   const liveFcCheques = linkedCheques.filter(isLiveFcCheque);
   const chequeMethodRegistered = app.expectedPaymentMethod === "CHEQUE";
   const chequeFaceUnrecorded =

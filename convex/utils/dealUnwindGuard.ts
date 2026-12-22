@@ -91,7 +91,7 @@ export async function paidDealReversalRoute(
   ctx: QueryCtx,
   app: Doc<"financeApplications">
 ): Promise<PaidDealReversalRoute> {
-  const cheques = await chequesForApplication(ctx, app._id);
+  const cheques = await chequesForApplication(ctx, app.orgId, app._id);
   if (
     app.expectedPaymentMethod === "CHEQUE" ||
     cheques.some(

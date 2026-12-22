@@ -18,6 +18,13 @@ export function CostsTotals({
   money: (minor: number, currency: string) => string;
   t: (key: string) => string;
 }>) {
+  // SCRUM-1199: the expected total and the difference cover the company's fee list only, which may
+  // or may not contain the execution fee. Its recorded actual is in the actual total either way.
+  const fee = costs.executionFee ?? null;
+  const noCompanyList =
+    fee !== null && fee.expectedMinor !== null &&
+    expected?.expectedTotalMinor === null && expected.expectedTotalReason === null;
+  const listOnly = fee !== null && typeof expected?.expectedTotalMinor === "number";
   return costs.summary === null ? (
     <p
       className="text-xs text-amber-700 dark:text-amber-400"
@@ -51,13 +58,24 @@ export function CostsTotals({
           {t("CostsExpectedTotal")}
         </dt>
         <dd className="font-medium">
-          <ExpectedTotal
-            expected={expected}
-            estimatedTotalMinor={costs.summary.estimatedTotalMinor}
-            denominationCode={denomination.code}
-            money={money}
-            t={t}
-          />
+          {noCompanyList ? (
+            <span className="font-normal text-muted-foreground">
+              {t("CostsExpectedNoCompanyList")}
+            </span>
+          ) : (
+            <ExpectedTotal
+              expected={expected}
+              estimatedTotalMinor={costs.summary.estimatedTotalMinor}
+              denominationCode={denomination.code}
+              money={money}
+              t={t}
+            />
+          )}
+          {listOnly && (
+            <span className="block text-xs font-normal text-muted-foreground">
+              {t("CostsExpectedCompanyListOnly")}
+            </span>
+          )}
         </dd>
       </div>
       <div>
@@ -81,7 +99,7 @@ export function CostsTotals({
                 {money(expected.differenceMinor, expected.currency)}
               </bdi>
               <span className="ms-1.5 text-xs font-normal text-muted-foreground">
-                {t("CostsDifferenceNote")}
+                {t(fee?.boundFeeId ? "CostsDifferenceExecutionFeeNote" : "CostsDifferenceNote")}
               </span>
             </dd>
           </div>

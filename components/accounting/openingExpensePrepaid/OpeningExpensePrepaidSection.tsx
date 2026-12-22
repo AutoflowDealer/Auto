@@ -200,7 +200,7 @@ function ApprovedCorrection({ view, format }: Readonly<{ view: ExpensePrepaidVie
       <StatusBadge status="APPROVED" />
       <CorrectionFigures view={view} format={format} />
       <dl className="grid max-w-md grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
-        <Figure label={t("ExpPrepaidJournal")} value={<span dir="ltr" className="break-all font-mono text-xs">{view?.journalEntryId ? String(view.journalEntryId) : "—"}</span>} />
+        <Figure label={t("ExpPrepaidJournal")} value={view?.journalEntryId ? t("JournalPostedSeeLedger") : "—"} />
       </dl>
       {months.length > 0 && (
         <details className="text-sm">
