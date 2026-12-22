@@ -6,12 +6,13 @@ import { z } from "zod";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { mainNavigation, navPlacementOf, settingsNavigation } from "../../lib/navigation";
+import { mainNavigation, settingsEntry, settingsNavigation } from "../../lib/navigation";
 import { USER_AUTH_FILE, authenticatedConvexClient, testDataSuffix } from "../utils";
 import { newContainedContext } from "../containedContext";
 import { probe, TENANT_REFUSAL } from "../../scripts/intelligence/browserSwarmBoundaryOracle";
 import { dismissAuditNavigation, requireReadyScreen } from "./readiness";
-import { SCREEN_AUDIT_ROUTES as routes, ROLE_ROUTE_GUARDS as routePermissions, ROLE_ROUTE_ANY_GUARDS as routeAnyPermissions, auditDestination } from "../fixtures/screenAuditRoutes";
+import { checkSettingsPage, checkSideBar } from "./sidebar";
+import { SCREEN_AUDIT_ROUTES as routes, ROLE_ROUTE_GUARDS as routePermissions, ROLE_ROUTE_ANY_GUARDS as routeAnyPermissions, auditDestination, isOwnerOnlyAuditRoute } from "../fixtures/screenAuditRoutes";
 import { servedDeployments } from "../scenarios/formExplorer/attestedPreview";
 
 async function attachPublicEvidence(testInfo: TestInfo, name: "role-cell.json" | "tenant-boundary.json", evidence: unknown) {
@@ -27,7 +28,7 @@ const viewports = [
 let attestation: Attestation;
 
 test.beforeAll(() => {
-  for (const item of navigation) {
+  for (const item of [...navigation, settingsEntry]) {
     expect(routes as readonly string[], `navigation route ${item.href} must have an audit cell`).toContain(item.href.slice(1));
   }
   attestation = readHuntAttestation();
@@ -98,7 +99,7 @@ for (const locale of ["en", "ar"] as const) {
         const destination = auditDestination(route, membership.roleName);
         const requestedPath = `/${orgId}/${route}`;
         const expectedPath = `/${orgId}/${destination}`;
-        const allowed = destination.startsWith("settings/") ? attestation.approver.isSystemOwnerRole
+        const allowed = isOwnerOnlyAuditRoute(destination) ? attestation.approver.isSystemOwnerRole
           : (routePermissions[destination] ?? []).every((permission) => membership.permissions.includes(permission)) &&
             (routeAnyPermissions[destination] === undefined || routeAnyPermissions[destination].some((permission) => membership.permissions.includes(permission)));
         const denied = page.getByRole("heading", { name: locale === "ar" ? "الوصول غير مسموح" : "Access Not Allowed", exact: true });
@@ -122,21 +123,11 @@ for (const locale of ["en", "ar"] as const) {
         if (viewport.name === "phone") {
           await page.getByRole("button", { name: locale === "ar" ? "تبديل قائمة التنقل" : "Toggle navigation menu", exact: true }).click();
         }
-        // Settings is a collapsed disclosure by default; open it so its links are visible.
-        for (const closed of await page.locator('nav button[aria-expanded="false"]:visible').all()) await closed.click();
-        for (const item of navigation) {
-          const visible = item.ownerOnly ? attestation.approver.isSystemOwnerRole
-            : item.anyPermission ? item.anyPermission.some((permission) => membership.permissions.includes(permission))
-              : !item.permission || membership.permissions.includes(item.permission);
-          const placement = navPlacementOf(item);
-          if (placement === "header") continue; // checked through the bell above
-          // Billing is the plan card in the sidebar footer (outside the nav landmark).
-          const scope = placement === "footer" ? '[data-nav-surface="plan-card"]' : "nav";
-          const link = page.locator(`${scope} a[href="/${orgId}${item.href}"]:visible`);
-          if (visible) await expect(link.first()).toBeVisible();
-          else await expect(link).toHaveCount(0);
-        }
+        const seat = { orgId, isOwner: attestation.approver.isSystemOwnerRole, permissions: membership.permissions };
+        const settingsBehindRow = await checkSideBar(page, navigation, seat);
         if (viewport.name === "phone") await dismissAuditNavigation(page);
+        // Once per role, language and size.
+        if (route === "settings") await checkSettingsPage(page, navigation, seat, { locale, settingsBehindRow, sockets });
         expect(servedDeployments(sockets)).toContain(expectedDeployment);
         expect(servedDeployments(sockets).filter((deployment) => deployment !== expectedDeployment)).toEqual([]);
         expect(errors).toEqual([]);

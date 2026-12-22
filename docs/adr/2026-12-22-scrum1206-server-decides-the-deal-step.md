@@ -28,6 +28,8 @@ through `readCockpitWorkflow` and never derives a stage of its own. The four ste
 its stages. "Finished" means that no stage is outstanding, not that the status is `CLOSED`. A sale cancelled from the
 sales side is stopped, as it is there.
 
+On a cash deal the rail has no approval stage, so the query reads the recorded status for it.
+
 ### One check per command
 
 The refusals a command makes from recorded state move into an ordered generator beside it. Each entry has a code and the
@@ -46,6 +48,10 @@ Closing readiness is not the whole close. `finalizeDeal` also refuses on the sup
 the expected payment, the live cheque, the quote, the papers and cost access. The close therefore gets its own generator
 from `finalizeDeal`, which calls the readiness evaluator as one of its entries.
 
+A status change has three groups, because the permission checks sit between them: the transition itself, the rejection,
+and the approval. The rule on approving one's own deal belongs to the approval group, since it depends on the person and
+the recorded deal, not only on a permission.
+
 ### What the query returns
 
 - `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`
@@ -61,16 +67,13 @@ The query returns no amount, name, reference or free text.
 
 ## Who may do what
 
-Reading needs `view:sales` and ownership by the caller's organisation, as the deal page does today. That is not enough
-for every fact. Closing readiness and the payment owed to the finance company need `view:finance_applications` today,
-and first-payment evidence needs `view:finance`. A caller learns a refusal code when one of two things is true: they hold the
-read permission for that evidence today, or they hold the permission for the command itself, because the command already
-tells them the same code when they try it. Anyone else gets one general wait that is the same whatever the finance facts
-are.
+Reading needs `view:sales` and ownership by the caller's organisation, as the deal page does today. In this query a
+refusal code is shown only to someone who holds the command's permission, because the command already tells them the
+same code when they try it. Anyone else gets one fixed wait, and no refusal is evaluated for them, because a partial
+list of only the codes they may read elsewhere would let the hidden refusals be inferred.
 
-A caller without the command's permission gets `WAIT` with the kind of work it is, not a role name, because roles are
-customisable. The rules on the deal's own salesperson, on the second person and on impersonated sessions come from each
-command.
+That wait names the kind of work, not a role name, because roles are customisable. The rules on the deal's own
+salesperson, on the second person and on impersonated sessions come from each command.
 
 ## Time and limits
 
@@ -79,6 +82,18 @@ the current day as an argument and the answer is recomputed when it changes. The
 judgement. Recorded times are returned, not "days ago".
 
 Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is read only for the step the deal has reached.
+`UNKNOWN` is shown only to a person who may perform the step's command; for handover, a person who may hand over.
+
+## Limits of the query today
+
+- The day the page passes must be the organisation's day, with a refresh just after its midnight. Settle this before
+  delivery step 6.
+- A failure to read the stages themselves fails the query, as `dealCockpit` does. The page's error boundary handles it.
+- Paperwork required after approval keeps the deal on the document step, so the query answers `NOT_COVERED` although the
+  handover command would accept.
+- When the cash terms cannot be worked out on a cash deal, or on a deal whose mode is unknown, the handover command still
+  accepts it. The query answers `UNKNOWN`, which is stricter than the command, until the command's check covers it
+  (SCRUM-1214).
 
 ## Delivery, one PR each
 
@@ -91,13 +106,15 @@ Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is re
 6. The new page, once 1 to 5 are deployed.
 
 The current page keeps its own rules until step 6. Old sales without an application keep their own page. Employee
-custody is not offered as an action; a deal with open custody still reports the blocker the command raises.
+custody is not offered as an action. A deal with open custody still reports the blocker the command raises.
 
 ## Changes to the approved screens
 
 - "Sent to accounting" is not something the system records. The screen shows the wait for the accountant without a send
   button.
-- The end of a reversal is one command, so returning the money, the car and the customer's payment is one step.
+- If the customer's payment was sent on to the finance company, getting it back is its own reversal step and comes first
+  (`recordDealUnwindForwardReturn`). The end of a reversal is one command (`finishDealUnwind`), so returning the
+  finance company's money, taking the car back and settling the customer's payment is one step.
 - "Money must be returned before this correction" is the command's answer in the dialog, not a state of the deal.
 
 ## How it is proven

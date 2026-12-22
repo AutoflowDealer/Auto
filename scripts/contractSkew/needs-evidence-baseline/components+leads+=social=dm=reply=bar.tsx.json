@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/leads/SocialDmReplyBar.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/leads/SocialDmReplyBar.tsx",
+      "callSiteId": "components/leads/SocialDmReplyBar.tsx:107:15",
+      "functionId": "facebookEngagement:sendFacebookDirectMessage",
+      "contractPath": "aiDraftId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "2b66a9db032c50cf",
+      "multiplicity": 1,
+      "rationale": "New with AI reply drafts: aiDraftId is the id requestDraft returned and is sent only while the box holds draft text, so optional v.id(\"aiDrafts\") is satisfied.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends originDraftId: requestDraft result.draftId, spread only when set; source components/leads/SocialDmReplyBar.tsx:102; The id comes from the server mutation (line 447) and is typed DraftId; key omitted when null.; evidence-blobs [[\"components/leads/SocialDmReplyBar.tsx\",\"8b0389234bad6170e39f23bb96f7c38c31e6fda1\"],[\"convex/facebookEngagement.ts\",\"d38f139efe0bf93ce20ca9509f4a10066330db86\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/leads/SocialDmReplyBar.tsx",
+      "callSiteId": "components/leads/SocialDmReplyBar.tsx:109:15",
+      "functionId": "instagramEngagement:sendInstagramDirectMessage",
+      "contractPath": "aiDraftId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "2b66a9db032c50cf",
+      "multiplicity": 1,
+      "rationale": "New with AI reply drafts: the Instagram send carries the same server-issued draft id, omitted when there is none.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends same originDraftId, Instagram branch; source components/leads/SocialDmReplyBar.tsx:102; Server-issued draft id or key omitted.; evidence-blobs [[\"components/leads/SocialDmReplyBar.tsx\",\"8b0389234bad6170e39f23bb96f7c38c31e6fda1\"],[\"convex/instagramEngagement.ts\",\"cfb172d92e6df0b6a31c63c75d14bda096bed07e\"]]"
+    }
+  ]
+}

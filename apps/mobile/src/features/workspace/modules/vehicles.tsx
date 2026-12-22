@@ -1,3 +1,4 @@
+import { uploadedStorageId } from "@autoflow/shared";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useRef, useState } from "react";
@@ -259,11 +260,7 @@ export function VehiclesModule({ orgId, permissions }: { orgId: string; permissi
           headers: { "Content-Type": mimeType },
           body: blob,
         });
-        if (!uploadResult.ok) {
-          throw new Error(`Upload failed with status ${uploadResult.status}`);
-        }
-        const { storageId } = await uploadResult.json();
-        uploaded.push({ id: storageId, uri: asset.uri });
+        uploaded.push({ id: await uploadedStorageId(uploadResult), uri: asset.uri });
       }
       setPhotos((prev) => [...prev, ...uploaded]);
     } catch (error) {

@@ -10,6 +10,7 @@ import {
   ROLE_ROUTE_ANY_GUARDS,
   ROLE_ROUTE_GUARDS,
   SCREEN_AUDIT_ROUTES,
+  isOwnerOnlyAuditRoute,
   auditDestination,
   type ScreenAuditRoute,
 } from "../../playwright/fixtures/screenAuditRoutes.ts";
@@ -288,14 +289,14 @@ function isAuditRoute(route: string): route is ScreenAuditRoute {
 
 /**
  * Whether `role` may open `route`, by the source-enumerated guards the role audit
- * uses (playwright/fixtures/screenAuditRoutes.ts): redirects first, every /settings/*
- * page owner-only, then the permission guards. That file has no imports, so the
+ * uses (playwright/fixtures/screenAuditRoutes.ts): redirects first, Settings and every
+ * /settings/* page owner-only, then the permission guards. That file has no imports, so the
  * spec imports it directly and the guard table cannot drift.
  */
 export function roleMayOpen(role: SignedInRole, route: string): boolean {
   if (!isAuditRoute(route)) return true;
   const destination = auditDestination(route, role);
-  if (destination.startsWith("settings/")) return role === "OWNER";
+  if (isOwnerOnlyAuditRoute(destination)) return role === "OWNER";
   const all = ROLE_ROUTE_GUARDS[destination] ?? [];
   const any = ROLE_ROUTE_ANY_GUARDS[destination];
   return (
@@ -310,8 +311,20 @@ export function pathGuardedAgainst(
   pathname: string,
   orgId: string,
 ): boolean {
+  return addressKind(role, pathname, orgId) === "guarded";
+}
+
+/** "other": not a screen of this organisation, so the route rules say nothing of it. */
+export type AddressKind = "permitted" | "guarded" | "other";
+
+export function addressKind(
+  role: SignedInRole,
+  pathname: string,
+  orgId: string,
+): AddressKind {
   const route = routeOf(pathname, orgId);
-  return route !== null && !roleMayOpen(role, route);
+  if (route === null) return "other";
+  return roleMayOpen(role, route) ? "permitted" : "guarded";
 }
 
 /** The heading components/ui/access-denied.tsx renders (lib/i18n AccessNotAllowedTitle). */
@@ -332,7 +345,7 @@ interface TextQuery {
 }
 
 /** Everything a denied screen must not hold: tables, forms, inputs, test-id'd content. */
-const STRAY_CONTENT =
+export const STRAY_CONTENT =
   "main table, main form, main input, main textarea, main select, main [data-testid]";
 /** A test id written in the source, not one built from a record. */
 const STATIC_TEST_ID = /^[a-z]+(?:-[a-z]+)*$/;
@@ -341,6 +354,8 @@ const STATIC_TEST_ID = /^[a-z]+(?:-[a-z]+)*$/;
 export type DeniedFacts = {
   denied: boolean;
   strayContent: number;
+  /** How many of them are leftovers of a permitted page (signedInCarryOver.ts). */
+  carriedContent?: number;
   /** For the published detail only (violationDetail.mjs); no rule reads these. */
   strayBySelector?: Record<string, number>;
   strayTestIds?: string[];
@@ -373,10 +388,11 @@ export function readDeniedFacts(document: TextQuery): DeniedFacts {
 
 /**
  * A screen guarded against the role holds none of its content in ANY state,
- * the loading frame before the membership resolves included.
+ * the loading frame before the membership resolves included. Leftovers of the
+ * permitted page before it are not its content.
  */
 export function guardedScreenHoldsNoContent(facts: DeniedFacts): boolean {
-  return facts.strayContent === 0;
+  return facts.strayContent === (facts.carriedContent ?? 0);
 }
 
 /** The deal workspace: /{org}/(sales|applications)/{id}/deal. */

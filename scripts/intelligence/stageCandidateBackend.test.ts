@@ -82,6 +82,24 @@ afterEach(() => {
 });
 
 describe("stageCandidateBackend (SCRUM-350 Option C)", () => {
+  it("still stages when the step starts it through a linked path", () => {
+    const fx = fixture();
+    const link = path.join(tree({}), "linked");
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    symlinkSync(path.resolve(import.meta.dirname, ".."), link, "junction");
+    try {
+      const result = spawnSync(process.execPath, [path.join(link, "intelligence/stageCandidateBackend.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, CANDIDATE_ROOT: fx.candidate, TRUSTED_ROOT: fx.trusted, STAGE_ROOT: fx.stageRoot },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("candidate backend files");
+    } finally {
+      // The link itself first, never what it points at.
+      rmSync(link, { force: true });
+    }
+  });
+
   it("stages only convex/, lib/ and packages/shared/src/ from the candidate, with trusted config, and a manifest", () => {
     const fx = fixture();
     const manifest = stage(fx);
@@ -413,39 +431,51 @@ describe("a tested merge built on an older main", () => {
   });
 
   it("reads the base ids from the environment", () => {
-    const fx = behindFixture("package.json");
-    const out: string[] = [];
-    const sink = { write: (text: string) => out.push(text) };
-    const env = {
-      CANDIDATE_ROOT: fx.candidate,
-      TRUSTED_ROOT: fx.trusted,
-      STAGE_ROOT: fx.stageRoot,
-      BASE_DEPENDENCIES: JSON.stringify(BASE_IDS),
-    };
-    expect(runStageCli(env, sink, sink), out.join("")).toBe(0);
+    const result = cli(JSON.stringify(BASE_IDS));
+    expect(result.code, result.text).toBe(0);
   });
 });
 
 type Step = { id?: string; name?: string; run?: string; env?: Record<string, string> };
 type Job = { steps?: Step[]; outputs?: Record<string, string> };
 
-describe("how the trusted swarm supplies the base ids", () => {
-  const source = readFileSync(path.resolve(process.cwd(), ".github/workflows/browser-attack-swarm.yml"), "utf8");
+describe.each([
+  {
+    lane: "swarm",
+    file: "browser-attack-swarm.yml",
+    producerJob: "prepare",
+    staged: 4,
+    value: "${{ needs.prepare.outputs.base_dependencies }}",
+    mainRef: "refs/autoflow/swarm-main",
+  },
+  {
+    lane: "accounting rehearsal",
+    file: "trusted-accounting-rehearsal.yml",
+    producerJob: "rehearsal",
+    staged: 1,
+    value: "${{ steps.provenance.outputs.base_dependencies }}",
+    mainRef: "refs/autoflow/accounting-main",
+  },
+])("how the trusted $lane supplies the base ids", ({ file, producerJob, staged, value, mainRef }) => {
+  const source = readFileSync(path.resolve(process.cwd(), ".github/workflows", file), "utf8");
   const jobs = (parse(source, { merge: true }) as { jobs: Record<string, Job> }).jobs;
 
-  it("passes the plan job's value to every staging step", () => {
+  it("passes the producer's value to every staging step", () => {
     const staging = Object.values(jobs).flatMap(({ steps = [] }) =>
       steps.filter((step) => step.name === "Stage exact candidate backend as data"),
     );
-    expect(staging).toHaveLength(4);
+    expect(staging).toHaveLength(staged);
     for (const step of staging) {
-      expect(step.env?.BASE_DEPENDENCIES).toBe("${{ needs.prepare.outputs.base_dependencies }}");
+      expect(step.env?.BASE_DEPENDENCIES).toBe(value);
     }
-    expect(jobs.prepare?.outputs?.base_dependencies).toBe("${{ steps.provenance.outputs.base_dependencies }}");
+    // A later job reads it through the producer job's output.
+    if (value.startsWith("${{ needs.")) {
+      expect(jobs[producerJob]?.outputs?.base_dependencies).toBe("${{ steps.provenance.outputs.base_dependencies }}");
+    }
   });
 
   it("runs the producer only after the merge base is read and shown to be on the live main", () => {
-    const provenance = jobs.prepare?.steps?.find((step) => step.id === "provenance");
+    const provenance = jobs[producerJob]?.steps?.find((step) => step.id === "provenance");
     // What the shell would execute: a commented or empty line is not a command. Reachability is not checked
     // here: convexCredentialBoundary.test.ts pins the whole parsed workflow, `run` text included, so moving
     // the line into a branch fails there until the pin is renewed in review.
@@ -461,7 +491,7 @@ describe("how the trusted swarm supplies the base ids", () => {
     const producer = at('BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs');
     for (const before of [
       'read -r FIRST_PARENT SECOND_PARENT EXTRA_PARENT <<< "$PARENTS"',
-      'if ! git merge-base --is-ancestor "$FIRST_PARENT" refs/autoflow/swarm-main; then',
+      `if ! git merge-base --is-ancestor "$FIRST_PARENT" ${mainRef}; then`,
       'if [ "$live_base_ref" != "main" ]; then',
     ]) {
       expect(at(before), before).toBeLessThan(producer);

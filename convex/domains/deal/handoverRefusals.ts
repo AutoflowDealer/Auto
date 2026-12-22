@@ -2,13 +2,17 @@
  * Every refusal `registerVehicleHandover` makes from recorded state, in the order it makes them (SCRUM-1206). The
  * command takes the first entry and throws its error; a generator stops there, so a refused command reads nothing
  * further. A reader that keeps going gets the later entries, but a check that only makes sense once an earlier one
- * has passed is not run when that one refused. Only refusals are yielded: evidence that cannot be read is thrown, so
- * the command fails there as it always did and a reader knows the check was not answered.
+ * has passed is not run when that one refused.
+ *
+ * Only refusals are yielded. A first-payment balance that the command itself refuses by name is one of them, including
+ * too many deposits to count and a held amount that cannot be worked out: it is listed as FIRST_PAYMENT_CAPACITY,
+ * because its message tells the person to verify the balance. Every other check that cannot read its evidence is
+ * thrown, so the command fails there as it always did and a reader knows the check was not answered.
  *
  * The two groups are separate because the command checks the economics stamp between them, and the second is
  * meaningful only when the first is empty.
  */
-import { ConvexError, type Value } from "convex/values";
+import { ConvexError } from "convex/values";
 import { type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
@@ -29,6 +33,7 @@ import { assertSupportedDenomination, denominationOf } from "../../utils/money";
 import { getOrgTimeZone } from "../../utils/orgBusinessDay";
 import { CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED, isCashBalanceApprovalDisabled } from "../../utils/saleDebtContainment";
 import { requireOwnedRow } from "../../utils/tenancy";
+import { refusalError, type Refusal } from "./refusals";
 import { assertDealerEconomicsReady, settlesDirectToSupplier } from "./settlementRouting";
 
 /** The deal page query's own vocabulary; a code need not equal the thrown error's `data.code`. */
@@ -45,18 +50,7 @@ export type HandoverRefusalCode =
   | "CASH_HANDOVER_BALANCE_UNAPPROVED"
   | "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE";
 
-export type HandoverRefusal = { code: HandoverRefusalCode; error: ConvexError<Value> };
-
-/** The refusal a throwing check makes, or `null` when it passes. Anything that is not a refusal propagates. */
-async function refusalError(check: () => unknown): Promise<ConvexError<Value> | null> {
-  try {
-    await check();
-    return null;
-  } catch (error) {
-    if (error instanceof ConvexError) return error;
-    throw error;
-  }
-}
+export type HandoverRefusal = Refusal<HandoverRefusalCode>;
 
 /** Whether the deal can be handed over at all. Reads nothing beyond the application. */
 export async function* handoverFitnessRefusals(app: Doc<"financeApplications">): AsyncGenerator<HandoverRefusal> {

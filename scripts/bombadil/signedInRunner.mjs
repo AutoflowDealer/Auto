@@ -32,6 +32,7 @@ import {
   redactSensitive,
 } from "./signedInVerdict.mjs";
 import {
+  countCarriedOverStates,
   countDealStates,
   countDeniedStates,
   countStates,
@@ -348,6 +349,7 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
     settledPaths: [...new Set(settled)].sort((a, b) => a.localeCompare(b)),
     deniedPaths: deniedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
     violations: violatedNames(dump),
+    carriedOverStates: countCarriedOverStates(dump, opts.baseUrl),
     firstPath: first?.pathname,
     dealWorkspaceStates: countStatesWhere(dump, opts.baseUrl, (p) =>
       isDealWorkspacePath(p, orgId),
@@ -386,7 +388,7 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   // allow-listed details only, never Bombadil's own output (it stays in
   // run-<entry>.log on the runner).
   deps.log(
-    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states (settled ${result.settledStates}), off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
+    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states (settled ${result.settledStates}), off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, carried-over states ${result.carriedOverStates}, violations ${result.violations.length}`,
   );
   for (const detail of found.details) {
     deps.log(`  ${entry.slug} violation detail: ${JSON.stringify(publishableVerdict(detail))}`);
@@ -453,6 +455,7 @@ async function exploreEntries(deps, ctx, entryPoints, seconds) {
         offOriginStates: 0,
         paths: [],
         violations: [],
+        carriedOverStates: 0,
         dealWorkspaceStates: 0,
       });
       continue;

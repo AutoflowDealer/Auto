@@ -235,10 +235,7 @@ describe("handover money refusals", () => {
       });
     });
     await patch(d, { approvalExcessMinor: 240_000 });
-    await expectFirst(d, "money", "FIRST_PAYMENT_CAPACITY", {
-      code: "DEPOSIT_HANDOVER_BALANCE",
-      message: "Verify the first-payment balance before handing over the vehicle.",
-    });
+    await expectFirst(d, "money", "FIRST_PAYMENT_CAPACITY", OVER_CAPACITY);
     expect(await codes(d, "money")).toEqual(["FIRST_PAYMENT_CAPACITY"]);
   });
 
