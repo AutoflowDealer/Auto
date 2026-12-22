@@ -11,6 +11,10 @@ import { Profiler } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
+import {
+  currentTab as current, detailsNav as nav, detailsSections as sections, expectShowing, reachBankPayment,
+  showingSections as showing, stillThere,
+} from "@/test-utils/vehicleDialogScreens";
 import { readRefusal } from "@/test-utils/vehiclePageReadRules";
 
 const state = vi.hoisted(() => ({
@@ -225,11 +229,6 @@ describe("losing Marketing while it is showing", () => {
     return view;
   };
   const without = (permission: string) => state.permissions.filter((held) => held !== permission);
-  const expectShowing = (tab: string) => {
-    expect(screen.getByRole("button", { name: tab }).getAttribute("aria-current")).toBe("page");
-    const shown = [...document.querySelectorAll("[role=dialog] section")].filter((s) => !s.hasAttribute("hidden"));
-    expect(shown.length, "a section is showing").toBeGreaterThan(0);
-  };
 
   test("the permission is removed", () => {
     const view = showMarketing();
@@ -270,15 +269,6 @@ describe("losing Marketing while it is showing", () => {
     expectShowing("Overview");
   });
 
-  const nav = () => within(screen.getByLabelText("VehicleDetailsSections"));
-  const current = () => nav().queryByRole("button", { current: "page" })?.textContent ?? null;
-  // Some sections come and go with permissions, so each is known by its node, not its place.
-  const ids = new WeakMap<Element, number>();
-  let nextId = 0;
-  const idOf = (node: Element) => ids.get(node) ?? (ids.set(node, ++nextId), nextId);
-  const sections = () => [...document.querySelectorAll("[role=dialog] section")];
-  const showing = () => sections().filter((section) => !section.closest("[hidden]")).map(idOf);
-  const stillThere = (shown: number[]) => sections().map(idOf).filter((id) => shown.includes(id));
   const marketingReads = () => state.reads.filter((name) => /Integrations|socialPosting/.test(name));
 
   const WORLDS = {
@@ -576,19 +566,6 @@ describe("test drives on a vehicle", () => {
     expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
   });
 });
-
-async function reachBankPayment() {
-  fireEvent.change(screen.getByLabelText("Make"), { target: { value: "Toyota" } });
-  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "Synthetic" } });
-  fireEvent.change(screen.getByLabelText("Color"), { target: { value: "Black" } });
-  fireEvent.click(screen.getByRole("button", { name: "VehicleOwnershipOwned" }));
-  for (const step of ["VehicleWizardDetails", "VehicleWizardAcquisitionCost"]) {
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "WizardContinue" })); });
-    expect(screen.getByText(step, { selector: "p" })).toBeTruthy();
-  }
-  fireEvent.change(screen.getByLabelText(/PurchasePrice/), { target: { value: "5000" } });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "pay-by-bank" })); });
-}
 
 describe("adding a bank-paid car", () => {
   test("a role that may only request is told it cannot choose the bank", async () => {
