@@ -97,6 +97,9 @@ const withPermissions = (...permissions: string[]) => ({ roleName: "Viewer", isS
 
 const page = (member: object) => <ShowroomDashboard orgId={"org" as Id<"organizations">} member={member as never} />;
 const show = (member: object = owner) => render(page(member));
+/** A failed read is asked again once by itself before it says so. */
+const showFailed = () => { const view = show(); minutes(0.05); return view; };
+const line =(text: string) => screen.getByText((_text, element) => element?.tagName === "P" && element.textContent === text);
 const redraw = (view: ReturnType<typeof show>) => view.rerender(page(owner));
 /** Amounts hold their currency with a space that does not break. */
 const plainSpaces = (element: Element | null) => element?.textContent?.replace(/\u00a0/g, " ");
@@ -162,9 +165,9 @@ test("a delivered car is never called ready: its row opens the deal to close it"
   const delivered = delivery("10", { handedOver: true, salespersonName: "Sami" });
   state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([], [delivery("9"), delivered]);
   show();
-  expect(screen.getByText("Changan Model 9 is ready for delivery")).toBeTruthy();
+  expect(line("Changan Model 9 is ready for delivery")).toBeTruthy();
   expect(hrefOf("Deliver car")).toBe("/org/applications/app-9/deal?stage=HANDOVER");
-  const closing = screen.getByText("Changan Model 10 delivered, deal not closed yet");
+  const closing = line("Changan Model 10 delivered, deal not closed yet");
   // The approval date is not the delivery date, so none is given.
   expect(closing.parentElement?.textContent).toMatch(/yetWith Sami, 11,100(\.000)? JOD$/);
   expect(hrefOf("Open deal")).toBe("/org/applications/app-10/deal");
@@ -318,7 +321,7 @@ test("customer payments follow view:finance, and all is clear only once they are
   expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
   cleanup();
   state.answers["dashboard:todayForRole"] = new Error("Synthetic failure");
-  show();
+  showFailed();
   expect(screen.getByRole("alert").textContent).toContain("Customer payments Unavailable");
   expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
 });
@@ -369,7 +372,7 @@ test("loading and all clear are said once in one polite region, not again on eve
 
 test("a failed read says so, never that all is clear, and can be tried again", () => {
   state.answers["dashboardShowroom:quietLeads"] = new Error("Synthetic failure");
-  show();
+  showFailed();
   expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toContain("Unavailable");
@@ -383,7 +386,7 @@ test("a failed read says so, never that all is clear, and can be tried again", (
 
 test("a failed sales read leaves the rest of the page standing", () => {
   state.answers["dashboardShowroom:soldCars"] = new Error("Synthetic failure");
-  show();
+  showFailed();
   expect(screen.getByRole("alert").textContent).toContain("Unavailable");
   expect(screen.queryByText(/You have not sold/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeTruthy();
@@ -527,8 +530,7 @@ test("payments that failed can be tried again without showing an older answer", 
   const server = answerPaymentsAgain(payments(3, 0, 0));
   server.answer = new Error("Synthetic failure");
   const view = show();
-  minutes(61);
-  minutes(1);
+  for (const step of [61, 1, 1]) minutes(step);
   fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
   minutes(1);
   expect(screen.queryByText("3 payments are late")).toBeNull();
@@ -540,7 +542,7 @@ test("payments that failed can be tried again without showing an older answer", 
 
 test("leaving the page while a read is being asked again leaves no timer behind", () => {
   state.answers["dashboardShowroom:quietLeads"] = new Error("Synthetic failure");
-  const retried = show();
+  const retried = showFailed();
   fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
   retried.unmount();
   expect(vi.getTimerCount()).toBe(0);
