@@ -42,7 +42,14 @@ describe("the release refusals are unchanged", () => {
   });
 
   test("the provenance step: requested SHA = live main = workflow SHA = event SHA", () => {
-    expect(sha256(steps.find((step) => step.id === "provenance"))).toBe(
+    const provenance = steps.find((step) => step.id === "provenance");
+    // SCRUM-1151 added these two lines on the pull-request path only. Without them the step is still
+    // the one pinned below, so no release refusal changed.
+    const added =
+      "# Read from git here, where the history is: the staging step gets blob ids, not a checkout.\n" +
+      'BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs\n';
+    expect(provenance?.run?.split(added)).toHaveLength(2);
+    expect(sha256({ ...provenance, run: provenance?.run?.replace(added, "") })).toBe(
       "489c9d6e396c17989f63865a61ae961cbb758c27e2bc1a5ccd6abe3a151ac246",
     );
   });

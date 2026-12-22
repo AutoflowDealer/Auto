@@ -19,6 +19,7 @@ const isSettingsPage = (item: NavItem) => item.href.startsWith("/settings/");
 
 function mayHave(item: NavItem, seat: AuditSeat): boolean {
   if (item.ownerOnly) return seat.isOwner;
+  if (item.pagePermission && !seat.permissions.includes(item.pagePermission)) return false;
   if (item.anyPermission) return item.anyPermission.some((permission) => seat.permissions.includes(permission));
   return !item.permission || seat.permissions.includes(item.permission);
 }
