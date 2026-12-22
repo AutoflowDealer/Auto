@@ -185,6 +185,7 @@ class FakeSocket {
   /** What the fake browser does after the socket is created and after Page.navigate. */
   static onCreate: string | null = "open";
   static onNavigate: object | null = { method: "Page.loadEventFired" };
+  static onReset: object | null = { id: 3, result: {} };
   sent: { method: string; params?: { url: string } }[] = [];
   closed = false;
   private listeners: Record<string, Listener[]> = {};
@@ -206,6 +207,10 @@ class FakeSocket {
     if (message.method === "Page.navigate" && reply) {
       queueMicrotask(() => this.emit("message", reply));
     }
+    const reset = FakeSocket.onReset;
+    if (message.method === "Page.resetNavigationHistory" && reset) {
+      queueMicrotask(() => this.emit("message", reset));
+    }
   }
   close() {
     this.closed = true;
@@ -218,6 +223,7 @@ describe("realSignedInDeps.navigate", () => {
   beforeEach(() => {
     FakeSocket.onCreate = "open";
     FakeSocket.onNavigate = { method: "Page.loadEventFired" };
+    FakeSocket.onReset = { id: 3, result: {} };
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.stubGlobal("fetch", vi.fn(async () => ({ json: async () => [{ type: "other" }, PAGE] })));
   });
@@ -225,7 +231,9 @@ describe("realSignedInDeps.navigate", () => {
   it("navigates the first page target and closes the socket once it has loaded", async () => {
     await go();
     expect(FakeSocket.current.url).toBe(PAGE.webSocketDebuggerUrl);
-    expect(FakeSocket.current.sent.map((m) => m.method)).toEqual(["Page.enable", "Page.navigate"]);
+    expect(FakeSocket.current.sent.map((m) => m.method)).toEqual([
+      "Page.enable", "Page.navigate", "Page.resetNavigationHistory",
+    ]);
     expect(FakeSocket.current.sent[1]?.params?.url).toBe("http://localhost:3000/x");
     expect(FakeSocket.current.closed).toBe(true);
   });
@@ -233,6 +241,25 @@ describe("realSignedInDeps.navigate", () => {
   it("fails on a navigation error and still closes the socket", async () => {
     FakeSocket.onNavigate = { id: 2, result: { errorText: "net::ERR_CONNECTION_REFUSED" } };
     await expect(go()).rejects.toThrow("net::ERR_CONNECTION_REFUSED");
+    expect(FakeSocket.current.closed).toBe(true);
+  });
+
+  it("does not resolve before the history reset is answered", async () => {
+    FakeSocket.onReset = null;
+    let done = false;
+    const pending = go().then(() => {
+      done = true;
+    });
+    await vi.waitFor(() => expect(FakeSocket.current.sent).toHaveLength(3));
+    expect(done).toBe(false);
+    FakeSocket.current.emit("message", { id: 3, result: {} });
+    await pending;
+    expect(done).toBe(true);
+  });
+
+  it("fails when Chrome refuses to reset the history, and still closes the socket", async () => {
+    FakeSocket.onReset = { id: 3, error: { message: "Not allowed" } };
+    await expect(go()).rejects.toThrow("history reset failed: Not allowed");
     expect(FakeSocket.current.closed).toBe(true);
   });
 
@@ -339,7 +366,11 @@ describe("realLauncherDeps.seedSession", () => {
     stored = new Map();
   });
 
-  function browser(landing: string, clerkUser: string | null = "user_abc") {
+  function browser(
+    landing: string,
+    clerkUser: string | null = "user_abc",
+    resetFails = false,
+  ) {
     // The page functions run in this process: give them a page's localStorage and Clerk.
     vi.stubGlobal("localStorage", {
       setItem: (name: string, value: string) => void stored.set(name, value),
@@ -363,7 +394,13 @@ describe("realLauncherDeps.seedSession", () => {
     };
     const addCookies = vi.fn(async () => undefined);
     const close = vi.fn(async () => undefined);
-    const context = { addCookies, pages: () => [], newPage: async () => page };
+    const newCDPSession = async (target: unknown) => ({
+      send: async (method: string) => {
+        if (resetFails) throw new Error("Protocol error: reset refused");
+        visited.push(target === page ? method : `${method} on the wrong page`);
+      },
+    });
+    const context = { addCookies, pages: () => [], newPage: async () => page, newCDPSession };
     fake.connectOverCDP.mockResolvedValue({ contexts: () => [context], close });
     return { visited, addCookies, close };
   }
@@ -375,7 +412,10 @@ describe("realLauncherDeps.seedSession", () => {
     await expect(seed()).resolves.toEqual({ orgId: "k17abc", clerkUserId: "user_abc" });
     expect(b.addCookies).toHaveBeenCalledWith(state.cookies);
     expect([...stored]).toEqual([["bombadil-test-key", "1"]]);
-    expect(b.visited).toEqual([`${BASE}/api/health`, `${BASE}/dashboard`]);
+    // The history is cleared last, so `back` cannot return to /api/health.
+    expect(b.visited).toEqual([
+      `${BASE}/api/health`, `${BASE}/dashboard`, "Page.resetNavigationHistory",
+    ]);
     expect(b.close).toHaveBeenCalledTimes(1);
   });
 
@@ -386,6 +426,12 @@ describe("realLauncherDeps.seedSession", () => {
     const noUser = browser("/k17abc/dashboard", null);
     await expect(seed()).rejects.toThrow("function timed out");
     expect(noUser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails, and disconnects, when the history cannot be reset", async () => {
+    const b = browser("/k17abc/dashboard", "user_abc", true);
+    await expect(seed()).rejects.toThrow("reset refused");
+    expect(b.close).toHaveBeenCalledTimes(1);
   });
 
   it("disconnects when Chrome has no default context", async () => {

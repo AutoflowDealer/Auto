@@ -12,6 +12,7 @@ import { DEAL_UNWIND_MESSAGES } from "../../utils/dealUnwindMessages";
 import { notifyManagers, getActorName } from "../../utils/notifications";
 import { releaseHoldForApplicationQuote } from "../../utils/depositHelpers";
 import { assertNoPendingDepositRequest } from "../../utils/depositRequestGuards";
+import { assertNoPendingSetOffRequest } from "../../utils/financeSetOffRead";
 import {
   isForwardPlanVersion,
   planVersionOf,
@@ -196,6 +197,9 @@ export async function executeCancelApplication(
         throw new ConvexError("A manager cancels a finalized deal.");
       }
     }
+
+    // SCRUM-1198: after the authority checks, so a caller without them learns nothing.
+    await assertNoPendingSetOffRequest(ctx, app);
 
     // SCRUM-693: a paid deal is reversed through Unwind deal on the deal
     // page (dealUnwind.ts), never by a bare cancel. Ahead of the forward

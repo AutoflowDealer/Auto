@@ -232,15 +232,27 @@ describe("roleNeverSeesForbiddenMoney rules", () => {
     const doc = (table: Record<string, number>) => ({
       querySelectorAll: (selector: string) => ({ length: table[selector] ?? 0 }),
     });
-    expect(readDealFacts(doc({}))).toEqual({ loaded: false, netProfitFigures: 0 });
+    expect(readDealFacts(doc({}))).toEqual({
+      loaded: false,
+      overviewLoading: false,
+      netProfitFigures: 0,
+    });
     expect(
       readDealFacts(
         doc({
           '[data-testid="deal-header"]': 1,
-          '[data-testid="overview-net-profit"] bdi': 2,
+          '[data-testid="deal-financial-overview-loading"]': 1,
+          '[data-testid="deal-net-profit"] bdi': 2,
         }),
       ),
-    ).toEqual({ loaded: true, netProfitFigures: 2 });
+    ).toEqual({ loaded: true, overviewLoading: true, netProfitFigures: 2 });
+  });
+
+  it("holds the headline figure to every permission the server requires to serve it", () => {
+    for (const permission of ["view:finance", "view:cost_price", "view:commissions"]) {
+      const rule = MONEY_RULES.find((r) => r.permission === permission);
+      expect(rule?.figure, permission).toContain("deal-net-profit");
+    }
   });
 
   it("expects a net profit figure from exactly the roles holding view:finance and view:cost_price", () => {
@@ -482,5 +494,26 @@ describe("entry points, required screens and coverage", () => {
   it("does not count another organisation's path or an auth page", () => {
     expect(coverageProblems("RECEPTION", ORG, ["/other/leads"])).toHaveLength(1);
     expect(coverageProblems("RECEPTION", ORG, ["/sign-in"])).toHaveLength(1);
+  });
+});
+
+// SCRUM-1178: the two seeded deals are where a run starts.
+describe("entryPointsFor with the seeded deals", () => {
+  const deals = { cash: `/${ORG}/sales/c1/deal`, financed: `/${ORG}/sales/f1/deal` };
+
+  it.each(["OWNER", "MANAGER", "SALES", "ACCOUNTANT", "SENIOR_ACCOUNTANT"] as const)(
+    "puts both deal pages first for %s and leaves the other entries as they were",
+    (role) => {
+      const entries = entryPointsFor(role, ORG, deals);
+      expect(entries.slice(0, 2)).toEqual([
+        { slug: "deal-cash", path: deals.cash, probe: false, deal: true },
+        { slug: "deal-financed", path: deals.financed, probe: false, deal: true },
+      ]);
+      expect(entries.slice(2)).toEqual(entryPointsFor(role, ORG));
+    },
+  );
+
+  it("gives RECEPTION, which may not open deals, no deal entry", () => {
+    expect(entryPointsFor("RECEPTION", ORG, deals)).toEqual(entryPointsFor("RECEPTION", ORG));
   });
 });
