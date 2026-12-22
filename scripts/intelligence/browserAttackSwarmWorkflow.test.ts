@@ -1731,10 +1731,10 @@ describe("SCRUM-350 trusted browser swarm workflow authority", () => {
       for (const upload of uploads) {
         const uploadPath = String(upload.with?.path ?? "");
         expect(uploadPath).not.toMatch(/runner\.temp|RUNNER_TEMP|egress-proxy|\.log\b/i);
-        // Every uploaded path is inside the trusted checkout, never an escape
-        // such as `${{ github.workspace }}/../_temp/` that names no temp dir.
+        // Every uploaded path is inside the trusted checkout, never an escape such as `${{ github.workspace }}/../_temp/`
+        // that names no temp dir. A leading `!` only takes files out of an upload; its path follows the same rule.
         for (const line of uploadPath.split("\n").map((l) => l.trim()).filter(Boolean)) {
-          expect(line, `${upload.name} uploads ${line}`).toMatch(/^trusted\/(?!.*\.\.)/);
+          expect(line.replace(/^!/, ""), `${upload.name} uploads ${line}`).toMatch(/^trusted\/(?!.*\.\.)/);
         }
       }
     });
