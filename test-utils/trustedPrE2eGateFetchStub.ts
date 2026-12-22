@@ -1,5 +1,17 @@
 // `node --import` preload for running the trusted PR gate CLI as a real process:
 // GitHub's API is answered in memory, so nothing reaches the network.
+// Node strips the types itself, so only erasable syntax may be used here.
+export {};
+
+type GateRecord = {
+  id: number;
+  name: string;
+  head_sha: string;
+  status: string;
+  conclusion: string;
+  app: { slug: string };
+};
+
 const headSha = "a".repeat(40);
 const testedSha = "b".repeat(40);
 const STUB_PR = {
@@ -10,7 +22,7 @@ const STUB_PR = {
   head: { sha: headSha, repo: { full_name: "aalzriqat/Auto" } },
 };
 
-const gateRecord = (id) => ({
+const gateRecord = (id: number): GateRecord => ({
   id,
   name: "authenticated-pr-e2e",
   head_sha: headSha,
@@ -19,24 +31,25 @@ const gateRecord = (id) => ({
   app: { slug: "github-actions" },
 });
 // Two same-name records make the gate refuse to publish.
-const records = process.env.STUB_DUPLICATE_RECORDS ? [gateRecord(1), gateRecord(2)] : [];
+const records: GateRecord[] = process.env.STUB_DUPLICATE_RECORDS ? [gateRecord(1), gateRecord(2)] : [];
 
-function answer(route, method, body) {
+function answer(route: string, method: string | undefined, body: Partial<GateRecord> | undefined): unknown {
   if (route.endsWith("/check-runs") && method === "GET") return { check_runs: records };
   if (route.endsWith("/check-runs") && method === "POST") {
-    records.push({ ...gateRecord(99), ...body });
-    return records.at(-1);
+    const created: GateRecord = { ...gateRecord(99), ...body };
+    records.push(created);
+    return created;
   }
   if (/\/check-runs\/\d+$/.test(route))
     return Object.assign(records.find((record) => route.endsWith(`/${record.id}`)) ?? {}, body);
   if (route.endsWith("/pulls/42/files")) return [{ filename: "app/page.tsx" }];
-  if (route.endsWith("/pulls/42/merge")) return { object: { sha: testedSha } };
+  if (route.endsWith("/git/ref/pull/42/merge")) return { object: { sha: testedSha } };
   if (route.endsWith("/pulls/42")) return STUB_PR;
   throw new Error("Unexpected API route");
 }
 
 globalThis.fetch = async (input, init) => {
-  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  const body = init?.body ? (JSON.parse(String(init.body)) as Partial<GateRecord>) : undefined;
   return Response.json(answer(new URL(String(input)).pathname, init?.method, body));
 };
 

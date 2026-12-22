@@ -38,6 +38,10 @@ describe("admission while the trusted suite result is pending", () => {
     expect(published).not.toMatch(/reasonCode|suite-result-pending/);
   });
 
+  it("exits 0 without a log line for a certified verdict", () => {
+    expect(report({ conclusion: "success" })).toEqual({ exitCode: 0, lines: [] });
+  });
+
   it.each<[string, Parameters<typeof scenario>[0]]>([
     ["in-scope fork", { files: ["app/page.tsx"], fork: true }],
     ["incomplete file inventory", { files: ["app/page.tsx"], incomplete: true }],
@@ -52,7 +56,7 @@ describe("admission while the trusted suite result is pending", () => {
 
 // The exit status is decided by the entry point, which only a real process runs.
 // The stub replaces fetch with a module that must load before the CLI does.
-const STUB = pathToFileURL(path.resolve("test-utils/trustedPrE2eGateFetchStub.mjs")).href;
+const STUB = pathToFileURL(path.resolve("test-utils/trustedPrE2eGateFetchStub.ts")).href;
 
 // Only what the event needs; the stub answers the API's copy of the PR.
 const PR = { number: 42, base: { ref: "main" }, head: { sha: headSha } };
@@ -83,7 +87,9 @@ function runCli(mode: "initialize" | "finish", stubEnv: Record<string, string> =
     delete env.EVIDENCE_PATH;
     const cli = path.resolve("scripts/intelligence/trustedPrE2eGateCli.mjs");
     // The CLI writes g5/ into its working directory, so it runs in the temp one.
-    return spawnSync(process.execPath, ["--import", STUB, cli, mode], {
+    // The package declares no "type", so Node warns when it reads the stub as ESM.
+    const quiet = "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON";
+    return spawnSync(process.execPath, [quiet, "--import", STUB, cli, mode], {
       cwd: directory, env, encoding: "utf8", timeout: 45_000,
     });
   } finally {
@@ -93,25 +99,26 @@ function runCli(mode: "initialize" | "finish", stubEnv: Record<string, string> =
 
 describe("trusted gate CLI process exit status", { timeout: 60_000 }, () => {
   it("exits 0 and says it is awaiting the suite on admission", () => {
-    const { status, stdout } = runCli("initialize");
-    expect({ status, stdout: stdout.trim() }).toEqual({ status: 0, stdout: AWAITING });
+    const { status, stdout, stderr } = runCli("initialize");
+    expect({ status, stdout: stdout.trim(), stderr }).toEqual({ status: 0, stdout: AWAITING, stderr: "" });
   });
 
   it("exits 1 when finish has no suite result", () => {
-    const { status, stdout } = runCli("finish");
-    expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
+    const { status, stdout, stderr } = runCli("finish");
+    expect({ status, stdout, stderr }).toEqual({ status: 1, stdout: "", stderr: "" });
   });
 
   it("exits 1 and prints the reason on a refusal", () => {
-    const { status, stderr } = runCli("initialize", { STUB_DUPLICATE_RECORDS: "1" });
-    expect({ status, stderr: stderr.trim() }).toEqual({
+    const { status, stdout, stderr } = runCli("initialize", { STUB_DUPLICATE_RECORDS: "1" });
+    expect({ status, stdout, stderr: stderr.trim() }).toEqual({
       status: 1,
+      stdout: "",
       stderr: "The PR gate has unproven or duplicate records; it stays failed.",
     });
   });
 
   it("keeps a failure code set before the verdict", () => {
-    const { status, stdout } = runCli("initialize", { STUB_PRIOR_EXIT_CODE: "1" });
-    expect({ status, stdout: stdout.trim() }).toEqual({ status: 1, stdout: AWAITING });
+    const { status, stdout, stderr } = runCli("initialize", { STUB_PRIOR_EXIT_CODE: "1" });
+    expect({ status, stdout: stdout.trim(), stderr }).toEqual({ status: 1, stdout: AWAITING, stderr: "" });
   });
 });
