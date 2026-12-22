@@ -125,4 +125,6 @@ Order when several apply: a record that cannot be trusted (`CANNOT_RUN`), then `
 
 **Pending pages (decided 2026-12-22):** a changed page that is only pending cannot be driven, so the change is never called verified: `NOT_PROVEN`, with the page named. This holds for every pending page, not only money screens, because the map does not say which pending pages hold money and guessing is not safe. While the job is advisory this blocks nothing; whether it blocks later is a separate decision. Mapping the page is the way out.
 
-A cell is its feature, route, role, language, viewport and expected access; all six must match.
+A cell is its feature, route, role, language, viewport and expected access; all six must match. A plan that requires the same feature, route, role, language and viewport twice, with any expected access, cannot be judged. Plan and record are judged as a file would hold them.
+
+**What the judge trusts:** that the plan is what main's plan command printed in the same job. It does not detect a plan from which a pending page or a cell was removed, because it has nothing to compare it with; the job makes the plan and judges it with main's code.
