@@ -232,15 +232,20 @@ describe("roleNeverSeesForbiddenMoney rules", () => {
     const doc = (table: Record<string, number>) => ({
       querySelectorAll: (selector: string) => ({ length: table[selector] ?? 0 }),
     });
-    expect(readDealFacts(doc({}))).toEqual({ loaded: false, netProfitFigures: 0 });
+    expect(readDealFacts(doc({}))).toEqual({
+      loaded: false,
+      overviewLoading: false,
+      netProfitFigures: 0,
+    });
     expect(
       readDealFacts(
         doc({
           '[data-testid="deal-header"]': 1,
+          '[data-testid="deal-financial-overview-loading"]': 1,
           '[data-testid="deal-net-profit"] bdi': 2,
         }),
       ),
-    ).toEqual({ loaded: true, netProfitFigures: 2 });
+    ).toEqual({ loaded: true, overviewLoading: true, netProfitFigures: 2 });
   });
 
   it("holds the headline figure to every permission the server requires to serve it", () => {

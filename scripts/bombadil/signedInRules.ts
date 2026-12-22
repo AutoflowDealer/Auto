@@ -184,7 +184,7 @@ export const MONEY_RULES: readonly {
   },
 ];
 
-interface CountQuery {
+export interface CountQuery {
   querySelectorAll(selector: string): { length: number };
 }
 
@@ -229,6 +229,8 @@ export function forbiddenMoney(
 export type DealFacts = {
   /** The deal cockpit header rendered: the workspace loaded (not a loader or a not-found page). */
   loaded: boolean;
+  /** The financed overview's loading block is on screen: the headline is not there yet. */
+  overviewLoading: boolean;
   /** `deal-net-profit` headlines holding a figure (a <bdi>). */
   netProfitFigures: number;
 };
@@ -237,6 +239,9 @@ export type DealFacts = {
 export function readDealFacts(document: CountQuery): DealFacts {
   return {
     loaded: document.querySelectorAll('[data-testid="deal-header"]').length > 0,
+    overviewLoading:
+      document.querySelectorAll('[data-testid="deal-financial-overview-loading"]')
+        .length > 0,
     netProfitFigures: document.querySelectorAll(
       '[data-testid="deal-net-profit"] bdi',
     ).length,

@@ -322,7 +322,7 @@ describe("the application URL hands a finalized deal to the sale", () => {
       finalizedDeal();
       render(<DealCockpit orgId={ORG} applicationId={APP} />);
 
-      expect(readDealFacts(document)).toEqual({ loaded: false, netProfitFigures: 0 });
+      expect(readDealFacts(document)).toEqual({ loaded: false, overviewLoading: false, netProfitFigures: 0 });
       expect(replace).toHaveBeenCalledWith(seededPath);
     });
 
@@ -384,7 +384,7 @@ describe("the signed-in explorer's facts on a cash sale page", () => {
   test("a rendered net profit is one figure", () => {
     renderCashSale(served);
 
-    expect(readDealFacts(document)).toEqual({ loaded: true, netProfitFigures: 1 });
+    expect(readDealFacts(document)).toEqual({ loaded: true, overviewLoading: false, netProfitFigures: 1 });
   });
 
   test("a rendered net profit is forbidden to exactly the roles the server withholds it from", () => {
@@ -398,7 +398,7 @@ describe("the signed-in explorer's facts on a cash sale page", () => {
     (reason) => {
       renderCashSale({ available: false, reason });
 
-      expect(readDealFacts(document)).toEqual({ loaded: true, netProfitFigures: 0 });
+      expect(readDealFacts(document)).toEqual({ loaded: true, overviewLoading: false, netProfitFigures: 0 });
       expect(flaggedRoles()).toEqual([]);
     },
   );
@@ -407,7 +407,7 @@ describe("the signed-in explorer's facts on a cash sale page", () => {
     queryResults.set("sales:dealCockpit", cashDeal({ money: null }));
     render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
 
-    expect(readDealFacts(document)).toEqual({ loaded: true, netProfitFigures: 0 });
+    expect(readDealFacts(document)).toEqual({ loaded: true, overviewLoading: false, netProfitFigures: 0 });
     expect(flaggedRoles()).toEqual([]);
   });
 });

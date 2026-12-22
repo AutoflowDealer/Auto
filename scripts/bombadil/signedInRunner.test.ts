@@ -10,13 +10,7 @@ import {
   renderWrapper,
   runSignedIn as runUntyped,
 } from "./signedInRunner.mjs";
-import {
-  countDealStates,
-  countDeniedStates,
-  countStatesWhere,
-  deniedPaths,
-  firstPage,
-} from "./trace.mjs";
+import { stateLine } from "./signedInStateLine.fixtures";
 
 const ORG = "k17abc";
 const BASE = "http://localhost:3000";
@@ -80,65 +74,6 @@ describe("renderWrapper and parseSignedInArgs", () => {
   });
 });
 
-describe("trace readers for the signed-in verdict", () => {
-  const line = (url: string) => JSON.stringify({ metadata: { state: { url } } });
-  const dump = [
-    line(`${BASE}/${ORG}/sales/s1/deal`),
-    line(`${BASE}/${ORG}/deals`),
-    line("chrome-error://chromewebdata/"),
-  ].join("\n");
-  it("reads the first page and counts matching on-origin states", () => {
-    expect(firstPage(dump)).toEqual({
-      origin: BASE,
-      pathname: `/${ORG}/sales/s1/deal`,
-    });
-    expect(firstPage("")).toBeUndefined();
-    expect(firstPage(line("chrome-error://x"))).toBeUndefined();
-    expect(countStatesWhere(dump, BASE, (p: string) => p.endsWith("/deal"))).toBe(1);
-  });
-  it("counts only deal states whose workspace loaded (a URL alone is not a deal)", () => {
-    const deal = (url: string, facts: unknown) =>
-      JSON.stringify({
-        metadata: {
-          state: { url },
-          snapshots: facts === undefined ? [] : [{ name: "dealFacts", value: facts }],
-        },
-      });
-    const text = [
-      deal(`${BASE}/${ORG}/sales/s1/deal`, { loaded: false, netProfitFigures: 0 }),
-      deal(`${BASE}/${ORG}/sales/s1/deal`, undefined),
-      deal(`${BASE}/${ORG}/sales/s1/deal`, { loaded: true, netProfitFigures: 0 }),
-      deal(`${BASE}/${ORG}/sales/s1/deal`, { loaded: true, netProfitFigures: 2 }),
-      deal(`${BASE}/${ORG}/deals`, { loaded: true, netProfitFigures: 2 }),
-      deal("http://evil.test/x/y/deal", { loaded: true, netProfitFigures: 2 }),
-    ].join("\n");
-    const onDeal = (p: string) => p.endsWith("/deal");
-    expect(countDealStates(text, BASE, onDeal, (f: { loaded: boolean }) => f.loaded)).toBe(2);
-    expect(
-      countDealStates(text, BASE, onDeal, (f: { netProfitFigures: number }) => f.netProfitFigures > 0),
-    ).toBe(1);
-    expect(countDealStates("", BASE, onDeal, () => true)).toBe(0);
-  });
-  it("counts the states that showed the denial heading, by path", () => {
-    const denied = (url: string, on: boolean) =>
-      JSON.stringify({
-        metadata: {
-          state: { url },
-          snapshots: [{ name: "deniedFacts", value: { denied: on, strayContent: 0 } }],
-        },
-      });
-    const text = [
-      denied(`${BASE}/${ORG}/accounting`, true),
-      denied(`${BASE}/${ORG}/accounting`, false),
-      denied(`${BASE}/${ORG}/deals`, true),
-      line(`${BASE}/${ORG}/accounting`),
-      denied("http://evil.test/x", true),
-    ].join("\n");
-    expect(countDeniedStates(text, BASE, (p: string) => p.endsWith("/accounting"))).toBe(1);
-    expect(countDeniedStates("", BASE, () => true)).toBe(0);
-  });
-});
-
 // --- the runner, in process -----------------------------------------------------
 
 const attestation = JSON.stringify({ orgId: ORG, approver: { roleName: "SALES" } });
@@ -147,22 +82,6 @@ const clerkIdFile = JSON.stringify({
   approverClerkUserId: SEAT_ID,
   clerkOrigin: "https://good-cat-12.clerk.accounts.dev",
 });
-const stateLine = (
-  url: string,
-  violations: string[] = [],
-  denied = false,
-  deal = { loaded: false, netProfitFigures: 0 },
-) =>
-  JSON.stringify({
-    metadata: {
-      state: { url },
-      violations: violations.map((name) => ({ name })),
-      snapshots: [
-        { name: "deniedFacts", value: { denied, strayContent: 0 } },
-        { name: "dealFacts", value: deal },
-      ],
-    },
-  });
 const DEALS = {
   cash: `/${ORG}/sales/cash1/deal`,
   // The seed finalizes the financed deal, so its page is the sale's page.
@@ -174,16 +93,6 @@ const dealsFile = JSON.stringify({
   financed: { applicationId: "fin1", saleId: "s2", path: DEALS.financed },
 });
 const READY = { debuggerUrl: "http://127.0.0.1:9222", orgId: ORG, clerkUserId: SEAT_ID };
-
-describe("deniedPaths", () => {
-  it("lists only the paths where the denial heading was on screen", () => {
-    const dump = [
-      stateLine(`${BASE}/${ORG}/payroll`, [], true),
-      stateLine(`${BASE}/${ORG}/sales`, [], false),
-    ].join("\n");
-    expect(deniedPaths(dump, BASE)).toEqual([`/${ORG}/payroll`]);
-  });
-});
 
 function rig(plan: {
   health?: number;
@@ -474,6 +383,35 @@ describe("runSignedIn", () => {
     expect(result.reason).toContain("only 0 states explored");
     // Entry 2 is the first screen after the two seeded deals.
     expect(JSON.parse(r.written["verdict.json"]).entries[2].paths).toEqual([]);
+  });
+
+  it("records per entry how many states had settled, and where", async () => {
+    const elsewhere = "k".repeat(32);
+    const sales = `${BASE}/${ORG}/sales`;
+    const loading = { loaded: true, overviewLoading: true, netProfitFigures: 0 };
+    const deal = `${BASE}${DEALS.cash}`;
+    const r = rig({
+      dump: (slug) => {
+        if (slug === "dashboard") {
+          return [
+            stateLine(sales),
+            stateLine(sales),
+            stateLine(`${BASE}/${ORG}/deals`, [], false, undefined, false),
+            stateLine(`${BASE}/${elsewhere}/sales`),
+          ].join("\n");
+        }
+        if (slug === "deal-cash") {
+          return [stateLine(deal, [], false, loading), goodDump(slug)].join("\n");
+        }
+        return goodDump(slug);
+      },
+    });
+    await run(ARGS, r.deps);
+    const entries = JSON.parse(r.written["verdict.json"]).entries;
+    expect(entries[2].slug).toBe("dashboard");
+    expect(entries[2].settledStates).toBe(2);
+    expect(entries[2].settledPaths).toEqual([`/${ORG}/sales`]);
+    expect(entries[0]).toMatchObject({ dealLoadingStates: 1, ownLoadingStates: 1 });
   });
 
   it("records where the denial heading was seen", async () => {
