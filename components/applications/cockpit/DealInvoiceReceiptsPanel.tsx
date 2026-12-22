@@ -18,8 +18,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ReceiptBankSelect, useReceiptBankOptions } from "@/components/accounting/ReceiptBankSelect";
 import { ClearChequeBankDialog } from "@/components/accounting/ClearChequeBankDialog";
+import type { reviewedChequeRow } from "@/components/applications/reviewedCheque";
 import { DealPendingInvoiceReceipts, type PendingReceiptNotice } from "./DealPendingInvoiceReceipts";
 import { DealInvoiceChequeEntry } from "./DealInvoiceChequeEntry";
+
+type ReviewedRow = Partial<ReturnType<typeof reviewedChequeRow>>;
 
 type ReceiptMethod = "CASH" | "BANK_TRANSFER";
 type PaymentAttempt = {
@@ -75,7 +78,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   const [chequeNumber, setChequeNumber] = useState("");
   const [chequeAmount, setChequeAmount] = useState("");
   const [chequeDate, setChequeDate] = useState(todayDateInput);
-  const [clearTarget, setClearTarget] = useState<{ id: Id<"postDatedCheques">; label: string } | null>(null);
+  const [clearTarget, setClearTarget] = useState<{ id: Id<"postDatedCheques">; label: string; reviewed: ReviewedRow } | null>(null);
   const [reserveAmount, setReserveAmount] = useState("");
   const [selectedMovement, setSelectedMovement] = useState("");
   const [paymentAttempt, setPaymentAttempt] = useState<PaymentAttempt | null>(null);
@@ -245,14 +248,14 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
     } finally { setBusy(false); }
   }
 
-  async function onAdvanceCheque(chequeId: Id<"postDatedCheques">, chequeAmountMajor: number) {
+  async function onAdvanceCheque(chequeId: Id<"postDatedCheques">, chequeAmountMajor: number, reviewed: ReviewedRow) {
     // A held cheque is deposited only while the live invoice can still cover it.
     // Clearing a deposited cheque uses the separate bank-selection dialog.
     if (!canManage || busy) return;
     if (!invoiceCoversCheque(chequeAmountMajor)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await depositCheque({ orgId, chequeId });
+      await depositCheque({ orgId, chequeId, ...reviewed });
       setNotice(t("DealReceiptChequeDepositNotice"));
     } catch (error_) {
       showFailure(error_, "DealReceiptChequeActionFailed");
@@ -331,9 +334,12 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
                 {uncovered && <span className="text-muted-foreground">{t("DealReceiptChequeExceedsInvoice")}</span>}
                 {canManage && (!held || depositable) &&
                   <Button size="sm" variant="outline" disabled={busy}
-                    onClick={() => held
-                      ? onAdvanceCheque(cheque.chequeId, cheque.amount)
-                      : setClearTarget({ id: cheque.chequeId, label: `${cheque.bank} #${cheque.chequeNumber}` })}>
+                    onClick={() => {
+                      // SCRUM-974: the row as it was at this press is what the server compares.
+                      const reviewed = { expectedStatus: cheque.status, expectedFace: cheque.face };
+                      if (held) return onAdvanceCheque(cheque.chequeId, cheque.amount, reviewed);
+                      setClearTarget({ id: cheque.chequeId, label: `${cheque.bank} #${cheque.chequeNumber}`, reviewed });
+                    }}>
                     {t(held ? "DealReceiptDepositCheque" : "DealReceiptClearCheque")}</Button>}
               </li>
             );
@@ -432,7 +438,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
       <CardContent className="space-y-5">
         {body}
         <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.id ?? null}
-          chequeLabel={clearTarget?.label ?? ""} onClose={() => setClearTarget(null)}
+          chequeLabel={clearTarget?.label ?? ""} reviewed={clearTarget?.reviewed} onClose={() => setClearTarget(null)}
           onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <output className="block text-sm">{notice}</output>}

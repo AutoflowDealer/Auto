@@ -7,24 +7,27 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { isConvexError } from "@/lib/errors";
-import { collectionActionErrorMessage } from "./collections/collectionActionErrorMessage";
+import { collectionActionErrorMessage, toastChequeActionError, type reviewedChequeRow } from "./collections/collectionActionErrorMessage";
+import { isChangedSinceReview } from "@/components/applications/reviewedCheque";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { ReceiptBankSelect, useReceiptBankOptions } from "./ReceiptBankSelect";
 
 /** One destination choice for both customer-cheque clearing screens. */
-export function ClearChequeBankDialog({ orgId, chequeId, chequeLabel, onClose, onCleared }: Readonly<{
+export function ClearChequeBankDialog({ orgId, chequeId, chequeLabel, reviewed, onClose, onCleared }: Readonly<{
   orgId: Id<"organizations">;
   chequeId: Id<"postDatedCheques"> | null;
   chequeLabel: string;
+  /** SCRUM-974: the row as it was when Clear was pressed. */
+  reviewed?: Partial<ReturnType<typeof reviewedChequeRow>>;
   onClose: () => void;
   onCleared: () => void;
 }>) {
   const { t, locale } = useLanguage();
   const clearCheque = useMutation(api.collections.clearCheque);
   const command = useCommandIdentity();
-  const [attempts, setAttempts] = useState(() => new Map<string, { id: Id<"bankAccounts">; name: string }>());
+  const [attempts, setAttempts] = useState(() => new Map<string, { id: Id<"bankAccounts">; name: string; reviewed: typeof reviewed }>());
   const [selection, setSelection] = useState<{ chequeId: Id<"postDatedCheques">; bankId: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ chequeId: Id<"postDatedCheques">; text: string } | null>(null);
@@ -39,12 +42,14 @@ export function ClearChequeBankDialog({ orgId, chequeId, chequeLabel, onClose, o
     if (!priorBank && !bankOptions.chosenOffered) return;
     const bankAccountId = priorBank?.id ?? selectedBank as Id<"bankAccounts">;
     const bankName = priorBank?.name ?? bankOptions.banks?.find((bank) => bank._id === bankAccountId)?.name ?? bankAccountId;
+    // A retry is the same command: the reviewed state stays with the bank and the key.
+    const sent = priorBank ? priorBank.reviewed : reviewed;
     const intent = `clear-cheque:${chequeId}`;
-    setAttempts((previous) => new Map(previous).set(chequeId, { id: bankAccountId, name: bankName }));
+    setAttempts((previous) => new Map(previous).set(chequeId, { id: bankAccountId, name: bankName, reviewed: sent }));
     setBusy(true);
     setFailure(null);
     try {
-      await clearCheque({ orgId, chequeId, bankAccountId, idempotencyKey: command.for(intent) });
+      await clearCheque({ orgId, chequeId, bankAccountId, idempotencyKey: command.for(intent), ...sent });
       setAttempts((previous) => {
         const next = new Map(previous);
         next.delete(chequeId);
@@ -65,7 +70,8 @@ export function ClearChequeBankDialog({ orgId, chequeId, chequeLabel, onClose, o
         });
         command.retire(intent);
       }
-      setFailure({ chequeId, text: collectionActionErrorMessage(failure, locale, t) });
+      if (isChangedSinceReview(failure)) toastChequeActionError(failure, locale, t, onClose);
+      else setFailure({ chequeId, text: collectionActionErrorMessage(failure, locale, t) });
     } finally {
       setBusy(false);
     }

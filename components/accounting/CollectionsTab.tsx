@@ -58,7 +58,7 @@ import { InstallmentCalendar } from "./collections/InstallmentCalendar";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { isConvexError } from "@/lib/errors";
-import { collectionActionErrorMessage } from "./collections/collectionActionErrorMessage";
+import { collectionActionErrorMessage, reviewedChequeRow, toastChequeActionError } from "./collections/collectionActionErrorMessage";
 import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
 import { MoneySurfaceErrorBoundary } from "./MoneySurfaceErrorBoundary";
 import { isClearedChequeReturnDisabled } from "@/convex/utils/postDeliveryDoorContainment";
@@ -197,7 +197,7 @@ export function CollectionsTab() {
     if (!confirmed) return;
     setBusyChequeAction({ id: cheque._id, action: "deposit" });
     try {
-      await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id });
+      await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id, ...reviewedChequeRow(cheque) });
       toast.success(t("CollectionToastChequeDeposited" as any));
     } catch (error) {
       toast.error(collectionActionErrorMessage(error, locale, t));
@@ -711,7 +711,7 @@ export function CollectionsTab() {
         <ReturnChequeDialog key={returnTarget?._id ?? "closed"} cheque={returnTarget}
           onOpenChange={(open) => !open && setReturnTarget(null)} />
         <ClearChequeBankDialog orgId={activeOrgId} chequeId={clearTarget?._id ?? null}
-          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""}
+          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""} reviewed={clearTarget ? reviewedChequeRow(clearTarget) : undefined}
           onClose={() => setClearTarget(null)}
           onCleared={() => toast.success(t("CollectionToastChequeCleared" as any))} />
         <ReconciliationDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />
@@ -1321,7 +1321,7 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
         setUncertainReturn(false);
         setAttemptedFeeBankName("");
       } else {
-        await returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined });
+        await returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined, ...reviewedChequeRow(cheque) });
       }
       toast.success(t("CollectionToastChequeReturned" as any));
       onOpenChange(false);
@@ -1339,7 +1339,7 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
         // every keyed economic input fixed while retrying the original command.
         if (cheque.status === "CLEARED") setUncertainReturn(true);
       }
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toastChequeActionError(error, locale, t, () => onOpenChange(false));
     } finally {
       setSubmitting(false);
     }
@@ -1419,7 +1419,7 @@ function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | nul
     try {
       await replaceCheque({
         orgId: activeOrgId,
-        chequeId: cheque._id,
+        chequeId: cheque._id, ...reviewedChequeRow(cheque),
         bank,
         chequeNumber,
         chequeDate: dateInputToMs(chequeDate),
@@ -1431,7 +1431,7 @@ function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | nul
       setChequeNumber("");
       setAmount("");
     } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toastChequeActionError(error, locale, t, () => onOpenChange(false));
     } finally {
       setSubmitting(false);
     }

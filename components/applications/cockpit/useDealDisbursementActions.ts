@@ -1,4 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
+import { reviewedLiveCheque, type LiveChequeView } from "../reviewedCheque";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -85,6 +86,7 @@ export function useDealDisbursementActions({
   // replacement cheque) just because a colleague returned the v1 cheque while it
   // stood open.
   const [confirmObservedVersion, setConfirmObservedVersion] = useState(1);
+  const [confirmCheque, setConfirmCheque] = useState<LiveChequeView>();
   // A ref mirror of the state above: an async confirm closes over the render it
   // was clicked in, so a late answer must compare against THIS, not its closure.
   const confirmObservedVersionRef = useRef(1);
@@ -105,7 +107,8 @@ export function useDealDisbursementActions({
   // a different bank is a different command, and the server's already-confirmed
   // refusal keeps a changed bank from double-posting after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
-  const confirmDisbursementKeyBankRef = useRef("");
+  // SCRUM-974: and to the reviewed cheque, so the key is bound to the pair.
+  const confirmDisbursementKeyIntentRef = useRef("");
   const disbursementBankOptions = useQuery(
     api.applications.listDisbursementBankOptions,
     confirmingDisbursement && canConfirmFinanceDisbursement
@@ -116,6 +119,7 @@ export function useDealDisbursementActions({
     if (open) {
       setConfirmObservedVersion(observedDisbursementVersion);
       setDisbursementBankId("");
+      setConfirmCheque(deal?.fcCheque?.live);
     }
     setConfirmingDisbursement(open);
   };
@@ -319,18 +323,20 @@ export function useDealDisbursementActions({
       confirmDisbursementKeyRef.current !== null &&
       confirmDisbursementKeyVersionRef.current === observedVersion &&
       confirmUnknownOutcomeVersionRef.current === observedVersion;
+    const reviewed = reviewedLiveCheque(confirmCheque);
+    const intent = JSON.stringify([bankAccountId, reviewed]);
     setDisbursementSubmitting(true);
     const generation = confirmGenerationRef.current;
     const superseded = () => confirmGenerationRef.current !== generation;
     try {
       if (
         confirmDisbursementKeyVersionRef.current !== observedVersion ||
-        confirmDisbursementKeyBankRef.current !== bankAccountId
+        confirmDisbursementKeyIntentRef.current !== intent
       ) {
         confirmDisbursementKeyRef.current = null;
       }
       confirmDisbursementKeyVersionRef.current = observedVersion;
-      confirmDisbursementKeyBankRef.current = bankAccountId;
+      confirmDisbursementKeyIntentRef.current = intent;
       confirmDisbursementKeyRef.current ??= `confirm-disbursement:${crypto.randomUUID()}`;
       const disbursementKey = confirmDisbursementKeyRef.current;
       // Sent: until the server answers, the outcome is unknown here.
@@ -354,6 +360,7 @@ export function useDealDisbursementActions({
             ...(bankAccountId !== ""
               ? { bankAccountId: bankAccountId as Id<"bankAccounts"> }
               : {}),
+            ...reviewed,
           }),
         "DisbursementConfirmedSuccess",
         { reflectedWhen: financeDisbursementReflected },
@@ -392,7 +399,8 @@ export function useDealDisbursementActions({
         : undefined;
       const isStale = refusedCode === "FINANCE_CONFIRM_STALE_REQUEST";
       const current = confirmObservedVersionRef.current === observedVersion;
-      if (isStale && current) {
+      // SCRUM-974: a cheque that moved since review closes the dialog too, so that it is reviewed again.
+      if ((isStale || refusedCode === "CHEQUE_CHANGED_SINCE_REVIEW") && current) {
         confirmDisbursementKeyRef.current = null;
         // The dialog was prepared against a version that is gone:
         // reopening it observes the current one.
@@ -478,6 +486,7 @@ export function useDealDisbursementActions({
       confirming: confirmingDisbursement,
       submitting: disbursementSubmitting,
       bank,
+      cheque: confirmCheque,
       onOpenChange: setConfirmingDisbursementObserved,
     },
     supplier: {

@@ -206,6 +206,12 @@ export const dealStageMessages = defineBilingualMessages({
     "This deal's disbursement changed (a cheque was returned) after a confirmation was sent, and that confirmation's result is not known on this screen. Review the deal's receipts and cheque history before confirming again.",
     "تغيّر صرف هذه الصفقة (تم إرجاع شيك) بعد إرسال تأكيد، ونتيجة ذلك التأكيد غير معروفة على هذه الشاشة. راجع مقبوضات الصفقة وسجل الشيكات قبل التأكيد مرة أخرى.",
   ],
+  // SCRUM-520/974: which cheque the confirmation is about, and what to do when there are two.
+  DisbursementCheque: ["Cheque being confirmed:", "الشيك الجاري تأكيده:"],
+  DisbursementManyCheques: [
+    "This deal has more than one open cheque. Return one in Collections before confirming.",
+    "لهذه الصفقة أكثر من شيك قائم. أرجع أحدها من شاشة التحصيل قبل التأكيد.",
+  ],
   // SCRUM-974: what an open dialog was acting on moved. The dialog closes; the operator reviews and reopens.
   DealDialogTargetChanged: [
     "This record changed while the window was open, so the window was closed. Check the deal's history before trying again.",

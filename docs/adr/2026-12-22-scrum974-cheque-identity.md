@@ -82,6 +82,16 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 
 **Where the new refusal can be seen.** Only when finance access is removed while a dialog holding a face is open; it has English and Arabic text. The `VALIDATION_FAILED` refusal for a status or face sent with no named cheque is not reachable from a screen (screens send all of them or none), so it keeps its English text; a dictionary entry for that shared code would replace the messages of every other use of it.
 
+## PR C as built (screens)
+
+Merges only after PR B and PR B2 are deployed and checked against the function spec.
+
+- **What a screen sends** (`components/applications/reviewedCheque.ts`). The deal dialogs capture `fcCheque.live` when they open. One cheque: its id (confirm and correct), status, and face unless it is `"NOT_SHOWN"`. No cheque: `expectedChequeId: null`. Two or more, or hidden: nothing, so the server's own refusal speaks. Attestation sends the status and face only when the live cheque is the one being attested.
+- **List rows** (Collections and the invoice receipts panel) are read only with `VIEW_FINANCE`, so they send the status and face of the row that was pressed.
+- **Retries.** A clearance keeps the reviewed state with its bank and key. A confirmation key is bound to the bank and the reviewed state: a different review is a new command.
+- **On `CHEQUE_CHANGED_SINCE_REVIEW`** the dialog closes and says why; the fresh deal or row is already on screen.
+- **Not sent.** The cheque return from the deal takes no reviewed state (PR A captures its target), nor does the return of a cleared cheque.
+
 ## Rollout
 
 The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.
