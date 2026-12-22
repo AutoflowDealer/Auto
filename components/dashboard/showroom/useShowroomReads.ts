@@ -64,22 +64,25 @@ export function useShowroomReads(
   });
   if (settledKey !== refreshKey && arrived) setSettledKey(refreshKey);
 
+  // Asked again, Convex's OptimisticQueryResults first repeats the old object, and
+  // RemoteQuerySet decodes each server answer into a new one: the same object is no
+  // answer yet. (A failure needs no such check: it can never read as nothing owed.)
+  const payments: PaymentsData | Error | undefined =
+    results.payments === heldPayments?.data ? undefined : results.payments;
+
   // `todayForRole` reads the clock but takes no key, so it is asked again instead,
   // late enough (see useShowroomClock) that the server works it out afresh.
   if (askedKey !== paymentsKey) {
-    const answer: PaymentsData | Error | undefined = results.payments;
-    if (answer instanceof Error) setHeldPayments(null);
-    else if (answer) setHeldPayments({ orgId, key: askedKey, data: answer });
+    if (payments instanceof Error) setHeldPayments(null);
+    else if (payments) setHeldPayments({ orgId, key: askedKey, data: payments });
     setAskedKey(paymentsKey);
     askAgain("payments");
   }
 
-  function read<T>(name: ReadName, allowed: boolean): Read<T> {
+  const latest = (name: DatedName) => results[dated(name, refreshKey)] ?? results[dated(name, settledKey)];
+
+  function read<T>(name: ReadName, allowed: boolean, result: T | Error | undefined): Read<T> {
     if (!allowed) return { state: "off" };
-    const result: T | Error | undefined =
-      name === "waiting" || name === "payments"
-        ? results[name]
-        : (results[dated(name, refreshKey)] ?? results[dated(name, settledKey)]);
     if (result === undefined) return { state: "loading" };
     if (result instanceof Error) {
       const retry = () => {
@@ -94,7 +97,7 @@ export function useShowroomReads(
   /** The last answer stands in for the next one within a day. What was late or due yesterday says nothing about today. */
   function readPayments(): Read<PaymentsData> {
     const askedToday = (key: number) => refreshKeyDay(key) === refreshKeyDay(refreshKey);
-    const fresh = read<PaymentsData>("payments", finance);
+    const fresh = read<PaymentsData>("payments", finance, payments);
     if (fresh.state === "off") return fresh;
     if (!askedToday(askedKey)) return { state: "loading" };
     return fresh.state === "loading" && heldPayments?.orgId === orgId && askedToday(heldPayments.key)
@@ -103,10 +106,10 @@ export function useShowroomReads(
   }
 
   return {
-    sold: read<SoldCarsData>("sold", sales),
-    waiting: read<WaitingDealsData>("waiting", sales),
-    leads: read<QuietLeadsData>("leads", leads),
-    stock: read<AgingStockData>("stock", vehicles),
+    sold: read<SoldCarsData>("sold", sales, latest("sold")),
+    waiting: read<WaitingDealsData>("waiting", sales, results.waiting),
+    leads: read<QuietLeadsData>("leads", leads, latest("leads")),
+    stock: read<AgingStockData>("stock", vehicles, latest("stock")),
     payments: readPayments(),
   };
 }

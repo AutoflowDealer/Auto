@@ -458,9 +458,7 @@ test("large counts become a bar instead of hundreds of pictures", () => {
 
 test("a busy month keeps every car reachable and named", () => {
   const cars = Array.from({ length: 40 }, (_, index) => sold(`s${index}`, "E-Star", index === 0));
-  state.answers["dashboardShowroom:soldCars"] = {
-    current: month(12, cars), previous: month(11, []), today: 22, daysLeft: 9,
-  };
+  state.answers["dashboardShowroom:soldCars"] = { current: month(12, cars), previous: month(11, []), today: 22, daysLeft: 9 };
   show();
   const december = screen.getByRole("list", { name: /December.*40 cars/ });
   const links = within(december).getAllByRole("link");
@@ -471,10 +469,13 @@ test("a busy month keeps every car reachable and named", () => {
   expect(hrefOf("And 4 more")).toBe("/org/deals");
 });
 
-/** Like Convex: the answer stays the same while subscribed, and is worked out again once dropped and re-asked. */
-function answerPaymentsAgain(before: unknown) {
+/** Like Convex's client: re-asked, it repeats the same object until the server answers; each read of a failure is a new Error. */
+function answerPaymentsAgain(last: unknown) {
   const server = { answer: undefined as unknown };
-  state.answers["dashboard:todayForRole"] = () => (state.dropped.includes("dashboard:todayForRole") ? server.answer : before);
+  state.answers["dashboard:todayForRole"] = () => {
+    if (state.dropped.includes("dashboard:todayForRole")) last = server.answer ?? last;
+    return last instanceof Error ? new Error(last.message) : last;
+  };
   return server;
 }
 const paymentsDropped = () => state.dropped.filter((name) => name === "dashboard:todayForRole");
@@ -487,20 +488,19 @@ test.each([
   // 23:59:30 in Amman, so the clock ticks at half past each minute.
   vi.setSystemTime(Date.UTC(2026, 11, 22, 20, 59, 30));
   const server = answerPaymentsAgain(yesterday);
-  // Asked at 00:00:30 the server could still repeat what it cached before midnight.
-  server.answer = yesterday;
-  const { container } = show();
-  const placeholders = () => container.querySelectorAll("[aria-labelledby=showroom-attention] li[aria-hidden]").length;
+  const view = show();
+  const placeholders = () => view.container.querySelectorAll("[aria-labelledby=showroom-attention] li[aria-hidden]").length;
   expect(screen.getByText(sentence)).toBeTruthy();
-  minutes(1);
-  minutes(0.5);
-  expect(screen.queryByText(sentence)).toBeNull();
-  expect(placeholders()).toBe(1);
-  expect(paymentsDropped()).toEqual([]);
-  server.answer = payments(0, 1, 0);
-  minutes(0.5);
-  minutes(0.5);
-  expect(screen.getByText("1 payment due today")).toBeTruthy();
+  // At 00:00:30 nothing is asked yet; from 00:01:30 the client repeats yesterday's object.
+  for (const asked of [0, 1, 1]) {
+    minutes(1);
+    expect(paymentsDropped().length).toBe(asked);
+    expect(screen.queryByText(sentence)).toBeNull();
+    expect(placeholders()).toBe(1);
+  }
+  server.answer = structuredClone(yesterday);
+  redraw(view);
+  expect(screen.getByText(sentence)).toBeTruthy();
   expect(placeholders()).toBe(0);
   minutes(30);
   expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
@@ -529,7 +529,6 @@ test("payments that failed can be tried again without showing an older answer", 
   const view = show();
   minutes(61);
   minutes(1);
-  server.answer = undefined;
   fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
   minutes(1);
   expect(screen.queryByText("3 payments are late")).toBeNull();
