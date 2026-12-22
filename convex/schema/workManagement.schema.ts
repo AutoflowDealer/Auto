@@ -20,8 +20,14 @@ export const workManagementTables = {
     isDeleted: v.optional(v.boolean()),
     deletedAt: v.optional(v.number()),
     deletedBy: v.optional(v.string()),
+    // When the task was completed or cancelled. Absent on open tasks, and on tasks closed before the field existed.
+    closedAt: v.optional(v.number()),
   })
     .index("by_org", ["orgId"])
+    .index("by_org_status_due", ["orgId", "status", "dueDate"])
+    .index("by_org_assignedTo_status_due", ["orgId", "assignedTo", "status", "dueDate"])
+    .index("by_org_closedAt", ["orgId", "closedAt"])
+    .index("by_org_assignedTo_closedAt", ["orgId", "assignedTo", "closedAt"])
     .index("by_org_assignedTo", ["orgId", "assignedTo"])
     .index("by_org_status", ["orgId", "status"])
     .index("by_org_vehicle", ["orgId", "vehicleId"])
