@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { HandCoins } from "lucide-react";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
@@ -8,6 +8,7 @@ import { DepositReceiptVouchers } from "@/components/deposits/DepositReceiptVouc
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { RecordDepositDialog } from "@/components/sales/wizard/components/RecordDepositDialog";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 
@@ -39,14 +40,47 @@ export function DealQuoteDepositReceipts(props: SectionProps) {
         <DepositReceiptsRead {...props} />
       </MoneySurfaceErrorBoundary>
       {receiptQuoteId && (
-        <RecordDepositDialog
-          key={receiptQuoteId}
+        <DepositForm
+          key={`${orgId}:${receiptQuoteId}`}
           quoteId={receiptQuoteId}
           open={dialogQuoteId === receiptQuoteId}
           onOpenChange={(open) => onDialogQuoteIdChange(open ? receiptQuoteId : undefined)}
         />
       )}
     </>
+  );
+}
+
+/**
+ * SCRUM-1199: the dialog makes its own reads, so it fails on its own. Closing the failure
+ * message mounts the form afresh: the next open, from either button, reads again.
+ */
+function DepositForm({ quoteId, open, onOpenChange }: Readonly<{
+  quoteId: Id<"quotes">;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}>) {
+  const { t } = useLanguage();
+  const [attempt, setAttempt] = useState(0);
+  const dismiss = () => {
+    setAttempt((previous) => previous + 1);
+    onOpenChange(false);
+  };
+  return (
+    <MoneySurfaceErrorBoundary key={attempt}
+      fallback={
+        <Dialog open={open} onOpenChange={dismiss}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("DealDepositFormLoadFailedTitle")}</DialogTitle>
+              <DialogDescription role="alert">{t("DealDepositFormLoadFailed")}</DialogDescription>
+            </DialogHeader>
+            <Button type="button" variant="outline" onClick={dismiss}>{t("Close")}</Button>
+          </DialogContent>
+        </Dialog>
+      }>
+      <RecordDepositDialog quoteId={quoteId} open={open} onOpenChange={onOpenChange} />
+    </MoneySurfaceErrorBoundary>
   );
 }
 
