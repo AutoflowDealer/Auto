@@ -9,9 +9,8 @@ import { PERMISSIONS } from "@/convex/utils/permissions";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Truck, CheckCircle2, Clock, XCircle } from "lucide-react";
+import { Truck, CheckCircle2, Clock } from "lucide-react";
 import { format } from "date-fns";
 import { toast } from "@/components/ui/sonner";
 import { Doc, Id } from "@/convex/_generated/dataModel";
@@ -20,6 +19,7 @@ import { type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import { type SupplierSettlementPilotMethod } from "@/convex/utils/supplierSettlementContainment";
 import { SupplierPaymentDialog } from "@/components/sourcing/SupplierPaymentDialog";
 import { SupplierCostRecoveriesSection } from "@/components/sourcing/SupplierCostRecoveriesSection";
+import { outstandingAmount, PayableStatusBadge } from "./supplierPayableStatus";
 
 type StatusFilter = "PENDING" | "PAID" | "CANCELLED" | "ALL";
 
@@ -196,8 +196,8 @@ export function SourcingClient() {
   };
 
   // Summary stats always reflect the full dataset, not the current filter.
-  const allPending = allPayables?.filter((p: SourcingPayable) => p.status === "PENDING") ?? [];
-  const totalOwed = allPending.reduce((sum: number, p: SourcingPayable) => sum + p.amountDue, 0);
+  const allOutstanding = allPayables?.filter((p: SourcingPayable) => outstandingAmount(p) > 0) ?? [];
+  const totalOwed = allOutstanding.reduce((sum: number, p: SourcingPayable) => sum + outstandingAmount(p), 0);
 
   const header = (
     <div className="flex items-center gap-3">
@@ -231,14 +231,14 @@ export function SourcingClient() {
           <CardContent className="pt-4">
             <p className="text-sm text-muted-foreground">{t("OutstandingPayables" as any)}</p>
             <p className="text-2xl font-bold text-orange-600">{totalOwed.toLocaleString()} JOD</p>
-            <p className="text-xs text-muted-foreground">{allPending.length} {t("PendingPayments" as any)}</p>
+            <p className="text-xs text-muted-foreground">{allOutstanding.length} {t("PendingPayments" as any)}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="pt-4">
             <p className="text-sm text-muted-foreground">{t("OldestOutstanding" as any)}</p>
             <p className="text-2xl font-bold">
-              {allPending.length > 0 ? Math.max(...allPending.map((p: SourcingPayable) => p.daysOutstanding)) : 0} {t("Days" as any)}
+              {allOutstanding.length > 0 ? Math.max(...allOutstanding.map((p: SourcingPayable) => p.daysOutstanding)) : 0} {t("Days" as any)}
             </p>
           </CardContent>
         </Card>
@@ -429,19 +429,7 @@ export function SourcingClient() {
                       </span>
                     </TableCell>
                     <TableCell>
-                      {p.status === "PENDING" ? (
-                        <Badge variant="outline" className="text-orange-600 border-orange-400">
-                          <Clock className="h-3 w-3 me-1" />{t("Pending" as any)}
-                        </Badge>
-                      ) : p.status === "PAID" ? (
-                        <Badge variant="outline" className="text-green-600 border-green-400">
-                          <CheckCircle2 className="h-3 w-3 me-1" />{t("Paid" as any)}
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-slate-600 border-slate-300">
-                          <XCircle className="h-3 w-3 me-1" />{t("Cancelled" as any)}
-                        </Badge>
-                      )}
+                      <PayableStatusBadge status={p.status} t={t} />
                     </TableCell>
                     <TableCell className="text-muted-foreground text-sm">
                       {p.status === "PAID" ? payableMethodLabel(t as any, p.paymentMethod) : "—"}

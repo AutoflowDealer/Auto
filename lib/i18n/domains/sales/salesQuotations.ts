@@ -96,6 +96,8 @@ const salesQuotationMessages = defineBilingualMessages({
   All: ["All", "الكل"],
   Paid: ["Paid", "مدفوع"],
   Pending: ["Pending", "معلق"],
+  SupplierPayableDueOnSale: ["Due on sale", "مستحق عند البيع"],
+  SupplierPayableNotYetDue: ["Not yet due", "لم يستحق بعد"],
   // Vehicle Picker
   SelectAvailableVehicle: ["Select an available vehicle…", "اختر مركبة متاحة…"],
   SearchVehiclePicker: ["Search by make, model, year, VIN…", "ابحث بالشركة، الموديل، السنة، رقم الهيكل…"],
