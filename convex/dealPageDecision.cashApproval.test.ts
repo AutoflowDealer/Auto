@@ -29,4 +29,4 @@ test("an unpaid balance waits on the customer until approval is requested, then 
     orgId: s.orgId, applicationId: s.applicationId, reason: "Pays on delivery", idempotencyKey: "s1206-approval",
   });
   expect(await decide()).toBe("APPROVER");
-});
+}, 30_000); // The first call imports the whole backend, which can pass the 5 second default on a slow machine.

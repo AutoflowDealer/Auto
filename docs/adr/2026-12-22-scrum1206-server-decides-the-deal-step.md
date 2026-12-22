@@ -61,16 +61,13 @@ The query returns no amount, name, reference or free text.
 
 ## Who may do what
 
-Reading needs `view:sales` and ownership by the caller's organisation, as the deal page does today. That is not enough
-for every fact. Closing readiness and the payment owed to the finance company need `view:finance_applications` today,
-and first-payment evidence needs `view:finance`. A caller learns a refusal code when one of two things is true: they hold the
-read permission for that evidence today, or they hold the permission for the command itself, because the command already
-tells them the same code when they try it. Anyone else gets one general wait that is the same whatever the finance facts
-are.
+Reading needs `view:sales` and ownership by the caller's organisation, as the deal page does today. In this query a
+refusal code is shown only to someone who holds the command's permission, because the command already tells them the
+same code when they try it. Anyone else gets one fixed wait, and no refusal is evaluated for them, because a partial
+list of only the codes they may read elsewhere would let the hidden refusals be inferred.
 
-A caller without the command's permission gets `WAIT` with the kind of work it is, not a role name, because roles are
-customisable. The rules on the deal's own salesperson, on the second person and on impersonated sessions come from each
-command.
+That wait names the kind of work, not a role name, because roles are customisable. The rules on the deal's own
+salesperson, on the second person and on impersonated sessions come from each command.
 
 ## Time and limits
 
@@ -79,7 +76,7 @@ the current day as an argument and the answer is recomputed when it changes. The
 judgement. Recorded times are returned, not "days ago".
 
 Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is read only for the step the deal has reached.
-`UNKNOWN` is shown to every caller, so someone who may not read the evidence can notice that a check of it failed.
+`UNKNOWN` is shown only to a person who may perform the step's command; for handover, a person who may hand over.
 
 ## Delivery, one PR each
 

@@ -280,53 +280,74 @@ describe("what a person without the permission is told", () => {
   const answerFor = async (d: Deal, permissions: string[]) =>
     (await decide(d, (await addActor(d.t, d.orgId, permissions)).as))!;
 
-  test("view:sales only: deals that differ only in finance facts answer identically", async () => {
-    const badCurrency = await approvedDeal("hidecurrency");
-    await patch(badCurrency, { economicsCurrency: "XXX" });
+  interface Hidden {
+    fact: string;
+    ready: (tag: string) => Promise<Deal>;
+    faulty: (tag: string) => Promise<Deal>;
+    /** What someone who may hand over is told about the faulty deal, so no row passes by being fault-free. */
+    told: { kind: "WAIT" | "UNKNOWN"; blockers: string[] };
+  }
+  const financed = (tag: string) => approvedDeal(tag);
+  const wait = (code: string) => ({ kind: "WAIT" as const, blockers: [code] });
+  const HIDDEN: Hidden[] = [
+    {
+      fact: "a waiting deposit request", ready: financed, told: wait("DEPOSIT_REQUEST_WAITING"),
+      faulty: async (tag) => { const d = await approvedDeal(tag); await addDepositRequest(d); return d; },
+    },
+    {
+      fact: "a refused first payment", ready: financed, told: wait("FIRST_PAYMENT_PROOF_MISSING"),
+      faulty: (tag) => approvedDeal(tag, { firstPaymentMinor: H }),
+    },
+    {
+      fact: "an unpostable excess", ready: financed, told: wait("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"),
+      faulty: unpostableExcessDeal,
+    },
+    {
+      fact: "a missing funding split", ready: financed, told: wait("DEALER_ECONOMICS_NOT_READY"),
+      faulty: async (tag) => {
+        const d = await approvedDeal(tag);
+        await patch(d, {
+          financeCompanyFundedPortionMinor: undefined, approvedPurchaseBasis: "APPRAISAL", appraisalStatus: "COMPLETED",
+        });
+        return d;
+      },
+    },
+    {
+      fact: "an unpaid cash balance", told: wait("CASH_HANDOVER_BALANCE_UNAPPROVED"),
+      ready: (tag) => cashDeal(tag, 20_000), faulty: (tag) => cashDeal(tag),
+    },
+    {
+      fact: "unreadable evidence", ready: financed, told: { kind: "UNKNOWN", blockers: [] },
+      faulty: async (tag) => {
+        const d = await approvedDeal(tag, { firstPaymentMinor: H, directToSupplier: true });
+        await d.t.run(async (ctx) => ctx.db.delete((await ctx.db.get(d.applicationId))!.quoteId));
+        return d;
+      },
+    },
+  ];
+  const READERS = [
+    ["view:sales"],
+    ["view:sales", "view:finance", "view:finance_applications"],
+  ];
 
-    const clear = await answerFor(await approvedDeal("hideclear"), ["view:sales"]);
-    expect(clear.now).toEqual(GENERIC_WAIT);
-    expect(clear.blockers).toEqual([]);
-    expect(await answerFor(await approvedDeal("hidefirst", { firstPaymentMinor: H }), ["view:sales"])).toEqual(clear);
-    expect(await answerFor(await unpostableExcessDeal("hideexcess"), ["view:sales"])).toEqual(clear);
-    expect(await answerFor(badCurrency, ["view:sales"])).toEqual(clear);
-  });
+  test.each(HIDDEN)("$fact changes nothing", async ({ fact, ready, faulty, told }) => {
+    const tag = `hidden${fact}`.replace(/[^a-z]/gi, "");
+    const clear = await ready(`${tag}ready`);
+    const blocked = await faulty(`${tag}faulty`);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const permitted = (await decide(blocked))!;
+    expect({ kind: permitted.now.kind, blockers: permitted.blockers }).toEqual(told);
+    logged.mockClear();
 
-  test("view:sales only: a hidden refusal never changes what is said about a readable one", async () => {
-    const requestOnly = await approvedDeal("readalone");
-    await addDepositRequest(requestOnly);
-    const requestAndExcess = await unpostableExcessDeal("readwithhidden");
-    await addDepositRequest(requestAndExcess);
-
-    const answer = await answerFor(requestOnly, ["view:sales"]);
-    expect(answer.blockers).toEqual(["DEPOSIT_REQUEST_WAITING"]);
-    expect(answer.now).toEqual({ ...GENERIC_WAIT, waitingOn: "APPROVER" });
-    expect(await answerFor(requestAndExcess, ["view:sales"])).toEqual(answer);
-  });
-
-  test("view:sales sees a waiting request and an unpaid cash balance", async () => {
-    const d = await cashDeal("salescash");
-    await addDepositRequest(d);
-    const answer = await answerFor(d, ["view:sales"]);
-    expect(answer.blockers).toEqual(["DEPOSIT_REQUEST_WAITING", "CASH_HANDOVER_BALANCE_UNAPPROVED"]);
-    expect(answer.now).toEqual({ ...GENERIC_WAIT, waitingOn: "APPROVER" });
-  });
-
-  test("first-payment evidence needs view:finance", async () => {
-    const d = await approvedDeal("firsttier", { firstPaymentMinor: H });
-    expect((await answerFor(d, ["view:sales", "view:finance_applications"])).blockers).toEqual([]);
-    const reader = await answerFor(d, ["view:sales", "view:finance"]);
-    expect(reader.blockers).toEqual(["FIRST_PAYMENT_PROOF_MISSING"]);
-    expect(reader.now.waitingOn).toBe("CUSTOMER");
-  });
-
-  test("the excess needs both permissions closing readiness asks for", async () => {
-    const d = await unpostableExcessDeal("excesstier");
-    expect((await answerFor(d, ["view:sales", "view:finance"])).blockers).toEqual([]);
-    expect((await answerFor(d, ["view:sales", "view:finance_applications"])).blockers).toEqual([]);
-    const reader = await answerFor(d, ["view:sales", "view:finance", "view:finance_applications"]);
-    expect(reader.blockers).toEqual(["HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"]);
-    expect(reader.now).toEqual({ ...GENERIC_WAIT, waitingOn: "ACCOUNTING" });
+    for (const permissions of READERS) {
+      const expected = await answerFor(clear, permissions);
+      expect(expected.now).toEqual(GENERIC_WAIT);
+      expect(expected.blockers).toEqual([]);
+      expect(await answerFor(blocked, permissions)).toEqual(expected);
+    }
+    // Nothing was evaluated for them, so nothing could fail.
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 });
 

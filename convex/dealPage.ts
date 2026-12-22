@@ -15,9 +15,8 @@ import {
   type HandoverRefusalCode,
 } from "./domains/deal";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
-import { mayReadFinanceEconomics } from "./utils/financeApplicationProjection";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
-import { PERMISSIONS, isSystemOwnerRole, type Permission } from "./utils/permissions";
+import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { isCashBalanceApprovalDisabled } from "./utils/saleDebtContainment";
 import { requireTenantAuth } from "./utils/tenancy";
 
@@ -86,29 +85,18 @@ function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, stopped
   ];
 }
 
-const holds = (role: Doc<"roles">, permission: Permission) =>
-  isSystemOwnerRole(role) || role.permissions.includes(permission);
-
-/** Whether a person who may not hand over can already learn this refusal through another read today. */
-type EvidenceReader = (role: Doc<"roles">) => boolean;
-const NOBODY_ELSE: EvidenceReader = () => false;
-const WITH_DEAL: EvidenceReader = () => true; // `view:sales`, already required to read this query.
-const FIRST_PAYMENT: EvidenceReader = (role) => holds(role, PERMISSIONS.VIEW_FINANCE);
-const CLOSING_READINESS: EvidenceReader = (role) =>
-  holds(role, PERMISSIONS.VIEW_FINANCE_APPLICATIONS) && mayReadFinanceEconomics(role);
-
-const REFUSALS: Record<HandoverRefusalCode, { waitingOn: typeof waitingOn.type; readBy: EvidenceReader }> = {
-  NOT_APPROVED: { waitingOn: "APPROVER", readBy: NOBODY_ELSE },
-  ALREADY_HANDED_OVER: { waitingOn: "ACCOUNTING", readBy: NOBODY_ELSE },
-  DEALER_ECONOMICS_NOT_READY: { waitingOn: "ACCOUNTING", readBy: NOBODY_ELSE },
-  UNSUPPORTED_CURRENCY: { waitingOn: "ACCOUNTING", readBy: NOBODY_ELSE },
-  APPROVED_AMOUNT_CURRENCY_UNKNOWN: { waitingOn: "ACCOUNTING", readBy: NOBODY_ELSE },
-  DEPOSIT_REQUEST_WAITING: { waitingOn: "APPROVER", readBy: WITH_DEAL },
-  FIRST_PAYMENT_CAPACITY: { waitingOn: "ACCOUNTING", readBy: FIRST_PAYMENT },
-  FIRST_PAYMENT_PROOF_MISSING: { waitingOn: "CUSTOMER", readBy: FIRST_PAYMENT },
-  FIRST_PAYMENT_PROOF_UNAVAILABLE: { waitingOn: "ACCOUNTING", readBy: FIRST_PAYMENT },
-  CASH_HANDOVER_BALANCE_UNAPPROVED: { waitingOn: "CUSTOMER", readBy: WITH_DEAL },
-  HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: { waitingOn: "ACCOUNTING", readBy: CLOSING_READINESS },
+const WAITING_ON: Record<HandoverRefusalCode, typeof waitingOn.type> = {
+  NOT_APPROVED: "APPROVER",
+  ALREADY_HANDED_OVER: "ACCOUNTING",
+  DEALER_ECONOMICS_NOT_READY: "ACCOUNTING",
+  UNSUPPORTED_CURRENCY: "ACCOUNTING",
+  APPROVED_AMOUNT_CURRENCY_UNKNOWN: "ACCOUNTING",
+  DEPOSIT_REQUEST_WAITING: "APPROVER",
+  FIRST_PAYMENT_CAPACITY: "ACCOUNTING",
+  FIRST_PAYMENT_PROOF_MISSING: "CUSTOMER",
+  FIRST_PAYMENT_PROOF_UNAVAILABLE: "ACCOUNTING",
+  CASH_HANDOVER_BALANCE_UNAPPROVED: "CUSTOMER",
+  HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: "ACCOUNTING",
 };
 
 /** Every refusal the command's own checks make, the money group only when the deal is fit (as the command orders them). */
@@ -130,22 +118,22 @@ async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: 
       .first();
     if (pending) return "APPROVER" as const;
   }
-  return REFUSALS[code].waitingOn;
+  return WAITING_ON[code];
 }
 
 async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, role: Doc<"roles">) {
   const step = { action: "HAND_OVER" as const, reason: null, since: null };
-  const permitted = holds(role, PERMISSIONS.REGISTER_VEHICLE_HANDOVER);
+  // Someone who may not hand over gets one fixed answer and nothing is evaluated for them: a list of only the
+  // refusals they may read would still let the hidden ones be inferred.
+  if (!isSystemOwnerRole(role) && !role.permissions.includes(PERMISSIONS.REGISTER_VEHICLE_HANDOVER)) {
+    const now: Now = { ...step, kind: "WAIT", waitingOn: "HANDOVER_STAFF" };
+    return { now, blockers: [] };
+  }
   try {
-    const all = await handoverRefusalCodes(ctx, app.orgId, app);
-    // A refusal the caller may not read is dropped silently, so that the answer about the readable ones is the same
-    // whether it exists or not.
-    const blockers = permitted ? all : all.filter((code) => REFUSALS[code].readBy(role));
+    const blockers = await handoverRefusalCodes(ctx, app.orgId, app);
     const now: Now = blockers.length > 0
       ? { ...step, kind: "WAIT", waitingOn: await waitingFor(ctx, app, blockers[0]) }
-      : permitted
-        ? { ...step, kind: "DO", waitingOn: null }
-        : { ...step, kind: "WAIT", waitingOn: "HANDOVER_STAFF" };
+      : { ...step, kind: "DO", waitingOn: null };
     return { now, blockers };
   } catch (error) {
     console.error(error);
