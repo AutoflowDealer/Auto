@@ -7,6 +7,7 @@
  * NON-PILOT-CERTIFYING: opens the closed consignment buy-out to cover its bank rule.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Profiler } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
@@ -21,6 +22,10 @@ const state = vi.hoisted(() => ({
   listsLoading: false,
   permissionsLoading: false,
   planRefused: false,
+  planPending: false,
+  planOrgs: [] as unknown[],
+  orgId: "org_1",
+  reads: [] as string[],
   deposits: [] as unknown[],
   customers: [] as unknown[],
   staff: [] as unknown[],
@@ -30,6 +35,7 @@ vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   const answer = (reference: never, args: { purpose?: string }) => {
     const name = getFunctionName(reference);
+    state.reads.push(name);
     const key = args?.purpose ? `${name}:${args.purpose}` : name;
     const refusal = readRefusal(key, state.permissions, state.hasSocialInbox);
     if (refusal) throw new ConvexError(refusal);
@@ -48,8 +54,10 @@ vi.mock("convex/react", async () => {
     useQuery: (reference: never, args: { purpose?: string } | "skip") =>
       args === "skip" ? undefined : answer(reference, args),
     // As Convex does, a failed query comes back as a value here instead of throwing.
-    useQueries: (queries: Record<string, { query: never; args: { purpose?: string } }>) =>
+    useQueries: (queries: Record<string, { query: never; args: { purpose?: string; orgId?: unknown } }>) =>
       Object.fromEntries(Object.entries(queries).map(([id, { query, args }]) => {
+        state.planOrgs.push(args.orgId);
+        if (state.planPending) return [id, undefined];
         try {
           return [id, answer(query, args)];
         } catch (error) {
@@ -81,7 +89,7 @@ vi.mock("@/convex/utils/rt11DoorContainment", async (importOriginal) => ({
   isRt11DoorDisabled: () => false,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
-vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
+vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: state.orgId }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, isRtl: false, locale: "en" }),
 }));
@@ -145,13 +153,18 @@ beforeEach(() => {
   state.listsLoading = false;
   state.permissionsLoading = false;
   state.planRefused = false;
+  state.planPending = false;
+  state.planOrgs = [];
+  state.orgId = "org_1";
+  state.reads = [];
   state.deposits = [];
   state.customers = [{ _id: "cust_1", firstName: "Dana", lastName: "K" }];
   state.staff = [{ userId: "user_1", userName: "Sam Seller" }];
 });
 afterEach(cleanup);
 
-describe("vehicle details, by default role", () => {
+// The first test here pays the dialog's cold first render, which passed 5 s on a loaded machine.
+describe("vehicle details, by default role", { timeout: 30_000 }, () => {
   test.each(ROLE_NAMES)("%s can open a vehicle; Marketing is offered only with view:settings", (role) => {
     signInAs(role);
     openDetails();
@@ -254,6 +267,103 @@ describe("losing Marketing while it is showing", () => {
     );
     view.rerender(details(true));
     expectShowing("Overview");
+  });
+
+  const nav = () => within(screen.getByLabelText("VehicleDetailsSections"));
+  const current = () => nav().queryByRole("button", { current: "page" })?.textContent ?? null;
+  // Some sections come and go with permissions, so each is known by its node, not its place.
+  const ids = new WeakMap<Element, number>();
+  let nextId = 0;
+  const idOf = (node: Element) => ids.get(node) ?? (ids.set(node, ++nextId), nextId);
+  const sections = () => [...document.querySelectorAll("[role=dialog] section")];
+  const showing = () => sections().filter((section) => !section.closest("[hidden]")).map(idOf);
+  const stillThere = (shown: number[]) => sections().map(idOf).filter((id) => shown.includes(id));
+  const marketingReads = () => state.reads.filter((name) => /Integrations|socialPosting/.test(name));
+
+  const WORLDS = {
+    allowed: () => undefined,
+    refused: () => void (state.hasSocialInbox = false),
+    unknown: () => void (state.planPending = true),
+  };
+  const CASES = (["allowed", "refused", "unknown"] as const).flatMap((access) =>
+    [false, true].flatMap((loading) =>
+      ["Overview", "SalesActivity", "Operations", "Financials", "Marketing"].map(
+        (tab) => [access, loading, tab] as const,
+      ),
+    ),
+  );
+
+  test.each(CASES)("plan %s, permissions loading %s, %s chosen: one group shows", (access, loading, tab) => {
+    signInAs("MANAGER");
+    const view = render(details(true));
+    const overview = showing();
+    fireEvent.click(nav().getByRole("button", { name: tab }));
+    const chosen = showing();
+    WORLDS[access]();
+    state.permissionsLoading = loading;
+    state.reads = [];
+    view.rerender(details(true));
+    // Only a known "no" moves anyone: permissions still loading are not one.
+    const lost = tab === "Marketing" && access === "refused" && !loading;
+    const expected = stillThere(lost ? overview : chosen);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(showing()).toEqual(expected);
+    const unknown = loading || access === "unknown";
+    if (tab === "Marketing" && unknown) {
+      expect(current()).toBe("Marketing");
+      const [section] = sections().filter((each) => !each.closest("[hidden]"));
+      expect(within(section as HTMLElement).getByText("Loading")).toBeTruthy();
+      expect(marketingReads()).toEqual([]);
+    } else {
+      expect(current()).toBe(loading ? null : lost ? "Overview" : tab);
+      if (unknown) expect(nav().queryByRole("button", { name: "Marketing" })).toBeNull();
+    }
+  });
+
+  test("reopening while the plan is unanswered keeps Marketing at every render", () => {
+    signInAs("MANAGER");
+    const renders: Array<[string | null, Array<string | null | undefined>]> = [];
+    // Reopening builds new nodes, so the showing section is known by its heading.
+    const record = () =>
+      renders.push([
+        current(),
+        sections().filter((each) => !each.closest("[hidden]")).map((each) => each.querySelector("h2")?.textContent),
+      ]);
+    const profiled = (open: boolean) => (
+      <Profiler id="details" onRender={() => open && screen.queryByLabelText("VehicleDetailsSections") && record()}>
+        {details(open)}
+      </Profiler>
+    );
+    const view = render(profiled(true));
+    fireEvent.click(nav().getByRole("button", { name: "Marketing" }));
+    view.rerender(profiled(false));
+    renders.length = 0;
+    state.planPending = true;
+    view.rerender(profiled(true));
+    state.planPending = false;
+    view.rerender(profiled(true));
+    expect(renders.length).toBeGreaterThan(1);
+    for (const render of renders) expect(render).toEqual(["Marketing", ["Marketing"]]);
+  });
+
+  test("after a known no, a later unknown does not bring Marketing back", () => {
+    const view = showMarketing();
+    state.hasSocialInbox = false;
+    view.rerender(details(true));
+    state.permissionsLoading = true;
+    view.rerender(details(true));
+    state.permissionsLoading = false;
+    state.hasSocialInbox = true;
+    view.rerender(details(true));
+    expectShowing("Overview");
+  });
+
+  test("another organisation asks for its own plan", () => {
+    const view = showMarketing();
+    state.orgId = "org_2";
+    state.planOrgs = [];
+    view.rerender(details(true));
+    expect(new Set(state.planOrgs)).toEqual(new Set(["org_2"]));
   });
 });
 

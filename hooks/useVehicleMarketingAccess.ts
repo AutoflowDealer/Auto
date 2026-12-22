@@ -8,13 +8,16 @@ import { PERMISSIONS } from "@/convex/utils/permissions";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { usePermissions } from "@/hooks/use-permissions";
 
+export type VehicleMarketingAccess = "allowed" | "refused" | "unknown";
+
 /**
- * Whether the vehicle Marketing section may be offered and mounted. Its reads are refused
- * without `view:settings` (the connection status), `view:vehicle_info` (the post history)
- * or the plan's Social Inbox, and a refused Convex query throws while React renders.
- * False until both the permissions and the plan are known.
+ * Whether the vehicle Marketing section may be mounted. Its reads are refused without
+ * `view:settings` (the connection status), `view:vehicle_info` (the post history) or the
+ * plan's Social Inbox, and a refused Convex query throws while React renders.
+ * "unknown" while the dialog is closed or the permissions or the plan are unanswered:
+ * that is not a refusal, so nothing may be taken away from the person on it.
  */
-export function useVehicleMarketingAccess(dialogOpen: boolean): boolean {
+export function useVehicleMarketingAccess(dialogOpen: boolean): VehicleMarketingAccess {
   const { activeOrgId } = useOrg();
   const { hasPermission, isLoading } = usePermissions();
   const permitted =
@@ -32,5 +35,8 @@ export function useVehicleMarketingAccess(dialogOpen: boolean): boolean {
   // value, where `useQuery` would throw it and take the page down.
   const plan: FunctionReturnType<typeof api.subscriptions.getMySubscription> | Error | undefined =
     useQueries(queries).plan;
-  return permitted && !(plan instanceof Error) && plan?.planDetails?.gates?.socialInbox === true;
+  if (!isLoading && !permitted) return "refused";
+  if (plan instanceof Error) return "refused";
+  if (plan === undefined) return "unknown";
+  return plan.planDetails?.gates?.socialInbox === true ? "allowed" : "refused";
 }

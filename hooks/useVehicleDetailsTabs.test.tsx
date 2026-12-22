@@ -11,8 +11,8 @@ vi.mock("@/hooks/use-permissions", () => ({
   }),
 }));
 
-const tabs = (chosen: VehicleDetailsGroup, canUseMarketing = false) =>
-  renderHook(() => useVehicleDetailsTabs(chosen, canUseMarketing)).result.current;
+const tabs = (chosen: VehicleDetailsGroup, marketing: "allowed" | "refused" = "refused") =>
+  renderHook(() => useVehicleDetailsTabs(chosen, marketing, () => undefined)).result.current;
 
 beforeEach(() => {
   state.permissions = [];
@@ -58,17 +58,18 @@ describe("useVehicleDetailsTabs", () => {
 
   test("Marketing stays while it is offered", () => {
     state.permissions = ["view:vehicle_info"];
-    expect(tabs("marketing", true).activeGroup).toBe("marketing");
+    expect(tabs("marketing", "allowed").activeGroup).toBe("marketing");
   });
 
-  test.each(["financials", "marketing"] as const)(
-    "while permissions load nothing is offered and %s stays chosen",
-    (chosen) => {
-      state.isLoading = true;
-      state.permissions = ["view:vehicle_info", "view:vehicle_tasks"];
-      const { offered, activeGroup } = tabs(chosen);
-      expect(Object.values(offered)).not.toContain(true);
-      expect(activeGroup).toBe(chosen);
-    },
-  );
+  // Marketing is the exception to "nothing is offered": its access is then "unknown", and
+  // whoever is on it keeps its button.
+  test.each(["financials", "marketing"] as const)("while permissions load %s stays chosen", (chosen) => {
+    state.isLoading = true;
+    state.permissions = ["view:vehicle_info", "view:vehicle_tasks"];
+    const { offered, activeGroup } = renderHook(() =>
+      useVehicleDetailsTabs(chosen, "unknown", () => undefined),
+    ).result.current;
+    expect(Object.values(offered).filter(Boolean)).toHaveLength(chosen === "marketing" ? 1 : 0);
+    expect(activeGroup).toBe(chosen);
+  });
 });

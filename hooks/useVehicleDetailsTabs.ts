@@ -2,6 +2,7 @@
 
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { usePermissions } from "@/hooks/use-permissions";
+import type { VehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 
 export type VehicleDetailsGroup = "overview" | "sales_activity" | "operations" | "financials" | "marketing";
 
@@ -16,14 +17,18 @@ const TAB_PERMISSIONS: Record<PermissionTab, string[]> = {
 };
 
 /**
- * Which vehicle details tabs to offer, and which one to show. A chosen tab that is not
- * offered (a permission or the plan was lost) would leave no current tab, so the first
- * offered one is shown instead. While permissions load, the chosen tab is kept.
+ * Which vehicle details tabs to offer, and which one to show. The chosen tab is kept until
+ * it is known to be refused (a permission or the plan was lost); then the first offered one
+ * is chosen instead, so a later "not known yet" cannot bring the old tab back.
  *
  * Overview is never left: the dialog lands on it, offered or not, and it holds the
  * held-deposit actions, which need `approve:requests` and not `view:vehicle_info`.
  */
-export function useVehicleDetailsTabs(chosen: VehicleDetailsGroup, canUseMarketing: boolean) {
+export function useVehicleDetailsTabs(
+  chosen: VehicleDetailsGroup,
+  marketing: VehicleMarketingAccess,
+  choose: (tab: VehicleDetailsGroup) => void,
+) {
   const { hasPermission, isLoading } = usePermissions();
   const holds = (tab: PermissionTab) =>
     !isLoading && TAB_PERMISSIONS[tab].some((permission) => hasPermission(permission));
@@ -33,9 +38,13 @@ export function useVehicleDetailsTabs(chosen: VehicleDetailsGroup, canUseMarketi
     sales_activity: holds("sales_activity"),
     operations: holds("operations"),
     financials: holds("financials"),
-    marketing: canUseMarketing,
+    // Its button stays for whoever is on it while the answer is not known.
+    marketing: marketing === "allowed" || (marketing === "unknown" && chosen === "marketing"),
   };
   const first = (Object.keys(offered) as VehicleDetailsGroup[]).find((tab) => offered[tab]) ?? "overview";
-  const keep = isLoading || chosen === "overview" || offered[chosen];
-  return { offered, activeGroup: keep ? chosen : first };
+  const refused = chosen === "marketing" ? marketing === "refused" : !isLoading && !offered[chosen];
+  const activeGroup = refused && chosen !== "overview" ? first : chosen;
+  // React's "adjust state while rendering": the next pass sees the new choice.
+  if (activeGroup !== chosen) choose(activeGroup);
+  return { offered, activeGroup };
 }

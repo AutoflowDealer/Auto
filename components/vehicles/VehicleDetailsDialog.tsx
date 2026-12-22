@@ -86,7 +86,7 @@ export function VehicleDetailsDialog({
   const canEditVehicles = !permissionsLoading && hasPermission(PERMISSIONS.EDIT_VEHICLES);
   const canViewCustomers = !permissionsLoading && hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const canCreateVehicles = !permissionsLoading && hasPermission(PERMISSIONS.CREATE_VEHICLES);
-  const canUseMarketing = useVehicleMarketingAccess(open);
+  const marketingAccess = useVehicleMarketingAccess(open);
   // Correcting a posted cost returns the cost, so it needs both permissions (SCRUM-650).
   const canCorrectCost =
     !permissionsLoading &&
@@ -181,7 +181,7 @@ export function VehicleDetailsDialog({
   const [reservationExpiresAt, setReservationExpiresAt] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
   const [chosenGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
-  const { offered, activeGroup } = useVehicleDetailsTabs(chosenGroup, canUseMarketing);
+  const { offered, activeGroup } = useVehicleDetailsTabs(chosenGroup, marketingAccess, setActiveGroup);
 
   // Closing the dialog, or looking at another vehicle, clears the chosen
   // methods: the next open starts with none chosen (SCRUM-469). It deliberately
@@ -483,7 +483,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {canUseMarketing && (
+              {offered.marketing && (
                 <button
                   type="button"
                   aria-current={activeGroup === "marketing" ? "page" : undefined}
@@ -1226,7 +1226,7 @@ export function VehicleDetailsDialog({
                 )}
               </div>
             </section>
-            {canUseMarketing && <MarketingSection vehicleId={vehicle._id} hidden={activeGroup !== "marketing"} />}
+            {offered.marketing && <MarketingSection vehicleId={vehicle._id} allowed={marketingAccess === "allowed"} hidden={activeGroup !== "marketing"} />}
           </div>
         </div>
       </DialogContent>

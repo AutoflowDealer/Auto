@@ -4,7 +4,8 @@ Status: accepted for SCRUM-1216 (PR #1085). ADR required before a permission PR 
 
 ## Invariant
 
-For the reads this change gates or adds, the screen does not start one the server refuses for that person. The other reads the
+For the reads this change gates or adds, the screen does not start one the server refuses for that person. The exception is the
+plan read behind the Marketing tab: it may be refused, and a refusal then only hides the tab. The other reads the
 vehicle dialogs already made are unchanged, and this record says nothing about them. The server stays the only authority: this
 change adds no permission, removes none, and edits no Convex function. A hidden control is a courtesy, not a boundary.
 
@@ -32,9 +33,13 @@ other tab while it is showing, Marketing included, is moved to the first tab the
 If the right to log or complete a test drive is withdrawn while its dialog is open, submit is disabled, the dialog says why, and
 what was typed stays. A role that may only request a car is told it cannot choose the bank.
 
-The plan read only decides whether Marketing is offered. It goes through `useQueries`, which returns a failure as a value, so a
-refused or unanswered plan read means no Marketing tab. Inside the tab, "not connected" is shown only after both the Instagram and
-the Facebook connection reads have answered. Until then it shows loading.
+The plan read only decides about Marketing, and goes through `useQueries`, which returns a failure as a value. Access to the tab
+is allowed, refused (a missing permission, a failed plan read or a plan without Social Inbox) or not known yet (permissions or
+plan unanswered, or the dialog closed). Only "refused" takes the tab from someone on it: while it is not known they keep its
+button over a loading section that starts no Marketing read, and nobody else is offered it.
+
+Inside the tab, "not connected" is shown only after both the Instagram and the Facebook connection reads have answered. Until then
+it shows loading.
 
 ## Decision
 
