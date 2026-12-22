@@ -293,18 +293,6 @@ function gitBlobId(content: string): string {
 
 const BASE_IDS = Object.fromEntries(Object.entries(DEPENDENCIES).map(([name, content]) => [name, gitBlobId(content)]));
 
-/** False, with the test marked skipped, only where this platform cannot create a file link. */
-function linked(target: string, file: string, skip: (note: string) => void): boolean {
-  try {
-    symlinkSync(target, file, "file");
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
-    skip("this platform does not let the test user create a file link");
-    return false;
-  }
-}
-
 /** The controller moved a dependency file after the tested merge was built; the PR did not touch it. */
 function behindFixture(name: string, candidateExtra: Record<string, string> = {}) {
   const fx = fixture(candidateExtra);
@@ -377,12 +365,13 @@ describe("a tested merge built on an older main", () => {
     ["Candidate", "candidate"],
     ["Trusted", "trusted"],
   ] as const)("refuses a %s dependency file that is a link, whatever it points at", ([label, side], { skip }) => {
+    if (process.platform === "win32") skip("Windows has no O_NOFOLLOW; the staging step runs on Linux only");
     const fx = fixture();
     const file = path.join(fx[side], "convex.json");
     // Same content: only the refusal to follow the link can stop it.
     const target = path.join(tree({ "same.json": DEPENDENCIES["convex.json"] }), "same.json");
     rmSync(file);
-    if (!linked(target, file, skip)) return;
+    symlinkSync(target, file, "file");
     expect(() => stageBehind(fx, JSON.stringify(BASE_IDS))).toThrow(label + " convex.json is not a regular file");
     expect(existsSync(fx.stageRoot)).toBe(false);
   });
@@ -457,7 +446,9 @@ describe("how the trusted swarm supplies the base ids", () => {
 
   it("runs the producer only after the merge base is read and shown to be on the live main", () => {
     const provenance = jobs.prepare?.steps?.find((step) => step.id === "provenance");
-    // What the shell would execute: a commented or empty line is not a command.
+    // What the shell would execute: a commented or empty line is not a command. Reachability is not checked
+    // here: convexCredentialBoundary.test.ts pins the whole parsed workflow, `run` text included, so moving
+    // the line into a branch fails there until the pin is renewed in review.
     const commands = (provenance?.run ?? "")
       .split("\n")
       .map((line) => line.trim())
