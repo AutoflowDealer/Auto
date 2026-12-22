@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -176,9 +177,41 @@ describe("what the candidate's screens are driven with", () => {
     run({ ...ci, PLAYWRIGHT_JSON_OUTPUT_FILE: "a", PLAYWRIGHT_JSON_OUTPUT_NAME: "b", PLAYWRIGHT_JSON_OUTPUT_DIR: "c" }, runner);
     expect(runner.driven).toHaveLength(2);
     for (const env of runner.driven) {
-      expect(Object.keys(env).filter((name) => name.startsWith("PLAYWRIGHT_JSON_OUTPUT_"))).toEqual([]);
+      // Set, not merely removed: a variable that is absent can still be filled from a .env.local.
+      expect(Object.entries(env).filter(([name]) => name.startsWith("PLAYWRIGHT_JSON_OUTPUT_"))).toEqual([
+        ["PLAYWRIGHT_JSON_OUTPUT_FILE", env.VERIFY_REPORT],
+      ]);
     }
   });
+
+  test("a .env.local in the checkout cannot move the report either", () => {
+    const checkout = mkdtempSync(path.join(root, "checkout-"));
+    mkdirSync(path.join(checkout, "regression"));
+    writeFileSync(path.join(checkout, "regression/feature-map.json"), "{}\n");
+    const elsewhere = path.join(checkout, "published.json");
+    writeFileSync(path.join(checkout, ".env.local"), `PLAYWRIGHT_JSON_OUTPUT_FILE=${elsewhere.replaceAll("\\", "/")}\n`);
+    const runner = fakeRunner();
+    const out = path.join(checkout, "out");
+    const repository = process.cwd();
+    // The seat calls are stubbed; Playwright is real and only lists, with the real configuration.
+    runVerify({
+      plan,
+      out,
+      root: checkout,
+      env: { ...process.env, ...ci },
+      exec: (command: string, args: string[], options: Options) => {
+        if (!args.includes("test")) return runner.exec(command, args, options);
+        return spawnSync(
+          command,
+          [path.join(repository, "node_modules/@playwright/test/cli.js"), "test", "-c",
+            path.join(repository, "playwright.verify.config.ts"), "--list"],
+          { cwd: checkout, env: { ...process.env, ...options.env }, encoding: "utf8", timeout: 120_000 },
+        );
+      },
+    });
+    expect(existsSync(elsewhere)).toBe(false);
+    expect(existsSync(path.join(out, "private", "OWNER.json"))).toBe(true);
+  }, 180_000);
 
   test("Playwright's own output, which can quote a candidate page, stays in private/", () => {
     const runner = fakeRunner();
@@ -195,7 +228,25 @@ describe("what the candidate's screens are driven with", () => {
       },
     });
     expect(stdio).toEqual([true, true]);
-    expect(readFileSync(path.join(root, `out${runs}`, "private", "OWNER.log"), "utf8")).toBe("a line quoting the page\n");
+    expect(readFileSync(path.join(root, `out${runs}`, "private", "OWNER.log"), "utf8")).toContain("a line quoting the page\n");
+  });
+
+  test("what the seat calls print stays in private/ too", () => {
+    const runner = fakeRunner();
+    run(ci, {
+      ...runner,
+      exec: (command: string, args: string[], options: Options) => {
+        const stdio = Array.isArray(options.stdio) ? options.stdio : [];
+        const result = runner.exec(command, args, options);
+        if (args.includes("--set-role")) {
+          if (typeof stdio[1] === "number" && stdio[2] === stdio[1]) writeSync(stdio[1], "::warning::from the backend\n");
+        }
+        return result;
+      },
+    });
+    const log = readFileSync(path.join(root, `out${runs}`, "private", "OWNER.log"), "utf8");
+    expect(log).toContain("::warning::from the backend");
+    expect(log).toContain('"membershipId":"m-OWNER"');
   });
 
   test("Playwright is not handed the seat keys", () => {

@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { browserEgressLaunchOptions } from "../intelligence/browserEgressLaunch.mjs";
 import { judge } from "./judge.mjs";
@@ -58,19 +58,21 @@ function seatFrom(text, role) {
   }
 }
 
-/** No variable of the caller's may move the report out of private/. */
+/** The caller's variables, without any that names where a report goes. */
 const childEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("PLAYWRIGHT_JSON_OUTPUT_")));
 
 /** The Playwright report and exit status of one role, or null when the role could not be driven. */
 function driveRole(role, { root, out, env, exec }) {
-  // Failure messages can quote a candidate page: they go to private/, never to the public job log.
+  // What these programs print can come from candidate code (a page, a backend's console, `::` commands):
+  // all of it goes to private/, never to the public job log.
   const log = openSync(path.join(out, "private", `${role}.log`), "w");
   try {
-    const node = (args, extra = {}, stdio = "inherit") =>
+    const node = (args, extra = {}, stdio = ["ignore", log, log]) =>
       exec(process.execPath, args, { cwd: root, env: { ...childEnv(env), ...extra }, stdio, encoding: "utf8" });
     const bootstrap = path.join(root, "scripts/e2ePreviewBootstrap.mjs");
     if (node([bootstrap, "--set-role", "approver", role]).status !== 0) return null;
     const attested = node([bootstrap, "--assert-hunt", "OWNER", role], {}, ["ignore", "pipe", log]);
+    writeSync(log, String(attested.stdout ?? ""));
     const seat = attested.status === 0 ? seatFrom(attested.stdout, role) : null;
     if (!seat) return null;
     const report = path.join(out, "private", `${role}.json`);
@@ -82,11 +84,13 @@ function driveRole(role, { root, out, env, exec }) {
         VERIFY_SEAT: JSON.stringify(seat),
         VERIFY_OUT: out,
         VERIFY_REPORT: report,
+        // Set, not left absent: the config fills absent variables from a .env.local, and this one
+        // outranks every other setting of where the report goes.
+        PLAYWRIGHT_JSON_OUTPUT_FILE: report,
         // Seating needs these; driving a candidate page does not.
         CLERK_SECRET_KEY: "",
         CONVEX_SELF_HOSTED_ADMIN_KEY: "",
       },
-      ["ignore", log, log],
     );
     return { role, report: readReport(report), status: driven.status };
   } finally {
