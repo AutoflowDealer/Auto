@@ -4,7 +4,7 @@ import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { ChevronsUpDown, Plus, Edit2 } from "lucide-react";
+import { Check, ChevronsUpDown, Plus, Edit2 } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -78,22 +78,24 @@ export function OrgSwitcher() {
           <Button
             variant="ghost"
             size="lg"
-            className="flex items-center gap-2 px-2 hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+            aria-label={activeOrg?.name || t("Loading")}
+            className="h-11 shrink-0 gap-2.5 rounded-xl px-1 font-semibold hover:bg-(--shell-panel) hover:text-foreground data-[state=open]:bg-(--shell-panel) sm:px-2 md:max-lg:min-w-0 md:max-lg:shrink md:max-lg:gap-1.5"
           >
-            <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shrink-0">
+            {/* Beside the side bar on a tablet there is room for the letter or the name, not both. */}
+            <div className="flex md:max-lg:hidden aspect-square size-[34px] shrink-0 items-center justify-center rounded-[10px] bg-(--shell-badge) font-bold text-white">
               {activeOrg?.name?.charAt(0).toUpperCase() || "A"}
             </div>
-            <div className="hidden sm:grid flex-1 text-start text-sm leading-tight max-w-[120px] md:max-w-[150px]">
-              <span className="truncate font-semibold">
+            <div className="hidden sm:grid min-w-0 flex-1 text-start text-sm leading-tight max-w-[150px]">
+              <span className="truncate font-semibold md:max-lg:line-clamp-2 md:max-lg:text-[13px] md:max-lg:whitespace-normal">
                 {activeOrg?.name || t("Loading" as any)}
               </span>
-              <span className="truncate text-xs text-muted-foreground">{t("Dealership" as any)}</span>
+              <span className="truncate text-xs text-muted-foreground md:max-lg:hidden">{t("Dealership" as any)}</span>
             </div>
             <ChevronsUpDown className="hidden sm:block size-4 shrink-0 opacity-50" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className="w-56 rounded-lg"
+          className="warm-shell w-56 rounded-xl"
           align="start"
           side="bottom"
           sideOffset={8}
@@ -105,12 +107,14 @@ export function OrgSwitcher() {
             <DropdownMenuItem
               key={org._id}
               onClick={() => setActiveOrgId(org._id)}
-              className="gap-2 p-2 cursor-pointer"
+              aria-current={org._id === activeOrgId ? "true" : undefined}
+              className="gap-2 p-2 cursor-pointer aria-[current]:font-bold"
             >
               <div className="flex size-6 items-center justify-center rounded-sm border bg-background">
                 {org.name.charAt(0).toUpperCase()}
               </div>
-              <span className="truncate">{org.name}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{org.name}</span>
+              {org._id === activeOrgId && <Check className="text-primary" aria-hidden="true" />}
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
@@ -133,7 +137,7 @@ export function OrgSwitcher() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <DialogContent>
+      <DialogContent className="warm-shell">
         <DialogHeader>
           <DialogTitle>{dialogType === "CREATE" ? t("CreateOrganization" as any) : t("RenameOrganization" as any)}</DialogTitle>
           <DialogDescription>

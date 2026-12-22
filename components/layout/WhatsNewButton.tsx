@@ -6,6 +6,7 @@ import { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Megaphone, Sparkles, Wrench, Zap, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { barButton } from "@/components/layout/shellStyles";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -55,18 +56,17 @@ export function WhatsNewButton() {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <Button
-        variant="ghost"
-        size="icon"
-        className="relative h-10 w-10 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-        aria-label={t("WhatsNew")}
+      <button
+        type="button"
+        className={barButton}
+        aria-label={t("ShellWhatsNew")}
         onClick={() => handleOpenChange(true)}
       >
-        <Megaphone className="h-5 w-5" />
+        <Megaphone className="size-[21px]" aria-hidden="true" />
         {hasUnread && (
-          <span className="absolute top-1.5 end-1.5 h-2 w-2 rounded-full bg-blue-500 border border-white" />
+          <span className="absolute end-2 top-2 size-2.5 rounded-full bg-(--shell-badge)" />
         )}
-      </Button>
+      </button>
       <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("WhatsNew")}</DialogTitle>
