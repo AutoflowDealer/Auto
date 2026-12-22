@@ -10,6 +10,7 @@ interface Step {
   uses?: string;
   run?: string;
   with?: { path?: string };
+  env?: Record<string, string>;
 }
 
 const workflow = parse(
@@ -17,7 +18,7 @@ const workflow = parse(
     path.resolve(process.cwd(), ".github/workflows/bombadil-explorer-signed-in.yml"),
     "utf8",
   ),
-) as { jobs: { roles: { steps: Step[] } } };
+) as { on: Record<string, unknown>; jobs: { roles: { steps: Step[] } } };
 const steps = workflow.jobs.roles.steps;
 const runOf = (name: string) => steps.find((step) => step.name === name)?.run ?? "";
 
@@ -48,5 +49,50 @@ describe("signed-in explorer workflow: what it publishes", () => {
     );
     const setRole = runOf("Set exact product role templates on the local backend");
     expect(setRole.match(/> "\$RUNNER_TEMP\/set-role\.log"/g)).toHaveLength(1);
+  });
+});
+
+// SCRUM-1178: the two seeded deals the explorer starts on.
+describe("signed-in explorer workflow: the deal seed", () => {
+  const SEED = "Seed one cash and one financed deal on the local backend";
+  const BOOTSTRAP = "Seed the QA dealership on the local backend";
+  const names = steps.map((step) => step.name);
+  const stepNamed = (name: string) => steps.find((step) => step.name === name);
+
+  it("seeds after the bootstrap and before the approver seat changes role", () => {
+    const at = names.indexOf(SEED);
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBe(names.indexOf(BOOTSTRAP) + 1);
+    expect(at).toBe(names.indexOf("Set exact product role templates on the local backend") - 1);
+    expect(stepNamed(SEED)?.env).toEqual(stepNamed(BOOTSTRAP)?.env);
+  });
+
+  it("keeps the seed output on the runner, prints only its own last line and fails the job", () => {
+    const run = runOf(SEED);
+    expect(run).toContain(
+      'node scripts/e2eDealSeed.mjs --out "$RUNNER_TEMP/deal-seed.json" > "$RUNNER_TEMP/deal-seed.log" 2>&1 || {',
+    );
+    expect(run).toContain('echo "seeding the deals failed with exit code $?"');
+    expect(run).toContain(`grep '^E2E deal seed failed: ' "$RUNNER_TEMP/deal-seed.log" | tail -n 1`);
+    expect(run).toContain("exit 1");
+    expect(run).not.toContain("cat ");
+  });
+
+  it("never uploads or prints the seed file, and hands it to the explorer", () => {
+    for (const step of steps) {
+      expect(step.with?.path ?? "").not.toContain("deal-seed");
+      expect(step.run ?? "").not.toMatch(/(cat|head|tail|echo)[^\n|]*deal-seed\.json/);
+    }
+    expect(runOf("Explore the signed-in surface as the role")).toContain(
+      '--deals "$RUNNER_TEMP/deal-seed.json"',
+    );
+  });
+
+  it("gives the explorer eight minutes, and still has no push trigger", () => {
+    expect(stepNamed("Explore the signed-in surface as the role")?.env?.BOMBADIL_TIME_LIMIT).toBe("8m");
+    expect(Object.keys(workflow.on).sort((a, b) => a.localeCompare(b))).toEqual([
+      "schedule",
+      "workflow_dispatch",
+    ]);
   });
 });
