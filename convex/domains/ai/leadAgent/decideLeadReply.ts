@@ -74,7 +74,8 @@ const ENGLISH_NAMES = ["dinar", "riyal", "rial", "dirham", "pound", "dollar", "e
 const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "جنية", "دولار", "يورو", "ليرة", "ليرات", "باوند"];
 // Short enough to sit inside ordinary words: "فلسطين", and "د.أحمد" is a name.
 // Yen: bare, or "ال" with any attached preposition ("بالين", "للين"). Without "ال", "بين" and "لين" are words.
-const YEN = "(?:[بوفك]?ال|لل)?ينا?"; // The last alif is the accusative "ينًا" once its mark is gone.
+// "ينا" is the bare word's accusative "ينًا" without its mark; "ال" takes none, and "الينا" means "to us".
+const YEN = "(?:ينا|(?:[بوفك]?ال|لل)?ين)";
 // "8,500": no model, address or opening time is written that way, whatever follows it.
 const DIGIT = "[0-9\\u0660-\\u0669]";
 const GROUPED_NUMBER = `(?<!${DIGIT})${DIGIT}{1,3}(?:[,،]${DIGIT}{3})+(?!${DIGIT})`;

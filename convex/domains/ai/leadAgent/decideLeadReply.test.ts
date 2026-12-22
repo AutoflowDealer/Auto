@@ -348,6 +348,10 @@ describe("only plain stored text is used", () => {
     expect(namedModel(model)).toBe(REPLY_SENTENCES.handover.en);
   });
 
+  test("الينا, typed without its hamza, is not yen", () => {
+    expect(addressReply("تفضل الينا، شارع المثال")).toContain("تفضل الينا، شارع المثال");
+  });
+
   test("numbers without a thousands separator are kept as stored", () => {
     expect(decide(["availability"], { vehicle: { ...CAR, model: "RAM 1500" } }).text).toContain("RAM 1500");
     const dealership = { ...DEALER, hours: "9,10,11" };
