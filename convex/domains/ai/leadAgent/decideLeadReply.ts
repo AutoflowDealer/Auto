@@ -131,7 +131,7 @@ function formatDay(date: string, locale: DraftLocale): string {
 
 /** The one closing of a reply that stays with the agent. */
 function visitClosing(
-  { reading, locale, withinHours }: LeadReplyInput,
+  { reading, locale, vehicle, withinHours }: LeadReplyInput,
   visit: LeadReplyDecision["visitRequest"],
   facts: readonly Line[]
 ): Line | null {
@@ -139,8 +139,11 @@ function visitClosing(
     const answeredCar = facts.some((fact) => fact.key === "available" || fact.key === "specs");
     return answeredCar ? line("inviteVisit", locale) : null;
   }
-  // A reply that asks which car does not also invite.
-  if (!visit) return facts.some((fact) => fact.key === "whichCar") ? null : line("inviteVisit", locale);
+  if (!visit) {
+    // A reply that asks which car does not ask twice, and never invites to see an unknown one.
+    if (facts.some((fact) => fact.key === "whichCar")) return null;
+    return line(vehicle ? "inviteVisit" : "whichCar", locale);
+  }
   if (!reading.phone) return line("askPhone", locale);
   const key = withinHours ? "visitRequested" : "visitRequestedAfterHours";
   return line(key, locale, { day: formatDay(visit.date, locale), time: visit.time });

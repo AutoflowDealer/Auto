@@ -72,6 +72,19 @@ describe("car answers", () => {
     expect(decide(["availability", "book_visit"], { vehicle: null }).keys).toEqual(["whichCar"]);
   });
 
+  test.each([
+    [["book_visit"], {}, ["whichCar"]],
+    [["location", "book_visit"], {}, ["location", "whichCar"]],
+    [["book_visit"], { preferredDate: "2026-12-28" }, ["whichCar"]],
+    [["book_visit"], { preferredTime: "14:30" }, ["whichCar"]],
+  ] as const)("no car and no complete day and time: %o %o asks which car, never invites", (intents, reading, expected) => {
+    expect(decide([...intents], { vehicle: null, reading }).keys).toEqual(expected);
+  });
+
+  test("a visit with a handover and no car asks nothing", () => {
+    expect(decide(["book_visit", "price"], { vehicle: null }).keys).toEqual(["handover"]);
+  });
+
   test("no car with a handover: no question the agent would not hear answered", () => {
     expect(decide(["availability", "price"], { vehicle: null }).keys).toEqual(["handover"]);
   });
