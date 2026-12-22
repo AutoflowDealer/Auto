@@ -45,10 +45,10 @@ import { useEffect, useState, useRef } from "react";
 import { TestDriveDialog } from "@/components/test_drives/TestDriveDialog";
 import { WorkOrderDialog } from "@/components/work_orders/WorkOrderDialog";
 import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab";
-import { VehicleMarketingTab } from "@/components/vehicles/VehicleMarketingTab";
+import { MarketingSection } from "@/components/vehicles/MarketingSection";
+import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 import { EmptyState } from "@/components/ui/empty-state";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import { isChosenMethod } from "@/components/payments/paymentMethod";
@@ -1231,13 +1231,7 @@ export function VehicleDetailsDialog({
                 )}
               </div>
             </section>
-            {/* A hidden section still mounts its children and runs their queries. */}
-            {canUseMarketing && (
-              <section hidden={activeGroup !== "marketing"} className="m-0 rounded-lg border p-4 focus-visible:outline-none">
-                <h2 className="text-base font-semibold mb-4">{t("Marketing")}</h2>
-                <VehicleMarketingTab vehicleId={vehicle._id} />
-              </section>
-            )}
+            {canUseMarketing && <MarketingSection vehicleId={vehicle._id} hidden={activeGroup !== "marketing"} />}
           </div>
         </div>
       </DialogContent>

@@ -7,9 +7,9 @@ import { useOrg } from "@/components/providers/OrgProvider";
 import { usePermissions } from "@/hooks/use-permissions";
 
 /**
- * Whether the vehicle Marketing section may be mounted. Its reads are refused without
- * `view:settings` (the connection status), `view:vehicle_info` (the post history) or
- * the plan's Social Inbox, and a refused Convex query throws while React renders.
+ * Whether the vehicle Marketing section may be offered and mounted. Its reads are refused
+ * without `view:settings` (the connection status), `view:vehicle_info` (the post history)
+ * or the plan's Social Inbox, and a refused Convex query throws while React renders.
  * False until both the permissions and the plan are known.
  */
 export function useVehicleMarketingAccess(dialogOpen: boolean): boolean {

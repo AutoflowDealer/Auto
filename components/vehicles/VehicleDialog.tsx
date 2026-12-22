@@ -45,6 +45,7 @@ import {
   type AcquisitionPaymentMethod,
 } from "@/components/payments/PaymentMethodSelect";
 import { ownershipGaps, type OwnershipGapReason } from "@/lib/vehicles/ownershipGaps";
+import { AcquisitionBankField, useAcquisitionBanks } from "./AcquisitionBankField";
 
 import { vehicleSchema, VehicleFormValues, VehicleDialogProps } from "./vehicle.schema";
 import { CustomFieldsSection, useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
@@ -263,15 +264,11 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const asksSettlement = isOwned && (!vehicle || isBuyout);
   const needsAcquisitionBank = asksSettlement && Number(form.watch("purchasePrice") ?? 0) > 0 &&
     (watchedPaymentMethod === "BANK_TRANSFER" || watchedPaymentMethod === "CARD" || watchedPaymentMethod === "CHEQUE");
-  // The server lists banks only for create (a new car) or edit (a buy-out). A request-only role
-  // gets neither, and a refused query would throw while this renders.
   const canChooseAcquisitionBank = vehicle ? canEdit : canCreate;
-  const acquisitionBanks = useQuery(
-    api.vehicles.listAcquisitionBankOptions,
-    open && needsAcquisitionBank && canChooseAcquisitionBank && activeOrgId
-      ? { orgId: activeOrgId, purpose: vehicle ? "EDIT" : "CREATE" }
-      : "skip"
-  );
+  const acquisitionBanks = useAcquisitionBanks({
+    needed: open && needsAcquisitionBank, allowed: canChooseAcquisitionBank,
+    orgId: activeOrgId, purpose: vehicle ? "EDIT" : "CREATE",
+  });
   const selectedAcquisitionBank = acquisitionBanks?.banks?.find((bank) => bank._id === watchedBankAccountId);
   const ownershipChangeBlocked = getOwnershipChangeBlock({ hasVehicle: !!vehicle, canEdit, storedSourceType, costLocked });
   // SCRUM-886: on a saved car the server withholds cost and margin from a role without
@@ -954,34 +951,13 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
               )}
               {/* An OWNED purchase bought on account owes someone. The creditor is its own field:
                   it is never the consignment supplier and never lands on the vehicle row. */}
-              {needsAcquisitionBank && !canChooseAcquisitionBank && (
-                <p role="status" className="text-xs text-muted-foreground">{t("ManualJournalBanksNoAccess" as any)}</p>
-              )}
-              {needsAcquisitionBank && canChooseAcquisitionBank && (
+              {needsAcquisitionBank && (
                 <FormField
                   control={form.control}
                   name="bankAccountId"
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t("DirectPaymentBankLabel" as any)} *</FormLabel>
-                      <FormControl>
-                        <select
-                          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
-                          value={selectedAcquisitionBank?._id ?? ""}
-                          onChange={(event) => field.onChange(event.target.value || undefined)}
-                          disabled={acquisitionBanks === undefined || acquisitionBanks.truncated || !acquisitionBanks.banks?.length}
-                          required
-                        >
-                          <option value="">{t((acquisitionBanks === undefined ? "CashDrawerLoadingBanks" : "DirectPaymentBankChoose") as any)}</option>
-                          {(acquisitionBanks?.banks ?? []).map((bank) => (
-                            <option key={bank._id} value={bank._id}>{bank.name} · {bank.currency}</option>
-                          ))}
-                        </select>
-                      </FormControl>
-                      {acquisitionBanks?.truncated && <p role="status" className="text-xs text-muted-foreground">{t("DirectPaymentTooManyBanks" as any)}</p>}
-                      {acquisitionBanks && !acquisitionBanks.truncated && !acquisitionBanks.banks?.length && <p role="status" className="text-xs text-muted-foreground">{t("DirectPaymentNoBank" as any)}</p>}
-                      <FormMessage />
-                    </FormItem>
+                    <AcquisitionBankField field={field} allowed={canChooseAcquisitionBank}
+                      banks={acquisitionBanks} selectedId={selectedAcquisitionBank?._id} />
                   )}
                 />
               )}
