@@ -59,6 +59,8 @@ function writeSectionToUrl(section: AccountingSectionId) {
   const url = new URL(window.location.href);
   if (section === DEFAULT_ACCOUNTING_SECTION) url.searchParams.delete(SECTION_PARAM);
   else url.searchParams.set(SECTION_PARAM, section);
+  // An anchor names a place in the section it arrived with, not in the next one.
+  url.hash = "";
   window.history.replaceState(window.history.state, "", url.toString());
 }
 

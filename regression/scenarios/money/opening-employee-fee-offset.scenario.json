@@ -69,7 +69,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.provenance.test.ts",
     "testName": "employee fee provenance refuses an offsetting advance tamper without posting"
   },
   "matrixRow": "SCRUM-858-opening-closure-readers"
