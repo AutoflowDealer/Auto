@@ -23,10 +23,13 @@ export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), ["--no-replace-objects", ...args], {
     cwd: root, env, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
+  // A shallow history cuts parents off, so ancestry read from it proves nothing.
+  const shallow = () => git("rev-parse", "--is-shallow-repository") !== "false";
   try {
-    git("fetch", "--no-tags", "origin", `+refs/heads/main:${PROTECTED_MAIN}`);
-    // A shallow history cuts parents off, so ancestry read from it proves nothing.
-    if (git("rev-parse", "--is-shallow-repository") !== "false") throw refusal();
+    // Playwright fetches the event's base with `--depth=1` in CI, which makes a full checkout shallow.
+    // Git refuses `--unshallow` on a complete repository, so it is asked for only when it applies.
+    git("fetch", "--no-tags", ...(shallow() ? ["--unshallow"] : []), "origin", `+refs/heads/main:${PROTECTED_MAIN}`);
+    if (shallow()) throw refusal();
     const [commit, base, second, ...more] = git("rev-list", "--parents", "-n", "1", testedSha, "--").split(" ");
     if (commit !== testedSha || second !== headSha || more.length) throw refusal();
     git("merge-base", "--is-ancestor", base, PROTECTED_MAIN);

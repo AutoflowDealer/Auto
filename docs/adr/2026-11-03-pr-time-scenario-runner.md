@@ -150,9 +150,13 @@ The local producer and the completion compared the two and refused, so the bound
 
 **Accepted:** the base is the first parent of the tested merge, when all of these hold: the merge has exactly two
 parents and the second is the pull request head; the first is an ancestor of `main`, fetched at that moment; the
-event's `base.sha` is an ancestor of the first parent. A Git error, a shallow history or a missing commit refuses.
+event's `base.sha` is an ancestor of the first parent. A Git error or a missing commit refuses.
 `scripts/regression/scenarioTestedBase.mjs` is the one place that decides this. The producer records the base in its
 evidence, and the completion derives it again and refuses on a difference.
+
+**Shallow history:** Playwright 1.61.1 runs `git fetch origin <base> --depth=1` in CI to collect a diff, so the
+producer's full checkout is shallow by the time the scenarios run. The rule completes it with `--unshallow` on its
+fetch of `main`. A history that is still shallow after that fetch refuses, because cut parents prove no ancestry.
 
 **Why this is safe:** the tree is this head merged into a later state of the same protected branch. Scenario records,
 rulings and the changed-file list are read at that base, so changes already on `main` are not counted as the pull

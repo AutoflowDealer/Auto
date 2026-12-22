@@ -140,11 +140,24 @@ describe("the base of a tested merge", () => {
     }
   });
 
-  it("refuses a shallow history, even one that holds every commit it needs", () => {
-    const shallow = directory("tested-base-shallow-");
-    gitIn(shallow, "clone", "--quiet", "--no-checkout", pathToFileURL(upstream).href, ".");
-    writeFileSync(path.join(shallow, ".git", "shallow"), `${commits.eventBase}\n`);
-    expect(() => read("tested", {}, shallow)).toThrow("SCENARIO_TESTED_BASE_INVALID");
+  it("restores the history that Playwright's depth-1 fetch of the event's base cut off", () => {
+    const cut = directory("tested-base-playwright-");
+    gitIn(cut, "clone", "--quiet", "--no-checkout", pathToFileURL(upstream).href, ".");
+    // The command Playwright 1.61.1 runs in CI to collect a diff (lib/runner/index.js, gitDiff).
+    gitIn(cut, "fetch", "origin", commits.eventBase, "--depth=1", "--no-auto-maintenance", "--no-auto-gc", "--no-tags", "--no-recurse-submodules");
+    expect(gitIn(cut, "rev-parse", "--is-shallow-repository")).toBe("true");
+    expect(read("tested", {}, cut)).toBe(commits.newerMain);
+    expect(gitIn(cut, "rev-parse", "--is-shallow-repository")).toBe("false");
+  });
+
+  it("refuses a history that stays shallow because the remote is shallow too", () => {
+    const remote = directory("tested-base-shallow-remote-");
+    gitIn(remote, "clone", "--quiet", "--mirror", pathToFileURL(upstream).href, ".");
+    writeFileSync(path.join(remote, "shallow"), `${commits.eventBase}\n`);
+    const cut = directory("tested-base-shallow-");
+    gitIn(cut, "clone", "--quiet", "--no-checkout", pathToFileURL(remote).href, ".");
+    expect(gitIn(cut, "rev-parse", "--is-shallow-repository")).toBe("true");
+    expect(() => read("tested", {}, cut)).toThrow("SCENARIO_TESTED_BASE_INVALID");
   });
 });
 
