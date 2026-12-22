@@ -1,5 +1,7 @@
 # AI output is a draft only, and code writes every word of it
 
+Partly changed on 2026-12-22: the lead agent sends its replies without a person. See `2026-12-22-lead-agent-replies-directly.md`. Everything below still holds for every other AI output.
+
 ## Context
 
 The owner ruled that a staff member sends every reply ([SCRUM-979](https://autoflowdealer.atlassian.net/browse/SCRUM-979) ruling 3). The only money in a draft is the listed price and the financing estimate the existing rules compute, with no discount, negotiation or promise. Anything else hands the customer to a salesperson (ruling 11). Those rules are fixed in code (ruling 20). [SCRUM-980](https://autoflowdealer.atlassian.net/browse/SCRUM-980) builds the writer. A model can state a wrong number fluently, and a customer's message can contain instructions aimed at it.
