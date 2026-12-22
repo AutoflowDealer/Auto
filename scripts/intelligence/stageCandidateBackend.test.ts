@@ -413,16 +413,8 @@ describe("a tested merge built on an older main", () => {
   });
 
   it("reads the base ids from the environment", () => {
-    const fx = behindFixture("package.json");
-    const out: string[] = [];
-    const sink = { write: (text: string) => out.push(text) };
-    const env = {
-      CANDIDATE_ROOT: fx.candidate,
-      TRUSTED_ROOT: fx.trusted,
-      STAGE_ROOT: fx.stageRoot,
-      BASE_DEPENDENCIES: JSON.stringify(BASE_IDS),
-    };
-    expect(runStageCli(env, sink, sink), out.join("")).toBe(0);
+    const result = cli(JSON.stringify(BASE_IDS));
+    expect(result.code, result.text).toBe(0);
   });
 });
 
