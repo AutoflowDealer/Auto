@@ -1,0 +1,109 @@
+# The server decides the deal page's next step (SCRUM-1206)
+
+Status: accepted, 2026-12-22. Part of the deal page redesign (SCRUM-1200). Revised after an independent design review.
+
+## Context
+
+The browser decides what to do next on a deal. `dealEarlyWorkflow.ts`, `financedDealWorkflow.ts` and
+`dealClosingWorkflow.ts` hold the order of the steps and restate the conditions of the commands. The restatements have
+drifted: the screen offers handover while the server would refuse it for a waiting deposit request, an incomplete first
+payment, an unapproved cash balance or an excess the close cannot post.
+
+`dealUnwind.unwindStatus` already avoids this for one flow: its flags run the command's own refusal helpers as a dry
+run. The working part is that the screen and the command share one check. Its evidence fields, step names and
+permissions belong to unwinding and are not copied.
+
+## Decision
+
+Invariant: the deal page offers a step only when the command behind it, asked by the same person, would accept it given
+the deal's recorded state and that person's permissions. When a check cannot be answered, the page says so and offers
+nothing as ready.
+
+What the person types in the dialog (dates, amounts, a bank account) is outside the invariant. The command judges it.
+
+### One stage authority
+
+`deriveDealStages` stays the only place that decides where a deal is. The deals list uses it too. The new query reads it
+through `readCockpitWorkflow` and never derives a stage of its own. The four steps on the page are a fixed grouping of
+its stages. "Finished" means that no stage is outstanding, not that the status is `CLOSED`. A sale cancelled from the
+sales side is stopped, as it is there.
+
+### One check per command
+
+The refusals a command makes from recorded state move into an ordered generator beside it. Each entry has a code and the
+exact error thrown today. The command takes the first entry and throws it. The query reads the entries. A check that
+only makes sense after an earlier one has passed is not run when that one refused, so no blocker is reported from
+evidence that was never valid.
+
+Handover has two groups, because the check of the figures the person had on screen sits between them:
+
+1. status, already handed over, dealer figures, currency
+2. waiting deposit request, first payment, cash balance, approval excess
+
+Group 2 runs only when group 1 is clear. The excess is judged only when the first payment is not refused.
+
+Closing readiness is not the whole close. `finalizeDeal` also refuses on the supplier route, a waiting deposit request,
+the expected payment, the live cheque, the quote, the papers and cost access. The close therefore gets its own generator
+from `finalizeDeal`, which calls the readiness evaluator as one of its entries.
+
+### What the query returns
+
+- `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`
+- `journey`: the four steps and their states
+- `now`: `kind` (`DO`, `WAIT`, `UNKNOWN`, `DONE`, `NOT_COVERED`), `action` (the command's step, such as `SEND` or
+  `HAND_OVER`), `reason` (why this step, such as a returned cheque), `waitingOn` and `since`
+- `blockers`: codes, for handover and close
+
+`DO` and `waitingOn` can appear together: a deal can wait for the finance company while this person may record its
+answer. `NOT_COVERED` means the current page still answers for this situation. It is never shown as finished.
+
+The query returns no amount, name, reference or free text.
+
+## Who may do what
+
+Reading needs `view:sales` and ownership by the caller's organisation, as the deal page does today. That is not enough
+for every fact. Closing readiness and the payment owed to the finance company need `view:finance_applications` today,
+and first-payment evidence needs `view:finance`. A caller learns a refusal code when one of two things is true: they hold the
+read permission for that evidence today, or they hold the permission for the command itself, because the command already
+tells them the same code when they try it. Anyone else gets one general wait that is the same whatever the finance facts
+are.
+
+A caller without the command's permission gets `WAIT` with the kind of work it is, not a role name, because roles are
+customisable. The rules on the deal's own salesperson, on the second person and on impersonated sessions come from each
+command.
+
+## Time and limits
+
+A cash balance approval can expire at the end of a day. A query does not rerun because time passed, so the page passes
+the current day as an argument and the answer is recomputed when it changes. The server uses its own clock for the
+judgement. Recorded times are returned, not "days ago".
+
+Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is read only for the step the deal has reached.
+
+## Delivery, one PR each
+
+1. Handover generator, no change in behaviour.
+2. The query and its contract, answering the handover step for financed and cash deals. Everything else returns
+   `NOT_COVERED`.
+3. The agreement steps, from sending the application to the approved amount.
+4. Close generator and the closing step.
+5. Collection, stopped deals with money held, reversal and corrections.
+6. The new page, once 1 to 5 are deployed.
+
+The current page keeps its own rules until step 6. Old sales without an application keep their own page. Employee
+custody is not offered as an action; a deal with open custody still reports the blocker the command raises.
+
+## Changes to the approved screens
+
+- "Sent to accounting" is not something the system records. The screen shows the wait for the accountant without a send
+  button.
+- The end of a reversal is one command, so returning the money, the car and the customer's payment is one step.
+- "Money must be returned before this correction" is the command's answer in the dialog, not a state of the deal.
+
+## How it is proven
+
+For each action, fixture and actor: the query offers the action if and only if the command accepts it, and a named
+blocker equals the code of the command's refusal. Actors are a permitted person, one without the permission, the deal's
+own salesperson and another organisation. An unexplained `UNKNOWN` fails the test. Legacy rows are inserted directly. A
+caller with only `view:sales` gets an identical answer when only finance facts differ. Two controls must fail the suite:
+dropping one check from the query's side, and always withholding the action.

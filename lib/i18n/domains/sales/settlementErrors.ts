@@ -42,7 +42,7 @@ export const settlementErrorMessages = defineBilingualMessages({
     "Verify the first-payment balance before handing over the vehicle.",
     "تحقّق من رصيد الدفعة الأولى قبل تسليم المركبة.",
   ],
-  // SCRUM-1202. The English text equals the server message in convex/domains/deal/handover.ts.
+  // SCRUM-1202. The English text equals the server message in convex/domains/deal/handoverRefusals.ts.
   ServerError_HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: [
     "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
     "الأرقام المعتمدة في هذه الصفقة تحتاج إلى مراجعة المحاسب قبل تسليم السيارة. لم يتم تغيير أي شيء.",

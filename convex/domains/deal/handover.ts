@@ -1,32 +1,10 @@
 import { ConvexError } from "convex/values";
 import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
-import { approvalExcessRefusal } from "../../utils/approvalExcessLeg";
-import { type AppErrorData } from "../../utils/errors";
 import { projectFinanceApplication } from "../../utils/financeApplicationProjection";
-import { closingRefusalError } from "../../utils/financedSaleRecognition";
-import { applicationCashTerms, approvalVerdict, findApprovedApproval } from "../../utils/cashBalanceApproval";
-import { getOrgTimeZone } from "../../utils/orgBusinessDay";
-import { refuseCashBalanceApproval } from "../../utils/cashBalanceApprovalMessages";
-import { CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED, isCashBalanceApprovalDisabled } from "../../utils/saleDebtContainment";
-import { getOrgCurrency } from "../../accounting/workflowHooks";
-import { denominationOf, assertSupportedDenomination } from "../../utils/money";
-import {
-  assertNoPendingDepositRequest,
-  assertQuoteFirstPaymentCapacity,
-  hasApprovedQuoteFirstPaymentTerms,
-  quoteUsesFinanceProofBudget,
-  readQuoteDepositHistoryForIntake,
-} from "../../utils/depositRequestGuards";
-import { requireOwnedRow } from "../../utils/tenancy";
-import {
-  firstPaymentRefusal,
-  readFirstPaymentEvidence,
-} from "../../utils/firstPaymentEvidence";
-import {
-  assertDealerEconomicsReady,
-  settlesDirectToSupplier,
-} from "./settlementRouting";
+import { denominationOf } from "../../utils/money";
+import { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusal } from "./handoverRefusals";
+
 export type FinancedHandoverEvidence = {
   approvedPurchaseAmountMinor: number | null;
   financeCompanyFundedPortionMinor: number | null;
@@ -145,6 +123,12 @@ export async function handoverEvidenceFor(
   };
 }
 
+/** Stops at the first entry, so nothing after the refusing check is read. */
+async function throwFirstRefusal(refusals: AsyncGenerator<HandoverRefusal>) {
+  const first = await refusals.next();
+  if (!first.done) throw first.value.error;
+}
+
 type RegisterVehicleHandoverInput = {
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
@@ -203,30 +187,7 @@ export async function executeRegisterVehicleHandover(
   app: Doc<"financeApplications">,
   user: Doc<"users">,
 ) {
-  if (app.status !== "APPROVED")
-    throw new ConvexError(
-      "Application must be APPROVED before registering handover.",
-    );
-  if (app.vehicleHandoverAt)
-    throw new ConvexError("Vehicle handover has already been registered.");
-  // Deal fitness first. A deal that cannot be handed over at all is not
-  // improved by being asked to confirm a figure — and the refusal that names
-  // the missing funding split is the more useful one to reach the operator.
-  assertDealerEconomicsReady(app, { phase: "HANDOVER" });
-  // Reject unsupported currencies at the handover write boundary.
-  assertSupportedDenomination(
-    app.economicsCurrency,
-    "handing the vehicle over",
-  );
-  // A missing currency blocks approved amounts. Preserve SCRUM-61 recovery before approval.
-  if (
-    app.approvedDealerPurchaseAmountMinor !== undefined &&
-    denominationOf(app.economicsCurrency) === null
-  ) {
-    throw new ConvexError(
-      "AutoFlow cannot confirm which currency this deal's approved amount is recorded in, so the vehicle cannot be handed over yet. Record the deal's economics again to restate them in a supported currency.",
-    );
-  }
+  await throwFirstRefusal(handoverFitnessRefusals(app));
 
   // Require the current economics stamp for every caller.
   if (args.economicsStamp === undefined) {
@@ -240,54 +201,8 @@ export async function executeRegisterVehicleHandover(
     );
   }
 
-  await assertNoPendingDepositRequest(ctx, {
-    orgId: args.orgId, quoteId: app.quoteId, action: "record vehicle handover", localized: true,
-  });
   const now = Date.now();
-  const settlesDirect = await settlesDirectToSupplier(ctx, app);
-  const currency = app.economicsCurrency ?? (await getOrgCurrency(ctx, args.orgId));
-  const firstPayment = await readFirstPaymentEvidence(ctx, app, {
-    settlesDirect,
-    currency,
-    now,
-  });
-  if (firstPayment.status === "NOT_APPLICABLE" && hasApprovedQuoteFirstPaymentTerms(app) &&
-    app.customerFirstPaymentMinor !== 0) {
-    const quote = await requireOwnedRow(ctx, args.orgId, "quotes", app.quoteId);
-    const depositRows = await readQuoteDepositHistoryForIntake(ctx, {
-      quoteId: app.quoteId,
-      newReceiptCount: 0,
-      usesFinanceProofBudget: quoteUsesFinanceProofBudget(quote),
-    });
-    await assertQuoteFirstPaymentCapacity(ctx, {
-      application: app, currency, additionalMinor: 0, depositRows, knownProof: firstPayment,
-    });
-  }
-  const refusal = firstPaymentRefusal(firstPayment.status);
-  if (refusal) throw closingRefusalError(refusal);
-  // SCRUM-968, LIVE (not behind the approved-balance switch): a car must not leave on a cash deal that still owes money no
-  // one approved, because that leaves a handed-over car with no way to finish the sale. Containment only; the approval
-  // itself stays dark while the switch is on, so until then this refuses every cash handover with a balance.
-  const cashTerms = await applicationCashTerms(ctx, app);
-  // Off with the pay-first rule itself (the same stand-down as the completion gate and the readiness check).
-  if (CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED && cashTerms.kind === "CASH" && cashTerms.balanceMinor > 0) {
-    const live = await findApprovedApproval(ctx, args.orgId, app._id);
-    // While the balance switch is disabled an approval row covers nothing (the same rule as readiness and completion).
-    const covered =
-      !isCashBalanceApprovalDisabled() &&
-      live.kind === "ONE" &&
-      approvalVerdict(live.approval, app, cashTerms, now, await getOrgTimeZone(ctx, args.orgId)).valid;
-    if (!covered) refuseCashBalanceApproval("CASH_HANDOVER_BALANCE_UNAPPROVED");
-  }
-  // SCRUM-1202: the car does not leave on an approval excess that the close would refuse to post. One message for
-  // every caller: the reason and the figure are finance facts, served by closing readiness.
-  if (await approvalExcessRefusal(ctx, app, { settlesDirect, currency, firstPayment })) {
-    throw new ConvexError<AppErrorData<"HANDOVER_APPROVAL_FIGURES_UNPOSTABLE">>({
-      code: "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE",
-      message:
-        "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
-    });
-  }
+  await throwFirstRefusal(handoverMoneyRefusals(ctx, { orgId: args.orgId, app, now }));
   await ctx.db.patch(args.applicationId, {
     vehicleHandoverAt: now,
     firstPaymentEvidenceChecked: true,

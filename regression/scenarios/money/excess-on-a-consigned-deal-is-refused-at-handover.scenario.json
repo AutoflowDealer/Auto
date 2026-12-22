@@ -1,6 +1,6 @@
 {
   "id": "excess-on-a-consigned-deal-is-refused-at-handover",
-  "fingerprint": "fcfc403f7a8282f4b0a2b597ba30923f79546c429d6b61c8f5656d3b20014161",
+  "fingerprint": "1971aa3e4ad560c709a778d6de240183d93add4355cd92e61889cbfe7c602fa7",
   "domain": "money",
   "level": "backend",
   "status": "active",
@@ -15,7 +15,7 @@
         "role": "owner",
         "org": "A"
       },
-      "action": "applications.approveDealerPurchaseAmount",
+      "action": "financingEconomics.approveDealerPurchaseAmount",
       "input": {
         "approvedMinor": 12500000,
         "approvedFinancingMinor": 11000000,
