@@ -228,7 +228,8 @@ different details per entry and `violationDetailsOmitted` counts the rest.
   three files per label, longest label first), and both the files and the label come from the source, never from the
   message. `console.error(error)` has no label, and a library that happened to start a message with one of ours would be
   put under our file. The other kinds are React error number, hydration, failed resource, Convex function and error
-  class (the function is named only when its module is a file under `convex/`), uncaught error class, or
+  class (the function is named only when its module is a file under `convex/`; also when the error object itself was
+  printed, `Error: [CONVEX ...` or `ConvexError: [CONVEX ...`), uncaught error class, or
   `unclassified`; their hash covers only whole common error words of three letters or more, so no part of an id reaches
   it and it cannot confirm a guessed name or number. **The rest of the message is lost**: two different errors built from the same common words
   share a hash, an `unclassified` one says only that it happened, and Bombadil itself keeps only the first line of each
@@ -236,11 +237,19 @@ different details per entry and `violationDetailsOmitted` counts the rest.
 - If the trace is not shaped as expected, the entry's detail is `{"property":"unavailable"}`. The verdict does not
   change.
 
-**A known way to get a false `content-on-screen`.** After Back, the browser changes the address before the Next App
-Router renders. When the router has to fetch the page again (for example after a reload), the previous, permitted page is
-still on screen under the guarded address. The first detail of such a case shows `lastAction: "Back"`, a different
-`previousRoute` and `settled: false`; the states that follow, until the denial renders, are listed as further details
-with another last action. Check for the first one before reporting a guard defect.
+**Content left over from the page before.** The browser changes the address before the Next App Router renders, so after
+Back the previous, permitted page can still be on screen under a guarded address while the router fetches the new one.
+The route-guard rule does not blame the guarded route for it (`signedInCarryOver.ts`). An element is excused only when
+all of this holds: it is the same DOM node that was on screen under an address this role may open, in this document; its
+markup and the values of its controls are unchanged; it never appeared or changed under a guarded address; and the address
+has been guarded for less than 5 seconds. Everything else is a violation at once, and the denial is still required within
+10 seconds. The page watches its own DOM (a `MutationObserver` that only reads) so that content rendered between two
+captured states is known too; a new document starts with nothing remembered. Each entry counts the states that excused
+something (`carriedOverStates`) and a guard detail says how many elements (`guard.carriedContent`).
+
+A live update on the old page during that moment (a new row, a changed figure) still reads `content-on-screen`: the first
+detail then shows `lastAction: "Back"`, a different `previousRoute` and `settled: false`. What the rule compares is markup
+and control values, so a change that is only painted (a canvas, a style sheet) is not seen.
 
 ### Read a per-role verdict
 

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { stateLine } from "./signedInStateLine.fixtures";
 import {
+  countCarriedOverStates,
   countDealStates,
   countDeniedStates,
   countStatesWhere,
@@ -87,6 +88,27 @@ describe("trace readers for the signed-in verdict", () => {
     ].join("\n");
     expect(countDeniedStates(text, BASE, (p: string) => p.endsWith("/accounting"))).toBe(1);
     expect(countDeniedStates("", BASE, () => true)).toBe(0);
+  });
+});
+
+describe("countCarriedOverStates", () => {
+  it("counts the on-origin states that excused leftover content", () => {
+    const state = (url: string, carriedContent?: number) =>
+      JSON.stringify({
+        metadata: {
+          state: { url },
+          snapshots: [{ name: "deniedFacts", value: { carriedContent } }],
+        },
+      });
+    const dump = [
+      state(`${BASE}/${ORG}/leads`, 2),
+      state(`${BASE}/${ORG}/leads`, 0),
+      state(`${BASE}/${ORG}/leads`),
+      state("http://evil.test/x/leads", 2),
+      state(`${BASE}/${ORG}/payroll`, 1),
+    ].join("\n");
+    expect(countCarriedOverStates(dump, BASE)).toBe(2);
+    expect(countCarriedOverStates("", BASE)).toBe(0);
   });
 });
 
