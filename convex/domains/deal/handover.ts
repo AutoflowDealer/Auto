@@ -1,6 +1,8 @@
 import { ConvexError } from "convex/values";
 import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
+import { approvalExcessRefusal } from "../../utils/approvalExcessLeg";
+import { type AppErrorData } from "../../utils/errors";
 import { projectFinanceApplication } from "../../utils/financeApplicationProjection";
 import { closingRefusalError } from "../../utils/financedSaleRecognition";
 import { applicationCashTerms, approvalVerdict, findApprovedApproval } from "../../utils/cashBalanceApproval";
@@ -276,6 +278,15 @@ export async function executeRegisterVehicleHandover(
       live.kind === "ONE" &&
       approvalVerdict(live.approval, app, cashTerms, now, await getOrgTimeZone(ctx, args.orgId)).valid;
     if (!covered) refuseCashBalanceApproval("CASH_HANDOVER_BALANCE_UNAPPROVED");
+  }
+  // SCRUM-1202: the car does not leave on an approval excess that the close would refuse to post. One message for
+  // every caller: the reason and the figure are finance facts, served by closing readiness.
+  if (await approvalExcessRefusal(ctx, app, { settlesDirect, currency, firstPayment })) {
+    throw new ConvexError<AppErrorData<"HANDOVER_APPROVAL_FIGURES_UNPOSTABLE">>({
+      code: "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE",
+      message:
+        "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
+    });
   }
   await ctx.db.patch(args.applicationId, {
     vehicleHandoverAt: now,
