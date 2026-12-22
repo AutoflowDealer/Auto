@@ -285,12 +285,43 @@ export function assertChequeAsReviewed(cheque: Doc<"postDatedCheques">, reviewed
   const same =
     expectedFace === null
       ? cheque.amountMinor === undefined
-      : expectedFace.amountMinor === cheque.amountMinor && expectedFace.currency === cheque.currency;
+      : expectedFace.amountMinor === cheque.amountMinor && expectedFace.currency === (cheque.currency ?? "");
   if (!same) refuseChangedSinceReview();
 }
 
+/** A recorded face in the shape a caller sends back as `expectedFace`; `null` when none is recorded. */
+export function chequeFace(cheque: Pick<Doc<"postDatedCheques">, "amountMinor" | "currency">) {
+  return cheque.amountMinor === undefined ? null : { amountMinor: cheque.amountMinor, currency: cheque.currency ?? "" };
+}
+
+/** The rows a deal command is reviewed against: this organization's live finance-company cheques. */
+function liveReviewRows(rows: ReadonlyArray<Doc<"postDatedCheques">>, orgId: Id<"organizations">) {
+  return rows.filter((row) => row.orgId === orgId && isLiveFcCheque(row));
+}
+
+/** What a screen shows for review. HIDDEN is for a viewer who may not see it, and is never the same as NONE. */
+export type LiveChequeView =
+  | { kind: "HIDDEN" | "NONE" | "MANY" }
+  | { kind: "ONE"; id: Id<"postDatedCheques">; status: Doc<"postDatedCheques">["status"]; face: ReturnType<typeof chequeFace> };
+
+export function liveChequeView(
+  rows: ReadonlyArray<Doc<"postDatedCheques">>,
+  orgId: Id<"organizations">,
+  mayView: boolean,
+): LiveChequeView {
+  if (!mayView) return { kind: "HIDDEN" };
+  const [first, ...rest] = liveReviewRows(rows, orgId);
+  if (!first) return { kind: "NONE" };
+  if (rest.length > 0) return { kind: "MANY" };
+  return { kind: "ONE", id: first._id, status: first.status, face: chequeFace(first) };
+}
+
 /** The same for a command that names no cheque: compare what the operator saw with the deal's live rows. */
-export function assertLiveChequeAsReviewed(liveRows: Array<Doc<"postDatedCheques">>, reviewed: ReviewedCheque): void {
+export function assertLiveChequeAsReviewed(
+  rows: ReadonlyArray<Doc<"postDatedCheques">>,
+  orgId: Id<"organizations">,
+  reviewed: ReviewedCheque,
+): void {
   const { expectedChequeId, expectedStatus, expectedFace } = reviewed;
   // A state with no cheque to compare it with would be dropped in silence: the caller asked for a check it cannot get.
   if (!expectedChequeId && (expectedStatus !== undefined || expectedFace !== undefined)) {
@@ -298,9 +329,10 @@ export function assertLiveChequeAsReviewed(liveRows: Array<Doc<"postDatedCheques
   }
   if (expectedChequeId === undefined) return;
   if (expectedChequeId === null) {
-    if (liveRows.length > 0) refuseChangedSinceReview();
+    if (liveReviewRows(rows, orgId).length > 0) refuseChangedSinceReview();
     return;
   }
+  const liveRows = liveReviewRows(rows, orgId);
   const seen = liveRows.find((row) => row._id === expectedChequeId);
   if (!seen) refuseChangedSinceReview();
   assertChequeAsReviewed(seen, reviewed);

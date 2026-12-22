@@ -33,7 +33,7 @@ const key = () => crypto.randomUUID();
 
 async function seed(tag: string) {
   const s = await seedFinancedDealership(tag, {
-    modules: MODULES, ownerPerms: PERMS, actors: {}, label: "S974", vinPrefix: "VIN974",
+    modules: MODULES, ownerPerms: PERMS, actors: { viewer: ["view:sales"] }, label: "S974", vinPrefix: "VIN974",
   });
   const snapshot = () => dbSnapshot(s.t, Object.keys(schema.tables));
   /** The call is refused with `code` and no row of any table changes. */
@@ -294,4 +294,76 @@ describe.each(["confirm", "correct"] as const)("%s with a reviewed state that na
     const d = await dealCheque(`partial-${door}`, door === "confirm");
     await d.refused(() => (door === "confirm" ? d.confirm(key(), reviewed) : d.correct(reviewed)), "VALIDATION_FAILED");
   });
+});
+describe("what the screens read before acting", () => {
+  const live = async (d: Awaited<ReturnType<typeof dealCheque>>, as = d.owner.as) =>
+    (await as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque.live;
+  const insertCopy = (d: Awaited<ReturnType<typeof dealCheque>>, patch: object) =>
+    d.t.run(async (ctx) => {
+      const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
+      await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "copy", ...patch });
+    });
+
+  test("one live cheque, with and without a recorded face", async () => {
+    const d = await dealCheque("read-one", false);
+    expect(await live(d)).toEqual({ kind: "ONE", id: d.first._id, status: "HELD", face: FACE });
+    await d.t.run((ctx) => ctx.db.patch(d.first._id, { amountMinor: undefined, currency: undefined }));
+    expect(await live(d)).toEqual({ kind: "ONE", id: d.first._id, status: "HELD", face: null });
+  });
+
+  test("none and more than one stay apart", async () => {
+    const d = await dealCheque("read-many", false);
+    await insertCopy(d, {});
+    expect(await live(d)).toEqual({ kind: "MANY" });
+    await d.t.run(async (ctx) => {
+      for (const row of await ctx.db.query("postDatedCheques").collect()) await ctx.db.patch(row._id, { status: "CANCELLED" });
+    });
+    expect(await live(d)).toEqual({ kind: "NONE" });
+  });
+
+  test("a viewer without finance access is told it is not shown, never that there is none", async () => {
+    const d = await dealCheque("read-hidden", false);
+    expect(await live(d, d.actors.viewer.as)).toEqual({ kind: "HIDDEN" });
+  });
+
+  test("another organization's cheque on the deal is not served and does not count for the command", async () => {
+    const d = await dealCheque("read-foreign", false);
+    const otherOrg = await d.t.run((ctx) => ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() }));
+    await insertCopy(d, { orgId: otherOrg });
+    expect(await live(d)).toEqual({ kind: "ONE", id: d.first._id, status: "HELD", face: FACE });
+    const foreign = (await d.rows()).find((row) => row.orgId === otherOrg)!;
+    await d.refused(() => d.correct(named(foreign._id)));
+  });
+
+  test.each(["confirm", "correct"] as const)("what the cockpit serves is accepted by %s, and refused after the cheque changes", async (door) => {
+    const d = await dealCheque(`round-${door}`, door === "confirm");
+    const send = async () => {
+      const seen = await live(d);
+      if (seen.kind !== "ONE") throw new Error(seen.kind);
+      return { expectedChequeId: seen.id, expectedStatus: seen.status, expectedFace: seen.face };
+    };
+    const reviewed = await send();
+    const run = () => (door === "confirm" ? d.confirm(key(), reviewed) : d.correct(reviewed));
+    await d.t.run((ctx) => ctx.db.patch(d.first._id, { status: "DEPOSITED" }));
+    await d.refused(run);
+    await d.t.run((ctx) => ctx.db.patch(d.first._id, { status: "HELD" }));
+    await run();
+    expect((await d.cheque(d.first._id))!.status).not.toBe("HELD");
+  });
+
+  test.each([["with a face", { amountMinor: 100_000, currency: "JOD" }], ["without a face", {}]])(
+    "a sale-invoice cheque row carries its face %s", async (_label, face) => {
+      const d = await dealCheque("read-sale", true);
+      const saleId = (await d.t.run((ctx) => ctx.db.get(d.applicationId)))!.finalizedSaleId!;
+      await d.t.run(async (ctx) => {
+        await ctx.db.insert("postDatedCheques", {
+          orgId: d.orgId, customerId: d.customerId, invoiceSaleId: saleId, bank: "Arab Bank", chequeNumber: "INV-1",
+          chequeDate: 1, amount: 100, status: "HELD", createdBy: d.first.createdBy, createdAt: 1, updatedAt: 1, ...face,
+        });
+      });
+      const listed = await d.owner.as.query(api.collections.listSaleCustomerCheques, {
+        orgId: d.orgId, saleId, paginationOpts: { numItems: 10, cursor: null },
+      });
+      expect(listed.page.map((row) => row.face)).toEqual(["amountMinor" in face ? face : null]);
+    });
 });

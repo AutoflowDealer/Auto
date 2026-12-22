@@ -146,7 +146,7 @@ export async function executeConfirmDisbursement(
     );
   if (app.disbursedAt) refuseFinanceReturn("FINANCE_CONFIRM_ALREADY_CONFIRMED");
   // SCRUM-974 (520): before any other cheque refusal, so a swapped cheque is named as a change.
-  assertLiveChequeAsReviewed((await chequesForApplication(ctx, args.applicationId)).filter(isLiveFcCheque), args);
+  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.applicationId), args.orgId, args);
   if (!app.companyId && manualPayerOf(app) === null) {
     // Same resolver as the cockpit, so the screen and this guard cannot
     // disagree about whether a finance company pays on this deal.

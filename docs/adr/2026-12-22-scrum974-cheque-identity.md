@@ -56,6 +56,8 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 - One helper in `utils/fcCheque.ts`. Deposit, return, replace and attest compare straight after the row, organisation and deleted checks; clear compares inside its idempotent body; confirm compares after the already-confirmed refusal, so a swapped cheque is reported as a change.
 - On confirm and correct, status and face are compared only for a named cheque: sent without `expectedChequeId`, or with `null`, the call is refused as invalid (`VALIDATION_FAILED`).
 - Replace runs the reviewed-state check first, before the SCRUM-1195 duplicate check: a stale screen is reported as stale whatever the new bank and number are.
+- Read side for PR C: the deal cockpit serves `fcCheque.live` as `NONE`, `ONE` (id, status, face), `MANY`, or `HIDDEN` for a viewer without finance access, from the same live-row rule the commands compare against and the cheques the cockpit already reads. `listSaleCustomerCheques` rows carry `face`.
+- `returnClearedCheque` takes no reviewed state: it acts only on a `CLEARED` row and keeps its own chain checks.
 - Correct refuses two live `HELD` rows with `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, for every caller.
 ## Rollout
 

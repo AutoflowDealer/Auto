@@ -17,7 +17,6 @@ import {
   ATTESTATION_NOTE_MAX_LENGTH,
   assertChequeAsReviewed,
   assertLiveChequeAsReviewed,
-  isLiveFcCheque,
   type ReviewedCheque,
   type ReviewedState,
 } from "../../utils/fcCheque";
@@ -252,7 +251,7 @@ export async function executeCorrectExpectedPayment(
   }
 
   const rows = await chequesForApplication(ctx, args.applicationId);
-  assertLiveChequeAsReviewed(rows.filter(isLiveFcCheque), args);
+  assertLiveChequeAsReviewed(rows, args.orgId, args);
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
