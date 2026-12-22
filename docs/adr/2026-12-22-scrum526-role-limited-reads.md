@@ -28,23 +28,31 @@ migration). A type that is not classified loses its amount. No new notification 
 | Amount in | Screen query that shows the figure today | Served to a recipient holding |
 |---|---|---|
 | `application.created` (disbursement confirmed) | none: its sentence prints no amount | nobody; the writer no longer stores it |
-| `collection.approval_requested` | `collections.listApprovals` (`approve:requests`); `collections.listReceivables` (`view:finance`) | `view:finance` or `approve:requests` |
+| `collection.approval_requested` | `collections.listApprovals` (`approve:requests`); `collections.listReceivables` (`view:finance`) | any of `view:finance`, `approve:requests` |
 | `collection.reconciliation_submitted` | `collections.listReconciliations` (`view:finance`); the review mutation takes `approve:requests` but no query serves it the figure | `view:finance` |
 | `collection.cheque_returned` (also `financeReturn.ts`) | `collections.listCheques` (`view:finance`) | `view:finance` |
 | `collection.payment_recorded` | `collections.listPayments` (`view:finance`) | `view:finance` |
 | `collection.receivable_created`, `plan_created` | `collections.listReceivables` (`view:finance`) | `view:finance` |
 | `transaction.recorded` (no writer today) | `transactions.list` (`view:finance`) | `view:finance` |
-| `deposit.created` / `released` / `expired` | `deposits.listByVehicle` (`view:vehicles`); quote allocation (`view:sales`) | `view:sales` or `view:vehicles` |
-| `expense.created` | `expenses.list` (`view:expenses`) | `view:expenses` |
+| `deposit.created` / `released` / `expired` | `deposits.listByVehicle` (`view:vehicles`); quote allocation (`view:sales`) | any of `view:sales`, `view:vehicles` |
+| `expense.created` | `expenses.list` (`view:expenses`; vehicle-linked rows also need `view:cost_price`) | all of `view:expenses`, `view:cost_price` |
 | `depositRequest.*`, `collection.approval_responded`, `accounting.prepaidCorrectionRequested`, supplier obligations | chosen by the writer | unchanged |
 
 Default MANAGER therefore keeps every notice. It keeps the amount on approval requests, deposits and expenses, and loses it on the
 other collection notices, including finance-company cheques. A redacted notice uses a `_MessageNoAmount` sentence (precedent: SCRUM-901).
 
-Two limits of this table. A request raised without `requestedAmount` (allowed for every type except a refund) sends the
-receivable's outstanding amount, which `listApprovals` does not return. The deal cockpit shows the amount still due from a finance
-company to `confirm:finance_disbursement`; the returned-cheque notice stays on `view:finance` because it shares its type with
-customer cheques.
+Limits of this rule.
+
+- A request raised without `requestedAmount` (allowed for every type except a refund) sends the receivable's outstanding balance,
+  which `listApprovals` does not show an approver. This is unchanged from `main`, kept so that an approver knows the size of what
+  they are asked to cancel or reschedule, and it awaits an owner ruling.
+- The deal cockpit shows the amount still due from a finance company to `confirm:finance_disbursement`; the returned-cheque notice
+  stays on `view:finance` because it shares its type with customer cheques.
+- "chosen by the writer" types are not cut again after a later demotion, on read or otherwise.
+- A queued email, WhatsApp or push keeps the decision made when the notice was sent.
+- A member being offboarded is still a recipient where the writer included them, but is sent no amount.
+
+A fan-out passes the role it already read into `dispatch`, so the rule adds no query per recipient.
 
 ## What is left of SCRUM-31
 
@@ -64,6 +72,7 @@ which is wrong, and it passes no customer name. This pull request does not fix t
 2. Are fees, commission, profit rate, instalment and financed amount on a quote visible to sales staff?
 3. Which live finance-company rules may sales staff see?
 4. Does `manage:finance` imply `view:finance`? (Affects the last table row for a custom role with manage and without view.)
+5. May an approver be told the receivable's outstanding balance when a request names no amount? Today they are, as on `main`.
 
 The fix for 526 must close these doors together with `quotes.get` and `listQuotesByCustomer`: `customers.getRelations`,
 `applications.get` and `finance.listCompanies`.

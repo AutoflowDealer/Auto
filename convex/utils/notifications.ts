@@ -4,12 +4,24 @@ import { internal } from "../_generated/api";
 import { Permission, PERMISSIONS, isSystemOwnerRole } from "./permissions";
 import { NotificationType, NOTIFICATION_TYPES } from "../../lib/notifications/types";
 import { hasPlanFeature } from "../subscriptions";
-import { notificationDataForRole } from "./roleLimitedFields";
+import { notificationDataForRole, withoutAmount } from "./roleLimitedFields";
 
 interface DispatchOpts {
   link?: string;
   relatedTaskId?: Id<"tasks">;
+  /** What a fan-out already read about this recipient. Without it, dispatch reads it, and only for an amount. */
+  recipient?: Recipient;
 }
+
+interface Recipient {
+  role: Doc<"roles"> | null;
+  offboarding: boolean;
+}
+
+const recipientOf = (membership: Doc<"memberships">, role: Doc<"roles"> | null): Recipient => ({
+  role,
+  offboarding: membership.offboardingStatus !== undefined,
+});
 
 type NotificationData = Record<string, string | number>;
 
@@ -27,21 +39,26 @@ async function getPreference(
     .unique();
 }
 
-/** `data` as this recipient's role may be handed it, on every channel. A role is read only for a money amount. */
+async function readRecipient(ctx: MutationCtx, orgId: Id<"organizations">, userId: Id<"users">): Promise<Recipient> {
+  const membership = await ctx.db
+    .query("memberships")
+    .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+    .first();
+  return membership ? recipientOf(membership, await ctx.db.get(membership.roleId)) : { role: null, offboarding: false };
+}
+
+/** `data` as this recipient may be handed it, on every channel. A member being offboarded gets no amount. */
 async function dataForRecipient(
   ctx: MutationCtx,
   orgId: Id<"organizations">,
   userId: Id<"users">,
   type: NotificationType,
-  data: NotificationData | undefined
+  data: NotificationData | undefined,
+  known: Recipient | undefined
 ) {
   if (data?.amount === undefined) return data;
-  const membership = await ctx.db
-    .query("memberships")
-    .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
-    .first();
-  const role = membership ? await ctx.db.get(membership.roleId) : null;
-  return notificationDataForRole(type, data, role);
+  const { role, offboarding } = known ?? (await readRecipient(ctx, orgId, userId));
+  return offboarding ? withoutAmount(data) : notificationDataForRole(type, data, role);
 }
 
 /**
@@ -61,7 +78,7 @@ export async function dispatch(
   opts: DispatchOpts = {}
 ) {
   const def = NOTIFICATION_TYPES[type];
-  const visible = await dataForRecipient(ctx, orgId, userId, type, data);
+  const visible = await dataForRecipient(ctx, orgId, userId, type, data, opts.recipient);
 
   await ctx.db.insert("notifications", {
     orgId,
@@ -178,9 +195,9 @@ async function selectManagerRecipients(
   ctx: MutationCtx,
   memberships: Doc<"memberships">[],
   excludeUserId?: Id<"users">
-): Promise<Id<"users">[]> {
+): Promise<Array<Recipient & { userId: Id<"users"> }>> {
   const rolesById = new Map<Id<"roles">, Doc<"roles"> | null>();
-  const recipients: Id<"users">[] = [];
+  const recipients: Array<Recipient & { userId: Id<"users"> }> = [];
   for (const membership of memberships) {
     if (excludeUserId && membership.userId === excludeUserId) continue;
     if (!rolesById.has(membership.roleId)) {
@@ -189,7 +206,7 @@ async function selectManagerRecipients(
     const role = rolesById.get(membership.roleId);
     if (!role) continue;
     if (role.permissions.includes(PERMISSIONS.MANAGE_USERS)) {
-      recipients.push(membership.userId);
+      recipients.push({ userId: membership.userId, ...recipientOf(membership, role) });
     }
   }
   return recipients;
@@ -205,7 +222,7 @@ export async function resolveManagerRecipients(
     .query("memberships")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .collect();
-  return await selectManagerRecipients(ctx, memberships, excludeUserId);
+  return (await selectManagerRecipients(ctx, memberships, excludeUserId)).map((recipient) => recipient.userId);
 }
 
 /**
@@ -227,7 +244,7 @@ export async function resolveManagerRecipientsPage(
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .paginate({ cursor, numItems });
   return {
-    recipients: await selectManagerRecipients(ctx, page.page),
+    recipients: (await selectManagerRecipients(ctx, page.page)).map((recipient) => recipient.userId),
     continueCursor: page.continueCursor,
     isDone: page.isDone,
   };
@@ -241,9 +258,12 @@ export async function notifyManagers(
   data?: NotificationData,
   opts?: DispatchOpts & { excludeUserId?: Id<"users"> }
 ) {
-  const recipients = await resolveManagerRecipients(ctx, orgId, opts?.excludeUserId);
-  for (const userId of recipients) {
-    await dispatch(ctx, orgId, userId, type, data, opts);
+  const memberships = await ctx.db
+    .query("memberships")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId))
+    .collect();
+  for (const recipient of await selectManagerRecipients(ctx, memberships, opts?.excludeUserId)) {
+    await dispatch(ctx, orgId, recipient.userId, type, data, { ...opts, recipient });
   }
 }
 
@@ -270,7 +290,7 @@ export async function notifyByPermission(
     const role = await ctx.db.get(membership.roleId);
     if (!role) continue;
     if (role.permissions.includes(permission)) {
-      await dispatch(ctx, orgId, membership.userId, type, data, opts);
+      await dispatch(ctx, orgId, membership.userId, type, data, { ...opts, recipient: recipientOf(membership, role) });
     }
   }
 }
@@ -318,7 +338,7 @@ export async function notifyOwner(
   for (const membership of memberships) {
     const role = await ctx.db.get(membership.roleId);
     if (isSystemOwnerRole(role)) {
-      await dispatch(ctx, orgId, membership.userId, type, data, opts);
+      await dispatch(ctx, orgId, membership.userId, type, data, { ...opts, recipient: recipientOf(membership, role) });
     }
   }
 }
@@ -356,7 +376,7 @@ export async function notifyFinanceManagers(
     if (!role) continue;
     if (isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.MANAGE_FINANCE)) {
       notified.add(membership.userId);
-      await dispatch(ctx, orgId, membership.userId, type, data, opts);
+      await dispatch(ctx, orgId, membership.userId, type, data, { ...opts, recipient: recipientOf(membership, role) });
     }
   }
 

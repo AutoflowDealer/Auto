@@ -7,8 +7,9 @@
 import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { ALL_PERMISSIONS, DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
-import { dispatch } from "./utils/notifications";
+import type { MutationCtx } from "./_generated/server";
+import { ALL_PERMISSIONS, DEFAULT_ROLE_TEMPLATES, PERMISSIONS } from "./utils/permissions";
+import { dispatch, notifyByPermission, notifyFinanceManagers, notifyManagers, notifyOwner } from "./utils/notifications";
 import { NOTIFICATION_AMOUNT_READERS, notificationDataForRole } from "./utils/roleLimitedFields";
 import { notificationsAr, notificationsEn } from "../lib/i18n/domains/notifications";
 import { renderNotification } from "../lib/notifications/render";
@@ -39,6 +40,7 @@ async function seed(tag: string) {
       salesonly: ["view:sales"],
       vehiclesonly: ["view:vehicles"],
       expensesonly: ["view:expenses"],
+      expensecost: ["view:expenses", "view:cost_price"],
       outboxviewer: ["view:finance", "view:cost_price"],
     },
   });
@@ -173,10 +175,10 @@ const HOLDERS: ReadonlyArray<readonly [NotificationType, readonly Actor[]]> = [
   ["deposit.created", ["owner", "accountant", "manager", "salesonly", "vehiclesonly"]],
   ["deposit.released", ["owner", "accountant", "manager", "salesonly", "vehiclesonly"]],
   ["deposit.expired", ["owner", "accountant", "manager", "salesonly", "vehiclesonly"]],
-  ["expense.created", ["owner", "accountant", "manager", "expensesonly"]],
+  ["expense.created", ["owner", "accountant", "manager", "expensecost"]],
 ];
 const EVERYONE: readonly Actor[] = [
-  "owner", "officeadmin", "manager", "accountant", "financeonly", "salesonly", "vehiclesonly", "expensesonly", "outboxviewer", "requestapprover",
+  "owner", "officeadmin", "manager", "accountant", "financeonly", "salesonly", "vehiclesonly", "expensesonly", "outboxviewer", "requestapprover", "expensecost",
 ];
 const AUDIENCE_TYPES: readonly NotificationType[] = [
   "collection.approval_responded", "depositRequest.created", "depositRequest.confirmed", "depositRequest.rejected",
@@ -250,6 +252,82 @@ describe("the approval request notice reaches its approver with the amount", () 
     for (const rows of [await storedRows(s, "officeadmin"), await list(s, "officeadmin")]) {
       expect(rows.map((row) => row.data)).toEqual([{ actorName: "A" }]);
     }
+  });
+});
+
+describe("a stored expense amount", () => {
+  test("needs view:expenses and view:cost_price together", async () => {
+    const s = await seed("expenserows");
+    for (const actor of ["expensesonly", "outboxviewer", "expensecost"] as const) await legacyRow(s, actor, "expense.created");
+    expect((await list(s, "expensesonly"))[0].data).toEqual({ actorName: "A" });
+    expect((await list(s, "outboxviewer"))[0].data).toEqual({ actorName: "A" });
+    expect((await list(s, "expensecost"))[0].data).toEqual({ actorName: "A", amount: "12500000" });
+  });
+});
+
+/** `count` more members sharing one role that every fan-out below addresses. */
+async function sharedRoleMembers(s: Seed, count: number, extra: { offboarding?: boolean } = {}) {
+  return await s.t.run(async (ctx) => {
+    const roleId = await ctx.db.insert("roles", {
+      orgId: s.orgId, name: "SHARED", permissions: ["manage:users", "manage:finance", "view:finance", "view:org"],
+    });
+    const userIds: Id<"users">[] = [];
+    for (let i = 0; i < count; i++) {
+      const userId = await ctx.db.insert("users", { clerkId: `shared${i}`, email: `s${i}@example.com`, name: "S" });
+      await ctx.db.insert("memberships", {
+        orgId: s.orgId, userId, roleId,
+        ...(extra.offboarding ? { offboardingStatus: "PENDING_EXTERNAL_REMOVAL" as const } : {}),
+      });
+      userIds.push(userId);
+    }
+    return userIds;
+  });
+}
+
+type Data = Record<string, string>;
+const FANOUTS: ReadonlyArray<readonly [string, (ctx: MutationCtx, orgId: Id<"organizations">, data: Data) => Promise<unknown>]> = [
+  ["notifyManagers", (ctx, orgId, data) => notifyManagers(ctx, orgId, "collection.payment_recorded", data)],
+  ["notifyByPermission", (ctx, orgId, data) => notifyByPermission(ctx, orgId, PERMISSIONS.MANAGE_FINANCE, "collection.payment_recorded", data)],
+  ["notifyFinanceManagers", (ctx, orgId, data) => notifyFinanceManagers(ctx, orgId, "collection.payment_recorded", data)],
+  ["notifyOwner", (ctx, orgId, data) => notifyOwner(ctx, orgId, "collection.payment_recorded", data)],
+];
+
+describe("a fan-out reads no role a second time", () => {
+  // Without an amount the rule returns before any read, which is what the code did before it existed.
+  test.each(FANOUTS)("%s costs the same queries with an amount as without", async (name, fanOut) => {
+    const s = await seed(`queries${name}`);
+    await sharedRoleMembers(s, 12);
+    const queries = (data: Data) =>
+      s.t.run(async (ctx) => {
+        const before = await ctx.meta.getTransactionMetrics();
+        await fanOut(ctx, s.orgId, data);
+        return (await ctx.meta.getTransactionMetrics()).databaseQueries.used - before.databaseQueries.used;
+      });
+    const without = await queries({ actorName: "A" });
+    expect(without).toBeGreaterThan(0);
+    expect(await queries({ actorName: "A", amount: "77" })).toBe(without);
+  });
+});
+
+describe("a member being offboarded is sent no amount", () => {
+  const rowsOf = (s: Seed, userId: Id<"users">) =>
+    s.t.run(async (ctx) =>
+      await ctx.db.query("notifications").withIndex("by_org_user", (q) => q.eq("orgId", s.orgId).eq("userId", userId)).collect()
+    );
+
+  test.each(FANOUTS.filter(([name]) => name !== "notifyByPermission"))("%s", async (name, fanOut) => {
+    const s = await seed(`leaving${name}`);
+    const [userId] = await sharedRoleMembers(s, 1, { offboarding: true });
+    await s.t.run((ctx) => fanOut(ctx, s.orgId, { actorName: "A", amount: "77" }));
+    const rows = await rowsOf(s, userId);
+    expect(rows.map((row) => row.data.amount)).toEqual(rows.map(() => undefined));
+  });
+
+  test.each(["collection.payment_recorded", "depositRequest.confirmed"] as const)("sent directly: %s", async (type) => {
+    const s = await seed(`direct${type}`);
+    const [userId] = await sharedRoleMembers(s, 1, { offboarding: true });
+    await send(s, userId, type);
+    expect((await rowsOf(s, userId)).map((row) => row.data)).toEqual([{ actorName: "A" }]);
   });
 });
 
