@@ -220,11 +220,18 @@ different details per entry and `violationDetailsOmitted` counts the rest.
 - `roleRespectsRouteGuards` adds which half failed (`content-on-screen`, or `no-denial-within-10s`), the denial heading
   and stray content on this state and the one before, the count per selector, and `data-testid` values that are only
   lowercase words and dashes. A test id built from a lowercase word in the data would pass that filter.
-- `noConsoleErrors` adds how many messages there were and, for each, a kind (React error number, hydration, failed
-  resource, Convex function and error class, uncaught error class, or `unclassified`) and a short hash. The hash covers
-  only common error words, so it cannot confirm a guessed name or number. **The message itself is lost**: two different
-  errors built from the same common words share a hash, an `unclassified` one says only that it happened, and Bombadil
-  itself keeps only the first line of each message, so a Convex error's class on the second line is usually gone.
+- `noConsoleErrors` adds how many messages there were and, for each, a kind and a short hash. A message that starts
+  with a label our own code gives `console.error` reads `app <file> "<label>"`: the labels are read from `app`,
+  `components`, `lib` and `hooks` when the run happens (`consoleLabels.mjs`; literal text of 8 characters or more, up to
+  three files per label, longest label first), and both the files and the label come from the source, never from the
+  message. `console.error(error)` has no label, and a library that happened to start a message with one of ours would be
+  put under our file. The other kinds are React error number, hydration, failed resource, Convex function and error
+  class, uncaught error class, or `unclassified`; their hash covers only common error words, so it cannot confirm a
+  guessed name or number. **The rest of the message is lost**: two different errors built from the same common words
+  share a hash, an `unclassified` one says only that it happened, and Bombadil itself keeps only the first line of each
+  message, so a Convex error's class on the second line is usually gone.
+- If the trace is not shaped as expected, the entry's detail is `{"property":"unavailable"}`. The verdict does not
+  change.
 
 **A known way to get a false `content-on-screen`.** After Back, the browser changes the address before the Next App
 Router renders. When the router has to fetch the page again (for example after a reload), the previous, permitted page is

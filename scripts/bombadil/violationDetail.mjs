@@ -1,12 +1,13 @@
 // SCRUM-1178: what the signed-in runner publishes about each violation, so that a
 // defect can be told from an explorer artefact. verdict.json and the job log are
 // PUBLIC, so this is an allow list: every string that leaves here is built from
-// fixed words, the audited route names, Convex function names or a static test
-// id. Nothing typed, no record id and no console text is copied. It reports only:
+// fixed words, the audited route names, Convex function names, a static test
+// id or a literal label of our own source. Nothing typed, no record id and no console text is copied. It reports only:
 // no verdict reads it. Pure functions over `bombadil trace --json` states
 // (manual, "Inspecting test results": https://antithesishq.github.io/bombadil/).
 import { createHash } from "node:crypto";
 import { SCREEN_AUDIT_ROUTES } from "../../playwright/fixtures/screenAuditRoutes.ts";
+import { readConsoleLabels } from "./consoleLabels.mjs";
 import { parseStates } from "./trace.mjs";
 
 const MAX_DETAILS_PER_PROPERTY = 5;
@@ -89,10 +90,30 @@ function messageKind(message, where) {
   return "unclassified";
 }
 
-/** A console message as its kind and a hash of its fixed words only. */
+const MAX_LABEL_FILES = 3;
+let repoLabels;
+
+/** Ours when the message starts with a label of our source: names the file, copies nothing. */
+function ownLabel(text, labels) {
+  const found = labels.find(
+    ({ label, whole }) =>
+      text.startsWith(label) && (!whole || [undefined, " "].includes(text[label.length])),
+  );
+  if (!found) return null;
+  return {
+    kind: `app ${found.files.slice(0, MAX_LABEL_FILES).join(", ")} "${found.label}"`,
+    hash: createHash("sha256").update(found.label).digest("hex").slice(0, 8),
+  };
+}
+
+/**
+ * A console message as its kind and a hash: of our own label when it starts with
+ * one, otherwise of its fixed words only.
+ */
 export function classifyConsoleMessage(message, where) {
   const text = String(message);
-  return { kind: messageKind(text, where), hash: shapeHash(text) };
+  const labels = where.labels ?? (repoLabels ??= readConsoleLabels());
+  return ownLabel(text, labels) ?? { kind: messageKind(text, where), hash: shapeHash(text) };
 }
 
 const snapshot = (state, name) =>
@@ -148,7 +169,7 @@ function guardDetail(violation, state, previous) {
           ),
     strayTestIds: Array.isArray(facts?.strayTestIds)
       ? facts.strayTestIds
-          .filter((id) => STATIC_TEST_ID.test(id))
+          .filter((id) => typeof id === "string" && STATIC_TEST_ID.test(id))
           .sort((a, b) => a.localeCompare(b))
           .slice(0, MAX_TEST_IDS)
       : UNKNOWN,
@@ -198,9 +219,18 @@ function describe(violation, states, position, where) {
 /**
  * The publishable details of every violation in a trace: states that differ only
  * in when they happened are counted once, and each property keeps its first few.
- * `omitted` counts the violating states beyond that cap.
+ * `omitted` counts the violating states beyond that cap. It never throws: this
+ * only reports, and the runner's verdict must not depend on it.
  */
 export function describeViolations(jsonLines, where) {
+  try {
+    return collect(jsonLines, where);
+  } catch {
+    return { details: [{ property: "unavailable" }], omitted: 0 };
+  }
+}
+
+function collect(jsonLines, where) {
   const states = parseStates(jsonLines);
   const details = new Map();
   let omitted = 0;
