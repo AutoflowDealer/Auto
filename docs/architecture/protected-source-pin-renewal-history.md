@@ -22,6 +22,10 @@ The refusals `executeRegisterVehicleHandover` makes moved from `handover.ts` int
 
 No behaviour change. `throwFirstRefusal` in `handover.ts` takes the first entry with `next()` instead of a loop that runs once, and `handoverMoneyRefusals` splits its first-payment and cash-balance refusals into two private functions with the same order, reads and error values. Previous postimages: handover.ts 10216 bytes, sha256 8e7bd4efb79de666622324f4edff473021e2871617e244a553a79833c5872879; handoverRefusals.ts 9114 bytes, sha256 8dce668cce771f1d99a480115e48b4ec0e368c16d81436e3b753ced3896ec041. Renewed: 10244 bytes, sha256 f9409d7ce8b344498ad15be42371123433fa8b899715479b85a839f36ac1cd5a; 10071 bytes, sha256 a2f0735314f60a73f611d07482102b84359e1213d0919c738dbfc166a6b7e4a4, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
 
+## SCRUM-1206 the cash gate keeps its strict condition
+
+The split in `handoverRefusals.ts` had turned `balanceMinor > 0` into an early return on `balanceMinor <= 0`, which differs for a balance that is not a number. The condition is `> 0` again. Previous postimage: 10071 bytes, sha256 a2f0735314f60a73f611d07482102b84359e1213d0919c738dbfc166a6b7e4a4. Renewed: 10103 bytes, sha256 21839ebef16caff436c7ce8c8b03f807697ecd72bf4a52c028ebff2ad3de08ad, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1191 financier display moved out of the applications list
 
 `applicationReads.ts` changes in one place: the derivation of `companyName` and `companyLabelKey` moved, unchanged, to `convex/utils/financierDisplay.ts`, so that `applications.list` and the showroom dashboard read one rule. The list serves the same fields; no permission, projection or money path changes. Previous postimage: 13798 bytes, sha256 fac1c6b1edb802db510c8226ec828737bda7e479343c8421a4f34b74860b947b. Renewed: 11092 bytes, sha256 2df58696cc5318afa4a1d7e674476e3ebc5ceb515b7082c2298caa6064ecd968, recomputed from the LF-normalized source. Independent certification is required on the exact renewed revision.
