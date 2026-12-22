@@ -143,6 +143,37 @@ const latestSuccess = (/** @type {any[]} */ runs) =>
     .sort((a, b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at))[0];
 
 /**
+ * One read of the run list: the run still active, the latest success, the runs
+ * since it that did not succeed, and a `key` that changes when any of those do.
+ *
+ * @param {(route: string) => Promise<any>} api @param {string|undefined} repository
+ */
+async function deployRecord(api, repository) {
+  const runs = await deployRuns(api, repository);
+  const active = runs.find((/** @type {any} */ run) => run.status !== "completed");
+  const latest = latestSuccess(runs);
+  const newer = runs.filter(
+    (/** @type {any} */ run) => run.conclusion !== "success" && Date.parse(run.updated_at) >= Date.parse(latest?.run_started_at)
+  );
+  const key = JSON.stringify([latest, ...newer].map((run) => [run?.id, run?.run_attempt, run?.conclusion]));
+  return { active, latest, newer, key };
+}
+
+/** Did this COMPLETED run, in any attempt, get as far as deploying the backend? */
+async function reachedBackend(api, /** @type {number} */ id) {
+  const { jobs } = await api(`actions/runs/${id}/jobs?filter=all&per_page=100`);
+  return jobs.some((/** @type {any} */ job) =>
+    (job.steps ?? []).some(
+      (/** @type {any} */ step) => step.name.startsWith("Deploy Convex backend") && step.conclusion !== "skipped"
+    )
+  );
+}
+
+const activeRun = (/** @type {any} */ run) =>
+  refuse(`deploy run ${run.id} is not completed (${run.status}); the live backend may be changing. Check again once it ends.`);
+const CHANGED = "the production deploy record changed while it was being read";
+
+/**
  * The latest successful production deploy on `main`, provided nothing newer
  * touched the backend and it still holds the artifact.
  *
@@ -167,31 +198,24 @@ export async function locateLiveEvidence({ api, repository }) {
       return refuse(`the ${EVIDENCE_ARTIFACT} artifact of deploy run ${chosen.id} has expired (90 days at most). Release again to renew it.`);
     }
 
-    // Has anything newer touched the backend? Read LAST, so a deploy that started
-    // during the reads above is seen.
-    const runs = await deployRuns(api, repository);
-    const latest = latestSuccess(runs);
-    if (latest?.id !== chosen.id || latest.run_attempt !== chosen.run_attempt) {
-      return refuse("the production deploy record changed while it was being read");
-    }
-    // A failed, cancelled or running deploy may already have pushed a backend.
-    for (const run of runs) {
-      if (run.conclusion === "success" || Date.parse(run.updated_at) < Date.parse(latest.run_started_at)) continue;
-      const { jobs } = await api(`actions/runs/${run.id}/jobs?filter=all&per_page=100`);
-      const touched = jobs.some((/** @type {any} */ job) =>
-        (job.steps ?? []).some(
-          (/** @type {any} */ step) =>
-            step.name.startsWith("Deploy Convex backend") &&
-            (step.status === "in_progress" || (step.status === "completed" && step.conclusion !== "skipped"))
-        )
-      );
-      if (touched) {
+    // Has anything newer touched the backend? An active run's jobs can change under
+    // the reader, so it refuses outright; only completed runs' jobs are read.
+    const scanned = await deployRecord(api, repository);
+    if (scanned.active) return activeRun(scanned.active);
+    const { latest, newer } = scanned;
+    if (latest?.id !== chosen.id || latest.run_attempt !== chosen.run_attempt) return refuse(CHANGED);
+    for (const run of newer) {
+      if (await reachedBackend(api, run.id)) {
         return refuse(
-          `deploy run ${run.id} reached the backend deploy step after the last successful run ${latest.id} and did not succeed (or is still running), ` +
+          `deploy run ${run.id} reached the backend deploy step after the last successful run ${latest.id} and did not succeed, ` +
             `so that run's spec may no longer describe the live backend. Complete a successful production release.`
         );
       }
     }
+    // The LAST request: nothing started, re-ran or finished while the jobs were read.
+    const last = await deployRecord(api, repository);
+    if (last.active) return activeRun(last.active);
+    if (last.key !== scanned.key) return refuse(CHANGED);
 
     return {
       ok: /** @type {const} */ (true),

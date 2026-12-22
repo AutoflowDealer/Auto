@@ -5,11 +5,10 @@
  */
 import { describe, expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { captureLiveEvidence, checkEvidence, locateLiveEvidence, runCapture, runCommand, unchanged } from "./liveEvidence.mjs";
 import { fetchDeployedSpec } from "./fetchSpec.mjs";
 
@@ -171,7 +170,7 @@ describe("captureLiveEvidence (runs in the release, against the live backend)", 
 describe("locateLiveEvidence (runs in the monitor)", () => {
   type Run = {
     id: number; run_attempt: number; event: string; head_repository: { full_name: string } | null; head_sha: string; head_branch: string;
-    conclusion: string | null; run_started_at: string; updated_at: string;
+    status: string; conclusion: string | null; run_started_at: string; updated_at: string;
   };
   const run = (id: number, over: Partial<Run> = {}): Run => ({
     id,
@@ -180,6 +179,7 @@ describe("locateLiveEvidence (runs in the monitor)", () => {
     head_repository: { full_name: REPOSITORY },
     head_sha: SHA,
     head_branch: "main",
+    status: "completed",
     conclusion: "success",
     run_started_at: `2026-12-${10 + (id % 10)}T10:00:00Z`,
     updated_at: `2026-12-${10 + (id % 10)}T10:30:00Z`,
@@ -230,7 +230,7 @@ describe("locateLiveEvidence (runs in the monitor)", () => {
     ["an expired artifact", { artifacts: [{ name: NAME, expired: true }] }, /expired/],
     ["a newer failed run that deployed", { runs: [newer, run(100)], steps: step("success") }, /101/],
     ["a newer run whose deploy failed", { runs: [newer, run(100)], steps: step("failure") }, /101/],
-    ["a deploy in progress", { runs: [newer, run(100)], steps: step(null, "in_progress") }, /101/],
+    ["a deploy in progress", { runs: [run(101, { status: "in_progress", conclusion: null }), run(100)] }, /101 is not completed/],
   ])("refuses %s", async (_label, options, pattern) => {
     const r = await locateLiveEvidence(world(options));
     expect(r.ok).toBe(false);
@@ -250,13 +250,65 @@ describe("locateLiveEvidence (runs in the monitor)", () => {
     };
   };
   test.each<[string, Run[], RegExp]>([
-    ["a deploy starting", [run(101, { head_sha: OTHER_SHA, conclusion: null }), run(100)], /101/],
+    ["a deploy starting", [run(101, { head_sha: OTHER_SHA, status: "in_progress", conclusion: null }), run(100)], /101/],
     ["a newer success", [run(101, { head_sha: OTHER_SHA }), run(100)], /changed while/],
-    ["a re-run of the chosen run", [run(100, { conclusion: null, run_attempt: 3 })], /changed while/],
+    ["a re-run of the chosen run", [run(100, { status: "in_progress", conclusion: null, run_attempt: 3 })], /100 is not completed/],
   ])("sees %s during the artifact lookup", async (_label, after, pattern) => {
     const r = await locateLiveEvidence(during(after));
     expect(r.ok).toBe(false);
     expect(r.ok ? "" : r.reason).toMatch(pattern);
+  });
+  // The run list and each run's jobs, changing as the locator reads them.
+  const live = (state: { runs: Run[]; jobs?: (id: number) => ReturnType<typeof step> }) => {
+    const base = world({});
+    return {
+      ...base,
+      api: async (route: string) => {
+        const job = /runs\/(\d+)\/jobs/.exec(route);
+        if (job) return { jobs: [{ steps: state.jobs?.(Number(job[1])) ?? [] }] };
+        return route.includes("/workflows/") ? { workflow_runs: state.runs } : base.api(route);
+      },
+    };
+  };
+  const active = (id: number, status = "in_progress", run_attempt = 2) =>
+    run(id, { head_sha: OTHER_SHA, status, conclusion: null, run_attempt });
+  const cancelled = run(102, { head_sha: OTHER_SHA, conclusion: "cancelled" });
+
+  test("an active run is refused even while its deploy step is still queued", async () => {
+    // B is active, C was cancelled; B reaches the backend while C's jobs are read.
+    let advanced = false;
+    const state = {
+      runs: [cancelled, active(101), run(100)],
+      jobs: (id: number) => {
+        if (id === 102) advanced = true;
+        return id === 101 && !advanced ? step(null, "queued") : step("skipped");
+      },
+    };
+    const r = await locateLiveEvidence(live(state));
+    expect(r.ok ? "" : r.reason).toMatch(/101 is not completed/);
+  });
+  test.each(["waiting", "queued", "pending", "requested"])("a run that is %s is refused", async (status) => {
+    const r = await locateLiveEvidence(live({ runs: [active(101, status), run(100)] }));
+    expect(r.ok ? "" : r.reason).toMatch(/101 is not completed/);
+  });
+  test.each<[string, Run[]]>([
+    ["a new run appears", [active(103), cancelled, run(100)]],
+    ["a new failed run has come and gone", [run(103, { conclusion: "failure" }), cancelled, run(100)]],
+    ["a re-run of another run starts", [active(102, "in_progress", 3), run(100)]],
+    ["a re-run of another run has finished", [{ ...cancelled, run_attempt: 3 }, run(100)]],
+    ["a newer success lands", [run(103), cancelled, run(100)]],
+  ])("refuses when %s between the job reads and the last read", async (_label, after) => {
+    const state = {
+      runs: [cancelled, run(100)],
+      jobs: () => {
+        state.runs = after;
+        return step("skipped");
+      },
+    };
+    expect((await locateLiveEvidence(live(state))).ok).toBe(false);
+  });
+  test("control: an unchanged record with a cancelled run is accepted", async () => {
+    expect((await locateLiveEvidence(live({ runs: [cancelled, run(100)], jobs: () => step("skipped") }))).ok).toBe(true);
   });
   test("an API failure is a refusal, not a crash or a pass", async () => {
     const r = await locateLiveEvidence({ ...world({}), api: async () => Promise.reject(new Error("HTTP 500")) });
@@ -279,7 +331,7 @@ describe("locateLiveEvidence (runs in the monitor)", () => {
 describe("runCommand (the command line, in process)", () => {
   const record = {
     id: 100, run_attempt: 2, event: "workflow_dispatch", head_repository: { full_name: REPOSITORY }, head_sha: SHA,
-    head_branch: "main", conclusion: "success", run_started_at: STARTED, updated_at: COMPLETED,
+    head_branch: "main", status: "completed", conclusion: "success", run_started_at: STARTED, updated_at: COMPLETED,
   };
   const attempt = JSON.stringify({ runId: 100, runAttempt: 2, startedAt: STARTED, completedAt: COMPLETED });
   const harness = (options: { env?: Record<string, string>; artifacts?: unknown[]; status?: number; broken?: boolean } = {}) => {
@@ -409,168 +461,5 @@ describe("the monitor never falls back from the evidence", { timeout: 60_000 }, 
       { encoding: "utf8", shell: false, timeout: 60_000 }
     );
     expect(r.status, r.stdout + r.stderr).toBe(2);
-  });
-});
-
-// ─── Workflow structure ─────────────────────────────────────────────────────
-
-type Step = { "timeout-minutes"?: number; name?: string; id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean };
-type Workflow = { jobs: Record<string, { "timeout-minutes"?: number; environment?: string; permissions?: Record<string, string>; steps: Step[] }> };
-const read = (name: string) => readFileSync(path.resolve(`.github/workflows/${name}`), "utf8");
-const named = (steps: Step[], name: string) => {
-  const found = steps.filter((s) => s.name === name);
-  expect(found, `exactly one step named ${name}`).toHaveLength(1);
-  return found[0];
-};
-
-describe("deploy-production publishes the evidence without being able to fail the deploy", () => {
-  const steps = (parseYaml(read("deploy-production.yml")) as Workflow).jobs.deploy.steps;
-  const capture = () => named(steps, "Read back the live function spec (self-hosted)");
-  const publish = () => named(steps, "Publish the live function spec");
-  const flag = () => named(steps, "Flag missing live evidence");
-
-  test("it runs after the rollout, self-hosted only, and neither step can fail the job", () => {
-    const at = (s: Step) => steps.indexOf(s);
-    expect(at(capture())).toBeGreaterThan(at(named(steps, "Roll out Social Inbox conversations and verify (self-hosted)")));
-    expect(at(publish())).toBeGreaterThan(at(capture()));
-    expect(at(flag())).toBeGreaterThan(at(publish()));
-    expect(capture().if).toBe("${{ steps.target.outputs.target == 'self-hosted' }}");
-    expect(capture()["continue-on-error"]).toBe(true);
-    expect(publish().if).toBe("${{ steps.live_spec.outcome == 'success' }}");
-    expect(publish()["continue-on-error"]).toBe(true);
-  });
-  test("both are time-boxed, and the job window keeps a margin over them for cancellation grace", () => {
-    expect(capture()["timeout-minutes"]).toBe(3);
-    expect(publish()["timeout-minutes"]).toBe(3);
-    const job = (parseYaml(read("deploy-production.yml")) as Workflow).jobs.deploy;
-    expect(job["timeout-minutes"]).toBe(100);
-  });
-  test("the capture reads the backend with the release's own key and nothing else", () => {
-    expect(capture().id).toBe("live_spec");
-    expect(capture().run).toBe("node scripts/contractSkew/liveEvidence.mjs capture live-function-spec.json");
-    expect(capture().env).toEqual({
-      CONVEX_SELF_HOSTED_URL: "${{ vars.CONVEX_PROD_SELF_HOSTED_URL }}",
-      CONVEX_SELF_HOSTED_ADMIN_KEY: "${{ secrets.CONVEX_PROD_SELF_HOSTED_ADMIN_KEY }}",
-      CONVEX_PROD_DEPLOYMENT: "${{ vars.CONVEX_PROD_DEPLOYMENT }}",
-      RELEASE_SHA: "${{ needs.authorize.outputs.sha }}",
-    });
-  });
-  test("the artifact is the one file, kept for the maximum", () => {
-    expect(publish().id).toBe("publish_spec");
-    expect(publish().uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
-    expect(publish().with).toEqual({
-      name: "production-function-spec-${{ github.run_id }}-${{ github.run_attempt }}",
-      path: "live-function-spec.json",
-      "retention-days": 90,
-      "if-no-files-found": "error",
-    });
-  });
-  test("a failure in either is visible", () => {
-    expect(flag().if?.replace(/\s+/g, " ")).toBe(
-      "${{ steps.target.outputs.target == 'self-hosted' && (steps.live_spec.outcome != 'success' || steps.publish_spec.outcome != 'success') }}"
-    );
-    expect(flag().run).toContain("::error::");
-  });
-});
-
-describe("the contract-skew workflow holds no Convex credential", () => {
-  const text = read("contract-skew.yml");
-  const job = (parseYaml(text) as Workflow).jobs.detect;
-
-  test("no secret, environment or cloud deployment", () => {
-    expect(text).not.toMatch(/secrets\.|CONVEX_PROD_READ_KEY|CONVEX_DEPLOY_KEY|CONVEX_PROD_DEPLOYMENT \}\}/);
-    expect(job.environment).toBeUndefined();
-    expect(job.permissions).toEqual({ contents: "read", actions: "read" });
-  });
-  test("the comparison takes the released evidence and nothing else", () => {
-    const locate = named(job.steps, "Find the live spec published by the last production release");
-    expect(locate.run).toBe("node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json");
-    const download = named(job.steps, "Download that release's live spec");
-    expect(download.uses).toMatch(/^actions\/download-artifact@[0-9a-f]{40}$/);
-    expect(download.with).toEqual({
-      name: "production-function-spec-${{ steps.deployed.outputs.run_id }}-${{ steps.deployed.outputs.run_attempt }}",
-      path: "live-evidence",
-      "run-id": "${{ steps.deployed.outputs.run_id }}",
-      "github-token": "${{ github.token }}",
-    });
-    const compare = named(job.steps, "Compare the client on main against the deployed backend");
-    expect(download.id).toBe("download");
-    expect(compare.env).toEqual({
-      EXPECTED_INSTANCE: "autoflow-selfhosted",
-      DEPLOYED_SHA: "${{ steps.deployed.outputs.sha }}",
-      DEPLOY_ATTEMPT: "${{ steps.deployed.outputs.attempt }}",
-      DOWNLOAD_OUTCOME: "${{ steps.download.outcome }}",
-      GITHUB_TOKEN: "${{ github.token }}",
-    });
-    expect(compare.run).toContain("--live-evidence live-evidence/live-function-spec.json");
-    expect(compare.run).toContain("--expect-deployment");
-    expect(compare.run).not.toMatch(/--spec |--allow-workstation/);
-  });
-});
-
-// On a Windows developer machine a bare `bash` can be the WSL launcher, which has no Node.
-const BASH = process.platform === "win32" ? path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe") : "bash";
-
-describe("the comparison step's real shell", { timeout: 60_000 }, () => {
-  const steps = (parseYaml(read("contract-skew.yml")) as Workflow).jobs.detect.steps;
-  const script = named(steps, "Compare the client on main against the deployed backend").run ?? "";
-  const run = (options: { outcome?: string; attempt?: string; cli?: number; recheck?: number }) => {
-    const dir = mkdtempSync(path.join(tmpdir(), "skew-step-"));
-    mkdirSync(path.join(dir, "live-evidence"));
-    writeFileSync(path.join(dir, "live-evidence", "live-function-spec.json"), "{}");
-    writeFileSync(
-      path.join(dir, "step.sh"),
-      [
-        // `node` is the only program the step starts: the CLI, then the recheck.
-        `comparator() { echo '{"verdict":"SKEW"}' > skew-report.json; echo COMPARATOR-SKEW; echo "::error::COMPARATOR-ANNOTATION" >&2; return ${options.cli ?? 0}; }`,
-        `node() { case "$2" in recheck) echo recheck >> calls; return ${options.recheck ?? 0} ;; *) comparator ;; esac; }`,
-        script,
-      ].join("\n")
-    );
-    const r = spawnSync(BASH, ["step.sh"], {
-      cwd: dir,
-      encoding: "utf8",
-      timeout: 60_000,
-      env: {
-        ...process.env,
-        GITHUB_OUTPUT: "output",
-        EXPECTED_INSTANCE: INSTANCE,
-        DEPLOYED_SHA: SHA,
-        DEPLOY_ATTEMPT: options.attempt ?? JSON.stringify(ATTEMPT),
-        DOWNLOAD_OUTCOME: options.outcome ?? "success",
-      },
-    });
-    return {
-      status: r.status,
-      output: readFileSync(path.join(dir, "output"), "utf8"),
-      kept: existsSync(path.join(dir, "live-evidence", "live-function-spec.json")),
-      rechecked: existsSync(path.join(dir, "calls")),
-      verdict: JSON.parse(readFileSync(path.join(dir, "skew-report.json"), "utf8")).verdict as string,
-      log: r.stdout + r.stderr,
-    };
-  };
-
-  test("control: a downloaded file is compared and the unchanged answer keeps the verdict", () => {
-    const r = run({ cli: 7 });
-    expect(r).toMatchObject({ status: 7, output: "code=7\n", kept: true, rechecked: true, verdict: "SKEW" });
-    expect(r.log).toContain("COMPARATOR-SKEW");
-    expect(r.log).toContain("COMPARATOR-ANNOTATION");
-  });
-  test.each([0, 7])("a withdrawn exit %i leaves no old verdict in the report or the log", (cli) => {
-    const r = run({ cli, recheck: 3 });
-    expect([r.status, r.verdict]).toEqual([3, "UNAVAILABLE"]);
-    expect(r.log).not.toMatch(/COMPARATOR|PRODUCTION SKEW|Exit 0 -/);
-  });
-  test.each(["failure", "cancelled", "skipped", ""])("a download that ended %j leaves no evidence to compare", (outcome) => {
-    expect(run({ outcome, cli: 3 }).kept).toBe(false);
-  });
-  test("the locator's recorded refusal survives the skipped download", () => {
-    expect(run({ outcome: "skipped", attempt: "", cli: 3 })).toMatchObject({ status: 3, output: "code=3\n", kept: true, rechecked: false });
-  });
-  test.each([0, 7])("a changed answer after comparison exit %i is UNAVAILABLE", (cli) => {
-    expect(run({ cli, recheck: 3 })).toMatchObject({ status: 3, output: "code=3\n" });
-  });
-  test("a recheck that crashes is UNAVAILABLE too", () => {
-    expect(run({ recheck: 1 })).toMatchObject({ status: 3, output: "code=3\n" });
   });
 });

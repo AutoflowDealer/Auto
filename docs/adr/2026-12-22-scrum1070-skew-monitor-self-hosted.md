@@ -19,17 +19,20 @@ Convex Cloud, to source, or to a pass.
   environment.
 - UNAVAILABLE when: no artifact or expired; instance, commit, run id or attempt
   differ; captured outside the attempt; entry count or digest differ; the download
-  step did not succeed; malformed spec; a later or still-running deploy reached the
-  deploy step without succeeding; or the locator's answer changed between the start
-  and the end of the comparison.
+  step did not succeed; malformed spec; any deploy run is not completed; a later
+  run reached the deploy step without succeeding; or the locator's answer changed
+  between the start and the end of the comparison.
 - The read-back and upload are `continue-on-error`, limited to 3 minutes each, and
   the job limit grew from 90 to 100 minutes so their cancellation grace cannot cross
   it. A failed or stalled step is annotated and does not change the job's result.
   Accepted: after the rollout they can hold the `deploy-production` concurrency slot
   about 6 minutes longer at most. A runner loss or a manual cancel during them still
   marks the run not successful.
-- "Has anything newer touched the backend" is the locator's last read, and a
-  withdrawn verdict is replaced by UNAVAILABLE in the report and left out of the log.
+- An active run's jobs change while they are being read, so it is refused without
+  reading them; releases take about 6 minutes. Jobs are read only for completed runs.
+  The locator's last request re-reads the run list and refuses if a run is active or
+  the chosen run or any newer one (id, attempt, conclusion) differs.
+- A withdrawn verdict is replaced by UNAVAILABLE in the report and left out of the log.
 - The capture logs only a fixed category and exit codes.
 
 The artifact carries function identifiers, types, visibility, argument validators
@@ -58,10 +61,10 @@ as secret: they are already public in this repository's source.
 - Two false refusals, both failing closed until the next release: a deploy queued
   before an earlier one failed is still refused after it succeeds; and a dispatch
   whose input SHA differs from the run's `head_sha` (main moved in between) is refused.
-- A deploy starting after the last read is inherently unseen: the verdict describes
-  the backend as it was at the time of the recheck.
-- A run during a deploy, and every run before the first release with this change,
-  is UNAVAILABLE.
+- A run that starts after the last request is inherently unseen: the verdict
+  describes the backend as it was at the time of the recheck.
+- While any deploy run is active, including one awaiting approval, and before the
+  first release with this change, the monitor is UNAVAILABLE.
 
 ## Sources
 
