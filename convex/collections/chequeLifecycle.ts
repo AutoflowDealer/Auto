@@ -17,6 +17,33 @@ import { assertCustomerChequeNotSaleLinked, validateOptionalLinks, validateOrgCu
 import { queueCustomerReminder } from "./reminderQueue";
 import { ConvexError } from "convex/values";
 
+export const DUPLICATE_CHEQUE_MESSAGE = "A cheque with this bank and number already exists.";
+
+/**
+ * SCRUM-1195: whether a row that is neither deleted nor cancelled already holds this bank and number. A replacement
+ * passes the row it replaces: that row and its predecessors (all REPLACED after this write) do not count.
+ */
+export async function hasActiveDuplicateCheque(
+  ctx: MutationCtx,
+  args: { orgId: Id<"organizations">; bank: string; chequeNumber: string; replacing?: Id<"postDatedCheques"> },
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("postDatedCheques")
+    .withIndex("by_org_bank_and_chequeNumber", (q) =>
+      q.eq("orgId", args.orgId).eq("bank", args.bank.trim()).eq("chequeNumber", args.chequeNumber.trim())
+    )
+    .collect();
+  for (const row of rows) {
+    if (row.isDeleted || row.status === "CANCELLED") continue;
+    let link: Doc<"postDatedCheques"> | null = row;
+    while (link && link._id !== args.replacing) {
+      link = args.replacing && link.replacementChequeId ? await ctx.db.get(link.replacementChequeId) : null;
+    }
+    if (!link) return true;
+  }
+  return false;
+}
+
 /**
  * Shared cheque-registration core, reused by the registerCheque mutation
  * (MANAGE_FINANCE-gated, for Collections) and applications.registerExpectedPayment
@@ -124,15 +151,8 @@ export async function registerChequeInTransaction(
     }
   }
 
-  const existingCheques = await ctx.db
-    .query("postDatedCheques")
-    .withIndex("by_org_bank_and_chequeNumber", (q) =>
-      q.eq("orgId", args.orgId).eq("bank", args.bank.trim()).eq("chequeNumber", args.chequeNumber.trim())
-    )
-    .collect();
-  const hasActiveDuplicate = existingCheques.some((c) => !c.isDeleted && c.status !== "CANCELLED");
-  if (hasActiveDuplicate) {
-    throw new ConvexError("A cheque with this bank and number already exists.");
+  if (await hasActiveDuplicateCheque(ctx, args)) {
+    throw new ConvexError(DUPLICATE_CHEQUE_MESSAGE);
   }
 
   const currency = await getOrgCurrency(ctx, args.orgId);

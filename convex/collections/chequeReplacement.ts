@@ -11,6 +11,7 @@ import { PERMISSIONS } from "../utils/permissions";
 import { RETAINED_CREDIT_MESSAGES } from "../utils/retainedCreditMessages";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
 import { assertPositiveAmount, roundMoney } from "./amounts";
+import { DUPLICATE_CHEQUE_MESSAGE, hasActiveDuplicateCheque } from "./chequeLifecycle";
 import { assertCustomerChequeNotSaleLinked } from "./collectionLinks";
 import { ConvexError } from "convex/values";
 
@@ -129,6 +130,11 @@ export async function replaceChequeHandler(
       invoiceSaleId: replacementInvoiceSaleId,
       customerId: oldCheque.customerId,
     });
+  }
+
+  // SCRUM-1195: the new number must not stand for another cheque on file.
+  if (await hasActiveDuplicateCheque(ctx, { ...args, replacing: oldCheque._id })) {
+    throwAppError(AppErrorCode.CHEQUE_DUPLICATE_BANK_NUMBER, DUPLICATE_CHEQUE_MESSAGE);
   }
 
   const currency = await getOrgCurrency(ctx, args.orgId);
