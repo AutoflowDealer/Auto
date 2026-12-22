@@ -78,7 +78,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.reporting.test.ts",
     "testName": "an untampered public opening reconciles on every family, with no difference label"
   },
   "matrixRow": "SCRUM-858-opening-closure-readers"

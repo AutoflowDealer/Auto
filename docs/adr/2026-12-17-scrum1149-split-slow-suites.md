@@ -107,3 +107,23 @@ brackets (CI unit / local: census 2.0, clientPaths 3.1; Sonar census 3.5, client
 
 The CI estimates are the local time times the old file's measured ratio; they are estimates, not measurements, and the
 first CI run replaces them.
+
+## Follow-up: the opening-closure readers suite
+
+`convex/openingClosureReaders.scrum858.test.ts` (88 cases; 592 s in unit mode in Tests run 50933633409) is split the
+same way. It has no `describe` blocks, so the seam is by what a case checks. Three cases seed 4,000 journals and are
+most of the run time; each is in a different file. Four files, not three: each new test file must stay under the
+600-line guardrail, and the fourth file takes the two-control and 1,024-pair histories off the three heavy files.
+
+| New file | Cases | Content |
+| --- | --- | --- |
+| `openingClosureReaders.scrum858.provenance.test.ts` | 36 | source provenance refusals, large native advance and recovery histories |
+| `openingClosureReaders.scrum858.reporting.test.ts` | 34 | tamper reporting, close-checklist warnings, checklist projections |
+| `openingClosureReaders.scrum858.cumulativeGl.test.ts` | 4 | cumulative GL `OVER_LIMIT` after provenance, large event payloads |
+| `openingClosureReaders.scrum858.readBudget.test.ts` | 14 | retained history, snapshot close, provenance strategies |
+
+Shared setup is in `test-utils/openingClosureReadersFixture.ts`. The sorted `vitest list` names are identical before and
+after. The 52 scenario records now name the file that holds their test; steps, inputs, expected values, rulings and
+fingerprints are unchanged. The `coverageWorkload.json` weights (131, 116, 114, 105; sum 466, as before) are shares taken from local
+runs under changing load (files 144 to 348 s) and are estimates until a CI coverage-timings artifact has the new names.
+Records of past runs that name the old file are left as written.
