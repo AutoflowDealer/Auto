@@ -27,7 +27,8 @@ beforeAll(() => {
   mkdirSync(keyHome, { mode: 0o700 });
   if (windows) {
     // MSYS sockets have a short path limit: the same directory by its short name.
-    keyHome = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    const powershell = path.join(process.env.SystemRoot ?? "C:/Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+    keyHome = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command",
       "(New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:VERIFY_KEY_HOME).ShortPath"],
     { env: { ...process.env, VERIFY_KEY_HOME: keyHome }, encoding: "utf8" }).trim();
   }
@@ -44,6 +45,7 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
 
+const byName = (a: string, b: string) => a.localeCompare(b);
 let runs = 0;
 function output(verdict: object | null) {
   runs += 1;
@@ -72,12 +74,12 @@ describe("publishing a run", () => {
   test("publishes the verdict and an archive of the cells' three files only", async () => {
     const paths = output(passed);
     await publish(paths);
-    expect(readdirSync(paths.publicRoot).sort()).toEqual(["evidence.tar.gpg", "verdict.json"]);
+    expect(readdirSync(paths.publicRoot).toSorted(byName)).toEqual(["evidence.tar.gpg", "verdict.json"]);
     expect(published(paths.publicRoot)).toEqual(passed);
     const opened = path.join(root, `opened${runs}.tar`);
     runGpg(["--output", opened, "--decrypt", path.join(paths.publicRoot, "evidence.tar.gpg")]);
     const names = execFileSync(tar, ["-tf", opened], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
-    expect(names.sort()).toEqual([
+    expect(names.toSorted(byName)).toEqual([
       "cells/deals-list-OWNER/console.json",
       "cells/deals-list-OWNER/network.json",
       "cells/deals-list-OWNER/screen.png",
