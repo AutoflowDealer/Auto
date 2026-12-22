@@ -72,7 +72,8 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
   const { t, locale } = wording;
   const settings = useOrgSettings();
   const timeZone = resolveOrgTimeZone(settings?.timezone);
-  const { now, today, refreshKey } = useShowroomClock(timeZone);
+  const clock = useShowroomClock(timeZone);
+  const { now, today } = clock;
 
   const owner = member.isSystemOwnerRole === true;
   const can = (permission: string) => owner || (member.permissions ?? []).includes(permission);
@@ -83,7 +84,7 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
   const revenue = reports && can(P.VIEW_COST_PRICE);
   const liquidity = owner || (member.roleName?.trim().toUpperCase() === "MANAGER" && reports);
   const finance = can(P.VIEW_FINANCE);
-  const reads = useShowroomReads(orgId, { sales, leads, vehicles, finance }, refreshKey);
+  const reads = useShowroomReads(orgId, { sales, leads, vehicles, finance }, clock);
 
   // Without view:settings the dealership's timezone is unknown here. The server
   // always reads its calendar, so its day wins as soon as it has arrived.

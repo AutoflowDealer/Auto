@@ -31,6 +31,18 @@ test("the key changes with the date on screen where midnight falls inside a UTC 
   expect(later).toBe(after);
 });
 
+test("the payments key follows the refresh key one minute later", () => {
+  // 23:59:30 in Amman, then 00:00:30 and 00:01:30.
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 22, 20, 59, 30) });
+  const { result } = renderHook(() => useShowroomClock("Asia/Amman"));
+  const yesterday = result.current.refreshKey;
+  act(() => { vi.advanceTimersByTime(MINUTE); });
+  expect(result.current.refreshKey).not.toBe(yesterday);
+  expect(result.current.paymentsKey).toBe(yesterday);
+  act(() => { vi.advanceTimersByTime(MINUTE); });
+  expect(result.current.paymentsKey).toBe(result.current.refreshKey);
+});
+
 test("today is the dealership's date, not the browser's", () => {
   vi.useFakeTimers({ now: Date.UTC(2026, 11, 31, 21, 30) });
   const { result } = renderHook(() => useShowroomClock("Asia/Amman"));

@@ -74,7 +74,9 @@ const waiting = (id: string, saleId: string | null, days: number) => ({
 const delivery = (id: string, facts: object = {}) => ({
   ...waiting(id, null, 3), salespersonName: null, handedOver: false, ...facts,
 });
-const nothingWaiting ={ payouts: { items: [], complete: true }, deliveries: { items: [], complete: true } };
+const waitingDeals = (payouts: object[], deliveries: object[]) => ({
+  payouts: { items: payouts, complete: true }, deliveries: { items: deliveries, complete: true },
+});
 const noQuietLeads = { activeCount: 4, quietCount: 0, unassignedQuietCount: 0, longestQuietDays: null, complete: true };
 const noAgedStock = {
   availableCount: 3, cars: [], agedCount: 0, askingTotal: null, pricedCount: 0, currency: "JOD", complete: true,
@@ -114,7 +116,7 @@ beforeEach(() => {
       today: 22,
       daysLeft: 9,
     },
-    "dashboardShowroom:waitingDeals": nothingWaiting,
+    "dashboardShowroom:waitingDeals": waitingDeals([], []),
     "dashboardShowroom:quietLeads": noQuietLeads,
     "dashboardShowroom:agingStock": noAgedStock,
     "dashboard:todayForRole": payments(0, 0, 0),
@@ -143,10 +145,7 @@ test("each sold car opens its own deal and says when its finance is not confirme
 test("a deal ready for delivery joins this month's row once, even after its sale is recorded", () => {
   const ready = delivery("9", { salespersonName: "Sami" });
   const alreadySold = delivery("10", { saleId: "sale-now" });
-  state.answers["dashboardShowroom:waitingDeals"] = {
-    payouts: { items: [], complete: true },
-    deliveries: { items: [ready, alreadySold], complete: true },
-  };
+  state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([], [ready, alreadySold]);
   const { container } = show();
   const december = screen.getByRole("list", { name: /December/ });
   const links = within(december).getAllByRole("link");
@@ -160,10 +159,8 @@ test("a deal ready for delivery joins this month's row once, even after its sale
 });
 
 test("a delivered car is never called ready: its row opens the deal to close it", () => {
-  state.answers["dashboardShowroom:waitingDeals"] = {
-    payouts: { items: [], complete: true },
-    deliveries: { items: [delivery("9"), delivery("10", { handedOver: true, salespersonName: "Sami" })], complete: true },
-  };
+  const delivered = delivery("10", { handedOver: true, salespersonName: "Sami" });
+  state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([], [delivery("9"), delivered]);
   show();
   expect(screen.getByText("Changan Model 9 is ready for delivery")).toBeTruthy();
   expect(hrefOf("Deliver car")).toBe("/org/applications/app-9/deal?stage=HANDOVER");
@@ -177,10 +174,7 @@ test("a delivered car is never called ready: its row opens the deal to close it"
 });
 
 test("every payout car opens its own deal and the button opens the oldest", () => {
-  state.answers["dashboardShowroom:waitingDeals"] = {
-    payouts: { items: [waiting("new", "sale-new", 5), waiting("old", null, 28)], complete: true },
-    deliveries: { items: [], complete: true },
-  };
+  state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([waiting("new", "sale-new", 5), waiting("old", null, 28)], []);
   show();
   expect(screen.getByText("Finance payout not confirmed on 2 deals")).toBeTruthy();
   expect(hrefOf(/Model old.*28 days/)).toBe("/org/applications/app-old/deal?stage=DISBURSEMENT");
@@ -190,10 +184,7 @@ test("every payout car opens its own deal and the button opens the oldest", () =
 });
 
 test("a withheld price leaves the row standing without a figure", () => {
-  state.answers["dashboardShowroom:waitingDeals"] = {
-    payouts: { items: [waiting("old", null, 28)], complete: true },
-    deliveries: { items: [], complete: true },
-  };
+  state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([waiting("old", null, 28)], []);
   state.answers["dealListRow:figures"] = null;
   show();
   const detail = screen.getByText(/Company old/).closest("p");
@@ -201,10 +192,7 @@ test("a withheld price leaves the row standing without a figure", () => {
 });
 
 test("someone who may only look is offered the deal and the list, not the action", () => {
-  state.answers["dashboardShowroom:waitingDeals"] = {
-    payouts: { items: [waiting("old", null, 28)], complete: true },
-    deliveries: { items: [delivery("9")], complete: true },
-  };
+  state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([waiting("old", null, 28)], [delivery("9")]);
   state.answers["dashboardShowroom:quietLeads"] = {
     activeCount: 18, quietCount: 16, unassignedQuietCount: 0, longestQuietDays: 67, complete: true,
   };
@@ -492,42 +480,54 @@ function answerPaymentsAgain(before: unknown) {
 const paymentsDropped = () => state.dropped.filter((name) => name === "dashboard:todayForRole");
 const minutes = (count: number) => act(() => { vi.advanceTimersByTime(count * 60_000); });
 
-test("a page left open past midnight asks for payments again before saying all is clear", () => {
-  // 23:58 in Amman.
-  vi.setSystemTime(Date.UTC(2026, 11, 22, 20, 58));
-  const server = answerPaymentsAgain(payments(0, 0, 0));
-  const view = show();
-  expect(screen.getByText("Nothing needs you right now.")).toBeTruthy();
-  minutes(2);
-  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+test.each([
+  ["nothing owed", payments(0, 0, 0), "Nothing needs you right now."],
+  ["late payments", payments(3, 0, 0), "3 payments are late"],
+])("yesterday's answer of %s is gone at midnight and asked again a minute later", (_case, yesterday, sentence) => {
+  // 23:59:30 in Amman, so the clock ticks at half past each minute.
+  vi.setSystemTime(Date.UTC(2026, 11, 22, 20, 59, 30));
+  const server = answerPaymentsAgain(yesterday);
+  // Asked at 00:00:30 the server could still repeat what it cached before midnight.
+  server.answer = yesterday;
+  const { container } = show();
+  const placeholders = () => container.querySelectorAll("[aria-labelledby=showroom-attention] li[aria-hidden]").length;
+  expect(screen.getByText(sentence)).toBeTruthy();
   minutes(1);
-  expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
+  minutes(0.5);
+  expect(screen.queryByText(sentence)).toBeNull();
+  expect(placeholders()).toBe(1);
+  expect(paymentsDropped()).toEqual([]);
   server.answer = payments(0, 1, 0);
-  redraw(view);
+  minutes(0.5);
+  minutes(0.5);
   expect(screen.getByText("1 payment due today")).toBeTruthy();
+  expect(placeholders()).toBe(0);
   minutes(30);
   expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
 });
 
-test("the hourly look at payments keeps the last answer on screen until the new one arrives", () => {
-  const server = answerPaymentsAgain(payments(3, 0, 0));
+test.each([
+  [payments(0, 0, 0), "Nothing needs you right now."],
+  [payments(3, 0, 0), "3 payments are late"],
+])("the hourly look at payments keeps the last answer on screen until the new one arrives", (before, sentence) => {
+  const server = answerPaymentsAgain(before);
   const view = show();
-  minutes(60);
-  expect(screen.getByText("3 payments are late")).toBeTruthy();
-  minutes(1);
+  for (const step of [60, 1, 1]) {
+    minutes(step);
+    expect(screen.getByText(sentence)).toBeTruthy();
+  }
   expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
-  expect(screen.getByText("3 payments are late")).toBeTruthy();
   server.answer = payments(4, 0, 0);
   redraw(view);
   expect(screen.getByText("4 payments are late")).toBeTruthy();
-  expect(screen.queryByText("3 payments are late")).toBeNull();
+  expect(screen.queryByText(sentence)).toBeNull();
 });
 
 test("payments that failed can be tried again without showing an older answer", () => {
   const server = answerPaymentsAgain(payments(3, 0, 0));
   server.answer = new Error("Synthetic failure");
   const view = show();
-  minutes(60);
+  minutes(61);
   minutes(1);
   server.answer = undefined;
   fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
@@ -546,7 +546,8 @@ test("leaving the page while a read is being asked again leaves no timer behind"
   retried.unmount();
   expect(vi.getTimerCount()).toBe(0);
   const refreshed = show();
-  minutes(60);
+  minutes(61);
+  expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
   refreshed.unmount();
   expect(vi.getTimerCount()).toBe(0);
 });

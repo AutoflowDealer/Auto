@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { owedPayments } from "./PaymentsRow";
 import type { AgingStockData, PaymentsData, QuietLeadsData, Read, SoldCarsData, WaitingDealsData } from "./types";
 import { refreshKeyDay } from "./useShowroomClock";
 
@@ -25,11 +24,16 @@ const dated = (name: DatedName, refreshKey: number) => `${name}:${refreshKey}`;
  * answer for it has arrived the previous subscriptions stay open and on screen,
  * so the page rolls over without flashing its skeleton.
  */
-export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAccess, refreshKey: number) {
+export function useShowroomReads(
+  orgId: Id<"organizations">,
+  access: ShowroomAccess,
+  { refreshKey, paymentsKey }: Readonly<{ refreshKey: number; paymentsKey: number }>,
+) {
   const { sales, leads, vehicles, finance } = access;
   const [paused, setPaused] = useState<readonly ReadName[]>([]);
   const [settledKey, setSettledKey] = useState(refreshKey);
-  const [paymentsKey, setPaymentsKey] = useState(refreshKey);
+  /** The key payments were last asked for under. */
+  const [askedKey, setAskedKey] = useState(paymentsKey);
   const [heldPayments, setHeldPayments] = useState<{ orgId: string; key: number; data: PaymentsData } | null>(null);
   // Convex keeps a result while anything subscribes to it, so a read is asked
   // again by dropping its subscription for one turn.
@@ -60,15 +64,13 @@ export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAcc
   });
   if (settledKey !== refreshKey && arrived) setSettledKey(refreshKey);
 
-  // `todayForRole` reads the clock but takes no key, so it is asked again instead.
-  // The server then works it out afresh: it discards a cached result that observed
-  // the time once that is older than MAX_CACHE_AGE, the query timeout plus a second
-  // (get-convex/convex-backend, crates/application/src/cache/mod.rs).
-  if (paymentsKey !== refreshKey) {
+  // `todayForRole` reads the clock but takes no key, so it is asked again instead,
+  // late enough (see useShowroomClock) that the server works it out afresh.
+  if (askedKey !== paymentsKey) {
     const answer: PaymentsData | Error | undefined = results.payments;
     if (answer instanceof Error) setHeldPayments(null);
-    else if (answer) setHeldPayments({ orgId, key: paymentsKey, data: answer });
-    setPaymentsKey(refreshKey);
+    else if (answer) setHeldPayments({ orgId, key: askedKey, data: answer });
+    setAskedKey(paymentsKey);
     askAgain("payments");
   }
 
@@ -89,13 +91,15 @@ export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAcc
     return { state: "ready", data: result };
   }
 
-  /** The last answer stands in for the next one, except that yesterday's "nothing owed" is no longer an answer. */
+  /** The last answer stands in for the next one within a day. What was late or due yesterday says nothing about today. */
   function readPayments(): Read<PaymentsData> {
+    const askedToday = (key: number) => refreshKeyDay(key) === refreshKeyDay(refreshKey);
     const fresh = read<PaymentsData>("payments", finance);
-    if (fresh.state !== "loading" || heldPayments?.orgId !== orgId) return fresh;
-    const { key, data } = heldPayments;
-    const sameDay = refreshKeyDay(key) === refreshKeyDay(refreshKey);
-    return sameDay || owedPayments(data).length > 0 ? { state: "ready", data } : fresh;
+    if (fresh.state === "off") return fresh;
+    if (!askedToday(askedKey)) return { state: "loading" };
+    return fresh.state === "loading" && heldPayments?.orgId === orgId && askedToday(heldPayments.key)
+      ? { state: "ready", data: heldPayments.data }
+      : fresh;
   }
 
   return {
