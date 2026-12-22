@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { gpgArgumentPath } from "../pilotRoleAuditEvidence.mjs";
+import { encryptAuditArchive, gpgArgumentPath } from "../pilotRoleAuditEvidence.mjs";
 import { publishEvidence } from "./publish.mjs";
 
 const windows = process.platform === "win32";
@@ -67,7 +67,7 @@ function output(verdict: object | null) {
 
 const passed = { verdict: "PASS", exitCode: 0, reasons: [] as string[] };
 const publish = (paths: { out: string; publicRoot: string }, extra: Partial<Parameters<typeof publishEvidence>[0]> = {}) =>
-  publishEvidence({ ...paths, recipient, jobStatus: "success", gpgBinary: gpg, tarBinary: tar, ...extra });
+  publishEvidence({ ...paths, recipient, jobStatus: "success", driveOutcome: "success", gpgBinary: gpg, tarBinary: tar, ...extra });
 const published = (publicRoot: string) => JSON.parse(readFileSync(path.join(publicRoot, "verdict.json"), "utf8"));
 
 describe("publishing a run", () => {
@@ -103,12 +103,64 @@ describe("publishing a run", () => {
     expect(published(paths.publicRoot)).toEqual(failed);
   }, 120_000);
 
-  test("publishes nothing for a run that wrote no verdict, unless the job claims success", async () => {
-    const broken = output(null);
-    await publish(broken, { jobStatus: "failure" });
-    expect(existsSync(path.join(broken.publicRoot, "evidence.tar.gpg"))).toBe(false);
-    await expect(publish(output(null))).rejects.toThrow("no verdict");
-  });
+  test.each([
+    { verdict: "NOT_PROVEN", exitCode: 4, reasons: ["a changed page is only pending"] },
+    { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["a required cell has no result"] },
+  ])("publishes the $verdict the drive reported, though its step failed", async (reported) => {
+    const paths = output(reported);
+    await publish(paths, { driveOutcome: "failure" });
+    expect(published(paths.publicRoot)).toEqual(reported);
+  }, 120_000);
+
+  test.each(["failure", "skipped", ""])("does not publish a PASS when the drive step ended %j", async (driveOutcome) => {
+    const paths = output(passed);
+    await publish(paths, { driveOutcome });
+    expect(published(paths.publicRoot)).toMatchObject({ verdict: "CANNOT_RUN", exitCode: 2 });
+  }, 120_000);
+
+  const noVerdict = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the run wrote no verdict"] };
+
+  test.each(["failure", "skipped"])("publishes CANNOT_RUN for a run that wrote no verdict, the drive step %s", async (driveOutcome) => {
+    const paths = output(null);
+    await publish(paths, { jobStatus: "failure", driveOutcome });
+    expect(published(paths.publicRoot)).toEqual(noVerdict);
+  }, 120_000);
+
+  test("publishes CANNOT_RUN for a verdict cut off in the middle", async () => {
+    const paths = output(null);
+    writeFileSync(path.join(paths.out, "verdict.json"), '{"verdict":"PA');
+    await publish(paths, { driveOutcome: "failure" });
+    expect(published(paths.publicRoot)).toEqual(noVerdict);
+  }, 120_000);
+
+  test("fails, after publishing CANNOT_RUN, when the drive step succeeded without a verdict", async () => {
+    const paths = output(null);
+    await expect(publish(paths)).rejects.toThrow("no verdict");
+    expect(published(paths.publicRoot)).toEqual(noVerdict);
+  }, 120_000);
+
+  test("refuses an empty archive from a GPG that reports success, and removes it", async () => {
+    const paths = output(passed);
+    const destination = path.join(paths.out, "empty.tar.gpg");
+    writeFileSync(destination, "");
+    const silentGpg = windows ? "C:/Program Files/Git/usr/bin/true.exe" : "/usr/bin/true";
+    await expect(encryptAuditArchive({ tarBinary: tar, gpgBinary: silentGpg, directory: paths.out, entries: ["plan.json"],
+      destination, homeArgument: root, encryptionFingerprint: recipient.fingerprint })).rejects.toThrow("ENCRYPTION_FAILED");
+    expect(existsSync(destination)).toBe(false);
+  }, 120_000);
+
+  test("refuses a recipient the role audit would refuse", async () => {
+    const paths = output(passed);
+    const widened = { ...recipient, note: "unexpected" };
+    await expect(publish(paths, { recipient: widened })).rejects.toThrow("RECIPIENT_UNAVAILABLE");
+    expect(readdirSync(paths.publicRoot)).toEqual(["verdict.json"]);
+  }, 120_000);
+
+  test("reports a failed archive step as the role audit does, and leaves no archive", async () => {
+    const paths = output(passed);
+    await expect(publish(paths, { tarBinary: path.join(root, "no-such-tar") })).rejects.toThrow("ENCRYPTION_FAILED");
+    expect(readdirSync(paths.publicRoot)).toEqual(["verdict.json"]);
+  }, 120_000);
 
   test("leaves the verdict and no archive when it cannot encrypt", async () => {
     const paths = output(passed);

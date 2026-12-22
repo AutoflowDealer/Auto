@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { secretReferences } from "./workflowSecretReferences";
 
-type Step = { name?: string; uses?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+type Step = { name?: string; id?: string; uses?: string; if?: string; "continue-on-error"?: boolean; "timeout-minutes"?: number; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
 type Job = {
   needs?: string[];
   if?: string;
@@ -34,11 +35,19 @@ const step = (job: Job, name: string) => {
 };
 const commands = (entry: Step) =>
   (entry.run ?? "").split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+const NO_SECRETS = { names: [], dynamic: false, inherits: false };
+const holdsSecret = (value: unknown) => {
+  const found = secretReferences(value);
+  return found.dynamic || found.names.length > 0 || /github\.token/.test(String(value));
+};
 /** The names of a step's variables that carry a secret or the job token. */
 const secretsOf = (entry: Step) =>
   Object.entries({ ...entry.env, ...entry.with })
-    .filter(([, value]) => /secrets\.|github\.token/.test(String(value)))
+    .filter(([, value]) => holdsSecret(value))
     .map(([name]) => name);
+/** Everything of a step but its variables, which must reach no secret. */
+const outsideVariables = (entry: Step) => secretReferences({ ...entry, env: undefined, with: undefined });
+const DRIVE = "Drive the planned screens against the exact candidate";
 
 const PREPARATION = [
   "Checkout trusted browser controller from immutable workflow revision",
@@ -66,6 +75,7 @@ describe("advisory screen verification", () => {
     expect(planJob.if).toBe(SAME_REPOSITORY_PR);
     expect(planJob.outputs).toEqual({ scope: "${{ steps.plan.outputs.scope }}" });
     expect(planJob.steps.map(label)).toEqual(PREPARATION);
+    expect(secretReferences(planJob)).toEqual(NO_SECRETS);
     expect(planJob.steps.flatMap(secretsOf)).toEqual([]);
   });
 
@@ -132,6 +142,7 @@ describe("advisory screen verification", () => {
       "Stop the local Convex backend",
       "Seal the screen evidence and keep only what may be published",
       "Upload screen verification evidence",
+      "Fail the job unless the screens passed",
     ]);
     // Candidate code is only reachable through these steps and runs nowhere else.
     expect(screens.steps.filter((entry) => entry.if).map((entry) => [label(entry), entry.if])).toEqual([
@@ -141,7 +152,19 @@ describe("advisory screen verification", () => {
       ["Stop the local Convex backend", "always()"],
       ["Seal the screen evidence and keep only what may be published", "always()"],
       ["Upload screen verification evidence", "always()"],
+      ["Fail the job unless the screens passed", "steps.drive.outcome == 'failure'"],
     ]);
+  });
+
+  it("checks the backend and publishes after every verdict, and is red unless the screens passed", () => {
+    // Only the drive may continue after failing, so `success()` still holds for the backend check after
+    // any verdict, and `job.status` tells the publisher whether anything else failed.
+    expect(screens.steps.filter((entry) => entry["continue-on-error"]).map(label)).toEqual([DRIVE]);
+    expect(step(screens, DRIVE).id).toBe("drive");
+    expect(step(screens, "Verify the local backend was not changed during the run").if).toBeUndefined();
+    const last = step(screens, "Fail the job unless the screens passed");
+    expect(screens.steps.at(-1)).toBe(last);
+    expect(commands(last)).toEqual(["exit 1"]);
   });
 
   it("hands each step only the secrets it needs", () => {
@@ -165,6 +188,7 @@ describe("advisory screen verification", () => {
       ["Drive the planned screens against the exact candidate", seats],
       ["Verify the local backend was not changed during the run", ["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]],
     ]);
+    for (const entry of screens.steps) expect(outsideVariables(entry), label(entry)).toEqual(NO_SECRETS);
     // The shared steps are the role audit's own, not copies that could drift.
     const shared = screens.steps.filter((entry) => jobs["role-proof"].steps.some((other) => label(other) === label(entry)));
     for (const entry of shared.filter((candidate) => !label(candidate).startsWith("Upload"))) {
@@ -173,7 +197,7 @@ describe("advisory screen verification", () => {
   });
 
   it("drives with the tested commit and no password", () => {
-    const drive = step(screens, "Drive the planned screens against the exact candidate");
+    const drive = step(screens, DRIVE);
     expect(drive.env).toEqual({
       CI: true,
       AUTOFLOW_LOCAL_CONVEX_CI: "1",
@@ -188,12 +212,14 @@ describe("advisory screen verification", () => {
     });
     expect(commands(drive)).toEqual(['node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run"']);
     expect(screens.strategy).toEqual({ matrix: { worker_index: ["verify"] } });
-    expect(screens["timeout-minutes"]).toBe(40);
+    // Below the job's limit, so that a slow run fails and still publishes instead of being cancelled.
+    expect(screens["timeout-minutes"]).toBe(25);
+    expect(drive["timeout-minutes"]).toBe(15);
   });
 
   it("uploads the verdict and the sealed archive, and nothing else", () => {
     const seal = step(screens, "Seal the screen evidence and keep only what may be published");
-    expect(seal.env).toEqual({ VERIFY_JOB_STATUS: "${{ job.status }}" });
+    expect(seal.env).toEqual({ VERIFY_JOB_STATUS: "${{ job.status }}", VERIFY_DRIVE_OUTCOME: "${{ steps.drive.outcome }}" });
     expect(commands(seal)).toEqual(['node scripts/verify/publish.mjs "$RUNNER_TEMP/verify-run" "$RUNNER_TEMP/verify-public"']);
     const uploads = screens.steps.filter((entry) => entry.uses?.startsWith("actions/upload-artifact@"));
     expect(uploads.map((entry) => entry.with)).toEqual([{
@@ -202,6 +228,5 @@ describe("advisory screen verification", () => {
       "if-no-files-found": "warn",
       "retention-days": 14,
     }]);
-    expect(planJob.steps.filter((entry) => entry.uses?.startsWith("actions/upload-artifact@"))).toEqual([]);
   });
 });

@@ -5,14 +5,12 @@
  *
  * `node scripts/verify/publish.mjs <run folder> <public folder>`
  */
-import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
-import { gpgArgumentPath, importAuditRecipient } from "../pilotRoleAuditEvidence.mjs";
+import { AuditEvidenceError, encryptAuditArchive, importAuditRecipient, recipientSchema, stopGpgAgent } from "../pilotRoleAuditEvidence.mjs";
 
 const EVIDENCE = ["screen.png", "console.json", "network.json"];
 const RECIPIENT_FILE = ".github/pilot-role-evidence-recipient.json";
@@ -27,71 +25,66 @@ function evidenceFiles(out) {
     .filter((file) => lstatSync(path.join(out, file), { throwIfNoEntry: false })?.isFile());
 }
 
-/** A verdict written before a later step failed (the backend check is one) proves nothing. */
-function settled(verdict, jobStatus) {
-  if (jobStatus === "success" || verdict.verdict === "FAIL" || verdict.verdict === "CANNOT_RUN") return verdict;
-  return { ...verdict, verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the job did not end cleanly, so this run proves nothing"] };
+const cannotRun = (reason) => ({ verdict: "CANNOT_RUN", exitCode: 2, reasons: [reason] });
+
+/** The run's own verdict, or null when it wrote none or was stopped while writing it. */
+function readVerdict(out) {
+  try {
+    return JSON.parse(readFileSync(path.join(out, "verdict.json"), "utf8"));
+  } catch {
+    return null;
+  }
 }
 
-const finished = (child) =>
-  new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code) => (code === 0 ? resolve(undefined) : reject(new Error("the evidence could not be encrypted"))));
-  });
+/**
+ * A FAIL or CANNOT_RUN stands. Any other verdict stands only if nothing but the drive failed (the backend
+ * check is one such thing), and a drive that failed cannot have passed.
+ */
+function settled(verdict, jobStatus, driveOutcome) {
+  if (verdict.verdict === "FAIL" || verdict.verdict === "CANNOT_RUN") return verdict;
+  const driveAgrees = driveOutcome === "success" || (driveOutcome === "failure" && verdict.exitCode !== 0);
+  if (jobStatus === "success" && driveAgrees) return verdict;
+  return { ...verdict, ...cannotRun("the job did not end cleanly, so this run proves nothing") };
+}
 
 async function seal({ out, files, destination, recipient, gpgBinary, tarBinary }) {
+  const parsed = recipientSchema.safeParse(recipient);
+  if (!parsed.success) throw new AuditEvidenceError("RECIPIENT_UNAVAILABLE");
   const work = mkdtempSync(path.join(os.tmpdir(), "verify-seal-"));
-  let home;
+  let homeArgument;
   try {
     const publicKey = path.join(work, "recipient.asc");
-    writeFileSync(publicKey, recipient.publicKey, { mode: 0o600 });
-    const imported = await importAuditRecipient({ gpgBinary, keyHome: path.join(work, "keys"), publicKey, fingerprint: recipient.fingerprint });
-    home = imported.homeArgument;
-    const tar = spawn(tarBinary, ["-cf", "-", "-C", out, ...files], { stdio: ["ignore", "pipe", "ignore"], timeout: 120_000 });
-    const gpg = spawn(gpgBinary, ["--homedir", home, "--batch", "--no-tty", "--trust-model", "always",
-      "--recipient", `${imported.encryptionFingerprint}!`, "--cipher-algo", "AES256",
-      "--output", gpgArgumentPath(gpgBinary, destination), "--encrypt"], { stdio: ["pipe", "ignore", "ignore"], timeout: 120_000 });
-    try {
-      await Promise.all([finished(tar), finished(gpg), pipeline(tar.stdout, gpg.stdin)]);
-    } catch (error) {
-      tar.kill();
-      gpg.kill();
-      rmSync(destination, { force: true });
-      throw error;
-    }
+    writeFileSync(publicKey, parsed.data.publicKey, { mode: 0o600 });
+    const imported = await importAuditRecipient({ gpgBinary, keyHome: path.join(work, "keys"), publicKey, fingerprint: parsed.data.fingerprint });
+    homeArgument = imported.homeArgument;
+    await encryptAuditArchive({ tarBinary, gpgBinary, directory: out, entries: files, destination, ...imported });
   } finally {
-    if (home) {
-      const gpgconf = path.join(path.dirname(gpgBinary), process.platform === "win32" ? "gpgconf.exe" : "gpgconf");
-      spawnSync(gpgconf, ["--homedir", home, "--kill", "all"], { timeout: 10_000, stdio: "ignore" });
-    }
+    if (homeArgument) stopGpgAgent(gpgBinary, homeArgument);
     rmSync(work, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
 /**
- * @param {{ out: string, publicRoot: string, recipient: { publicKey: string, fingerprint: string },
- *   jobStatus: string, gpgBinary: string, tarBinary: string }} input
- * @returns the published verdict, or null when there was none to publish
+ * @param {{ out: string, publicRoot: string, recipient: unknown, jobStatus: string, driveOutcome: string,
+ *   gpgBinary: string, tarBinary: string }} input
+ * @returns the published verdict
  */
-export async function publishEvidence({ out, publicRoot, recipient, jobStatus, gpgBinary, tarBinary }) {
+export async function publishEvidence({ out, publicRoot, recipient, jobStatus, driveOutcome, gpgBinary, tarBinary }) {
   // Must not exist: nothing left by an earlier step may be published with this run.
   mkdirSync(publicRoot);
-  const file = path.join(out, "verdict.json");
-  if (!existsSync(file)) {
-    if (jobStatus === "success") throw new Error("the job succeeded but the run wrote no verdict");
-    return null;
-  }
-  const verdict = settled(JSON.parse(readFileSync(file, "utf8")), jobStatus);
+  const written = readVerdict(out);
+  const verdict = written ? settled(written, jobStatus, driveOutcome) : cannotRun("the run wrote no verdict");
   writeFileSync(path.join(publicRoot, "verdict.json"), JSON.stringify(verdict, null, 2));
   const files = evidenceFiles(out);
   if (files.length > 0) {
     await seal({ out, files, destination: path.join(publicRoot, "evidence.tar.gpg"), recipient, gpgBinary, tarBinary });
   }
+  // A drive step that succeeded leaves a verdict; without one the job must not stay green.
+  if (!written && driveOutcome === "success") throw new Error("the drive step succeeded but the run wrote no verdict");
   return verdict;
 }
 
 function summaryOf(verdict) {
-  if (!verdict) return "Screen verification wrote no verdict.\n";
   return [`Screen verification: ${verdict.verdict}`, ...(verdict.reasons ?? []).map((reason) => `- ${reason}`), ""].join("\n");
 }
 
@@ -103,6 +96,7 @@ if (isRunDirectly(import.meta.url)) {
     publicRoot,
     recipient: JSON.parse(readFileSync(path.join(root, RECIPIENT_FILE), "utf8")),
     jobStatus: process.env.VERIFY_JOB_STATUS ?? "",
+    driveOutcome: process.env.VERIFY_DRIVE_OUTCOME ?? "",
     gpgBinary: "/usr/bin/gpg",
     tarBinary: "/usr/bin/tar",
   });

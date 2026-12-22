@@ -2003,7 +2003,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     continue-on-error: true
     permissions:
       contents: read
@@ -2040,8 +2040,12 @@ jobs:
       - *runtime-proveEgress
       - *runtime-finalFresh
 
+      # A verdict other than a pass is a non-zero exit. The step continues so that the backend check and the
+      # publication run after every verdict; the last step turns the job red.
       - name: Drive the planned screens against the exact candidate
-        timeout-minutes: 30
+        id: drive
+        continue-on-error: true
+        timeout-minutes: 15
         working-directory: trusted
         run: node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run"
         env:
@@ -2066,6 +2070,7 @@ jobs:
         run: node scripts/verify/publish.mjs "$RUNNER_TEMP/verify-run" "$RUNNER_TEMP/verify-public"
         env:
           VERIFY_JOB_STATUS: ${{ job.status }}
+          VERIFY_DRIVE_OUTCOME: ${{ steps.drive.outcome }}
 
       - name: Upload screen verification evidence
         if: always()
@@ -2077,6 +2082,10 @@ jobs:
             ${{ runner.temp }}/verify-public/evidence.tar.gpg
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Fail the job unless the screens passed
+        if: steps.drive.outcome == 'failure'
+        run: exit 1
 
   opening-proof:
     name: terminal-opening-proof
