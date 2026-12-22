@@ -380,10 +380,8 @@ export async function executeConfirmDisbursement(
     ctx,
     args.orgId,
     "application.created" as const,
-    {
-      actorName,
-      amount: String(receiptMinor),
-    },
+    // SCRUM-31: no amount. These recipients need not hold view:finance.
+    { actorName },
     { link: `/${args.orgId}/accounting` },
   );
 }

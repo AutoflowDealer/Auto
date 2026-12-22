@@ -639,10 +639,10 @@ describe("SCRUM-239 - D7 lineage audit", () => {
 describe("SCRUM-239 - manager notification and coded, translated reason refusals", () => {
   test("the notification carries the cheque's display amount (12500), not its minor-unit face (12500000)", async () => {
     const d = await finalizedChequeDeal("n1", "OPEN_YEAR");
-    // notifyManagers reaches members holding manage:users; the seeded owner role does not.
+    // notifyManagers reaches members holding manage:users; the seeded owner role does not. view:finance keeps the amount (SCRUM-31).
     await d.s.t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", { clerkId: "n1_mgr", email: "n1.mgr@example.com", name: "mgr" });
-      const roleId = await ctx.db.insert("roles", { orgId: d.s.orgId, name: "MGR", permissions: ["manage:users"] });
+      const roleId = await ctx.db.insert("roles", { orgId: d.s.orgId, name: "MGR", permissions: ["manage:users", "view:finance"] });
       await ctx.db.insert("memberships", { orgId: d.s.orgId, userId, roleId });
     });
     await d.confirm();
