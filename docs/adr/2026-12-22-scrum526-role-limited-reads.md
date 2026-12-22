@@ -25,16 +25,31 @@ recipient who may read that figure on its own screen. One rule (`notificationDat
 written (so email, WhatsApp and push carry the same answer) and when it is read (so stored rows are covered without a
 migration). A type that is not classified loses its amount. No new notification type.
 
-| Amount in | Recipients | Served to a recipient holding |
+| Amount in | Screen query that shows the figure today | Served to a recipient holding |
 |---|---|---|
-| `application.created` (disbursement confirmed) | `manage:users` | nobody; the writer no longer stores it |
-| `collection.*` manager notices, `cheque_returned` (also `financeReturn.ts`), `transaction.recorded` | `manage:users` | `view:finance` |
-| `deposit.created` / `released` / `expired` | `manage:users` | `view:sales` or `view:vehicles` |
-| `expense.created` | `manage:users` | `view:expenses` |
+| `application.created` (disbursement confirmed) | none: its sentence prints no amount | nobody; the writer no longer stores it |
+| `collection.approval_requested` | `collections.listApprovals` (`approve:requests`); `collections.listReceivables` (`view:finance`) | `view:finance` or `approve:requests` |
+| `collection.reconciliation_submitted` | `collections.listReconciliations` (`view:finance`); the review mutation takes `approve:requests` but no query serves it the figure | `view:finance` |
+| `collection.cheque_returned` (also `financeReturn.ts`) | `collections.listCheques` (`view:finance`) | `view:finance` |
+| `collection.payment_recorded` | `collections.listPayments` (`view:finance`) | `view:finance` |
+| `collection.receivable_created`, `plan_created` | `collections.listReceivables` (`view:finance`) | `view:finance` |
+| `transaction.recorded` (no writer today) | `transactions.list` (`view:finance`) | `view:finance` |
+| `deposit.created` / `released` / `expired` | `deposits.listByVehicle` (`view:vehicles`); quote allocation (`view:sales`) | `view:sales` or `view:vehicles` |
+| `expense.created` | `expenses.list` (`view:expenses`) | `view:expenses` |
 | `depositRequest.*`, `collection.approval_responded`, `accounting.prepaidCorrectionRequested`, supplier obligations | chosen by the writer | unchanged |
 
-Default MANAGER therefore keeps every notice, loses the amount on collection and finance-cheque notices, and keeps deposit and
-expense amounts. A redacted notice uses a `_MessageNoAmount` sentence (precedent: SCRUM-901).
+Default MANAGER therefore keeps every notice. It keeps the amount on approval requests, deposits and expenses, and loses it on the
+other collection notices, including finance-company cheques. A redacted notice uses a `_MessageNoAmount` sentence (precedent: SCRUM-901).
+
+Two limits of this table. A request raised without `requestedAmount` (allowed for every type except a refund) sends the
+receivable's outstanding amount, which `listApprovals` does not return. The deal cockpit shows the amount still due from a finance
+company to `confirm:finance_disbursement`; the returned-cheque notice stays on `view:finance` because it shares its type with
+customer cheques.
+
+## What is left of SCRUM-31
+
+The disbursement notice still uses the `application.created` sentence ("submitted a new finance application for {customerName}"),
+which is wrong, and it passes no customer name. This pull request does not fix that, so SCRUM-31 stays open.
 
 ## Deferred and held
 

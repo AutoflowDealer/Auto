@@ -10,6 +10,8 @@ import { PERMISSIONS, isSystemOwnerRole, type Permission } from "./permissions";
 type AmountReaders = "AUDIENCE" | readonly Permission[];
 
 const FINANCE: readonly Permission[] = [PERMISSIONS.VIEW_FINANCE];
+// listApprovals shows the request, amount included, to its approver.
+const FINANCE_OR_APPROVER: readonly Permission[] = [PERMISSIONS.VIEW_FINANCE, PERMISSIONS.APPROVE_REQUESTS];
 const DEPOSIT: readonly Permission[] = [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_VEHICLES];
 
 /**
@@ -19,7 +21,7 @@ const DEPOSIT: readonly Permission[] = [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW
 export const NOTIFICATION_AMOUNT_READERS: Partial<Record<NotificationType, AmountReaders>> = {
   // SCRUM-31: the disbursement notice reuses this type, and its sentence never prints an amount.
   "application.created": [],
-  "collection.approval_requested": FINANCE,
+  "collection.approval_requested": FINANCE_OR_APPROVER,
   "collection.reconciliation_submitted": FINANCE,
   "collection.cheque_returned": FINANCE,
   "collection.payment_recorded": FINANCE,

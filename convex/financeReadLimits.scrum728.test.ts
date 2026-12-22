@@ -35,6 +35,7 @@ async function seed(tag: string) {
       manager: templatePerms("MANAGER"),
       accountant: templatePerms("ACCOUNTANT"),
       financeonly: ["view:finance"],
+      requestapprover: ["approve:requests"],
       salesonly: ["view:sales"],
       vehiclesonly: ["view:vehicles"],
       expensesonly: ["view:expenses"],
@@ -162,7 +163,7 @@ describe("the cheque-returned notice written by financeReturn.ts", () => {
 /** Every role-limited type, with who keeps the amount. Written out so a change to the map is seen here. */
 const HOLDERS: ReadonlyArray<readonly [NotificationType, readonly Actor[]]> = [
   ["application.created", []],
-  ["collection.approval_requested", ["owner", "accountant", "financeonly", "outboxviewer"]],
+  ["collection.approval_requested", ["owner", "accountant", "financeonly", "outboxviewer", "manager", "requestapprover"]],
   ["collection.reconciliation_submitted", ["owner", "accountant", "financeonly", "outboxviewer"]],
   ["collection.cheque_returned", ["owner", "accountant", "financeonly", "outboxviewer"]],
   ["collection.payment_recorded", ["owner", "accountant", "financeonly", "outboxviewer"]],
@@ -175,7 +176,7 @@ const HOLDERS: ReadonlyArray<readonly [NotificationType, readonly Actor[]]> = [
   ["expense.created", ["owner", "accountant", "manager", "expensesonly"]],
 ];
 const EVERYONE: readonly Actor[] = [
-  "owner", "officeadmin", "manager", "accountant", "financeonly", "salesonly", "vehiclesonly", "expensesonly", "outboxviewer",
+  "owner", "officeadmin", "manager", "accountant", "financeonly", "salesonly", "vehiclesonly", "expensesonly", "outboxviewer", "requestapprover",
 ];
 const AUDIENCE_TYPES: readonly NotificationType[] = [
   "collection.approval_responded", "depositRequest.created", "depositRequest.confirmed", "depositRequest.rejected",
@@ -234,6 +235,21 @@ describe("the amount rule on write", () => {
     expect(handed.sort(byText)).toEqual(
       ["email", "expoPush", "pushSend", "whatsappSend"].map((name) => [name, { actorName: "A" }])
     );
+  });
+});
+
+describe("the approval request notice reaches its approver with the amount", () => {
+  test("a manager with approve:requests and no view:finance is served it; manage:users alone is not", async () => {
+    const s = await seed("approver");
+    expect(templatePerms("MANAGER")).toContain("approve:requests");
+    expect(templatePerms("MANAGER")).not.toContain("view:finance");
+    for (const actor of ["manager", "officeadmin"] as const) await send(s, identity(s, actor).userId, "collection.approval_requested");
+    for (const rows of [await storedRows(s, "manager"), await list(s, "manager")]) {
+      expect(rows.map((row) => row.data)).toEqual([{ actorName: "A", amount: "77" }]);
+    }
+    for (const rows of [await storedRows(s, "officeadmin"), await list(s, "officeadmin")]) {
+      expect(rows.map((row) => row.data)).toEqual([{ actorName: "A" }]);
+    }
   });
 });
 
