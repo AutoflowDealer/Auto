@@ -51,7 +51,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.reporting.test.ts",
     "testName": "the same difference without any opening history is reported but not labelled an opening difference"
   },
   "matrixRow": "SCRUM-858-opening-closure-readers"

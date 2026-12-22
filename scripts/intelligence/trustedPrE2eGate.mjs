@@ -140,9 +140,11 @@ export function prE2eVerdict({
       "In-scope fork execution is unsupported by the trusted credential boundary.",
     );
   if (result !== "success")
-    return fail(
-      "The applicable authenticated suite could not run successfully.",
-    );
+    return {
+      ...fail("The applicable authenticated suite could not run successfully."),
+      // No result at all is distinct from a suite that ran and did not succeed.
+      ...(result === undefined && { reasonCode: "suite-result-pending" }),
+    };
   if (
     !evidence ||
     !/^[a-f0-9]{40}$/.test(testedSha ?? "") ||

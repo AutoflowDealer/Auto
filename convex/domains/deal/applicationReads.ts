@@ -3,8 +3,7 @@ import { type Doc, type Id } from "../../_generated/dataModel";
 import { projectFinanceApplication } from "../../utils/financeApplicationProjection";
 import { projectOptionalVehicleForRole } from "../../utils/vehicleCostVisibility";
 import { listEligibleBanks } from "../../utils/bankAccountGuards";
-import { settlementPayer } from "../../utils/vehicleOwnership";
-import { manualPayerLabel } from "../../utils/manualFinancePayer";
+import { financierDisplay } from "../../utils/financierDisplay";
 import { findFinanceReceivable } from "./financeReceivables";
 import { getQuoteDeposits, pendingDepositResolution } from "./dealDeposits";
 import { readQuoteDepositIntake } from "../../utils/depositRequestGuards";
@@ -72,21 +71,6 @@ export async function executeList(
         ctx,
         app,
       );
-      // Through the shared resolver, not a fourth hand-rolled reading of the
-      // same rule — this file has been corrected twice already for exactly
-      // that. The pure form, because `quote` is loaded here anyway for the
-      // financed amounts, so it costs no extra read.
-      const payerLabel = manualPayerLabel(app);
-      const payer = settlementPayer({
-        quoteMode: app.quoteModeAtSubmission ?? quote?.mode,
-        financeCompanyId: app.companyId,
-        manualProviderName: payerLabel,
-      });
-      // Trimmed, matching `settlementPayer` — `saveQuote` applies no trim, so
-      // a whitespace-only provider name is reachable, and raw truthiness
-      // would render it as a blank cell while the resolver correctly called
-      // the payer unnamed.
-      const manualProviderName = payerLabel?.trim() || undefined;
 
       return {
         // The list spreads the whole document too, and it authorizes on the
@@ -100,43 +84,7 @@ export async function executeList(
         vehicleDesc: vehicle
           ? `${vehicle.year} ${vehicle.make} ${vehicle.model}`
           : "Unknown",
-        // Not `company ? company.name : "Cash / Direct"`. A
-        // MANUAL_FINANCE_COMPANY deal has no company row by construction, so
-        // every one of them was listed as "Cash / Direct" — on a screen whose
-        // whole subject is financed deals, and where "Direct" is now also the
-        // name of the other settlement route. The operator finds the deal
-        // here before opening it.
-        // The nameless cases come back as a key the client translates —
-        // returning English here put "Finance provider" and "Lease" into the
-        // Arabic UI.
-        //
-        // `companyName` still carries a displayable string in every case, and
-        // must never be empty: the MOBILE list renders it directly
-        // (`apps/mobile/src/features/workspace/modules/applications.tsx`)
-        // and knows nothing about the key, so an empty string would leave a
-        // dangling separator there — and the mobile bundle publishes over
-        // the air on merge. The web client prefers the key and translates.
-        //
-        // It is also what the list searches, so a manual provider's name
-        // being the value here is what lets an operator find the deal by it.
-        companyName:
-          company?.name ??
-          manualProviderName ??
-          (!payer.external
-            ? "Cash / Direct"
-            : payer.counterparty === null &&
-                payer.unidentifiedReason === "LEASE"
-              ? "Lease"
-              : "Finance provider"),
-        companyLabelKey:
-          (company?.name ?? manualProviderName)
-            ? null
-            : !payer.external
-              ? "CashOrDirect"
-              : payer.counterparty === null &&
-                  payer.unidentifiedReason === "LEASE"
-                ? "LeaseFinancing"
-                : "UnnamedFinanceProvider",
+        ...financierDisplay(app, company, quote),
         salespersonName:
           salesperson && "name" in salesperson ? salesperson.name : "Unknown",
         financedAmount: quote?.totalFinancedAmount || 0,

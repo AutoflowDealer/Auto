@@ -68,7 +68,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.provenance.test.ts",
     "testName": "an unallocated liability purpose retag contradicting its posted result refuses"
   },
   "matrixRow": "SCRUM-858-opening-closure-readers"

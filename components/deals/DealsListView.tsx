@@ -13,6 +13,7 @@ import { formatExactMinorAmount } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 import { formatDealNumber, parseDealNumberQuery } from "@/convex/utils/dealNumberFormat";
 import type { DealListRowFigures } from "@/convex/dealListRow";
+import type { DealReason, DealWaitingOn } from "@/lib/deals/applicationReason";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { currentDealStep, type DealStep } from "./dealRows";
 
@@ -42,16 +43,7 @@ import { currentDealStep, type DealStep } from "./dealRows";
 export type DealKind = "CASH" | "FINANCED";
 
 /** Why a deal is waiting, and on whom. Derived from served facts only. */
-export type DealReason =
-  | "DEPOSIT_PENDING"
-  | "DOCS_PENDING"
-  | "AWAITING_DECISION"
-  | "READY_FOR_HANDOVER"
-  | "AWAITING_RECEIPT"
-  | "CASH_PENDING"
-  | "SALE_PENDING";
-
-export type DealWaitingOn = "DEALERSHIP" | "OTHERS" | "NONE";
+export type { DealReason, DealWaitingOn };
 
 export type DealRow = {
   key: string;

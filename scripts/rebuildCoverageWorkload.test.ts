@@ -168,6 +168,12 @@ describe("rebuildCoverageWorkload", () => {
   // whole file, so for them it is priced as the sum of its parts: the same work, the same total,
   // and no tolerance changes. Fixtures measured after the split name the parts and need no entry.
   const SPLIT_INTO: Record<string, string[]> = {
+    "convex/openingClosureReaders.scrum858.test.ts": [
+      "convex/openingClosureReaders.scrum858.cumulativeGl.test.ts",
+      "convex/openingClosureReaders.scrum858.provenance.test.ts",
+      "convex/openingClosureReaders.scrum858.readBudget.test.ts",
+      "convex/openingClosureReaders.scrum858.reporting.test.ts",
+    ],
     "scripts/contractSkew/census.test.ts": [
       "scripts/contractSkew/census.fixtures.test.ts",
       "scripts/contractSkew/census.realTree.test.ts",
