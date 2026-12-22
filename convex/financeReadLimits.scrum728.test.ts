@@ -38,11 +38,29 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
 });
 
+/**
+ * Runs every scheduled function, of any kind, to its end. Not finishAllScheduledFunctions: it gives up after a fixed
+ * number of event loop turns, which a first, cold module load can outlast.
+ */
+async function drain(t: (typeof seeded)[number]) {
+  const open = () =>
+    t.run(async (ctx) =>
+      (await ctx.db.system.query("_scheduled_functions").collect())
+        .filter((job) => job.state.kind === "pending" || job.state.kind === "inProgress")
+        .map((job) => job.name)
+    );
+  for (let pass = 0; pass < 100 && (await open()).length > 0; pass++) {
+    vi.runAllTimers();
+    await t.finishInProgressScheduledFunctions();
+  }
+  expect(await open()).toEqual([]);
+}
+
 afterEach(async () => {
-  for (const t of seeded.splice(0)) await t.finishAllScheduledFunctions(vi.runAllTimers);
+  for (const t of seeded.splice(0)) await drain(t);
   vi.unstubAllGlobals();
   vi.useRealTimers();
-});
+}, 60_000);
 
 async function seed(tag: string) {
   const dealership = await seedFinancedDealership(tag, {
