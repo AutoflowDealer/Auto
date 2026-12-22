@@ -357,6 +357,31 @@ overrides:
   #
   # NOT added to auditConfig.ignoreGhsas: a patched release exists.
   parse5: 8.1.1
+  # SCRUM-1220: GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr (both HIGH) on
+  # domutils <=4.0.2, patched 4.1.0. Resolved 3.2.2 via apps/mobile >
+  # react-native-svg 15.15.4 > css-select 5.2.2; react-native-svg's latest
+  # (15.16.2) still declares css-select ^5.1.0, and css-select 5 declares
+  # domutils ^3, so no parent release fixes it. 4.1.2 (published 2026-12-04)
+  # is pinned because it requires dom-serializer ^3.2.0, which carries two
+  # further security fixes; 4.1.0 does not, and ^4.0.2 still admits 4.0.2.
+  # Reach: react-native-svg uses it only in its react-native-svg/css module,
+  # which no app source imports; it is not in the Android bundle.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched release exists.
+  domutils: 4.1.2
+  # SCRUM-1220: required by the domutils pin above. css-select 5's default
+  # adapter calls isTag, which domutils 4 no longer re-exports, so it throws.
+  # 7.0.0 (published 2026-03-22) is the upstream release built on domutils 4.
+  # It is ESM-only and narrows :enabled to form elements. react-native-svg
+  # passes its own adapter and uses the default export.
+  css-select: 7.0.0
+  # SCRUM-1220: GHSA-mc5p-3gj7-h877 (HIGH) on es-toolkit >=1.26.0 <1.53.1.
+  # Resolved 1.47.0 via recharts 3.8.1, which declares ^1.39.3. recharts is a
+  # root (web) dependency that no source file imports today. 1.53.1 (published
+  # 2026-10-30) is the smallest patched release. Pinned exact.
+  #
+  # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
+  es-toolkit: 1.53.1
 # GHSA-mh99 (brace-expansion unbounded-expansion DoS) is patched by the pins
 # above. Separate per-major overrides remain necessary because minimatch@3's
 # old-API CommonJS consumers are incompatible with the 5.x export shape.
