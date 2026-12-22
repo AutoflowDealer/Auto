@@ -98,7 +98,19 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 - **Switched-off tests prove nothing.** Besides `.skip`, `.todo` and `.fixme`, [Vitest takes options as the second argument](https://vitest.dev/api/test) of a test or a `describe`. `skip` or `todo` counts as switched off unless it is the literal `false`, and so do options that cannot be read from the syntax. Options as the third argument are refused by Vitest 4, so they do not count either.
 - **Sources cover the backend the screen names.** The census reads the page file and every local file it imports (static, re-exported and `import()`, through `@/` too), collects each `api.<module>.<function>`, and requires a source to match `convex/<module>.ts`. `internal` and type positions are ignored. A reference it cannot read (a computed key, the `api` object handed on or re-exported, `anyApi`) is a problem.
 
-**The boundary is the whole import closure.** It does not make every screen depend on everything: the shared shell adds only `memberships`, `organizations` and `orgSettings`, and the screens do read them. **It misses:** what a layout reads, because a page does not import its layout; what a backend module imports, calls or schedules; and a mutation elsewhere that changes the tables a screen reads. For this reason `plan` now treats every file under `convex/` as shared: the screens that list it run all four combinations, and every other mapped screen runs two. This costs more cells than a narrow plan. Front-end files keep the old rule, so a component that one screen lists and another imports still selects only the first.
+**The boundary is the whole import closure.** It does not make every screen depend on everything: the shared shell adds only `memberships`, `organizations` and `orgSettings`, and the screens do read them. **It misses:** what a layout reads, because a page does not import its layout; and what a backend module imports, calls or schedules. For this reason `plan` now treats every file under `convex/` as shared: the screens that list it run all four combinations, and every other mapped screen runs two. Front-end files keep the old rule, so a component that one screen lists and another imports still selects only the first.
+
+**This rule does not scale, and a narrower one did not help enough (measured 2026-12-23 at `e0e8bde2e`).** The narrower rule selects only the screens that reach a `convex/` file through the modules they name, plus static imports and `api.` or `internal.` references, followed transitively. `convex/schema.ts`, `convex/utils` and a file no screen reaches stay wide. The bar was to leave out at least two of the six screens for at least half of the changed files.
+
+| Files under `convex/`, tests and `_generated` excluded | Leaves out at least two screens |
+|---|---|
+| All 814 tracked | 127 (16%) |
+| 405 changed in the last 200 commits on `main` | 71 (18%) |
+| The same, counted once for each commit | 147 of 735 (20%) |
+
+Of the 79 commits that touched those files, the narrower rule still selects all six screens for 73. Without the shared rule for `convex/utils` (398 files) it would reach 35%, still under the bar. So the wide rule stays. **The limit:** a wide plan is 12 cells for each mapped screen at the least, so 40 screens need 480 cells or more for most backend changes. The estimate under Where it runs is about 35 minutes for 420 cells, and the drive step of the workflow job (#1095) allows 15. Sharding the run, or a different selection, is needed before the map grows that far.
+
+**Neither rule sees another screen that writes the same tables.**
 
 `scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, the three rules above, that the role lists equal what the templates derive, and that navigation names the same permission.
 
