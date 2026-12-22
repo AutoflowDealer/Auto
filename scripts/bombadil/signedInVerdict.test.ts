@@ -313,7 +313,7 @@ describe("notExercised", () => {
 
   it("says OWNER has no denied route, so the route guards were not exercised", () => {
     expect(listed("OWNER", ["deals", "accounting"])).toContain("roleRespectsRouteGuards: ");
-    expect(listed("MANAGER", ["deals"])).not.toContain("roleRespectsRouteGuards");
+    expect(listed("MANAGER", ["deals"])).not.toContain("roleRespectsRouteGuards: ");
   });
 
   it("says RECEPTION opens no deal, so the money rules were not exercised", () => {
@@ -327,6 +327,53 @@ describe("notExercised", () => {
     expect(list).toContain("view:commissions");
     expect(list).not.toContain("roleNeverSeesForbiddenMoney: ");
     expect(list).not.toContain("netProfitFigureOnlyForPermittedRoles: ");
+  });
+});
+
+describe("a recorded violation is never hidden", () => {
+  const signedOut = entry("e1", `/${ORG}/leads`, { firstPath: "/sign-in" });
+  const violating = (extra: Record<string, unknown> = {}) =>
+    entry("e0", `/${ORG}/leads`, {
+      exitCode: 2,
+      violations: ["roleNeverSeesForbiddenMoney"],
+      ...extra,
+    });
+  const run = (entries: unknown[]) =>
+    decide({ ...healthy("RECEPTION", []), entries });
+
+  it("stays FAIL when another entry started signed out, and says so", () => {
+    const v = run([violating(), signedOut]);
+    expect(v.verdict).toBe("FAIL");
+    expect(v.violations).toEqual(["e0: roleNeverSeesForbiddenMoney"]);
+    expect(v.problems.join("\n")).toContain("not authenticated: e1");
+  });
+
+  it("stays FAIL when the violating entry also timed out", () => {
+    const v = run([violating({ timedOut: "Bombadil ran past 150s" }), signedOut]);
+    expect(v.verdict).toBe("FAIL");
+    expect(v.problems.join("\n")).toContain("timed out");
+  });
+
+  it("is CANNOT_RUN when every violation comes from an entry that began signed out", () => {
+    const v = run([entry("e0", `/${ORG}/leads`), violating({ firstPath: "/sign-in" })]);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("not authenticated");
+  });
+});
+
+describe("denied routes that were never seen", () => {
+  const list = (deniedPaths: string[]) => {
+    const input = healthy("RECEPTION", ["leads"]);
+    input.entries[0] = entry("e0", `/${ORG}/leads`, { deniedPaths });
+    return (decide(input).notExercised ?? []).join("\n");
+  };
+
+  it("names each denied route whose denial the trace never showed", () => {
+    expect(list([])).toContain("roleRespectsRouteGuards on payroll: ");
+    const seen = list([`/${ORG}/payroll`]);
+    expect(seen).not.toContain("roleRespectsRouteGuards on payroll: ");
+    expect(seen).toContain("roleRespectsRouteGuards on accounting: ");
+    expect(list([`/${ORG}/leads`])).not.toContain("on leads");
   });
 });
 

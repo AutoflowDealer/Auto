@@ -93,6 +93,22 @@ export function countDeniedStates(jsonLines, origin, predicate) {
   }).length;
 }
 
+/** Distinct on-origin pathnames where the `deniedFacts` snapshot saw the denial. */
+export function deniedPaths(jsonLines, origin) {
+  const wanted = new URL(origin).origin;
+  const paths = new Set();
+  for (const state of parseStates(jsonLines)) {
+    const url = webUrl(state);
+    const snapshot = (state.metadata?.snapshots ?? []).find(
+      (s) => s.name === "deniedFacts",
+    );
+    if (url?.origin === wanted && snapshot?.value?.denied === true) {
+      paths.add(url.pathname);
+    }
+  }
+  return [...paths].sort((a, b) => a.localeCompare(b));
+}
+
 /**
  * On-origin states on a path satisfying `predicate` whose `dealFacts` snapshot
  * (the spec's extractor of that name) satisfies `test`. A deal URL alone is not

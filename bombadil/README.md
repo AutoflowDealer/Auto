@@ -151,6 +151,8 @@ rules in `signedInRules.ts` and `surfaceRules.ts`, all unit-tested):
   deal. It is kept so it bites the day a role with `view:sales` lacks it.
 - `roleRespectsRouteGuards`: a screen the role may not open holds none of its content in any state and shows the denial
   heading (English or Arabic) within 10 seconds, unless the run has left that screen by then.
+- `staysInAttestedOrganisation`: no page whose first path segment is another organisation's id. States there do not
+  count toward the minimum or the required screens.
 - `runWasConfigured`: the spec got its role from the runner. Without one it fails rather than pass vacuously.
 - Clicks never reach sign out, the Clerk user and organisation menus ("Manage account", "Add account", their Arabic
   labels), account or organisation deletion, billing or checkout, or another origin (`leavesSignedInSafeArea`). A Clerk
@@ -162,6 +164,16 @@ rules in `signedInRules.ts` and `surfaceRules.ts`, all unit-tested):
   not enough because both seeded seats share it.
 - Every wait is bounded: Bombadil (time limit plus 90 s), the trace dump (60 s) and the debugger calls (10 s). A timeout
   is CANNOT_RUN and `verdict.json` is still written.
+
+**Not explored, on purpose** (each can change the seat's own membership, role or organisation mid-run):
+
+- The organisation switcher: adding, renaming and switching organisation. Its items are refused by label in English and
+  Arabic (`signedInSafety.test.ts` reads the product's wording), and while its menu or dialog is open nothing is offered
+  and the run leaves the page.
+- The team page (`/team`): adding, removing and re-roling members, creating, editing and deleting roles, syncing role
+  permissions, commission rates and lead auto-assignment. Links to it are refused; a role that may open it gets no
+  action there except leaving. A role denied it still has its denial checked.
+- The billing page (`/settings/billing`) and the upgrade request.
 
 What is published. The repository is public, so the artifact and the job log are too. Only `verdict.json` is uploaded;
 every string in it is redacted and page paths carry no query or hash. Run logs, `browser.log`, the raw traces and the
@@ -191,7 +203,9 @@ guard table is imported, not copied, because that file has no imports.
   does not cover them. OWNER has no denied route (`roleRespectsRouteGuards`); RECEPTION opens no deal (the money rules);
   a role that holds every deal money permission has nothing forbidden to it; a role that may see the net profit figure
   cannot break `netProfitFigureOnlyForPermittedRoles`; and the `view:commissions` rule currently has nothing to look at
-  for any role. It changes no verdict.
+  for any role. Each screen the role may not open whose denial no state showed is listed by name. It changes no verdict.
+- A violation from an entry that started signed out is discounted. One from any other entry keeps the verdict `FAIL`,
+  with the signed-out entries named in `problems`.
 
 Required screens, derived from the guard table: OWNER deals and accounting; MANAGER deals only (it holds no
 `view:finance`, so accounting is denied to it and is a probe); SALES sales or deals; RECEPTION leads; ACCOUNTANT and

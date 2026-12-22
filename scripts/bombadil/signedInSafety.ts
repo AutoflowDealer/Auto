@@ -53,6 +53,16 @@ export function staysOnAppOrigin(
 
 // --- safe actions ---------------------------------------------------------------
 
+// The organisation switcher (components/layout/OrgSwitcher.tsx) is on every
+// signed-in page: creating an organisation makes the seat its OWNER and moves
+// the run there, and renaming writes to the shared one. "Create" and "Save
+// Changes" alone stay allowed, so an open switcher menu or dialog is recognised
+// by these words (readRestrictedUiOpen). No \b: the menu's text is joined.
+const ORGANISATION_CONTROLS: readonly RegExp[] = [
+  /add organi[sz]ation|rename current|(create|rename) organi[sz]ation/i,
+  /[إا]ضافة\s*مؤسسة|إنشاء\s*مؤسسة|إعادة\s*التسمية|إعادة\s*تسمية\s*المؤسسة/,
+];
+
 // A label is dangerous when ANY of these matches. One small pattern per family
 // keeps each readable (SonarSource S5843); signedInSafety.test.ts spells out
 // every branch.
@@ -68,10 +78,39 @@ const DANGEROUS_LABELS: readonly RegExp[] = [
   /حذف\s*(ال)?(حساب|منظمة|مؤسسة|وكالة|معرض)/,
   /إدارة\s*(ال)?(حساب|منظمة|مؤسسة)/,
   /[إا]ضافة\s*حساب/,
-  /الفوترة|الاشتراك|الترقية/,
+  /الفوترة|الاشتراك|الترقية|تواصل\s*للترقية/,
+  ...ORGANISATION_CONTROLS,
 ];
+// `team` changes members, roles and permissions, the seat's own among them.
 const DANGEROUS_PATH =
-  /(^|\/)(billing|checkout|subscription|organization-profile|user-profile|user)(\/|\?|#|$)/i;
+  /(^|\/)(team|billing|checkout|subscription|organization-profile|user-profile|user)(\/|\?|#|$)/i;
+
+// --- staying the attested seat ---------------------------------------------------
+
+// A Convex document id: what the [orgId] route segment holds. No route name of
+// the app is this long.
+const CONVEX_ID = /^[a-z0-9]{30,40}$/;
+
+const segments = (pathname: string): string[] =>
+  pathname.split("/").filter((part) => part !== "");
+
+/** True when the path is inside an organisation other than the attested one. */
+export function leavesAttestedOrganisation(
+  pathname: string,
+  orgId: string,
+): boolean {
+  const [first] = segments(pathname);
+  return first !== undefined && first !== orgId && CONVEX_ID.test(first);
+}
+
+/**
+ * True on the pages whose controls change the seat's own membership, role,
+ * permissions or subscription, which would invalidate the attested role mid-run.
+ */
+export function mayChangeOwnAccess(pathname: string): boolean {
+  const [, page, sub] = segments(pathname);
+  return page === "team" || (page === "settings" && sub === "billing");
+}
 
 /**
  * Clerk's own UI (user button popover, modals) edits the SHARED dev Clerk user
@@ -102,6 +141,26 @@ export function readClerkUiOpen(document: ExistsQuery): boolean {
   return document.querySelector(CLERK_OVERLAY_SELECTOR) !== null;
 }
 
+interface AllQuery {
+  querySelectorAll(selector: string): Iterable<{ textContent: string | null }>;
+}
+
+/**
+ * True while an open menu or dialog holds an organisation control. Its other
+ * items (switch organisation, "Create", "Save Changes") carry ordinary labels,
+ * so, as with a Clerk overlay, nothing is allowed until the run has left.
+ */
+export function readRestrictedUiOpen(document: AllQuery): boolean {
+  const open = document.querySelectorAll(
+    '[role="menu"], [role="dialog"], [role="alertdialog"]',
+  );
+  return Array.from(open).some((element) =>
+    ORGANISATION_CONTROLS.some((pattern) =>
+      pattern.test(element.textContent ?? ""),
+    ),
+  );
+}
+
 const CLERK_CLASS = /(^|[\s.#>[_"'=-])cl-[A-Za-z]/;
 
 /** True when a click fingerprint names Clerk's UI (a `cl-` class or id in any field that can carry one). */
@@ -117,6 +176,27 @@ export function isClerkFingerprint(fingerprint: {
     fingerprint.role,
     fingerprint.structuralPath,
   ].some((value) => typeof value === "string" && CLERK_CLASS.test(value));
+}
+
+/** The explorer's click filter, over what a click fingerprint carries. */
+export function allowsSignedInClick(
+  fingerprint: {
+    href?: string | null;
+    textContent?: string | null;
+    accessibleName?: string | null;
+    testId?: string | null;
+    id?: string | null;
+    role?: string | null;
+    structuralPath?: string | null;
+  },
+  origin: string,
+): boolean {
+  if (isClerkFingerprint(fingerprint)) return false;
+  return !leavesSignedInSafeArea(
+    fingerprint.href ?? null,
+    `${fingerprint.textContent ?? ""} ${fingerprint.accessibleName ?? ""}`,
+    origin,
+  );
 }
 
 /**

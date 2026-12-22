@@ -13,6 +13,10 @@ import {
   routeOf,
   sessionIsLost,
 } from "./signedInRules.ts";
+import {
+  SCREEN_AUDIT_ROUTES,
+  auditDestination,
+} from "../../playwright/fixtures/screenAuditRoutes.ts";
 import { LOOPBACK_HOSTS, decideVerdict } from "./verdict.mjs";
 
 /** About six minutes of exploration per role, split across its entry points. */
@@ -119,7 +123,7 @@ export function redactSensitive(text) {
 }
 
 // Fields that hold a page address: a query or a hash can carry a session.
-const PATH_FIELDS = new Set(["path", "paths", "firstPath"]);
+const PATH_FIELDS = new Set(["path", "paths", "firstPath", "deniedPaths"]);
 
 /**
  * The verdict as it may be published (the repository is public): every string
@@ -166,6 +170,27 @@ function notExercisedProperties(role, orgId, dealLoadedStates) {
 }
 
 /**
+ * The screens this role may not open whose denial no state showed. Only up to
+ * two are probed, so a PASS must name the rest. A screen that redirects counts
+ * as its destination.
+ */
+function unobservedDenials(role, orgId, entries) {
+  const seen = new Set(
+    entries
+      .flatMap((e) => e.deniedPaths ?? [])
+      .map((p) => routeOf(p, orgId))
+      .filter((route) => route !== null)
+      .map((route) => auditDestination(route, role)),
+  );
+  const denied = SCREEN_AUDIT_ROUTES.filter((route) => !roleMayOpen(role, route)).map(
+    (route) => auditDestination(route, role),
+  );
+  return [...new Set(denied)]
+    .filter((route) => !seen.has(route))
+    .map((route) => `roleRespectsRouteGuards on ${route}: its denial was never observed`);
+}
+
+/**
  * Pure verdict for one role. `input` is the signed-out verdict input
  * (platform, arch, hostname, allowHost, minStates, healthStatus) plus
  * { role, orgId, entries }, each entry { slug, path, probe, exitCode, spawnError,
@@ -199,18 +224,26 @@ export function decideSignedInVerdict(input) {
   const unauthenticated = entries.filter(
     (e) => e.firstPath !== undefined && sessionIsLost(e.firstPath),
   );
-  if (unauthenticated.length > 0) {
-    const slugs = unauthenticated.map((e) => e.slug).join(", ");
-    const reason = `not authenticated: ${slugs} started on a Clerk sign-in page`;
-    return withRole(
-      {
-        verdict: "CANNOT_RUN",
-        reason,
-        violations: base.violations,
-        problems: [reason, ...base.problems],
-      },
-      {},
-    );
+  const signedOut =
+    unauthenticated.length > 0
+      ? [
+          `not authenticated: ${unauthenticated.map((e) => e.slug).join(", ")} started on a Clerk sign-in page`,
+        ]
+      : [];
+  // A signed-out entry proves nothing, but it must not hide what another entry
+  // saw: only violations from signed-out entries are discounted.
+  const signedInViolation = entries.some(
+    (e) =>
+      !unauthenticated.includes(e) &&
+      (e.exitCode === 2 || e.violations.length > 0),
+  );
+  if (signedOut.length > 0 && !signedInViolation) {
+    return withRole({
+      verdict: "CANNOT_RUN",
+      reason: signedOut[0],
+      violations: base.violations,
+      problems: [...signedOut, ...base.problems],
+    });
   }
 
   const paths = entries.flatMap((e) => e.paths ?? []);
@@ -224,7 +257,10 @@ export function decideSignedInVerdict(input) {
   const dealWorkspaceStates = total("dealWorkspaceStates");
   const dealLoadedStates = total("dealLoadedStates");
   const netProfitFigureStates = total("netProfitFigureStates");
-  const notExercised = notExercisedProperties(role, orgId, dealLoadedStates);
+  const notExercised = [
+    ...notExercisedProperties(role, orgId, dealLoadedStates),
+    ...unobservedDenials(role, orgId, entries),
+  ];
   const extra = {
     reachedRoutes,
     dealWorkspaceStates,
@@ -263,6 +299,7 @@ export function decideSignedInVerdict(input) {
     }
   }
   const extraProblems = [
+    ...signedOut,
     ...coverage,
     ...probeProblems,
     ...unseenDenials,

@@ -1,10 +1,14 @@
 // SCRUM-1177: unit tests of the click-safety and origin rules (signedInSafety.ts).
 import { describe, expect, it } from "vitest";
+import { commonAr, commonEn } from "../../lib/i18n/domains/common";
+import { settingsAr, settingsEn } from "../../lib/i18n/domains/settings";
 import {
   CLERK_OVERLAY_SELECTOR,
   clerkFrontendOrigin,
   isClerkFingerprint,
+  leavesAttestedOrganisation,
   leavesSignedInSafeArea,
+  mayChangeOwnAccess,
   readClerkUiOpen,
   staysOnAppOrigin,
 } from "./signedInSafety";
@@ -305,6 +309,70 @@ describe("the dangerous label patterns", () => {
       "ترقية",
     ]) {
       expect(refused(label), label).toBe(false);
+    }
+  });
+});
+
+// The wording is read from the product dictionaries, so a change of wording that
+// the filter no longer matches fails here.
+describe("organisation controls, by the product's own wording", () => {
+  const origin = "http://localhost:3000";
+  const refused = (label: string) => leavesSignedInSafeArea(null, label, origin);
+
+  it.each([
+    ["en", commonEn],
+    ["ar", commonAr],
+  ] as const)("refuses the organisation switcher's texts (%s)", (_lang, words) => {
+    for (const key of [
+      "AddOrganization",
+      "RenameCurrent",
+      "CreateOrganization",
+      "RenameOrganization",
+    ] as const) {
+      expect(refused(words[key]), words[key]).toBe(true);
+    }
+    expect(refused(words.Create), words.Create).toBe(false);
+    expect(refused(words.SaveChanges), words.SaveChanges).toBe(false);
+  });
+
+  it("refuses the upgrade request and the team page link", () => {
+    expect(refused(settingsEn.ContactToUpgrade)).toBe(true);
+    expect(refused(settingsAr.ContactToUpgrade)).toBe(true);
+    for (const href of [`/${ORG}/team`, "team", `/${ORG}/team?tab=roles`]) {
+      expect(leavesSignedInSafeArea(href, "Go", origin), href).toBe(true);
+    }
+    for (const href of [`/${ORG}/teams-report`, `/${ORG}/steam`]) {
+      expect(leavesSignedInSafeArea(href, "Go", origin), href).toBe(false);
+    }
+  });
+});
+
+describe("the attested organisation", () => {
+  const attested = "j".repeat(32);
+  const other = "k".repeat(32);
+
+  it("is left only by a path that starts with another organisation's id", () => {
+    expect(leavesAttestedOrganisation(`/${other}/sales`, attested)).toBe(true);
+    expect(leavesAttestedOrganisation(`/${other}`, attested)).toBe(true);
+    for (const path of [
+      `/${attested}/sales`,
+      `/${attested}/deals/${other}`,
+      "/",
+      "/dashboard",
+      "/accept-invite",
+      "/sign-in",
+      `/sites/${other}`,
+    ]) {
+      expect(leavesAttestedOrganisation(path, attested), path).toBe(false);
+    }
+  });
+
+  it("knows the pages whose controls change the seat's own access", () => {
+    for (const path of [`/${attested}/team`, `/${attested}/settings/billing`]) {
+      expect(mayChangeOwnAccess(path), path).toBe(true);
+    }
+    for (const path of [`/${attested}/sales`, `/${attested}/settings/general`, "/team"]) {
+      expect(mayChangeOwnAccess(path), path).toBe(false);
     }
   });
 });

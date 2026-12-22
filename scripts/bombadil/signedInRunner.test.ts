@@ -426,6 +426,28 @@ describe("runSignedIn", () => {
     expect(published).toContain("dashboard: exit 1, ");
   });
 
+  it("does not count states of another organisation as exploring this one", async () => {
+    const elsewhere = "k".repeat(32);
+    const r = rig({
+      dump: () =>
+        Array.from({ length: 40 }, () => stateLine(`${BASE}/${elsewhere}/sales`)).join("\n"),
+    });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("CANNOT_RUN");
+    expect(result.reason).toContain("only 0 states explored");
+    expect(JSON.parse(r.written["verdict.json"]).entries[0].paths).toEqual([]);
+  });
+
+  it("records where the denial heading was seen", async () => {
+    const r = rig({ dump: goodDump });
+    await run(ARGS, r.deps);
+    expect(r.written["verdict.json"]).toContain('"deniedPaths"');
+    // Both probed screens were seen denied; the unprobed ones are named.
+    expect(r.written["verdict.json"]).not.toContain("roleRespectsRouteGuards on accounting");
+    expect(r.written["verdict.json"]).not.toContain("roleRespectsRouteGuards on payroll");
+    expect(r.written["verdict.json"]).toContain("roleRespectsRouteGuards on settings/general");
+  });
+
   it("keeps credentials and seat identity out of verdict.json and the verdict lines", async () => {
     const r = rig({ dump: goodDump });
     const lines: string[] = [];

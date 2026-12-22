@@ -43,9 +43,11 @@ import {
   sessionIsLost,
 } from "../scripts/bombadil/signedInRules.ts";
 import {
-  isClerkFingerprint,
-  leavesSignedInSafeArea,
+  allowsSignedInClick,
+  leavesAttestedOrganisation,
+  mayChangeOwnAccess,
   readClerkUiOpen,
+  readRestrictedUiOpen,
   staysOnAppOrigin as onAppOrigin,
 } from "../scripts/bombadil/signedInSafety.ts";
 
@@ -78,6 +80,8 @@ const deniedFacts = extract((state) => readDeniedFacts(state.document));
 const dealFacts = extract((state) => readDealFacts(state.document));
 // A Clerk popover or modal is open: clicks there could edit the shared Clerk user.
 const clerkUiOpen = extract((state) => readClerkUiOpen(state.document));
+// The organisation menu or dialog is open (create, rename or switch).
+const orgUiOpen = extract((state) => readRestrictedUiOpen(state.document));
 // Computed in the page so a long body is not copied into every state.
 const brokenValueText = extract((state) =>
   hasBrokenValueText(state.document.body?.innerText ?? ""),
@@ -105,6 +109,11 @@ export const staysOnAppOrigin = always(
     config !== null &&
     onAppOrigin(origin.current ?? "", config.origin, config.clerkOrigin),
 );
+// Protects: the run stays in the organisation whose seat was attested. Elsewhere
+// the role and the route guards it was checked against do not apply.
+const inForeignOrg = () =>
+  config !== null && leavesAttestedOrganisation(pathname.current, config.orgId);
+export const staysInAttestedOrganisation = always(() => !inForeignOrg());
 // Protects: permission rule for deal money. A role without view:cost_price sees
 // no cost basis and no net profit figure; one without view:commissions sees no
 // commissions row (list and gating checked in signedInRules.ts MONEY_RULES).
@@ -142,21 +151,24 @@ export const roleRespectsRouteGuards = always(
 
 // --- actions -----------------------------------------------------------------
 
-const safeClicks = clicks.filter((action) => {
-  if (!isAction(action, "Click")) return true;
-  const { href, textContent, accessibleName } = action.Click.fingerprint;
-  if (isClerkFingerprint(action.Click.fingerprint)) return false;
-  return !leavesSignedInSafeArea(
-    href,
-    `${textContent ?? ""} ${accessibleName ?? ""}`,
-    origin.current ?? "",
-  );
-});
+const safeClicks = clicks.filter(
+  (action) =>
+    !isAction(action, "Click") ||
+    allowsSignedInClick(action.Click.fingerprint, origin.current ?? ""),
+);
 const onAuthPage = () => sessionIsLost(pathname.current);
-// Nothing but the escape below is allowed on a Clerk page or while a Clerk
-// popover or modal is open (a click fingerprint carries no class names, so
-// "inside Clerk's UI" is decided per state, not per click).
-const offAuth = () => !onAuthPage() && !clerkUiOpen.current;
+// A page where the seat could change its own access. A guarded one holds only
+// the denial, and the guard property needs the run to stay there.
+const onAccessAdmin = () => mayChangeOwnAccess(pathname.current) && !guarded();
+// Nothing but the escape below is allowed on a Clerk page, outside the attested
+// organisation, on an access page, or while a Clerk overlay or the organisation
+// menu or dialog is open (a click fingerprint cannot say what it is inside).
+const offAuth = () =>
+  !onAuthPage() &&
+  !clerkUiOpen.current &&
+  !orgUiOpen.current &&
+  !inForeignOrg() &&
+  !onAccessAdmin();
 
 // On a Clerk page only `back` and the escape are allowed; everywhere else the
 // safe defaults. A lost session is reported by sessionNeverLost.

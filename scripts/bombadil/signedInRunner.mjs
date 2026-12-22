@@ -19,6 +19,7 @@ import {
   isDealWorkspacePath,
   routeOf,
 } from "./signedInRules.ts";
+import { leavesAttestedOrganisation } from "./signedInSafety.ts";
 import {
   SIGNED_IN_TIME_LIMIT,
   debuggerRefusal,
@@ -33,6 +34,7 @@ import {
   countDeniedStates,
   countStates,
   countStatesWhere,
+  deniedPaths,
   firstPage,
   offOriginStates,
   violatedNames,
@@ -297,6 +299,8 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
     }
   }
   const first = firstPage(dump);
+  // States of another organisation explore nothing of the attested seat's app.
+  const foreign = (p) => leavesAttestedOrganisation(p, orgId);
   const result = {
     slug: entry.slug,
     path: entry.path,
@@ -305,9 +309,12 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
     spawnError: proc.error?.code === "ETIMEDOUT" ? undefined : proc.error?.message,
     timedOut: timedOut.length > 0 ? timedOut.join("; ") : undefined,
     traceError,
-    states: countStates(dump, opts.baseUrl),
+    states:
+      countStates(dump, opts.baseUrl) -
+      countStatesWhere(dump, opts.baseUrl, foreign),
     offOriginStates: offOriginStates(dump, opts.baseUrl),
-    paths: visitedPaths(dump, opts.baseUrl),
+    paths: visitedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
+    deniedPaths: deniedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
     violations: violatedNames(dump),
     firstPath: first?.pathname,
     dealWorkspaceStates: countStatesWhere(dump, opts.baseUrl, (p) =>
