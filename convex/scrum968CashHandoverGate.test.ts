@@ -16,6 +16,8 @@ import { seedCashApplicationDeal, type SeededCashApplicationDeal } from "../test
 import { refusalDataOf } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { endOfPromisedDayMs } from "./utils/cashBalanceApproval";
+import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 
 const pilot = vi.hoisted(() => ({ balanceDisabled: true }));
@@ -119,6 +121,26 @@ describe("SCRUM-968 handover gate (live)", () => {
       await ctx.db.patch(id, { promisedDate: yesterday });
     });
     expect(await handoverCode(s)).toBe("CASH_HANDOVER_BALANCE_UNAPPROVED");
+  });
+
+  test("SCRUM-1206: the approval covers the handover up to the last instant of the promised day, the one stamped", async () => {
+    const atBoundary = await approvedDeal("ho_boundary");
+    const tooLate = await approvedDeal("ho_after_boundary");
+    const end = async ({ s }: typeof atBoundary) =>
+      s.t.run(async (ctx) =>
+        endOfPromisedDayMs((await ctx.db.get(s.applicationId))!.expectedPaymentDate!, await getOrgTimeZone(ctx, s.orgId)));
+    const boundary = await end(atBoundary);
+    const after = (await end(tooLate)) + 1;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(boundary);
+      await handover(atBoundary.s);
+      expect((await appOf(atBoundary.s))?.vehicleHandoverAt).toBe(boundary);
+      vi.setSystemTime(after);
+      expect(await handoverCode(tooLate.s)).toBe("CASH_HANDOVER_BALANCE_UNAPPROVED");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a non-cash application is not judged by the balance gate", async () => {
