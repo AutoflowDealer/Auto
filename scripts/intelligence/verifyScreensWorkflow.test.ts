@@ -62,7 +62,7 @@ const SAME_REPOSITORY_PR =
   "github.event.workflow_run.head_repository.full_name == github.repository";
 
 describe("advisory screen verification", () => {
-  it.each(["verify-plan", "verify-screens"])("%s can never fail the run, and nothing waits for it", (name) => {
+  it.each(["verify-plan", "verify-screens"])("%s does not fail the run by failing, and nothing waits for it", (name) => {
     expect(jobs[name]["continue-on-error"]).toBe(true);
     expect(jobs[name].permissions).toEqual({ contents: "read" });
     expect(jobs[name].env).toBeUndefined();
@@ -210,16 +210,36 @@ describe("advisory screen verification", () => {
       E2E_LOGIN_USER: "${{ secrets.E2E_LOGIN_USER }}",
       E2E_APPROVER_USER: "${{ secrets.E2E_APPROVER_USER }}",
     });
-    expect(commands(drive)).toEqual(['node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run"']);
+    // The verdict it prints is preliminary: only the publisher, after the backend check, prints one.
+    expect(commands(drive)).toEqual([
+      'node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run" > "$RUNNER_TEMP/verify-drive.json"',
+    ]);
     expect(screens.strategy).toEqual({ matrix: { worker_index: ["verify"] } });
-    // Below the job's limit, so that a slow run fails and still publishes instead of being cancelled.
-    expect(screens["timeout-minutes"]).toBe(25);
-    expect(drive["timeout-minutes"]).toBe(15);
+  });
+
+  // A job that reaches its limit is cancelled, which continue-on-error does not absorb and the consumers of
+  // this run refuse. A step that reaches its limit only fails.
+  it.each([
+    { name: "verify-plan", limit: 30, steps: { "Install trusted controller dependencies": 15 } },
+    { name: "verify-screens", limit: 75, steps: { "Install trusted controller dependencies": 15, "Install trusted Chromium": 30, [DRIVE]: 15 } },
+  ])("$name stops at a step's limit long before the job's", ({ name, limit, steps }) => {
+    const limited = jobs[name].steps.filter((entry) => entry["timeout-minutes"] !== undefined);
+    expect(Object.fromEntries(limited.map((entry) => [label(entry), entry["timeout-minutes"]]))).toEqual(steps);
+    expect(jobs[name]["timeout-minutes"]).toBe(limit);
+    const stepped = limited.reduce((sum, entry) => sum + (entry["timeout-minutes"] ?? 0), 0);
+    expect(jobs[name]["timeout-minutes"]).toBeGreaterThanOrEqual(stepped + 15);
   });
 
   it("uploads the verdict and the sealed archive, and nothing else", () => {
     const seal = step(screens, "Seal the screen evidence and keep only what may be published");
-    expect(seal.env).toEqual({ VERIFY_JOB_STATUS: "${{ job.status }}", VERIFY_DRIVE_OUTCOME: "${{ steps.drive.outcome }}" });
+    // The run's identity comes from the workflow, never from the run folder.
+    expect(seal.env).toEqual({
+      VERIFY_JOB_STATUS: "${{ job.status }}",
+      VERIFY_DRIVE_OUTCOME: "${{ steps.drive.outcome }}",
+      VERIFY_PR_NUMBER: "${{ needs.prepare.outputs.pr_number }}",
+      VERIFY_PR_HEAD: "${{ needs.prepare.outputs.head_sha }}",
+      VERIFY_TESTED_SHA: "${{ needs.prepare.outputs.tested_sha }}",
+    });
     expect(commands(seal)).toEqual(['node scripts/verify/publish.mjs "$RUNNER_TEMP/verify-run" "$RUNNER_TEMP/verify-public"']);
     const uploads = screens.steps.filter((entry) => entry.uses?.startsWith("actions/upload-artifact@"));
     expect(uploads.map((entry) => entry.with)).toEqual([{

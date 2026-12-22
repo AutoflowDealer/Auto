@@ -1311,13 +1311,16 @@ jobs:
         with:
           node-version: "22.21.1"
 
+      # A step at its limit fails; a job at its limit is cancelled. The two installs have hung before.
       - &runtime-dependencies
         name: Install trusted controller dependencies
+        timeout-minutes: 15
         working-directory: trusted
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - &runtime-chromium
         name: Install trusted Chromium
+        timeout-minutes: 30
         working-directory: trusted
         run: pnpm exec playwright install --with-deps chromium
 
@@ -1939,10 +1942,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # SCRUM-1151 step 3: advisory screen verification. It gates nothing: no job needs it, it posts no status,
-  # and continue-on-error keeps the run's conclusion for the consumers that require success. Everything is
-  # main's code except the staged candidate backend and the candidate frontend. The plan runs in a job with
-  # no secret, so a change that selects no screen starts no backend, seed or sign-in.
+  # SCRUM-1151 step 3: advisory screen verification. It gates nothing: no job needs it and it posts no status.
+  # continue-on-error keeps a failure of these jobs out of the run's conclusion, which its consumers require to
+  # be success. It does not absorb a cancellation, and a job at its time limit is cancelled, so the job limits
+  # sit well above the step limits. Everything is main's code except the staged candidate backend and the
+  # candidate frontend. The plan runs in a job with no secret, so a change that selects no screen starts no
+  # backend, seed or sign-in.
   verify-plan:
     name: verify-plan
     needs: [prepare]
@@ -1951,7 +1956,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     continue-on-error: true
     permissions:
       contents: read
@@ -2003,7 +2008,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 75
     continue-on-error: true
     permissions:
       contents: read
@@ -2041,13 +2046,14 @@ jobs:
       - *runtime-finalFresh
 
       # A verdict other than a pass is a non-zero exit. The step continues so that the backend check and the
-      # publication run after every verdict. The last step turns the job red.
+      # publication run after every verdict. The last step turns the job red. The verdict it prints is preliminary,
+      # so it goes to a file that is not uploaded: only the publisher, after the backend check, prints one.
       - name: Drive the planned screens against the exact candidate
         id: drive
         continue-on-error: true
         timeout-minutes: 15
         working-directory: trusted
-        run: node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run"
+        run: node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run" > "$RUNNER_TEMP/verify-drive.json"
         env:
           CI: true
           AUTOFLOW_LOCAL_CONVEX_CI: "1"
@@ -2071,6 +2077,9 @@ jobs:
         env:
           VERIFY_JOB_STATUS: ${{ job.status }}
           VERIFY_DRIVE_OUTCOME: ${{ steps.drive.outcome }}
+          VERIFY_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          VERIFY_PR_HEAD: ${{ needs.prepare.outputs.head_sha }}
+          VERIFY_TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
 
       - name: Upload screen verification evidence
         if: always()

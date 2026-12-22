@@ -3,7 +3,7 @@
  * disposable GPG key, as the role audit's tests do.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -55,19 +55,27 @@ function output(verdict: object | null) {
   };
   write("private/OWNER.json", "raw report");
   write("plan.json", "{}");
-  write("cells/deals-list-OWNER/screen.png", "png");
-  write("cells/deals-list-OWNER/console.json", "{}");
-  write("cells/deals-list-OWNER/network.json", "[]");
-  write("cells/deals-list-OWNER/trace.zip", "never");
+  write(`${folder}/screen.png`, "png");
+  write(`${folder}/console.json`, "{}");
+  write(`${folder}/network.json`, "[]");
+  write(`${folder}/trace.zip`, "never");
   write("cells/stray.txt", "never");
   if (verdict) write("verdict.json", JSON.stringify(verdict));
   return { out, publicRoot: path.join(root, `public${runs}`) };
 }
 
-const passed = { verdict: "PASS", exitCode: 0, reasons: [] as string[] };
+const cell = { feature: "deals", role: "OWNER", language: "en", viewport: "desktop", expect: "ready" };
+const folder = "cells/deals-OWNER-en-desktop-ready";
+const passed = { verdict: "PASS", exitCode: 0, reasons: [] as string[], cells: [cell] };
+const identity = { prNumber: "1095", prHead: "a".repeat(40), testedSha: "b".repeat(40) };
 const publish = (paths: { out: string; publicRoot: string }, extra: Partial<Parameters<typeof publishEvidence>[0]> = {}) =>
-  publishEvidence({ ...paths, recipient, jobStatus: "success", driveOutcome: "success", gpgBinary: gpg, tarBinary: tar, ...extra });
-const published = (publicRoot: string) => JSON.parse(readFileSync(path.join(publicRoot, "verdict.json"), "utf8"));
+  publishEvidence({ ...paths, identity, recipient, jobStatus: "success", driveOutcome: "success", gpgBinary: gpg, tarBinary: tar, ...extra });
+/** Every published verdict carries the workflow's identity; the rest of it is returned. */
+const published = (publicRoot: string) => {
+  const { prNumber, prHead, testedSha, ...verdict } = JSON.parse(readFileSync(path.join(publicRoot, "verdict.json"), "utf8"));
+  expect({ prNumber, prHead, testedSha }).toEqual({ ...identity, prNumber: 1095 });
+  return verdict;
+};
 
 describe("publishing a run", () => {
   test("publishes the verdict and an archive of the cells' three files only", async () => {
@@ -78,16 +86,16 @@ describe("publishing a run", () => {
     const opened = path.join(root, `opened${runs}.tar`);
     runGpg(["--output", opened, "--decrypt", path.join(paths.publicRoot, "evidence.tar.gpg")]);
     const names = execFileSync(tar, ["-tf", opened], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
-    expect(names.toSorted(byName)).toEqual([
-      "cells/deals-list-OWNER/console.json",
-      "cells/deals-list-OWNER/network.json",
-      "cells/deals-list-OWNER/screen.png",
-    ]);
+    expect(names.toSorted(byName)).toEqual([`${folder}/console.json`, `${folder}/network.json`, `${folder}/screen.png`]);
   }, 120_000);
 
-  test.each(["PASS", "NOT_PROVEN", "NOT_APPLICABLE"])("does not leave %s standing when a later step failed", async (verdict) => {
-    const paths = output({ ...passed, verdict });
-    await publish(paths, { jobStatus: "failure" });
+  test.each([
+    { verdict: "PASS", exitCode: 0, driveOutcome: "success" },
+    { verdict: "NOT_PROVEN", exitCode: 4, driveOutcome: "failure" },
+    { verdict: "NOT_APPLICABLE", exitCode: 0, driveOutcome: "success" },
+  ])("does not leave $verdict standing when a later step failed", async ({ driveOutcome, ...reported }) => {
+    const paths = output({ ...passed, ...reported });
+    await publish(paths, { jobStatus: "failure", driveOutcome });
     expect(published(paths.publicRoot)).toMatchObject({
       verdict: "CANNOT_RUN",
       exitCode: 2,
@@ -138,6 +146,106 @@ describe("publishing a run", () => {
     expect(published(paths.publicRoot)).toEqual(noVerdict);
   }, 120_000);
 
+  const malformed = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the run's verdict is not in the expected form"] };
+
+  test.each([
+    ["a list", [passed]],
+    ["a text", "PASS"],
+    ["a verdict the judge does not have", { ...passed, verdict: "PASSED" }],
+    ["a verdict that is not a text", { ...passed, verdict: ["PASS"] }],
+    ["no exit code", { verdict: "PASS", reasons: [], cells: [cell] }],
+    ["another verdict's exit code", { ...passed, exitCode: 1 }],
+    ["reasons that are not a list", { ...passed, reasons: "none" }],
+    ["a reason that is not a text", { ...passed, reasons: [{}] }],
+    ["too many reasons", { ...passed, reasons: Array.from({ length: 5001 }, () => "x") }],
+    ["a reason too long", { ...passed, reasons: ["x".repeat(1001)] }],
+  ])("publishes CANNOT_RUN for %s in place of a verdict", async (_name, written) => {
+    const paths = output(written);
+    // Nothing here looks at the archive.
+    rmSync(path.join(paths.out, "cells"), { recursive: true });
+    await publish(paths, { driveOutcome: "failure" });
+    expect(published(paths.publicRoot)).toEqual(malformed);
+  }, 120_000);
+
+  test.each([
+    ["no pull request number", { prNumber: "" }],
+    ["a pull request number of zero", { prNumber: "0" }],
+    ["a pull request number that is not whole", { prNumber: "1.5" }],
+    ["no head", { prHead: undefined }],
+    ["a short head", { prHead: "abc1234" }],
+    ["an upper case tested commit", { testedSha: "B".repeat(40) }],
+    ["a tested commit with a line after it", { testedSha: `${"b".repeat(40)}\n` }],
+  ])("publishes nothing with %s from the workflow", async (_name, wrong) => {
+    const paths = output(passed);
+    await expect(publish(paths, { identity: { ...identity, ...wrong } })).rejects.toThrow("identity");
+    expect(existsSync(paths.publicRoot)).toBe(false);
+  }, 120_000);
+
+  test("keeps a verdict that names the tested commit of the workflow", async () => {
+    const paths = output({ ...passed, testedSha: identity.testedSha });
+    await publish(paths);
+    expect(published(paths.publicRoot)).toEqual(passed);
+  }, 120_000);
+
+  test.each([
+    { ...passed, testedSha: "c".repeat(40) },
+    { verdict: "FAIL", exitCode: 1, reasons: ["a cell failed"], testedSha: "c".repeat(40) },
+  ])("publishes CANNOT_RUN for a $verdict that names another tested commit", async (written) => {
+    const paths = output(written);
+    await publish(paths, { driveOutcome: "failure" });
+    expect(published(paths.publicRoot)).toMatchObject({
+      verdict: "CANNOT_RUN",
+      exitCode: 2,
+      reasons: ["the run's verdict names another tested commit"],
+    });
+  }, 120_000);
+
+  test("keeps a FAIL, and fails the step, when the drive step says it succeeded", async () => {
+    const failed = { verdict: "FAIL", exitCode: 1, reasons: ["a cell failed"] };
+    const paths = output(failed);
+    await expect(publish(paths)).rejects.toThrow("is not a pass");
+    expect(published(paths.publicRoot)).toEqual(failed);
+  }, 120_000);
+
+  test("does not publish NOT_PROVEN from a drive step that succeeded", async () => {
+    const paths = output({ verdict: "NOT_PROVEN", exitCode: 4, reasons: ["a changed page is only pending"] });
+    await expect(publish(paths)).rejects.toThrow("is not a pass");
+    expect(published(paths.publicRoot)).toMatchObject({ verdict: "CANNOT_RUN", exitCode: 2 });
+  }, 120_000);
+
+  const unevidenced = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the run's evidence is incomplete"] };
+
+  test.each([
+    ["no cells folder", (out: string) => rmSync(path.join(out, "cells"), { recursive: true })],
+    ["a file in place of the cells folder", (out: string) => {
+      rmSync(path.join(out, "cells"), { recursive: true });
+      writeFileSync(path.join(out, "cells"), "not a folder");
+    }],
+    ["a link in place of the cells folder", (out: string) => {
+      renameSync(path.join(out, "cells"), path.join(out, "elsewhere"));
+      symlinkSync(path.join(out, "elsewhere"), path.join(out, "cells"), "junction");
+    }],
+    ["a missing screenshot", (out: string) => rmSync(path.join(out, folder, "screen.png"))],
+    ["a second cell without files", (out: string) =>
+      writeFileSync(path.join(out, "verdict.json"), JSON.stringify({ ...passed, cells: [cell, { ...cell, language: "ar" }] }))],
+    ["no cell listed", (out: string) => writeFileSync(path.join(out, "verdict.json"), JSON.stringify({ ...passed, cells: [] }))],
+    ["no list of cells", (out: string) => writeFileSync(path.join(out, "verdict.json"), JSON.stringify({ ...passed, cells: undefined }))],
+  ])("does not publish a PASS with %s", async (_name, damage) => {
+    const paths = output(passed);
+    damage(paths.out);
+    await expect(publish(paths)).rejects.toThrow("is not a pass");
+    expect(published(paths.publicRoot)).toMatchObject(unevidenced);
+  }, 120_000);
+
+  // Windows refuses a file link without elevation; the publisher runs on Linux, and so does CI.
+  test.skipIf(windows)("does not read a verdict through a link", async () => {
+    const paths = output(passed);
+    renameSync(path.join(paths.out, "verdict.json"), path.join(paths.out, "elsewhere.json"));
+    symlinkSync(path.join(paths.out, "elsewhere.json"), path.join(paths.out, "verdict.json"));
+    await publish(paths, { driveOutcome: "failure" });
+    expect(published(paths.publicRoot)).toEqual(noVerdict);
+  }, 120_000);
+
   test("refuses an empty archive from a GPG that reports success, and removes it", async () => {
     const paths = output(passed);
     const destination = path.join(paths.out, "empty.tar.gpg");
@@ -167,7 +275,7 @@ describe("publishing a run", () => {
     const paths = output(passed);
     await expect(publish(paths, { recipient: { ...recipient, fingerprint: "0".repeat(40) } })).rejects.toThrow();
     expect(readdirSync(paths.publicRoot)).toEqual(["verdict.json"]);
-    expect(published(paths.publicRoot)).toEqual(unsealed);
+    expect(published(paths.publicRoot)).toMatchObject(unsealed);
   }, 120_000);
 
   test("keeps a FAIL when it cannot encrypt", async () => {
