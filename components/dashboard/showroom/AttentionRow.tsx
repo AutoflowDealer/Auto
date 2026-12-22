@@ -1,63 +1,18 @@
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
+import { CarShape, carShapeFor, type CarTone } from "@/components/page-kit/CarShape";
+import { TodoRow } from "@/components/page-kit/TodoRow";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { cn } from "@/lib/utils";
-import { CarShape, carShapeFor, type CarTone } from "./CarShape";
 import type { Delivery, Payout } from "./types";
 import { carName, counted, type Wording } from "./wording";
 
 /** Cars drawn in one row; the rest become a number. */
 const DRAWN_DEALS = 6;
 
-const rowGrid =
-  "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-3 border-t py-3.5 @min-[640px]:grid-cols-[minmax(0,1fr)_178px_128px] @min-[640px]:gap-4 @min-[1080px]:grid-cols-[minmax(0,1fr)_190px_128px] @min-[1080px]:gap-[22px]";
-
-/** One thing to do: what it is, a picture of how much, and where to do it. */
-export function Row({ title, detail, partial, picture, action }: {
-  title: ReactNode;
-  detail?: ReactNode;
-  /** The read stopped at its cap, so the row says there may be more. */
-  partial?: boolean;
-  picture?: ReactNode;
-  action: { href: string; label: string };
-}) {
-  const { t } = useLanguage();
-  return (
-    <li className={cn("group/row", rowGrid)}>
-      <div className="col-span-full min-w-0 @min-[640px]:col-span-1">
-        <p className="text-base font-semibold rtl:font-bold">{title}</p>
-        {detail && <p className="text-sm text-muted-foreground">{detail}</p>}
-        {partial && <p className="text-sm text-(--show-amber-text)">{t("ShowPartial")}</p>}
-      </div>
-      <div className="min-w-0">{picture}</div>
-      <Link
-        prefetch={false}
-        href={action.href}
-        className="flex min-h-11 items-center justify-center rounded-full border border-(--show-pill) px-2 text-center text-sm font-medium transition-colors hover:border-(--show-pill-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--show-accent-text) group-first/row:border-(--show-ink) group-first/row:bg-(--show-ink) group-first/row:text-(--show-ink-text) group-first/row:hover:bg-(--show-ink-hover)"
-      >
-        {action.label}
-      </Link>
-    </li>
-  );
-}
-
 /** Nothing found, but the read stopped at its cap: not the same as nothing to do. */
 export function PartialRow({ kind, href }: { kind: string; href: string }) {
   const { t } = useLanguage();
-  return <Row title={kind} partial action={{ href, label: t("ShowOpenList") }} />;
-}
-
-export function RowSkeleton() {
-  return (
-    <li aria-hidden className={rowGrid}>
-      <div className="col-span-full space-y-2 @min-[640px]:col-span-1">
-        <div className="h-5 w-3/5 animate-pulse rounded-full bg-(--show-idle)/70 motion-reduce:animate-none" />
-        <div className="h-4 w-4/5 animate-pulse rounded-full bg-(--show-idle)/50 motion-reduce:animate-none" />
-      </div>
-      <div />
-      <div className="h-11 animate-pulse rounded-full bg-(--show-idle)/50 motion-reduce:animate-none" />
-    </li>
-  );
+  return <TodoRow title={kind} unchecked={t("ShowPartial")} action={{ href, label: t("ShowOpenList") }} />;
 }
 
 /**
@@ -147,7 +102,7 @@ export function DealCars<T extends Payout | Delivery>({ deals, tone, href, capti
           <Link
             prefetch={false}
             href={moreHref}
-            className="flex min-h-11 items-center text-sm font-medium underline underline-offset-4"
+            className="flex min-h-11 min-w-11 items-center text-sm font-medium underline underline-offset-4"
           >
             {counted(wording, "ShowOthers", hidden)}
           </Link>

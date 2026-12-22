@@ -7,13 +7,14 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { DashboardLiquidity } from "@/components/dashboard/DashboardLiquidity";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
+import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { formatExactMinorAmount, formatMoneyDisplay, moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS as P } from "@/lib/permissions";
 import { Attention } from "./Attention";
-import { lowerGrid, ShowroomFrame, SoldCarsSkeleton } from "./Frame";
+import { lowerGrid, SoldCarsSkeleton } from "./Frame";
 import { MonthRevenue } from "./MonthRevenue";
 import { NewSale } from "./NewSale";
 import { DashboardPanel, ReadFailure } from "./ReadFailure";
@@ -52,7 +53,7 @@ function MoreDetails({ links }: { links: { href: string; label: string }[] }) {
   const { t } = useLanguage();
   if (links.length === 0) return null;
   return (
-    <nav aria-label={t("ShowMore")} className="flex flex-wrap items-center gap-x-5 border-t pt-2 text-sm">
+    <nav aria-label={t("ShowMore")} className="flex flex-wrap items-center gap-x-4">
       {links.map(({ href, label }) => (
         <Link
           key={href}
@@ -114,23 +115,17 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
   const records = <RecordsToCheck orgId={orgId} customers={can(P.VIEW_CUSTOMERS)} vehicles={vehicles} />;
 
   return (
-    <ShowroomFrame className="space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
-        <h1 className="flex flex-wrap items-baseline gap-x-2.5 text-lg font-medium">
-          <span className="sr-only">{t("Dashboard")}</span>
-          <span>
-            {weekday(locale, header.at, header.timeZone)}
-            {separator}
-            {dayAndMonth(locale, header.at, header.timeZone)}
-          </span>
-          <span className="text-[0.9375rem] font-normal text-muted-foreground">
-            {counted(wording, "ShowDaysLeft", header.daysLeft)}
-          </span>
-        </h1>
-        {sales && can(P.CREATE_SALES) && settings !== undefined && (
-          <NewSale orgId={orgId} enabledTypes={settings?.enabledPaymentTypes ?? ["CASH", "INSTALLMENT"]} />
-        )}
-      </header>
+    <PageFrame className="space-y-7">
+      <PageHead
+        name={t("Dashboard")}
+        title={weekday(locale, header.at, header.timeZone) + separator + dayAndMonth(locale, header.at, header.timeZone)}
+        note={counted(wording, "ShowDaysLeft", header.daysLeft)}
+        action={
+          sales && can(P.CREATE_SALES) && settings !== undefined && (
+            <NewSale orgId={orgId} enabledTypes={settings?.enabledPaymentTypes ?? ["CASH", "INSTALLMENT"]} />
+          )
+        }
+      />
 
       {!attention && !liquidity && more.length === 0 && <p>{t("NoPermissionDashboard")}</p>}
 
@@ -187,6 +182,6 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
 
       {!attention && records}
       <MoreDetails links={more} />
-    </ShowroomFrame>
+    </PageFrame>
   );
 }

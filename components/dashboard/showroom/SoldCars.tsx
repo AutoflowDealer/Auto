@@ -1,12 +1,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { CarShape, carShapeFor, type CarShapeName } from "@/components/page-kit/CarShape";
+import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { CarShape, carShapeFor, type CarShapeName } from "./CarShape";
+import { captionedCar, captionedCars, monthGrid } from "./Frame";
 import { showroomLinks } from "./links";
 import type { Delivery, SoldCar, SoldCarsData, SoldMonth } from "./types";
-import { carName, counted, dayAndMonth, headlineParts, heroSentences, monthName, type Wording } from "./wording";
+import { carName, counted, dayAndMonth, heroSentences, monthName, type Wording } from "./wording";
 
 /** Up to a week of cars fits with captions; a busier month drops them for smaller cars. */
 const CAPTIONED_CARS = 7;
@@ -94,8 +96,8 @@ function CarCell({ cell, past, captioned, orgId, timeZone, wording }: {
             <bdi>{carName(vehicle, t, "short")}</bdi>
           </span>
           {pending ? (
-            // One line where the gap beside the car has room for it.
-            <FinancePending className="@min-[960px]:-mx-2 @min-[960px]:whitespace-nowrap">{status}</FinancePending>
+            // Takes the gap beside the car, never the next car's place: longer words go to a second line.
+            <FinancePending className="@min-[640px]:-mx-2">{status}</FinancePending>
           ) : (
             <span className="block text-muted-foreground">{status}</span>
           )}
@@ -130,10 +132,11 @@ function MonthRow({ month, cells, past, captioned, orgId, timeZone, wording, rev
   const real = cells.filter((cell) => cell.kind !== "outline").length;
   const hidden = real - DRAWN_CARS;
   return (
-    <div className="grid items-start gap-3 @min-[640px]:grid-cols-[108px_minmax(0,1fr)] @min-[640px]:gap-4 @min-[960px]:grid-cols-[126px_minmax(0,1fr)]">
-      <div className="flex flex-wrap items-baseline gap-x-3 @min-[640px]:block">
-        <h3 className="font-medium text-muted-foreground">{name}</h3>
-        {revenue}
+    <div className={monthGrid}>
+      <div className="flex flex-wrap items-baseline gap-x-2.5 @min-[640px]:flex-col @min-[640px]:items-start">
+        {/* The month follows its revenue, and leads where this person has none to see. */}
+        <h3 className={revenue ? "order-last text-muted-foreground" : "text-xl font-extrabold leading-[1.4]"}>{name}</h3>
+        {revenue || (count > 0 && <p className="text-[0.9375rem] text-muted-foreground">{cars}</p>)}
       </div>
       <div>
         {past && count === 0 ? (
@@ -141,20 +144,19 @@ function MonthRow({ month, cells, past, captioned, orgId, timeZone, wording, rev
         ) : (
           <ul
             aria-label={interpolate(t("ShowMonthCars"), { month: name, cars })}
-            className={cn(
-              "grid",
+            className={
               captioned
-                ? "grid-cols-3 gap-x-2 gap-y-4 @min-[640px]:grid-cols-7 @min-[960px]:gap-x-3.5"
-                : "grid-cols-6 gap-x-2 gap-y-1 @min-[640px]:grid-cols-8 @min-[640px]:gap-y-2.5 @min-[960px]:grid-cols-12",
-            )}
+                ? captionedCars
+                : "grid grid-cols-5 gap-1 @min-[340px]:grid-cols-6 @min-[640px]:grid-cols-8 @min-[640px]:gap-x-2 @min-[640px]:gap-y-2.5 @min-[960px]:grid-cols-12"
+            }
           >
             {drawn.map((cell) =>
               cell.kind === "outline" ? (
-                <li key={cell.key} aria-hidden className={captioned ? undefined : "flex min-h-11 items-center"}>
+                <li key={cell.key} aria-hidden className={captioned ? captionedCar : "flex min-h-11 items-center"}>
                   <CarShape shape={cell.shape} tone="outline" />
                 </li>
               ) : (
-                <li key={cell.key} className="min-w-0">
+                <li key={cell.key} className={captioned ? captionedCar : "min-w-0"}>
                   <CarCell cell={cell} past={past} captioned={captioned} orgId={orgId} timeZone={timeZone} wording={wording} />
                 </li>
               ),
@@ -224,26 +226,10 @@ export function SoldCars({ orgId, data, deliveries, timeZone, renderRevenue }: R
   const noHistory = previous.complete && previous.cars.length === 0 && current.cars.length === 0;
   const row = { captioned, orgId, timeZone, wording };
   return (
-    <section
-      aria-labelledby="showroom-sold"
-      className="rounded-[26px] bg-(--show-panel) px-4 py-5 [--car-surface:var(--show-panel)] @min-[640px]:px-7 @min-[640px]:pb-6 @min-[640px]:pt-7 @min-[960px]:px-10"
-    >
-      <h2
-        id="showroom-sold"
-        className="mb-5 text-balance text-[1.625rem] font-medium leading-[1.35] @min-[640px]:text-[2rem] @min-[960px]:text-[2.5rem]"
-      >
-        <span className="block">
-          {headlineParts(sold).map((part) => (
-            <span key={part.text} className={part.accent ? "whitespace-nowrap text-(--show-accent-text)" : undefined}>
-              {part.text}
-            </span>
-          ))}
-        </span>{" "}
-        <span className="block">{comparison}</span>
-      </h2>
+    <StatusPanel id="showroom-sold" sentence={`${sold} ${comparison}`}>
       <MonthRow month={current} cells={thisMonth} past={false} revenue={renderRevenue(current)} {...row} />
       {!noHistory && (
-        <div className="mt-5 border-t border-(--show-rule) pt-5">
+        <div className="mt-[18px] border-t pt-[18px]">
           <MonthRow month={previous} cells={lastMonth} past revenue={renderRevenue(previous)} {...row} />
         </div>
       )}
@@ -254,6 +240,6 @@ export function SoldCars({ orgId, data, deliveries, timeZone, renderRevenue }: R
           t={t}
         />
       )}
-    </section>
+    </StatusPanel>
   );
 }

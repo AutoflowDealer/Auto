@@ -49,7 +49,7 @@ const TONES: Record<CarTone, { body: string; windows: string; wheels: string }> 
   waiting: {
     body: "fill-(--show-wait) stroke-(--show-accent) [stroke-width:1.5]",
     windows: "fill-(--show-wait-window)",
-    wheels: `fill-(--show-accent) ${RIM}`,
+    wheels: `fill-(--show-accent-text) ${RIM}`,
   },
   past: { body: "fill-(--show-past)", windows: SURFACE, wheels: `fill-(--show-past) ${RIM}` },
   pastStrong: { body: "fill-(--show-past-strong)", windows: SURFACE, wheels: `fill-(--show-past-strong) ${RIM}` },

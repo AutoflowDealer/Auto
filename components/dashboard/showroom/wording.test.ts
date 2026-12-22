@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import { carShapeFor } from "./CarShape";
-import { carName, counted, headlineParts, heroSentences, type MonthCount, type Wording } from "./wording";
+import { carShapeFor } from "@/components/page-kit/CarShape";
+import { headlineParts } from "@/components/page-kit/StatusPanel";
+import { carName, counted, heroSentences, type MonthCount, type Wording } from "./wording";
 
 function wording(locale: "ar" | "en"): Wording {
   const texts: Partial<Record<string, string>> = dictionaries[locale];
@@ -15,19 +16,20 @@ function hero(locale: "ar" | "en", current: number | MonthCount, previous: numbe
     previous: whole(previous),
     previousMonth: locale === "ar" ? "نوفمبر" : "November",
   });
-  return `${headlineParts(sold).map((part) => part.text).join("")} ${comparison}`;
+  return headlineParts(`${sold} ${comparison}`).map((part) => part.text).join("");
 }
 
 describe("the headline", () => {
   test.each([
-    [0, 7, "لم تبع أي سيارة هذا الشهر بعد. سبع سيارات تفصلك عن نوفمبر."],
-    [1, 7, "بعت سيارة واحدة هذا الشهر. ست سيارات تفصلك عن نوفمبر."],
-    [2, 4, "بعت سيارتين هذا الشهر. سيارتان تفصلانك عن نوفمبر."],
-    [3, 4, "بعت ثلاث سيارات هذا الشهر. سيارة واحدة تفصلك عن نوفمبر."],
-    [10, 21, "بعت عشر سيارات هذا الشهر. 11 سيارة تفصلك عن نوفمبر."],
-    [11, 11, "بعت 11 سيارة هذا الشهر. وصلت إلى عدد سيارات نوفمبر."],
-    [102, 99, "بعت 102 سيارة هذا الشهر. ثلاث سيارات فوق نوفمبر."],
-    [5, 0, "بعت خمس سيارات هذا الشهر. لم تُبع أي سيارة في نوفمبر."],
+    [0, 0, "ما بعت أي سيارة هالشهر لسا. كل سيارة بتبيعها بتبيّن هون."],
+    [0, 7, "ما بعت أي سيارة هالشهر لسا. سبع سيارات بتفصلك عن نوفمبر."],
+    [1, 7, "بعت سيارة وحدة هالشهر. ست سيارات بتفصلك عن نوفمبر."],
+    [2, 4, "بعت سيارتين هالشهر. سيارتين بيفصلوك عن نوفمبر."],
+    [3, 4, "بعت ثلاث سيارات هالشهر. سيارة وحدة بتفصلك عن نوفمبر."],
+    [10, 21, "بعت عشر سيارات هالشهر. 11 سيارة بتفصلك عن نوفمبر."],
+    [11, 11, "بعت 11 سيارة هالشهر. وصلت لعدد سيارات نوفمبر."],
+    [102, 99, "بعت 102 سيارة هالشهر. زيادة ثلاث سيارات عن نوفمبر."],
+    [5, 0, "بعت خمس سيارات هالشهر. ما انباعت أي سيارة بشهر نوفمبر."],
   ])("Arabic: %i sold after %i", (current, previous, expected) => {
     expect(hero("ar", current, previous)).toBe(expected);
   });
@@ -57,12 +59,22 @@ describe("the headline", () => {
 
 test.each([
   [1, "يوم واحد"],
-  [2, "يومان"],
+  [2, "يومين"],
   [3, "3 أيام"],
-  [11, "11 يومًا"],
+  [11, "11 يوم"],
   [100, "100 يوم"],
 ])("Arabic waiting days agree with %i", (days, expected) => {
   expect(counted(wording("ar"), "ShowDays", days)).toBe(expected);
+});
+
+test.each([
+  [1, "ضل يوم واحد ويخلص الشهر", "مهتم واحد من أصل 40 بده متابعة"],
+  [2, "ضل يومين ويخلص الشهر", "مهتمين اثنين من أصل 40 بدهم متابعة"],
+  [9, "ضل 9 أيام ويخلص الشهر", "9 مهتمين من أصل 40 بدهم متابعة"],
+  [16, "ضل 16 يوم ويخلص الشهر", "16 من أصل 40 مهتم بدهم متابعة"],
+])("Arabic days left and quiet leads agree with %i", (count, daysLeft, quiet) => {
+  expect(counted(wording("ar"), "ShowDaysLeft", count)).toBe(daysLeft);
+  expect(counted(wording("ar"), "ShowQuiet", count, { total: 40 })).toBe(quiet);
 });
 
 test("every showroom text exists in both languages, plural forms aside", () => {
