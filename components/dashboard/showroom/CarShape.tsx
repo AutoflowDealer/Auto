@@ -87,6 +87,21 @@ export function CarShape({ shape, tone, className }: Readonly<{
   );
 }
 
+/** One customer payment: red once it is late, amber while it is only due. */
+export function BillShape({ late }: Readonly<{ late: boolean }>) {
+  return (
+    <svg
+      viewBox="0 0 16 20"
+      aria-hidden="true"
+      focusable="false"
+      data-bill={late ? "late" : "due"}
+      className={cn("block w-3.5", late ? "fill-(--show-accent)" : "fill-(--show-amber)")}
+    >
+      <path fillRule="evenodd" d="M2 1H14V19L11 17L8 19L5 17L2 19ZM5 5.5V7.5H11V5.5ZM5 10V12H11V10Z" />
+    </svg>
+  );
+}
+
 export function PersonShape({ quiet }: Readonly<{ quiet: boolean }>) {
   return (
     <svg

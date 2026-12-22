@@ -100,6 +100,9 @@ export default function VehiclesPage() {
   const removeVehicle = useMutation(api.vehicles.softDelete);
   const searchParams = useSearchParams();
   const [link] = useState(() => readVehicleListLink(searchParams));
+  const [minAgeDays, setMinAgeDays] = useState(link.minAgeDays);
+  // Sorting and the minimum age cover loaded rows only, so asking for the oldest cars loads them all.
+  const needsEveryPage = link.oldestFirst || minAgeDays !== null;
 
   const {
     search: searchQuery,
@@ -109,6 +112,7 @@ export default function VehiclesPage() {
     toggleSort,
     setSort,
     rows: sortedVehicles,
+    isAutoLoading,
   } = useTableControls({
     data: vehicles,
     searchFields: (v) => [v.vin, v.make, v.model, v.trim, v.notes],
@@ -120,18 +124,16 @@ export default function VehiclesPage() {
     },
     defaultSortKey: "addedDate",
     defaultSortDir: link.oldestFirst ? "asc" : "desc",
-    // Sorting covers loaded rows only, so an "oldest first" link loads them all.
     pagination: {
       status: vehiclesStatus,
       loadMore: loadMoreVehicles,
-      batchSize: link.oldestFirst ? 100 : 20,
-      exhaustWhen: link.oldestFirst,
+      batchSize: needsEveryPage ? 100 : 20,
+      exhaustWhen: needsEveryPage,
     },
   });
   type VehicleListItem = NonNullable<typeof vehicles>[number];
   const [agingFilter, setAgingFilter] = useState<AgingFilter>("ALL");
   const [statusFilter, setStatusFilter] = useState<VehicleStatusFilter>(link.status);
-  const [minAgeDays, setMinAgeDays] = useState(link.minAgeDays);
   const [view, setView] = useStoredViewPreference<VehicleView>(
     `autoflow:${activeOrgId ?? "default"}:vehicle-view`,
     "table",
@@ -303,6 +305,7 @@ export default function VehiclesPage() {
     const matchesMinAge = minAgeDays === null || getVehicleAgeDays(v) >= minAgeDays;
     return matchesStatus && matchesAge && matchesMinAge;
   });
+  const stillLooking = isAutoLoading && filteredVehicles?.length === 0;
 
   const selectedVehicles = useMemo(
     () => (vehicles ?? []).filter((vehicle) => selectedVehicleIds.has(vehicle._id)),
@@ -709,7 +712,7 @@ export default function VehiclesPage() {
       )}
 
       {view === "cards" && <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4">
-        {filteredVehicles === undefined ? (
+        {filteredVehicles === undefined || stillLooking ? (
           <p className="text-center py-8 text-muted-foreground">{t("LoadingInventory" as any)}</p>
         ) : filteredVehicles.length === 0 ? (
           <p className="text-center py-8 text-muted-foreground">{t("NoVehiclesFound" as any)}</p>
@@ -789,7 +792,7 @@ export default function VehiclesPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredVehicles === undefined ? (
+            {filteredVehicles === undefined || stillLooking ? (
               <TableRow>
                 <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                   {t("LoadingInventory" as any)}

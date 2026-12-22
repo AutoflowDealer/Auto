@@ -96,6 +96,7 @@ export function useLeadQueue() {
     toggleSort,
     setSort,
     rows: searchedLeads,
+    isAutoLoading,
   } = useTableControls({
     data: leads,
     searchFields: (l) => [
@@ -395,6 +396,8 @@ export function useLeadQueue() {
     setSort,
     sourceOptions,
     filteredLeads,
+    /** No match yet, but the pages that may hold one are still arriving. */
+    stillLooking: isAutoLoading && filteredLeads.length === 0,
     allFilteredSelected,
     highlightedLeadId,
     handleEdit,

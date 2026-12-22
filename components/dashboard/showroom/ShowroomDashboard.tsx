@@ -9,56 +9,24 @@ import { DashboardLiquidity } from "@/components/dashboard/DashboardLiquidity";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
-import { formatExactMinorAmount, formatMoneyAmount, formatMoneyDisplay, moneyDisplayLabel } from "@/lib/moneyDisplay";
+import { formatExactMinorAmount, formatMoneyDisplay, moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS as P } from "@/lib/permissions";
 import { Attention } from "./Attention";
 import { lowerGrid, ShowroomFrame, SoldCarsSkeleton } from "./Frame";
+import { MonthRevenue } from "./MonthRevenue";
 import { NewSale } from "./NewSale";
 import { DashboardPanel, ReadFailure } from "./ReadFailure";
 import { RecordsToCheck } from "./RecordsToCheck";
 import { SoldCars } from "./SoldCars";
 import { showroomLinks } from "./links";
-import type { Payout, SoldMonth } from "./types";
+import type { Payout } from "./types";
 import { useShowroomClock } from "./useShowroomClock";
 import { useShowroomReads } from "./useShowroomReads";
 import { counted, dayAndMonth, weekday } from "./wording";
 
 type Member = NonNullable<FunctionReturnType<typeof api.memberships.getMyMembership>>;
 type OrgId = Id<"organizations">;
-
-/**
- * The month's recognised revenue, exactly as the sales report states it. No
- * figure at all when the report withholds it, and never a silent partial one.
- */
-function MonthRevenue({ orgId, month, currency }: { orgId: OrgId; month: SoldMonth; currency: string | null }) {
-  const { t, locale } = useLanguage();
-  const report = useQuery(api.reports.getSalesAndProfitReport, {
-    orgId,
-    startDate: month.start,
-    endDate: month.end,
-  });
-  if (report === null) return null;
-  if (report === undefined)
-    return <div aria-hidden className="h-7 w-20 animate-pulse rounded-full bg-(--show-idle)/60 motion-reduce:animate-none" />;
-  return (
-    <div>
-      <p className="text-xl font-semibold leading-snug rtl:font-bold @min-[960px]:text-2xl">
-        <span className="sr-only">{t("ShowMonthRevenue")} </span>
-        <bdi dir="ltr">{formatMoneyAmount(report.totalRevenue, currency ?? "JOD")}</bdi>
-        {currency && (
-          <>
-            {" "}
-            <small className="text-sm font-normal text-muted-foreground">{moneyDisplayLabel(currency, locale)}</small>
-          </>
-        )}
-      </p>
-      {report.unknownMarginSaleCount > 0 && (
-        <p className="text-sm text-(--show-amber-text)">{t("ShowRevenueIncomplete")}</p>
-      )}
-    </div>
-  );
-}
 
 /** One deal's selling price from the deal's own read model; nothing when it is withheld. */
 function DealPrice({ orgId, applicationId, separator }: {
@@ -114,22 +82,33 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
   const reports = can(P.VIEW_REPORTS);
   const revenue = reports && can(P.VIEW_COST_PRICE);
   const liquidity = owner || (member.roleName?.trim().toUpperCase() === "MANAGER" && reports);
-  const reads = useShowroomReads(orgId, { sales, leads, vehicles }, refreshKey);
+  const finance = can(P.VIEW_FINANCE);
+  const reads = useShowroomReads(orgId, { sales, leads, vehicles, finance }, refreshKey);
 
-  const daysLeft = new Date(Date.UTC(today.year, today.month, 0)).getUTCDate() - today.day;
-  // Without settings access the currency is unknown, so the figure stands without a label.
-  const currency = settings ? settings.currency || "JOD" : null;
+  // Without view:settings the dealership's timezone is unknown here. The server
+  // always reads its calendar, so its day wins as soon as it has arrived.
+  const header =
+    reads.sold.state === "ready"
+      ? {
+          at: Date.UTC(reads.sold.data.current.year, reads.sold.data.current.month - 1, reads.sold.data.today),
+          timeZone: "UTC",
+          daysLeft: reads.sold.data.daysLeft,
+        }
+      : { at: now, timeZone, daysLeft: new Date(Date.UTC(today.year, today.month, 0)).getUTCDate() - today.day };
+  // The same currency as another read states it, or no label at all: never a guess.
+  const stated = [reads.stock, reads.payments].find((read) => read.state === "ready");
+  const currency = settings ? settings.currency || "JOD" : (stated?.data.currency ?? null);
   const separator = locale === "ar" ? "، " : ", ";
 
   const more = [
     { show: reports, href: showroomLinks.reports(orgId), label: t("Reports") },
     { show: sales, href: showroomLinks.deals(orgId), label: t("DealsTitle") },
-    { show: can(P.VIEW_FINANCE), href: showroomLinks.receivables(orgId), label: t("ShowMoreReceivables") },
+    { show: finance, href: showroomLinks.receivables(orgId), label: t("ShowMoreReceivables") },
     { show: vehicles, href: showroomLinks.stock(orgId), label: t("ShowMoreStock") },
     { show: leads, href: showroomLinks.leads(orgId), label: t("ShowMoreLeads") },
     { show: can(P.VIEW_CUSTOMERS), href: showroomLinks.customers(orgId), label: t("Customers") },
   ].filter((link) => link.show);
-  const attention = sales || leads || vehicles;
+  const attention = sales || leads || vehicles || finance;
   const records = <RecordsToCheck orgId={orgId} customers={can(P.VIEW_CUSTOMERS)} vehicles={vehicles} />;
 
   return (
@@ -138,15 +117,15 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
         <h1 className="flex flex-wrap items-baseline gap-x-2.5 text-lg font-medium">
           <span className="sr-only">{t("Dashboard")}</span>
           <span>
-            {weekday(locale, now, timeZone)}
+            {weekday(locale, header.at, header.timeZone)}
             {separator}
-            {dayAndMonth(locale, now, timeZone)}
+            {dayAndMonth(locale, header.at, header.timeZone)}
           </span>
           <span className="text-[0.9375rem] font-normal text-muted-foreground">
-            {counted(wording, "ShowDaysLeft", daysLeft)}
+            {counted(wording, "ShowDaysLeft", header.daysLeft)}
           </span>
         </h1>
-        {can(P.CREATE_SALES) && settings !== undefined && (
+        {sales && can(P.CREATE_SALES) && settings !== undefined && (
           <NewSale orgId={orgId} enabledTypes={settings?.enabledPaymentTypes ?? ["CASH", "INSTALLMENT"]} />
         )}
       </header>
@@ -164,16 +143,7 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
             data={reads.sold.data}
             deliveries={reads.waiting.state === "ready" ? reads.waiting.data.deliveries.items : []}
             timeZone={timeZone}
-            renderRevenue={(month) =>
-              revenue && (
-                <OptionalWidgetBoundary
-                  widget="dashboard-month-revenue"
-                  fallback={<p className="text-sm text-muted-foreground">{t("FigureUnavailable")}</p>}
-                >
-                  <MonthRevenue orgId={orgId} month={month} currency={currency} />
-                </OptionalWidgetBoundary>
-              )
-            }
+            renderRevenue={(month) => revenue && <MonthRevenue orgId={orgId} month={month} currency={currency} />}
           />
         </DashboardPanel>
       )}
@@ -187,13 +157,14 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
                   orgId={orgId}
                   timeZone={timeZone}
                   now={now}
+                  payments={reads.payments}
                   waiting={reads.waiting}
                   leads={reads.leads}
                   stock={reads.stock}
                   canConfirmPayout={can(P.CONFIRM_FINANCE_DISBURSEMENT)}
                   canDeliver={can(P.REGISTER_VEHICLE_HANDOVER)}
                   canAssignLeads={can(P.EDIT_LEADS) && can(P.VIEW_USERS)}
-                  formatAsking={(amount, code) => formatMoneyDisplay(amount, code, locale)}
+                  formatMoney={(amount, code) => formatMoneyDisplay(amount, code, locale)}
                   renderPrice={(applicationId, before) => (
                     <OptionalWidgetBoundary widget="dashboard-deal-price">
                       <DealPrice orgId={orgId} applicationId={applicationId} separator={before} />
@@ -206,7 +177,7 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
           )}
           {liquidity && (
             <DashboardPanel label={t("ShowCash")}>
-              <DashboardLiquidity orgId={orgId} canViewTransfers={can(P.VIEW_FINANCE)} />
+              <DashboardLiquidity orgId={orgId} canViewTransfers={finance} />
             </DashboardPanel>
           )}
         </div>

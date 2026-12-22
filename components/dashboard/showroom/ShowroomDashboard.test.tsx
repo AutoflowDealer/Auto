@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   /** What each query answers; an Error is a failed read, a missing name is still loading. */
   answers: {} as Record<string, unknown>,
   asked: [] as { name: string; args: unknown }[],
+  /** Null is what the server answers someone without view:settings. */
+  settings: null as object | null,
 }));
 
 vi.mock("convex/react", async () => {
@@ -43,7 +45,7 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   }),
 }));
 vi.mock("@/hooks/useOrgSettings", () => ({
-  useOrgSettings: () => ({ currency: "JOD", timezone: "Asia/Amman", enabledPaymentTypes: ["CASH", "INSTALLMENT"] }),
+  useOrgSettings: () => state.settings,
 }));
 vi.mock("@/hooks/use-permissions", () => ({ usePermissions: () => ({ canManageFinance: true }) }));
 
@@ -66,6 +68,16 @@ const noQuietLeads = { activeCount: 4, quietCount: 0, unassignedQuietCount: 0, l
 const noAgedStock = {
   availableCount: 3, cars: [], agedCount: 0, askingTotal: null, pricedCount: 0, currency: "JOD", complete: true,
 };
+const payments = (late: number, due: number, cheques: number, facts: object = {}) => ({
+  overdueReceivables: { count: late, amount: late * 1800 },
+  collectionsDueToday: { count: due, amount: due * 700 },
+  chequesDueThisWeek: { count: cheques, amount: cheques * 250 },
+  truncated: false, currency: "JOD", ...facts,
+});
+/** A month's report: this many sales, this many of them left out of the total. */
+const report = (totalRevenue: number, sales: number, unknownMarginSaleCount: number) => ({
+  totalRevenue, unknownMarginSaleCount, sales: Array.from({ length: sales }, (_, index) => ({ _id: `row-${index}` })),
+});
 
 const owner = { roleName: "OWNER", isSystemOwnerRole: true, permissions: [] };
 const withPermissions = (...permissions: string[]) => ({ roleName: "Viewer", isSystemOwnerRole: false, permissions });
@@ -73,6 +85,8 @@ const withPermissions = (...permissions: string[]) => ({ roleName: "Viewer", isS
 function show(member: object = owner) {
   return render(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={member as never} />);
 }
+/** Amounts hold their currency with a space that does not break. */
+const plainSpaces = (element: Element | null) => element?.textContent?.replace(/\u00a0/g, " ");
 const askedFor = (name: string) => state.asked.some((query) => query.name === name);
 const hrefOf = (name: string | RegExp) => screen.getByRole("link", { name }).getAttribute("href");
 
@@ -81,6 +95,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   state.locale = "en";
   state.asked = [];
+  state.settings = { currency: "JOD", timezone: "Asia/Amman", enabledPaymentTypes: ["CASH", "INSTALLMENT"] };
   state.answers = {
     "dashboardShowroom:soldCars": {
       current: month(12, [sold("sale-now", "NanoBox")]),
@@ -91,7 +106,8 @@ beforeEach(() => {
     "dashboardShowroom:waitingDeals": nothingWaiting,
     "dashboardShowroom:quietLeads": noQuietLeads,
     "dashboardShowroom:agingStock": noAgedStock,
-    "reports:getSalesAndProfitReport": { totalRevenue: 9800, unknownMarginSaleCount: 0 },
+    "dashboard:todayForRole": payments(0, 0, 0),
+    "reports:getSalesAndProfitReport": report(9800, 1, 0),
     "dashboard:dataQualityStats": { customersMissingPhone: 0, customersMissingEmail: 0, vehiclesWithVinWarning: 0 },
     "dealListRow:figures": { sellingPriceMinor: 11_100_000, currency: "JOD" },
     "dashboardLiquidity:liquidity": null,
@@ -212,7 +228,7 @@ test("a manager without reports access does not subscribe to cash", () => {
 });
 
 test("each month's revenue is the report's own figure for that month's dates", () => {
-  state.answers["reports:getSalesAndProfitReport"] = { totalRevenue: 9800, unknownMarginSaleCount: 2 };
+  state.answers["reports:getSalesAndProfitReport"] = report(9800, 5, 2);
   show();
   const ranges = state.asked.filter((query) => query.name === "reports:getSalesAndProfitReport").map((query) => query.args);
   expect(ranges).toContainEqual({ orgId: "org", startDate: Date.UTC(2026, 11, 1), endDate: Date.UTC(2027, 0, 1) - 1 });
@@ -227,6 +243,125 @@ test("a revenue report that is refused shows no figure", () => {
   expect(screen.getByRole("list", { name: /December/ })).toBeTruthy();
   expect(screen.queryByText("0")).toBeNull();
   expect(screen.queryByText(/JOD/)).toBeNull();
+});
+
+test("a month whose every sale is left out of the report has no figure, while a real zero stays zero", () => {
+  state.answers["reports:getSalesAndProfitReport"] = ({ startDate }: { startDate: number }) =>
+    startDate === Date.UTC(2026, 11, 1) ? report(0, 3, 3) : report(0, 0, 0);
+  show();
+  const [december, november] = screen.getAllByText("Revenue").map((label) => label.parentElement?.textContent);
+  expect(december).toBe("Revenue Unavailable");
+  expect(november).toBe("Revenue 0 JOD");
+  expect(screen.queryByText("Incomplete total")).toBeNull();
+});
+
+test("a failed month's revenue can be tried again, and a new month starts without the old failure", () => {
+  let december: unknown = new Error("Synthetic failure");
+  state.answers["reports:getSalesAndProfitReport"] = ({ startDate }: { startDate: number }) =>
+    startDate === Date.UTC(2026, 11, 1) ? december : report(7300, 2, 0);
+  const view = show();
+  expect(screen.getAllByText("7,300")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("Unavailable");
+  // The row for "this month" now shows January, whose report did not fail.
+  state.answers["dashboardShowroom:soldCars"] = {
+    current: { ...month(1, []), year: 2027, start: Date.UTC(2027, 0, 1) }, previous: month(11, []), today: 1, daysLeft: 30,
+  };
+  view.rerender(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={owner as never} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  cleanup();
+  state.answers["dashboardShowroom:soldCars"] = { current: month(12, []), previous: month(11, []), today: 22, daysLeft: 9 };
+  show();
+  december = report(9800, 1, 0);
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+  expect(screen.getByText("9,800")).toBeTruthy();
+});
+
+test("late customer payments come first, open the receivables and stop the all clear", () => {
+  state.answers["dashboard:todayForRole"] = payments(3, 1, 2);
+  state.answers["dashboardShowroom:quietLeads"] = { ...noQuietLeads, activeCount: 9, quietCount: 5, longestQuietDays: 8 };
+  show();
+  const [first] = within(screen.getByRole("region", { name: "Needs your attention" })).getAllByRole("listitem");
+  expect(first.textContent).toContain("3 payments are late");
+  expect(plainSpaces(first)).toContain("5,400 JOD, 1 payment due today, 2 cheques due this week");
+  expect(within(first).getByRole("link", { name: "View payments" }).getAttribute("href")).toBe("/org/accounting?section=receivables");
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+});
+
+test.each([
+  ["due today", payments(0, 2, 1), "2 payments due today", "1,400 JOD, 1 cheque due this week"],
+  ["cheques", payments(0, 0, 4), "4 cheques due this week", "1,000 JOD"],
+])("without anything more urgent the payments row is titled by %s", (_case, answer, title, detail) => {
+  state.answers["dashboard:todayForRole"] = answer;
+  show();
+  expect(plainSpaces(screen.getByText(title).nextElementSibling)).toBe(detail);
+});
+
+test("payments that hit the reading limit are a floor without amounts", () => {
+  state.answers["dashboard:todayForRole"] = payments(2000, 0, 6, { truncated: true });
+  show();
+  const title = screen.getByText("At least 2000 payments are late");
+  expect(title.nextElementSibling?.textContent).toBe("At least 6 cheques due this week");
+  expect(title.parentElement?.textContent).not.toContain("JOD");
+});
+
+test("customer payments follow view:finance, and all is clear only once they are read", () => {
+  state.answers["dashboard:todayForRole"] = payments(3, 0, 0);
+  show(withPermissions("view:sales", "view:leads", "view:vehicles"));
+  expect(askedFor("dashboard:todayForRole")).toBe(false);
+  expect(screen.getByText("Nothing needs you right now.")).toBeTruthy();
+  cleanup();
+  show(withPermissions("view:finance"));
+  expect(screen.getByText("3 payments are late")).toBeTruthy();
+  cleanup();
+  state.answers["dashboard:todayForRole"] = undefined;
+  show();
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+  cleanup();
+  state.answers["dashboard:todayForRole"] = new Error("Synthetic failure");
+  show();
+  expect(screen.getByRole("alert").textContent).toContain("Customer payments Unavailable");
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+});
+
+test("New sale is offered only to someone who may both open the sales page and record a sale", () => {
+  for (const [permissions, offered] of [
+    [["create:sales"], false],
+    [["view:sales"], false],
+    [["view:sales", "create:sales"], true],
+  ] as const) {
+    show(withPermissions(...permissions));
+    expect(screen.queryByRole("button", { name: "New sale" }) !== null, permissions.join()).toBe(offered);
+    cleanup();
+  }
+});
+
+test("without settings the day is the server's and the currency one the person was already given", () => {
+  // 01:30 on the 23rd in Amman, still the 22nd where the dealership is.
+  vi.setSystemTime(Date.UTC(2026, 11, 22, 22, 30));
+  state.settings = null;
+  state.answers["dashboardShowroom:agingStock"] = { ...noAgedStock, currency: "USD" };
+  show(withPermissions("view:sales", "view:reports", "view:cost_price", "view:vehicles"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("DashboardTuesday, 22 December9 days left this month");
+  expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue 9,800 USD");
+  cleanup();
+  show(withPermissions("view:sales", "view:reports", "view:cost_price"));
+  expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue 9,800");
+});
+
+test("loading and all clear are said once in one polite region, not again on every refresh", () => {
+  state.answers["dashboardShowroom:quietLeads"] = undefined;
+  const view = show();
+  const region = within(screen.getByRole("region", { name: "Needs your attention" })).getByRole("status");
+  expect(region.textContent).toBe("Loading...");
+  state.answers["dashboardShowroom:quietLeads"] = noQuietLeads;
+  view.rerender(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={owner as never} />);
+  expect(region.isConnected).toBe(true);
+  expect(region.textContent).toBe("Nothing needs you right now.");
+  const changes = new MutationObserver(() => {});
+  changes.observe(region, { childList: true, characterData: true, subtree: true });
+  act(() => { vi.advanceTimersByTime(3 * 60 * 60_000); });
+  expect(changes.takeRecords()).toEqual([]);
+  changes.disconnect();
 });
 
 test("a failed read says so, never that all is clear, and can be tried again", () => {

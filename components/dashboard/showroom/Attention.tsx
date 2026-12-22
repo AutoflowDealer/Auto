@@ -3,9 +3,10 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { comma, DealCars, FactLines, Facts, PartialRow, Row, RowSkeleton, ShareBar } from "./AttentionRow";
 import { CarShape, PersonShape } from "./CarShape";
+import { owedPayments, PaymentsRow } from "./PaymentsRow";
 import { ReadFailure } from "./ReadFailure";
 import { showroomLinks } from "./links";
-import type { AgingStockData, Delivery, Payout, QuietLeadsData, Read, WaitingDealsData } from "./types";
+import type { AgingStockData, Delivery, PaymentsData, Payout, QuietLeadsData, Read, WaitingDealsData } from "./types";
 import { carName, counted, dayAndMonth, type Wording } from "./wording";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -93,7 +94,8 @@ function QuietLeadsRow({ data, orgId, canAssign, wording }: {
       picture={
         complete &&
         (total <= DRAWN_PEOPLE ? (
-          <div aria-hidden className="grid grid-cols-[repeat(9,14px)] gap-x-1.5 gap-y-[5px]">
+          // Nine to a line; fewer on a phone too narrow for nine beside the button.
+          <div aria-hidden className="grid max-w-[174px] grid-cols-[repeat(auto-fill,14px)] gap-x-1.5 gap-y-[5px]">
             {Array.from({ length: total }, (_, index) => (
               <PersonShape key={index} quiet={index < quiet} />
             ))}
@@ -195,12 +197,12 @@ function agingWhen(data: AgingStockData, now: number, timeZone: string, wording:
     : interpolate(t("ShowByDate"), { date });
 }
 
-function AgingRow({ data, orgId, now, timeZone, formatAsking, wording }: {
+function AgingRow({ data, orgId, now, timeZone, formatMoney, wording }: {
   data: AgingStockData;
   orgId: string;
   now: number;
   timeZone: string;
-  formatAsking: (amount: number, currency: string) => string;
+  formatMoney: (amount: number, currency: string) => string;
   wording: Wording;
 }) {
   const { t } = wording;
@@ -217,7 +219,7 @@ function AgingRow({ data, orgId, now, timeZone, formatAsking, wording }: {
             wording={wording}
             facts={[
               agingWhen(data, now, timeZone, wording),
-              askingTotal !== null && interpolate(t("ShowAsking"), { amount: formatAsking(askingTotal, data.currency) }),
+              askingTotal !== null && interpolate(t("ShowAsking"), { amount: formatMoney(askingTotal, data.currency) }),
               pricedCount < count && counted(wording, "ShowUnpriced", count - pricedCount),
             ]}
           />
@@ -227,7 +229,7 @@ function AgingRow({ data, orgId, now, timeZone, formatAsking, wording }: {
       picture={
         complete &&
         (total <= DRAWN_STOCK ? (
-          <div aria-hidden className="grid grid-cols-[repeat(7,22px)] gap-x-1 gap-y-1.5 [&_circle]:stroke-none">
+          <div aria-hidden className="grid max-w-[178px] grid-cols-[repeat(auto-fill,22px)] gap-x-1 gap-y-1.5 [&_circle]:stroke-none">
             {Array.from({ length: total }, (_, index) => (
               <CarShape key={index} shape="hatch" tone={index < count ? "sold" : "idle"} />
             ))}
@@ -248,6 +250,7 @@ export type AttentionProps = Readonly<{
   orgId: string;
   timeZone: string;
   now: number;
+  payments: Read<PaymentsData>;
   waiting: Read<WaitingDealsData>;
   leads: Read<QuietLeadsData>;
   stock: Read<AgingStockData>;
@@ -255,14 +258,15 @@ export type AttentionProps = Readonly<{
   canDeliver: boolean;
   canAssignLeads: boolean;
   renderPrice: RenderPrice;
-  formatAsking: (amount: number, currency: string) => string;
+  formatMoney: (amount: number, currency: string) => string;
 }>;
 
 /** Clear only when every read this person may see came back whole and empty. */
-function isClear({ waiting, leads, stock }: Pick<AttentionProps, "waiting" | "leads" | "stock">): boolean {
+function isClear({ payments, waiting, leads, stock }: Pick<AttentionProps, "payments" | "waiting" | "leads" | "stock">) {
   const empty = <T,>(read: Read<T>, isEmpty: (data: T) => boolean) =>
     read.state === "off" || (read.state === "ready" && isEmpty(read.data));
   return (
+    empty(payments, (data) => owedPayments(data).length === 0) &&
     empty(waiting, ({ payouts, deliveries }) =>
       [payouts, deliveries].every((list) => list.complete && list.items.length === 0),
     ) &&
@@ -288,16 +292,25 @@ function Part<T>({ read, widget, label, children }: {
 export function Attention(props: AttentionProps) {
   const wording = useLanguage();
   const { t } = wording;
-  const { waiting, leads, stock, ...shared } = props;
+  const { payments, waiting, leads, stock, ...shared } = props;
+  const clear = isClear(props);
+  const loading = [payments, waiting, leads, stock].some((read) => read.state === "loading");
   return (
     <section aria-labelledby="showroom-attention">
       <h2 id="showroom-attention" className="mb-2 text-lg font-semibold rtl:font-bold">
         {t("ShowAttention")}
       </h2>
-      {isClear(props) ? (
-        <p className="border-t py-5 text-muted-foreground">{t("ShowAllClear")}</p>
-      ) : (
+      {/* Always here, holding only what is worth saying aloud: a live region speaks when its own text
+          changes (WCAG 4.1.3), so the rows, which change on every refresh, stay outside it. */}
+      <div role="status" aria-atomic="true">
+        {clear && <p className="border-t py-5 text-muted-foreground">{t("ShowAllClear")}</p>}
+        {loading && <p className="sr-only">{t("Loading")}</p>}
+      </div>
+      {!clear && (
         <ul>
+          <Part read={payments} widget="dashboard-customer-payments" label={t("ShowPaymentsKind")}>
+            {(data) => <PaymentsRow data={data} wording={wording} {...shared} />}
+          </Part>
           <Part
             read={waiting}
             widget="dashboard-waiting-deals"

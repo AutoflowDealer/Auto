@@ -11,6 +11,7 @@ export type Payout = WaitingDealsData["payouts"]["items"][number];
 export type Delivery = WaitingDealsData["deliveries"]["items"][number];
 export type QuietLeadsData = FunctionReturnType<Reads["quietLeads"]>;
 export type AgingStockData = FunctionReturnType<Reads["agingStock"]>;
+export type PaymentsData = FunctionReturnType<typeof api.dashboard.todayForRole>;
 
 /** One dashboard read. `off` means the person may not see it, which is not the same as empty. */
 export type Read<T> =

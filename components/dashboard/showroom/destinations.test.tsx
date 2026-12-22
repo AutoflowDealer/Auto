@@ -101,8 +101,17 @@ test.each([
   expect(state.mutations).toEqual([]);
 });
 
-test("New sale waits for the dealership's settings and draft before it opens", () => {
+test("a New sale address opens nothing for someone who may not record a sale", async () => {
   state.permissions = ["view:sales"];
+  open(SalesHomePage, showroomLinks.newSale("org-a", "cash"));
+  expect(wizard()).toBeNull();
+  await act(async () => {});
+  expect(wizard()).toBeNull();
+  expect(state.replaced).toEqual(["/org-a/sales"]);
+});
+
+test("New sale waits for the dealership's settings and draft before it opens", () => {
+  state.permissions = ["view:sales", "create:sales"];
   state.answers["wizardDrafts:getMyDraft"] = undefined;
   const page = open(SalesHomePage, showroomLinks.newSale("org-a", "cash"));
   expect(wizard()).toBeNull();
@@ -118,7 +127,7 @@ test.each([
     "wizardDrafts:getMyDraft": { paymentType: "INSTALLMENT", currentStep: 2, wizardData: {}, savedAt: 1 },
   }],
 ])("New sale with %s opens nothing", async (_case, href, answers) => {
-  state.permissions = ["view:sales"];
+  state.permissions = ["view:sales", "create:sales"];
   state.answers = answers;
   open(SalesHomePage, href);
   await act(async () => {});
@@ -174,6 +183,45 @@ test("the stock link lists the counted cars oldest first, consigned ones include
   fireEvent.click(screen.getByRole("button", { name: "Clear age filter" }));
   expect(text()).toContain("Young");
   expect(text()).not.toContain("39 days or more");
+});
+
+test("lists still loading pages by themselves say so instead of none found", () => {
+  state.permissions = ["view:leads", "view:vehicles"];
+  state.pages["leads:list"] = { results: [lead("Fresh Lead", 1)], status: "LoadingMore" };
+  const leads = open(LeadsPage, showroomLinks.quietLeads("org-a"));
+  expect(screen.queryByText("No leads found.")).toBeNull();
+  expect(document.querySelector("#lead-results [role=status]")?.textContent).toBe("Loading...");
+  state.pages["leads:list"].status = "Exhausted";
+  leads.redraw();
+  expect(screen.getByText("No leads found.")).toBeTruthy();
+  cleanup();
+
+  state.pages["vehicles:list"] = { results: [vehicle("Young", 1)], status: "LoadingMore" };
+  const vehicles = open(VehiclesPage, showroomLinks.stock("org-a", 39));
+  expect(screen.queryByText("No vehicles found.")).toBeNull();
+  expect(screen.getByText("Loading inventory...")).toBeTruthy();
+  state.pages["vehicles:list"].status = "Exhausted";
+  vehicles.redraw();
+  expect(screen.getByText("No vehicles found.")).toBeTruthy();
+});
+
+test("a saved view with a minimum age loads every page, as the link that made it does", () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  const saved = {
+    id: "old", name: "Old stock", search: "", status: "AVAILABLE", aging: "ALL", minAgeDays: 39, view: "table", sortDir: "asc",
+  };
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => (key.endsWith("vehicle-saved-views") ? JSON.stringify([saved]) : key.includes("locale") ? "en" : null),
+    setItem: () => {}, removeItem: () => {},
+  });
+  state.permissions = ["view:vehicles"];
+  state.pages["vehicles:list"] = { results: [vehicle("Young", 10), vehicle("Forty", 40)], status: "CanLoadMore" };
+  open(VehiclesPage, "/org-a/vehicles");
+  expect(state.loadMore).toEqual([]);
+  const box = screen.getAllByRole("combobox").find((item) => item.textContent === "Saved Views" || item.textContent === "Saved views");
+  fireEvent.keyDown(box as HTMLElement, { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("option", { name: "Old stock" }), { key: "Enter" });
+  expect(state.loadMore).toEqual([100]);
 });
 
 test("the age box names the link's own age, and picking another replaces it", () => {
