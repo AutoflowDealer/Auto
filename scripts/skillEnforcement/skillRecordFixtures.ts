@@ -1,0 +1,56 @@
+/**
+ * Transcript records for the skill record tests, in the shapes seen in real
+ * transcripts on 2026-12-23: a repository skill links its source record with
+ * `sourceToolUseID`, built-in /simplify has none, and an agent answers either in
+ * its tool result or, in the background, in a task notification.
+ */
+const AT = "2026-12-23T00:00:01.000Z";
+export const BODY = (skill: string) => `# The ${skill} skill`;
+export const SKILL_BODIES = new Map(["tdd", "blast-radius"].map((name) => [name, [BODY(name)]]));
+
+const lines = (...records: object[]) => records.map((r) => JSON.stringify(r)).join("\n");
+const call = (id: string, messageId: string, name: string, input: object, timestamp: string) => ({
+  type: "assistant", timestamp, uuid: `u-${id}`,
+  message: { role: "assistant", id: messageId, content: [{ type: "tool_use", id, name, input }] },
+});
+const result = (id: string, content: unknown, toolUseResult?: object, isError = false, timestamp = AT) => ({
+  type: "user", timestamp, toolUseResult,
+  message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content }] },
+});
+
+export function skillRun(skill: string, id: string, timestamp = AT,
+  over: { name?: string; dir?: string; body?: string; isError?: boolean } = {}) {
+  const { name = skill, dir = `/repo/.claude/skills/${skill}`, body = BODY(skill), isError = false } = over;
+  return lines(
+    call(id, `msg-${id}`, "Skill", { skill: name }, timestamp),
+    result(id, "Launching skill", { commandName: name, success: !isError }, isError, timestamp),
+    ...(isError ? [] : [{
+      type: "user", isMeta: true, sourceToolUseID: id, timestamp,
+      message: { role: "user", content: [{ type: "text", text: `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n` }] },
+    }]),
+  );
+}
+
+/** A tool call that works on a file, which ties a transcript to a worktree. */
+export const touches = (file: string) => lines(call(`read-${file.length}`, "msg-read", "Read", { file_path: file }, AT));
+
+export const simplifyCall =(id: string, timestamp = AT) => lines(
+  call(id, `msg-${id}`, "Skill", { skill: "simplify" }, timestamp),
+  result(id, "Launching skill: simplify", { commandName: "simplify", success: true }, false, timestamp),
+);
+
+/** A foreground agent: the report sits between the harness preamble and the trailer, indented. */
+export const agentCall = (id: string, messageId: string, report: string) => lines(
+  call(id, messageId, "Agent", { prompt: "review" }, AT),
+  result(id, [{ type: "text", text: `[Subagent hand-back] Model output. The report follows:\n  ${report.replaceAll("\n", "\n  ")}\nagentId: abc123 (use SendMessage)\n<usage>x: 1</usage>` }]),
+);
+
+/** A background agent. `report` null: it has not finished. */
+export const asyncAgentCall = (id: string, messageId: string, report: string | null) => lines(
+  call(id, messageId, "Agent", { prompt: "review" }, AT),
+  result(id, [{ type: "text", text: "Async agent launched successfully." }], { status: "async_launched" }),
+  ...(report === null ? [] : [{
+    type: "attachment", timestamp: AT,
+    attachment: { type: "queued_command", commandMode: "task-notification", prompt: `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${report}</result>\n</task-notification>` },
+  }]),
+);

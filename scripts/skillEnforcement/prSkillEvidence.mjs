@@ -13,6 +13,7 @@
  * owner verify.
  */
 import { classifyPaths, requiredSkills } from "./policy.mjs";
+import { RECORD_END, RECORD_START, recordProblems } from "./skillRecordFormat.mjs";
 
 export const SECTION = "## Skill evidence";
 const SESSION_URL = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+/g;
@@ -200,8 +201,10 @@ function fenced(text, label) {
   return undefined;
 }
 
+const neededSkills = (classes) => new Set([...requiredSkills("commit", classes), ...requiredSkills("pr", classes)].map((s) => s.skill));
+
 function checkSkills(t, classes) {
-  const needed = new Set([...requiredSkills("commit", classes), ...requiredSkills("pr", classes)].map((s) => s.skill));
+  const needed = neededSkills(classes);
   const claimed = new Set((line(t, "Skills run") ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean));
   return [...needed].filter((s) => !claimed.has(s)).map((s) => `"Skills run" must list ${s}.`);
 }
@@ -243,13 +246,17 @@ function checkRedRun(t, files, classes) {
   return [];
 }
 
-function checkOutputs(t, files, classes) {
-  const problems = classes.sensitive.length > 0 ? checkRedRun(t, files, classes) : [];
+function checkSimplify(t) {
   const simplify = fenced(t, "/simplify output");
-  if (simplify === undefined || isPlaceholder(simplify) || simplify.length < MIN_SIMPLIFY_LENGTH || !REVIEW_AXES.test(simplify)) {
-    problems.push('"/simplify output" needs a fenced block with the real output: at least 40 characters that name what was reviewed (reuse, simplification, efficiency, altitude, or no changes/findings).');
-  }
-  return problems;
+  if (simplify !== undefined && !isPlaceholder(simplify) && simplify.length >= MIN_SIMPLIFY_LENGTH && REVIEW_AXES.test(simplify)) return [];
+  return ['"/simplify output" needs a fenced block with the real output: at least 40 characters that name what was reviewed (reuse, simplification, efficiency, altitude, or no changes/findings).'];
+}
+
+/** Which skills ran and what /simplify said: the generated record, or the typed fields of a PR opened before it. */
+async function checkSkillsRun(t, classes, { recordRequired, isPrCommit, reviewTime }) {
+  if (!recordRequired) return [...checkSkills(t, classes), ...checkSimplify(t)];
+  const reviewUrls = ["Seat 1 review", "Seat 2 review"].map((label) => line(t, label)).filter(Boolean);
+  return recordProblems(t, { needed: neededSkills(classes), isPrCommit, reviewUrls, reviewTime });
 }
 
 async function checkLocalSeat(t, otherSessionText, local, localReview, model) {
@@ -384,13 +391,14 @@ async function checkShas(t, isPrCommit) {
  * @param {{body:string, files:string[], isPrCommit?:(sha:string)=>Promise<boolean>, commitText?:string,
  * localReview?:(evidence:{url:string|undefined,session:string,sha:string|undefined,model:string|undefined})=>Promise<string[]>,
  * head?:string, geminiEligible?:boolean, now?:Date, canonicalReviewUrl?:(url:string|undefined)=>string|undefined,
+ * recordRequired?:boolean, reviewTime?:(url:string)=>Promise<number|undefined>,
  * geminiSeat2Review?:(evidence:{url:string,session:string,sha:string,model:string|undefined,effort?:string,kind:"slack"|"local"})=>Promise<string[]>,
  * alternateReview?:(evidence:ReturnType<typeof alternateSeat> & {implementer:string})=>Promise<string[]>}} p
  * `commitText` is the PR commit messages, which carry the implementing session link.
  * @returns {Promise<{required:boolean, ok:boolean, problems:string[]}>}
  */
 export async function evaluate({ body, files, isPrCommit, commitText = "", localReview, head, geminiEligible, alternateReview,
-  geminiSeat2Review, canonicalReviewUrl, now = new Date() }) {
+  geminiSeat2Review, canonicalReviewUrl, now = new Date(), recordRequired = false, reviewTime }) {
   const sameReport = (a, b) => (canonicalReviewUrl?.(a) ?? a) === (canonicalReviewUrl?.(b) ?? b);
   const classes = classifyPaths(files);
   if (classes.sensitive.length === 0 && classes.gate.length === 0) return { required: false, ok: true, problems: [] };
@@ -403,8 +411,8 @@ export async function evaluate({ body, files, isPrCommit, commitText = "", local
       : ["Gemini and Codex are not registered for this exact PR scope."]
     : await checkSeats(sec.text, `${withoutSeat1Line(body)}\n${commitText}`, localReview, { head, now, review: geminiSeat2Review, sameReport, rawSessionText: `${body}\n${commitText}` });
   const problems = [
-    ...checkSkills(sec.text, classes),
-    ...checkOutputs(sec.text, files, classes),
+    ...await checkSkillsRun(sec.text, classes, { recordRequired, isPrCommit, reviewTime }),
+    ...(classes.sensitive.length > 0 ? checkRedRun(sec.text, files, classes) : []),
     ...reviewProblems,
     ...(await checkShas(sec.text, isPrCommit)),
   ];
@@ -431,3 +439,9 @@ export const TEMPLATE = `${SECTION}
 - Seat 2 SHA: <head sha>
 - Seat 2 session: local:<a different UUID> OR an AutoFlow Slack permalink in C0CEKAY4GL8
 - Seat 2 review: <a different same-PR signed issue-comment URL; every Seat 2 is signed>`;
+
+/** The template of a PR that carries the generated record instead of the typed "Skills run" and "/simplify output". */
+export const RECORD_TEMPLATE = TEMPLATE
+  .replace(/- Skills run:.*\n/, "")
+  .replace(/- \/simplify output:\n```\n.*\n```\n/, "")
+  + `\n\n${RECORD_START}\n<generated: node scripts/skillEnforcement/skillRecord.mjs --write <body file>>\n${RECORD_END}`;
