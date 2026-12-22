@@ -322,14 +322,22 @@ describe("SCRUM-565 narrow reset", () => {
   test("kept scan past 1000 rows is UNAVAILABLE even with no vehicle references", async () => {
     const { t, a } = await fixture();
     await t.run(async ctx => {
-      const cache = new Map<string, string>();
-      for (let i = 0; i < 1001; i += 1) await document(ctx, a, "leads", {}, cache);
+      const id = ctx.db.normalizeId("leads", await document(ctx, a, "leads"));
+      const first = id && await ctx.db.get(id);
+      if (!first) throw new Error("Missing lead fixture");
+      // One row past the 1,000-row scan bound. Copies of the first skip document()'s
+      // per-row schema walk, which was about a quarter of the seeding time.
+      const { _id, _creationTime, ...row } = first;
+      for (let i = 1; i < 1001; i += 1) await ctx.db.insert("leads", row);
     });
     const before = await snapshot(t);
     expect(await reset(t, a, true)).toMatchObject({ preflight: { verdict: "UNAVAILABLE" } });
     await expect(reset(t, a)).rejects.toThrow(/UNAVAILABLE.*leads/);
     expect(await snapshot(t)).toEqual(before);
-  });
+  // The 1,001 inserts cannot shrink without lowering the bound. Seeding took 3.3 s of 3.6 s through
+  // document() (2026-12-22); copying one row, the test takes 2.3-3.8 s on a busy machine against
+  // 3.4-7.9 s before, too close to the 5 s default that CI has already exceeded.
+  }, 30_000);
 
   test("a continuation with 21 vehicle custom fields refuses without partial reference cleanup", async () => {
     const { t, a, b } = await fixture();
