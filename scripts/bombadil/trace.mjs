@@ -111,6 +111,19 @@ export function countDeniedStates(jsonLines, origin, predicate) {
   }).length;
 }
 
+/**
+ * On-origin states where the route guard excused content left over from a
+ * permitted page (signedInCarryOver.ts), so that no excuse is silent.
+ */
+export function countCarriedOverStates(jsonLines, origin) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).filter(
+    (state) =>
+      webUrl(state)?.origin === wanted &&
+      snapshotValue(state, "deniedFacts")?.carriedContent > 0,
+  ).length;
+}
+
 /** Distinct on-origin pathnames where a settled state showed the denial. */
 export function deniedPaths(jsonLines, origin) {
   const wanted = new URL(origin).origin;

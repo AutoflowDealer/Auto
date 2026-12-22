@@ -97,7 +97,9 @@ function messageKind(message, where) {
     const url = /https?:\/\/\S+/.exec(message)?.[0];
     return `resource ${resource[1]} ${routeTemplate(url, where)}`;
   }
-  const convex = /^\[CONVEX ([QMA])\(([A-Za-z][\w/]*:[A-Za-z]\w*)\)\]/.exec(message);
+  // The prefix is the error's name: Next prints a caught render error with
+  // console.error(error), and Bombadil keeps the first line of its description.
+  const convex = /^(?:(?:Convex)?Error: )?\[CONVEX ([QMA])\(([A-Za-z][\w/]*:[A-Za-z]\w*)\)\]/.exec(message);
   if (convex) {
     // A name is published only when its module is a file under convex/.
     const [module] = convex[2].split(":");
@@ -178,6 +180,7 @@ function guardDetail(violation, state, previous) {
   return {
     part: guardPart(violation),
     ...denial(state),
+    carriedContent: known(facts?.carriedContent, "number"),
     strayBySelector:
       bySelector === undefined
         ? UNKNOWN
