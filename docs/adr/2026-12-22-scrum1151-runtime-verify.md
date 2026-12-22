@@ -128,3 +128,16 @@ Order when several apply: a record that cannot be trusted (`CANNOT_RUN`), then `
 A cell is its feature, route, role, language, viewport and expected access; all six must match. A plan that requires the same feature, route, role, language and viewport twice, with any expected access, cannot be judged. Plan and record are judged as a file would hold them.
 
 **What the judge trusts:** that the plan is what main's plan command printed in the same job. It does not detect a plan from which a pending page or a cell was removed, because it has nothing to compare it with; the job makes the plan and judges it with main's code.
+
+## The browser run
+
+`scripts/verify/cli.mjs run --plan <file> --out <dir>` drives `playwright/verify/verify.spec.ts` once per role and judges the result. It refuses unless it runs in CI (`CI` is `true` or `1`) against `127.0.0.1:3210` with browser egress containment, with an empty output folder and a plan whose names are simple. It states the tested commit from `VERIFY_TESTED_SHA`, never from the plan. It expects a running candidate, a seeded backend and the saved sign-in of the approver seat, made against trusted code before the candidate started; it neither signs in nor starts an app, and Playwright is not given the Clerk secret or the backend admin key. The workflow (part 5) provides all three and runs `localConvexBackend.mjs verify` after.
+
+- **A cell passes when:** its last attempt says `passed`, in the report of the invocation for its role, from a Playwright that ended cleanly or showed a failure; the signed-in membership is the one the role audit's backend check attests for that role (organization, membership id, role id), and the route opened is that organization's; the page has the planned language and direction; an allowed role gets the audit's readiness check and no Access Denied, a refused role gets Access Denied; every sync socket goes to the local backend, at least one delivered a transition, and none holds a refused query or write, an unreadable frame or a transition still in parts; no page error, Convex console error or 5xx.
+- **Differs from the text above:** no trace (it holds the signed-in session and nothing encrypts it until part 6). Sync frames are read passively; `ConvexSyncObserver` watches only chosen mutations. The map has no usable `readyMarker` yet, so readiness is the audit's generic check.
+- **Evidence:** per cell `screen.png` (identity areas masked), `console.json` (counts and function names), `network.json` (query-free paths and statuses). `<dir>/private/` holds raw reports and everything the seat calls and Playwright print, and is never published. The report's place is set in `PLAYWRIGHT_JSON_OUTPUT_FILE`, so that neither the caller nor a `.env.local` in the checkout can move it.
+**Limits of the run (accepted 2026-12-22):**
+
+- It takes the plan file as what main's plan command printed in the same job, so it does not notice sizes swapped in that file. This is the judge's limit too.
+- A candidate can fake its own screen: an invisible heading, the DOM language, the console. The run checks a change for mistakes. It is not proof against an author who sets out to deceive it.
+- The candidate page receives a signed-in session, which a signed-in screen needs; the role audit does the same. What contains it is the egress proxy and the local backend.
