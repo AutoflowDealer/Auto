@@ -1,0 +1,209 @@
+/**
+ * Reading -> reply. Pure. Every word comes from `REPLY_SENTENCES`; slots take
+ * dealership data and validated fields only, never the customer's name or
+ * phone, and no price. Whenever an answer cannot be given truthfully and whole,
+ * a person takes over.
+ */
+import type { Doc } from "../../../_generated/dataModel";
+import { MAX_DRAFT_BYTES, type DraftLocale } from "../draftAnswers";
+import { calendarDate, type LeadIntent, type LeadReading } from "./leadReading";
+import { REPLY_SENTENCES, type ReplyKey } from "./replySentences";
+
+/** The vehicle fields a reply may use. No price field, so none can be quoted. */
+export type LeadVehicleFacts = Pick<
+  Doc<"vehicles">,
+  "make" | "model" | "year" | "status" | "mileage" | "color" | "transmission"
+> & { inspectionPassed: boolean };
+
+export interface LeadReplyInput {
+  reading: LeadReading;
+  locale: DraftLocale;
+  vehicle: LeadVehicleFacts | null;
+  dealership: { name: string; address: string | null; hours: string | null };
+  withinHours: boolean;
+  isFirstReply: boolean;
+}
+
+export interface LeadReplyDecision {
+  keys: ReplyKey[];
+  /** Empty when nothing may be sent. */
+  text: string;
+  handover: boolean;
+  visitRequest: { date: string; time: string } | null;
+}
+
+interface Line {
+  key: ReplyKey;
+  text: string;
+}
+
+const HANDOVER_INTENTS: readonly LeadIntent[] = ["price", "financing", "discount", "trade_in", "complaint", "wants_person", "other"];
+
+// Written out rather than taken from Intl so the wording does not depend on the runtime's locale data.
+const WEEKDAYS: Record<DraftLocale, readonly string[]> = {
+  en: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+  ar: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"],
+};
+const MONTHS: Record<DraftLocale, readonly string[]> = {
+  en: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+  ar: ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"],
+};
+
+/**
+ * One pass with a replacer function: a value is inserted literally, so braces or
+ * `$&` inside it are never read as template syntax.
+ */
+export function fillSlots(template: string, values: Readonly<Record<string, string>>): string {
+  return template.replace(/\{(\w+)\}/g, (_match, slot: string) => {
+    const value = values[slot];
+    if (value === undefined) throw new Error(`No value for slot ${slot}`);
+    return value;
+  });
+}
+
+/** A stored value fit for a slot, or null. A brace would look like an unfilled slot to the customer. */
+function slotValue(value: string | null): string | null {
+  const trimmed = value?.trim();
+  return trimmed && !/[{}]/.test(trimmed) ? trimmed : null;
+}
+
+function line(key: ReplyKey, locale: DraftLocale, values: Readonly<Record<string, string>> = {}): Line {
+  return { key, text: fillSlots(REPLY_SENTENCES[key][locale], values) };
+}
+
+/** `available` or `notAvailable`; null when the car cannot be named. */
+function carLine(key: "available" | "notAvailable", vehicle: LeadVehicleFacts, locale: DraftLocale): Line | null {
+  const make = slotValue(vehicle.make);
+  const model = slotValue(vehicle.model);
+  if (!make || !model || !Number.isInteger(vehicle.year) || vehicle.year <= 0) return null;
+  return line(key, locale, { make, model, year: String(vehicle.year) });
+}
+
+/** The specs sentence without the clauses that have no value; null when none has one. */
+function specsLine(vehicle: LeadVehicleFacts, locale: DraftLocale): Line | null {
+  const values: Record<string, string> = {};
+  if (Number.isFinite(vehicle.mileage) && vehicle.mileage >= 0) values.mileage = vehicle.mileage.toLocaleString("en-US");
+  const colour = slotValue(vehicle.color);
+  if (colour) values.colour = colour;
+  const transmission = slotValue(vehicle.transmission);
+  if (transmission) values.transmission = transmission;
+  if (Object.keys(values).length === 0) return null;
+  values.inspectionClause = vehicle.inspectionPassed ? REPLY_SENTENCES.inspectionClause[locale] : "";
+
+  // The clauses are the comma-separated parts between the colon and the inspection slot.
+  const [lead, body] = REPLY_SENTENCES.specs[locale].split(": ");
+  const separator = locale === "ar" ? "، " : ", ";
+  const clauses = body
+    .replace("{inspectionClause}.", "")
+    .split(separator)
+    .filter((clause) => [...clause.matchAll(/\{(\w+)\}/g)].every(([, slot]) => slot !== undefined && slot in values));
+  return { key: "specs", text: fillSlots(`${lead}: ${clauses.join(separator)}{inspectionClause}.`, values) };
+}
+
+/** The location sentence without the missing clause; null when both are missing. */
+function locationLine(dealership: LeadReplyInput["dealership"], locale: DraftLocale): Line | null {
+  const address = slotValue(dealership.address);
+  const hours = slotValue(dealership.hours);
+  const template: string = REPLY_SENTENCES.location[locale];
+  if (address && hours) return line("location", locale, { address, hours });
+  if (address) {
+    const addressOnly = template.replace(locale === "ar" ? "، ودوامنا {hours}" : ", open {hours}", "");
+    return { key: "location", text: fillSlots(addressOnly, { address }) };
+  }
+  if (hours) {
+    const hoursOnly = template.replace(locale === "ar" ? "معرضنا في {address}، و" : "at {address}, ", "");
+    return { key: "location", text: fillSlots(hoursOnly, { hours }) };
+  }
+  return null;
+}
+
+function formatDay(date: string, locale: DraftLocale): string {
+  const parsed = calendarDate(date);
+  if (!parsed) throw new Error("A reading carries only validated dates");
+  const weekday = WEEKDAYS[locale][parsed.getUTCDay()];
+  const month = MONTHS[locale][parsed.getUTCMonth()];
+  const separator = locale === "ar" ? "، " : ", ";
+  return `${weekday}${separator}${parsed.getUTCDate()} ${month}`;
+}
+
+/** The one closing of a reply that stays with the agent. */
+function visitClosing(
+  { reading, locale, withinHours }: LeadReplyInput,
+  visit: LeadReplyDecision["visitRequest"],
+  facts: readonly Line[]
+): Line | null {
+  if (!reading.intents.includes("book_visit")) {
+    const answeredCar = facts.some((fact) => fact.key === "available" || fact.key === "specs");
+    return answeredCar ? line("inviteVisit", locale) : null;
+  }
+  // A reply that asks which car does not also invite.
+  if (!visit) return facts.some((fact) => fact.key === "whichCar") ? null : line("inviteVisit", locale);
+  if (!reading.phone) return line("askPhone", locale);
+  const key = withinHours ? "visitRequested" : "visitRequestedAfterHours";
+  return line(key, locale, { day: formatDay(visit.date, locale), time: visit.time });
+}
+
+function handoverLine({ reading, locale, withinHours }: LeadReplyInput): Line {
+  if (reading.intents.includes("wants_person")) return line("handoverRequested", locale);
+  return line(withinHours ? "handover" : "handoverAfterHours", locale);
+}
+
+export function decideLeadReply(input: LeadReplyInput): LeadReplyDecision {
+  const { reading, locale, vehicle, dealership, isFirstReply } = input;
+  const has = (intent: LeadIntent): boolean => reading.intents.includes(intent);
+  const { preferredDate: date, preferredTime: time } = reading;
+  const visit = date && time ? { date, time } : null;
+
+  let opening: Line | null = null;
+  if (isFirstReply) {
+    const name = slotValue(dealership.name);
+    // The first message must say it is an automated assistant; without that, send nothing.
+    if (!name) return { keys: [], text: "", handover: true, visitRequest: visit };
+    opening = line("firstContact", locale, { dealershipName: name });
+  } else if (reading.intents.every((intent) => intent === "greeting")) {
+    opening = line("greeting", locale);
+  }
+
+  let handover = HANDOVER_INTENTS.some(has);
+  const facts: Line[] = [];
+  const add = (fact: Line | null): void => {
+    if (fact) facts.push(fact);
+    else handover = true;
+  };
+
+  const asksAboutCar = has("availability") || has("specs");
+  if (!vehicle) {
+    if (asksAboutCar) facts.push(line("whichCar", locale));
+  } else if ((asksAboutCar || has("book_visit")) && vehicle.status !== "AVAILABLE") {
+    // Also for a visit alone: nobody should be invited to see a car that has gone.
+    add(carLine("notAvailable", vehicle, locale));
+    handover = true;
+  } else {
+    if (has("availability")) add(carLine("available", vehicle, locale));
+    if (has("specs")) add(specsLine(vehicle, locale));
+  }
+  if (has("location")) add(locationLine(dealership, locale));
+
+  const closing = handover ? handoverLine(input) : visitClosing(input, visit, facts);
+  // After a handover the agent goes silent, so it must not ask a question it will not hear answered.
+  const shown = handover ? facts.filter((fact) => fact.key !== "whichCar") : facts;
+
+  const present = (items: (Line | null)[]): Line[] => items.filter((item): item is Line => item !== null);
+  const joined = (items: Line[]): string => items.map((item) => item.text).join("\n");
+  const tooLong = (items: Line[]): boolean => new TextEncoder().encode(joined(items)).length > MAX_DRAFT_BYTES;
+
+  let lines = present([opening, ...shown, closing]);
+  if (tooLong(lines)) {
+    // Meta refuses a longer message. Drop the answers whole and let a person give them.
+    handover = true;
+    lines = present([opening, handoverLine(input)]);
+    if (tooLong(lines)) lines = [];
+  }
+
+  return {
+    keys: lines.map((item) => item.key),
+    text: joined(lines),
+    handover,
+    visitRequest: handover || has("book_visit") ? visit : null,
+  };
+}
