@@ -4,6 +4,7 @@ import { internal } from "../_generated/api";
 import { Permission, PERMISSIONS, isSystemOwnerRole } from "./permissions";
 import { NotificationType, NOTIFICATION_TYPES } from "../../lib/notifications/types";
 import { hasPlanFeature } from "../subscriptions";
+import { notificationDataForRole } from "./roleLimitedFields";
 
 interface DispatchOpts {
   link?: string;
@@ -26,6 +27,23 @@ async function getPreference(
     .unique();
 }
 
+/** `data` as this recipient's role may be handed it, on every channel. A role is read only for a money amount. */
+async function dataForRecipient(
+  ctx: MutationCtx,
+  orgId: Id<"organizations">,
+  userId: Id<"users">,
+  type: NotificationType,
+  data: NotificationData | undefined
+) {
+  if (data?.amount === undefined) return data;
+  const membership = await ctx.db
+    .query("memberships")
+    .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+    .first();
+  const role = membership ? await ctx.db.get(membership.roleId) : null;
+  return notificationDataForRole(type, data, role);
+}
+
 /**
  * Core fan-out for a single recipient. In-app is never optional (matches how
  * Amazon/Google treat account/order notifications) — it's always inserted.
@@ -43,6 +61,7 @@ export async function dispatch(
   opts: DispatchOpts = {}
 ) {
   const def = NOTIFICATION_TYPES[type];
+  const visible = await dataForRecipient(ctx, orgId, userId, type, data);
 
   await ctx.db.insert("notifications", {
     orgId,
@@ -50,7 +69,7 @@ export async function dispatch(
     type,
     category: def.category,
     priority: def.priority,
-    data,
+    data: visible,
     isRead: false,
     link: opts.link,
     relatedTaskId: opts.relatedTaskId,
@@ -73,7 +92,7 @@ export async function dispatch(
       toEmail: user.email,
       locale,
       type,
-      data: data ?? {},
+      data: visible ?? {},
     });
   }
 
@@ -84,7 +103,7 @@ export async function dispatch(
       toPhone: user.whatsappPhone,
       locale,
       type,
-      data: data ?? {},
+      data: visible ?? {},
     });
   }
 
@@ -94,7 +113,7 @@ export async function dispatch(
       userId,
       locale,
       type,
-      data: data ?? {},
+      data: visible ?? {},
       link: opts.link,
     });
   }
@@ -113,7 +132,7 @@ export async function dispatch(
       userId,
       locale,
       type,
-      data: data ?? {},
+      data: visible ?? {},
       link: opts.link,
     });
   }
