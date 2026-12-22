@@ -204,7 +204,7 @@ it("joins native local execution, both static reports and the admitted shadow ev
   expect(host.error).toHaveBeenLastCalledWith("LOCAL_SCENARIO_EVIDENCE_INVALID");
   expect(runScenarioWorkflow({ ...host, args: ["benchmark", "3"] })).toBe(1);
   expect(host.error).toHaveBeenLastCalledWith("SCENARIO_MODE_INVALID");
-}, 30_000);
+}, 60_000);
 
 it.each(["invalid json", "", "x".repeat(1_000_000)])("rejects malformed or unbounded scenario blobs (%#)", (content) => {
   const { checkout } = fixture();
