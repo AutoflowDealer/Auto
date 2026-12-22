@@ -211,20 +211,10 @@ if (mode !== "production" && mode !== "release") {
 // ⚠️ THE UNATTENDED MONITOR REQUIRES A DEPLOYMENT IDENTITY. ABSENCE OF
 // CONFIGURATION MUST NEVER DISABLE A CONTROL.
 //
-// `contract-skew.yml` passes `CONVEX_PROD_DEPLOYMENT` so the fetcher can refuse
-// a spec from any other deployment — a preview key silently addresses a preview
-// backend, and a control that verified a deployment nobody is served by would
-// report success with total confidence.
-//
-// The variable was defined only on the `production` environment, while this job
-// runs in `contract-skew-prod-read`. An unset `${{ vars.X }}` expands to the
-// EMPTY STRING, `??` does not skip `""`, and the check downstream was a
-// truthiness test — so the guard was inert and nothing said so. The first
-// unattended run would have passed, having verified nothing about WHICH
-// backend it read, and no test or CI job could have caught it.
-//
-// So the requirement is asserted here, before any credential is touched, and
-// the reason names the fix rather than the symptom.
+// An unset `${{ vars.X }}` expands to the EMPTY STRING, `??` does not skip `""`,
+// and a truthiness check downstream would leave the guard inert. So the
+// requirement is asserted here, before any evidence is read, and the reason
+// names the fix rather than the symptom.
 const suppliedDeployment = strArg("expect-deployment") ?? process.env.CONVEX_PROD_DEPLOYMENT;
 // An empty value is treated as ABSENT rather than as a request, so an ambient
 // empty variable cannot break a local run — but absence is still refused below
@@ -248,10 +238,17 @@ if (requiresDeploymentIdentity && !isDeploymentName(expectedDeployment)) {
 }
 
 // ── 1. Authoritative deployed contract ───────────────────────────────────────
+const evidenceFile = arg("live-evidence");
+if (evidenceFile !== undefined && (typeof evidenceFile !== "string" || arg("spec") !== undefined)) {
+  console.error("--live-evidence requires a file and excludes --spec");
+  process.exit(EXIT.USAGE);
+}
 let deployed;
 try {
   deployed = fetchDeployedSpec({
     specFile: strArg("spec"),
+    evidenceFile: strArg("live-evidence"), attempt: process.env.DEPLOY_ATTEMPT,
+    deployedSha: strArg("deployed-sha"),
     expectedDeployment,
     allowWorkstation: arg("allow-workstation") === true,
   });

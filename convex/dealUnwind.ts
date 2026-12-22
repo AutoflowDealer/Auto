@@ -22,13 +22,13 @@ import { PERMISSIONS, isSystemOwnerRole, type Permission } from "./utils/permiss
 import { mayReadFinanceEconomics } from "./utils/financeApplicationProjection";
 import { AppErrorCode, throwAppError } from "./utils/errors";
 import { DEAL_UNWIND_MESSAGES, type DealUnwindRefusalCode } from "./utils/dealUnwindMessages";
-import { activeDealUnwindFor, isUnwindActor, paidDealReversalRoute, receiptPostedToPaymentAccount } from "./utils/dealUnwindGuard";
+import { activeDealUnwindFor, isUnwindActor, latestUnwindFor,paidDealReversalRoute, receiptPostedToPaymentAccount } from "./utils/dealUnwindGuard";
 import { notifyManagers, getActorName } from "./utils/notifications";
 import { runWithIdempotency } from "./utils/idempotency";
 import { isForwardPlanVersion, planVersionOf } from "./utils/financedSalePostingPlan";
 import { deriveForwardState, forwardCancelRefusal } from "./utils/financeCompanyForward";
 import { reverseForward } from "./financeCompanyForward";
-import { assertNoLiveSetOff } from "./utils/financeSetOffRead";
+import { assertNoLiveSetOff, assertNoPendingSetOffRequest } from "./utils/financeSetOffRead";
 import { disbursementVersionOf, financeDisbursementKeys } from "./utils/financeDisbursementKeys";
 import { loadCustodyRecords } from "./utils/settlementDeductions";
 import { assertNoPendingDepositRequest } from "./utils/depositRequestGuards";
@@ -223,6 +223,7 @@ async function assertStartable(
   if ((await activeDealUnwindFor(ctx, orgId, app._id)) !== null) refuse("DEAL_UNWIND_ALREADY_ACTIVE");
   if (app.disbursedAt === undefined || app.disbursedAmountMinor === undefined) refuse("DEAL_UNWIND_NOT_ELIGIBLE");
   await assertNoLiveSetOff(ctx, app); // SCRUM-1068 D8: a set-off must be VOIDed first (the unwind learns to in SCRUM-1118)
+  await assertNoPendingSetOffRequest(ctx, app); // SCRUM-1198
   // A cheque deal reverses through the existing returned-cheque path.
   const route = await paidDealReversalRoute(ctx, app);
   if (route.route === "CHEQUE") refuse("DEAL_UNWIND_CHEQUE_DEAL");
@@ -414,6 +415,7 @@ async function assertFinishable(
   const { orgId, unwind, app, now, method, refundedAt: requestedRefundedAt } = args;
   // The same refusals cancelApplication asks of a CLOSED deal, in its order.
   await assertNoPendingDepositRequest(ctx, { orgId, quoteId: app.quoteId, action: "finish this unwind" });
+  await assertNoPendingSetOffRequest(ctx, app); // SCRUM-1198: a request left from before the unwind began
   const sale = await assertDealUnwindable(ctx, app, "finishing this unwind");
   if (sale._id !== unwind.saleId) refuse("DEAL_UNWIND_STALE");
 
@@ -895,8 +897,6 @@ export const abandonDealUnwind = mutation({
 type Refusal = { code: string; message: string };
 type StatusStep = "AWAITING_FORWARD_RETURN" | "AWAITING_FINISH" | "COMPLETED" | "ABANDONED";
 
-/** Unwinds one application can have had: one per attempt, bounded in practice. */
-const UNWIND_HISTORY_LIMIT = 50;
 /** One deals-list page; a longer list is refused rather than half-answered. */
 export const UNWIND_BADGE_BATCH_MAX = 100;
 
@@ -921,23 +921,6 @@ async function refusalOf(check: () => Promise<unknown>): Promise<Refusal | null>
     }
     throw error;
   }
-}
-
-async function latestUnwindFor(
-  ctx: QueryCtx,
-  orgId: Id<"organizations">,
-  applicationId: Id<"financeApplications">
-): Promise<Doc<"dealUnwinds"> | null> {
-  const active = await activeDealUnwindFor(ctx, orgId, applicationId);
-  if (active) return active;
-  const rows = await ctx.db
-    .query("dealUnwinds")
-    .withIndex("by_org_application_status", (q) => q.eq("orgId", orgId).eq("applicationId", applicationId))
-    .take(UNWIND_HISTORY_LIMIT);
-  return rows.reduce<Doc<"dealUnwinds"> | null>(
-    (latest, row) => (latest === null || row.startedAt > latest.startedAt ? row : latest),
-    null
-  );
 }
 
 /**

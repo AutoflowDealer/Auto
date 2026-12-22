@@ -655,6 +655,7 @@ import type * as utils_reportRangeGuard from "../utils/reportRangeGuard.js";
 import type * as utils_reportRowWorking from "../utils/reportRowWorking.js";
 import type * as utils_reportSettlementEvidence from "../utils/reportSettlementEvidence.js";
 import type * as utils_retainedCreditMessages from "../utils/retainedCreditMessages.js";
+import type * as utils_roleLimitedFields from "../utils/roleLimitedFields.js";
 import type * as utils_rt11DoorContainment from "../utils/rt11DoorContainment.js";
 import type * as utils_saleBilling from "../utils/saleBilling.js";
 import type * as utils_saleCancellation from "../utils/saleCancellation.js";
@@ -1430,6 +1431,7 @@ declare const fullApi: ApiFromModules<{
   "utils/reportRowWorking": typeof utils_reportRowWorking;
   "utils/reportSettlementEvidence": typeof utils_reportSettlementEvidence;
   "utils/retainedCreditMessages": typeof utils_retainedCreditMessages;
+  "utils/roleLimitedFields": typeof utils_roleLimitedFields;
   "utils/rt11DoorContainment": typeof utils_rt11DoorContainment;
   "utils/saleBilling": typeof utils_saleBilling;
   "utils/saleCancellation": typeof utils_saleCancellation;

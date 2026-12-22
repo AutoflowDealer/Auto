@@ -9,6 +9,7 @@ import {
   deriveForwardState,
   forwardCancelRefusal,
 } from "../../utils/financeCompanyForward";
+import { hasPendingSetOffRequest } from "../../utils/financeSetOffRead";
 import { deriveDealStages } from "../../utils/financingEconomics";
 import {
   isManualFinanceApplication,
@@ -91,10 +92,11 @@ export async function readCockpitWorkflow(
     cancelAuthorityFor(app.status, planVersion).every((tier) =>
       tier.every((permission) => role.permissions.includes(permission)),
     );
+  // SCRUM-1198: a waiting set-off request bars the cancel too, whoever is looking.
   const cancelForwardOk =
     app.status !== "CLOSED" ||
     !isForwardPlanVersion(planVersion) ||
-    forwardCancelRefusal(forwardProof) === null;
+    (forwardCancelRefusal(forwardProof) === null && !(await hasPendingSetOffRequest(ctx, app)));
   const disbursementCheque = clearedDisbursementCheque(linkedCheques, app);
   const stages = deriveDealStages({
     cashDeal,
