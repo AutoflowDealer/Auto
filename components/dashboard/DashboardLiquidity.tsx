@@ -25,14 +25,29 @@ const pending = "h-4 w-16 animate-pulse rounded-full bg-(--show-cash-line) motio
 const action =
   "mt-auto flex min-h-11 items-center justify-center rounded-full border border-(--show-cash-line) px-4 text-center font-medium transition-colors hover:border-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The new day is asked for this long after midnight, when a browser clock slightly ahead cannot find the server on the old one. */
+const DAY_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * The `asOf` for the UTC day `now` is in. Convex pushes a new answer after every
+ * posting, but a posting dated ahead only counts once its day comes, and nothing
+ * asks again then: a value that is new each day does. The server never looks past
+ * its own clock but honours an earlier instant, which would leave out a posting
+ * made since. So this is always AFTER the present: a midnight still to come.
+ */
+const asOfDay = (now: number) => (Math.floor((now - DAY_MARGIN_MS) / DAY_MS) + 2) * DAY_MS;
+
 function DashboardBankRows({
   orgId,
+  asOf,
   banks,
   verifiedBalances,
   inactiveLabel,
   amount,
 }: {
   orgId: Id<"organizations">;
+  asOf: number;
   banks: DashboardBank[];
   verifiedBalances: ReadonlyMap<Id<"bankAccounts">, number>;
   inactiveLabel: string;
@@ -41,15 +56,18 @@ function DashboardBankRows({
   const bankIds = banks
     .filter((bank) => !verifiedBalances.has(bank.id))
     .map((bank) => bank.id);
-  const extraBalances = useQuery(
+  const answer = useQuery(
     api.dashboardLiquidity.bankBalancesForPage,
-    bankIds.length ? { orgId, bankIds } : "skip",
+    bankIds.length ? { orgId, asOf, bankIds } : "skip",
   );
-  // Asking about another group of banks has no answer at first. Until it comes, each bank keeps its own last figure.
-  const [lastBalances, setLastBalances] = useState(extraBalances);
-  if (extraBalances && extraBalances !== lastBalances) setLastBalances(extraBalances);
+  // The last answer stands in while the same banks are asked about for a new day. Another group of banks,
+  // for example once the server withholds its figures, drops it: an old figure must not look current.
+  const group = bankIds.join();
+  const [held, setHeld] = useState({ group, balances: answer });
+  if (held.group !== group || (answer && answer !== held.balances)) setHeld({ group, balances: answer });
+  const extraBalances = answer ?? held.balances;
   const balancesById = new Map(
-    (extraBalances ?? lastBalances)?.map((bank) => [bank.id, bank.balanceMinor]),
+    extraBalances?.map((bank) => [bank.id, bank.balanceMinor]),
   );
   return banks.map((bank) => (
     <li key={bank.id} className={line}>
@@ -60,7 +78,7 @@ function DashboardBankRows({
         )}
       </span>
       <span className="ms-auto">
-        {!verifiedBalances.has(bank.id) && !balancesById.has(bank.id) && extraBalances === undefined ? (
+        {!verifiedBalances.has(bank.id) && extraBalances === undefined ? (
           <span className={`block ${pending}`} />
         ) : (
           amount(
@@ -128,8 +146,11 @@ function CashLine({ label, swatch, rows, amount, unavailable }: {
   );
 }
 
-export function DashboardLiquidity({ orgId, canViewTransfers }: {
+/** Holds its last answers, so its caller keys it by dealership. */
+export function DashboardLiquidity({ orgId, now, canViewTransfers }: {
   orgId: Id<"organizations">;
+  /** The present, moving on while the page stays open. */
+  now: number;
   /** The transfers and the bank accounts ask for finance access; without it no way to them is offered. */
   canViewTransfers: boolean;
 }) {
@@ -139,9 +160,12 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
     { orgId },
     { initialNumItems: BANK_PAGE_SIZE },
   );
-  // No `asOf`: the server uses its own clock and Convex pushes a new answer after every posting. An argument
-  // that changes with time would ask anew each time, and empty the card until the answer came.
-  const data = useQuery(api.dashboardLiquidity.liquidity, { orgId });
+  const asOf = asOfDay(now);
+  const answer = useQuery(api.dashboardLiquidity.liquidity, { orgId, asOf });
+  // Until a new day's answer comes the last one stays on screen. Null is an answer: access was refused.
+  const [held, setHeld] = useState(answer);
+  if (answer !== undefined && answer !== held) setHeld(answer);
+  const data = answer === undefined ? held : answer;
   const { canManageFinance } = usePermissions();
 
   if (data === undefined) return <CashSkeleton />;
@@ -210,6 +234,7 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
               <DashboardBankRows
                 key={page[0].id}
                 orgId={orgId}
+                asOf={asOf}
                 banks={page}
                 verifiedBalances={byBank}
                 inactiveLabel={t("DashboardBankInactive")}
@@ -234,7 +259,7 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
         )}
       </div>
       {canViewTransfers && canManageFinance && (
-        <DashboardTransfer key={orgId} orgId={orgId} balances={{ cash: data.cash, banks: byBank }} className={action} />
+        <DashboardTransfer orgId={orgId} balances={{ cash: data.cash, banks: byBank }} className={action} />
       )}
       {canViewTransfers && !canManageFinance && (
         <Link prefetch={false} href={showroomLinks.transfers(orgId)} className={action}>

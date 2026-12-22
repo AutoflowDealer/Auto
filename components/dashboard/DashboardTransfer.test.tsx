@@ -50,7 +50,9 @@ const liquidity = (cashMinor: number, bankMinor: number) => ({
   bankTotals: [{ currency: "JOD", balanceMinor: bankMinor }],
   cashAndBankTotals: [{ currency: "JOD", balanceMinor: cashMinor + bankMinor }],
 });
-const card = <DashboardLiquidity orgId={orgId} canViewTransfers />;
+const DAY_1 = Date.UTC(2026, 11, 22);
+const DAY_2 = Date.UTC(2026, 11, 23);
+const card = (now = DAY_1 + 9 * 3_600_000) => <DashboardLiquidity orgId={orgId} now={now} canViewTransfers />;
 const openTransfer = () => {
   fireEvent.click(screen.getByRole("button", { name: "ShowTransfer" }));
   return within(screen.getByRole("dialog"));
@@ -66,7 +68,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 test("a transfer is recorded on the dashboard, and a retry after a lost response is the same command", async () => {
   mocks.record.mockRejectedValueOnce(new Error("Lost response")).mockResolvedValueOnce({});
-  const view = render(card);
+  const view = render(card());
   expect(mocks.accountsAsked).toEqual([]);
   const form = openTransfer();
   expect(mocks.accountsAsked[0]).toEqual(["bankAccounts:list", { orgId }]);
@@ -86,7 +88,7 @@ test("a transfer is recorded on the dashboard, and a retry after a lost response
 
   // The first attempt had in fact been posted, so the live figures change under the open dialog.
   mocks.liquidity.mockReturnValue(liquidity(8_759_124, 345_400));
-  view.rerender(<DashboardLiquidity orgId={orgId} canViewTransfers />);
+  view.rerender(card());
   expect(screen.getByText("ShowCashBox").closest("dl")?.textContent).toContain("8,759.124");
   expect(form.getByLabelText("BankTransferFrom")).toHaveProperty("value", "cash");
   expect(form.getByLabelText("BankTransferTo")).toHaveProperty("value", localBank);
@@ -105,8 +107,6 @@ test("a transfer is recorded on the dashboard, and a retry after a lost response
   expect(second).toEqual(first);
 });
 
-const DAY_1 = Date.UTC(2026, 11, 22);
-const DAY_2 = Date.UTC(2026, 11, 23);
 /** Only the date is faked: the timers that `waitFor` needs stay real. */
 const clockAt = (now: number) => vi.useFakeTimers({ now, toFake: ["Date"] });
 const fillTransfer = (form: ReturnType<typeof openTransfer>) => {
@@ -119,7 +119,7 @@ const fillTransfer = (form: ReturnType<typeof openTransfer>) => {
 test("a dashboard left open overnight offers and records the new day, not the day it was opened", async () => {
   clockAt(DAY_1 + 9 * 3_600_000);
   mocks.record.mockResolvedValue({});
-  render(card);
+  render(card());
   vi.setSystemTime(DAY_2 + 60_000);
   const form = openTransfer();
   expect(form.getByLabelText("BankTransferDate")).toHaveProperty("value", "2026-12-23");
@@ -136,14 +136,14 @@ test("a dashboard left open overnight offers and records the new day, not the da
 
 test("a picked date stays as the day changes, and a cleared one is refused rather than filled in again", () => {
   clockAt(DAY_2 - 60_000);
-  const view = render(card);
+  const view = render(card());
   const form = openTransfer();
   fillTransfer(form);
   const date = form.getByLabelText("BankTransferDate");
   const submit = form.getByRole("button", { name: "BankTransferRecord" });
   fireEvent.change(date, { target: { value: "2026-12-20" } });
   vi.setSystemTime(DAY_2 + 60_000);
-  view.rerender(<DashboardLiquidity orgId={orgId} canViewTransfers />);
+  view.rerender(card());
   expect(date).toHaveProperty("value", "2026-12-20");
   expect(submit).toHaveProperty("disabled", false);
   fireEvent.change(date, { target: { value: "" } });
@@ -154,7 +154,7 @@ test("a picked date stays as the day changes, and a cleared one is refused rathe
 test("a retry after midnight is the same command, dated as it was first sent", async () => {
   clockAt(DAY_2 - 60_000);
   mocks.record.mockRejectedValueOnce(new Error("Lost response")).mockResolvedValueOnce({});
-  render(card);
+  render(card());
   const form = openTransfer();
   fillTransfer(form);
   const submit = form.getByRole("button", { name: "BankTransferRecord" });
@@ -173,8 +173,82 @@ test("a retry after midnight is the same command, dated as it was first sent", a
   expect(second).toEqual(first);
 });
 
+test("the day changing under the open dialog keeps it open, and a retry is still the same command", async () => {
+  clockAt(DAY_2 - 60_000);
+  mocks.record.mockRejectedValueOnce(new Error("Lost response")).mockResolvedValueOnce({});
+  const view = render(card(Date.now()));
+  const form = openTransfer();
+  fillTransfer(form);
+  const submit = form.getByRole("button", { name: "BankTransferRecord" });
+  fireEvent.click(submit);
+  await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+
+  // The new day's figures are asked for and have not arrived.
+  vi.setSystemTime(DAY_2 + 6 * 60_000);
+  mocks.liquidity.mockReturnValue(undefined);
+  view.rerender(card(Date.now()));
+  expect(form.getByLabelText("Amount")).toHaveProperty("value", "126.400");
+  expect(document.querySelector("[data-showroom-cash] .animate-pulse")).toBeNull();
+  fireEvent.click(submit);
+  await waitFor(() => expect(mocks.record).toHaveBeenCalledTimes(2));
+  expect(mocks.record.mock.calls[1]).toEqual(mocks.record.mock.calls[0]);
+});
+
+test("the date an attempt was sent with stays with that transfer and is not given to another one", async () => {
+  clockAt(DAY_2 - 60_000);
+  mocks.record.mockRejectedValue(new Error("Lost response"));
+  render(card());
+  const form = openTransfer();
+  const date = () => (form.getByLabelText("BankTransferDate") as HTMLInputElement).value;
+  const submit = form.getByRole("button", { name: "BankTransferRecord" });
+  const refer = (value: string) =>
+    fireEvent.change(form.getByLabelText("BankTransferReference"), { target: { value } });
+  const send = async (times: number) => {
+    fireEvent.click(submit);
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledTimes(times));
+    await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+  };
+  fillTransfer(form);
+  await send(1);
+  refer("TR-106");
+  await send(2);
+
+  vi.setSystemTime(DAY_2 + 60_000);
+  refer("TR-107");
+  expect(date()).toBe("2026-12-23");
+  fireEvent.change(form.getByLabelText("Amount"), { target: { value: "99" } });
+  expect(date()).toBe("2026-12-23");
+  // Back to the first of the two unanswered attempts, typed a little differently.
+  fireEvent.change(form.getByLabelText("Amount"), { target: { value: "126.4" } });
+  refer(" TR-105");
+  expect(date()).toBe("2026-12-22");
+  await send(3);
+  expect(mocks.record.mock.calls[2]).toEqual(mocks.record.mock.calls[0]);
+  // A date somebody picks wins, for every transfer.
+  fireEvent.change(form.getByLabelText("BankTransferDate"), { target: { value: "2026-12-20" } });
+  expect(date()).toBe("2026-12-20");
+  refer("TR-107");
+  expect(date()).toBe("2026-12-20");
+});
+
+test("the way to all transfers is closed while one is being sent", async () => {
+  let lose = () => {};
+  mocks.record.mockReturnValue(new Promise((_resolve, reject) => { lose = () => reject(new Error("Lost response")); }));
+  render(card());
+  const form = openTransfer();
+  fillTransfer(form);
+  const history = () => form.getByRole("link", { name: "ShowViewTransfers" });
+  expect(history().getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(form.getByRole("button", { name: "BankTransferRecord" }));
+  expect(history().getAttribute("href")).toBeNull();
+  expect(history().getAttribute("aria-disabled")).toBe("true");
+  lose();
+  await waitFor(() => expect(history().getAttribute("href")).toBe("/dealer/accounting?section=cash#bank-transfers"));
+  expect(history().getAttribute("aria-disabled")).toBeNull();
+});
+
 test("a chosen account shows the balance the card holds, and nothing when there is none", () => {
-  render(card);
+  render(card());
   const form = openTransfer();
   const described = (name: string) =>
     document.getElementById(form.getByLabelText(name).getAttribute("aria-describedby") ?? "")?.textContent;
@@ -190,7 +264,7 @@ test("a chosen account shows the balance the card holds, and nothing when there 
 
 test("while the accounts load the form is there, waiting for its choices", () => {
   mocks.accounts = undefined;
-  render(card);
+  render(card());
   const form = openTransfer();
   expect(form.getAllByRole("option", { name: "Loading" })).toHaveLength(2);
   expect(form.getByRole("button", { name: "BankTransferRecord" })).toHaveProperty("disabled", true);
@@ -201,7 +275,7 @@ test.each([
   ["they could not be read", new Error("Accounts failed"), "BankTransferAccountsUnavailable"],
 ])("the dialog says so when %s, and the card stays", (_case, answer, message) => {
   mocks.accounts = answer;
-  render(card);
+  render(card());
   const dialog = openTransfer();
   expect(dialog.getByText(message)).toBeTruthy();
   expect(dialog.queryByRole("button", { name: "BankTransferRecord" })).toBeNull();
@@ -212,7 +286,7 @@ test.each([
 
 test("closing after the accounts failed to load asks for them again next time", () => {
   mocks.accounts = new Error("Accounts failed");
-  render(card);
+  render(card());
   fireEvent.keyDown(openTransfer().getByText("BankTransferAccountsUnavailable"), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   mocks.accountsAsked = [];

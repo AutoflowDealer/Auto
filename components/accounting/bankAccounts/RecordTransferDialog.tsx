@@ -34,6 +34,8 @@ const control =
 /** Browsers lay a date out left to right in Arabic too: this puts the date under its caption and the calendar at the far end. */
 const dateControl =
   "block [&::-webkit-date-and-time-value]:text-start [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:bottom-2.5 ltr:[&::-webkit-calendar-picker-indicator]:right-3 rtl:[&::-webkit-calendar-picker-indicator]:left-3 rtl:[&::-webkit-datetime-edit]:justify-end";
+const historyLink =
+  "inline-flex min-h-11 items-center justify-center rounded text-sm text-muted-foreground underline underline-offset-4";
 
 function Field({ id, label, note, children }: { id: string; label: string; note?: ReactNode; children: ReactNode }) {
   return (
@@ -96,8 +98,13 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
-  /** Null follows the current UTC day, which passes while the form stays mounted; an attempt pins the date it was sent with. */
+  /** Null until somebody picks a date: the field then follows the UTC day, which passes while the form stays mounted. */
   const [chosenDate, setChosenDate] = useState<string | null>(null);
+  /**
+   * The date each transfer without a confirmed answer was sent with. The date is part of the intent: a retry
+   * after midnight must be the same command, not a second transfer.
+   */
+  const [sentDates, setSentDates] = useState<ReadonlyMap<string, string>>(new Map());
   const [reference, setReference] = useState("");
   const fromBank = accounts?.find(bank => bank._id === from);
   const toBank = accounts?.find(bank => bank._id === to);
@@ -107,9 +114,10 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
   const differentCurrencies = !!fromBank && !!toBank && fromBank.currency !== toBank.currency;
   const amountMinor = parseKnownCurrencyMinor(amount, currency);
   const today = economicTodayDateInput();
-  const date = chosenDate ?? today;
-  const selectedAccountingDate = economicDateInputToMs(date);
   const confirmation = reference.trim();
+  const details = JSON.stringify([from, to, currency, amountMinor, confirmation]);
+  const date = chosenDate ?? sentDates.get(details) ?? today;
+  const selectedAccountingDate = economicDateInputToMs(date);
   const valid = fromBankAccountId !== undefined && toBankAccountId !== undefined && fromBankAccountId !== toBankAccountId &&
     !differentCurrencies && amountMinor !== null && amountMinor > 0 && Number.isSafeInteger(selectedAccountingDate) &&
     date <= today && !!confirmation;
@@ -138,13 +146,13 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
     const intent = JSON.stringify([orgId, fromBankAccountId, toBankAccountId, currency, amountMinor, accountingDate, confirmation]);
     const idempotencyKey = command.for(intent);
     if (typeof idempotencyKey !== "string") return;
-    // The date is part of the intent: a retry after midnight must be the same command, not a second transfer.
-    setChosenDate(date);
+    setSentDates(sent => new Map(sent).set(details, date));
     setBusy(true);
     try {
       await record({ orgId, fromBankAccountId, toBankAccountId, amountMinor, currency, accountingDate,
         reference: confirmation, idempotencyKey });
       command.retire(intent);
+      setSentDates(sent => new Map([...sent].filter(([transfer]) => transfer !== details)));
       changeOpen(false);
       setFrom("");
       setTo("");
@@ -159,12 +167,15 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
     }
   }
 
-  const history = historyHref && (
+  // Leaving while a transfer is being sent and recording it again elsewhere would make it a second command.
+  const history = historyHref && (busy ? (
+    <a role="link" aria-disabled="true" className={cn(historyLink, "opacity-50")}>{t("ShowViewTransfers")}</a>
+  ) : (
     <Link prefetch={false} href={historyHref}
-      className="inline-flex min-h-11 items-center justify-center rounded text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+      className={cn(historyLink, "hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring")}>
       {t("ShowViewTransfers")}
     </Link>
-  );
+  ));
 
   return (
     <Dialog open={open} onOpenChange={value => { if (!busy) changeOpen(value); }}>
