@@ -170,17 +170,37 @@ function notExercisedProperties(role, orgId, dealLoadedStates) {
 }
 
 /**
+ * What the click filter and the escape keep out of reach for this role (see
+ * signedInSafety.ts), so that a PASS never reads as covering it. A page the role
+ * is denied offers it none of that page's controls.
+ */
+function refusedOnPurpose(role) {
+  const list = [
+    "the organisation switcher (create, rename, switch organisation)",
+    "the Clerk account UI",
+  ];
+  if (roleMayOpen(role, "team")) {
+    list.push("the team page controls (members, roles, permissions)");
+  }
+  if (roleMayOpen(role, "settings/billing")) {
+    list.push("the billing page controls and the upgrade request");
+  }
+  return list.map((item) => `refused on purpose: ${item}`);
+}
+
+/**
  * The screens this role may not open whose denial no state showed. Only up to
  * two are probed, so a PASS must name the rest. A screen that redirects counts
  * as its destination.
  */
 function unobservedDenials(role, orgId, entries) {
+  // Exactly the screen's own path: a denial on sales/<id> says nothing of sales.
   const seen = new Set(
     entries
       .flatMap((e) => e.deniedPaths ?? [])
-      .map((p) => routeOf(p, orgId))
-      .filter((route) => route !== null)
-      .map((route) => auditDestination(route, role)),
+      .map((p) => [routeOf(p, orgId), p.split("/").filter(Boolean).slice(1).join("/")])
+      .filter(([route, rest]) => route === rest)
+      .map(([route]) => auditDestination(route, role)),
   );
   const denied = SCREEN_AUDIT_ROUTES.filter((route) => !roleMayOpen(role, route)).map(
     (route) => auditDestination(route, role),
@@ -260,6 +280,7 @@ export function decideSignedInVerdict(input) {
   const notExercised = [
     ...notExercisedProperties(role, orgId, dealLoadedStates),
     ...unobservedDenials(role, orgId, entries),
+    ...refusedOnPurpose(role),
   ];
   const extra = {
     reachedRoutes,

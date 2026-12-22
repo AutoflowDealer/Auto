@@ -330,6 +330,28 @@ describe("notExercised", () => {
   });
 });
 
+describe("controls the explorer refuses on purpose", () => {
+  const listed = (role: string, paths: string[]) => {
+    const v = decide(healthy(role, paths));
+    expect(v.verdict, role).toBe("PASS");
+    for (const item of v.notExercised ?? []) expect(v.reason).toContain(item);
+    return (v.notExercised ?? []).filter((item) => item.startsWith("refused on purpose: "));
+  };
+  const switcher = "refused on purpose: the organisation switcher (create, rename, switch organisation)";
+  const clerk = "refused on purpose: the Clerk account UI";
+  const team = "refused on purpose: the team page controls (members, roles, permissions)";
+  const billing = "refused on purpose: the billing page controls and the upgrade request";
+
+  // RECEPTION holds view:users, so the team page is open to it; billing is not.
+  it("names them in a passing RECEPTION verdict, without the page it is denied", () => {
+    expect(listed("RECEPTION", ["leads"])).toEqual([switcher, clerk, team]);
+  });
+
+  it("names the team and billing controls for a role that may open those pages", () => {
+    expect(listed("OWNER", ["deals", "accounting"])).toEqual([switcher, clerk, team, billing]);
+  });
+});
+
 describe("a recorded violation is never hidden", () => {
   const signedOut = entry("e1", `/${ORG}/leads`, { firstPath: "/sign-in" });
   const violating = (extra: Record<string, unknown> = {}) =>
@@ -354,6 +376,12 @@ describe("a recorded violation is never hidden", () => {
     expect(v.problems.join("\n")).toContain("timed out");
   });
 
+  it("stays FAIL on exit 2 alone, when the trace named no property", () => {
+    const v = run([violating({ violations: [] }), signedOut]);
+    expect(v.verdict).toBe("FAIL");
+    expect(v.problems.join("\n")).toContain("not authenticated: e1");
+  });
+
   it("is CANNOT_RUN when every violation comes from an entry that began signed out", () => {
     const v = run([entry("e0", `/${ORG}/leads`), violating({ firstPath: "/sign-in" })]);
     expect(v.verdict).toBe("CANNOT_RUN");
@@ -374,6 +402,13 @@ describe("denied routes that were never seen", () => {
     expect(seen).not.toContain("roleRespectsRouteGuards on payroll: ");
     expect(seen).toContain("roleRespectsRouteGuards on accounting: ");
     expect(list([`/${ORG}/leads`])).not.toContain("on leads");
+  });
+
+  it("does not credit a denial on a sub-page to the parent screen", () => {
+    expect(list([`/${ORG}/sales/s1`])).toContain("roleRespectsRouteGuards on sales: ");
+    expect(list([`/${ORG}/settings/general`])).not.toContain("on settings/general");
+    // A screen that redirects still counts as its destination.
+    expect(list([`/${ORG}/applications`])).not.toContain("on deals: ");
   });
 });
 

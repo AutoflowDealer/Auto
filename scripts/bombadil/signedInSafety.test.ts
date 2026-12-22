@@ -4,6 +4,7 @@ import { commonAr, commonEn } from "../../lib/i18n/domains/common";
 import { settingsAr, settingsEn } from "../../lib/i18n/domains/settings";
 import {
   CLERK_OVERLAY_SELECTOR,
+  allowsSignedInClick,
   clerkFrontendOrigin,
   isClerkFingerprint,
   leavesAttestedOrganisation,
@@ -128,6 +129,13 @@ describe("leavesSignedInSafeArea", () => {
     ]) {
       expect(isClerkFingerprint(clean), JSON.stringify(clean)).toBe(false);
     }
+  });
+
+  it("the click filter refuses Clerk's UI even under an ordinary label", () => {
+    const click = (structuralPath: string) =>
+      allowsSignedInClick({ textContent: "Save", structuralPath }, "http://localhost:3000");
+    expect(click("div.cl-rootBox > button")).toBe(false);
+    expect(click("main > div.card > button")).toBe(true);
   });
 
   it("detects an open Clerk popover or modal by its overlay classes", () => {

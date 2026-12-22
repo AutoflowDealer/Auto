@@ -203,7 +203,9 @@ guard table is imported, not copied, because that file has no imports.
   does not cover them. OWNER has no denied route (`roleRespectsRouteGuards`); RECEPTION opens no deal (the money rules);
   a role that holds every deal money permission has nothing forbidden to it; a role that may see the net profit figure
   cannot break `netProfitFigureOnlyForPermittedRoles`; and the `view:commissions` rule currently has nothing to look at
-  for any role. Each screen the role may not open whose denial no state showed is listed by name. It changes no verdict.
+  for any role. Each screen the role may not open whose denial no state showed is listed by name (a denial on a
+  sub-page does not count for its parent), and so is each group of controls refused on purpose, for the roles that can
+  reach it. It changes no verdict.
 - A violation from an entry that started signed out is discounted. One from any other entry keeps the verdict `FAIL`,
   with the signed-out entries named in `problems`.
 

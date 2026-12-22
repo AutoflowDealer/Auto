@@ -14,6 +14,7 @@ import {
   countDealStates,
   countDeniedStates,
   countStatesWhere,
+  deniedPaths,
   firstPage,
 } from "./trace.mjs";
 
@@ -163,6 +164,16 @@ const stateLine = (
     },
   });
 const READY = { debuggerUrl: "http://127.0.0.1:9222", orgId: ORG, clerkUserId: SEAT_ID };
+
+describe("deniedPaths", () => {
+  it("lists only the paths where the denial heading was on screen", () => {
+    const dump = [
+      stateLine(`${BASE}/${ORG}/payroll`, [], true),
+      stateLine(`${BASE}/${ORG}/sales`, [], false),
+    ].join("\n");
+    expect(deniedPaths(dump, BASE)).toEqual([`/${ORG}/payroll`]);
+  });
+});
 
 function rig(plan: {
   health?: number;
