@@ -100,17 +100,26 @@ const certificateModes = Object.freeze({ local: runLocal, aggregate, shadow: sha
 // These two run on the older-base bootstrap path only, from a checkout of the event's base.
 const AT_EVENT_BASE = new Set(["aggregate", "shadow"]);
 
+/** The command the arguments name, settled before any context or Git read. */
+function commandFor([mode, argument, ...rest]) {
+  if (!rest.length) {
+    if (argument === undefined && Object.hasOwn(certificateModes, mode)) return certificateModes[mode];
+    if (mode === "benchmark" && ["1", "2", "4"].includes(argument)) {
+      return (host, candidate) => benchmarkVitest(host, candidate, Number(argument));
+    }
+    if (mode === "static-census" && PLAYWRIGHT_REQUIRED_REPORTS.pr.includes(argument)) {
+      return (host, candidate) => benchmarkStatic(host, candidate, argument);
+    }
+  }
+  throw new Error("SCENARIO_MODE_INVALID");
+}
+
 export function runScenarioWorkflow({ root, args, env, log = console.log, error = console.error }) {
   try {
-    const [mode, argument, ...rest] = args;
-    const candidate = AT_EVENT_BASE.has(mode) ? hostedReplayCandidate(env, env.BASE_SHA) : localScenarioCandidate(root, env);
+    const command = commandFor(args);
+    const candidate = AT_EVENT_BASE.has(args[0]) ? hostedReplayCandidate(env, env.BASE_SHA) : localScenarioCandidate(root, env);
     if (!candidate) throw new Error("SCENARIO_CONTEXT_INVALID");
-    const host = { root, env, log };
-    if (rest.length) throw new Error("SCENARIO_MODE_INVALID");
-    if (argument === undefined && Object.hasOwn(certificateModes, mode)) return certificateModes[mode](host, candidate);
-    if (mode === "benchmark" && ["1", "2", "4"].includes(argument)) return benchmarkVitest(host, candidate, Number(argument));
-    if (mode === "static-census" && PLAYWRIGHT_REQUIRED_REPORTS.pr.includes(argument)) return benchmarkStatic(host, candidate, argument);
-    throw new Error("SCENARIO_MODE_INVALID");
+    return command({ root, env, log }, candidate);
   } catch (failure) {
     const code = failure instanceof Error && /^[A-Z_]{1,80}$/u.test(failure.message) ? failure.message : "SCENARIO_CERTIFICATION_UNAVAILABLE";
     error(code);

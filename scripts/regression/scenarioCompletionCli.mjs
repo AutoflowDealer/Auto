@@ -7,7 +7,7 @@ import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { resolveScenarioCompletionContext } from "./scenarioCompletionContext.mjs";
 import { readScenarioCompletionCandidate, readScenarioCompletionState, readScenarioRefusalTarget } from "./scenarioCompletionState.mjs";
 import { createScenarioCompletionApi } from "./scenarioCompletionTransport.mjs";
-import { readTestedBase } from "./scenarioTestedBase.mjs";
+import { PROTECTED_MAIN, readTestedBase } from "./scenarioTestedBase.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const POSITIVE_ID = /^[1-9][0-9]{0,14}$/u;
@@ -25,15 +25,19 @@ function environment(env) {
   return { repository, repositoryId };
 }
 
+function fetchScenarioMerge(root, prNumber) {
+  execFileSync(resolveTrustedGitExecutable(), ["fetch", "--no-tags", "origin", `+refs/pull/${prNumber}/merge:refs/autoflow/scenario-merge`], {
+    cwd: root, timeout: 60_000, stdio: "pipe",
+  });
+}
+
 /** The tested merge's base from Git, read once per merge: main only moves forward. */
 function testedBaseReader(root, prNumber) {
   const known = new Map();
   return identity => {
     const key = JSON.stringify(identity);
     if (!known.has(key)) {
-      execFileSync(resolveTrustedGitExecutable(), ["fetch", "--no-tags", "origin", `+refs/pull/${prNumber}/merge:refs/autoflow/scenario-merge`], {
-        cwd: root, timeout: 60_000, stdio: "pipe",
-      });
+      fetchScenarioMerge(root, prNumber);
       known.set(key, readTestedBase(root, identity));
     }
     return known.get(key);
@@ -51,16 +55,31 @@ async function publishRefusal({ connection, repositoryId, prNumber, detailsUrl }
   }
 }
 
+/**
+ * Run one verification. A failure before its first write publishes the refusal instead of leaving no
+ * check; a write with an unknown outcome is never followed by another.
+ */
+async function refusingOnFailure(refusal, verify) {
+  let published = false;
+  try {
+    return await verify(() => { published = true; });
+  } catch (failure) {
+    if (!published && failure?.message !== "SCENARIO_COMPLETION_PUBLICATION_UNKNOWN") await publishRefusal(refusal);
+    throw failure;
+  }
+}
+
 /** The worktree is the protected base; candidate files remain unexecuted Git objects. */
 async function withBaseCheckout(root, candidate, workflowSha, operation) {
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), args, {
     cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
-  git("fetch", "--no-tags", "origin", `+refs/pull/${candidate.prNumber}/merge:refs/autoflow/scenario-merge`);
+  fetchScenarioMerge(root, candidate.prNumber);
   if (git("rev-parse", "HEAD") !== workflowSha || git("rev-parse", "refs/autoflow/scenario-merge") !== candidate.testedSha) {
     throw new Error("SCENARIO_COMPLETION_CONTEXT_CHANGED");
   }
-  git("merge-base", "--is-ancestor", candidate.baseSha, workflowSha);
+  // Protected code only. Main may have moved past the workflow commit, so ask the main just fetched.
+  git("merge-base", "--is-ancestor", candidate.baseSha, PROTECTED_MAIN);
   try {
     git("cat-file", "-e", `${candidate.baseSha}:scripts/regression/scenarioCompletionCli.mjs`);
     git("cat-file", "-e", `${candidate.baseSha}:scripts/regression/scenarioCompletionCheckUrl.mjs`);
@@ -81,29 +100,9 @@ async function withBaseCheckout(root, candidate, workflowSha, operation) {
   }
 }
 
-export async function runScenarioCompletionCommand({ root, args, env, transport, log = console.log }) {
-  const { repository, repositoryId } = environment(env);
-  const connection = transport ?? createScenarioCompletionApi({ repository, token: env.GH_TOKEN });
-  if (args.length !== 1) throw new Error("SCENARIO_COMPLETION_MODE_INVALID");
-  if (args[0] === "resolve") {
-    const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
-    const result = await resolveScenarioCompletionContext({ eventName: env.GITHUB_EVENT_NAME, event,
-      repository, repositoryId, api: connection.api });
-    appendFileSync(env.GITHUB_OUTPUT, `targets=${JSON.stringify(result.targets)}\n`);
-    log(`Scenario completion targets: ${result.targets.length}.`);
-    return result;
-  }
-  if (args[0] !== "verify" || !POSITIVE_ID.test(env.SCENARIO_PR_NUMBER ?? "")) throw new Error("SCENARIO_COMPLETION_MODE_INVALID");
-  const prNumber = Number(env.SCENARIO_PR_NUMBER);
-  const stateArgs = { api: connection.api, repositoryId, prNumber, resolveBase: testedBaseReader(root, prNumber) };
-  const detailsUrl = `https://github.com/${repository}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
-  let candidate;
-  try {
-    ({ candidate } = readScenarioCompletionCandidate(stateArgs));
-  } catch (failure) {
-    await publishRefusal({ connection, repositoryId, prNumber, detailsUrl });
-    throw failure;
-  }
+/** Revoke first, then read both producers and publish their verdict for the exact merge. */
+async function verifyPullRequest({ root, env, transport, log, connection, repository, stateArgs, detailsUrl }, hasPublished) {
+  const { candidate } = readScenarioCompletionCandidate(stateArgs);
   const assertSameMerge = current => {
     if (["baseSha", "headSha", "testedSha"].some(key => current[key] !== candidate[key])) {
       throw new Error("SCENARIO_COMPLETION_CONTEXT_CHANGED");
@@ -117,6 +116,7 @@ export async function runScenarioCompletionCommand({ root, args, env, transport,
       snapshot: () => assertSameMerge(readScenarioCompletionCandidate(stateArgs).candidate),
       verdict: { kind: "pending", code: "WAITING_FOR_PRODUCERS" },
     });
+    hasPublished();
     const [evidence, { createGitHubReceiptTransport }] = await Promise.all([
       import("./scenarioCompletionEvidence.mjs"), import("./trustedBrowserSource.mjs"),
     ]);
@@ -146,6 +146,26 @@ export async function runScenarioCompletionCommand({ root, args, env, transport,
   });
   if (verdict.kind === "legacy") log(`Scenario completion for PR ${candidate.prNumber}: legacy.`);
   return verdict;
+}
+
+export async function runScenarioCompletionCommand({ root, args, env, transport, log = console.log }) {
+  const { repository, repositoryId } = environment(env);
+  const connection = transport ?? createScenarioCompletionApi({ repository, token: env.GH_TOKEN });
+  if (args.length !== 1) throw new Error("SCENARIO_COMPLETION_MODE_INVALID");
+  if (args[0] === "resolve") {
+    const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+    const result = await resolveScenarioCompletionContext({ eventName: env.GITHUB_EVENT_NAME, event,
+      repository, repositoryId, api: connection.api });
+    appendFileSync(env.GITHUB_OUTPUT, `targets=${JSON.stringify(result.targets)}\n`);
+    log(`Scenario completion targets: ${result.targets.length}.`);
+    return result;
+  }
+  if (args[0] !== "verify" || !POSITIVE_ID.test(env.SCENARIO_PR_NUMBER ?? "")) throw new Error("SCENARIO_COMPLETION_MODE_INVALID");
+  const prNumber = Number(env.SCENARIO_PR_NUMBER);
+  const stateArgs = { api: connection.api, repositoryId, prNumber, resolveBase: testedBaseReader(root, prNumber) };
+  const detailsUrl = `https://github.com/${repository}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
+  const run = { root, env, transport, log, connection, repository, stateArgs, detailsUrl };
+  return refusingOnFailure({ connection, repositoryId, prNumber, detailsUrl }, hasPublished => verifyPullRequest(run, hasPublished));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

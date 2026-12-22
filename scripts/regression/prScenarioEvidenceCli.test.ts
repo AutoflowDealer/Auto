@@ -202,9 +202,13 @@ it("joins native local execution, both static reports and the admitted shadow ev
   expect(JSON.parse(host.log.mock.lastCall![0])).toMatchObject({ verdict: "PASS", selected: 1, passed: 1 });
   expect(runScenarioWorkflow({ ...host, env: { ...shadow, LOCAL_EVIDENCE_DIGEST: "0".repeat(64) }, args: ["shadow"] })).toBe(1);
   expect(host.error).toHaveBeenLastCalledWith("LOCAL_SCENARIO_EVIDENCE_INVALID");
-  expect(runScenarioWorkflow({ ...host, args: ["benchmark", "3"] })).toBe(1);
-  expect(host.error).toHaveBeenLastCalledWith("SCENARIO_MODE_INVALID");
-}, 60_000);
+}, 30_000);
+
+it("refuses an unknown mode before it reads any context or history", () => {
+  const error = vi.fn();
+  expect(runScenarioWorkflow({ root: "no-such-checkout", env: {}, args: ["benchmark", "3"], error })).toBe(1);
+  expect(error).toHaveBeenCalledExactlyOnceWith("SCENARIO_MODE_INVALID");
+});
 
 it.each(["invalid json", "", "x".repeat(1_000_000)])("rejects malformed or unbounded scenario blobs (%#)", (content) => {
   const { checkout } = fixture();

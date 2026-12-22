@@ -15,15 +15,7 @@ function complete(payload, field) {
 export function readScenarioCompletionCandidate({ api, repositoryId, prNumber, resolveBase }) {
   if (!positiveId(repositoryId) || !positiveId(prNumber)) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
   const pull = readOpenPull(api, repositoryId, prNumber);
-  const mergeRef = api(`/git/ref/pull/${prNumber}/merge`);
-  const testedSha = mergeRef?.object?.sha;
-  if (mergeRef?.ref !== `refs/pull/${prNumber}/merge` || mergeRef.object?.type !== "commit" || !SHA.test(testedSha ?? "")) {
-    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  }
-  const merge = api(`/git/commits/${testedSha}`);
-  if (merge?.sha !== testedSha || merge.parents?.length !== 2 || merge.parents[1]?.sha !== pull.head.sha) {
-    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  }
+  const { mergeRef, merge, testedSha } = readHeadMerge(api, prNumber, pull.head.sha);
   // The same rule the local producer applies (SCRUM-1215); it throws rather than guess a base.
   const baseSha = resolveBase({ testedSha, headSha: pull.head.sha, eventBaseSha: pull.base.sha });
   if (merge.parents[0]?.sha !== baseSha) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
@@ -39,21 +31,29 @@ function readOpenPull(api, repositoryId, prNumber) {
   return pull;
 }
 
+/** GitHub's merge of this pull request's head, or a refusal. */
+function readHeadMerge(api, prNumber, headSha) {
+  const mergeRef = api(`/git/ref/pull/${prNumber}/merge`);
+  const testedSha = mergeRef?.object?.sha;
+  if (mergeRef?.ref !== `refs/pull/${prNumber}/merge` || mergeRef.object?.type !== "commit" || !SHA.test(testedSha ?? "")) {
+    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
+  }
+  const merge = api(`/git/commits/${testedSha}`);
+  if (merge?.sha !== testedSha || merge.parents?.length !== 2 || merge.parents[1]?.sha !== headSha) {
+    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
+  }
+  return { mergeRef, merge, testedSha };
+}
+
 /** Where a refusal is published: the merge of the current head when GitHub has one, else the head. */
 export function readScenarioRefusalTarget({ api, repositoryId, prNumber }) {
   const headSha = readOpenPull(api, repositoryId, prNumber).head.sha;
   try {
-    const testedSha = api(`/git/ref/pull/${prNumber}/merge`)?.object?.sha;
-    if (SHA.test(testedSha ?? "")) {
-      const merge = api(`/git/commits/${testedSha}`);
-      if (merge?.sha === testedSha && merge.parents?.length === 2 && merge.parents[1]?.sha === headSha) {
-        return { headSha, targetSha: testedSha };
-      }
-    }
+    return { headSha, targetSha: readHeadMerge(api, prNumber, headSha).testedSha };
   } catch {
     // No readable merge: the head is the only commit this pull request surely has.
+    return { headSha, targetSha: headSha };
   }
-  return { headSha, targetSha: headSha };
 }
 
 /** Re-sample before publishing; callbacks never carry a verdict from an earlier attempt. */

@@ -10,7 +10,8 @@ import { hostedReplayCandidate } from "./trustedBrowserSource.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 /** Written only by the fetch below: no ref an event or a pull request can supply. */
-const MAIN = "refs/autoflow/scenario-main";
+/** Where readTestedBase leaves the main it has just fetched. */
+export const PROTECTED_MAIN = "refs/autoflow/scenario-main";
 
 /** Refuses on any doubt, a Git error included. */
 export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
@@ -20,12 +21,12 @@ export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
     cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
   try {
-    git("fetch", "--no-tags", "origin", `+refs/heads/main:${MAIN}`);
+    git("fetch", "--no-tags", "origin", `+refs/heads/main:${PROTECTED_MAIN}`);
     // A shallow history cuts parents off, so ancestry read from it proves nothing.
     if (git("rev-parse", "--is-shallow-repository") !== "false") throw refusal();
     const [commit, base, second, ...more] = git("rev-list", "--parents", "-n", "1", testedSha, "--").split(" ");
     if (commit !== testedSha || second !== headSha || more.length) throw refusal();
-    git("merge-base", "--is-ancestor", base, MAIN);
+    git("merge-base", "--is-ancestor", base, PROTECTED_MAIN);
     git("merge-base", "--is-ancestor", eventBaseSha, base);
     return base;
   } catch {

@@ -158,9 +158,18 @@ evidence, and the completion derives it again and refuses on a difference.
 rulings and the changed-file list are read at that base, so changes already on `main` are not counted as the pull
 request's own. The browser receipt no longer compares `pull.base.sha`; it still requires the merge's parents.
 
-**When nothing can be bound:** the completion publishes a failed `pr-scenario-runner` with the code
-`SCENARIO_CONTEXT_UNAVAILABLE`, on the merge of the current head, or on the head when there is no merge. It replaces
-neither a success for that commit nor a check it did not write. The check stays advisory: only requiring it would
-catch a run that never happened, and that is a separate owner decision.
+`main` may also have moved past the completion's own workflow commit when GitHub rebuilds the merge. The completion
+therefore checks that base against the `main` it has just fetched, not against its workflow commit. The checkout it
+runs from must still be the workflow commit, and the base is only read as data.
+
+**When verification fails before the first write:** the completion publishes a failed `pr-scenario-runner` with the
+code `SCENARIO_CONTEXT_UNAVAILABLE`, on the merge of the current head, or on the head when there is no merge. It
+replaces no completed check, whatever it says, and no check it did not write. GitHub reports the pending placeholder as
+completed too, so that one also stays. After a write whose outcome is unknown nothing more is written. The check stays
+advisory: only requiring it would catch a run that never happened, and that is a separate owner decision.
+
+**Observed, not guaranteed:** in five open pull requests (1072, 1078, 1079, 1080, 1081) the producer run's
+`pull_requests[].base.sha` equalled the pull request API's `base.sha`, four of them with a merge built on a newer
+`main`. The completion's run matching relies on that equality.
 
 The older-base bootstrap jobs still use the event's base; they do not run once the base has the completion controller.

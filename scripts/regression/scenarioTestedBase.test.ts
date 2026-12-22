@@ -75,13 +75,13 @@ describe("the base of a tested merge", () => {
   });
 
   it.each([
-    ["a merge of another head", "wrongHead", {}],
-    ["a merge with the head first", "swapped", {}],
-    ["a merge with a third parent", "extraParent", {}],
-    ["a merge whose first parent is not on main", "baseOffMain", {}],
-    ["a commit that is no merge", "newerMain", {}],
-  ])("refuses %s", (_name, tested, change) => {
-    expect(() => read(tested, change)).toThrow("SCENARIO_TESTED_BASE_INVALID");
+    ["a merge of another head", "wrongHead"],
+    ["a merge with the head first", "swapped"],
+    ["a merge with a third parent", "extraParent"],
+    ["a merge whose first parent is not on main", "baseOffMain"],
+    ["a commit that is no merge", "newerMain"],
+  ])("refuses %s", (_name, tested) => {
+    expect(() => read(tested)).toThrow("SCENARIO_TESTED_BASE_INVALID");
   });
 
   it("refuses a merge built on a main older than the event's base", () => {

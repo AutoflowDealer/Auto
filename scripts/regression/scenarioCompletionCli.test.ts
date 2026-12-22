@@ -17,7 +17,14 @@ const browser = { id: "supplier-p7-browser-ar", level: "browser", domain: "scree
   fingerprint: "e".repeat(64), sourceGlobs: ["screen.ts"],
   impl: { file: "playwright/tests/supplier-identity.spec.ts", testName: "supplier in Arabic" } };
 
-function fixture(adopted = true, protectedReplay = false, mainMoved = false) {
+function zipOne(directory: string, entry: string, filename: string) {
+  const windows = process.platform === "win32";
+  execFileSync(windows ? "C:/Windows/System32/tar.exe" : "/usr/bin/zip", [windows ? "-acf" : "-q", filename, entry],
+    { cwd: directory, timeout: 5_000 });
+  return readFileSync(filename);
+}
+
+function fixture({ adopted = true, protectedReplay = false, mainMoved = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "autoflow-completion-cli-"));
   const scratch = mkdtempSync(path.join(tmpdir(), "autoflow-completion-cli-"));
   directories.push(root, scratch);
@@ -112,11 +119,7 @@ function fixture(adopted = true, protectedReplay = false, mainMoved = false) {
     verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: protectedReplay ? [{ id: browser.id, code: "BROWSER_REPLAY_NOT_EXECUTED" }] : [],
   });
   writeFileSync(path.join(archiveDirectory, "scenario-evidence-1.json"), localRaw);
-  const archivePath = path.join(scratch, "evidence.zip");
-  const zip = process.platform === "win32" ? "C:/Windows/System32/tar.exe" : "/usr/bin/zip";
-  const zipFlag = process.platform === "win32" ? "-acf" : "-q";
-  execFileSync(zip, [zipFlag, archivePath, "scenario-evidence-1.json"], { cwd: archiveDirectory, timeout: 5_000 });
-  const archive = readFileSync(archivePath);
+  const archive = zipOne(archiveDirectory, "scenario-evidence-1.json", path.join(scratch, "evidence.zip"));
   const artifact = { id: 99, name: "pr-local-scenarios-200-2", expired: false,
     size_in_bytes: archive.length, digest: `sha256:${createHash("sha256").update(archive).digest("hex")}`,
     created_at: "2026-11-21T00:03:00Z", updated_at: "2026-11-21T00:03:01Z",
@@ -142,9 +145,7 @@ function fixture(adopted = true, protectedReplay = false, mainMoved = false) {
     writeFileSync(path.join(browserDirectory, "evidence.json"), JSON.stringify({ headSha, testedSha, controllerSha: baseSha,
       executedDefinitions: ["supplier-identity.spec.ts"],
       supplierArabicReplay: { id: browser.id, code: "PASS", producerRunId: "300", producerAttempt: "1" } }));
-    const filename = path.join(scratch, "browser.zip");
-    execFileSync(zip, [zipFlag, filename, "evidence.json"], { cwd: browserDirectory, timeout: 5_000 });
-    const bytes = readFileSync(filename);
+    const bytes = zipOne(browserDirectory, "evidence.json", path.join(scratch, "browser.zip"));
     archives.set(98, bytes);
     const browserArtifact = { id: 98, name: "trusted-g5-evidence-300-1", expired: false,
       size_in_bytes: bytes.length, digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
@@ -217,7 +218,7 @@ it("revokes success for a new source attempt without starting any tests", async 
 });
 
 it("keeps a prior base on its existing native certification gate", async () => {
-  const { input, checks, downloadZip } = fixture(false);
+  const { input, checks, downloadZip } = fixture({ adopted: false });
   await expect(runScenarioCompletionCommand(input)).resolves.toEqual({ kind: "legacy" });
   expect(checks).toEqual([]);
   expect(downloadZip).not.toHaveBeenCalled();
@@ -240,7 +241,7 @@ it("leaves the check blocking when a producer changes during archive verificatio
 });
 
 it("joins completed browser and local producers into the same exact-merge verdict", async () => {
-  const { input, localRun, checks, downloadZip } = fixture(true, true);
+  const { input, localRun, checks, downloadZip } = fixture({ protectedReplay: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success", counts: { selected: 2, passed: 2 } });
   expect(checks).toHaveLength(1);
@@ -249,7 +250,7 @@ it("joins completed browser and local producers into the same exact-merge verdic
 });
 
 it.each(["browser publication", "local run inventory"])("revokes prior success when the %s is unavailable", async source => {
-  const { input, localRun, checks, responses, candidate, publicationRoute, downloadZip } = fixture(true, true);
+  const { input, localRun, checks, responses, candidate, publicationRoute, downloadZip } = fixture({ protectedReplay: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success" });
   const missingRoute = source === "browser publication" ? publicationRoute :
@@ -264,7 +265,7 @@ it.each(["browser publication", "local run inventory"])("revokes prior success w
 });
 
 it("refuses stale receipt reads even when the initial and final live snapshots agree", async () => {
-  const { input, localRun, checks, check, publicationRoute } = fixture(true, true);
+  const { input, localRun, checks, check, publicationRoute } = fixture({ protectedReplay: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   const oldPublication = structuredClone(check);
   check.output.summary = "The current publication no longer proves this merge.";
@@ -277,10 +278,12 @@ it("refuses stale receipt reads even when the initial and final live snapshots a
 });
 
 it("refuses a moved merge ref before reading or executing candidate files", async () => {
-  const { input, candidate, git, checks } = fixture();
+  const { input, candidate, git, checks, downloadZip } = fixture();
   git("update-ref", "refs/pull/12/merge", candidate.headSha);
   await expect(runScenarioCompletionCommand(input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_CHANGED");
-  expect(checks).toEqual([]);
+  expect(checks).toEqual([expect.objectContaining({ head_sha: candidate.testedSha,
+    output: expect.objectContaining(REFUSED.output) })]);
+  expect(downloadZip).not.toHaveBeenCalled();
 });
 
 it("resolves admission from the live PR rather than trusting event identities", async () => {
@@ -302,7 +305,7 @@ it.each([
 });
 
 it("certifies a merge built on a newer main than the event's base, and names that base", async () => {
-  const { input, localRun, checks, candidate, eventBaseSha } = fixture(true, false, true);
+  const { input, localRun, checks, candidate, eventBaseSha } = fixture({ mainMoved: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   expect(candidate.baseSha).not.toBe(eventBaseSha);
   await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success" });
@@ -313,11 +316,7 @@ it("certifies a merge built on a newer main than the event's base, and names tha
 /** Replace the producer's published archive with one holding `raw`, correctly digested. */
 function republish(value: ReturnType<typeof fixture>, raw: string) {
   writeFileSync(path.join(value.scratchArchive, "scenario-evidence-1.json"), raw);
-  const filename = path.join(value.scratch, "republished.zip");
-  const zip = process.platform === "win32" ? "C:/Windows/System32/tar.exe" : "/usr/bin/zip";
-  execFileSync(zip, [process.platform === "win32" ? "-acf" : "-q", filename, "scenario-evidence-1.json"],
-    { cwd: value.scratchArchive, timeout: 5_000 });
-  const bytes = readFileSync(filename);
+  const bytes = zipOne(value.scratchArchive, "scenario-evidence-1.json", path.join(value.scratch, "republished.zip"));
   const artifact = value.responses.get("/actions/artifacts/99") as { digest: string; size_in_bytes: number };
   artifact.digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
   artifact.size_in_bytes = bytes.length;
@@ -325,7 +324,7 @@ function republish(value: ReturnType<typeof fixture>, raw: string) {
 }
 
 it("refuses evidence whose producer recorded another base than the one derived from the merge", async () => {
-  const value = fixture(true, false, true);
+  const value = fixture({ mainMoved: true });
   Object.assign(value.localRun, { status: "completed", conclusion: "success" });
   // The same tested merge, recorded with the stale base of the event.
   const stale = createLocalScenarioEvidence({ ...value.candidate, baseSha: value.eventBaseSha }, {
@@ -379,8 +378,11 @@ it("publishes a failed check on the tested merge when its base cannot be accepte
 });
 
 it.each([
-  ["a success already published for that merge", (tested: string) => ({ external_id: `scenario:12:${tested}`, conclusion: "success" })],
-  ["a check this controller did not write", () => ({ external_id: "a-job", conclusion: "failure" })],
+  ["a success already published for that merge",
+    (tested: string) => ({ external_id: `scenario:12:${tested}`, status: "completed", conclusion: "success" })],
+  ["a failure already published for that merge",
+    (tested: string) => ({ external_id: `scenario:12:${tested}`, status: "completed", conclusion: "failure" })],
+  ["a check this controller did not write", () => ({ external_id: "a-job", status: "in_progress", conclusion: null })],
 ])("leaves %s as it is", async (_name, existing) => {
   const value = fixture();
   const tested = offMain(value);
@@ -396,5 +398,112 @@ it("publishes the failed check on the head when there is no merge", async () => 
   value.responses.delete("/git/ref/pull/12/merge");
   const written = checksFor(value, value.candidate.headSha);
   await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("Unexpected fixture API route");
+  expect(written).toEqual([expect.objectContaining({ head_sha: value.candidate.headSha, conclusion: "failure" })]);
+});
+
+/** The next GET of one route fails, as a passing read error does. */
+function failOnce(value: ReturnType<typeof fixture>, route: string, after = 0) {
+  const served = value.request.getMockImplementation()!;
+  let seen = 0;
+  value.request.mockImplementation((method, requested, body) => {
+    if (method === "GET" && requested === route && seen++ === after) throw new Error("passing read error");
+    return served(method, requested, body);
+  });
+}
+
+it("certifies when main moved on after the controller started", async () => {
+  const value = fixture({ mainMoved: true });
+  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
+  value.git("checkout", "-q", "--detach", value.eventBaseSha);
+  value.input.env.GITHUB_WORKFLOW_SHA = value.eventBaseSha;
+  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "success" });
+});
+
+it.each([
+  ["the controller checkout is not the workflow commit", "SCENARIO_COMPLETION_CONTEXT_CHANGED",
+    (value: ReturnType<typeof fixture>) => { value.input.env.GITHUB_WORKFLOW_SHA = value.candidate.headSha; }],
+  ["the read before the first write fails", "passing read error",
+    (value: ReturnType<typeof fixture>) => failOnce(value, "/pulls/12", 1)],
+])("publishes the failed check when %s", async (_name, reason, arrange) => {
+  const value = fixture();
+  arrange(value);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow(reason);
+  expect(value.checks).toEqual([expect.objectContaining({ head_sha: value.candidate.testedSha,
+    output: expect.objectContaining(REFUSED.output) })]);
+});
+
+/** Another merge of the same head, as GitHub builds when the merge ref is rebuilt. */
+function rebuiltMerge(value: ReturnType<typeof fixture>, parents: string[]) {
+  const tree = value.git("rev-parse", `${value.candidate.baseSha}^{tree}`);
+  const tested = value.git("commit-tree", tree, ...parents.flatMap(parent => ["-p", parent]), "-m", "rebuilt merge");
+  value.responses.set("/git/ref/pull/12/merge", { ref: "refs/pull/12/merge", object: { type: "commit", sha: tested } });
+  value.responses.set(`/git/commits/${tested}`, { sha: tested, parents: parents.map(sha => ({ sha })) });
+  return tested;
+}
+
+it("writes nothing more when the merge is rebuilt after the first write", async () => {
+  const value = fixture();
+  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
+  const original = value.downloadZip.getMockImplementation()!;
+  let written: Record<string, unknown>[] = [];
+  value.downloadZip.mockImplementation(id => {
+    written = checksFor(value, rebuiltMerge(value, [value.candidate.baseSha, value.candidate.headSha]));
+    return original(id);
+  });
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_CHANGED");
+  expect(written).toEqual([]);
+});
+
+it("publishes on the head when the merge answer is of another head", async () => {
+  const value = fixture();
+  rebuiltMerge(value, [value.candidate.headSha, value.candidate.baseSha]);
+  const written = checksFor(value, value.candidate.headSha);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_INVALID");
+  expect(written).toEqual([expect.objectContaining({ head_sha: value.candidate.headSha, conclusion: "failure" })]);
+});
+
+it("does not write again after a write whose outcome is unknown", async () => {
+  const value = fixture();
+  const served = value.request.getMockImplementation()!;
+  value.request.mockImplementation((method, route, body) => {
+    if (method === "POST") throw new Error("lost response");
+    return served(method, route, body);
+  });
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
+  expect(value.request.mock.calls.filter(([method]) => method !== "GET")).toHaveLength(1);
+});
+
+it("keeps a completed verdict for the same merge when a later read fails", async () => {
+  const value = fixture();
+  Object.assign(value.localRun, { status: "completed", conclusion: "failure" });
+  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ code: "LOCAL_SCENARIOS_FAILED" });
+  const before = structuredClone(value.checks);
+  failOnce(value, "/git/ref/pull/12/merge");
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("passing read error");
+  expect(value.checks).toEqual(before);
+});
+
+it("replaces a check of its own that is not completed", async () => {
+  const value = fixture();
+  const tested = offMain(value);
+  const written = checksFor(value, tested, [{ id: 501, name: "pr-scenario-runner", head_sha: tested,
+    external_id: `scenario:12:${tested}`, app: { slug: "github-actions" }, status: "in_progress", conclusion: null }]);
+  const served = value.request.getMockImplementation()!;
+  value.request.mockImplementation((method, route, body) => {
+    if (method === "PATCH" && route === "/check-runs/501") return structuredClone(Object.assign(written[0], body));
+    return served(method, route, body);
+  });
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
+  expect(written).toEqual([expect.objectContaining({ ...REFUSED, output: expect.objectContaining(REFUSED.output) })]);
+});
+
+it.each([
+  ["ref name", { ref: "refs/pull/13/merge", type: "commit" }],
+  ["object type", { ref: "refs/pull/12/merge", type: "tag" }],
+])("publishes on the head when the merge answer has another %s", async (_name, answer) => {
+  const value = fixture();
+  value.responses.set("/git/ref/pull/12/merge", { ref: answer.ref, object: { type: answer.type, sha: value.candidate.testedSha } });
+  const written = checksFor(value, value.candidate.headSha);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_INVALID");
   expect(written).toEqual([expect.objectContaining({ head_sha: value.candidate.headSha, conclusion: "failure" })]);
 });
