@@ -170,6 +170,7 @@ import type * as customers from "../customers.js";
 import type * as dashboard from "../dashboard.js";
 import type * as dashboardExpenseSummary from "../dashboardExpenseSummary.js";
 import type * as dashboardLiquidity from "../dashboardLiquidity.js";
+import type * as dashboardShowroom from "../dashboardShowroom.js";
 import type * as dealCommissions from "../dealCommissions.js";
 import type * as dealListRow from "../dealListRow.js";
 import type * as dealNumberBackfill from "../dealNumberBackfill.js";
@@ -499,6 +500,7 @@ import type * as utils_financedSaleRecognition from "../utils/financedSaleRecogn
 import type * as utils_financialAuditProjection from "../utils/financialAuditProjection.js";
 import type * as utils_financialAuditWriter from "../utils/financialAuditWriter.js";
 import type * as utils_financialGuards from "../utils/financialGuards.js";
+import type * as utils_financierDisplay from "../utils/financierDisplay.js";
 import type * as utils_financierNameKey from "../utils/financierNameKey.js";
 import type * as utils_financingEconomics from "../utils/financingEconomics.js";
 import type * as utils_financingProvenance from "../utils/financingProvenance.js";
@@ -943,6 +945,7 @@ declare const fullApi: ApiFromModules<{
   dashboard: typeof dashboard;
   dashboardExpenseSummary: typeof dashboardExpenseSummary;
   dashboardLiquidity: typeof dashboardLiquidity;
+  dashboardShowroom: typeof dashboardShowroom;
   dealCommissions: typeof dealCommissions;
   dealListRow: typeof dealListRow;
   dealNumberBackfill: typeof dealNumberBackfill;
@@ -1272,6 +1275,7 @@ declare const fullApi: ApiFromModules<{
   "utils/financialAuditProjection": typeof utils_financialAuditProjection;
   "utils/financialAuditWriter": typeof utils_financialAuditWriter;
   "utils/financialGuards": typeof utils_financialGuards;
+  "utils/financierDisplay": typeof utils_financierDisplay;
   "utils/financierNameKey": typeof utils_financierNameKey;
   "utils/financingEconomics": typeof utils_financingEconomics;
   "utils/financingProvenance": typeof utils_financingProvenance;
