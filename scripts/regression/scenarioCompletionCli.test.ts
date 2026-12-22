@@ -312,8 +312,12 @@ it("certifies a merge built on a newer main than the event's base, and names tha
   expect(checks[0]).toMatchObject({ conclusion: "success", output: { text: expect.stringContaining(`Base ${candidate.baseSha};`) } });
 });
 
-/** Replace the producer's published archive with one holding `raw`, correctly digested. */
-function republish(value: ReturnType<typeof fixture>, raw: string) {
+/** Replace the producer's archive with a correctly digested one that records another identity. */
+function republish(value: ReturnType<typeof fixture>, recorded: { baseSha?: string; testedSha?: string }) {
+  const raw = createLocalScenarioEvidence({ ...value.candidate, ...recorded }, {
+    selection: selectForPr([record], ["package.json", "screen.ts"]), issues: [],
+    verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: [],
+  });
   writeFileSync(path.join(value.scratchArchive, "scenario-evidence-1.json"), raw);
   const bytes = zipOne(value.scratchArchive, "scenario-evidence-1.json", path.join(value.scratch, "republished.zip"));
   const artifact = value.responses.get("/actions/artifacts/99") as { digest: string; size_in_bytes: number };
@@ -326,11 +330,7 @@ it("refuses evidence whose producer recorded another base than the one derived f
   const value = fixture({ mainMoved: true });
   Object.assign(value.localRun, { status: "completed", conclusion: "success" });
   // The same tested merge, recorded with the stale base of the event.
-  const stale = createLocalScenarioEvidence({ ...value.candidate, baseSha: value.eventBaseSha }, {
-    selection: selectForPr([record], ["package.json", "screen.ts"]), issues: [],
-    verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: [],
-  });
-  republish(value, stale);
+  republish(value, { baseSha: value.eventBaseSha });
   await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "failure", code: "SCENARIO_EVIDENCE_INVALID" });
   expect(value.checks[0].conclusion).toBe("failure");
 });
@@ -366,9 +366,6 @@ it("refuses the evidence an honest producer recorded for an earlier merge", asyn
   Object.assign(value.localRun, { status: "completed", conclusion: "success" });
   const earlier = value.git("commit-tree", value.git("rev-parse", `${value.candidate.testedSha}^{tree}`),
     "-p", value.candidate.baseSha, "-p", value.candidate.headSha, "-m", "earlier merge");
-  republish(value, createLocalScenarioEvidence({ ...value.candidate, testedSha: earlier }, {
-    selection: selectForPr([record], ["package.json", "screen.ts"]), issues: [],
-    verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: [],
-  }));
+  republish(value, { testedSha: earlier });
   await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "failure", code: "SCENARIO_EVIDENCE_INVALID" });
 });

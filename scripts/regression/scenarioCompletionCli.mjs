@@ -7,7 +7,7 @@ import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { resolveScenarioCompletionContext } from "./scenarioCompletionContext.mjs";
 import { readScenarioCompletionCandidate, readScenarioCompletionState } from "./scenarioCompletionState.mjs";
 import { createScenarioCompletionApi } from "./scenarioCompletionTransport.mjs";
-import { PROTECTED_MAIN, readTestedBase } from "./scenarioTestedBase.mjs";
+import { readTestedBase } from "./scenarioTestedBase.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const POSITIVE_ID = /^[1-9][0-9]{0,14}$/u;
@@ -44,7 +44,10 @@ function testedBaseReader(root, prNumber) {
   };
 }
 
-/** The worktree is the protected base; candidate files remain unexecuted Git objects. */
+/**
+ * The worktree is the protected base; candidate files remain unexecuted Git objects. readTestedBase has
+ * proved that base is on main, which may have moved past the workflow commit.
+ */
 async function withBaseCheckout(root, candidate, workflowSha, operation) {
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), args, {
     cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
@@ -53,8 +56,6 @@ async function withBaseCheckout(root, candidate, workflowSha, operation) {
   if (git("rev-parse", "HEAD") !== workflowSha || git("rev-parse", "refs/autoflow/scenario-merge") !== candidate.testedSha) {
     throw new Error("SCENARIO_COMPLETION_CONTEXT_CHANGED");
   }
-  // Protected code only. Main may have moved past the workflow commit, so ask the main just fetched.
-  git("merge-base", "--is-ancestor", candidate.baseSha, PROTECTED_MAIN);
   try {
     git("cat-file", "-e", `${candidate.baseSha}:scripts/regression/scenarioCompletionCli.mjs`);
     git("cat-file", "-e", `${candidate.baseSha}:scripts/regression/scenarioCompletionCheckUrl.mjs`);

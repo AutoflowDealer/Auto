@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { assertLocalScenarioContext } from "./scenarioRegistrySource.mjs";
 import { localScenarioCandidate, readTestedBase } from "./scenarioTestedBase.mjs";
@@ -109,6 +109,18 @@ describe("the base of a tested merge", () => {
     expect(read("tested")).toBe(commits.newerMain);
   });
 
+  it("leaves Git's own error in the job log, since the refusal is only a code", () => {
+    const lonely = directory("tested-base-lonely-");
+    gitIn(lonely, "init", "--quiet");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() => read("tested", {}, lonely)).toThrow("SCENARIO_TESTED_BASE_INVALID");
+      expect(logged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stderr: expect.stringContaining("origin") }));
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("ignores a graft that would put an off-main parent on main", () => {
     const grafts = path.join(checkout, ".git", "info", "grafts");
     writeFileSync(grafts, `${commits.newerMain} ${commits.eventBase} ${commits.offMain}\n`);
@@ -116,6 +128,15 @@ describe("the base of a tested merge", () => {
       expect(() => read("baseOffMain")).toThrow("SCENARIO_TESTED_BASE_INVALID");
     } finally {
       rmSync(grafts);
+    }
+  });
+
+  it("ignores a replace ref that would put an off-main parent on main", () => {
+    gitIn(checkout, "replace", "--graft", commits.newerMain, commits.eventBase, commits.offMain);
+    try {
+      expect(() => read("baseOffMain")).toThrow("SCENARIO_TESTED_BASE_INVALID");
+    } finally {
+      gitIn(checkout, "replace", "--delete", commits.newerMain);
     }
   });
 

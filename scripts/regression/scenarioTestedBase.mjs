@@ -12,7 +12,7 @@ import { hostedReplayCandidate } from "./trustedBrowserSource.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 /** The main readTestedBase has just fetched. Only its fetch writes this: no event or pull request names it. */
-export const PROTECTED_MAIN = "refs/autoflow/scenario-main";
+const PROTECTED_MAIN = "refs/autoflow/scenario-main";
 
 /** Refuses on any doubt, a Git error included. */
 export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
@@ -32,7 +32,9 @@ export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
     git("merge-base", "--is-ancestor", base, PROTECTED_MAIN);
     git("merge-base", "--is-ancestor", eventBaseSha, base);
     return base;
-  } catch {
+  } catch (error) {
+    // The verdict stays a bare code. The job log keeps what Git said, or which rule refused.
+    console.error(error);
     throw refusal();
   }
 }
