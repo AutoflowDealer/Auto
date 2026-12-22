@@ -20,7 +20,7 @@ const MAX_REASONS = 5000;
 const MAX_REASON_LENGTH = 1000;
 const PR_NUMBER = /^[1-9][0-9]*$/;
 const COMMIT = /^[0-9a-f]{40}$/;
-const RECIPIENT_FILE =".github/pilot-role-evidence-recipient.json";
+const RECIPIENT_FILE = ".github/pilot-role-evidence-recipient.json";
 
 const entryAt = (file) => lstatSync(file, { throwIfNoEntry: false });
 
