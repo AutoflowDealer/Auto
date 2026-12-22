@@ -69,8 +69,12 @@ test("approval screen renders authorized queue or explicit role refusal", async 
   const { allowed, permissions, client, orgId } = await visit(page, baseURL, "approvals");
   if (allowed && permissions.includes("confirm:finance_disbursement")) {
     const pending = await client.query(api.depositRequests.listPending, { orgId });
+    await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
+    await expect(page.getByTestId("inbox-loading")).toHaveCount(0);
     // A queue tile reads "…" while loading and "—" after a failure: wait for numbers.
     const tiles = page.locator('button[aria-controls="approvals-list"]');
+    // No tiles would also mean "no tile is loading": approvers must have the deposit tile.
+    if (permissions.includes("approve:requests")) await expect(tiles.filter({ hasText: /^(Deposit|عربون)/ })).toBeVisible();
     await expect(tiles.locator("strong").filter({ hasText: /[…—]/ })).toHaveCount(0);
     await expect(page.getByTestId("pending-deposit-requests")).toHaveCount(pending.length);
     if (pending.length === 0 && permissions.includes("approve:requests")) {
@@ -78,7 +82,9 @@ test("approval screen renders authorized queue or explicit role refusal", async 
       await expect(tiles.filter({ hasText: /^(Deposit|عربون)\s*0$/ })).toBeVisible();
       const empty = page.getByRole("heading", { name: /^(No pending approvals|لا توجد موافقات معلقة)$/ });
       const others = page.getByTestId(/^(approval-card|cash-balance-approval-row|refund-approval-row|no-cost-row)$/);
-      await expect(empty.or(others.first())).toBeVisible();
+      // A first page can be empty with more to load: the screen then offers this instead of the heading.
+      const more = page.getByRole("button", { name: /^(Load More|تحميل المزيد) · (Credit refund|ردّ رصيد|Unpaid balance|رصيد متبقٍ|No-cost confirmation|تأكيد عدم وجود مصاريف)$/ });
+      await expect(empty.or(others.first()).or(more.first())).toBeVisible();
     } else if (pending.length === 0) await expect(page.getByTestId("pending-deposit-empty")).toBeVisible();
   }
   expect(errors).toEqual([]);
