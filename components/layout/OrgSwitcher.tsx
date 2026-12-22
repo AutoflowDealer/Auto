@@ -78,12 +78,13 @@ export function OrgSwitcher() {
           <Button
             variant="ghost"
             size="lg"
-            className="flex items-center gap-2 px-2 hover:bg-accent hover:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
+            aria-label={activeOrg?.name || t("Loading")}
+            className="h-11 shrink-0 gap-2.5 rounded-xl px-1 font-semibold hover:bg-(--shell-panel) hover:text-foreground data-[state=open]:bg-(--shell-panel) sm:px-2"
           >
-            <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shrink-0">
+            <div className="flex aspect-square size-[34px] shrink-0 items-center justify-center rounded-[10px] bg-(--shell-badge) font-bold text-white">
               {activeOrg?.name?.charAt(0).toUpperCase() || "A"}
             </div>
-            <div className="hidden sm:grid flex-1 text-start text-sm leading-tight max-w-[120px] md:max-w-[150px]">
+            <div className="hidden sm:grid md:max-lg:hidden flex-1 text-start text-sm leading-tight max-w-[150px]">
               <span className="truncate font-semibold">
                 {activeOrg?.name || t("Loading" as any)}
               </span>
@@ -93,7 +94,7 @@ export function OrgSwitcher() {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className="w-56 rounded-lg"
+          className="warm-shell w-56 rounded-xl"
           align="start"
           side="bottom"
           sideOffset={8}
@@ -133,7 +134,7 @@ export function OrgSwitcher() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <DialogContent>
+      <DialogContent className="warm-shell">
         <DialogHeader>
           <DialogTitle>{dialogType === "CREATE" ? t("CreateOrganization" as any) : t("RenameOrganization" as any)}</DialogTitle>
           <DialogDescription>

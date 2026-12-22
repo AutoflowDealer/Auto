@@ -7,7 +7,6 @@ import { TopNav } from "./TopNav";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
-import { settingsNavigation } from "@/lib/navigation";
 const state = vi.hoisted(() => ({ membership: {} as unknown, members: [] as Array<{
   _id: string; userId: string; userName: string; userEmail: string; roleName: string; isSystemOwnerRole: boolean;
 }> }));
@@ -46,16 +45,13 @@ test.each(["desktop", "mobile"] as const)("%s settings links follow qualified au
   state.membership = { roleName: "OWNER", isSystemOwnerRole: false, permissions: ["view:finance"] };
   const tree = mount();
   if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
-  for (const item of settingsNavigation.filter((entry) => entry.ownerOnly)) {
-    expect(document.querySelector(`a[href="/org-a${item.href}"]`)).toBeNull();
-  }
+  for (const href of ["/settings", "/settings/billing"]) expect(document.querySelector(`a[href="/org-a${href}"]`), href).toBeNull();
   tree.unmount();
   state.membership = { roleName: "Dealer principal", isSystemOwnerRole: true, permissions: ["view:finance"] };
   mount();
   if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
-  for (const item of settingsNavigation.filter((entry) => entry.ownerOnly)) {
-    expect(document.querySelector(`a[href="/org-a${item.href}"]`), item.href).not.toBeNull();
-  }
+  // The pages behind the entry are compared, role by role, in components/settings/SettingsDoors.test.tsx.
+  for (const href of ["/settings", "/settings/billing"]) expect(document.querySelector(`a[href="/org-a${href}"]`), href).not.toBeNull();
 });
 
 

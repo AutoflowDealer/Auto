@@ -1,8 +1,8 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Search, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { dictionaries, type TranslationKey } from "@/lib/i18n/dictionaries";
-import type { NavItem } from "@/lib/navigation";
+import { navLabelKey, type NavItem } from "@/lib/navigation";
 
 // Tatweel (U+0640) and the Arabic harakat U+064B to U+065F, listed one by one:
 // a regex class holding combining marks is flagged (typescript:S5868).
@@ -19,8 +19,11 @@ function matches(items: NavItem[], term: string) {
   const exact: NavItem[] = [];
   const partial: NavItem[] = [];
   for (const item of items) {
-    const key = item.name as TranslationKey;
-    const labels = [dictionaries.en[key], dictionaries.ar[key]];
+    // Both the menu wording and the page's own name, in both languages.
+    const labels = [item.name, navLabelKey(item)].flatMap((name) => {
+      const key = name as TranslationKey;
+      return [dictionaries.en[key], dictionaries.ar[key]];
+    });
     if (item.name === "Billing")
       labels.push(
         dictionaries.en.BillingManagePlan,
@@ -57,8 +60,7 @@ export function PageFinder({
   }
   return (
     <>
-      <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 ps-3 text-slate-300 focus-within:ring-2 focus-within:ring-teal-200">
-        <Search size={16} aria-hidden />
+      <div className="mb-2 flex items-center rounded-xl border border-input bg-(--shell-page) ps-3.5 focus-within:border-transparent focus-within:ring-2 focus-within:ring-ring">
         <input
           ref={field}
           data-page-finder=""
@@ -67,7 +69,7 @@ export function PageFinder({
           spellCheck={false}
           aria-label={t("NavFindPage")}
           placeholder={t("NavFindPage")}
-          className="min-h-11 min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-slate-300 md:text-sm [&::-webkit-search-cancel-button]:hidden"
+          className="min-h-11 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground placeholder:opacity-100 md:text-[15px] [&::-webkit-search-cancel-button]:hidden"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -87,7 +89,7 @@ export function PageFinder({
             type="button"
             aria-label={t("ClearSearch")}
             onClick={clear}
-            className="grid size-11 place-items-center rounded-lg focus-visible:ring-2 focus-visible:ring-teal-200"
+            className="grid size-11 place-items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X size={17} aria-hidden />
           </button>
@@ -96,13 +98,13 @@ export function PageFinder({
       <p
         role="status"
         className={
-          term && !results.length ? "p-3 text-sm text-slate-200" : "sr-only"
+          term && !results.length ? "p-3 text-[15px] text-muted-foreground" : "sr-only"
         }
       >
         {term &&
           (results.length
             ? t("NavMatches") + " " + results.length
-            : t("SearchNoResults"))}
+            : t("NavNoMatch"))}
       </p>
       {term ? (
         <ul ref={list} aria-label={t("NavMatches")}>

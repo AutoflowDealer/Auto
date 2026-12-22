@@ -533,3 +533,44 @@ body:has(.mobile-chat-bar) main {
   --show-cash-rule: #40332f;
   --show-cash-line: #75645c;
 }
+
+/* The side bar, phone drawer, top bar and Settings page (SCRUM-1209), in the
+   agreed deal page's warm colours. It re-points the app tokens inside its own
+   scope, so shared parts follow and every other page keeps its colours. */
+.warm-shell {
+  --shell-page: #ffffff;
+  --shell-panel: #faf6f3;
+  --shell-badge: #b4412c;
+  --background: var(--shell-page);
+  --foreground: #221d1b;
+  --card: var(--shell-page);
+  --card-foreground: var(--foreground);
+  --popover: var(--shell-page);
+  --popover-foreground: var(--foreground);
+  --muted: var(--shell-panel);
+  --muted-foreground: #6b605a;
+  --border: #e9dfd8;
+  --input: #c4b7ad;
+  --accent: #e9dfd8;
+  --accent-foreground: var(--foreground);
+  --primary: #b4412c;
+  --primary-foreground: #ffffff;
+  --destructive: var(--shell-badge);
+  --destructive-foreground: #ffffff;
+  --ring: #b4412c;
+  color: var(--foreground);
+  font-family: var(--font-cairo), Tahoma, sans-serif;
+}
+
+.dark .warm-shell {
+  --shell-page: #171311;
+  --shell-panel: #231c19;
+  --foreground: #f5ede8;
+  --muted-foreground: #bcaea5;
+  --border: #40352f;
+  --input: #75665c;
+  --accent: #40352f;
+  --primary: #f2937b;
+  --primary-foreground: #221d1b;
+  --ring: #f2937b;
+}
