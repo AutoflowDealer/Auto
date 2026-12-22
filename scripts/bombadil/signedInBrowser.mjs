@@ -229,6 +229,11 @@ export const realLauncherDeps = {
         timeout: 30_000,
       });
       const clerkUserId = await page.evaluate(() => window.Clerk?.user?.id ?? null);
+      // Bombadil takes over this tab, history included: clear it, or `back`
+      // returns to /api/health, a JSON page that is not part of the app. A
+      // failure throws, so the run does not start.
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Page.resetNavigationHistory");
       return { orgId, clerkUserId };
     } finally {
       await browser.close();

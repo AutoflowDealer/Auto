@@ -76,33 +76,48 @@ export function countStatesWhere(jsonLines, origin, predicate) {
   }).length;
 }
 
+/** The value of the spec extractor of that name in a state, if it recorded one. */
+function snapshotValue(state, name) {
+  return (state.metadata?.snapshots ?? []).find((s) => s.name === name)?.value;
+}
+
+/** Whether the page had had the time to render when this state was taken. */
+const isSettled = (state) => snapshotValue(state, "pageSettled") === true;
+
+/** The denial heading, counted only once the page had settled. */
+const showedDenial = (state) =>
+  isSettled(state) && snapshotValue(state, "deniedFacts")?.denied === true;
+
+/** The pathname of every settled on-origin state, one per state, in order. */
+export function settledStatePaths(jsonLines, origin) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).flatMap((state) => {
+    const url = webUrl(state);
+    return url?.origin === wanted && isSettled(state) ? [url.pathname] : [];
+  });
+}
+
 /**
- * On-origin states on a path satisfying `predicate` whose `deniedFacts` snapshot
- * (the spec's extractor of that name) says the denial heading was on screen.
- * A guard probe needs at least one, or its property never looked at a denial.
+ * On-origin states on a path satisfying `predicate` that showed the denial
+ * heading once settled. A guard probe needs at least one, or its property never
+ * looked at a denial.
  */
 export function countDeniedStates(jsonLines, origin, predicate) {
   const wanted = new URL(origin).origin;
   return parseStates(jsonLines).filter((state) => {
     const url = webUrl(state);
     if (url?.origin !== wanted || !predicate(url.pathname)) return false;
-    const snapshot = (state.metadata?.snapshots ?? []).find(
-      (s) => s.name === "deniedFacts",
-    );
-    return snapshot?.value?.denied === true;
+    return showedDenial(state);
   }).length;
 }
 
-/** Distinct on-origin pathnames where the `deniedFacts` snapshot saw the denial. */
+/** Distinct on-origin pathnames where a settled state showed the denial. */
 export function deniedPaths(jsonLines, origin) {
   const wanted = new URL(origin).origin;
   const paths = new Set();
   for (const state of parseStates(jsonLines)) {
     const url = webUrl(state);
-    const snapshot = (state.metadata?.snapshots ?? []).find(
-      (s) => s.name === "deniedFacts",
-    );
-    if (url?.origin === wanted && snapshot?.value?.denied === true) {
+    if (url?.origin === wanted && showedDenial(state)) {
       paths.add(url.pathname);
     }
   }
@@ -119,10 +134,8 @@ export function countDealStates(jsonLines, origin, predicate, test) {
   return parseStates(jsonLines).filter((state) => {
     const url = webUrl(state);
     if (url?.origin !== wanted || !predicate(url.pathname)) return false;
-    const snapshot = (state.metadata?.snapshots ?? []).find(
-      (s) => s.name === "dealFacts",
-    );
-    return snapshot?.value !== undefined && snapshot.value !== null && test(snapshot.value);
+    const facts = snapshotValue(state, "dealFacts");
+    return facts !== undefined && facts !== null && test(facts);
   }).length;
 }
 

@@ -10,6 +10,10 @@ The notes below were moved from the original pin table. They record historical s
 
 The refusals `executeRegisterVehicleHandover` makes moved from `handover.ts` into two ordered generators in `convex/domains/deal/handoverRefusals.ts`, which is pinned so the moved decisions stay covered. Order, error values and reads are unchanged; the economics stamp check stays in `handover.ts`. Previous postimage: handover.ts 14836 bytes, sha256 1fc8ac74260cf29e7365708d0e5de8fa6e59b30c683deeb50b290e35d5b5977f. Both pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
 
+## SCRUM-1206 first-payment capacity entry yields only its refusal
+
+`handoverRefusals.ts` changes in one entry: the deposit-history read and the capacity check run as one check, `FIRST_PAYMENT_CAPACITY` is yielded only for the `DEPOSIT_HANDOVER_BALANCE` refusal, and anything else is thrown unchanged. The command throws the same error at the same point. Previous postimage: 8568 bytes, sha256 fff4b5ae844be5fc6c22f0b63d0743742032d0292948823f869e92c8182afd80. Renewed: 9114 bytes, sha256 8dce668cce771f1d99a480115e48b4ec0e368c16d81436e3b753ced3896ec041, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1191 financier display moved out of the applications list
 
 `applicationReads.ts` changes in one place: the derivation of `companyName` and `companyLabelKey` moved, unchanged, to `convex/utils/financierDisplay.ts`, so that `applications.list` and the showroom dashboard read one rule. The list serves the same fields; no permission, projection or money path changes. Previous postimage: 13798 bytes, sha256 fac1c6b1edb802db510c8226ec828737bda7e479343c8421a4f34b74860b947b. Renewed: 11092 bytes, sha256 2df58696cc5318afa4a1d7e674476e3ebc5ceb515b7082c2298caa6064ecd968, recomputed from the LF-normalized source. Independent certification is required on the exact renewed revision.
@@ -938,4 +942,12 @@ The owner directed this change in Jira SCRUM-1067 (ruling 2026-11-30, comment 26
 // readback in expense reconciliation. Recheck this postimage on the
 // exact candidate with the existing independent review seats.
 // Previous postimage: 18635 bytes, sha256 b02d35ea76b40397707a53d0042da52dd70ce55818c7203c5c3e522278254a60.
+~~~~
+
+## convex/domains/deal/financeReceipt.ts
+
+~~~~text
+// SCRUM-31 RENEWAL 2026-12-22: the disbursement-confirmed manager notice no longer passes the amount (its recipients
+// need not hold view:finance). No posting, guard or write changed. Recheck on the exact candidate with the review seats.
+// Previous postimage: 16885 bytes, sha256 47b990fba7f2c4232d98c85c3686dbb2cabddaf18b4a802bfe1cc165fbe17cfd.
 ~~~~

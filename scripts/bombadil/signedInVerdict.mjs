@@ -3,9 +3,11 @@
 // FAIL / CANNOT_RUN / PASS words, no skip path, FAIL wins over CANNOT_RUN, except
 // that a run that never was signed in is CANNOT_RUN because nothing it saw counts.
 import {
+  DEAL_KINDS,
   MONEY_RULES,
   coverageProblems,
   entryPointsFor,
+  exactRouteOf,
   expectsNetProfitFigure,
   isSignedInRole,
   roleHolds,
@@ -19,8 +21,8 @@ import {
 } from "../../playwright/fixtures/screenAuditRoutes.ts";
 import { LOOPBACK_HOSTS, decideVerdict } from "./verdict.mjs";
 
-/** About six minutes of exploration per role, split across its entry points. */
-export const SIGNED_IN_TIME_LIMIT = "6m";
+/** About eight minutes of exploration per role, split across its entry points. */
+export const SIGNED_IN_TIME_LIMIT = "8m";
 
 /**
  * Why a remote debugger address may not be used, or null. It must be a plain
@@ -96,6 +98,48 @@ export function parseSeatClerkId(text) {
   };
 }
 
+/**
+ * Whether the deal names a sale and its page is exactly that sale's deal page.
+ * Both seeded deals are completed sales: a finalized application's own page only
+ * redirects there.
+ */
+function isSeededSalePage(deal, orgId) {
+  const saleId = deal?.saleId;
+  return (
+    typeof saleId === "string" &&
+    /^[A-Za-z0-9_-]+$/.test(saleId) &&
+    deal.path === `/${orgId}/sales/${saleId}/deal`
+  );
+}
+
+/**
+ * The two deal pages out of the file scripts/e2eDealSeed.mjs wrote, for the
+ * attested organisation only. Returns { cash, financed } or { error }; the error
+ * never repeats what the file holds.
+ */
+export function parseDeals(text, orgId) {
+  let data;
+  try {
+    data = JSON.parse(String(text));
+  } catch {
+    return { error: "deals file is missing or not valid JSON" };
+  }
+  if (data?.orgId !== orgId) {
+    return { error: "deals file is for another organisation than the attested one" };
+  }
+  const pages = {};
+  for (const kind of DEAL_KINDS) {
+    if (!isSeededSalePage(data[kind], orgId)) {
+      return { error: `deals file has no sale deal page for the ${kind} deal` };
+    }
+    pages[kind] = data[kind].path;
+  }
+  if (pages.cash === pages.financed) {
+    return { error: "deals file names one sale for both deals" };
+  }
+  return pages;
+}
+
 // Credentials and seat identities that can appear in a URL, a header, a cookie
 // dump or a log line of a signed-in run. Clerk suffixes its cookie names
 // (__session_AbC), and the `=` may arrive URL-encoded.
@@ -123,7 +167,7 @@ export function redactSensitive(text) {
 }
 
 // Fields that hold a page address: a query or a hash can carry a session.
-const PATH_FIELDS = new Set(["path", "paths", "firstPath", "deniedPaths"]);
+const PATH_FIELDS = new Set(["path", "paths", "settledPaths", "firstPath", "deniedPaths"]);
 
 /**
  * The verdict as it may be published (the repository is public): every string
@@ -198,9 +242,9 @@ function unobservedDenials(role, orgId, entries) {
   const seen = new Set(
     entries
       .flatMap((e) => e.deniedPaths ?? [])
-      .map((p) => [routeOf(p, orgId), p.split("/").filter(Boolean).slice(1).join("/")])
-      .filter(([route, rest]) => route === rest)
-      .map(([route]) => auditDestination(route, role)),
+      .map((p) => exactRouteOf(p, orgId))
+      .filter((route) => route !== null)
+      .map((route) => auditDestination(route, role)),
   );
   const denied = SCREEN_AUDIT_ROUTES.filter((route) => !roleMayOpen(role, route)).map(
     (route) => auditDestination(route, role),
@@ -208,6 +252,42 @@ function unobservedDenials(role, orgId, entries) {
   return [...new Set(denied)]
     .filter((route) => !seen.has(route))
     .map((route) => `roleRespectsRouteGuards on ${route}: its denial was never observed`);
+}
+
+/** Tells a figure that was still loading from one that really was not shown. */
+function loadedStates(loaded, loading = 0) {
+  return `${loaded - loading} loaded states ready, ${loading} still loading`;
+}
+
+/** Why one seeded deal was not really looked at, or nothing. */
+function dealProblem(role, entries, kind) {
+  const slug = `deal-${kind}`;
+  const entry = entries.find((e) => e.slug === slug);
+  if ((entry?.ownLoadedStates ?? 0) === 0) return [`${slug}: its deal page was never seen loaded`];
+  if (expectsNetProfitFigure(role) && (entry.ownNetProfitStates ?? 0) === 0) {
+    const states = loadedStates(entry.ownLoadedStates, entry.ownLoadingStates);
+    return [`${slug}: its deal page never showed a net profit figure (${states})`];
+  }
+  return [];
+}
+
+/**
+ * The money properties only look at a deal workspace. A role that may open deals
+ * must have seen one at all, and each of the two seeded ones on its own page.
+ */
+function moneyProblems(role, entries, totals) {
+  if (!roleMayOpen(role, "deals")) return [];
+  const problems = [];
+  if (totals.dealLoadedStates === 0) {
+    problems.push(
+      `money properties never evaluated: no loaded deal workspace was seen (${totals.dealWorkspaceStates} deal URL states)`,
+    );
+  } else if (expectsNetProfitFigure(role) && totals.netProfitFigureStates === 0) {
+    problems.push(
+      `money properties never evaluated: the loaded deal workspace never showed a net profit figure (${loadedStates(totals.dealLoadedStates, totals.dealLoadingStates)})`,
+    );
+  }
+  return [...problems, ...DEAL_KINDS.flatMap((kind) => dealProblem(role, entries, kind))];
 }
 
 /**
@@ -266,7 +346,8 @@ export function decideSignedInVerdict(input) {
     });
   }
 
-  const paths = entries.flatMap((e) => e.paths ?? []);
+  // Only a screen that had time to render counts as reached.
+  const paths = entries.flatMap((e) => e.settledPaths ?? []);
   const reachedRoutes = [
     ...new Set(paths.map((p) => routeOf(p, orgId)).filter((r) => r !== null)),
   ].sort((a, b) => a.localeCompare(b));
@@ -277,6 +358,7 @@ export function decideSignedInVerdict(input) {
   const dealWorkspaceStates = total("dealWorkspaceStates");
   const dealLoadedStates = total("dealLoadedStates");
   const netProfitFigureStates = total("netProfitFigureStates");
+  const dealLoadingStates = total("dealLoadingStates");
   const notExercised = [
     ...notExercisedProperties(role, orgId, dealLoadedStates),
     ...unobservedDenials(role, orgId, entries),
@@ -287,17 +369,24 @@ export function decideSignedInVerdict(input) {
     dealWorkspaceStates,
     dealLoadedStates,
     netProfitFigureStates,
+    dealLoadingStates,
     notExercised,
   };
 
-  const coverage = coverageProblems(role, orgId, paths);
+  // A seeded deal page is opened by the runner, so it shows nothing about which
+  // screens the role reached.
+  const coverage = coverageProblems(
+    role,
+    orgId,
+    entries.filter((e) => !e.deal).flatMap((e) => e.settledPaths ?? []),
+  );
   // A denied-route probe that never stayed on its route proves nothing about the guard.
   const probeProblems = entries
     .filter((e) => e.probe)
     .filter(
       (e) =>
-        !(e.paths ?? []).some(
-          (p) => routeOf(p, orgId) === routeOf(e.path, orgId),
+        !(e.settledPaths ?? []).some(
+          (p) => exactRouteOf(p, orgId) === routeOf(e.path, orgId),
         ),
     )
     .map((e) => `${e.slug}: the probe never stayed on its denied route`);
@@ -305,26 +394,16 @@ export function decideSignedInVerdict(input) {
   const unseenDenials = entries
     .filter((e) => e.probe && (e.deniedStates ?? 0) === 0)
     .map((e) => `${e.slug}: the denial heading was never seen`);
-  // The money properties only look at a deal workspace. A role that may open
-  // deals and never reached one has had them evaluated on nothing.
-  const moneyNeverEvaluated = [];
-  if (roleMayOpen(role, "deals")) {
-    if (dealLoadedStates === 0) {
-      moneyNeverEvaluated.push(
-        `money properties never evaluated: no loaded deal workspace was seen (${dealWorkspaceStates} deal URL states; e2ePreviewBootstrap seeds no deal)`,
-      );
-    } else if (expectsNetProfitFigure(role) && netProfitFigureStates === 0) {
-      moneyNeverEvaluated.push(
-        "money properties never evaluated: the loaded deal workspace never showed a net profit figure",
-      );
-    }
-  }
+  const unsettled = entries
+    .filter((e) => (e.settledStates ?? 0) === 0)
+    .map((e) => `${e.slug}: no settled state, so no screen had time to render`);
   const extraProblems = [
     ...signedOut,
+    ...unsettled,
     ...coverage,
     ...probeProblems,
     ...unseenDenials,
-    ...moneyNeverEvaluated,
+    ...moneyProblems(role, entries, extra),
   ];
 
   if (base.verdict === "FAIL") {

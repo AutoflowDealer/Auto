@@ -173,9 +173,9 @@ export const EXTERNAL_CLOSURE: readonly ClosurePin[] = [
     "hashes": [
       "445b8a1c71c64684b9b0a9775c8ad0e6f5246dc7d0b7ce27b7585894a6b67a54",
       "651c4a14147ff7c44219633838e55baf1515bf09cb61cc615a7a62ad01894050",
-      "32703a31ffca39c3a9e82762509c8d464c160f8089c7f25823e8a4f9e90136b2"
+      "7ec87b93539961fbe24f07574e33e9f04a9f42e87d65d07ddee5bfc0b50bc701"
     ],
-    "textHash": "5e9fcb434970b528d7a38093f1da5f05d15c7d516812e043f7f6507fa9ae0b90"
+    "textHash": "a78a0415e62e22c852aad25ececba471af62f7e6d595f971bc8621a1da69af1c"
   },
   {
     "file": "convex/utils/tenancy.test.ts",

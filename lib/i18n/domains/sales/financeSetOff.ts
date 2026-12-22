@@ -2,6 +2,10 @@ import { defineBilingualMessages } from "../../defineBilingualMessages";
 
 export const financeSetOffMessages = defineBilingualMessages({
   // SCRUM-1068: settling the finance-company forward by set-off (convex/utils/financeSetOffMessages.ts).
+  ServerError_DEAL_EXIT_SET_OFF_PENDING: [
+    "A set-off request is waiting for approval on this deal. Approve, reject or withdraw the request first, then cancel or unwind the deal. Nothing has been changed.",
+    "يوجد طلب مقاصة في انتظار الموافقة على هذه الصفقة. وافق على الطلب أو ارفضه أو اسحبه أولاً، ثم ألغِ الصفقة أو تراجع عنها. لم يتم تغيير أي شيء.",
+  ],
   ServerError_FORWARD_SET_OFF_NOT_CLOSED: [
     "A payment to the finance company can be settled by set-off only on a closed financed deal. Nothing has been changed.",
     "لا يمكن تسوية الدفعة المستحقة لشركة التمويل بالمقاصة إلا في صفقة تمويل مغلقة. لم يتم تغيير أي شيء.",

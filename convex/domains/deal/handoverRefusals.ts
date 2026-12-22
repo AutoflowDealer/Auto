@@ -2,7 +2,8 @@
  * Every refusal `registerVehicleHandover` makes from recorded state, in the order it makes them (SCRUM-1206). The
  * command takes the first entry and throws its error; a generator stops there, so a refused command reads nothing
  * further. A reader that keeps going gets the later entries, but a check that only makes sense once an earlier one
- * has passed is not run when that one refused.
+ * has passed is not run when that one refused. Only refusals are yielded: evidence that cannot be read is thrown, so
+ * the command fails there as it always did and a reader knows the check was not answered.
  *
  * The two groups are separate because the command checks the economics stamp between them, and the second is
  * meaningful only when the first is empty.
@@ -21,7 +22,7 @@ import {
   quoteUsesFinanceProofBudget,
   readQuoteDepositHistoryForIntake,
 } from "../../utils/depositRequestGuards";
-import { type AppErrorData } from "../../utils/errors";
+import { AppErrorCode, type AppErrorData } from "../../utils/errors";
 import { closingRefusalError } from "../../utils/financedSaleRecognition";
 import { firstPaymentRefusal, readFirstPaymentEvidence } from "../../utils/firstPaymentEvidence";
 import { assertSupportedDenomination, denominationOf } from "../../utils/money";
@@ -110,17 +111,22 @@ export async function* handoverMoneyRefusals(
   if (firstPayment.status === "NOT_APPLICABLE" && hasApprovedQuoteFirstPaymentTerms(app) &&
     app.customerFirstPaymentMinor !== 0) {
     const quote = await requireOwnedRow(ctx, orgId, "quotes", app.quoteId);
-    const depositRows = await readQuoteDepositHistoryForIntake(ctx, {
-      quoteId: app.quoteId,
-      newReceiptCount: 0,
-      usesFinanceProofBudget: quoteUsesFinanceProofBudget(quote),
-    });
-    const capacity = await refusalError(() =>
-      assertQuoteFirstPaymentCapacity(ctx, {
+    const capacity = await refusalError(async () => {
+      const depositRows = await readQuoteDepositHistoryForIntake(ctx, {
+        quoteId: app.quoteId,
+        newReceiptCount: 0,
+        usesFinanceProofBudget: quoteUsesFinanceProofBudget(quote),
+      });
+      await assertQuoteFirstPaymentCapacity(ctx, {
         application: app, currency, additionalMinor: 0, depositRows, knownProof: firstPayment,
-      }),
-    );
+      });
+    });
     if (capacity) {
+      // The same two calls also fail when they cannot read their evidence, which is not a refusal to hand over.
+      const { data } = capacity;
+      const isBalanceRefusal = typeof data === "object" && data !== null && "code" in data &&
+        data.code === AppErrorCode.DEPOSIT_HANDOVER_BALANCE;
+      if (!isBalanceRefusal) throw capacity;
       firstPaymentRefused = true;
       yield { code: "FIRST_PAYMENT_CAPACITY", error: capacity };
     }

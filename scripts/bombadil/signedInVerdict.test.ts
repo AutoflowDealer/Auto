@@ -1,13 +1,10 @@
-// SCRUM-1177: the pure verdict and parsing rules of the signed-in runner
-// (signedInVerdict.mjs), without any process, browser or file.
+// SCRUM-1177: the pure verdict rules of the signed-in runner
+// (signedInVerdict.mjs), without any process, browser or file. Its parsers are in
+// signedInParsers.test.ts.
 import { describe, expect, it } from "vitest";
-import { approverSeatClerkIdJson } from "./resolveSeatClerkId.mjs";
 import {
-  debuggerRefusal,
   decideSignedInVerdict as decideUntyped,
-  parseAttestation,
-  parseSeatClerkId,
-  redactSensitive,
+  publishableVerdict,
 } from "./signedInVerdict.mjs";
 
 const ORG = "k17abc";
@@ -32,6 +29,9 @@ const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => 
   states: 40,
   offOriginStates: 0,
   paths: [p],
+  settledStates: 30,
+  // A test that moves `paths` moves what settled with it, unless it says otherwise.
+  settledPaths: (extra.paths as string[] | undefined) ?? [p],
   violations: [],
   firstPath: p,
   dealWorkspaceStates: 5,
@@ -40,6 +40,20 @@ const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => 
   deniedStates: 0,
   ...extra,
 });
+const DEAL_PAGES = {
+  cash: `/${ORG}/sales/cash1/deal`,
+  financed: `/${ORG}/sales/s2/deal`,
+};
+/** A seeded deal's own entry. It adds nothing to the run totals the older tests count. */
+const dealEntry = (kind: "cash" | "financed") =>
+  entry(`deal-${kind}`, DEAL_PAGES[kind], {
+    deal: true,
+    dealWorkspaceStates: 0,
+    dealLoadedStates: 0,
+    netProfitFigureStates: 0,
+    ownLoadedStates: 3,
+    ownNetProfitStates: 3,
+  });
 const healthy = (role: string, paths: string[]) => ({
   role,
   orgId: ORG,
@@ -47,7 +61,10 @@ const healthy = (role: string, paths: string[]) => ({
   arch: "x64",
   hostname: "localhost",
   healthStatus: 200,
-  entries: paths.map((p, i) => entry(`e${i}`, `/${ORG}/${p}`)),
+  entries: [
+    ...paths.map((p, i) => entry(`e${i}`, `/${ORG}/${p}`)),
+    ...(role === "RECEPTION" ? [] : [dealEntry("cash"), dealEntry("financed")]),
+  ],
 });
 
 describe("decideSignedInVerdict", () => {
@@ -55,7 +72,8 @@ describe("decideSignedInVerdict", () => {
     const v = decide(healthy("OWNER", ["deals", "accounting"]));
     expect(v.verdict).toBe("PASS");
     expect(v.role).toBe("OWNER");
-    expect(v.reachedRoutes).toEqual(["accounting", "deals"]);
+    // The two seeded deal pages are reached routes too.
+    expect(v.reachedRoutes).toEqual(["accounting", "deals", "sales"]);
     expect(v.reason).toContain("loaded deal workspace states 10");
   });
 
@@ -139,7 +157,7 @@ describe("decideSignedInVerdict", () => {
     const input = healthy("MANAGER", ["deals"]);
     input.entries = input.entries.map((e) => ({
       ...e,
-      dealWorkspaceStates: 30,
+      dealWorkspaceStates: 10,
       dealLoadedStates: 0,
       netProfitFigureStates: 0,
     }));
@@ -222,84 +240,6 @@ describe("decideSignedInVerdict", () => {
   it("refuses a production host", () => {
     const v = decide({ ...healthy("OWNER", ["deals"]), hostname: "app.autoflowdealer.com" });
     expect(v.verdict).toBe("CANNOT_RUN");
-  });
-});
-
-describe("debuggerRefusal", () => {
-  it("accepts only a plain loopback http address with a port", () => {
-    expect(debuggerRefusal("http://127.0.0.1:9222")).toBeNull();
-    expect(debuggerRefusal("http://localhost:9222")).toBeNull();
-    for (const bad of [
-      "http://0.0.0.0:9222",
-      "http://10.0.0.5:9222",
-      "https://127.0.0.1:9222",
-      "http://127.0.0.1",
-      "http://127.0.0.1:9222/json",
-      "http://u:p@127.0.0.1:9222",
-      "nonsense",
-    ]) {
-      expect(debuggerRefusal(bad), bad).not.toBeNull();
-    }
-  });
-});
-
-describe("parseAttestation", () => {
-  const body = (role: string) =>
-    JSON.stringify({ orgId: ORG, approver: { roleName: role } }, null, 2);
-  it("returns the organisation of a seat that holds the role, ignoring CLI noise", () => {
-    expect(parseAttestation(`noise\n${body("SALES")}\nmore`, "SALES")).toEqual({
-      orgId: ORG,
-    });
-  });
-  it("refuses a seat in another role, no JSON, bad JSON and a missing org", () => {
-    expect(parseAttestation(body("OWNER"), "SALES").error).toContain("not SALES");
-    expect(parseAttestation("nothing", "SALES").error).toContain("no JSON");
-    expect(parseAttestation("{ nope }", "SALES").error).toContain("not valid");
-    expect(
-      parseAttestation(JSON.stringify({ approver: { roleName: "SALES" } }), "SALES")
-        .error,
-    ).toContain("no orgId");
-  });
-});
-
-describe("redactSensitive", () => {
-  it("removes session parameters, bearer tokens and JWTs", () => {
-    const text =
-      "GET /x?__clerk_db_jwt=abc123&a=1 __session=eyJhbGciOi.payload.sig Bearer abc.def-ghi token=zzz";
-    const out = redactSensitive(text);
-    expect(out).not.toMatch(/abc123|payload|abc\.def|zzz/);
-    expect(out).toContain("__clerk_db_jwt=REDACTED");
-    expect(out).toContain("a=1");
-    expect(out).toContain("Bearer REDACTED");
-  });
-  it("leaves ordinary text alone", () => {
-    expect(redactSensitive("Clicking <a> Reports")).toBe("Clicking <a> Reports");
-  });
-});
-
-// SCRUM-1177: the repository is public, so nothing a signed-in run publishes may
-// carry a session credential or a seat identity. All values here are fake.
-describe("redactSensitive on published text", () => {
-  it.each([
-    ["a suffixed dev browser cookie", "__clerk_db_jwt_AbC=dvb_123456789abcdef", "123456789abcdef"],
-    ["a suffixed session cookie", "__session_AbC=opaque12345", "opaque12345"],
-    ["a bare dev browser value in JSON", '"value":"dvb_123456789abcdef"', "123456789abcdef"],
-    ["a URL-encoded equals sign", "next=%2Fx%3F__session%3Dabcdef", "abcdef"],
-    ["an email address", "signed in as person@example.com today", "person@"],
-    ["a URL-encoded email address", "?email_address=person%40example.com", "person%40"],
-    ["a masked email address", "lookup for pe****@example.com failed", "@example.com"],
-  ])("removes %s", (_name, text, secret) => {
-    const out = redactSensitive(text);
-    expect(out).not.toContain(secret);
-    expect(out).toContain("REDACTED");
-  });
-
-  it.each([
-    "session_count=3 and __sessionStorage is empty",
-    "the dvb_ prefix marks a dev browser value",
-    "pnpm@11.13.0 and @antithesishq/bombadil",
-  ])("keeps %s readable", (text) => {
-    expect(redactSensitive(text)).toBe(text);
   });
 });
 
@@ -412,42 +352,122 @@ describe("denied routes that were never seen", () => {
   });
 });
 
-describe("resolveSeatClerkId", () => {
-  it("prints the approver id and the Clerk frontend origin, and never the secret key or the email", async () => {
-    const key = `pk_test_${Buffer.from("good-cat-12.clerk.accounts.dev$").toString("base64")}`;
-    const text = await approverSeatClerkIdJson(
-      {
-        E2E_APPROVER_USER: "approver@example.test",
-        CLERK_SECRET_KEY: "sk_test_SECRET",
-        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: key,
-      },
-      async ({ email, secretKey }: { email: string; secretKey?: string }) => {
-        expect(email).toBe("approver@example.test");
-        expect(secretKey).toBe("sk_test_SECRET");
-        return "user_2abC";
-      },
-    );
-    expect(JSON.parse(text)).toEqual({
-      approverClerkUserId: "user_2abC",
-      clerkOrigin: "https://good-cat-12.clerk.accounts.dev",
-    });
-    expect(text).not.toContain("SECRET");
-    expect(text).not.toContain("example.test");
-    await expect(approverSeatClerkIdJson({}, async () => "x")).rejects.toThrow(/E2E_APPROVER_USER/);
-  });
+// SCRUM-1178: each seeded deal must have been seen on its own page.
+describe("publishableVerdict", () => {
+  it.each(["path", "paths", "settledPaths", "deniedPaths", "firstPath"])(
+    "cuts the query and hash off %s",
+    (field) => {
+      const value = `/${ORG}/sales?tab=private#frag`;
+      expect(publishableVerdict({ [field]: [value] })).toEqual({ [field]: [`/${ORG}/sales`] });
+    },
+  );
 });
 
-describe("parseSeatClerkId", () => {
-  it("returns the approver Clerk id and the Clerk origin, and refuses anything else", () => {
-    expect(
-      parseSeatClerkId(JSON.stringify({ approverClerkUserId: "user_2abC", clerkOrigin: "https://a.b.dev" })),
-    ).toEqual({ approverClerkUserId: "user_2abC", clerkOrigin: "https://a.b.dev" });
-    expect(parseSeatClerkId('{"approverClerkUserId":"user_1"}')).toEqual({
-      approverClerkUserId: "user_1",
-      clerkOrigin: null,
+describe("the seeded deal entries", () => {
+  it("is CANNOT_RUN, naming the entry, when no state of an entry was settled", () => {
+    const input = healthy("SALES", ["sales", "leads"]);
+    input.entries[1] = entry("e1", `/${ORG}/leads`, { settledStates: 0, settledPaths: [] });
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.problems).toEqual(["e1: no settled state, so no screen had time to render"]);
+  });
+
+  it("does not count a required screen that was visited but never settled", () => {
+    const input = healthy("SALES", ["leads"]);
+    input.entries[0] = entry("e0", `/${ORG}/leads`, {
+      paths: [`/${ORG}/leads`, `/${ORG}/sales`],
+      settledPaths: [`/${ORG}/leads`],
     });
-    for (const bad of ["", "{", "{}", '{"approverClerkUserId":"x y"}', '{"approverClerkUserId":5}']) {
-      expect(parseSeatClerkId(bad), bad).toHaveProperty("error");
-    }
+    // The seeded deal pages settle but never count towards the required screens.
+    const v = decide(input);
+    expect(v.reason).toContain("required screen never reached: sales or deals");
+    expect(v.reachedRoutes).not.toContain("deals");
+  });
+
+  it("does not credit a probe whose route was only passed through unsettled", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+        settledPaths: [`/${ORG}/sales`],
+      }),
+    );
+    expect(decide(input).reason).toContain("denied-accounting: the probe never stayed");
+  });
+
+  const changed = (role: string, paths: string[], kind: "cash" | "financed", extra: Record<string, unknown>) => {
+    const input = healthy(role, paths);
+    input.entries = input.entries.map((e) => (e.slug === `deal-${kind}` ? { ...e, ...extra } : e));
+    return decide(input);
+  };
+
+  it.each(["cash", "financed"] as const)("is CANNOT_RUN when the %s deal page was never seen loaded", (kind) => {
+    const v = changed("MANAGER", ["deals"], kind, { ownLoadedStates: 0, dealLoadedStates: 9 });
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.problems).toEqual([`deal-${kind}: its deal page was never seen loaded`]);
+  });
+
+  it.each(["cash", "financed"] as const)("requires the net profit figure on the %s deal for a finance role", (kind) => {
+    const v = changed("OWNER", ["deals", "accounting"], kind, { ownNetProfitStates: 0 });
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.problems).toEqual([
+      `deal-${kind}: its deal page never showed a net profit figure (3 loaded states ready, 0 still loading)`,
+    ]);
+    expect(changed("MANAGER", ["deals"], kind, { ownNetProfitStates: 0 }).verdict).toBe("PASS");
+  });
+
+  it("says whether a missing figure was never ready or really withheld", () => {
+    const v = changed("OWNER", ["deals", "accounting"], "financed", {
+      ownLoadedStates: 7,
+      ownLoadingStates: 5,
+      ownNetProfitStates: 0,
+    });
+    expect(v.problems).toEqual([
+      "deal-financed: its deal page never showed a net profit figure (2 loaded states ready, 5 still loading)",
+    ]);
+    const input = healthy("OWNER", ["deals", "accounting"]);
+    input.entries = input.entries.map((e) => ({
+      ...e,
+      dealLoadedStates: 4,
+      dealLoadingStates: 1,
+      netProfitFigureStates: 0,
+    }));
+    expect(decide(input).reason).toContain(
+      "never showed a net profit figure (12 loaded states ready, 4 still loading)",
+    );
+  });
+
+  it("is CANNOT_RUN when a role that may open deals ran without a deal entry", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries = input.entries.filter((e) => e.slug !== "deal-financed");
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("deal-financed: its deal page was never seen loaded");
+  });
+
+  it("does not let a deal entry alone satisfy the screens a role must reach", () => {
+    const input = healthy("SALES", ["leads"]);
+    expect(decide(input).reason).toContain("required screen never reached: sales or deals");
+  });
+
+  it("no longer says the bootstrap seeds no deal", () => {
+    const input = healthy("MANAGER", ["deals"]);
+    input.entries = input.entries.map((e) => ({ ...e, dealLoadedStates: 0, ownLoadedStates: 0 }));
+    const v = decide(input);
+    expect(v.reason).toContain("no loaded deal workspace was seen");
+    expect(v.reason).not.toContain("seeds no deal");
+  });
+
+  it("does not credit a probe that only stayed on a sub-page of its denied route", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+        paths: [`/${ORG}/accounting/journal`],
+      }),
+    );
+    expect(decide(input).reason).toContain("denied-accounting: the probe never stayed");
   });
 });

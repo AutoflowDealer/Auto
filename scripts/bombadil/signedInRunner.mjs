@@ -16,6 +16,7 @@ import path from "node:path";
 import { cannotRun, finish, realDeps, scrubbedEnv } from "./runner.mjs";
 import {
   entryPointsFor,
+  exactRouteOf,
   isDealWorkspacePath,
   routeOf,
 } from "./signedInRules.ts";
@@ -25,6 +26,7 @@ import {
   debuggerRefusal,
   decideSignedInVerdict,
   parseAttestation,
+  parseDeals,
   parseSeatClerkId,
   publishableVerdict,
   redactSensitive,
@@ -37,6 +39,7 @@ import {
   deniedPaths,
   firstPage,
   offOriginStates,
+  settledStatePaths,
   violatedNames,
   visitedPaths,
 } from "./trace.mjs";
@@ -72,6 +75,7 @@ export function parseSignedInArgs(argv, env = process.env) {
     bin: env.BOMBADIL_BIN,
     attestation: env.BOMBADIL_SEAT_ATTESTATION,
     seatClerkId: env.BOMBADIL_SEAT_CLERK_ID,
+    deals: env.BOMBADIL_DEALS,
     state: env.BOMBADIL_STORAGE_STATE ?? "playwright/.auth/approver.json",
     debuggerPort: env.BOMBADIL_DEBUGGER_PORT ?? DEFAULT_PORT,
   };
@@ -87,6 +91,7 @@ export function parseSignedInArgs(argv, env = process.env) {
     "--min-states": "minStates",
     "--attestation": "attestation",
     "--seat-clerk-id": "seatClerkId",
+    "--deals": "deals",
     "--state": "state",
     "--remote-debugger-port": "debuggerPort",
   };
@@ -137,7 +142,11 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Opens `url` in the first page target over the DevTools protocol; resolves when it has loaded. */
+/**
+ * Opens `url` in the first page target over the DevTools protocol. Once it has
+ * loaded, clears the tab's history, so `back` cannot reach an earlier entry's
+ * pages; resolves when Chrome has answered the reset.
+ */
 async function cdpNavigate(debuggerUrl, url) {
   const response = await fetch(`${debuggerUrl}/json/list`, {
     signal: AbortSignal.timeout(DEBUGGER_FETCH_TIMEOUT_MS),
@@ -178,8 +187,15 @@ async function cdpNavigate(debuggerUrl, url) {
           reject(new Error(message.result.errorText));
         }
         if (message.method === "Page.loadEventFired") {
+          socket.send(JSON.stringify({ id: 3, method: "Page.resetNavigationHistory" }));
+        }
+        if (message.id === 3) {
           clearTimeout(timer);
-          resolve(undefined);
+          if (message.error) {
+            reject(new Error(`history reset failed: ${message.error.message}`));
+          } else {
+            resolve(undefined);
+          }
         }
       });
       socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
@@ -248,6 +264,18 @@ export const realSignedInDeps = {
   spawn: (bin, args, options) => spawnSync(bin, args, options),
 };
 
+/** How often a seeded deal's own page, not just any deal, was seen loaded. */
+function ownDealCounts(dump, origin, entry) {
+  if (!entry.deal) return {};
+  const count = (test) => countDealStates(dump, origin, (p) => p === entry.path, test);
+  return {
+    deal: true,
+    ownLoadedStates: count((facts) => facts.loaded === true),
+    ownLoadingStates: count((facts) => facts.loaded === true && facts.overviewLoading === true),
+    ownNetProfitStates: count((facts) => facts.loaded === true && facts.netProfitFigures > 0),
+  };
+}
+
 function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   const { bin, opts, root, env, debuggerUrl, specPath, orgId } = ctx;
   const args = [
@@ -301,6 +329,7 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   const first = firstPage(dump);
   // States of another organisation explore nothing of the attested seat's app.
   const foreign = (p) => leavesAttestedOrganisation(p, orgId);
+  const settled = settledStatePaths(dump, opts.baseUrl).filter((p) => !foreign(p));
   const result = {
     slug: entry.slug,
     path: entry.path,
@@ -314,6 +343,8 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       countStatesWhere(dump, opts.baseUrl, foreign),
     offOriginStates: offOriginStates(dump, opts.baseUrl),
     paths: visitedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
+    settledStates: settled.length,
+    settledPaths: [...new Set(settled)].sort((a, b) => a.localeCompare(b)),
     deniedPaths: deniedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
     violations: violatedNames(dump),
     firstPath: first?.pathname,
@@ -326,6 +357,12 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       (p) => isDealWorkspacePath(p, orgId),
       (facts) => facts.loaded === true,
     ),
+    dealLoadingStates: countDealStates(
+      dump,
+      opts.baseUrl,
+      (p) => isDealWorkspacePath(p, orgId),
+      (facts) => facts.loaded === true && facts.overviewLoading === true,
+    ),
     netProfitFigureStates: countDealStates(
       dump,
       opts.baseUrl,
@@ -336,14 +373,15 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       ? countDeniedStates(
           dump,
           opts.baseUrl,
-          (p) => routeOf(p, orgId) === routeOf(entry.path, orgId),
+          (p) => exactRouteOf(p, orgId) === routeOf(entry.path, orgId),
         )
       : 0,
+    ...ownDealCounts(dump, opts.baseUrl, entry),
   };
   // The job log of a public repository is public: exit code and counts only,
   // never Bombadil's own output (it stays in run-<entry>.log on the runner).
   deps.log(
-    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states, off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
+    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states (settled ${result.settledStates}), off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
   );
   return result;
 }
@@ -357,7 +395,10 @@ function bombadilBinary(opts, root, platform, arch) {
     : "";
 }
 
-/** The attested approver seat of this run, or { error } when either file is unusable. */
+/**
+ * The attested approver seat of this run and the seeded deals of its
+ * organisation, or { error } when any of the three files is unusable.
+ */
 function readSeat(deps, opts) {
   const seat = parseAttestation(deps.read(opts.attestation) ?? "", opts.role);
   if (seat.error) return { error: seat.error };
@@ -367,7 +408,9 @@ function readSeat(deps, opts) {
     opts.seatClerkId ? (deps.read(opts.seatClerkId) ?? "") : "",
   );
   if (seatId.error) return { error: seatId.error };
-  return { seat, seatId };
+  const deals = parseDeals(deps.read(opts.deals) ?? "", seat.orgId);
+  if (deals.error) return { error: deals.error };
+  return { seat, seatId, deals };
 }
 
 /** Why the started browser is not the attested seat's session, or undefined. */
@@ -434,6 +477,7 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
   if (!opts.role || !opts.attestation) {
     return refuse("bad arguments: --role and --attestation are required");
   }
+  if (!opts.deals) return refuse("bad arguments: --deals is required");
   const debuggerUrl = `http://127.0.0.1:${opts.debuggerPort}`;
   const portRefusal = debuggerRefusal(debuggerUrl);
   if (portRefusal) return refuse(portRefusal);
@@ -455,8 +499,8 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
 
   const attested = readSeat(deps, opts);
   if (attested.error) return refuse(attested.error);
-  const { seat, seatId } = attested;
-  const entryPoints = entryPointsFor(opts.role, seat.orgId);
+  const { seat, seatId, deals } = attested;
+  const entryPoints = entryPointsFor(opts.role, seat.orgId, deals);
   if (entryPoints.length === 0) return refuse(`no entry point for role ${opts.role}`);
 
   const health = await deps.fetchStatus(opts.baseUrl);

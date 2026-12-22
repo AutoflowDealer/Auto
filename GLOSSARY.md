@@ -296,6 +296,14 @@ _Avoid_: Smart Reply (for an AI draft), AI reply
 A suggestion that a model writes, such as a reply to a customer. It has no effect until a person accepts it.
 _Avoid_: Smart Reply, auto-reply (an AI draft is never sent on its own)
 
+**Lead agent**:
+The automated assistant that answers a dealership's Instagram and Messenger private messages on its own, in approved sentences, and asks the customer for a visit. It never states a money figure, and it hands everything else to a salesperson. Its replies are not AI drafts, because no person sends them.
+_Avoid_: chatbot, AI draft (for its replies)
+
+**Visit request**:
+A test drive or showroom visit that a customer asked for through the lead agent, with a preferred day and time. It becomes an appointment only when a salesperson confirms it.
+_Avoid_: booking, appointment (before confirmation)
+
 ## Money
 
 **Minor units**:
