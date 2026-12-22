@@ -47,7 +47,8 @@ import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drive
 import { WorkOrderDialog } from "@/components/work_orders/WorkOrderDialog";
 import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab";
 import { MarketingSection } from "@/components/vehicles/MarketingSection";
-import { useShownDetailsGroup, useVehicleMarketingAccess, type VehicleDetailsGroup } from "@/hooks/useVehicleMarketingAccess";
+import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
+import { useVehicleDetailsTabs, type VehicleDetailsGroup } from "@/hooks/useVehicleDetailsTabs";
 import { EmptyState } from "@/components/ui/empty-state";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -70,7 +71,6 @@ interface VehicleDetailsDialogProps {
   onOpenChange: (open: boolean) => void;
   canViewPurchasePrice: boolean;
 }
-
 
 export function VehicleDetailsDialog({
   vehicle,
@@ -181,7 +181,7 @@ export function VehicleDetailsDialog({
   const [reservationExpiresAt, setReservationExpiresAt] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
   const [chosenGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
-  const activeGroup = useShownDetailsGroup(chosenGroup, canUseMarketing);
+  const { offered, activeGroup } = useVehicleDetailsTabs(chosenGroup, canUseMarketing);
 
   // Closing the dialog, or looking at another vehicle, clears the chosen
   // methods: the next open starts with none chosen (SCRUM-469). It deliberately
@@ -437,7 +437,7 @@ export function VehicleDetailsDialog({
         <div className="flex-1 flex flex-col min-h-0">
           <div className="px-6 border-b overflow-x-auto shrink-0">
             <nav aria-label={t("VehicleDetailsSections")} className="bg-transparent h-12 p-0 -mb-px flex w-max min-w-full justify-start">
-              {(!permissionsLoading && hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO)) && (
+              {offered.overview && (
                 <button
                   type="button"
                   aria-current={activeGroup === "overview" ? "page" : undefined}
@@ -447,7 +447,7 @@ export function VehicleDetailsDialog({
                   {t("Overview" as any)}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_LEADS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_TEST_DRIVES) || hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO))) && (
+              {offered.sales_activity && (
                 <button
                   type="button"
                   aria-current={activeGroup === "sales_activity" ? "page" : undefined}
@@ -460,7 +460,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_TASKS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_WORK_ORDERS))) && (
+              {offered.operations && (
                 <button
                   type="button"
                   aria-current={activeGroup === "operations" ? "page" : undefined}
@@ -470,7 +470,7 @@ export function VehicleDetailsDialog({
                   {t("Operations")}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_EXPENSES) || hasPermission(PERMISSIONS.VIEW_VEHICLE_VALUATIONS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO))) && (
+              {offered.financials && (
                 <button
                   type="button"
                   aria-current={activeGroup === "financials" ? "page" : undefined}
