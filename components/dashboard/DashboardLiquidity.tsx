@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import type { FunctionReturnType } from "convex/server";
 import { usePaginatedQuery, useQuery } from "convex/react";
@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { usePermissions } from "@/hooks/use-permissions";
 import { formatExactMinorAmount, moneyDisplayLabel } from "@/lib/moneyDisplay";
+import { DashboardTransfer } from "./DashboardTransfer";
 import { CashSkeleton } from "./showroom/Frame";
 import { showroomLinks } from "./showroom/links";
 
@@ -21,6 +22,22 @@ type Amount = (minor: number | null, currency: string) => ReactNode;
 
 const line = "flex flex-wrap items-baseline justify-between gap-x-3 border-t border-(--show-cash-rule) py-2.5";
 const pending = "h-4 w-16 animate-pulse rounded-full bg-(--show-cash-line) motion-reduce:animate-none";
+const action =
+  "mt-auto flex min-h-11 items-center justify-center rounded-full border border-(--show-cash-line) px-4 text-center font-medium transition-colors hover:border-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The new day is asked for an hour after midnight, so a browser clock up to an hour fast does not ask on the server's old day. */
+const DAY_MARGIN_MS = 60 * 60 * 1000;
+
+/**
+ * The `asOf` for the UTC day `now` is in. Convex pushes a new answer after every
+ * posting, but a posting dated ahead only counts once its day comes, and nothing
+ * asks again then: a value that is new each day does. The server never looks past
+ * its own clock but honours an earlier instant, which would leave out a posting
+ * made since. So this is a midnight well AFTER the present, also for a browser
+ * clock nearly two days slow.
+ */
+const asOfDay = (now: number) => (Math.floor((now - DAY_MARGIN_MS) / DAY_MS) + 3) * DAY_MS;
 
 function DashboardBankRows({
   orgId,
@@ -40,10 +57,16 @@ function DashboardBankRows({
   const bankIds = banks
     .filter((bank) => !verifiedBalances.has(bank.id))
     .map((bank) => bank.id);
-  const extraBalances = useQuery(
+  const answer = useQuery(
     api.dashboardLiquidity.bankBalancesForPage,
     bankIds.length ? { orgId, asOf, bankIds } : "skip",
   );
+  // The last answer stands in while the same banks are asked about for a new day. Another group of banks,
+  // for example once the server withholds its figures, drops it: an old figure must not look current.
+  const group = bankIds.join();
+  const [held, setHeld] = useState({ group, balances: answer });
+  if (held.group !== group || (answer && answer !== held.balances)) setHeld({ group, balances: answer });
+  const extraBalances = answer ?? held.balances;
   const balancesById = new Map(
     extraBalances?.map((bank) => [bank.id, bank.balanceMinor]),
   );
@@ -69,6 +92,8 @@ function DashboardBankRows({
   ));
 }
 
+const share = "min-w-2 rounded transition-[flex-grow] duration-500 ease-out motion-reduce:transition-none";
+
 /**
  * How the total splits between the cash box and the banks. Drawn only when both
  * sides are verified, in one currency and not negative; otherwise the figures
@@ -82,8 +107,8 @@ function SplitBar({ cash, bankTotals, cashAndBankTotals }: Pick<Liquidity, "cash
   if (box === null || banks === null || box < 0 || banks < 0 || (box === 0 && banks === 0)) return null;
   return (
     <div aria-hidden data-split-bar className="mb-2 mt-3.5 flex h-3 gap-1">
-      {box > 0 && <span className="min-w-2 rounded bg-(--show-cash-box)" style={{ flex: box }} />}
-      {banks > 0 && <span className="min-w-2 rounded bg-(--show-cash-bank)" style={{ flex: banks }} />}
+      {box > 0 && <span className={`${share} bg-(--show-cash-box)`} style={{ flex: box }} />}
+      {banks > 0 && <span className={`${share} bg-(--show-cash-bank)`} style={{ flex: banks }} />}
     </div>
   );
 }
@@ -122,23 +147,26 @@ function CashLine({ label, swatch, rows, amount, unavailable }: {
   );
 }
 
-export function DashboardLiquidity({ orgId, canViewTransfers }: {
+/** Holds its last answers, so its caller keys it by dealership. */
+export function DashboardLiquidity({ orgId, now, canViewTransfers }: {
   orgId: Id<"organizations">;
-  /** The transfers page asks for finance access; without it no link is offered. */
+  /** The present, moving on while the page stays open. */
+  now: number;
+  /** The transfers and the bank accounts ask for finance access; without it no way to them is offered. */
   canViewTransfers: boolean;
 }) {
   const { t, locale } = useLanguage();
-  const [asOf, setAsOf] = useState(() => Date.now());
-  useEffect(() => {
-    const interval = window.setInterval(() => setAsOf(Date.now()), 60_000);
-    return () => window.clearInterval(interval);
-  }, []);
   const banks = usePaginatedQuery(
     api.dashboardLiquidity.bankInventory,
     { orgId },
     { initialNumItems: BANK_PAGE_SIZE },
   );
-  const data = useQuery(api.dashboardLiquidity.liquidity, { orgId, asOf });
+  const asOf = asOfDay(now);
+  const answer = useQuery(api.dashboardLiquidity.liquidity, { orgId, asOf });
+  // Until a new day's answer comes the last one stays on screen. Null is an answer: access was refused.
+  const [held, setHeld] = useState(answer);
+  if (answer !== undefined && answer !== held) setHeld(answer);
+  const data = answer === undefined ? held : answer;
   const { canManageFinance } = usePermissions();
 
   if (data === undefined) return <CashSkeleton />;
@@ -231,13 +259,12 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
           </button>
         )}
       </div>
-      {canViewTransfers && (
-        <Link
-          prefetch={false}
-          href={showroomLinks.transfers(orgId)}
-          className="mt-auto flex min-h-11 items-center justify-center rounded-full border border-(--show-cash-line) px-4 text-center font-medium transition-colors hover:border-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
-          {t(canManageFinance ? "ShowTransfer" : "ShowViewTransfers")}
+      {canViewTransfers && canManageFinance && (
+        <DashboardTransfer orgId={orgId} balances={{ cash: data.cash, banks: byBank }} className={action} />
+      )}
+      {canViewTransfers && !canManageFinance && (
+        <Link prefetch={false} href={showroomLinks.transfers(orgId)} className={action}>
+          {t("ShowViewTransfers")}
         </Link>
       )}
     </section>

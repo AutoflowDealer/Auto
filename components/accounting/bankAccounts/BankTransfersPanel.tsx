@@ -7,131 +7,18 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/sonner";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { economicDateInputToMs, economicTodayDateInput, msToDateInput } from "@/lib/dateInput";
 import { formatExactMinorAmount, moneyDisplayLabel } from "@/lib/moneyDisplay";
-import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import type { BankAccountSummary } from "./types";
+import { RecordTransferDialog, type TransferAccount } from "./RecordTransferDialog";
 
 type Transfer = NonNullable<FunctionReturnType<typeof api.bankTransfers.recent>>["transfers"][number];
-type Account = Pick<BankAccountSummary, "_id" | "name" | "currency" | "isActive">;
 
 const SECTION_ID = "bank-transfers";
-const CASH = "cash";
-const selectClass = "h-10 w-full rounded-md border bg-background px-3 text-sm";
-
-function AccountSelect({ label, accounts, value, change }: {
-  label: string; accounts: Account[]; value: string; change: (value: string) => void;
-}) {
-  const id = useId();
-  const { t } = useLanguage();
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <select id={id} className={selectClass} value={value} onChange={event => change(event.target.value)} required>
-        <option value="">{t("BankTransferChooseAccount")}</option>
-        <option value={CASH}>{t("DashboardCashOnHand")}</option>
-        {accounts.map(bank => <option key={bank._id} value={bank._id}>{bank.name} · {bank.currency}</option>)}
-      </select>
-    </div>
-  );
-}
-
-function RecordTransferDialog({ orgId, accounts }: { orgId: Id<"organizations">; accounts: Account[] }) {
-  const { t, isRtl } = useLanguage();
-  const record = useMutation(api.bankTransfers.record);
-  const command = useCommandIdentity();
-  const field = useId();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState(economicTodayDateInput);
-  const [reference, setReference] = useState("");
-  const fromBank = accounts.find(bank => bank._id === from);
-  const toBank = accounts.find(bank => bank._id === to);
-  const fromBankAccountId = from === CASH ? null : fromBank?._id;
-  const toBankAccountId = to === CASH ? null : toBank?._id;
-  const currency = fromBank?.currency ?? toBank?.currency ?? "";
-  const differentCurrencies = !!fromBank && !!toBank && fromBank.currency !== toBank.currency;
-  const amountMinor = parseKnownCurrencyMinor(amount, currency);
-  const today = economicTodayDateInput();
-  const selectedAccountingDate = economicDateInputToMs(date);
-  const confirmation = reference.trim();
-  const valid = fromBankAccountId !== undefined && toBankAccountId !== undefined && fromBankAccountId !== toBankAccountId &&
-    !differentCurrencies && amountMinor !== null && amountMinor > 0 && Number.isSafeInteger(selectedAccountingDate) &&
-    date <= today && !!confirmation;
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const accountingDate = selectedAccountingDate;
-    if (!valid || busy || typeof accountingDate !== "number") return;
-    const intent = JSON.stringify([orgId, fromBankAccountId, toBankAccountId, currency, amountMinor, accountingDate, confirmation]);
-    const idempotencyKey = command.for(intent);
-    if (typeof idempotencyKey !== "string") return;
-    setBusy(true);
-    try {
-      await record({ orgId, fromBankAccountId, toBankAccountId, amountMinor, currency, accountingDate,
-        reference: confirmation, idempotencyKey });
-      command.retire(intent);
-      setOpen(false);
-      setFrom("");
-      setTo("");
-      setAmount("");
-      setDate(economicTodayDateInput());
-      setReference("");
-      toast.success(t("BankTransferRecorded"));
-    } catch {
-      toast.error(t("BankTransferRecordFailed"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value); }}>
-      <DialogTrigger asChild><Button type="button" size="sm" disabled={!accounts.length}>{t("BankTransferRecord")}</Button></DialogTrigger>
-      <DialogContent dir={isRtl ? "rtl" : "ltr"} className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{t("BankTransferRecord")}</DialogTitle>
-          <DialogDescription>{t("BankTransferEvidenceHelp")}</DialogDescription>
-        </DialogHeader>
-        <form className="space-y-4" onSubmit={submit}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <AccountSelect label={t("BankTransferFrom")} accounts={accounts} value={from} change={setFrom} />
-            <AccountSelect label={t("BankTransferTo")} accounts={accounts} value={to} change={setTo} />
-          </div>
-          {differentCurrencies && <p className="text-sm text-destructive" role="alert">{t("BankTransferCurrencyMismatch")}</p>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor={field + "-amount"}>{t("Amount")} {currency && <bdi>{currency}</bdi>}</Label>
-              <Input id={field + "-amount"} inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)}
-                aria-invalid={amount.length > 0 && amountMinor === null} required />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor={field + "-date"}>{t("BankTransferDate")}</Label>
-              <Input id={field + "-date"} type="date" max={today} value={date}
-                onChange={event => setDate(event.target.value)} required />
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={field + "-reference"}>{t("BankTransferReference")}</Label>
-            <Input id={field + "-reference"} value={reference} onChange={event => setReference(event.target.value)} maxLength={160} required />
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>{t("Cancel")}</Button>
-            <Button type="submit" disabled={!valid || busy}>{t("BankTransferRecord")}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 function ReverseTransferDialog({ orgId, transfer, close }: {
   orgId: Id<"organizations">; transfer: Transfer; close: () => void;
@@ -200,9 +87,10 @@ function ReverseTransferDialog({ orgId, transfer, close }: {
 }
 
 export function BankTransfersPanel({ orgId, accounts, canManageFinance }: {
-  orgId: Id<"organizations">; accounts: Account[]; canManageFinance: boolean;
+  orgId: Id<"organizations">; accounts: TransferAccount[]; canManageFinance: boolean;
 }) {
   const { t, locale } = useLanguage();
+  const activeAccounts = accounts.filter(account => account.isActive);
   const [cursors, setCursors] = useState<string[]>([]);
   const history = useQuery(api.bankTransfers.recent, { orgId, cursor: cursors.at(-1) });
   const [reversing, setReversing] = useState<Transfer | null>(null);
@@ -221,7 +109,8 @@ export function BankTransfersPanel({ orgId, accounts, canManageFinance }: {
     <section ref={panel} id={SECTION_ID} className="scroll-mt-4 space-y-3 rounded-md border p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-base font-semibold">{t("BankTransfers")}</h3>
-        {canManageFinance && <RecordTransferDialog orgId={orgId} accounts={accounts.filter(account => account.isActive)} />}
+        {canManageFinance && <RecordTransferDialog orgId={orgId} accounts={activeAccounts} trigger={
+          <Button type="button" size="sm" disabled={!activeAccounts.length}>{t("BankTransferRecord")}</Button>} />}
       </div>
       {history === undefined ? <p className="text-sm text-muted-foreground">{t("Loading")}</p>
         : history === null ? <p className="text-sm text-muted-foreground">{t("BankTransferHistoryUnavailable")}</p>
