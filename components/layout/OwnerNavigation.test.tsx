@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
 import { BranchesClient } from "@/app/(dashboard)/[orgId]/settings/branches/client";
@@ -7,8 +7,7 @@ import { TopNav } from "./TopNav";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
-import { settingsNavigation } from "@/lib/navigation";
-const state = vi.hoisted(() => ({ membership: {} as unknown, members: [] as Array<{
+const state = vi.hoisted(() => ({ membership: {} as unknown, orgs: [{ _id: "org-a", name: "Dealer" }], members: [] as Array<{
   _id: string; userId: string; userName: string; userEmail: string; roleName: string; isSystemOwnerRole: boolean;
 }> }));
 vi.mock("convex/react", async () => {
@@ -17,7 +16,7 @@ vi.mock("convex/react", async () => {
     useConvexAuth: () => ({ isAuthenticated: true }),
     useQuery: (ref: never) => {
       const name = getFunctionName(ref);
-      if (name === "organizations:listMine") return [{ _id: "org-a", name: "Dealer" }];
+      if (name === "organizations:listMine") return state.orgs;
       if (name === "memberships:getMyMembership") return state.membership;
       if (name === "notifications:list" || name === "roles:list" || name === "branches:list") return [];
       return null;
@@ -30,7 +29,7 @@ vi.mock("convex/react", async () => {
 vi.mock("@clerk/nextjs", () => ({ UserButton: () => null }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
-beforeEach(() => { state.members = []; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
+beforeEach(() => { state.members = []; state.orgs = [{ _id: "org-a", name: "Dealer" }]; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 test.each([
   ["reports only", ["view:reports"], "/reports"],
@@ -41,21 +40,64 @@ test.each([
   expect(Array.from(container.querySelectorAll("aside a"), a => a.getAttribute("href"))).toEqual(["/org-a" + route]);
 });
 
+test.each([[false, true], [true, false]])("the side bar has no scroller; on a short window (%s) its areas start closed", (short, open) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: short || !query.includes("height <"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  state.membership = { isSystemOwnerRole: true, permissions: ["view:finance", "view:reports"] };
+  const { container } = render(<OrgProvider><LanguageProvider><Sidebar /></LanguageProvider></OrgProvider>);
+  const classes = Array.from(container.querySelectorAll("aside, aside *"), (part) => part.getAttribute("class") ?? "");
+  expect(classes.length).toBeGreaterThan(10);
+  expect(classes.filter((names) => /overflow-(?!wrap)|scrollbar/.test(names))).toEqual([]);
+  expect(container.querySelector("aside details[open]") !== null).toBe(open);
+});
+
+test("the drawer gives way to the side bar when the window grows, and stays closed after", async () => {
+  let grown = false;
+  const changed = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() { return grown && !query.includes("height <"); },
+    addEventListener: (_: string, listener: () => void) => changed.add(listener),
+    removeEventListener: (_: string, listener: () => void) => changed.delete(listener),
+  }));
+  const resize = (to: boolean) => act(() => { grown = to; changed.forEach((listener) => listener()); });
+  state.membership = { isSystemOwnerRole: true, permissions: ["view:finance", "view:reports"] };
+  render(<OrgProvider><LanguageProvider><MessengerProvider><Sidebar /><TopNav /></MessengerProvider></LanguageProvider></OrgProvider>);
+  expect(document.querySelector("aside")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
+  expect(screen.queryByRole("dialog")).not.toBeNull();
+  resize(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(document.querySelector("aside")!.contains(document.activeElement)).toBe(true));
+  resize(false);
+  expect(document.querySelector("aside")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("someone with two dealerships sees which one is open, in the bar and in the menu", () => {
+  state.membership = { isSystemOwnerRole: true, permissions: [] };
+  state.orgs = [{ _id: "org-b", name: "Desert Cars" }, { _id: "org-a", name: "Dealer" }];
+  render(<OrgProvider><LanguageProvider><MessengerProvider><TopNav /></MessengerProvider></LanguageProvider></OrgProvider>);
+  const trigger = screen.getByRole("button", { name: "Dealer" });
+  // From 640 px up nothing hides the name again.
+  for (let box = screen.getByText("Dealer"); box !== trigger; box = box.parentElement!)
+    expect(box.className).not.toMatch(/\S:hidden/);
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const current = screen.getAllByRole("menuitem").filter((item) => item.hasAttribute("aria-current"));
+  expect(current.map((item) => [item.textContent, item.getAttribute("aria-current")])).toEqual([["DDealer", "true"]]);
+  expect(current[0].querySelector("svg")).not.toBeNull();
+});
+
 test.each(["desktop", "mobile"] as const)("%s settings links follow qualified authority", (surface) => {
   const mount = () => render(<OrgProvider><LanguageProvider><MessengerProvider>{surface === "desktop" ? <Sidebar /> : <TopNav />}</MessengerProvider></LanguageProvider></OrgProvider>);
   state.membership = { roleName: "OWNER", isSystemOwnerRole: false, permissions: ["view:finance"] };
   const tree = mount();
   if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
-  for (const item of settingsNavigation.filter((entry) => entry.ownerOnly)) {
-    expect(document.querySelector(`a[href="/org-a${item.href}"]`)).toBeNull();
-  }
+  for (const href of ["/settings", "/settings/billing"]) expect(document.querySelector(`a[href="/org-a${href}"]`), href).toBeNull();
   tree.unmount();
   state.membership = { roleName: "Dealer principal", isSystemOwnerRole: true, permissions: ["view:finance"] };
   mount();
   if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
-  for (const item of settingsNavigation.filter((entry) => entry.ownerOnly)) {
-    expect(document.querySelector(`a[href="/org-a${item.href}"]`), item.href).not.toBeNull();
-  }
+  // The pages behind the entry are compared, role by role, in components/settings/SettingsDoors.test.tsx.
+  for (const href of ["/settings", "/settings/billing"]) expect(document.querySelector(`a[href="/org-a${href}"]`), href).not.toBeNull();
 });
 
 

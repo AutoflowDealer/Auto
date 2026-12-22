@@ -1,8 +1,7 @@
 "use client";
 
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { Button } from "@/components/ui/button";
-import { Languages } from "lucide-react";
+import { barButton } from "@/components/layout/shellStyles";
 
 export function LanguageSwitcher() {
   const { locale, setLocale, t } = useLanguage();
@@ -12,9 +11,8 @@ export function LanguageSwitcher() {
   };
 
   return (
-    <Button variant="ghost" size="sm" onClick={toggleLanguage} className="gap-2 px-2" title={t("SwitchLanguage" as any)}>
-      <Languages className="h-4 w-4" />
-      <span className="font-semibold text-sm uppercase">{locale}</span>
-    </Button>
+    <button type="button" onClick={toggleLanguage} className={barButton} title={t("SwitchLanguage")}>
+      <span className="text-sm font-semibold uppercase">{locale}</span>
+    </button>
   );
 }

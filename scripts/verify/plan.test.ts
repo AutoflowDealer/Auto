@@ -48,7 +48,7 @@ describe("verify plan", () => {
     expect(result.notExercised).toContain("on screens with no changed source, Arabic desktop and English phone are left to the full run");
   });
 
-  const key = (cell: Record<string, string>) => [cell.feature, cell.role, cell.language, cell.viewport, cell.expect].join(" ");
+  const key = (cell: ReturnType<typeof plan>["cells"][number]) => [cell.feature, cell.role, cell.language, cell.viewport, cell.expect].join(" ");
   const SAMPLES = [
     "components/sales/QuotePrintTemplate.tsx",
     "components/accounting/CostAccessNote.tsx",
