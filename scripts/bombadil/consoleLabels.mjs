@@ -4,6 +4,7 @@
 // Only console.error: Bombadil 0.8.0's `consoleErrors` extractor keeps level
 // "error" alone and joins the first line of each string argument with a space
 // (browser/defaults/properties, shipped in the binary).
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
@@ -14,7 +15,7 @@ const MIN_LABEL_LENGTH = 8;
 const SOURCE_FILE = /\.(?:tsx?|jsx?)$/;
 const TEST_FILE = /\.(?:test|spec)\.|(?:^|\/)(?:__tests__|node_modules)\//;
 // Not `new URL("../../", import.meta.url)`: Vite rewrites that form into an asset URL.
-const repoRoot = () => join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const repoRoot = () => join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** The static start of a console.error first argument, or null when it has none. */
 function staticStart(ts, argument) {
@@ -45,15 +46,29 @@ function labelsIn(ts, path, source) {
   return found;
 }
 
-function sourceFiles(root) {
-  return FOLDERS.filter((folder) => existsSync(join(root, folder))).flatMap((folder) =>
-    // A directory may be named like a source file (a route such as `sitemap.ts`).
-    readdirSync(join(root, folder), { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
-      .filter((path) => SOURCE_FILE.test(path) && !TEST_FILE.test(path)),
-  );
+// Reading every client file takes seconds on a busy machine; git names the few
+// that mention console.error at once. Without git (or a match) all are listed.
+function filesToRead(root) {
+  try {
+    return execFileSync("git", ["grep", "-l", "-z", "-F", "console.error", "--", ...FOLDERS], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .split("\0")
+      .filter(Boolean);
+  } catch {
+    return FOLDERS.filter((folder) => existsSync(join(root, folder))).flatMap((folder) =>
+      // A directory may be named like a source file (a route such as `sitemap.ts`).
+      readdirSync(join(root, folder), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll("\\", "/")),
+    );
+  }
 }
+
+const sourceFiles = (root) =>
+  filesToRead(root).filter((path) => SOURCE_FILE.test(path) && !TEST_FILE.test(path));
 
 /**
  * Every label with the files that use it, longest first. Any failure gives no

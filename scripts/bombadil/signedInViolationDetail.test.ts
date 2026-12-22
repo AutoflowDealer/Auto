@@ -182,11 +182,65 @@ describe("console messages", () => {
       "resource 500 /:org/leads/:id",
     ],
     ["[CONVEX Q(vehicles:list)] [Request ID: 0a1b2c] Server Error", "convex Q vehicles:list Server Error"],
-    ["[CONVEX M(sales/notes:add)] Uncaught ConvexError: Ahmad", "convex M sales/notes:add ConvexError"],
+    [
+      "[CONVEX M(accounting/accountSnapshots:add)] Uncaught ConvexError: Ahmad",
+      "convex M accounting/accountSnapshots:add ConvexError",
+    ],
+    ["[CONVEX M(ahmad/haddad:add)] Uncaught ConvexError: x", "convex M unknown ConvexError"],
     ["Uncaught (in promise) TypeError: Ahmad is not a function", "uncaught TypeError"],
     ["typed by Ahmad", "unclassified"],
   ])("classifies %s", (message, kind) => {
     expect(classifyConsoleMessage(message, WHERE).kind).toBe(kind);
+  });
+
+  // Ids of every shape the app or Convex prints, several of them holding listed words.
+  const IDS = [
+    "9a7f3c1e0be41d77",
+    "0be41d77aa10ffee",
+    "3f2a9c1e-0a7b-4be2-a1d4-9a7c2e5b1f00",
+    "k57abc9be2on4of7to1at3x",
+    "7.of.data.9",
+    "load-on-read",
+    "error.in.query",
+    "QUERY_7_read",
+    "0123456789",
+  ];
+  const request = (id: string) => `[CONVEX Q(vehicles:list)] [Request ID: ${id}] Server Error`;
+
+  it.each([
+    ["a Convex request id", request],
+    ["a quoted id in JSON", (id: string) => `Request failed {"requestId":"${id}"}`],
+    ["an id ending a sentence", (id: string) => `Cannot read document ${id}.`],
+    ["an id in a URL", (id: string) => `Failed to fetch ${BASE}/api/x/${id}?q=${id}`],
+  ])("gives one hash whatever %s is", (_, message) => {
+    const hashes = new Set(IDS.map((id) => classifyConsoleMessage(message(id), WHERE).hash));
+
+    expect([...hashes]).toHaveLength(1);
+  });
+
+  it("keeps a later, different error visible behind one that repeats with new ids", () => {
+    const states = IDS.map((id) => ({ console: [request(id)], violations: [violation("noConsoleErrors", "False")] }));
+    const found = describeViolations(
+      trace(...states, {
+        console: ["Uncaught TypeError: x"],
+        violations: [violation("noConsoleErrors", "False")],
+      }),
+      WHERE,
+    );
+
+    // The first state of an entry has no previous route, so it is a detail of its own.
+    expect(found.details.map((d) => [d.console?.messages[0]?.kind, d.occurrences])).toEqual([
+      ["convex Q vehicles:list Server Error", 1],
+      ["convex Q vehicles:list Server Error", IDS.length - 1],
+      ["uncaught TypeError", 1],
+    ]);
+  });
+
+  it("leaves words of one or two letters out of the hash", () => {
+    const hash = (value: string) => classifyConsoleMessage(`Failed to load ${value}`, WHERE).hash;
+
+    expect(hash("on")).toBe(hash("zz"));
+    expect(hash("at")).toBe(hash("q"));
   });
 
   it("groups by a hash that no name, number or id can change", () => {

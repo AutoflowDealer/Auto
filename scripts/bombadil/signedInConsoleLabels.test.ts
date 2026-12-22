@@ -87,6 +87,13 @@ describe("a message that starts with one of our labels", () => {
 });
 
 describe("the labels of this repository", () => {
+  it("come from no test file", () => {
+    const files = readConsoleLabels().flatMap((entry) => entry.files);
+
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((file) => /\.(?:test|spec)\.|__tests__/.test(file))).toEqual([]);
+  });
+
   it.each([
     ["Audio playback failed", "components/layout/NotificationsBell.tsx"],
     ["[optional-widget:pending-approvals]", "components/layout/OptionalWidgetBoundary.tsx"],

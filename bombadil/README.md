@@ -219,15 +219,18 @@ different details per entry and `violationDetailsOmitted` counts the rest.
 
 - `roleRespectsRouteGuards` adds which half failed (`content-on-screen`, or `no-denial-within-10s`), the denial heading
   and stray content on this state and the one before, the count per selector, and `data-testid` values that are only
-  lowercase words and dashes. A test id built from a lowercase word in the data would pass that filter.
+  lowercase words and dashes. A test id built from lowercase words in the data would pass that filter, even several of
+  them (`ahmad-haddad`). `no-denial-within-10s` can appear beside `denied: true`, because Bombadil checks the deadline
+  before it evaluates the state.
 - `noConsoleErrors` adds how many messages there were and, for each, a kind and a short hash. A message that starts
   with a label our own code gives `console.error` reads `app <file> "<label>"`: the labels are read from `app`,
   `components`, `lib` and `hooks` when the run happens (`consoleLabels.mjs`; literal text of 8 characters or more, up to
   three files per label, longest label first), and both the files and the label come from the source, never from the
   message. `console.error(error)` has no label, and a library that happened to start a message with one of ours would be
   put under our file. The other kinds are React error number, hydration, failed resource, Convex function and error
-  class, uncaught error class, or `unclassified`; their hash covers only common error words, so it cannot confirm a
-  guessed name or number. **The rest of the message is lost**: two different errors built from the same common words
+  class (the function is named only when its module is a file under `convex/`), uncaught error class, or
+  `unclassified`; their hash covers only whole common error words of three letters or more, so no part of an id reaches
+  it and it cannot confirm a guessed name or number. **The rest of the message is lost**: two different errors built from the same common words
   share a hash, an `unclassified` one says only that it happened, and Bombadil itself keeps only the first line of each
   message, so a Convex error's class on the second line is usually gone.
 - If the trace is not shaped as expected, the entry's detail is `{"property":"unavailable"}`. The verdict does not

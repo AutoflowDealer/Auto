@@ -6,8 +6,10 @@
 // no verdict reads it. Pure functions over `bombadil trace --json` states
 // (manual, "Inspecting test results": https://antithesishq.github.io/bombadil/).
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { SCREEN_AUDIT_ROUTES } from "../../playwright/fixtures/screenAuditRoutes.ts";
-import { readConsoleLabels } from "./consoleLabels.mjs";
+import { readConsoleLabels, repoRoot } from "./consoleLabels.mjs";
 import { parseStates } from "./trace.mjs";
 
 const MAX_DETAILS_PER_PROPERTY = 5;
@@ -35,9 +37,12 @@ export function routeTemplate(url, { origin, orgId }) {
   }
   if (parsed.origin !== new URL(origin).origin) return "off-origin";
   const segments = parsed.pathname.split("/").filter((segment) => segment !== "");
-  return `/${segments
-    .map((segment) => (segment === orgId ? ":org" : ROUTE_WORDS.has(segment) ? segment : ":id"))
-    .join("/")}`;
+  return `/${segments.map((segment) => templateSegment(segment, orgId)).join("/")}`;
+}
+
+function templateSegment(segment, orgId) {
+  if (segment === orgId) return ":org";
+  return ROUTE_WORDS.has(segment) ? segment : ":id";
 }
 
 const ERROR_CLASSES = [
@@ -56,17 +61,26 @@ const errorClass = (text) => ERROR_CLASSES.find((name) => text.includes(name)) ?
 // The only words the grouping hash may see. A name, a number or an id is not
 // among them, so the public hash cannot be used to confirm a guess at one.
 const SHAPE_WORDS = new Set(
-  ("a an and at be before by call cannot chunk client code connection could did do does each error " +
-    "expected failed fetch for found from function has in invalid is it key load loading match mutation " +
-    "network not null object of on promise property query read reading render request resource " +
-    "response server should status syntax the timeout to type uncaught undefined unexpected " +
+  ("and before call cannot chunk client code connection could did does each error " +
+    "expected failed fetch for found from function has invalid key load loading match mutation " +
+    "network not null object promise property query read reading render request resource " +
+    "response server should status syntax the timeout type uncaught undefined unexpected " +
     "unique value was websocket while with").split(" "),
 );
 
+// Cut only where no id goes on: at spaces, quotes and brackets. An id with dashes,
+// dots, digits or slashes then stays one token, so no part of it reaches the hash.
+const TOKEN_BREAK = /[\s"'`()[\]{}<>,;|]+/;
+// A word, once the punctuation a sentence puts around it is set aside.
+const WHOLE_WORD = /^[.:!?]*([a-z]+)[.:!?]*$/;
+
 function shapeHash(message) {
-  const words = message.toLowerCase().match(/[a-z]+/g) ?? [];
-  const shape = words
-    .map((word) => (SHAPE_WORDS.has(word) ? word : "_"))
+  const tokens = message.toLowerCase().split(TOKEN_BREAK).filter(Boolean);
+  const shape = tokens
+    .map((token) => {
+      const word = WHOLE_WORD.exec(token)?.[1];
+      return SHAPE_WORDS.has(word) ? word : "_";
+    })
     .join(" ")
     .replace(/_(?: _)+/g, "_");
   return createHash("sha256").update(shape).digest("hex").slice(0, 8);
@@ -84,7 +98,12 @@ function messageKind(message, where) {
     return `resource ${resource[1]} ${routeTemplate(url, where)}`;
   }
   const convex = /^\[CONVEX ([QMA])\(([A-Za-z][\w/]*:[A-Za-z]\w*)\)\]/.exec(message);
-  if (convex) return `convex ${convex[1]} ${convex[2]} ${errorClass(message.slice(convex[0].length))}`;
+  if (convex) {
+    // A name is published only when its module is a file under convex/.
+    const [module] = convex[2].split(":");
+    const name = existsSync(join(repoRoot(), "convex", `${module}.ts`)) ? convex[2] : UNKNOWN;
+    return `convex ${convex[1]} ${name} ${errorClass(message.slice(convex[0].length))}`;
+  }
   const uncaught = /^Uncaught (?:\(in promise\) )?(\w+)/.exec(message);
   if (uncaught && ERROR_CLASSES.includes(uncaught[1])) return `uncaught ${uncaught[1]}`;
   return "unclassified";
