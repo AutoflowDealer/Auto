@@ -43,6 +43,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEffect, useState, useRef } from "react";
 import { TestDriveDialog } from "@/components/test_drives/TestDriveDialog";
+import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drives/TestDriveButtons";
 import { WorkOrderDialog } from "@/components/work_orders/WorkOrderDialog";
 import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab";
 import { MarketingSection } from "@/components/vehicles/MarketingSection";
@@ -842,7 +843,7 @@ export function VehicleDetailsDialog({
               <h2 className="text-base font-semibold mb-4">{t("TestDrives")}</h2>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-semibold text-sm">{t("TestDrivesRecord" as any) || "Test Drives Record"}</h3>
-                <Button size="sm" onClick={() => { setSelectedTestDrive(null); setTestDriveOpen(true); }}>{t("LogTestDrive" as any) || "Log Test Drive"}</Button>
+                <LogTestDriveButton onClick={() => { setSelectedTestDrive(null); setTestDriveOpen(true); }} />
               </div>
               {!relations ? (
                 <div className="space-y-3 mt-4">
@@ -870,13 +871,7 @@ export function VehicleDetailsDialog({
                       {td.notes && (
                         <p className="text-xs mt-2 italic border-t pt-2 border-border/50">&ldquo;{td.notes}&rdquo;</p>
                       )}
-                      {!td.endTime && (
-                        <div className="mt-3 flex justify-end">
-                          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setSelectedTestDrive(td); setTestDriveOpen(true); }}>
-                            {t("CompleteDrive" as any)}
-                          </Button>
-                        </div>
-                      )}
+                      {!td.endTime && <CompleteDriveButton onClick={() => { setSelectedTestDrive(td); setTestDriveOpen(true); }} />}
                     </div>
                   ))}
                 </div>

@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/errors";
+import { useTestDriveAccess } from "@/hooks/useTestDriveAccess";
 
 const testDriveSchema = z.object({
   customerId: z.string().min(1, "Customer is required"),
@@ -51,16 +52,36 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
 
+  // This dialog stays mounted while closed, so the lists are read only once it is open,
+  // and only by someone the server would answer.
+  const { canReadCustomers, canReadStaff } = useTestDriveAccess();
   const { results: customers } = usePaginatedQuery(
     api.customers.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
+    open && activeOrgId && canReadCustomers ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
   const { results: memberships } = usePaginatedQuery(
     api.memberships.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
+    open && activeOrgId && canReadStaff ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
+  const customerOptions = customers?.map((c) => ({
+    value: c._id as string,
+    label: `${c.firstName} ${c.lastName}`,
+    subLabel: c.phone || undefined,
+  })) ?? [];
+  const salespersonOptions = memberships?.map((m) => ({
+    value: m.userId as string,
+    label: m.userName || m.userEmail,
+    subLabel: m.roleName || undefined,
+  })) ?? [];
+  // Without a list, a drive being completed still names its own customer and salesperson.
+  if (testDrive && !canReadCustomers) {
+    customerOptions.push({ value: testDrive.customerId, label: testDrive.customerName, subLabel: undefined });
+  }
+  if (testDrive && !canReadStaff) {
+    salespersonOptions.push({ value: testDrive.salespersonId, label: testDrive.salespersonName, subLabel: undefined });
+  }
 
   const createTestDrive = useMutation(api.test_drives.create);
   const completeTestDrive = useMutation(api.test_drives.complete);
@@ -154,11 +175,7 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                       onValueChange={field.onChange}
                       placeholder={t("SelectACustomer" as any)}
                       disabled={!!testDrive}
-                      options={customers?.map((c) => ({
-                        value: c._id,
-                        label: `${c.firstName} ${c.lastName}`,
-                        subLabel: c.phone || undefined,
-                      })) ?? []}
+                      options={customerOptions}
                     />
                   </FormControl>
                   <FormMessage />
@@ -178,11 +195,7 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                       onValueChange={field.onChange}
                       placeholder={t("SelectSalesperson" as any)}
                       disabled={!!testDrive}
-                      options={memberships?.map((m) => ({
-                        value: m.userId,
-                        label: m.userName || m.userEmail,
-                        subLabel: m.roleName || undefined,
-                      })) ?? []}
+                      options={salespersonOptions}
                     />
                   </FormControl>
                   <FormMessage />

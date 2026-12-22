@@ -15,6 +15,9 @@ import { readRefusal } from "@/test-utils/vehiclePageReadRules";
 const state = vi.hoisted(() => ({
   permissions: [] as string[],
   hasSocialInbox: true,
+  testDrives: [] as Array<Record<string, unknown>>,
+  completed: [] as unknown[],
+  listReads: [] as string[],
 }));
 
 vi.mock("convex/react", async () => {
@@ -30,14 +33,26 @@ vi.mock("convex/react", async () => {
         return { planDetails: { gates: { socialInbox: state.hasSocialInbox } } };
       }
       if (name === "vehicles:getRelations") {
-        return { testDrives: [], workOrders: [], leads: [], sales: [], tasks: [], expenses: [] };
+        return { testDrives: state.testDrives, workOrders: [], leads: [], sales: [], tasks: [], expenses: [] };
       }
       if (name === "vehicles:getPurchaseCostLockState") return { locked: false };
       if (name === "deposits:listByVehicle") return [];
       return undefined;
     },
-    usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: () => undefined }),
-    useMutation: () => async () => undefined,
+    usePaginatedQuery: (reference: never, args: unknown) => {
+      const page = (results: unknown[]) => ({ results, status: "Exhausted", loadMore: () => undefined });
+      if (args === "skip") return page([]);
+      const name = getFunctionName(reference);
+      const refusal = readRefusal(name, state.permissions, state.hasSocialInbox);
+      if (refusal) throw new ConvexError(refusal);
+      state.listReads.push(name);
+      if (name === "customers:list") return page([{ _id: "cust_1", firstName: "Dana", lastName: "K" }]);
+      if (name === "memberships:list") return page([{ userId: "user_1", userName: "Sam Seller" }]);
+      return page([]);
+    },
+    useMutation: (reference: never) => async (args: unknown) => {
+      if (getFunctionName(reference) === "test_drives:complete") state.completed.push(args);
+    },
     useAction: () => async () => undefined,
   };
 });
@@ -59,7 +74,14 @@ vi.mock("@/hooks/use-permissions", () => ({
   }),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/components/test_drives/TestDriveDialog", () => ({ TestDriveDialog: () => null }));
+vi.mock("@/components/ui/searchable-select", () => ({
+  SearchableSelect: ({ value, options }: { value: string; options: Array<{ label: string }> }) => (
+    <div>
+      <span>selected:{value}</span>
+      {options.map((option) => <span key={option.label}>{option.label}</span>)}
+    </div>
+  ),
+}));
 vi.mock("@/components/work_orders/WorkOrderDialog", () => ({ WorkOrderDialog: () => null }));
 vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
   CustomFieldsSection: () => null,
@@ -103,7 +125,12 @@ function openDetails() {
 
 const marketingTab = () => screen.queryByRole("button", { name: "Marketing" });
 
-beforeEach(() => { state.hasSocialInbox = true; });
+beforeEach(() => {
+  state.hasSocialInbox = true;
+  state.testDrives = [];
+  state.completed = [];
+  state.listReads = [];
+});
 afterEach(cleanup);
 
 describe("vehicle details, by default role", () => {
@@ -122,6 +149,66 @@ describe("vehicle details, by default role", () => {
     openDetails();
     expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
     expect(marketingTab()).toBeNull();
+  });
+});
+
+const click = async (name: string) => {
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name, hidden: true })); });
+};
+const button = (name: string) => screen.queryByRole("button", { name, hidden: true });
+const inProgress = {
+  _id: "td_1", customerId: "cust_1", salespersonId: "user_1", startTime: 0,
+  customerName: "Dana K", salespersonName: "Sam Seller",
+};
+
+describe("test drives on a vehicle", () => {
+  test("a custom role without view:customers or view:users can still open a vehicle", () => {
+    state.permissions = ["view:vehicles", "view:vehicle_info"];
+    openDetails();
+    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
+  });
+
+  test.each(ROLE_NAMES)("%s is offered only the test drive actions the server accepts", (role) => {
+    signInAs(role);
+    state.testDrives = [inProgress];
+    openDetails();
+    expect(button("LogTestDrive") !== null).toBe(state.permissions.includes("create:sales"));
+    expect(button("CompleteDrive") !== null).toBe(state.permissions.includes("edit:sales"));
+  });
+
+  test("logging needs both lists as well as create:sales", () => {
+    state.permissions = ["view:vehicles", "create:sales", "view:customers"];
+    openDetails();
+    expect(button("LogTestDrive")).toBeNull();
+  });
+
+  test("edit:sales alone can still complete a drive, without the lists", async () => {
+    state.permissions = ["view:vehicles", "edit:sales"];
+    state.testDrives = [inProgress];
+    openDetails();
+    await click("CompleteDrive");
+    expect(screen.getByText("Dana K", { selector: "div[role=dialog] form span" })).toBeTruthy();
+    expect(screen.getByText("Sam Seller", { selector: "div[role=dialog] form span" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "CompleteDrive" }).at(-1)!);
+    });
+    expect(state.completed).toHaveLength(1);
+  });
+
+  test("the lists are there on every opening and a saved drive keeps its choices", async () => {
+    signInAs("MANAGER");
+    state.testDrives = [inProgress];
+    openDetails();
+    expect(state.listReads, "nothing is read while the dialog is closed").not.toContain("memberships:list");
+    for (const attempt of [1, 2]) {
+      await click("LogTestDrive");
+      expect(screen.getByText("Dana K", { selector: "div[role=dialog] form span" }), `attempt ${attempt}`).toBeTruthy();
+      expect(screen.getByText("Sam Seller", { selector: "div[role=dialog] form span" })).toBeTruthy();
+      await click("Cancel");
+    }
+    await click("CompleteDrive");
+    expect(screen.getByText("selected:cust_1")).toBeTruthy();
+    expect(screen.getByText("selected:user_1")).toBeTruthy();
   });
 });
 

@@ -37,7 +37,19 @@ async function setup(permissions: string[], plan: "professional" | "free", isOwn
     }),
   );
   const asUser = t.withIdentity({ subject: "user_reads" });
+  const customerId = await t.run((ctx) =>
+    ctx.db.insert("customers", { orgId, firstName: "Dana", lastName: "K" }),
+  );
+  const testDriveId = await t.run((ctx) =>
+    ctx.db.insert("test_drives", { orgId, vehicleId, customerId, salespersonId: userId, startTime: 0 }),
+  );
+  const paginationOpts = { numItems: 1, cursor: null };
   const reads: Record<string, () => Promise<unknown>> = {
+    "customers:list": () => asUser.query(api.customers.list, { orgId, paginationOpts }),
+    "memberships:list": () => asUser.query(api.memberships.list, { orgId, paginationOpts }),
+    "test_drives:create": () =>
+      asUser.mutation(api.test_drives.create, { orgId, vehicleId, customerId, salespersonId: userId, startTime: 0 }),
+    "test_drives:complete": () => asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: 1 }),
     "socialIntegrations:getConnectionStatus": () => asUser.query(api.socialIntegrations.getConnectionStatus, { orgId }),
     "facebookIntegrations:getConnectionStatus": () => asUser.query(api.facebookIntegrations.getConnectionStatus, { orgId }),
     "socialPostingData:listForVehicle": () => asUser.query(api.socialPostingData.listForVehicle, { orgId, vehicleId }),
@@ -59,6 +71,16 @@ async function expectServerToMatchRules(permissions: string[], plan: "profession
 describe("vehicles page reads, by default role", () => {
   test.each(ROLE_NAMES)("%s is refused exactly what the table says", async (name) => {
     await expectServerToMatchRules(permissionsOf(name), "professional", name === "OWNER");
+  });
+
+  test.each([
+    ["view:vehicles"],
+    ["view:vehicles", "create:sales"],
+    ["view:vehicles", "edit:sales"],
+    ["view:vehicles", "view:customers"],
+    ["view:vehicles", "view:users"],
+  ])("a custom role with %s %s is refused exactly what the table says", async (...permissions) => {
+    await expectServerToMatchRules(permissions.filter(Boolean), "professional", false);
   });
 
   test("a plan without Social Inbox refuses the marketing reads even for the owner", async () => {
