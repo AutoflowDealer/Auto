@@ -23,9 +23,17 @@ Add a separate, opt-in script, `scripts/e2eDealSeed.mjs`. It creates one CASH de
 | Customer money | 12,500 deposit, applied | none |
 | Dealer contribution, fees | none | none (zero fee reconciled) |
 | Gross profit | 2,500 | 4,000 |
+| Salesperson commission, set by the OWNER | 100 | 250 |
+| Net profit on the deal page | 2,400 | 3,750 |
 | End state | sale completed, invoice paid | application closed, finance company owes 15,000 |
 
-The two profits differ so that a screen showing one deal's figure on the other is visible. The cash deal follows the SCRUM-802 ruling: the full price is held as a deposit before completion. The financed deal stops with the finance company's payment outstanding, so the workspace still has a next step.
+The two profits differ so that a screen showing one deal's figure on the other is visible.
+
+The QA organization runs manual commissions, and a completed sale with no recorded commission has its net profit withheld (`CommissionsPending`). The seed therefore records one through `sales:setCommissionAmount`. The amounts are not zero, so gross and net differ, and a check that reads the wrong figure or a role that sees a commission it may not see is detectable.
+
+The read-back asserts `managementNetProfit` from `sales:dealCockpit` for the cash deal and `financialSummary.profit` from `dealOverview:financedDealOverview` for the financed deal. The gross margin alone is not accepted.
+
+The cash deal follows the SCRUM-802 ruling: the full price is held as a deposit before completion. The financed deal stops with the finance company's payment outstanding, so the workspace still has a next step.
 
 ### Authentication
 
@@ -37,9 +45,9 @@ All of these must hold before the first write:
 
 1. The process runs in GitHub Actions.
 2. `assertRehearsalEnv` resolves to local mode; a cloud preview is refused.
-3. `e2eBootstrap:assertE2EBootstrap` confirms the preview marker, deployment class, recorded URL and both seats.
+3. `e2eBootstrap:assertE2EBootstrap` confirms the preview marker, deployment class, recorded URL and both seats, and the organization it returns is the one both people belong to.
 
-The first and third matter because the loopback address alone does not prove a disposable backend: the self-hosted production backend is published on the same address and port on its own host.
+The third is the real protection. The first is only an environment variable that stops an accidental local run. Both are needed because the loopback address alone does not prove a disposable backend: the self-hosted production backend is published on the same address and port on its own host.
 
 ### Repeat and partial runs
 
@@ -52,10 +60,11 @@ It opens the current UTC month if no accounting period is open, and fails if the
 - `bootstrapE2EOrganization` is unchanged. Workflows that do not opt in, including the accounting rehearsal that needs an empty ledger, see no difference.
 - The script must not run on a backend the accounting rehearsal will use.
 - The explorer and role-audit workflows need a later change to call it and to read the output file.
+- Cash on hand ends below zero (21,000 paid out, 12,500 received), as it does in the accounting rehearsal. A later check that treats negative cash as a defect must allow for this.
 - No production function, schema, permission or deploy step changes.
 
 ## Verification
 
-- A Convex harness test runs the real script sequence through the real public handlers on a bootstrapped organization, and compares journals, trial balance, receivables and both deal pages with literals written in the test.
+- A Convex harness test runs the real script sequence through the real public handlers on a bootstrapped organization, first without the commission step to show the withheld profit, then in full. It compares journals, trial balance, receivables and both deal pages with literals written in the test.
 - Negative tests cover target refusal, a non-empty organization, a read-back that disagrees, and one person attempting both sides of the approval.
 - The harness is not a Convex platform run. Real-backend proof comes from the first workflow run that calls the script. Until then it is unproven there.
