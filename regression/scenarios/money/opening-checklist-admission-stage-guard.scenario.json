@@ -56,7 +56,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.readBudget.test.ts",
     "testName": "R15f checklist refuses truthfully after admission stage %s"
   },
   "matrixRow": "SCRUM-858-opening-read-headroom-class",

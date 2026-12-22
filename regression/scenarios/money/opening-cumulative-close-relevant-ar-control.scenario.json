@@ -53,7 +53,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.reporting.test.ts",
     "testName": "checklist control projection preserves large relevant AR history without per-parent range exhaustion"
   },
   "matrixRow": "SCRUM-858-opening-cumulative-read-budget"
