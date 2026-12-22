@@ -159,7 +159,7 @@ test.each<[string, string, (result: any) => unknown, string]>([
   ["an application linked to another sale", "applications:get",
     (result) => ({ ...result, finalizedSaleId: "other-sale" }), "financed application sale"],
   ["an unreadable journal entry","accountingLedger:getJournalEntry", () => null, "VEHICLE_ACQUIRED journal lines"],
-  ["an unreadable currency", "orgSettings:get", () => null, 'organization currency: expected "JOD", got undefined'],
+  ["an unreadable currency", "orgSettings:get", () => null, "organization currency is not JOD"],
   ["a seat with no user id", "users:getMe", () => ({}), "The primary seat has no user id."],
   ["no active eligibility status", "orgCustomerStatuses:list", () => [], "No active customer eligibility status exists."],
   ["an unrecorded zero fee", "financeDealCosts:listDealCosts", () => ({ fees: [] }), "The recorded zero fee was not read back."],

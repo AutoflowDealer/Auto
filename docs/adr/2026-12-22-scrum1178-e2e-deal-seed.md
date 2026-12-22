@@ -55,13 +55,13 @@ The seed runs once per fresh backend. It refuses if the organization already hol
 
 It opens the current UTC month if no accounting period is open, and fails if the month changes while it runs.
 
-Because the job logs are public, a failure prints only the seed's own messages: the stage, the command path and any HTTP status or exit code for a Clerk, bootstrap assertion or product command failure, the expected and actual fixture figures and ids for a read-back mismatch, and `unexpected error` for anything else.
+Because the job logs are public, a failure prints only the seed's own messages: the stage, the command path and any HTTP status or exit code for a Clerk, bootstrap assertion or product command failure, the expected and actual fixture figures and ids for a read-back mismatch, and `unexpected error` for anything else. An environment failure names the missing variables, never their values. An identity lookup failure names the seat. The HTTP status comes from the response, not from text the server sent. An unexpected currency is not printed.
 
 ## Consequences
 
 - `bootstrapE2EOrganization` is unchanged. Workflows that do not opt in, including the accounting rehearsal that needs an empty ledger, see no difference.
 - The script must not run on a backend the accounting rehearsal will use.
-- The explorer and role-audit workflows need a later change to call it and to read the output file.
+- The signed-in explorer workflow calls it and reads the output file. The role-audit workflow needs a later change to do the same.
 - Cash on hand ends below zero (21,000 paid out, 12,500 received), as it does in the accounting rehearsal. A later check that treats negative cash as a defect must allow for this.
 - No production function, schema, permission or deploy step changes.
 

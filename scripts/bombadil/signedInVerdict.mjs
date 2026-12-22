@@ -3,10 +3,13 @@
 // FAIL / CANNOT_RUN / PASS words, no skip path, FAIL wins over CANNOT_RUN, except
 // that a run that never was signed in is CANNOT_RUN because nothing it saw counts.
 import {
+  DEAL_KINDS,
   MONEY_RULES,
   coverageProblems,
   entryPointsFor,
+  exactRouteOf,
   expectsNetProfitFigure,
+  isDealWorkspacePath,
   isSignedInRole,
   roleHolds,
   roleMayOpen,
@@ -19,8 +22,8 @@ import {
 } from "../../playwright/fixtures/screenAuditRoutes.ts";
 import { LOOPBACK_HOSTS, decideVerdict } from "./verdict.mjs";
 
-/** About six minutes of exploration per role, split across its entry points. */
-export const SIGNED_IN_TIME_LIMIT = "6m";
+/** About eight minutes of exploration per role, split across its entry points. */
+export const SIGNED_IN_TIME_LIMIT = "8m";
 
 /**
  * Why a remote debugger address may not be used, or null. It must be a plain
@@ -94,6 +97,42 @@ export function parseSeatClerkId(text) {
     approverClerkUserId: id,
     clerkOrigin: typeof origin === "string" && origin !== "" ? origin : null,
   };
+}
+
+// Which section of the app each seeded deal's page lives under.
+const DEAL_SECTIONS = { cash: "sales", financed: "applications" };
+
+/** Whether `value` is exactly /{orgId}/{section}/{id}/deal, with nothing added. */
+function isSeededDealPage(value, orgId, section) {
+  if (typeof value !== "string" || !isDealWorkspacePath(value, orgId)) return false;
+  const id = value.split("/")[3] ?? "";
+  return /^[A-Za-z0-9_-]+$/.test(id) && value === `/${orgId}/${section}/${id}/deal`;
+}
+
+/**
+ * The two deal pages out of the file scripts/e2eDealSeed.mjs wrote, for the
+ * attested organisation only. Returns { cash, financed } or { error }; the error
+ * never repeats what the file holds.
+ */
+export function parseDeals(text, orgId) {
+  let data;
+  try {
+    data = JSON.parse(String(text));
+  } catch {
+    return { error: "deals file is missing or not valid JSON" };
+  }
+  if (data?.orgId !== orgId) {
+    return { error: "deals file is for another organisation than the attested one" };
+  }
+  const pages = {};
+  for (const kind of DEAL_KINDS) {
+    const page = data[kind]?.path;
+    if (!isSeededDealPage(page, orgId, DEAL_SECTIONS[kind])) {
+      return { error: `deals file has no ${DEAL_SECTIONS[kind]} deal page for the ${kind} deal` };
+    }
+    pages[kind] = page;
+  }
+  return pages;
 }
 
 // Credentials and seat identities that can appear in a URL, a header, a cookie
@@ -198,9 +237,9 @@ function unobservedDenials(role, orgId, entries) {
   const seen = new Set(
     entries
       .flatMap((e) => e.deniedPaths ?? [])
-      .map((p) => [routeOf(p, orgId), p.split("/").filter(Boolean).slice(1).join("/")])
-      .filter(([route, rest]) => route === rest)
-      .map(([route]) => auditDestination(route, role)),
+      .map((p) => exactRouteOf(p, orgId))
+      .filter((route) => route !== null)
+      .map((route) => auditDestination(route, role)),
   );
   const denied = SCREEN_AUDIT_ROUTES.filter((route) => !roleMayOpen(role, route)).map(
     (route) => auditDestination(route, role),
@@ -208,6 +247,36 @@ function unobservedDenials(role, orgId, entries) {
   return [...new Set(denied)]
     .filter((route) => !seen.has(route))
     .map((route) => `roleRespectsRouteGuards on ${route}: its denial was never observed`);
+}
+
+/** Why one seeded deal was not really looked at, or nothing. */
+function dealProblem(role, entries, kind) {
+  const slug = `deal-${kind}`;
+  const entry = entries.find((e) => e.slug === slug);
+  if ((entry?.ownLoadedStates ?? 0) === 0) return [`${slug}: its deal page was never seen loaded`];
+  if (expectsNetProfitFigure(role) && (entry.ownNetProfitStates ?? 0) === 0) {
+    return [`${slug}: its deal page never showed a net profit figure`];
+  }
+  return [];
+}
+
+/**
+ * The money properties only look at a deal workspace. A role that may open deals
+ * must have seen one at all, and each of the two seeded ones on its own page.
+ */
+function moneyProblems(role, entries, totals) {
+  if (!roleMayOpen(role, "deals")) return [];
+  const problems = [];
+  if (totals.dealLoadedStates === 0) {
+    problems.push(
+      `money properties never evaluated: no loaded deal workspace was seen (${totals.dealWorkspaceStates} deal URL states)`,
+    );
+  } else if (expectsNetProfitFigure(role) && totals.netProfitFigureStates === 0) {
+    problems.push(
+      "money properties never evaluated: the loaded deal workspace never showed a net profit figure",
+    );
+  }
+  return [...problems, ...DEAL_KINDS.flatMap((kind) => dealProblem(role, entries, kind))];
 }
 
 /**
@@ -290,14 +359,20 @@ export function decideSignedInVerdict(input) {
     notExercised,
   };
 
-  const coverage = coverageProblems(role, orgId, paths);
+  // A seeded deal page is opened by the runner, so it shows nothing about which
+  // screens the role reached.
+  const coverage = coverageProblems(
+    role,
+    orgId,
+    entries.filter((e) => !e.deal).flatMap((e) => e.paths ?? []),
+  );
   // A denied-route probe that never stayed on its route proves nothing about the guard.
   const probeProblems = entries
     .filter((e) => e.probe)
     .filter(
       (e) =>
         !(e.paths ?? []).some(
-          (p) => routeOf(p, orgId) === routeOf(e.path, orgId),
+          (p) => exactRouteOf(p, orgId) === routeOf(e.path, orgId),
         ),
     )
     .map((e) => `${e.slug}: the probe never stayed on its denied route`);
@@ -305,26 +380,12 @@ export function decideSignedInVerdict(input) {
   const unseenDenials = entries
     .filter((e) => e.probe && (e.deniedStates ?? 0) === 0)
     .map((e) => `${e.slug}: the denial heading was never seen`);
-  // The money properties only look at a deal workspace. A role that may open
-  // deals and never reached one has had them evaluated on nothing.
-  const moneyNeverEvaluated = [];
-  if (roleMayOpen(role, "deals")) {
-    if (dealLoadedStates === 0) {
-      moneyNeverEvaluated.push(
-        `money properties never evaluated: no loaded deal workspace was seen (${dealWorkspaceStates} deal URL states; e2ePreviewBootstrap seeds no deal)`,
-      );
-    } else if (expectsNetProfitFigure(role) && netProfitFigureStates === 0) {
-      moneyNeverEvaluated.push(
-        "money properties never evaluated: the loaded deal workspace never showed a net profit figure",
-      );
-    }
-  }
   const extraProblems = [
     ...signedOut,
     ...coverage,
     ...probeProblems,
     ...unseenDenials,
-    ...moneyNeverEvaluated,
+    ...moneyProblems(role, entries, extra),
   ];
 
   if (base.verdict === "FAIL") {

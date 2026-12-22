@@ -259,6 +259,16 @@ export function routeOf(pathname: string, orgId: string): string | null {
   return best;
 }
 
+/**
+ * The audited route `pathname` IS, or null for a sub-page of one. A denial or a
+ * visit on sales/<id> says nothing of the sales screen itself.
+ */
+export function exactRouteOf(pathname: string, orgId: string): string | null {
+  const route = routeOf(pathname, orgId);
+  const rest = pathname.split(/[?#]/)[0]?.split("/").filter((s) => s !== "").slice(1);
+  return rest?.join("/") === route ? route : null;
+}
+
 function isAuditRoute(route: string): route is ScreenAuditRoute {
   return (SCREEN_AUDIT_ROUTES as readonly string[]).includes(route);
 }
@@ -403,7 +413,17 @@ export interface SignedInEntry {
   path: string;
   /** A deliberately denied route: the run proves the guard shows the denial. */
   probe: boolean;
+  /** One of the two seeded deals: the run must see this exact page loaded. */
+  deal?: boolean;
 }
+
+/** The deal pages the seed made (scripts/e2eDealSeed.mjs). */
+export interface DealPages {
+  cash: string;
+  financed: string;
+}
+
+export const DEAL_KINDS = ["cash", "financed"] as const;
 
 const ENTRY_ROUTES = [
   "dashboard",
@@ -425,15 +445,26 @@ const PROBE_ROUTES = [
 const MAX_PROBES = 2;
 
 /**
- * Where each run of a role starts: the routes in ENTRY_ROUTES it may open (one
- * per destination, so a redirect is not explored twice), then up to two routes
- * it may NOT open, to prove the guard.
+ * Where each run of a role starts. A role that may open deals starts on the two
+ * seeded ones, so the money rules see them before anything has been clicked.
+ * Then the routes in ENTRY_ROUTES it may open (one per destination, so a redirect
+ * is not explored twice), then up to two routes it may NOT open, to prove the
+ * guard.
  */
 export function entryPointsFor(
   role: SignedInRole,
   orgId: string,
+  deals?: DealPages,
 ): SignedInEntry[] {
-  const entries: SignedInEntry[] = [];
+  const entries: SignedInEntry[] =
+    deals && roleMayOpen(role, "deals")
+      ? DEAL_KINDS.map((kind) => ({
+          slug: `deal-${kind}`,
+          path: deals[kind],
+          probe: false,
+          deal: true,
+        }))
+      : [];
   const seen = new Set<string>();
   for (const route of ENTRY_ROUTES) {
     if (!roleMayOpen(role, route) || !isAuditRoute(route)) continue;

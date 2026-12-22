@@ -285,7 +285,8 @@ async function assertDealPages(
 export async function seedE2EDeals({ primary, approver, orgId, now }) {
   const startedAt = now();
   const settings = await primary("query", "orgSettings:get", { orgId });
-  expectEqual(settings?.currency, "JOD", "organization currency");
+  // The value is whatever the backend holds, so it is not printed.
+  if (settings?.currency !== "JOD") throw new SeedError("organization currency is not JOD");
   await assertEmptyOrganization(primary, orgId);
   await openPeriodForNow(primary, orgId, startedAt);
 
@@ -369,29 +370,72 @@ function assertedOrgId(stdout) {
  * This repository's job logs are public, so a failure from Clerk, the Convex CLI or a product command
  * is replaced by its stage and a number. Nothing those systems said is kept, not even as a cause.
  * @param {string} stage
- * @param {unknown} error
- * @param {number | null} [exitCode]
+ * @param {{status?: number | string, exitCode?: number | null}} [number]
  */
-function stageFailure(stage, error, exitCode) {
-  const http = /\(HTTP (\d{3})\)/.exec(error instanceof Error ? error.message : "")?.[1];
-  let number = "";
-  if (typeof exitCode === "number") number = ` (exit code ${exitCode})`;
-  else if (http) number = ` (HTTP ${http})`;
-  return new SeedError(`${stage} failed${number}.`);
+function stageFailure(stage, { status, exitCode } = {}) {
+  let shown = "";
+  if (typeof exitCode === "number") shown = ` (exit code ${exitCode})`;
+  else if (status) shown = ` (HTTP ${status})`;
+  return new SeedError(`${stage} failed${shown}.`);
 }
 
 /**
  * @template T
  * @param {string} stage
  * @param {() => T | Promise<T>} step
- * @param {() => number | null | undefined} [exitCode]
+ * @param {(error: unknown) => {status?: number | string, exitCode?: number | null}} [numberOf]
  * @returns {Promise<T>}
  */
-async function redacted(stage, step, exitCode) {
+async function redacted(stage, step, numberOf) {
   try {
     return await step();
   } catch (error) {
-    throw stageFailure(stage, error, exitCode?.());
+    throw stageFailure(stage, numberOf?.(error));
+  }
+}
+
+/**
+ * The status of a refusal is taken from the response itself. An error text can quote the server,
+ * and digits in it are not the status.
+ * @param {typeof fetch} fetchImpl
+ */
+function watchStatus(fetchImpl) {
+  /** @type {number | undefined} */
+  let status;
+  return {
+    fetch: /** @type {typeof fetch} */ (async (input, init) => {
+      const response = await fetchImpl(input, init);
+      status = response.ok ? undefined : response.status;
+      return response;
+    }),
+    refused: () => ({ status }),
+  };
+}
+
+/**
+ * The user lookup takes no fetch seam. Its refusal is our own fixed text around the status and
+ * quotes nothing the server said.
+ * @param {unknown} error
+ */
+const lookupStatus = (error) => ({
+  status: /\(HTTP (\d{3})\)/.exec(error instanceof Error ? error.message : "")?.[1],
+});
+
+/** Everything a local run needs. Only the NAMES of the missing ones are ever printed. */
+const REQUIRED_ENV = [
+  "CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY", "NEXT_PUBLIC_CONVEX_URL",
+  "CLERK_SECRET_KEY", "E2E_LOGIN_USER", "E2E_APPROVER_USER",
+];
+
+/** @param {Record<string, string | undefined>} env */
+function checkedEnvironment(env) {
+  try {
+    return assertRehearsalEnv(env);
+  } catch {
+    // Its refusals can quote the target URL, so nothing it said is kept.
+    const missing = REQUIRED_ENV.filter((name) => !env[name]?.trim());
+    const names = missing.length > 0 ? `: missing ${missing.join(", ")}` : "";
+    throw new SeedError(`The environment check failed${names}.`);
   }
 }
 
@@ -408,7 +452,7 @@ async function assertSoleOrganization(/** @type {Caller[]} */ people, /** @type 
   for (const person of people) {
     const orgs = await person("query", "organizations:listMine", {});
     // No values here: another organization's id has no place in a public log.
-    if (orgs?.length !== 1 || orgs[0]?._id !== orgId) {
+    if (!Array.isArray(orgs) || orgs.length !== 1 || orgs[0]?._id !== orgId) {
       throw new SeedError("organizations of an E2E seat: not exactly the asserted organization");
     }
   }
@@ -436,14 +480,13 @@ export async function main(env = process.env, {
   const file = outputPath(argv);
   // A failed run must leave no output, not even an earlier run's ids. Only a missing file is ignored.
   removeFile(file);
-  // Its refusals can quote the target URL.
-  const config = await redacted("The environment check", () => assertRehearsalEnv(env));
+  const config = checkedEnvironment(env);
   if (config.mode !== "local") throw new SeedError("The E2E deal seed runs only against the runner-local backend.");
 
-  const [primaryClerkUserId, approverClerkUserId] = await redacted("The identity lookup", async () => [
-    await resolveId(config.salesEmail, config.clerkSecret),
-    await resolveId(config.approverEmail, config.clerkSecret),
-  ]);
+  const lookUp = (/** @type {string} */ seat, /** @type {string} */ email) =>
+    redacted(`The identity lookup of the ${seat} seat`, () => resolveId(email, config.clerkSecret), lookupStatus);
+  const primaryClerkUserId = await lookUp("primary", config.salesEmail);
+  const approverClerkUserId = await lookUp("approver", config.approverEmail);
 
   // Marker, deployment class, recorded URL and both seats, BEFORE any token or write.
   /** @type {{status: number | null, stdout?: string | Uint8Array | null} | undefined} */
@@ -459,7 +502,7 @@ export async function main(env = process.env, {
       child = result;
       return result;
     },
-  }), () => child?.status);
+  }), () => ({ exitCode: child?.status }));
   const orgId = assertedOrgId(child?.stdout);
 
   /** The command each failure came from. The error itself stays intact for the rate-limit retries. */
@@ -467,12 +510,16 @@ export async function main(env = process.env, {
 
   /** @param {string} userId @returns {Promise<Caller>} */
   const callerFor = async (userId) => {
-    const { jwt } = await redacted("The token mint", () => mintToken({ userId, secretKey: config.clerkSecret }, fetchImpl));
+    const clerk = watchStatus(fetchImpl);
+    const { jwt } = await redacted(
+      "The token mint", () => mintToken({ userId, secretKey: config.clerkSecret }, clerk.fetch), clerk.refused,
+    );
     return async (kind, path, args) => {
+      const convex = watchStatus(fetchImpl);
       try {
-        return await mustCall({ convexUrl: config.convexUrl, token: jwt, kind, path, args }, fetchImpl, sleepImpl);
+        return await mustCall({ convexUrl: config.convexUrl, token: jwt, kind, path, args }, convex.fetch, sleepImpl);
       } catch (error) {
-        commandOf.set(error, path);
+        commandOf.set(error, { path, ...convex.refused() });
         throw error;
       }
     };
@@ -485,8 +532,8 @@ export async function main(env = process.env, {
     await assertSoleOrganization([primary, approver], orgId);
     seeded = await seed({ primary, approver, orgId, now });
   } catch (error) {
-    const path = commandOf.get(error);
-    if (path) throw stageFailure(`The product command ${path}`, error);
+    const command = commandOf.get(error);
+    if (command) throw stageFailure(`The product command ${command.path}`, command);
     throw error;
   }
   writeFile(file, `${JSON.stringify(seeded, null, 2)}\n`);

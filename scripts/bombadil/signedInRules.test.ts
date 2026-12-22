@@ -484,3 +484,24 @@ describe("entry points, required screens and coverage", () => {
     expect(coverageProblems("RECEPTION", ORG, ["/sign-in"])).toHaveLength(1);
   });
 });
+
+// SCRUM-1178: the two seeded deals are where a run starts.
+describe("entryPointsFor with the seeded deals", () => {
+  const deals = { cash: `/${ORG}/sales/c1/deal`, financed: `/${ORG}/applications/f1/deal` };
+
+  it.each(["OWNER", "MANAGER", "SALES", "ACCOUNTANT", "SENIOR_ACCOUNTANT"] as const)(
+    "puts both deal pages first for %s and leaves the other entries as they were",
+    (role) => {
+      const entries = entryPointsFor(role, ORG, deals);
+      expect(entries.slice(0, 2)).toEqual([
+        { slug: "deal-cash", path: deals.cash, probe: false, deal: true },
+        { slug: "deal-financed", path: deals.financed, probe: false, deal: true },
+      ]);
+      expect(entries.slice(2)).toEqual(entryPointsFor(role, ORG));
+    },
+  );
+
+  it("gives RECEPTION, which may not open deals, no deal entry", () => {
+    expect(entryPointsFor("RECEPTION", ORG, deals)).toEqual(entryPointsFor("RECEPTION", ORG));
+  });
+});
