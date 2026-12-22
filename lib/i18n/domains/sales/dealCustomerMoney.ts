@@ -10,15 +10,6 @@ export const customerMoneyMountMessages = defineBilingualMessages({
     "Customer money for this sale could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
     "تعذّر تحميل أموال العميل لهذه الصفقة. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
   ],
-  DealDepositFormLoadFailedTitle: ["Deposit form", "نموذج العربون"],
-  DealDepositFormLoadFailed: [
-    "The deposit form could not load. The rest of the deal is unaffected. Close this and open it again to retry.",
-    "تعذّر تحميل نموذج العربون. باقي الصفقة لم يتأثر. أغلق هذه النافذة ثم افتحها مجدداً لإعادة المحاولة.",
-  ],
-  DealDepositReceiptsLoadFailed: [
-    "Deposit receipts could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
-    "تعذّر تحميل وصولات العربون. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
-  ],
   DealFirstPaymentLoadFailed: [
     "The first payment could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
     "تعذّر تحميل الدفعة الأولى. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",

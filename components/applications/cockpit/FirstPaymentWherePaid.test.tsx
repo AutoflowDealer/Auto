@@ -13,7 +13,6 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { DealCockpitData, FinanceDecisionWiring } from "./DealCockpit";
 import type { DealQuoteDepositReceiptsProps } from "./DealQuoteDepositReceipts";
 
-const receiptsRead = vi.hoisted(() => ({ fails: false }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, isRtl: false, locale: "en" }),
 }));
@@ -32,10 +31,7 @@ vi.mock("convex/react", async (importOriginal) => ({
         agreement: "agreement-1", canConfirm: true, canVoid: true, closed: false, records: [],
       };
     }
-    if (name === "paymentVouchers:listQuoteReceipts") {
-      if (receiptsRead.fails) throw new Error("Server Error: token expired");
-      return { receipts: [] };
-    }
+    if (name === "paymentVouchers:listQuoteReceipts") return { receipts: [] };
     if (name.startsWith("delivered")) return null;
     return undefined;
   },
@@ -96,32 +92,9 @@ function renderDeal(receipts: Partial<DealQuoteDepositReceiptsProps> = {}) {
   fireEvent.click(screen.getByRole("button", { name: "CustFcPayConfirmAction" }));
 }
 
-afterEach(() => { cleanup(); receiptsRead.fails = false; vi.restoreAllMocks(); });
+afterEach(cleanup);
 
 describe("first payment paid at the showroom", () => {
-  // SCRUM-1199: only the receipts list may fail. The dialog both entry points open is not part of it.
-  test("still opens the deposit dialog, from both entry points, when the receipts read fails", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    receiptsRead.fails = true;
-    renderDeal();
-    fireEvent.click(screen.getByRole("button", { name: "FirstPaymentPaidShowroom" }));
-    expect(screen.getByRole("dialog", { name: "deposit-dialog" }).getAttribute("data-quote-id")).toBe(quoteId);
-    expect(screen.getByRole("alert").textContent).toBe("DealDepositReceiptsLoadFailed");
-    cleanup();
-    renderDeal();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "FirstPaymentWherePaidTitle" }), { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: "RecordDeposit" }));
-    expect(screen.getByRole("dialog", { name: "deposit-dialog" })).toBeTruthy();
-  });
-
-  test("a waiting deposit request keeps the button off when the receipts read fails", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    receiptsRead.fails = true;
-    renderDeal({ hasPendingRequest: true });
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "FirstPaymentWherePaidTitle" }), { key: "Escape" });
-    expect(screen.getByRole("button", { name: "RecordDeposit" }).hasAttribute("disabled")).toBe(true);
-  });
-
   test("opens the deposit section's own dialog for the deal's receipt quote, not the evidence form", () => {
     renderDeal();
     fireEvent.click(screen.getByRole("button", { name: "FirstPaymentPaidShowroom" }));

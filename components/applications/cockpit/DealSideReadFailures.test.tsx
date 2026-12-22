@@ -20,23 +20,11 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, locale: "en", isRtl: false }),
 }));
 
-import { DealQuoteDepositReceipts } from "./DealQuoteDepositReceipts";
 import { FirstPaymentEvidenceCard } from "./FirstPaymentEvidenceCard";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const ids = { orgId: "org1" as never, applicationId: "app1" as never };
-
-test("a failed deposit receipts read leaves the rest of the deal", () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  failing.name = "paymentVouchers:listQuoteReceipts";
-  render(<div><p>rest of the deal</p>
-    <DealQuoteDepositReceipts orgId={ids.orgId} quoteId={"q1" as never} canRecord={false} hasPendingRequest={false}
-      dialogQuoteId={undefined} onDialogQuoteIdChange={() => {}} />
-  </div>);
-  expect(screen.getByText("rest of the deal")).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toBe("DealDepositReceiptsLoadFailed");
-});
 
 test.each([
   ["customerFinanceCompanyPayments:firstPayment", "DealFirstPaymentLoadFailed"],
