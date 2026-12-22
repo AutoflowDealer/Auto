@@ -179,7 +179,7 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
           )}
           {liquidity && (
             <DashboardPanel label={t("ShowCash")}>
-              <DashboardLiquidity orgId={orgId} canViewTransfers={finance} />
+              <DashboardLiquidity key={orgId} orgId={orgId} now={now} canViewTransfers={finance} />
             </DashboardPanel>
           )}
         </div>

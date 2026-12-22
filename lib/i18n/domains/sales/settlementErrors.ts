@@ -42,6 +42,11 @@ export const settlementErrorMessages = defineBilingualMessages({
     "Verify the first-payment balance before handing over the vehicle.",
     "تحقّق من رصيد الدفعة الأولى قبل تسليم المركبة.",
   ],
+  // SCRUM-1202. The English text equals the server message in convex/domains/deal/handover.ts.
+  ServerError_HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: [
+    "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
+    "الأرقام المعتمدة في هذه الصفقة تحتاج إلى مراجعة المحاسب قبل تسليم السيارة. لم يتم تغيير أي شيء.",
+  ],
   // SCRUM-766 PR-C follow-up. The English text must equal SUPPLIER_CONCESSION_REFUSALS.NOT_CURRENT_PLAN
   // in convex/utils/supplierConcession.ts.
   ServerError_SUPPLIER_CONCESSION_PLAN_REFUSED: [
