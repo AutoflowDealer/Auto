@@ -77,6 +77,7 @@ export function perEntrySeconds(
 
 /** Why one entry run did not count as a clean exploration, or null. */
 function entryProblem(entry, minStates) {
+  if (entry.timedOut) return `timed out: ${entry.timedOut}`;
   if (entry.spawnError) return `binary could not start: ${entry.spawnError}`;
   if (entry.exitCode !== 0 && entry.exitCode !== 2) {
     return `Bombadil exited with code ${entry.exitCode}`;
