@@ -61,15 +61,15 @@ the recorded deal, not only on a permission.
 - `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`
 - `journey`: the four steps and their states
 - `now`: one shape per `kind`, so an impossible combination does not type-check.
-  - `DO`: `action` (`SEND`, `START_REVIEW`, `APPROVE` or `HAND_OVER`), and `waitingOn: FINANCE_COMPANY` where the
-    finance company decides and this person may record its answer.
+  - `DO`: `action` (`SEND`, `START_REVIEW`, `APPROVE`, `COMPLETE_PAPERS` or `HAND_OVER`), and
+    `waitingOn: FINANCE_COMPANY` where the finance company decides and this person may record its answer.
   - `WAIT`: `action`, `waitingOn` and `since`. `since` is when the thing waited for was asked for, today a pending deposit
     request or a pending cash balance approval. Otherwise it is null.
   - `UNKNOWN`: `action`.
   - `NOT_COVERED`: nothing else.
 - `blockers`: codes, for approval, handover and close
-- `also`: other actions this person can take now. Today only `REJECT`. A refused one is left out without a reason, and so
-  is one whose evidence cannot be read, because the step beside it was read and stands.
+- `also`: other actions this person can take now: `REJECT` and `COMPLETE_PAPERS`. A refused one is left out without a
+  reason, and so is one whose evidence cannot be read, because the step beside it was read and stands.
 
 `DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `NOT_COVERED`
 means the current page still answers for this situation. It is never shown as finished.
@@ -86,6 +86,21 @@ approval `FINANCE_COMPANY` on a financed deal or `APPROVER` on a cash deal.
 
 Moving a deal from review back to documents is not offered. No screen offers it today, and its permission is an open
 question.
+
+### The required papers
+
+`COMPLETE_PAPERS` is offered only when a document command would accept this person on a required paper still
+outstanding: one that applies to the deal and is neither verified nor waived, a rule with no row included. The approval
+check and the query share that list.
+
+- A missing or rejected paper takes `create:finance_application` or `verify:finance_documents`; an uploaded one only the
+  second. A new file on an uploaded paper moves it nowhere, so it is not counted. A rule with no row also needs the
+  deal's quote.
+- Before approval it joins `also` and `now` does not change. On an approved deal whose live stage is the papers it is
+  `now`.
+- A person who holds a papers permission and cannot move one is told `DOCUMENT_VERIFIER` when every outstanding paper is
+  uploaded, otherwise `CUSTOMER`. Anyone else is told `CUSTOMER`, and nothing is evaluated for them.
+- A cash deal owes no papers. A stopped deal and a closed one are not offered them.
 
 ## Who may do what
 
@@ -112,8 +127,10 @@ perform the step's command. For handover that is a person who may hand over.
 - The day the page passes must be the organisation's day, with a refresh just after its midnight. Settle this before
   delivery step 6.
 - A failure to read the stages themselves fails the query, as `dealCockpit` does. The page's error boundary handles it.
-- Paperwork required after approval keeps the deal on the document step, so the query answers `NOT_COVERED` although the
-  handover command would accept.
+- Paperwork required after approval keeps the deal on the papers step, so the query answers `COMPLETE_PAPERS` and does
+  not offer the handover, although that command would accept.
+- On an approved deal whose live stage comes before the papers, they are not offered although the commands accept them.
+- The document commands do not refuse a rejected deal. It is stopped, so the query offers it nothing.
 - When the cash terms cannot be worked out on a cash deal, or on a deal whose mode is unknown, the handover command still
   accepts it. The query answers `UNKNOWN`, which is stricter than the command, until the command's check covers it
   (SCRUM-1214).

@@ -1,7 +1,7 @@
 /**
  * What the deal page should offer next, decided on the server (SCRUM-1206,
- * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval and the handover are
- * answered so far; every other situation is `NOT_COVERED` and the current page still answers for it.
+ * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval, the required papers and
+ * the handover are answered so far; every other situation is `NOT_COVERED` and the current page still answers for it.
  *
  * Read only, and it returns codes and states: no amount, name, reference or free text.
  */
@@ -12,6 +12,7 @@ import {
   handoverFitnessRefusals,
   handoverMoneyRefusals,
   isBeforeApproval,
+  papersStepAnswer,
   readCockpitWorkflow,
   statusStepAnswer,
   type HandoverRefusalCode,
@@ -34,7 +35,7 @@ const journeyStep = v.union(
 );
 const waitingOn = v.union(
   v.literal("CUSTOMER"), v.literal("APPROVER"), v.literal("ACCOUNTING"), v.literal("HANDOVER_STAFF"),
-  v.literal("SALES"), v.literal("REVIEWER"), v.literal("FINANCE_COMPANY"),
+  v.literal("SALES"), v.literal("REVIEWER"), v.literal("FINANCE_COMPANY"), v.literal("DOCUMENT_VERIFIER"),
 );
 const blocker = v.union(
   v.literal("NOT_APPROVED"), v.literal("ALREADY_HANDED_OVER"), v.literal("DEALER_ECONOMICS_NOT_READY"),
@@ -46,7 +47,10 @@ const blocker = v.union(
   v.literal("CASH_DEAL_CANNOT_BE_REJECTED"), v.literal("OWN_APPLICATION"), v.literal("VEHICLE_MISSING_OR_DELETED"),
   v.literal("REQUIRED_DOCUMENTS_INCOMPLETE"), v.literal("VEHICLE_COMMITMENT_AMBIGUOUS"),
 );
-const action = v.union(v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"));
+const action = v.union(
+  v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"),
+  v.literal("COMPLETE_PAPERS"),
+);
 /** One shape per kind, so that an impossible combination does not type-check. */
 const nowValidator = v.union(
   /** `waitingOn` here: the finance company decides, and this person may record its answer. */
@@ -62,7 +66,7 @@ const decisionValidator = v.object({
   now: nowValidator,
   blockers: v.array(blocker),
   /** Other actions this person can take now. */
-  also: v.array(v.literal("REJECT")),
+  also: v.array(v.union(v.literal("REJECT"), v.literal("COMPLETE_PAPERS"))),
 });
 
 type Now = typeof nowValidator.type;
@@ -226,6 +230,9 @@ async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages:
   const { status } = app;
   if (status === "APPROVED" && isLive(stages, ["HANDOVER"])) {
     return { ...(await handoverAnswer(ctx, app, actor.role)), also: [] };
+  }
+  if (status === "APPROVED" && isLive(stages, ["DELIVERY_ACTIONS"])) {
+    return { ...(await papersStepAnswer(ctx, app, actor.role)), also: [] };
   }
   // On a financed deal the rail must agree that the decision is still to come. A cash deal's rail has no such stage.
   if (isBeforeApproval(status) && (cash || isLive(stages, ["APPLICATION", "CREDIT_DECISION"]))) {

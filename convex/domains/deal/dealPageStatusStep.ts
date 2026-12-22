@@ -1,12 +1,14 @@
 /**
  * SCRUM-1206: what the deal page offers on a deal before approval, where the steps are the ones
  * `applications.updateStatus` moves. An action is offered if and only if that command accepts it from this person, so
- * permissions, order and refusals here are the command's own.
+ * permissions, order and refusals here are the command's own. The papers beside them are the document commands'
+ * (`dealPagePapers.ts`).
  */
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { PERMISSIONS, isSystemOwnerRole, type Permission } from "../../utils/permissions";
 import type { TenantAuthContext } from "../../utils/tenancy";
+import { offersPapers } from "./dealPagePapers";
 import {
   approvalRefusals,
   rejectionRefusals,
@@ -118,5 +120,8 @@ async function otherActions(ctx: QueryCtx, { app, actor }: StatusViewer): Promis
 
 export async function statusStepAnswer(ctx: QueryCtx, viewer: StatusViewer, status: BeforeApproval) {
   const answer = await stepAnswer(ctx, viewer, status);
-  return { ...answer, also: await otherActions(ctx, viewer) };
+  const also: ("REJECT" | "COMPLETE_PAPERS")[] = await otherActions(ctx, viewer);
+  // A cash deal owes no papers, so they are not read for one.
+  if (!viewer.cash && (await offersPapers(ctx, viewer.app, viewer.actor.role))) also.push("COMPLETE_PAPERS");
+  return { ...answer, also };
 }

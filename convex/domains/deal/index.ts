@@ -39,3 +39,4 @@ export { isUnfinalized, reverseForward } from "./financeForwardReverse";
 export { readCockpitWorkflow } from "./cockpitWorkflow";
 export { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusalCode } from "./handoverRefusals";
 export { isBeforeApproval, statusStepAnswer, type StatusViewer } from "./dealPageStatusStep";
+export { papersStepAnswer } from "./dealPagePapers";
