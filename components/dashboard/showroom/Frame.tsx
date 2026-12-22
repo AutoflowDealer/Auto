@@ -3,18 +3,9 @@ import { PageFrame } from "@/components/page-kit/PageFrame";
 import { panel, skeletonBar } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
 
-/**
- * The cash card turns light in the dark theme, but its own text, hover and focus
- * colours are white, so they are set here from outside it.
- */
-const cashCard =
-  "[&>[data-showroom-cash]]:rounded-[22px] [&>[data-showroom-cash]]:text-(--show-ink-text) dark:[&>[data-showroom-cash]]:[--show-cash-bank:#8f7d72] [&>[data-showroom-cash]_a]:hover:border-(--show-ink-text) [&>[data-showroom-cash]_a]:focus-visible:outline-(--show-ink-text)";
-
 /** Beside the attention list where there is room, below it where there is not. */
-export const lowerGrid = cn(
-  cashCard,
-  "grid gap-7 @min-[900px]:has-[>[data-showroom-cash]]:grid-cols-[minmax(0,1fr)_280px] @min-[1080px]:gap-9 @min-[1080px]:has-[>[data-showroom-cash]]:grid-cols-[minmax(0,1fr)_316px]",
-);
+export const lowerGrid =
+  "grid gap-7 @min-[900px]:has-[>[data-showroom-cash]]:grid-cols-[minmax(0,1fr)_280px] @min-[1080px]:gap-9 @min-[1080px]:has-[>[data-showroom-cash]]:grid-cols-[minmax(0,1fr)_316px]";
 
 /** A month's label beside its cars. */
 export const monthGrid =

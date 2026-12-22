@@ -475,9 +475,9 @@ body:has(.mobile-chat-bar) main {
   padding-bottom: calc(3.75rem + env(safe-area-inset-bottom));
 }
 
-/* The "Car by Car" dashboard (SCRUM-1191). Its warm accents live only under
-   .showroom, so no other screen inherits them; text, borders and surfaces stay
-   on the app tokens. The dark values are chosen, not inverted. */
+/* The warm page look (SCRUM-1191, SCRUM-1208). It lives only under .showroom, so
+   no other screen inherits it; components/page-kit/styles.ts re-points the app's
+   text, border and card tokens to it. The dark values are chosen, not inverted. */
 .showroom {
   --show-page: #ffffff;
   --show-panel: #faf6f3;
@@ -496,7 +496,6 @@ body:has(.mobile-chat-bar) main {
   --show-amber: #e08a1e;
   --show-amber-text: #8f4600;
   --show-ink: #221d1b;
-  --show-ink-hover: #463c37;
   --show-ink-text: #ffffff;
   --show-pill: #c4b7ad;
   --show-pill-hover: #221d1b;
@@ -524,7 +523,6 @@ body:has(.mobile-chat-bar) main {
   --show-amber: #e9a13b;
   --show-amber-text: #f3b566;
   --show-ink: #f5ede8;
-  --show-ink-hover: #d9cfc9;
   --show-ink-text: #221d1b;
   --show-pill: #75665c;
   --show-pill-hover: #f5ede8;
@@ -532,4 +530,5 @@ body:has(.mobile-chat-bar) main {
   --show-cash-soft: #574c46;
   --show-cash-rule: #d9cbc2;
   --show-cash-line: #8a7a71;
+  --show-cash-bank: #8f7d72;
 }

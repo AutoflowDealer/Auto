@@ -1,4 +1,12 @@
-/** Looks that several parts share. The colours exist only inside <PageFrame>. */
+/** Looks that several parts share. The colours exist only inside an element that carries `pageColours`. */
+
+/**
+ * The page's colours and font. The app's text, line and card tokens are re-pointed
+ * too, so shared classes such as `text-muted-foreground` and `border-t` turn warm
+ * inside it. <PageFrame> carries it, and so does a dialog, which opens outside the page.
+ */
+export const pageColours =
+  "showroom font-cairo text-(--show-ink) [--border:var(--show-rule)] [--card:var(--show-page)] [--card-foreground:var(--show-ink)] [--foreground:var(--show-ink)] [--muted-foreground:#6b605a] dark:[--muted-foreground:#bcaea5]";
 
 /** The warm panel. What it holds sets its own padding. */
 export const panel = "rounded-[18px] bg-(--show-panel) @min-[640px]:rounded-[22px]";
