@@ -1,7 +1,7 @@
 import { isRt11DoorDisabled } from "../../utils/rt11DoorContainment";
 import type { QueryCtx } from "../../_generated/server";
 import type { Doc } from "../../_generated/dataModel";
-import { PERMISSIONS, isSystemOwnerRole } from "../../utils/permissions";
+import { PERMISSIONS, isSystemOwnerRole, canViewFinance } from "../../utils/permissions";
 import { isForwardPlanVersion } from "../../utils/financedSalePostingPlan";
 import { onBooksSetOffVersion, receiptDueFromProof } from "../../utils/financeSetOffRead";
 import { denominationOf } from "../../utils/money";
@@ -9,7 +9,6 @@ import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import {
   hasClearedLinkedCheque,
   latestReturnedAfterClearing,
-  canViewFinance,
   liveChequeView,
   hasSecondHeldCheque,
 } from "../../utils/fcCheque";

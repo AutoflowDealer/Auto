@@ -9,7 +9,7 @@ import { assertValidAccountingDate } from "../utils/accountingDate";
 import { requireActiveBankInCurrency } from "../utils/bankAccountGuards";
 import { areSaleInvoiceReceiptDoorsDisabled, isSaleInvoiceChequeDisabled } from "../utils/customerCreditPayoutContainment";
 import { AppErrorCode, throwAppError } from "../utils/errors";
-import { assertChequeAsReviewed, canViewFinance, isFcLineage, reviewedFingerprint, type ReviewedState } from "../utils/fcCheque";
+import { assertChequeAsReviewed, isFcLineage, reviewedFingerprint, type ReviewedState } from "../utils/fcCheque";
 import { runWithIdempotency } from "../utils/idempotency";
 import { PERMISSIONS } from "../utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
@@ -80,7 +80,7 @@ export async function clearChequeHandler(
       if (!existingCheque || existingCheque.orgId !== args.orgId || existingCheque.isDeleted) {
         throw new ConvexError("Cheque not found.");
       }
-      assertChequeAsReviewed(existingCheque, args, canViewFinance(role));
+      assertChequeAsReviewed(existingCheque, args, role);
       // SCRUM-447 D9: keyed on FC LINEAGE, not on applicationId presence. A
       // cheque whose applicationId was cleared by the pre-447 replaceCheque, or
       // that carries only originApplicationId / drawerType, is still the

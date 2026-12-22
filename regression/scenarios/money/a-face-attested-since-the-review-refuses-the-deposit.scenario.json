@@ -26,6 +26,10 @@
   ],
   "expected": [
     {
+      "observable": "step1.outcome",
+      "value": "ACCEPTED"
+    },
+    {
       "observable": "step2.refusalCode",
       "value": "CHEQUE_CHANGED_SINCE_REVIEW"
     },
@@ -51,5 +55,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "f9f3c37396708ae96cc38143ff43b4bdf7815ffdfe67db42818ae132193715b1"
+  "fingerprint": "8cfe29e48ebe49d681e5f4267df5ba70424be5109d09a506fe501e122cdb5723"
 }

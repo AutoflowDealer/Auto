@@ -242,6 +242,11 @@ function holdsTheFrozenOwnerSet(permissions: readonly string[]): boolean {
  * OWNER is a system role, not a mutable display-name convention. The fallback
  * keeps old seeded OWNER rows working until the backfill marks them explicitly.
  */
+/** Who is shown finance figures, a cheque's face among them. */
+export function canViewFinance(role: RoleLike): boolean {
+  return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
+}
+
 export function isSystemOwnerRole(role: RoleLike | null | undefined): boolean {
   if (!role || role.isDeleted) return false;
   if (role.isSystemOwnerRole === true) return true;

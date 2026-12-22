@@ -5,7 +5,7 @@ import { getOrgCurrency } from "../accounting/workflowHooks";
 import { getReceivableOutstandingMinor } from "../utils/subledgerAllocations";
 import { assertNoOpenSaleInvoiceForUnlinkedReceipt } from "../utils/cashSalePilotGate";
 import { AppErrorCode, throwAppError } from "../utils/errors";
-import { assertChequeAsReviewed, canViewFinance, FC_RETURN_MESSAGES, isFcLineage, type ReviewedState } from "../utils/fcCheque";
+import { assertChequeAsReviewed, FC_RETURN_MESSAGES, isFcLineage, type ReviewedState } from "../utils/fcCheque";
 import { toMinorUnits } from "../utils/money";
 import { getActorName, notifyManagers } from "../utils/notifications";
 import { PERMISSIONS } from "../utils/permissions";
@@ -318,7 +318,7 @@ export async function depositChequeHandler(
   const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const cheque = await ctx.db.get(args.chequeId);
   if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) throw new ConvexError("Cheque not found.");
-  assertChequeAsReviewed(cheque, args, canViewFinance(role));
+  assertChequeAsReviewed(cheque, args, role);
   if (cheque.status !== "HELD") throw new ConvexError("Only held cheques can be deposited.");
   await assertChequeInvoiceIntentLive(ctx, cheque);
   // SCRUM-571 R4 (D-20): a sale-linked customer cheque cannot advance toward a
@@ -387,7 +387,7 @@ export async function returnChequeHandler(
   if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) {
     throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
   }
-  assertChequeAsReviewed(cheque, args, canViewFinance(role));
+  assertChequeAsReviewed(cheque, args, role);
   // SCRUM-239: RETURNED is terminal for returning, whichever door recorded it
   // (this one, or the deal's "Cheque returned by bank"). A second return would
   // overwrite returnedAt/returnReason, re-notify managers and - for a customer

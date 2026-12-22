@@ -17,7 +17,6 @@ import {
   dealChequeCurrency,
   ATTESTATION_NOTE_MAX_LENGTH,
   assertChequeAsReviewed,
-  canViewFinance,
   assertLiveChequeAsReviewed,
   type ReviewedCheque,
   type ReviewedState,
@@ -253,7 +252,7 @@ export async function executeCorrectExpectedPayment(
   }
 
   const rows = await chequesForApplication(ctx, args.orgId, args.applicationId);
-  assertLiveChequeAsReviewed(rows, args, canViewFinance(role));
+  assertLiveChequeAsReviewed(rows, args, role);
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
@@ -339,7 +338,7 @@ export async function executeAttestChequeFace(
     "Cheque not found.",
   );
   if (cheque.isDeleted === true) throw new ConvexError("Cheque not found.");
-  assertChequeAsReviewed(cheque, args, canViewFinance(role));
+  assertChequeAsReviewed(cheque, args, role);
   if (!cheque.applicationId) {
     throw new ConvexError(
       "Only a finance-deal cheque can have its face attested here.",

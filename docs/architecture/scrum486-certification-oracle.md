@@ -2427,6 +2427,7 @@ Every test is in `convex/chequeReviewedState.test.ts`. Rows are serial `convex-t
 | Face attested since the review | The deposit is refused | "a face attested since the review refuses the deposit of the finance cheque" |
 | Attest from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW` | "is refused when the reviewed status or face differs" |
 | Return a deleted cleared cheque | Refused; an earlier success still replays | "refuses a deleted cheque, and still replays an earlier success" |
+| Give back or replace a deleted customer cheque (SCRUM-518) | `CHEQUE_NOT_FOUND`, nothing written | "a deleted customer cheque refuses give back and replace, and nothing is written" |
 | Confirm a swapped or changed finance cheque | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "is refused when the cheque was swapped, or the reviewed state differs" |
 | Correct the expected payment after a swap | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "is refused when the cheque was swapped or moved since the review" |
 | Correct while two cheques are held | `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, nothing written | "refuses when a second live HELD cheque would be cancelled unseen" |

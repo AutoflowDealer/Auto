@@ -10,6 +10,40 @@
       },
       "action": "collections.depositCheque",
       "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "collections.returnCheque",
+      "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "collections.clearCheque",
+      "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "collections.replaceCheque",
+      "input": {
+        "expectedStatus": "HELD",
         "expectedFace": null
       }
     },
@@ -20,6 +54,31 @@
       },
       "action": "applications.attestChequeFace",
       "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "HELD",
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "HELD",
         "expectedFace": null
       }
     }
@@ -31,6 +90,54 @@
     },
     {
       "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step3.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step3.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step4.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step4.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step5.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step5.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step6.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step6.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step7.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step7.writes.rowCount",
       "value": 0
     }
   ],
@@ -51,5 +158,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "e679273c3b125c14e15c5bd07a78e9fd69527eb44aec069db3e2713760f91ef6"
+  "fingerprint": "a944f1269c8135842440ceadc2e2b2e2dfa3c6da73571b2039b65399f671f19e"
 }

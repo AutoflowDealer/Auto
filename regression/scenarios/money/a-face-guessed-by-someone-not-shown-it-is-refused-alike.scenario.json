@@ -10,7 +10,36 @@
       },
       "action": "applications.confirmDisbursement",
       "input": {
-        "expectedFace": "RIGHT_WRONG_OR_NONE"
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 1,
+          "currency": "JOD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "MANAGER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": null
       }
     }
   ],
@@ -21,6 +50,22 @@
     },
     {
       "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step3.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step3.writes.rowCount",
       "value": 0
     }
   ],
@@ -41,5 +86,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "a57439e235a052f97c91a88a166e54db5169706226861c6582bfe84503751e2f"
+  "fingerprint": "00ceb6a95b81dffbe219314b8c7c71a9de6ba372d1a19445827f92cf89689aaa"
 }

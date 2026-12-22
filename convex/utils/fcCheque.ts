@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { chequeStatusValidator } from "../collections/validators";
 import { AppErrorCode, throwAppError } from "./errors";
-import { isSystemOwnerRole, PERMISSIONS } from "./permissions";
+import { canViewFinance, PERMISSIONS } from "./permissions";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { assertSupportedDenomination, scaleForCurrency } from "./money";
@@ -285,14 +285,9 @@ function refuseChangedSinceReview(): never {
   throwAppError(AppErrorCode.CHEQUE_CHANGED_SINCE_REVIEW, FC_RETURN_MESSAGES.CHEQUE_CHANGED_SINCE_REVIEW);
 }
 
-/** Who is shown finance figures, a cheque's face among them. */
-export function canViewFinance(role: Doc<"roles">): boolean {
-  return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
-}
-
 /** Comparing a face answers a guess about it, so a caller who is not shown it may not send one, right or wrong. */
-function assertMayReviewFace(expectedFace: ReviewedState["expectedFace"], seesFace: boolean): void {
-  if (expectedFace !== undefined && !seesFace) {
+function assertMayReviewFace(expectedFace: ReviewedState["expectedFace"], role: Doc<"roles">): void {
+  if (expectedFace !== undefined && !canViewFinance(role)) {
     throwAppError(AppErrorCode.CHEQUE_FACE_NOT_SHOWN, FC_RETURN_MESSAGES.CHEQUE_FACE_NOT_SHOWN);
   }
 }
@@ -301,10 +296,10 @@ function assertMayReviewFace(expectedFace: ReviewedState["expectedFace"], seesFa
 export function assertChequeAsReviewed(
   cheque: Doc<"postDatedCheques">,
   reviewed: ReviewedState,
-  seesFace: boolean,
+  role: Doc<"roles">,
 ): void {
   const { expectedStatus, expectedFace } = reviewed;
-  assertMayReviewFace(expectedFace, seesFace);
+  assertMayReviewFace(expectedFace, role);
   if (expectedStatus !== undefined && expectedStatus !== cheque.status) refuseChangedSinceReview();
   if (expectedFace === undefined) return;
   const same =
@@ -357,10 +352,10 @@ export function liveChequeView(
 export function assertLiveChequeAsReviewed(
   rows: ReadonlyArray<Doc<"postDatedCheques">>,
   reviewed: ReviewedCheque,
-  seesFace: boolean,
+  role: Doc<"roles">,
 ): void {
   const { expectedChequeId, expectedStatus, expectedFace } = reviewed;
-  assertMayReviewFace(expectedFace, seesFace);
+  assertMayReviewFace(expectedFace, role);
   // A state with no cheque to compare it with would be dropped in silence: the caller asked for a check it cannot get.
   if (!expectedChequeId && (expectedStatus !== undefined || expectedFace !== undefined)) {
     throwAppError(AppErrorCode.VALIDATION_FAILED, "A reviewed status or face needs the cheque it was read from.");
@@ -372,7 +367,7 @@ export function assertLiveChequeAsReviewed(
   }
   const seen = rows.filter(isLiveFcCheque).find((row) => row._id === expectedChequeId);
   if (!seen) refuseChangedSinceReview();
-  assertChequeAsReviewed(seen, reviewed, seesFace);
+  assertChequeAsReviewed(seen, reviewed, role);
 }
 
 /** Only what was sent joins an idempotency fingerprint, so keys minted before these fields still replay. */

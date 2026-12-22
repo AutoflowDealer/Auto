@@ -23,7 +23,6 @@ import {
   isLiveFcCheque,
   hasClearedLinkedCheque,
   assertLiveChequeAsReviewed,
-  canViewFinance,
   reviewedFingerprint,
   type ReviewedCheque,
 } from "../../utils/fcCheque";
@@ -147,7 +146,7 @@ export async function executeConfirmDisbursement(
     );
   if (app.disbursedAt) refuseFinanceReturn("FINANCE_CONFIRM_ALREADY_CONFIRMED");
   // SCRUM-974 (520): before any other cheque refusal, so a swapped cheque is named as a change.
-  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.orgId, args.applicationId), args, canViewFinance(role));
+  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.orgId, args.applicationId), args, role);
   if (!app.companyId && manualPayerOf(app) === null) {
     // Same resolver as the cockpit, so the screen and this guard cannot
     // disagree about whether a finance company pays on this deal.
