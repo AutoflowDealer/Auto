@@ -1845,7 +1845,7 @@ describe("documents — documents.updateDocumentStatus / upload, from the checkl
     beforeEach(() => {
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () => ({ json: async () => ({ storageId: "storage_1" }) }))
+        vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ storageId: "storage_1" }) }))
       );
       stubs.mutationReturns.set("documents:generateUploadUrl", "https://upload.test/post");
     });
@@ -2009,7 +2009,7 @@ describe("documents — documents.updateDocumentStatus / upload, from the checkl
       });
       const fetchMock = vi.fn(async () => {
         await transfer;
-        return { json: async () => ({ storageId: "storage_1" }) };
+        return { ok: true, status: 200, json: async () => ({ storageId: "storage_1" }) };
       });
       vi.stubGlobal("fetch", fetchMock);
       stubs.mutationReturns.set("documents:ensureApplicationDocument", "doc_new");

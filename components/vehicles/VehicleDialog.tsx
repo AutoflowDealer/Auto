@@ -10,6 +10,7 @@ import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { toast } from "@/components/ui/sonner";
+import { uploadedStorageId } from "@/lib/uploadedStorageId";
 import {
   Dialog,
   DialogContent,
@@ -298,8 +299,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
           headers: { "Content-Type": file.type },
           body: file,
         });
-        const { storageId } = await result.json();
-        newImageIds.push(storageId);
+        newImageIds.push(await uploadedStorageId(result));
         newImageUrls.push(URL.createObjectURL(file));
       }
 

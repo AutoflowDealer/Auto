@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/applications/cockpit/CashBalanceApprovalPanel.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/applications/cockpit/CashBalanceApprovalPanel.tsx",
+      "callSiteId": "components/applications/cockpit/CashBalanceApprovalPanel.tsx:113:7",
+      "functionId": "cashSaleBalanceApprovals:requestBalanceApproval",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the cash-balance request button (CashBalanceApprovalPanel.tsx:113): per-application command identity, a string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(`cash-balance-request:<applicationId>`): string; source hooks/useCommandIdentity.ts:75; v.string(); the hook's for() is typed and implemented to return a string in both branches.; evidence-blobs [[\"components/applications/cockpit/CashBalanceApprovalPanel.tsx\",\"b4564fffd74fb1eda5a079c2e5cc1ab367516d55\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/applications/cockpit/CashBalanceApprovalPanel.tsx",
+      "callSiteId": "components/applications/cockpit/CashBalanceApprovalPanel.tsx:123:7",
+      "functionId": "cashSaleBalanceApprovals:cancelBalanceApproval",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the cash-balance cancel action (CashBalanceApprovalPanel.tsx:123): per-approval command identity, a string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(`cash-balance-cancel:<approvalId>`): string; source hooks/useCommandIdentity.ts:75; v.string(); submitCancel returns early when latest is null, then builds a string intent and key.; evidence-blobs [[\"components/applications/cockpit/CashBalanceApprovalPanel.tsx\",\"b4564fffd74fb1eda5a079c2e5cc1ab367516d55\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
+    }
+  ]
+}

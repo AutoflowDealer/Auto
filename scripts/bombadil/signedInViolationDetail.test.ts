@@ -96,12 +96,25 @@ describe("describeViolations for a route guard", () => {
       guard: {
         part: "content-on-screen",
         denied: false,
+        carriedContent: "unknown",
         strayContent: 4,
         strayBySelector: { "main table": 1, "main [data-testid]": 3 },
         strayTestIds: ["lead-card", "payroll-table"],
         previous: { denied: false, strayContent: 7 },
       },
     });
+  });
+
+  it("says how many of the elements were leftovers, as a number only", () => {
+    const [first, second] = describeViolations(
+      trace(
+        { path: `/${ORG}/payroll`, denied: { ...dirty, carriedContent: 3 }, violations: [guard("False")] },
+        { path: `/${ORG}/payroll`, denied: { ...dirty, carriedContent: "<b>secret</b>" }, violations: [guard("False")] },
+      ),
+      WHERE,
+    ).details;
+    expect(first?.guard?.carriedContent).toBe(3);
+    expect(second?.guard?.carriedContent).toBe("unknown");
   });
 
   it("tells a denial that never came from content on screen", () => {
@@ -151,6 +164,7 @@ describe("describeViolations for a route guard", () => {
           part: "unknown",
           denied: "unknown",
           strayContent: "unknown",
+          carriedContent: "unknown",
           strayBySelector: "unknown",
           strayTestIds: "unknown",
           previous: { denied: "unknown", strayContent: "unknown" },
@@ -188,6 +202,12 @@ describe("console messages", () => {
       "convex M accounting/accountSnapshots:add ConvexError",
     ],
     ["[CONVEX M(ahmad/haddad:add)] Uncaught ConvexError: x", "convex M unknown ConvexError"],
+    // What Bombadil keeps of console.error(error), which is how Next prints a
+    // caught render error: the first line, the error's name in front.
+    ["Error: [CONVEX Q(vehicles:list)] [Request ID: 0a1b2c] Server Error", "convex Q vehicles:list Server Error"],
+    ["ConvexError: [CONVEX Q(vehicles:list)] [Request ID: 0a1b2c] Server Error", "convex Q vehicles:list Server Error"],
+    ["Error: [CONVEX Q(ahmad:list)] [Request ID: 0a1b2c] Server Error", "convex Q unknown Server Error"],
+    ["Ahmad: [CONVEX Q(vehicles:list)] Server Error", "unclassified"],
     ["Uncaught (in promise) TypeError: Ahmad is not a function", "uncaught TypeError"],
     ["typed by Ahmad", "unclassified"],
   ])("classifies %s", (message, kind) => {

@@ -116,6 +116,12 @@ describe("the labels of this repository", () => {
       const { kind } = classifyConsoleMessage(`${start} ${SECRET}`, { ...where, labels });
       expect(kind).toContain(`app ${file} "`);
     }
+    // Without `labels` the classifier reads them itself, as it does in a run.
+    const { kind } = classifyConsoleMessage(`Audio playback failed ${SECRET}`, {
+      origin: where.origin,
+      orgId: where.orgId,
+    });
+    expect(kind).toContain('app components/layout/NotificationsBell.tsx "');
   });
 });
 
