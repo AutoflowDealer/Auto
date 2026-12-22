@@ -274,6 +274,7 @@ export function DealCockpit({
   const disbursementActions = useDealDisbursementActions({
     orgId,
     applicationId,
+    deal,
     version: app != null ? (app.disbursementVersion ?? 1) : undefined,
     canConfirmFinanceDisbursement,
     trackRecorded,
@@ -352,7 +353,6 @@ export function DealCockpit({
   const expectedPaymentActions = useExpectedPaymentActions({
     orgId,
     applicationId,
-    deal,
     chequeAllowed: quoteMode !== "CASH",
     trackRecorded,
     t,

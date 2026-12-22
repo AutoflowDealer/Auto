@@ -814,7 +814,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     expect(mutationCalls.get("financeCompanyForward:reportFinanceCompanyForwardReturned")).toBeUndefined();
   });
 
-  test("a void dialog opened before the transfer does not submit once the transfer is confirmed, and says what to do", async () => {
+  test("a void dialog opened before the transfer closes once the transfer is confirmed, and says what to do", async () => {
     permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
     const before = cockpit({
       status: "CLOSED",
@@ -839,9 +839,9 @@ describe("disbursement - the payment to the finance company comes first", () => 
       })
     );
     view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "ForwardVoidAction" }).at(-1)!);
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("ForwardVoidAfterTransfer"));
+    expect(screen.queryByLabelText("ForwardReasonLabel")).toBeNull();
     expect(mutationCalls.get("financeCompanyForward:reverseFinanceCompanyForward")).toBeUndefined();
   });
 

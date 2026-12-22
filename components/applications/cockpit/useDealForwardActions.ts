@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
@@ -55,8 +55,14 @@ export function useDealForwardActions({
 
   const [recordingForward, setRecordingForward] = useState(false);
   const [forwardSubmitting, setForwardSubmitting] = useState(false);
-  const [forwardCorrection, setForwardCorrection] =
-    useState<ForwardCorrectionKind | null>(null);
+  // SCRUM-974: the correction acts on the payment captured when the dialog OPENED, never on the one on screen at submit.
+  const [correctionTarget, setCorrectionTarget] = useState<{
+    applicationId: Id<"financeApplications">;
+    kind: ForwardCorrectionKind;
+    forwardId: Id<"financeCompanyForwards">;
+  } | null>(null);
+  // A correction was sent and its answer never arrived.
+  const correctionUnknownRef = useRef(false);
   const [forwardCorrectionSubmitting, setForwardCorrectionSubmitting] =
     useState(false);
 
@@ -103,20 +109,43 @@ export function useDealForwardActions({
       ? deal.forward.mayRecord === true
       : preFinalizeForward?.mayRecord === true;
 
-  async function correctForward(
-    forwardId: Id<"financeCompanyForwards"> | null,
-    transferConfirmed: boolean | undefined,
-    reason: string,
-  ): Promise<void> {
-    const kind = forwardCorrection;
-    if (!forwardId || !kind) return;
-    // A VOID dialog opened before the transfer was confirmed must not submit after it. A set-off is left to the
-    // server's own refusal: this notice would tell the operator to report it returned, which a set-off never is.
-    if (kind === "VOID" && transferConfirmed === true && !onBooksIsSetOff) {
-      toast.error(t("ForwardVoidAfterTransfer"));
-      setForwardCorrection(null);
-      return;
-    }
+  const correctionAvailable =
+    mayCorrectForward &&
+    !!forwardCorrectionTargetId &&
+    !unwindBars &&
+    // A set-off after the transfer can neither be voided (the receipt is confirmed) nor reported returned.
+    !(onBooksIsSetOff && deal?.forward?.transferConfirmed === true);
+  // A VOID opened before the transfer was confirmed must not stay after it. A set-off takes the general notice:
+  // this one would tell the operator to report it returned, which a set-off never is.
+  const voidOvertaken =
+    correctionTarget?.kind === "VOID" && deal?.forward?.transferConfirmed === true && !onBooksIsSetOff;
+
+  // SCRUM-974: the payment under an open correction dialog moved. Close and say so; the operator reopens and reviews.
+  useEffect(() => {
+    if (correctionTarget?.applicationId !== applicationId || forwardCorrectionSubmitting) return;
+    if (deal === undefined) return;
+    const sameTarget = correctionAvailable && forwardCorrectionTargetId === correctionTarget.forwardId;
+    if (sameTarget && !voidOvertaken) return;
+    let notice = correctionUnknownRef.current ? "DealDialogTargetChangedOutcomeUnknown" : "DealDialogTargetChanged";
+    if (sameTarget) notice = "ForwardVoidAfterTransfer";
+    setCorrectionTarget(null);
+    toast.error(t(notice));
+  }, [
+    applicationId,
+    correctionAvailable,
+    correctionTarget,
+    deal,
+    forwardCorrectionSubmitting,
+    forwardCorrectionTargetId,
+    t,
+    voidOvertaken,
+  ]);
+
+  async function correctForward(reason: string): Promise<void> {
+    if (!correctionTarget) return;
+    const { kind, forwardId } = correctionTarget;
+    const closeThis = () =>
+      setCorrectionTarget((current) => (current === correctionTarget ? null : current));
     setForwardCorrectionSubmitting(true);
     const intent = `forward-correction:${kind}:${applicationId}:${forwardId}:${reason}`;
     try {
@@ -138,9 +167,11 @@ export function useDealForwardActions({
         });
       }
       commandId.retire(intent);
+      correctionUnknownRef.current = false;
       toast.success(t("ForwardCorrectionSuccess"));
-      setForwardCorrection(null);
+      closeThis();
     } catch (error) {
+      correctionUnknownRef.current = !isConvexError(error);
       if (isConvexError(error)) commandId.retire(intent);
       toast.error(getLocalizedErrorMessage(error, t));
     } finally {
@@ -212,26 +243,20 @@ export function useDealForwardActions({
           bankOptions: forwardBankOptions,
         }
       : undefined,
-    correction:
-      mayCorrectForward &&
-      forwardCorrectionTargetId &&
-      !unwindBars &&
-      // A set-off after the transfer can neither be voided (the receipt is confirmed) nor reported returned.
-      !(onBooksIsSetOff && deal?.forward?.transferConfirmed === true)
-        ? {
-            canVoid: deal?.forward?.transferConfirmed !== true,
-            setOff: onBooksIsSetOff,
-            open: forwardCorrection,
-            submitting: forwardCorrectionSubmitting,
-            onOpen: setForwardCorrection,
-            onClose: () => setForwardCorrection(null),
-            onConfirm: (reason: string) =>
-              correctForward(
-                forwardCorrectionTargetId,
-                deal?.forward?.transferConfirmed,
-                reason,
-              ),
-          }
-        : undefined,
+    correction: correctionAvailable
+      ? {
+          canVoid: deal?.forward?.transferConfirmed !== true,
+          setOff: onBooksIsSetOff,
+          open: correctionTarget?.applicationId === applicationId ? correctionTarget.kind : null,
+          submitting: forwardCorrectionSubmitting,
+          onOpen: (kind: ForwardCorrectionKind) => {
+            if (!forwardCorrectionTargetId) return;
+            correctionUnknownRef.current = false;
+            setCorrectionTarget({ applicationId, kind, forwardId: forwardCorrectionTargetId });
+          },
+          onClose: () => setCorrectionTarget(null),
+          onConfirm: correctForward,
+        }
+      : undefined,
   };
 }

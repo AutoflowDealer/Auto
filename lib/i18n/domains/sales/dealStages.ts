@@ -206,6 +206,15 @@ export const dealStageMessages = defineBilingualMessages({
     "This deal's disbursement changed (a cheque was returned) after a confirmation was sent, and that confirmation's result is not known on this screen. Review the deal's receipts and cheque history before confirming again.",
     "تغيّر صرف هذه الصفقة (تم إرجاع شيك) بعد إرسال تأكيد، ونتيجة ذلك التأكيد غير معروفة على هذه الشاشة. راجع مقبوضات الصفقة وسجل الشيكات قبل التأكيد مرة أخرى.",
   ],
+  // SCRUM-974: what an open dialog was acting on moved. The dialog closes; the operator reviews and reopens.
+  DealDialogTargetChanged: [
+    "This record changed while the window was open. Nothing was sent. Review the deal, then open the action again.",
+    "تغيّر هذا السجل أثناء فتح النافذة. لم يتم إرسال أي شيء. راجع الصفقة ثم افتح الإجراء من جديد.",
+  ],
+  DealDialogTargetChangedOutcomeUnknown: [
+    "This record changed, and the result of your last attempt is not known on this screen. Check the deal history before trying again.",
+    "تغيّر هذا السجل، ونتيجة محاولتك الأخيرة غير معروفة على هذه الشاشة. راجع سجل الصفقة قبل المحاولة من جديد.",
+  ],
   ForwardVoidAfterTransfer: [
     "The finance company's transfer is now confirmed, so this payment can no longer be voided. If the company sent it back, report it as returned.",
     "تم تأكيد تحويل شركة التمويل، لذا لم يعد بالإمكان إلغاء هذا الدفع. إذا أعادته الشركة، أبلغ عن إرجاعه.",
