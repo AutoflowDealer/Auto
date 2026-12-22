@@ -7,6 +7,9 @@ import { describe, expect, test, vi } from "vitest";
 import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
 import { newApplication, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { executeUpdateStatus } from "./domains/deal/applicationStatus";
 import {
   approvalRefusals,
   rejectionRefusals,
@@ -29,6 +32,7 @@ const PERMS = [
 ];
 const ACTORS = {
   viewer: ["view:sales", "view:finance_applications"],
+  reviewer: ["view:sales", "view:finance_applications", "review:finance_application"],
   manager: ["view:sales", "view:finance_applications", "review:finance_application", "approve:finance_application"],
 };
 
@@ -50,6 +54,10 @@ const VEHICLE_DELETED = {
 };
 const DOCUMENTS = "Required finance documents must be verified or waived before approval: Salary letter";
 const FORBIDDEN = /missing required permissions/i;
+const lacks = (permission: string) => ({
+  code: "FORBIDDEN",
+  message: `Forbidden: Missing required permissions: ${permission}`,
+});
 
 type Target = "DRAFT" | "PENDING_DOCS" | "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "CLOSED";
 
@@ -326,6 +334,61 @@ describe("permissions stay between the groups", () => {
   });
 });
 
+describe("the permission each status asks for, through the public mutation", () => {
+  async function refusedFor(d: Deal, actor: Actor, status: Target, permission: string) {
+    const before = await written(d);
+    expect(await thrownBy(setStatus(d, actor, status))).toEqual(lacks(permission));
+    expect(await written(d)).toEqual(before);
+  }
+
+  test.each(["UNDER_REVIEW", "REJECTED"] as const)("%s needs the review permission", async (status) => {
+    const d = await financedDeal(`need_${status}`);
+    await refusedFor(d, d.s.actors.viewer, status, "review:finance_application");
+  });
+
+  test("APPROVED needs the approval permission, which the review permission does not give", async () => {
+    const d = await financedDeal("need_approve");
+    await setStatus(d, d.owner, "UNDER_REVIEW");
+    await refusedFor(d, d.s.actors.reviewer, "APPROVED", "approve:finance_application");
+  });
+
+  /**
+   * PENDING_DOCS is also the reopening target. A permission added here would run after the reopen refusal, which sits in
+   * the transition group, so adding one means deciding where that check goes.
+   */
+  test("sending back from review asks only for the view permission", async () => {
+    const d = await financedDeal("sendback");
+    await setStatus(d, d.owner, "UNDER_REVIEW");
+    await setStatus(d, d.s.actors.viewer, "PENDING_DOCS");
+    expect((await row(d)).status).toBe("PENDING_DOCS");
+  });
+});
+
+/** Runs the command itself over a `db` that counts how often one document is read. */
+async function readsOf(d: Deal, actor: Actor, id: Id<"quotes">, status: Target) {
+  return await actor.as.run(async (ctx) => {
+    let reads = 0;
+    const db = new Proxy(ctx.db, {
+      get(target, property) {
+        const member: unknown = Reflect.get(target, property);
+        if (typeof member !== "function") return member;
+        return (...args: unknown[]) => {
+          if (property === "get" && args.includes(id)) reads += 1;
+          return Reflect.apply(member, target, args);
+        };
+      },
+    });
+    const counted = { ...ctx, db } as unknown as MutationCtx;
+    const app = (await ctx.db.get(d.applicationId))!;
+    const allow = async () => {};
+    await executeUpdateStatus(
+      counted, { orgId: d.orgId, applicationId: d.applicationId, status }, app,
+      await requireTenantAuth(ctx, d.orgId), allow, allow, async () => {},
+    );
+    return reads;
+  });
+}
+
 describe("own deal", () => {
   const audits = async (d: Deal) =>
     (await written(d)).audit.filter((a) => a.action === "APPROVE_OWN_CASH_APPLICATION");
@@ -356,6 +419,16 @@ describe("own deal", () => {
     expect(await entries(d, "approval", { actor: d.s.owner })).toEqual([]);
     await setStatus(d, d.s.owner, "APPROVED");
     expect(await row(d)).toMatchObject({ status: "APPROVED", approvedBy: d.s.owner.userId, approvedAsOwnerSelf: true });
+    expect(await audits(d)).toHaveLength(1);
+  });
+
+  test("a legacy cash deal with no recorded mode: the owner's approval reads the quote three times", async () => {
+    const d = await cashDeal("s1206ownlegacy");
+    await patch(d, { salespersonId: d.s.owner.userId, quoteModeAtSubmission: undefined });
+    await d.t.run((ctx) => ctx.db.patch(d.quoteId, { mode: "CASH" }));
+    // The own-deal rule, the quote itself and the document rules; what the command read before the refusals moved.
+    expect(await readsOf(d, d.s.owner, d.quoteId, "APPROVED")).toBe(3);
+    expect(await row(d)).toMatchObject({ status: "APPROVED", approvedAsOwnerSelf: true });
     expect(await audits(d)).toHaveLength(1);
   });
 });

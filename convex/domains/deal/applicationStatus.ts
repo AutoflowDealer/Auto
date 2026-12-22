@@ -14,7 +14,7 @@ import { releaseRootsForApplicationQuote } from "./cancellationTeardown";
 import { type TenantAuthContext } from "../../utils/tenancy";
 import { writeAuditLog } from "../../utils/auditLog";
 import { throwFirstRefusal } from "./refusals";
-import { approvalRefusals, isOwnerSelfApproval, rejectionRefusals, transitionRefusals } from "./statusRefusals";
+import { approvalRefusals, rejectionRefusals, transitionRefusals } from "./statusRefusals";
 
 type RepairQuoteEconomicsLineageInput = {
   orgId: Id<"organizations">;
@@ -205,7 +205,8 @@ export async function executeUpdateStatus(
   if (args.status === "APPROVED") {
     await requireStatusApproval();
     await throwFirstRefusal(approvalRefusals(ctx, { app, actor: auth }));
-    approvedAsOwnerSelf = await isOwnerSelfApproval(ctx, { app, actor: auth });
+    // The list lets a salesperson through only as the owner approving their own cash deal.
+    approvedAsOwnerSelf = auth.user._id === app.salespersonId;
     approvedBy = auth.user._id;
     approvedAt = Date.now();
   }

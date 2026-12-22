@@ -191,7 +191,7 @@ type Approval = { app: Doc<"financeApplications">; actor: TenantAuthContext };
  * Whether approving is the owner approving their own deal, which is allowed and recorded. Owner ruling c26609: only the
  * system OWNER, not impersonated, and only on a CASH deal. Reads nothing unless the actor is the salesperson.
  */
-export async function isOwnerSelfApproval(ctx: QueryCtx, { app, actor }: Approval): Promise<boolean> {
+async function isOwnerSelfApproval(ctx: QueryCtx, { app, actor }: Approval): Promise<boolean> {
   return (
     actor.user._id === app.salespersonId &&
     !actor.membership.impersonationGrantId &&
