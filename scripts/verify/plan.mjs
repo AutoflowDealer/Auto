@@ -14,10 +14,16 @@ const SHARED = [
   /^convex\/schema\.ts$/,
   /^convex\/utils\//,
 ];
-const VIEWPORTS = { desktop: "1440x900", phone: "375x812" };
+const VIEWPORTS = { desktop: { width: 1440, height: 900 }, phone: { width: 375, height: 812 } };
 const FULL_MATRIX = [["en", "desktop"], ["en", "phone"], ["ar", "desktop"], ["ar", "phone"]];
 /** A plan over every screen runs these two; the full run covers the rest. */
 const WIDE_MATRIX = [["en", "desktop"], ["ar", "phone"]];
+
+/**
+ * One screen to drive. The plan file carries these to the spec.
+ * @typedef {{ feature: string, route: string, role: string, language: "en" | "ar", viewport: "desktop" | "phone",
+ *   size: { width: number, height: number }, expect: "ready" | "denied" }} Cell
+ */
 
 /** One fixed order, so a plan does not depend on the order of its input. */
 function byName(a, b) {
@@ -81,8 +87,7 @@ function cellsFor(feature, roles, matrix) {
 /**
  * @param {{ changed: { status: string, path: string, oldMode: string, newMode: string }[], map: any }} input
  * @returns {{ scope: "NOT_APPLICABLE" | "SELECTED" | "ALL", reason: string,
- *   cells: { feature: string, route: string, role: string, language: string, viewport: string, size: string, expect: string }[],
- *   changedPending: string[], notExercised: string[] }}
+ *   cells: Cell[], changedPending: string[], notExercised: string[] }}
  * @throws {CannotPlan}
  */
 export function planVerify({ changed, map }) {

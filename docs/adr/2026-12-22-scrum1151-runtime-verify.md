@@ -128,3 +128,11 @@ Order when several apply: a record that cannot be trusted (`CANNOT_RUN`), then `
 A cell is its feature, route, role, language, viewport and expected access; all six must match. A plan that requires the same feature, route, role, language and viewport twice, with any expected access, cannot be judged. Plan and record are judged as a file would hold them.
 
 **What the judge trusts:** that the plan is what main's plan command printed in the same job. It does not detect a plan from which a pending page or a cell was removed, because it has nothing to compare it with; the job makes the plan and judges it with main's code.
+
+## The browser run
+
+`scripts/verify/cli.mjs run --plan <file> --out <dir>` drives `playwright/verify/verify.spec.ts` once per role and judges the result. It refuses unless it runs in CI against `127.0.0.1:3210`, and it states the tested commit from `VERIFY_TESTED_SHA`, never from the plan. It expects a running candidate, a seeded backend and the saved sign-in of the approver seat, made against trusted code before the candidate started; it neither signs in nor starts an app, and Playwright is not given the Clerk secret or the backend admin key. The workflow (part 5) provides all three and runs `localConvexBackend.mjs verify` after.
+
+- **A cell passes when:** the signed-in membership holds the planned role; the page has the planned language and direction; an allowed role gets the audit's readiness check and no Access Denied, a refused role gets Access Denied; the sync socket delivered at least one transition, with no refused query or write and no unreadable frame; no page error, Convex console error or 5xx.
+- **Differs from the text above:** no trace (it holds the signed-in session and nothing encrypts it until part 6). Sync frames are read passively; `ConvexSyncObserver` watches only chosen mutations. The map has no usable `readyMarker` yet, so readiness is the audit's generic check.
+- **Evidence:** per cell `screen.png` (identity areas masked), `console.json` (counts and function names), `network.json` (query-free paths and statuses). `<dir>/private/` holds raw reports and is never published.
