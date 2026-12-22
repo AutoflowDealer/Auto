@@ -79,6 +79,7 @@ the current day as an argument and the answer is recomputed when it changes. The
 judgement. Recorded times are returned, not "days ago".
 
 Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is read only for the step the deal has reached.
+`UNKNOWN` is shown to every caller, so someone who may not read the evidence can notice that a check of it failed.
 
 ## Delivery, one PR each
 

@@ -138,8 +138,9 @@ async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, ro
   const permitted = holds(role, PERMISSIONS.REGISTER_VEHICLE_HANDOVER);
   try {
     const all = await handoverRefusalCodes(ctx, app.orgId, app);
-    // Naming some refusals while hiding others would itself say something about the hidden ones.
-    const blockers = permitted || all.every((code) => REFUSALS[code].readBy(role)) ? all : [];
+    // A refusal the caller may not read is dropped silently, so that the answer about the readable ones is the same
+    // whether it exists or not.
+    const blockers = permitted ? all : all.filter((code) => REFUSALS[code].readBy(role));
     const now: Now = blockers.length > 0
       ? { ...step, kind: "WAIT", waitingOn: await waitingFor(ctx, app, blockers[0]) }
       : permitted

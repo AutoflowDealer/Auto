@@ -283,8 +283,6 @@ describe("what a person without the permission is told", () => {
   test("view:sales only: deals that differ only in finance facts answer identically", async () => {
     const badCurrency = await approvedDeal("hidecurrency");
     await patch(badCurrency, { economicsCurrency: "XXX" });
-    const excessAndRequest = await unpostableExcessDeal("hideboth");
-    await addDepositRequest(excessAndRequest);
 
     const clear = await answerFor(await approvedDeal("hideclear"), ["view:sales"]);
     expect(clear.now).toEqual(GENERIC_WAIT);
@@ -292,8 +290,18 @@ describe("what a person without the permission is told", () => {
     expect(await answerFor(await approvedDeal("hidefirst", { firstPaymentMinor: H }), ["view:sales"])).toEqual(clear);
     expect(await answerFor(await unpostableExcessDeal("hideexcess"), ["view:sales"])).toEqual(clear);
     expect(await answerFor(badCurrency, ["view:sales"])).toEqual(clear);
-    // The request alone is readable, but naming it here would show that nothing else is there.
-    expect(await answerFor(excessAndRequest, ["view:sales"])).toEqual(clear);
+  });
+
+  test("view:sales only: a hidden refusal never changes what is said about a readable one", async () => {
+    const requestOnly = await approvedDeal("readalone");
+    await addDepositRequest(requestOnly);
+    const requestAndExcess = await unpostableExcessDeal("readwithhidden");
+    await addDepositRequest(requestAndExcess);
+
+    const answer = await answerFor(requestOnly, ["view:sales"]);
+    expect(answer.blockers).toEqual(["DEPOSIT_REQUEST_WAITING"]);
+    expect(answer.now).toEqual({ ...GENERIC_WAIT, waitingOn: "APPROVER" });
+    expect(await answerFor(requestAndExcess, ["view:sales"])).toEqual(answer);
   });
 
   test("view:sales sees a waiting request and an unpaid cash balance", async () => {
