@@ -128,7 +128,7 @@ export const anthropicMessage = (text: string, stopReason = "end_turn"): Respons
       id: "msg_test",
       type: "message",
       role: "assistant",
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       content: [{ type: "text", text }],
       stop_reason: stopReason,
       stop_sequence: null,
