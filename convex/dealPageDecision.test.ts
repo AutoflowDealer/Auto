@@ -239,7 +239,7 @@ describe("the handover is offered exactly when the command accepts it", () => {
         expect(answer.blockers).toEqual([]);
         return;
       }
-      expect(answer.now.action).toBe("HAND_OVER");
+      expect(answer.now).toMatchObject({ action: "HAND_OVER" });
       if (!permitted) return;
       expect(answer.blockers).toEqual(blockers);
       expect(answer.now.kind).toBe(blockers.length === 0 ? "DO" : "WAIT");
