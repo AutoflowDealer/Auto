@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 the deal page's status step
+
+`convex/domains/deal/index.ts` additionally exports `isBeforeApproval`, `statusStepAnswer` and the `StatusViewer` type for the read-only `dealPage.decision` query. No existing export changes. Previous postimage: 2650 bytes, sha256 22ec11ccddb9ca50758987e26678677d3696a7b8214340f5496ba9a1ca36f231. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 names of the status refusals
 
 No behaviour change in `statusRefusals.ts`: variables that hold a refusal are named so, and the own-deal test is one private function, `isRefusedOwnDeal`, with the same reads. Previous postimage: 10137 bytes, sha256 8d86af7424c364db7793cd11146295611d03e669942f48fdbe09e8335eb563a8. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

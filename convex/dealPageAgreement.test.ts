@@ -116,14 +116,16 @@ async function acceptedActions(d: Deal, as: Actor) {
     if (action === "SEND" && status === "UNDER_REVIEW") continue;
     if ((await accepts(d, as, target)) === "ACCEPTED") accepted.push(action);
   }
-  return accepted.sort();
+  return accepted.sort(byName);
 }
+
+const byName = (a: string, b: string) => a.localeCompare(b);
 
 /** The status-change actions the page offers. The handover has its own parity suite. */
 async function offeredActions(d: Deal, as: Actor) {
   const answer = (await decide(d, as))!;
   const now = answer.now.kind === "DO" && answer.now.action !== "HAND_OVER" ? [answer.now.action] : [];
-  return [...now, ...answer.also].sort();
+  return [...now, ...answer.also].sort(byName);
 }
 
 describe.each(SHAPE_NAMES)("a %s deal offers exactly what the command accepts", (shape) => {

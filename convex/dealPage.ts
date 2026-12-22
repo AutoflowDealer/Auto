@@ -11,10 +11,12 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   handoverFitnessRefusals,
   handoverMoneyRefusals,
+  isBeforeApproval,
   readCockpitWorkflow,
+  statusStepAnswer,
   type HandoverRefusalCode,
+  type StatusViewer,
 } from "./domains/deal";
-import { isBeforeApproval, statusStepAnswer, type StatusViewer } from "./domains/deal/dealPageStatusStep";
 import { applicationCashTerms } from "./utils/cashBalanceApproval";
 import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
