@@ -122,21 +122,45 @@ for (const locale of ["en", "ar"] as const) {
         if (viewport.name === "phone") {
           await page.getByRole("button", { name: locale === "ar" ? "تبديل قائمة التنقل" : "Toggle navigation menu", exact: true }).click();
         }
-        // Settings is a collapsed disclosure by default; open it so its links are visible.
-        for (const closed of await page.locator('nav button[aria-expanded="false"]:visible').all()) await closed.click();
+        // SCRUM-1209: this spec runs from main against a pull request's app, so it accepts both
+        // side bars: one link per settings page, or one Settings row that opens a page of doors.
+        const settingsRow = page.locator(`nav a[href="/${orgId}/settings"]`);
+        const settingsBehindRow = await settingsRow.count() > 0;
+        if (settingsBehindRow) {
+          expect(attestation.approver.isSystemOwnerRole, "only the owner gets the Settings row").toBe(true);
+          await expect(settingsRow.locator("visible=true").first()).toBeVisible();
+        }
         for (const item of navigation) {
           const visible = item.ownerOnly ? attestation.approver.isSystemOwnerRole
             : item.anyPermission ? item.anyPermission.some((permission) => membership.permissions.includes(permission))
               : !item.permission || membership.permissions.includes(item.permission);
           const placement = navPlacementOf(item);
           if (placement === "header") continue; // checked through the bell above
+          if (settingsBehindRow && placement !== "footer" && item.href.startsWith("/settings/")) {
+            await expect(page.locator(`nav a[href="/${orgId}${item.href}"]`)).toHaveCount(0);
+            continue; // checked on the Settings page below
+          }
           // Billing is the plan card in the sidebar footer (outside the nav landmark).
           const scope = placement === "footer" ? '[data-nav-surface="plan-card"]' : "nav";
-          const link = page.locator(`${scope} a[href="/${orgId}${item.href}"]:visible`);
-          if (visible) await expect(link.first()).toBeVisible();
+          const link = page.locator(`${scope} a[href="/${orgId}${item.href}"]`);
+          // Areas open one at a time, so open the one holding this link first. A closed
+          // business area keeps its links in the page; the closed Settings button does not.
+          const area = page.locator("nav details:not([open]):visible", { has: page.locator(`a[href="/${orgId}${item.href}"]`) });
+          const settingsButton = page.locator('nav button[aria-expanded="false"]:visible');
+          if (await area.count() > 0) await area.first().locator("summary").click();
+          else if (item.group === "settings" && await settingsButton.count() > 0) await settingsButton.first().click();
+          if (visible) await expect(link.locator("visible=true").first()).toBeVisible();
           else await expect(link).toHaveCount(0);
         }
         if (viewport.name === "phone") await dismissAuditNavigation(page);
+        if (settingsBehindRow && route === "settings/general") {
+          await page.goto(`/${orgId}/settings`);
+          for (const item of settingsNavigation) {
+            await expect(page.locator(`main a[href="/${orgId}${item.href}"]:visible`).first()).toBeVisible();
+          }
+          await page.goto(requestedPath);
+          await requireReadyScreen(page, 15_000, expectedPath);
+        }
         expect(servedDeployments(sockets)).toContain(expectedDeployment);
         expect(servedDeployments(sockets).filter((deployment) => deployment !== expectedDeployment)).toEqual([]);
         expect(errors).toEqual([]);
