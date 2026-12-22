@@ -6,11 +6,12 @@ import { z } from "zod";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { mainNavigation, navPlacementOf, settingsNavigation } from "../../lib/navigation";
+import { mainNavigation, settingsNavigation } from "../../lib/navigation";
 import { USER_AUTH_FILE, authenticatedConvexClient, testDataSuffix } from "../utils";
 import { newContainedContext } from "../containedContext";
 import { probe, TENANT_REFUSAL } from "../../scripts/intelligence/browserSwarmBoundaryOracle";
 import { dismissAuditNavigation, requireReadyScreen } from "./readiness";
+import { checkSettingsPage, checkSideBar } from "./sidebar";
 import { SCREEN_AUDIT_ROUTES as routes, ROLE_ROUTE_GUARDS as routePermissions, ROLE_ROUTE_ANY_GUARDS as routeAnyPermissions, auditDestination } from "../fixtures/screenAuditRoutes";
 import { servedDeployments } from "../scenarios/formExplorer/attestedPreview";
 
@@ -122,45 +123,11 @@ for (const locale of ["en", "ar"] as const) {
         if (viewport.name === "phone") {
           await page.getByRole("button", { name: locale === "ar" ? "تبديل قائمة التنقل" : "Toggle navigation menu", exact: true }).click();
         }
-        // SCRUM-1209: this spec runs from main against a pull request's app, so it accepts both
-        // side bars: one link per settings page, or one Settings row that opens a page of doors.
-        const settingsRow = page.locator(`nav a[href="/${orgId}/settings"]`);
-        const settingsBehindRow = await settingsRow.count() > 0;
-        if (settingsBehindRow) {
-          expect(attestation.approver.isSystemOwnerRole, "only the owner gets the Settings row").toBe(true);
-          await expect(settingsRow.locator("visible=true").first()).toBeVisible();
-        }
-        for (const item of navigation) {
-          const visible = item.ownerOnly ? attestation.approver.isSystemOwnerRole
-            : item.anyPermission ? item.anyPermission.some((permission) => membership.permissions.includes(permission))
-              : !item.permission || membership.permissions.includes(item.permission);
-          const placement = navPlacementOf(item);
-          if (placement === "header") continue; // checked through the bell above
-          if (settingsBehindRow && placement !== "footer" && item.href.startsWith("/settings/")) {
-            await expect(page.locator(`nav a[href="/${orgId}${item.href}"]`)).toHaveCount(0);
-            continue; // checked on the Settings page below
-          }
-          // Billing is the plan card in the sidebar footer (outside the nav landmark).
-          const scope = placement === "footer" ? '[data-nav-surface="plan-card"]' : "nav";
-          const link = page.locator(`${scope} a[href="/${orgId}${item.href}"]`);
-          // Areas open one at a time, so open the one holding this link first. A closed
-          // business area keeps its links in the page; the closed Settings button does not.
-          const area = page.locator("nav details:not([open]):visible", { has: page.locator(`a[href="/${orgId}${item.href}"]`) });
-          const settingsButton = page.locator('nav button[aria-expanded="false"]:visible');
-          if (await area.count() > 0) await area.first().locator("summary").click();
-          else if (item.group === "settings" && await settingsButton.count() > 0) await settingsButton.first().click();
-          if (visible) await expect(link.locator("visible=true").first()).toBeVisible();
-          else await expect(link).toHaveCount(0);
-        }
+        const seat = { orgId, isOwner: attestation.approver.isSystemOwnerRole, permissions: membership.permissions };
+        const settingsBehindRow = await checkSideBar(page, navigation, seat);
         if (viewport.name === "phone") await dismissAuditNavigation(page);
-        if (settingsBehindRow && route === "settings/general") {
-          await page.goto(`/${orgId}/settings`);
-          for (const item of settingsNavigation) {
-            await expect(page.locator(`main a[href="/${orgId}${item.href}"]:visible`).first()).toBeVisible();
-          }
-          await page.goto(requestedPath);
-          await requireReadyScreen(page, 15_000, expectedPath);
-        }
+        // Once per role, language and size; main's route list has no /settings cell yet (SCRUM-1209).
+        if (route === "settings/general") await checkSettingsPage(page, navigation, seat, { locale, settingsBehindRow, sockets });
         expect(servedDeployments(sockets)).toContain(expectedDeployment);
         expect(servedDeployments(sockets).filter((deployment) => deployment !== expectedDeployment)).toEqual([]);
         expect(errors).toEqual([]);
