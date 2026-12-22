@@ -3,7 +3,8 @@ import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
-import { getErrorMessage } from "@/lib/errors";
+import { GENERIC_ERROR_MESSAGE, getErrorMessage } from "@/lib/errors";
+import { uploadedStorageId } from "@/lib/uploadedStorageId";
 import type { DealDocument } from "./DealDocumentsPanel";
 import {
   uploadReflected,
@@ -81,8 +82,8 @@ export function useDealDocumentActions({
             headers: { "Content-Type": file.type },
             body: file,
           });
-          const { storageId } = await result.json();
-          storedFileId = typeof storageId === "string" ? storageId : undefined;
+          const storageId = await uploadedStorageId(result, GENERIC_ERROR_MESSAGE);
+          storedFileId = storageId;
           await saveDocumentFile({
             orgId,
             documentId: documentId as Id<"applicationDocuments">,

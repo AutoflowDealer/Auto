@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/applications/cockpit/VoidSaleInvoiceReceiptAction.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/applications/cockpit/VoidSaleInvoiceReceiptAction.tsx",
+      "callSiteId": "components/applications/cockpit/VoidSaleInvoiceReceiptAction.tsx:71:13",
+      "functionId": "collections:voidSaleInvoiceReceipt",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the SCRUM-968 invoice-receipt void (VoidSaleInvoiceReceiptAction.tsx:71): the key is minted by useCommandIdentity (line 41), one per receipt.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"sale-receipt-void:<saleId>:<collectionPaymentId>\"): string; source hooks/useCommandIdentity.ts:75; v.string(); the hook returns a string of at most 197 characters.; evidence-blobs [[\"components/applications/cockpit/VoidSaleInvoiceReceiptAction.tsx\",\"6a6934a33178c25b5d95119aa32d7e424d169f2a\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    }
+  ]
+}
