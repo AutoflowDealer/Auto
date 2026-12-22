@@ -20,6 +20,7 @@ export function useDealForwardActions({
   commandId,
   deal,
   preFinalizeForward,
+  preFinalizeForwardSkipped,
   costCurrency,
   economicsCurrencyCode,
   canConfirmFinanceDisbursement,
@@ -35,6 +36,8 @@ export function useDealForwardActions({
     | FunctionReturnType<typeof api.dealWorkspace.financedDealCockpit>
     | undefined;
   preFinalizeForward: PreFinalizeForward | undefined;
+  /** The status query is not asked, so `undefined` above is not a load in progress. */
+  preFinalizeForwardSkipped: boolean;
   costCurrency?: string;
   economicsCurrencyCode: string;
   canConfirmFinanceDisbursement: boolean;
@@ -64,8 +67,10 @@ export function useDealForwardActions({
   } | null>(null);
   // Another deal drops the capture, so coming back never reopens it.
   if (correctionTarget && correctionTarget.applicationId !== applicationId) setCorrectionTarget(null);
-  const [forwardCorrectionSubmitting, setForwardCorrectionSubmitting] =
-    useState(false);
+  // The capture whose request is in flight. A deal switch drops it, and only its own answer clears it.
+  const [correctionInFlight, setCorrectionInFlight] = useState<typeof correctionTarget>(null);
+  if (correctionInFlight && correctionInFlight.applicationId !== applicationId) setCorrectionInFlight(null);
+  const forwardCorrectionSubmitting = correctionInFlight !== null;
 
   const forwardBlocksTransfer =
     deal?.forward?.applies === true &&
@@ -119,9 +124,10 @@ export function useDealForwardActions({
   // A VOID opened before the transfer was confirmed must not stay after it. A confirmed set-off is not
   // `correctionAvailable`, so it takes the general notice: it is never "reported returned".
   const voidOvertaken = correctionTarget?.kind === "VOID" && deal?.forward?.transferConfirmed === true;
-  // A frozen plan answers from the cockpit; before the close the pre-finalize status does. Unread is not a change.
-  const correctionInputsRead =
-    !!deal && unwindBars !== undefined && (deal.forward?.planV2 === true || preFinalizeForward !== undefined);
+  // A frozen plan answers from the cockpit; before the close the pre-finalize status does. Loading is not a change;
+  // a skipped status is read, and says nothing is correctable.
+  const preFinalizeRead = preFinalizeForward !== undefined || preFinalizeForwardSkipped;
+  const correctionInputsRead = !!deal && unwindBars !== undefined && (deal.forward?.planV2 === true || preFinalizeRead);
 
   // SCRUM-974: the payment under an open correction dialog moved. Close and say so; the operator reopens and reviews.
   useEffect(() => {
@@ -147,7 +153,7 @@ export function useDealForwardActions({
     const { kind, forwardId } = correctionTarget;
     const closeThis = () =>
       setCorrectionTarget((current) => (current === correctionTarget ? null : current));
-    setForwardCorrectionSubmitting(true);
+    setCorrectionInFlight(correctionTarget);
     const intent = `forward-correction:${kind}:${applicationId}:${forwardId}:${reason}`;
     try {
       if (kind === "VOID") {
@@ -174,7 +180,7 @@ export function useDealForwardActions({
       if (isConvexError(error)) commandId.retire(intent);
       toast.error(getLocalizedErrorMessage(error, t));
     } finally {
-      setForwardCorrectionSubmitting(false);
+      setCorrectionInFlight((current) => (current === correctionTarget ? null : current));
     }
   }
 

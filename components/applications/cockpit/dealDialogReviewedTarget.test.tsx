@@ -10,6 +10,7 @@ import { buildDealDisbursementPresentation, useDealDisbursementActions } from ".
 import { useDealForwardActions } from "./useDealForwardActions";
 import { useExpectedPaymentActions } from "./useExpectedPaymentActions";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
+import { useFinancedClosingReadiness } from "./useClosingReadiness";
 import { FcChequePanel } from "./FcChequePanel";
 import { DealPreRailNotices } from "./DealPreRailNotices";
 
@@ -17,6 +18,8 @@ type Args = Record<string, unknown>;
 const mocks = vi.hoisted(() => ({
   send: vi.fn<(name: string, args: Record<string, unknown>) => Promise<void>>(async () => {}),
   toastError: vi.fn(),
+  /** What the pre-finalize status query answers while it is asked; `undefined` is loading. */
+  preFinalize: undefined as unknown,
 }));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -27,6 +30,7 @@ vi.mock("convex/react", async () => {
   return {
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) => (args: Args) => mocks.send(getFunctionName(ref), args),
     useQuery: () => undefined,
+    useQueries: (queries: Record<string, unknown>) => ("status" in queries ? { status: mocks.preFinalize } : {}),
   };
 });
 vi.mock("@/components/ui/sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
@@ -330,6 +334,7 @@ describe("take back the payment to the finance company", () => {
           orgId: "org" as never, applicationId: applicationId as never, commandId,
           deal: loading ? undefined : ({ forward: preFinalize ? { applies: false, onBooksForwardId: null } : frozen } as never),
           preFinalizeForward: preFinalize === "read" ? ({ state: "SETTLED", mayRecord, onBooksForwardId: forwardId } as never) : undefined,
+          preFinalizeForwardSkipped: false,
           economicsCurrencyCode: "JOD", canConfirmFinanceDisbursement: true,
           canViewFinance: true, unwindBars: unwindUnread ? undefined : false, formatEconomics: String, t,
         });
@@ -469,5 +474,100 @@ describe("take back the payment to the finance company", () => {
     d.open();
     d.rerender({ forwardId: "forward-B" });
     expect(notices()).toEqual(["DealDialogTargetChanged"]);
+  });
+});
+
+describe("the pre-finalize status: skipped is not loading (SCRUM-974)", () => {
+  type Live = { status?: string; canView?: boolean; permissionsLoading?: boolean };
+  function mount() {
+    mocks.preFinalize = { state: "SETTLED", mayRecord: true, onBooksForwardId: "forward-A" };
+    const view = renderHook(
+      ({ status = "APPROVED", canView = true, permissionsLoading = false }: Live) => {
+        const commandId = useCommandIdentity();
+        const deal = { status, forward: { applies: false, onBooksForwardId: null } };
+        const read = useFinancedClosingReadiness({
+          orgId: "org" as never, applicationId: "app" as never, deal,
+          canViewApplications: canView && !permissionsLoading, permissionsLoading,
+        });
+        return useDealForwardActions({
+          orgId: "org" as never, applicationId: "app" as never, commandId, deal: deal as never,
+          preFinalizeForward: read.preFinalizeForward, preFinalizeForwardSkipped: read.preFinalizeForwardSkipped,
+          economicsCurrencyCode: "JOD", canConfirmFinanceDisbursement: true, canViewFinance: true,
+          unwindBars: false, formatEconomics: String, t,
+        });
+      },
+      { initialProps: {} as Live },
+    );
+    act(() => view.result.current.correction!.onOpen("VOID"));
+    return view;
+  }
+
+  test.each([
+    ["the right to view applications is revoked", { canView: false }],
+    ["the deal is cancelled in the same update", { status: "CANCELLED" }],
+  ])("%s: the open dialog closes with the notice and nothing can be sent", (_name, live) => {
+    const d = mount();
+    d.rerender(live);
+    expect(d.result.current.correction).toBeUndefined();
+    expect(notices()).toEqual(["DealDialogTargetChanged"]);
+  });
+
+  test.each([
+    ["the status reloads", {}],
+    ["the permissions reload", { permissionsLoading: true }],
+  ])("while %s the dialog stays open and quiet", (_name, live: Live) => {
+    const d = mount();
+    mocks.preFinalize = undefined;
+    d.rerender(live);
+    expect(d.result.current.correction?.open).toBe("VOID");
+    expect(notices()).toEqual([]);
+  });
+});
+
+describe("a correction in flight belongs to its own deal (SCRUM-974)", () => {
+  function mount() {
+    const view = renderHook(
+      ({ applicationId }: { applicationId: string }) => {
+        const commandId = useCommandIdentity();
+        return useDealForwardActions({
+          orgId: "org" as never, applicationId: applicationId as never, commandId,
+          deal: { forward: { planV2: true, mayRecord: true, applies: true, state: "SETTLED", onBooksForwardId: "forward-" + applicationId } } as never,
+          preFinalizeForward: undefined, preFinalizeForwardSkipped: true, economicsCurrencyCode: "JOD",
+          canConfirmFinanceDisbursement: true, canViewFinance: true, unwindBars: false, formatEconomics: String, t,
+        });
+      },
+      { initialProps: { applicationId: "A" } },
+    );
+    const open = () => act(() => view.result.current.correction!.onOpen("VOID"));
+    const submit = async () => {
+      await act(async () => { void view.result.current.correction!.onConfirm("wrong payment"); });
+    };
+    return { ...view, open, submit, state: () => view.result.current.correction! };
+  }
+
+  test("deal A's pending request does not lock deal B's dialog", async () => {
+    const d = mount();
+    d.open();
+    pending();
+    await d.submit();
+    d.rerender({ applicationId: "B" });
+    d.open();
+    expect(d.state().submitting).toBe(false);
+    act(() => d.state().onClose());
+    expect(d.state().open).toBeNull();
+  });
+
+  test("deal A's late answer clears neither deal B's in-flight state nor its dialog", async () => {
+    const d = mount();
+    d.open();
+    const first = pending();
+    await d.submit();
+    d.rerender({ applicationId: "B" });
+    d.open();
+    pending();
+    await d.submit();
+    await act(async () => first().resolve());
+    expect(d.state().submitting).toBe(true);
+    expect(d.state().open).toBe("VOID");
   });
 });

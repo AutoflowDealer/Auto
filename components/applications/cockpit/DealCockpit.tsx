@@ -218,6 +218,7 @@ export function DealCockpit({
     applicationId,
     deal,
     canViewApplications,
+    permissionsLoading,
   });
   const {
     closingReadiness,
@@ -328,6 +329,7 @@ export function DealCockpit({
     commandId,
     deal,
     preFinalizeForward,
+    preFinalizeForwardSkipped: closingRead.preFinalizeForwardSkipped,
     costCurrency: dealCosts?.currency,
     economicsCurrencyCode,
     canConfirmFinanceDisbursement,
