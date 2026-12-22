@@ -125,7 +125,8 @@ export async function handoverEvidenceFor(
 
 /** Stops at the first entry, so nothing after the refusing check is read. */
 async function throwFirstRefusal(refusals: AsyncGenerator<HandoverRefusal>) {
-  for await (const { error } of refusals) throw error;
+  const first = await refusals.next();
+  if (!first.done) throw first.value.error;
 }
 
 type RegisterVehicleHandoverInput = {

@@ -94,13 +94,13 @@ export const PINS = [
   },
   {
     file: "convex/domains/deal/handover.ts",
-    bytes: 10216,
-    sha256: "8e7bd4efb79de666622324f4edff473021e2871617e244a553a79833c5872879",
+    bytes: 10244,
+    sha256: "f9409d7ce8b344498ad15be42371123433fa8b899715479b85a839f36ac1cd5a",
   },
   {
     file: "convex/domains/deal/handoverRefusals.ts",
-    bytes: 9114,
-    sha256: "8dce668cce771f1d99a480115e48b4ec0e368c16d81436e3b753ced3896ec041",
+    bytes: 10071,
+    sha256: "a2f0735314f60a73f611d07482102b84359e1213d0919c738dbfc166a6b7e4a4",
   },
   {
     file: "convex/domains/deal/index.ts",

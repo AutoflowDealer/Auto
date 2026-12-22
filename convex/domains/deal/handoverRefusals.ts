@@ -24,7 +24,7 @@ import {
 } from "../../utils/depositRequestGuards";
 import { AppErrorCode, type AppErrorData } from "../../utils/errors";
 import { closingRefusalError } from "../../utils/financedSaleRecognition";
-import { firstPaymentRefusal, readFirstPaymentEvidence } from "../../utils/firstPaymentEvidence";
+import { firstPaymentRefusal, readFirstPaymentEvidence, type FirstPaymentEvidence } from "../../utils/firstPaymentEvidence";
 import { assertSupportedDenomination, denominationOf } from "../../utils/money";
 import { getOrgTimeZone } from "../../utils/orgBusinessDay";
 import { CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED, isCashBalanceApprovalDisabled } from "../../utils/saleDebtContainment";
@@ -92,6 +92,74 @@ export async function* handoverFitnessRefusals(app: Doc<"financeApplications">):
   }
 }
 
+/**
+ * The first payment's refusal, or `null`. There is never more than one: capacity is checked only when no lender evidence
+ * applies (`NOT_APPLICABLE`), and the proof refuses only when that evidence does apply and is unmet or unreadable.
+ */
+async function firstPaymentHandoverRefusal(
+  ctx: QueryCtx,
+  { orgId, app, currency, firstPayment }: {
+    orgId: Id<"organizations">;
+    app: Doc<"financeApplications">;
+    currency: string;
+    firstPayment: FirstPaymentEvidence;
+  },
+): Promise<HandoverRefusal | null> {
+  const proof = firstPaymentRefusal(firstPayment.status);
+  if (proof) {
+    return {
+      code: firstPayment.status === "BLOCKED" ? "FIRST_PAYMENT_PROOF_MISSING" : "FIRST_PAYMENT_PROOF_UNAVAILABLE",
+      error: closingRefusalError(proof),
+    };
+  }
+  if (firstPayment.status !== "NOT_APPLICABLE" || !hasApprovedQuoteFirstPaymentTerms(app) ||
+    app.customerFirstPaymentMinor === 0) return null;
+
+  const quote = await requireOwnedRow(ctx, orgId, "quotes", app.quoteId);
+  const capacity = await refusalError(async () => {
+    const depositRows = await readQuoteDepositHistoryForIntake(ctx, {
+      quoteId: app.quoteId,
+      newReceiptCount: 0,
+      usesFinanceProofBudget: quoteUsesFinanceProofBudget(quote),
+    });
+    await assertQuoteFirstPaymentCapacity(ctx, {
+      application: app, currency, additionalMinor: 0, depositRows, knownProof: firstPayment,
+    });
+  });
+  if (!capacity) return null;
+  // The same two calls also fail when they cannot read their evidence, which is not a refusal to hand over.
+  const { data } = capacity;
+  const isBalanceRefusal = typeof data === "object" && data !== null && "code" in data &&
+    data.code === AppErrorCode.DEPOSIT_HANDOVER_BALANCE;
+  if (!isBalanceRefusal) throw capacity;
+  return { code: "FIRST_PAYMENT_CAPACITY", error: capacity };
+}
+
+/**
+ * The refusal of an unpaid cash balance nobody approved, or `null`.
+ *
+ * SCRUM-968, LIVE (not behind the approved-balance switch): a car must not leave on a cash deal that still owes money no
+ * one approved, because that leaves a handed-over car with no way to finish the sale. Containment only; the approval
+ * itself stays dark while the switch is on, so until then this refuses every cash handover with a balance.
+ */
+async function cashBalanceHandoverRefusal(
+  ctx: QueryCtx,
+  { orgId, app, now }: { orgId: Id<"organizations">; app: Doc<"financeApplications">; now: number },
+): Promise<HandoverRefusal | null> {
+  const cashTerms = await applicationCashTerms(ctx, app);
+  // Off with the pay-first rule itself (the same stand-down as the completion gate and the readiness check).
+  if (!CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED || cashTerms.kind !== "CASH" || cashTerms.balanceMinor <= 0) return null;
+  const live = await findApprovedApproval(ctx, orgId, app._id);
+  // While the balance switch is disabled an approval row covers nothing (the same rule as readiness and completion).
+  const covered =
+    !isCashBalanceApprovalDisabled() &&
+    live.kind === "ONE" &&
+    approvalVerdict(live.approval, app, cashTerms, now, await getOrgTimeZone(ctx, orgId)).valid;
+  if (covered) return null;
+  const unapproved = await refusalError(() => refuseCashBalanceApproval("CASH_HANDOVER_BALANCE_UNAPPROVED"));
+  return unapproved ? { code: "CASH_HANDOVER_BALANCE_UNAPPROVED", error: unapproved } : null;
+}
+
 /** Whether the money allows the car to leave. `now` is the same instant the command stamps on the handover. */
 export async function* handoverMoneyRefusals(
   ctx: QueryCtx,
@@ -107,59 +175,14 @@ export async function* handoverMoneyRefusals(
   const settlesDirect = await settlesDirectToSupplier(ctx, app);
   const currency = app.economicsCurrency ?? (await getOrgCurrency(ctx, orgId));
   const firstPayment = await readFirstPaymentEvidence(ctx, app, { settlesDirect, currency, now });
-  let firstPaymentRefused = false;
-  if (firstPayment.status === "NOT_APPLICABLE" && hasApprovedQuoteFirstPaymentTerms(app) &&
-    app.customerFirstPaymentMinor !== 0) {
-    const quote = await requireOwnedRow(ctx, orgId, "quotes", app.quoteId);
-    const capacity = await refusalError(async () => {
-      const depositRows = await readQuoteDepositHistoryForIntake(ctx, {
-        quoteId: app.quoteId,
-        newReceiptCount: 0,
-        usesFinanceProofBudget: quoteUsesFinanceProofBudget(quote),
-      });
-      await assertQuoteFirstPaymentCapacity(ctx, {
-        application: app, currency, additionalMinor: 0, depositRows, knownProof: firstPayment,
-      });
-    });
-    if (capacity) {
-      // The same two calls also fail when they cannot read their evidence, which is not a refusal to hand over.
-      const { data } = capacity;
-      const isBalanceRefusal = typeof data === "object" && data !== null && "code" in data &&
-        data.code === AppErrorCode.DEPOSIT_HANDOVER_BALANCE;
-      if (!isBalanceRefusal) throw capacity;
-      firstPaymentRefused = true;
-      yield { code: "FIRST_PAYMENT_CAPACITY", error: capacity };
-    }
-  }
-  const proof = firstPaymentRefusal(firstPayment.status);
-  if (proof) {
-    firstPaymentRefused = true;
-    yield {
-      code: firstPayment.status === "BLOCKED" ? "FIRST_PAYMENT_PROOF_MISSING" : "FIRST_PAYMENT_PROOF_UNAVAILABLE",
-      error: closingRefusalError(proof),
-    };
-  }
+  const paymentRefusal = await firstPaymentHandoverRefusal(ctx, { orgId, app, currency, firstPayment });
+  if (paymentRefusal) yield paymentRefusal;
 
-  // SCRUM-968, LIVE (not behind the approved-balance switch): a car must not leave on a cash deal that still owes money no
-  // one approved, because that leaves a handed-over car with no way to finish the sale. Containment only; the approval
-  // itself stays dark while the switch is on, so until then this refuses every cash handover with a balance.
-  const cashTerms = await applicationCashTerms(ctx, app);
-  // Off with the pay-first rule itself (the same stand-down as the completion gate and the readiness check).
-  if (CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED && cashTerms.kind === "CASH" && cashTerms.balanceMinor > 0) {
-    const live = await findApprovedApproval(ctx, orgId, app._id);
-    // While the balance switch is disabled an approval row covers nothing (the same rule as readiness and completion).
-    const covered =
-      !isCashBalanceApprovalDisabled() &&
-      live.kind === "ONE" &&
-      approvalVerdict(live.approval, app, cashTerms, now, await getOrgTimeZone(ctx, orgId)).valid;
-    if (!covered) {
-      const unapproved = await refusalError(() => refuseCashBalanceApproval("CASH_HANDOVER_BALANCE_UNAPPROVED"));
-      if (unapproved) yield { code: "CASH_HANDOVER_BALANCE_UNAPPROVED", error: unapproved };
-    }
-  }
+  const cashRefusal = await cashBalanceHandoverRefusal(ctx, { orgId, app, now });
+  if (cashRefusal) yield cashRefusal;
 
   // The excess is judged against the first payment, so a refused one leaves nothing valid to judge it with.
-  if (firstPaymentRefused) return;
+  if (paymentRefusal) return;
   // SCRUM-1202: the car does not leave on an approval excess that the close would refuse to post. One message for
   // every caller: the reason and the figure are finance facts, served by closing readiness.
   if (await approvalExcessRefusal(ctx, app, { settlesDirect, currency, firstPayment })) {
