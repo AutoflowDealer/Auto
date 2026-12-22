@@ -62,51 +62,55 @@ export function fillSlots(template: string, values: Readonly<Record<string, stri
   });
 }
 
+// Only these may reach a customer: Latin and Arabic letters, their digits, ordinary punctuation.
+// Explicit ranges, because fullwidth letters also count as Latin script. "?" and "؟" are here
+// for a dealership name; factValue still refuses them.
+const PLAIN = /^[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0621-\u063A\u0641-\u064A0-9\u0660-\u0669 \n.,:;\-–—/()&'’"+#!|@%،؛?؟]+$/;
 // What import and staff write for "not filled in".
 const PLACEHOLDER = /^(?:unknown|n\/a|غير معروف)$/i;
 // Every currency the settings offer (SUPPORTED_CURRENCIES), and the lira; the test loops over that list.
 const CODES = ["JOD", "JD", "SAR", "AED", "KWD", "EGP", "QAR", "BHD", "OMR", "USD", "EUR", "GBP", "JPY"];
 const ENGLISH_NAMES = ["dinar", "riyal", "rial", "dirham", "pound", "dollar", "euro", "yen", "lira"];
-const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "دولار", "يورو", "ليرة", "ليرات"];
+const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "جنية", "دولار", "يورو", "ليرة", "ليرات"];
 // Short enough to sit inside ordinary words: "فلسطين", and "د.أحمد" is a name.
 const ARABIC_WHOLE_WORDS = ["ين", "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م"];
 const MONEY = new RegExp(
   [
-    "\\p{Sc}",
     // Latin words match beside digits, not inside a longer word.
     `(?<!\\p{Script=Latin})(?:${[...CODES, ...ENGLISH_NAMES].join("|")})s?(?!\\p{Script=Latin})`,
     ...ARABIC_NAMES,
-    `(?<!\\p{L})(?:${ARABIC_WHOLE_WORDS.join("|").replaceAll(".", "\\.")})(?!\\p{L})`,
+    // "د. أ" is typed as often as "د.أ".
+    `(?<!\\p{L})(?:${ARABIC_WHOLE_WORDS.join("|").replaceAll(".", "\\. ?")})(?!\\p{L})`,
   ].join("|"),
   "iu"
 );
 
-/**
- * Matches the text as typed, and again without the look-alike forms, vowel
- * marks, invisible characters and tatweel that hide a word. Both: NFKC turns
- * some currency signs ("﷼") into letters.
- */
-function statesMoney(value: string): boolean {
-  return MONEY.test(value) || MONEY.test(value.normalize("NFKC").replace(/[\p{M}\p{Cf}\u0640]/gu, ""));
+/** The copy every check reads: vowel marks would otherwise split a word. */
+function withoutMarks(value: string): string {
+  return value.replace(/\p{M}/gu, "");
 }
 
-/** A stored value fit for a slot, or null. A brace would look like an unfilled slot to the customer. */
+/** A stored value fit for a slot, as stored, or null. */
 function slotValue(value: string | null): string | null {
   const trimmed = value?.trim();
-  return trimmed && !/[{}]/.test(trimmed) && !PLACEHOLDER.test(trimmed) ? trimmed : null;
+  if (!trimmed) return null;
+  const plain = withoutMarks(trimmed);
+  return PLAIN.test(plain) && !PLACEHOLDER.test(plain) ? trimmed : null;
 }
 
 /** A legal name may hold a currency word ("Dinar Motors"), but not an amount. */
 function dealershipName(value: string | null): string | null {
   const usable = slotValue(value);
-  return usable && !(statesMoney(usable) && /\p{Nd}/u.test(usable)) ? usable : null;
+  if (!usable) return null;
+  const plain = withoutMarks(usable);
+  return MONEY.test(plain) && /[0-9\u0660-\u0669]/.test(plain) ? null : usable;
 }
 
 /** A slot value that also states no money and asks nothing. Not for the dealership's legal name. */
 function factValue(value: string | null): string | null {
   const usable = slotValue(value);
   // A stored question would be a second question in the reply.
-  return usable && !statesMoney(usable) && !/[?؟]/.test(usable) ? usable : null;
+  return usable && !MONEY.test(withoutMarks(usable)) && !/[?؟]/.test(usable) ? usable : null;
 }
 
 function line(key: ReplyKey, locale: DraftLocale, values: Readonly<Record<string, string>> = {}): Line {

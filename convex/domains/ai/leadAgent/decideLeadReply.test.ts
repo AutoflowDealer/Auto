@@ -306,6 +306,40 @@ describe("a stored question is not repeated", () => {
   });
 });
 
+describe("only plain stored text is used", () => {
+  const namedModel = (model: string) => decide(["availability", "price"], { vehicle: { ...CAR, model } }).text;
+  const addressReply = (address: string) => decide(["location"], { dealership: { ...DEALER, address } }).text;
+  const HOURS_ONLY = "Our showroom is open 9 to 6. You're welcome any time.";
+
+  test.each([
+    ["hidden fullwidth code", "Niro\u200B\uFF33\uFF21\uFF32 8,500"],
+    ["new riyal sign", "Niro — 8,500 \u20C1"],
+    ["spaced dinar abbreviation", "Niro — 8,500 د. أ"],
+    ["spaced riyal abbreviation", "Niro — 8,500 ر. س"],
+    ["misspelled pound", "Niro — 8,500 جنية"],
+  ])("a model with a %s is not named", (_what, model) => {
+    expect(namedModel(model)).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test("a dealership name in look-alike characters counts as unnamed", () => {
+    const dealership = { ...DEALER, name: "Test Motors — \uFF33\uFF21\uFF32 \u2078\u2075\u2070\u2070" };
+    expect(decide(["availability"], { isFirstReply: true, dealership }).text).toBe("");
+  });
+
+  test.each(["Need directions\uFE56", "Need directions\uFF1F"])("the address %s is dropped", (address) => {
+    expect(addressReply(address)).toBe(HOURS_ONLY);
+  });
+
+  test.each(["شارع المَدِينَة", "Citroën", "شارع المثال، عمّان", "Smith & Sons (Amman)"])("the address %s is kept as stored", (address) => {
+    expect(addressReply(address)).toContain(address);
+  });
+
+  test("Arabic digits in the hours are kept as stored", () => {
+    const dealership = { ...DEALER, hours: "٩:٠٠ - ١٨:٠٠" };
+    expect(decide(["location"], { dealership }).text).toContain("٩:٠٠ - ١٨:٠٠");
+  });
+});
+
 describe("one question per reply", () => {
   const asked = (reading: Partial<LeadReading>) => decide(["availability", "book_visit"], { vehicle: null, reading });
 
