@@ -5,7 +5,15 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { childEnv, isInside, killTree, runToEnd } from "../playwright/fixtures/privateSignIn";
+import {
+  CHILD_GRACE_MS,
+  CLOSE_WAIT_MS,
+  KILL_COMMAND_MS,
+  childEnv,
+  isInside,
+  killTree,
+  runToEnd,
+} from "../playwright/fixtures/privateSignIn";
 
 /** Sign-in must stay out of recorded evidence in every Playwright config. */
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -161,4 +169,9 @@ test("an output folder on another drive is outside the private folder", () => {
 test("the private run keeps its temporary files, browser profile included, in its own folder", () => {
   const dir = path.join(os.tmpdir(), "private-sign-in-x");
   expect(childEnv(dir)).toMatchObject({ TEMP: dir, TMP: dir, TMPDIR: dir });
+});
+
+test("a slow kill and the wait after it stay inside the test's own margin", () => {
+  // The child's limit uses one grace; the kill command and the bounded wait must fit in the other.
+  expect(KILL_COMMAND_MS + CLOSE_WAIT_MS).toBeLessThan(CHILD_GRACE_MS);
 });

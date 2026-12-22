@@ -244,7 +244,7 @@ export function ProfitHeadline({
       {profit.available ? (
         <>
           <div className="flex flex-wrap items-baseline gap-3">
-            <p className={`text-3xl font-semibold ${amountTone}`}>
+            <p className={`text-3xl font-semibold ${amountTone}`} data-testid="deal-net-profit">
               <Money>{money(profit.amountMinor)}</Money>
             </p>
             {/* The qualifier is not decoration. It renders from the same

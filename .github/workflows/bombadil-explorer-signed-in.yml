@@ -33,9 +33,13 @@ name: Bombadil Explorer (signed-in roles, advisory)
 #   explorer's random form input can only write to a database that the always()
 #   stop step removes.
 #
-# No push trigger for now: deal-capable roles are CANNOT_RUN until a deal is seeded
-# (the E2E bootstrap seeds none), so a push would burn six builds on a result known
-# in advance. The push trigger returns once SCRUM-1178 deal seed fixture lands.
+# SCRUM-1178: after the bootstrap, scripts/e2eDealSeed.mjs makes one cash and one
+# financed deal, and every role that may open deals starts on those two pages.
+#
+# No push trigger for now. This workflow runs on main only, so the first run with
+# the seeded deals is after the change that wires them in has merged. The push
+# trigger returns in its own change once a run has shown every deal-capable role
+# on a deal.
 on:
   schedule:
     - cron: "43 3 * * *"
@@ -110,6 +114,24 @@ jobs:
         run: |
           node scripts/e2ePreviewBootstrap.mjs > "$RUNNER_TEMP/seed.log" 2>&1 || {
             echo "seeding failed with exit code $?"
+            exit 1
+          }
+        env:
+          CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
+      # Before the role change: the seed needs the approver's bootstrap role. The
+      # seed's output and its ids file stay on the runner. Only its own last error
+      # line is printed, which is built to be safe for a public log.
+      - name: Seed one cash and one financed deal on the local backend
+        run: |
+          node scripts/e2eDealSeed.mjs --out "$RUNNER_TEMP/deal-seed.json" > "$RUNNER_TEMP/deal-seed.log" 2>&1 || {
+            echo "seeding the deals failed with exit code $?"
+            grep '^E2E deal seed failed: ' "$RUNNER_TEMP/deal-seed.log" | tail -n 1
             exit 1
           }
         env:
@@ -218,12 +240,12 @@ jobs:
       # NO secret here: the Clerk and E2E values are absent and the backend admin
       # key is blanked. The session reaches Chrome through the state file only.
       - name: Explore the signed-in surface as the role
-        run: node scripts/bombadil/runSignedInSurface.mjs --role "$AUDIT_ROLE" --attestation "$RUNNER_TEMP/seat-attestation.json" --seat-clerk-id "$RUNNER_TEMP/seat-clerk-id.json"
+        run: node scripts/bombadil/runSignedInSurface.mjs --role "$AUDIT_ROLE" --attestation "$RUNNER_TEMP/seat-attestation.json" --seat-clerk-id "$RUNNER_TEMP/seat-clerk-id.json" --deals "$RUNNER_TEMP/deal-seed.json"
         env:
           AUDIT_ROLE: ${{ matrix.role }}
           CONVEX_SELF_HOSTED_ADMIN_KEY: ""
           BOMBADIL_BASE_URL: "http://localhost:3000"
-          BOMBADIL_TIME_LIMIT: 6m
+          BOMBADIL_TIME_LIMIT: 8m
           BOMBADIL_OUT_DIR: test-results/bombadil-signed-in
 
       - name: Delete the signed-in session state

@@ -16,6 +16,7 @@ import path from "node:path";
 import { cannotRun, finish, realDeps, scrubbedEnv } from "./runner.mjs";
 import {
   entryPointsFor,
+  exactRouteOf,
   isDealWorkspacePath,
   routeOf,
 } from "./signedInRules.ts";
@@ -25,6 +26,7 @@ import {
   debuggerRefusal,
   decideSignedInVerdict,
   parseAttestation,
+  parseDeals,
   parseSeatClerkId,
   publishableVerdict,
   redactSensitive,
@@ -72,6 +74,7 @@ export function parseSignedInArgs(argv, env = process.env) {
     bin: env.BOMBADIL_BIN,
     attestation: env.BOMBADIL_SEAT_ATTESTATION,
     seatClerkId: env.BOMBADIL_SEAT_CLERK_ID,
+    deals: env.BOMBADIL_DEALS,
     state: env.BOMBADIL_STORAGE_STATE ?? "playwright/.auth/approver.json",
     debuggerPort: env.BOMBADIL_DEBUGGER_PORT ?? DEFAULT_PORT,
   };
@@ -87,6 +90,7 @@ export function parseSignedInArgs(argv, env = process.env) {
     "--min-states": "minStates",
     "--attestation": "attestation",
     "--seat-clerk-id": "seatClerkId",
+    "--deals": "deals",
     "--state": "state",
     "--remote-debugger-port": "debuggerPort",
   };
@@ -248,6 +252,17 @@ export const realSignedInDeps = {
   spawn: (bin, args, options) => spawnSync(bin, args, options),
 };
 
+/** How often a seeded deal's own page, not just any deal, was seen loaded. */
+function ownDealCounts(dump, origin, entry) {
+  if (!entry.deal) return {};
+  const count = (test) => countDealStates(dump, origin, (p) => p === entry.path, test);
+  return {
+    deal: true,
+    ownLoadedStates: count((facts) => facts.loaded === true),
+    ownNetProfitStates: count((facts) => facts.loaded === true && facts.netProfitFigures > 0),
+  };
+}
+
 function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   const { bin, opts, root, env, debuggerUrl, specPath, orgId } = ctx;
   const args = [
@@ -336,9 +351,10 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       ? countDeniedStates(
           dump,
           opts.baseUrl,
-          (p) => routeOf(p, orgId) === routeOf(entry.path, orgId),
+          (p) => exactRouteOf(p, orgId) === routeOf(entry.path, orgId),
         )
       : 0,
+    ...ownDealCounts(dump, opts.baseUrl, entry),
   };
   // The job log of a public repository is public: exit code and counts only,
   // never Bombadil's own output (it stays in run-<entry>.log on the runner).
@@ -357,7 +373,10 @@ function bombadilBinary(opts, root, platform, arch) {
     : "";
 }
 
-/** The attested approver seat of this run, or { error } when either file is unusable. */
+/**
+ * The attested approver seat of this run and the seeded deals of its
+ * organisation, or { error } when any of the three files is unusable.
+ */
 function readSeat(deps, opts) {
   const seat = parseAttestation(deps.read(opts.attestation) ?? "", opts.role);
   if (seat.error) return { error: seat.error };
@@ -367,7 +386,9 @@ function readSeat(deps, opts) {
     opts.seatClerkId ? (deps.read(opts.seatClerkId) ?? "") : "",
   );
   if (seatId.error) return { error: seatId.error };
-  return { seat, seatId };
+  const deals = parseDeals(deps.read(opts.deals) ?? "", seat.orgId);
+  if (deals.error) return { error: deals.error };
+  return { seat, seatId, deals };
 }
 
 /** Why the started browser is not the attested seat's session, or undefined. */
@@ -434,6 +455,7 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
   if (!opts.role || !opts.attestation) {
     return refuse("bad arguments: --role and --attestation are required");
   }
+  if (!opts.deals) return refuse("bad arguments: --deals is required");
   const debuggerUrl = `http://127.0.0.1:${opts.debuggerPort}`;
   const portRefusal = debuggerRefusal(debuggerUrl);
   if (portRefusal) return refuse(portRefusal);
@@ -455,8 +477,8 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
 
   const attested = readSeat(deps, opts);
   if (attested.error) return refuse(attested.error);
-  const { seat, seatId } = attested;
-  const entryPoints = entryPointsFor(opts.role, seat.orgId);
+  const { seat, seatId, deals } = attested;
+  const entryPoints = entryPointsFor(opts.role, seat.orgId, deals);
   if (entryPoints.length === 0) return refuse(`no entry point for role ${opts.role}`);
 
   const health = await deps.fetchStatus(opts.baseUrl);

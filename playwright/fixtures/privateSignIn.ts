@@ -13,9 +13,12 @@ import type { Page, TestInfo } from "@playwright/test";
 /** Set for the private run only: the throwaway folder it may write to. */
 const PRIVATE_DIR = "E2E_PRIVATE_SIGN_IN_DIR";
 /** On top of the configured test time: start and stop of the private run. */
-const CHILD_GRACE_MS = 20_000;
+export const CHILD_GRACE_MS = 20_000;
+/** The most each system command of a kill may take. */
+export const KILL_COMMAND_MS = 5_000;
 /** How long to wait for a killed run to be gone before reporting without it. */
-const CLOSE_WAIT_MS = 10_000;
+export const CLOSE_WAIT_MS = 10_000;
+// The test limit leaves 2 x 20 s: child limit 20 + kill 5 + wait 10 leaves 5 for the folder cleanup.
 
 /** Everything a failed sign-in can say. Nothing else leaves the private run. */
 export const STAGES = {
@@ -175,7 +178,7 @@ export function runToEnd(
 export function killTree(pid: number): void {
   if (process.platform === "win32") {
     const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-    execFileSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    execFileSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", timeout: KILL_COMMAND_MS });
     return;
   }
   for (const target of [...descendants(pid), pid]) {
@@ -200,7 +203,7 @@ function descendants(pid: number): number[] {
             return [];
           }
         })
-    : execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
+    : execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: KILL_COMMAND_MS })
         .trim()
         .split("\n")
         .map((line) => line.trim().split(/\s+/).map(Number) as [number, number]);
