@@ -208,12 +208,8 @@ export const dealStageMessages = defineBilingualMessages({
   ],
   // SCRUM-974: what an open dialog was acting on moved. The dialog closes; the operator reviews and reopens.
   DealDialogTargetChanged: [
-    "This record changed while the window was open. Nothing was sent. Review the deal, then open the action again.",
-    "تغيّر هذا السجل أثناء فتح النافذة. لم يتم إرسال أي شيء. راجع الصفقة ثم افتح الإجراء من جديد.",
-  ],
-  DealDialogTargetChangedOutcomeUnknown: [
-    "This record changed, and the result of your last attempt is not known on this screen. Check the deal history before trying again.",
-    "تغيّر هذا السجل، ونتيجة محاولتك الأخيرة غير معروفة على هذه الشاشة. راجع سجل الصفقة قبل المحاولة من جديد.",
+    "This record changed while the window was open, so the window was closed. Check the deal's history before trying again.",
+    "تغيّر هذا السجل أثناء فتح النافذة، فتم إغلاقها. راجع سجل الصفقة قبل المحاولة من جديد.",
   ],
   ForwardVoidAfterTransfer: [
     "The finance company's transfer is now confirmed, so this payment can no longer be voided. If the company sent it back, report it as returned.",

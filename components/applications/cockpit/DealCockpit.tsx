@@ -332,7 +332,7 @@ export function DealCockpit({
     economicsCurrencyCode,
     canConfirmFinanceDisbursement,
     canViewFinance: hasPermission(PERMISSIONS.VIEW_FINANCE),
-    unwindBars,
+    unwindBars: exitActions.unwindUnread ? undefined : unwindBars,
     formatEconomics,
     t,
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -102,8 +102,6 @@ export function FcChequePanel({
   const [error, setError] = useState<string | null>(null);
   // SCRUM-974: the face is typed for the cheque the dialog OPENED on, and is recorded on that one only.
   const [attestTarget, setAttestTarget] = useState<string | null>(null);
-  // An attestation was sent and its answer never arrived.
-  const attestUnknownRef = useRef(false);
 
   const canAttest =
     canManage &&
@@ -122,12 +120,14 @@ export function FcChequePanel({
   useEffect(() => {
     if (dialog !== "attest" || submitting) return;
     if (canAttest && unattestedChequeId === attestTarget) return;
-    toast.error(t(attestUnknownRef.current ? "DealDialogTargetChangedOutcomeUnknown" : "DealDialogTargetChanged"));
+    // A server refusal shown inside the closing dialog must still reach the operator.
+    if (error) toast.error(error);
+    toast.error(t("DealDialogTargetChanged"));
     setDialog(null);
     setFace("");
     setNote("");
     setError(null);
-  }, [attestTarget, canAttest, dialog, submitting, t, unattestedChequeId]);
+  }, [attestTarget, canAttest, dialog, error, submitting, t, unattestedChequeId]);
   const showNotice =
     needsAccountingReview ||
     chequeFaceUnrecorded ||
@@ -160,7 +160,6 @@ export function FcChequePanel({
       else if (attestTarget) await onAttest(attestTarget, face.trim(), note.trim());
       close();
     } catch (caught) {
-      attestUnknownRef.current = dialog === "attest" && !isConvexError(caught);
       setError(getCodedErrorMessage(caught, t) ?? refusalMessage(caught) ?? t("UnexpectedError"));
     } finally {
       setSubmitting(false);
@@ -212,7 +211,6 @@ export function FcChequePanel({
             size="sm"
             className={ACTION_SIZE}
             onClick={() => {
-              attestUnknownRef.current = false;
               setAttestTarget(unattestedChequeId);
               setDialog("attest");
             }}
@@ -237,7 +235,7 @@ export function FcChequePanel({
         )}
       </div>
 
-      <Dialog open={dialog !== null} onOpenChange={(open) => !open && close()}>
+      <Dialog open={dialog !== null} onOpenChange={(open) => !open && !submitting && close()}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -305,6 +303,7 @@ export function FcChequePanel({
               type="button"
               variant="outline"
               className="h-11 sm:h-9"
+              disabled={submitting}
               onClick={close}
             >
               {t("Cancel")}

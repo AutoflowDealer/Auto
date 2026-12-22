@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
@@ -39,7 +39,8 @@ export function useDealForwardActions({
   economicsCurrencyCode: string;
   canConfirmFinanceDisbursement: boolean;
   canViewFinance: boolean;
-  unwindBars: boolean;
+  /** `undefined` while the unwind status is being read. */
+  unwindBars: boolean | undefined;
   formatEconomics: (minor: number) => string;
   t: (key: string) => string;
 }>) {
@@ -61,8 +62,8 @@ export function useDealForwardActions({
     kind: ForwardCorrectionKind;
     forwardId: Id<"financeCompanyForwards">;
   } | null>(null);
-  // A correction was sent and its answer never arrived.
-  const correctionUnknownRef = useRef(false);
+  // Another deal drops the capture, so coming back never reopens it.
+  if (correctionTarget && correctionTarget.applicationId !== applicationId) setCorrectionTarget(null);
   const [forwardCorrectionSubmitting, setForwardCorrectionSubmitting] =
     useState(false);
 
@@ -112,29 +113,29 @@ export function useDealForwardActions({
   const correctionAvailable =
     mayCorrectForward &&
     !!forwardCorrectionTargetId &&
-    !unwindBars &&
+    unwindBars === false &&
     // A set-off after the transfer can neither be voided (the receipt is confirmed) nor reported returned.
     !(onBooksIsSetOff && deal?.forward?.transferConfirmed === true);
-  // A VOID opened before the transfer was confirmed must not stay after it. A set-off takes the general notice:
-  // this one would tell the operator to report it returned, which a set-off never is.
-  const voidOvertaken =
-    correctionTarget?.kind === "VOID" && deal?.forward?.transferConfirmed === true && !onBooksIsSetOff;
+  // A VOID opened before the transfer was confirmed must not stay after it. A confirmed set-off is not
+  // `correctionAvailable`, so it takes the general notice: it is never "reported returned".
+  const voidOvertaken = correctionTarget?.kind === "VOID" && deal?.forward?.transferConfirmed === true;
+  // A frozen plan answers from the cockpit; before the close the pre-finalize status does. Unread is not a change.
+  const correctionInputsRead =
+    !!deal && unwindBars !== undefined && (deal.forward?.planV2 === true || preFinalizeForward !== undefined);
 
   // SCRUM-974: the payment under an open correction dialog moved. Close and say so; the operator reopens and reviews.
   useEffect(() => {
     if (correctionTarget?.applicationId !== applicationId || forwardCorrectionSubmitting) return;
-    if (deal === undefined) return;
+    if (!correctionInputsRead) return;
     const sameTarget = correctionAvailable && forwardCorrectionTargetId === correctionTarget.forwardId;
     if (sameTarget && !voidOvertaken) return;
-    let notice = correctionUnknownRef.current ? "DealDialogTargetChangedOutcomeUnknown" : "DealDialogTargetChanged";
-    if (sameTarget) notice = "ForwardVoidAfterTransfer";
     setCorrectionTarget(null);
-    toast.error(t(notice));
+    toast.error(t(sameTarget ? "ForwardVoidAfterTransfer" : "DealDialogTargetChanged"));
   }, [
     applicationId,
     correctionAvailable,
+    correctionInputsRead,
     correctionTarget,
-    deal,
     forwardCorrectionSubmitting,
     forwardCorrectionTargetId,
     t,
@@ -167,11 +168,9 @@ export function useDealForwardActions({
         });
       }
       commandId.retire(intent);
-      correctionUnknownRef.current = false;
       toast.success(t("ForwardCorrectionSuccess"));
       closeThis();
     } catch (error) {
-      correctionUnknownRef.current = !isConvexError(error);
       if (isConvexError(error)) commandId.retire(intent);
       toast.error(getLocalizedErrorMessage(error, t));
     } finally {
@@ -243,7 +242,8 @@ export function useDealForwardActions({
           bankOptions: forwardBankOptions,
         }
       : undefined,
-    correction: correctionAvailable
+    // An open dialog stays mounted while its inputs reload, so the typed reason survives.
+    correction: correctionAvailable || correctionTarget?.applicationId === applicationId
       ? {
           canVoid: deal?.forward?.transferConfirmed !== true,
           setOff: onBooksIsSetOff,
@@ -251,10 +251,11 @@ export function useDealForwardActions({
           submitting: forwardCorrectionSubmitting,
           onOpen: (kind: ForwardCorrectionKind) => {
             if (!forwardCorrectionTargetId) return;
-            correctionUnknownRef.current = false;
             setCorrectionTarget({ applicationId, kind, forwardId: forwardCorrectionTargetId });
           },
-          onClose: () => setCorrectionTarget(null),
+          onClose: () => {
+            if (!forwardCorrectionSubmitting) setCorrectionTarget(null);
+          },
           onConfirm: correctForward,
         }
       : undefined,

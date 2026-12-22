@@ -5,10 +5,13 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { ComponentProps } from "react";
 import { buildDealDisbursementPresentation, useDealDisbursementActions } from "./useDealDisbursementActions";
 import { useDealForwardActions } from "./useDealForwardActions";
 import { useExpectedPaymentActions } from "./useExpectedPaymentActions";
+import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { FcChequePanel } from "./FcChequePanel";
+import { DealPreRailNotices } from "./DealPreRailNotices";
 
 type Args = Record<string, unknown>;
 const mocks = vi.hoisted(() => ({
@@ -48,16 +51,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("cheque returned by bank", () => {
-  type Live = { chequeId: string | null; version?: number; applicationId?: string; loading?: boolean };
+  type Live = { chequeId: string | null; version?: number; applicationId?: string; loading?: boolean; versionUnread?: boolean };
   const A: Live = { chequeId: "cheque-A" };
   function mount() {
     const view = renderHook(
-      ({ chequeId, version = 1, applicationId = "app", loading }: Live) => {
+      ({ chequeId, version = 1, applicationId = "app", loading, versionUnread }: Live) => {
         const deal = loading
           ? undefined
           : ({ disbursementReturn: { mayReturn: chequeId !== null, chequeId }, forward: { transferConfirmed: true } } as never);
         const actions = useDealDisbursementActions({
-          orgId: "org" as never, applicationId: applicationId as never, deal, version,
+          orgId: "org" as never, applicationId: applicationId as never, deal, version: versionUnread ? undefined : version,
           canConfirmFinanceDisbursement: true, trackRecorded: track, t,
         });
         const shown = buildDealDisbursementPresentation({
@@ -118,6 +121,38 @@ describe("cheque returned by bank", () => {
     expect(notices()).toEqual([]);
   });
 
+  test("return is not offered until the disbursement version is read", () => {
+    const d = mount();
+    d.rerender({ chequeId: "cheque-A", versionUnread: true });
+    expect(d.result.current.shown).toBeUndefined();
+    d.rerender(A);
+    d.open();
+    expect(d.result.current.state.open).toBe(true);
+  });
+
+  test.each([
+    ["the deal", { chequeId: "cheque-A", loading: true }],
+    ["the version", { chequeId: "cheque-A", versionUnread: true }],
+  ])("while %s reloads the open dialog stays mounted and quiet", (_name, live) => {
+    const d = mount();
+    d.open();
+    d.rerender(live);
+    expect(d.result.current.shown?.open).toBe(true);
+    expect(notices()).toEqual([]);
+  });
+
+  test("the dialog cannot be closed while its request is in flight, so its own success is never a change", async () => {
+    const d = mount();
+    d.open();
+    const answer = pending();
+    await d.submit();
+    act(() => d.result.current.state.onClose());
+    expect(d.result.current.state.open).toBe(true);
+    d.rerender({ chequeId: null });
+    await act(async () => answer().resolve());
+    expect(notices()).toEqual([]);
+  });
+
   test("our own return moving the cheque is not reported as someone else's change", async () => {
     const d = mount();
     d.open();
@@ -140,55 +175,28 @@ describe("cheque returned by bank", () => {
     expect(first.chequeId).toBe("cheque-A");
   });
 
-  test("a lost response followed by a change says the outcome is unknown", async () => {
+  test("a lost response, a refused retry, then a change: the notice claims nothing about what was sent", async () => {
     const d = mount();
     d.open();
     mocks.send.mockRejectedValueOnce(lost);
     await d.submit();
-    mocks.toastError.mockReset();
-    d.rerender({ chequeId: null });
-    expect(notices()).toEqual(["DealDialogTargetChangedOutcomeUnknown"]);
-  });
-
-  test("a refusal followed by a change does not claim an unknown outcome", async () => {
-    const d = mount();
-    d.open();
     mocks.send.mockRejectedValueOnce(new ConvexError("refused"));
     await d.submit();
     mocks.toastError.mockReset();
-    d.rerender({ chequeId: "cheque-B" });
+    d.rerender({ chequeId: null });
     expect(notices()).toEqual(["DealDialogTargetChanged"]);
-  });
-
-  test.each([
-    ["success", (answer: { resolve: () => void }) => answer.resolve()],
-    ["refusal", (answer: { reject: (error: unknown) => void }) => answer.reject(new ConvexError("refused"))],
-  ])("a late %s from a dismissed dialog leaves the reopened one and its key alone", async (_name, settle) => {
-    const d = mount();
-    d.open();
-    const old = pending();
-    await d.submit();
-    act(() => d.result.current.state.onClose());
-    d.open();
-    mocks.send.mockRejectedValueOnce(lost);
-    await d.submit();
-    await act(async () => settle(old()));
-    expect(d.result.current.state.open).toBe(true);
-    await d.submit();
-    const [, second, third] = d.sent();
-    expect(third.idempotencyKey).toBe(second.idempotencyKey);
   });
 });
 
 describe("attest the cheque face", () => {
   function mount() {
-    function Harness({ chequeId }: Readonly<{ chequeId: string | null }>) {
+    function Harness({ chequeId, canManage = true }: Readonly<{ chequeId: string | null; canManage?: boolean }>) {
       const { cheque } = useExpectedPaymentActions({
         orgId: "org" as never, applicationId: "app" as never, chequeAllowed: true, trackRecorded: track, t,
       });
       return (
         <FcChequePanel
-          canManage canRegisterPayment={false} needsCorrection={false} chequeFaceAttested={false}
+          canManage={canManage} canRegisterPayment={false} needsCorrection={false} chequeFaceAttested={false}
           chequeFaceUnrecorded={chequeId !== null} unattestedChequeId={chequeId} expectedPaymentCorrectable={false}
           chequePaymentRegistered={false} needsReRegistration={false} t={t}
           onAttest={cheque.onAttest} onCorrect={cheque.onCorrect} onRegister={() => {}}
@@ -207,6 +215,7 @@ describe("attest the cheque face", () => {
     return {
       open, submit,
       show: (chequeId: string | null) => view.rerender(<Harness chequeId={chequeId} />),
+      revoke: () => view.rerender(<Harness chequeId="cheque-A" canManage={false} />),
       sent: () => sentTo("applications:attestChequeFace"),
     };
   }
@@ -250,29 +259,81 @@ describe("attest the cheque face", () => {
     expect(notices()).toEqual([]);
   });
 
-  test("a lost response followed by a change says the outcome is unknown", async () => {
+  test("a lost response then a refusal: the operator still reads the refusal when the dialog closes", async () => {
     const d = mount();
     d.open();
     mocks.send.mockRejectedValueOnce(lost);
     await d.submit();
+    const answer = pending();
+    await d.submit();
     d.show(null);
-    expect(notices()).toEqual(["DealDialogTargetChangedOutcomeUnknown"]);
+    await act(async () => answer().reject(new ConvexError("already recorded")));
+    expect(notices()).toEqual(["already recorded", "DealDialogTargetChanged"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("Escape and Cancel do nothing while the request is in flight", async () => {
+    const d = mount();
+    d.open();
+    const answer = pending();
+    await d.submit();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    await act(async () => answer().resolve());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(notices()).toEqual([]);
+  });
+
+  test("losing the right to attest closes the dialog", () => {
+    const d = mount();
+    d.open();
+    d.revoke();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(notices()).toEqual(["DealDialogTargetChanged"]);
   });
 });
 
+test("another deal starts the cheque panel clean: an open attest dialog does not follow or come back", () => {
+  const onAttest = async () => {};
+  const notices_ = (applicationId: string) => (
+    <DealPreRailNotices
+      {...({} as ComponentProps<typeof DealPreRailNotices>)}
+      fcCheque={{ onAttest, onCorrect: onAttest }}
+      canCorrectAdvice
+      t={t}
+      onRegisterCheque={() => {}}
+      deal={{ applicationId, chequePaymentRegistered: false, chequeFaceUnrecorded: true, unattestedChequeId: "cheque-A" } as never}
+    />
+  );
+  const view = render(notices_("app-A"));
+  fireEvent.click(screen.getByRole("button", { name: "FcAttestChequeFace" }));
+  for (const applicationId of ["app-B", "app-A"]) {
+    view.rerender(notices_(applicationId));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  expect(notices()).toEqual([]);
+});
+
 describe("take back the payment to the finance company", () => {
-  type Live = { forwardId: string; transferConfirmed?: boolean; applicationId?: string; loading?: boolean };
+  type Live = {
+    forwardId: string; transferConfirmed?: boolean; applicationId?: string; loading?: boolean;
+    mayRecord?: boolean; setOff?: boolean; preFinalize?: "read" | "unread"; unwindUnread?: boolean;
+  };
   const A: Live = { forwardId: "forward-A" };
   function mount() {
-    const commandId = { for: (intent: string) => intent, retire: () => {} };
     const view = renderHook(
-      ({ forwardId, transferConfirmed = false, applicationId = "app", loading }: Live) =>
-        useDealForwardActions({
+      ({ forwardId, transferConfirmed = false, applicationId = "app", loading, mayRecord = true, setOff, preFinalize, unwindUnread }: Live) => {
+        const commandId = useCommandIdentity();
+        const frozen = { planV2: true, mayRecord, applies: true, state: "SETTLED", onBooksForwardId: forwardId, transferConfirmed, onBooksMethod: setOff ? "SET_OFF" : "CASH" };
+        return useDealForwardActions({
           orgId: "org" as never, applicationId: applicationId as never, commandId,
-          deal: loading ? undefined : ({ forward: { planV2: true, mayRecord: true, applies: true, state: "SETTLED", onBooksForwardId: forwardId, transferConfirmed } } as never),
-          preFinalizeForward: undefined, economicsCurrencyCode: "JOD", canConfirmFinanceDisbursement: true,
-          canViewFinance: true, unwindBars: false, formatEconomics: String, t,
-        }),
+          deal: loading ? undefined : ({ forward: preFinalize ? { applies: false, onBooksForwardId: null } : frozen } as never),
+          preFinalizeForward: preFinalize === "read" ? ({ state: "SETTLED", mayRecord, onBooksForwardId: forwardId } as never) : undefined,
+          economicsCurrencyCode: "JOD", canConfirmFinanceDisbursement: true,
+          canViewFinance: true, unwindBars: unwindUnread ? undefined : false, formatEconomics: String, t,
+        });
+      },
       { initialProps: A },
     );
     const open = (kind: "VOID" | "RETURNED" = "VOID") => act(() => view.result.current.correction!.onOpen(kind));
@@ -320,49 +381,93 @@ describe("take back the payment to the finance company", () => {
     expect(sentTo("financeCompanyForward:reportFinanceCompanyForwardReturned")).toMatchObject([{ forwardId: "forward-A" }]);
   });
 
-  test("a reload or a switch to another deal is not reported as a change", () => {
+  test.each([
+    ["the deal", { forwardId: "forward-A", loading: true }],
+    ["the pre-finalize status", { forwardId: "forward-A", preFinalize: "unread" as const }],
+    ["the unwind status", { forwardId: "forward-A", unwindUnread: true }],
+  ])("while %s reloads the open dialog stays mounted and quiet", (_name, live) => {
+    const d = mount();
+    const base = "preFinalize" in live ? { forwardId: "forward-A", preFinalize: "read" as const } : A;
+    d.rerender(base);
+    d.open();
+    d.rerender(live);
+    expect(d.shown()).toBe("VOID");
+    d.rerender(base);
+    expect(d.shown()).toBe("VOID");
+    expect(notices()).toEqual([]);
+  });
+
+  test("a pre-finalize read that shows another payment closes it", () => {
+    const d = mount();
+    d.rerender({ forwardId: "forward-A", preFinalize: "read" });
+    d.open();
+    d.rerender({ forwardId: "forward-B", preFinalize: "read" });
+    expect(notices()).toEqual(["DealDialogTargetChanged"]);
+  });
+
+  test("losing the right to correct closes it", () => {
     const d = mount();
     d.open();
-    d.rerender({ forwardId: "forward-A", loading: true });
-    d.rerender(A);
-    expect(d.shown()).toBe("VOID");
+    d.rerender({ forwardId: "forward-A", mayRecord: false });
+    expect(d.shown()).toBeNull();
+    expect(notices()).toEqual(["DealDialogTargetChanged"]);
+  });
+
+  test("a set-off confirmed under an open void never says to report it returned", () => {
+    const d = mount();
+    d.rerender({ forwardId: "forward-A", setOff: true });
+    d.open("VOID");
+    d.rerender({ forwardId: "forward-A", setOff: true, transferConfirmed: true });
+    expect(notices()).toEqual(["DealDialogTargetChanged"]);
+  });
+
+  test("another deal drops the capture: coming back does not reopen it", () => {
+    const d = mount();
+    d.open();
     d.rerender({ forwardId: "forward-B", applicationId: "other" });
+    expect(d.shown()).toBeNull();
+    d.rerender(A);
     expect(d.shown()).toBeNull();
     expect(notices()).toEqual([]);
   });
 
-  test("our own correction moving the payment is not reported as someone else's change", async () => {
+  test("the dialog cannot be closed while its request is in flight, so its own success is never a change", async () => {
     const d = mount();
     d.open();
     const answer = pending();
     await d.submit();
+    act(() => d.result.current.correction!.onClose());
+    expect(d.shown()).toBe("VOID");
     d.rerender({ forwardId: "forward-B" });
     await act(async () => answer().resolve());
     expect(notices()).toEqual([]);
   });
 
-  test("a retry after a lost response is the same command; a later change says the outcome is unknown", async () => {
-    const d = mount();
-    d.open();
-    mocks.send.mockRejectedValueOnce(lost);
-    await d.submit();
-    mocks.send.mockRejectedValueOnce(lost);
-    await d.submit();
-    const [first, second] = voided();
-    expect(second).toEqual(first);
-    mocks.toastError.mockReset();
-    d.rerender({ forwardId: "forward-B" });
-    expect(notices()).toEqual(["DealDialogTargetChangedOutcomeUnknown"]);
-  });
-
-  test("a late answer from a dismissed dialog leaves the reopened one open", async () => {
+  test("a late answer for one deal leaves another deal's dialog open", async () => {
     const d = mount();
     d.open();
     const old = pending();
     await d.submit();
-    act(() => d.result.current.correction!.onClose());
+    d.rerender({ forwardId: "forward-B", applicationId: "other" });
     d.open();
     await act(async () => old().resolve());
     expect(d.shown()).toBe("VOID");
+  });
+
+  test("a retry after a lost response is the same command, on the real command identity", async () => {
+    const d = mount();
+    d.open();
+    mocks.send.mockRejectedValueOnce(lost);
+    await d.submit();
+    mocks.send.mockRejectedValueOnce(new ConvexError("refused"));
+    await d.submit();
+    await d.submit();
+    const [first, second, third] = voided();
+    expect(second).toEqual(first);
+    expect(third.idempotencyKey).not.toBe(first.idempotencyKey);
+    mocks.toastError.mockReset();
+    d.open();
+    d.rerender({ forwardId: "forward-B" });
+    expect(notices()).toEqual(["DealDialogTargetChanged"]);
   });
 });
