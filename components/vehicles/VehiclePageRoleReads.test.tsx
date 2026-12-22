@@ -7,7 +7,7 @@
  * NON-PILOT-CERTIFYING: opens the closed consignment buy-out to cover its bank rule.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 import { readRefusal } from "@/test-utils/vehiclePageReadRules";
@@ -18,6 +18,9 @@ const state = vi.hoisted(() => ({
   testDrives: [] as Array<Record<string, unknown>>,
   completed: [] as unknown[],
   listReads: [] as string[],
+  listsLoading: false,
+  customers: [] as unknown[],
+  staff: [] as unknown[],
 }));
 
 vi.mock("convex/react", async () => {
@@ -40,14 +43,16 @@ vi.mock("convex/react", async () => {
       return undefined;
     },
     usePaginatedQuery: (reference: never, args: unknown) => {
-      const page = (results: unknown[]) => ({ results, status: "Exhausted", loadMore: () => undefined });
-      if (args === "skip") return page([]);
+      const page = (results: unknown[], status = "Exhausted") => ({ results, status, loadMore: () => undefined });
+      // As Convex does, a skipped query also reports that its first page is loading.
+      if (args === "skip") return page([], "LoadingFirstPage");
       const name = getFunctionName(reference);
       const refusal = readRefusal(name, state.permissions, state.hasSocialInbox);
       if (refusal) throw new ConvexError(refusal);
       state.listReads.push(name);
-      if (name === "customers:list") return page([{ _id: "cust_1", firstName: "Dana", lastName: "K" }]);
-      if (name === "memberships:list") return page([{ userId: "user_1", userName: "Sam Seller" }]);
+      if (state.listsLoading) return page([], "LoadingFirstPage");
+      if (name === "customers:list") return page(state.customers);
+      if (name === "memberships:list") return page(state.staff);
       return page([]);
     },
     useMutation: (reference: never) => async (args: unknown) => {
@@ -74,14 +79,6 @@ vi.mock("@/hooks/use-permissions", () => ({
   }),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/components/ui/searchable-select", () => ({
-  SearchableSelect: ({ value, options }: { value: string; options: Array<{ label: string }> }) => (
-    <div>
-      <span>selected:{value}</span>
-      {options.map((option) => <span key={option.label}>{option.label}</span>)}
-    </div>
-  ),
-}));
 vi.mock("@/components/work_orders/WorkOrderDialog", () => ({ WorkOrderDialog: () => null }));
 vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
   CustomFieldsSection: () => null,
@@ -130,6 +127,9 @@ beforeEach(() => {
   state.testDrives = [];
   state.completed = [];
   state.listReads = [];
+  state.listsLoading = false;
+  state.customers = [{ _id: "cust_1", firstName: "Dana", lastName: "K" }];
+  state.staff = [{ userId: "user_1", userName: "Sam Seller" }];
 });
 afterEach(cleanup);
 
@@ -152,10 +152,74 @@ describe("vehicle details, by default role", () => {
   });
 });
 
+test("view:settings without view:vehicle_info offers no Marketing: its post history is refused", () => {
+  state.permissions = ["view:vehicles", "view:settings"];
+  openDetails();
+  expect(marketingTab()).toBeNull();
+});
+
+describe("losing Marketing while it is showing", () => {
+  const details = (open: boolean, id = "veh_1") => (
+    <VehicleDetailsDialog
+      vehicle={{ ...(vehicle as object), _id: id } as never}
+      open={open}
+      onOpenChange={() => undefined}
+      canViewPurchasePrice={false}
+    />
+  );
+  const showMarketing = () => {
+    signInAs("MANAGER");
+    const view = render(details(true));
+    fireEvent.click(screen.getByRole("button", { name: "Marketing" }));
+    return view;
+  };
+  const without = (permission: string) => state.permissions.filter((held) => held !== permission);
+  const expectShowing = (tab: string) => {
+    expect(screen.getByRole("button", { name: tab }).getAttribute("aria-current")).toBe("page");
+    const shown = [...document.querySelectorAll("[role=dialog] section")].filter((s) => !s.hasAttribute("hidden"));
+    expect(shown.length, "a section is showing").toBeGreaterThan(0);
+  };
+
+  test("the permission is removed", () => {
+    const view = showMarketing();
+    state.permissions = without("view:settings");
+    view.rerender(details(true));
+    expectShowing("Overview");
+  });
+
+  test("the plan loses Social Inbox", () => {
+    const view = showMarketing();
+    state.hasSocialInbox = false;
+    view.rerender(details(true));
+    expectShowing("Overview");
+  });
+
+  test("closing and opening another vehicle", () => {
+    const view = showMarketing();
+    state.permissions = without("view:settings");
+    view.rerender(details(false));
+    view.rerender(details(true, "veh_2"));
+    expectShowing("Overview");
+  });
+
+  test("without view:vehicle_info it falls back to a tab this person still has", () => {
+    const view = showMarketing();
+    state.permissions = ["view:vehicles", "view:vehicle_tasks"];
+    view.rerender(details(true));
+    expectShowing("Operations");
+  });
+});
+
 const click = async (name: string) => {
   await act(async () => { fireEvent.click(screen.getByRole("button", { name, hidden: true })); });
 };
 const button = (name: string) => screen.queryByRole("button", { name, hidden: true });
+/** The customer and salesperson pickers of the open test drive dialog. */
+function pickers(description: "LogTestDriveDesc" | "CompleteTestDriveDesc") {
+  const dialog = screen.getByText(description).closest("[role=dialog]") as HTMLElement;
+  return within(dialog).getAllByRole("combobox", { hidden: true });
+}
+const shownChoices = () => pickers("CompleteTestDriveDesc").map((picker) => picker.textContent);
 const inProgress = {
   _id: "td_1", customerId: "cust_1", salespersonId: "user_1", startTime: 0,
   customerName: "Dana K", salespersonName: "Sam Seller",
@@ -187,8 +251,7 @@ describe("test drives on a vehicle", () => {
     state.testDrives = [inProgress];
     openDetails();
     await click("CompleteDrive");
-    expect(screen.getByText("Dana K", { selector: "div[role=dialog] form span" })).toBeTruthy();
-    expect(screen.getByText("Sam Seller", { selector: "div[role=dialog] form span" })).toBeTruthy();
+    expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
     await act(async () => {
       fireEvent.click(screen.getAllByRole("button", { name: "CompleteDrive" }).at(-1)!);
     });
@@ -202,13 +265,48 @@ describe("test drives on a vehicle", () => {
     expect(state.listReads, "nothing is read while the dialog is closed").not.toContain("memberships:list");
     for (const attempt of [1, 2]) {
       await click("LogTestDrive");
-      expect(screen.getByText("Dana K", { selector: "div[role=dialog] form span" }), `attempt ${attempt}`).toBeTruthy();
-      expect(screen.getByText("Sam Seller", { selector: "div[role=dialog] form span" })).toBeTruthy();
+      const [customer, salesperson] = pickers("LogTestDriveDesc");
+      fireEvent.click(customer);
+      expect(screen.getByRole("option", { name: "Dana K" }), `attempt ${attempt}`).toBeTruthy();
+      fireEvent.click(customer);
+      fireEvent.click(salesperson);
+      expect(screen.getByRole("option", { name: "Sam Seller" })).toBeTruthy();
       await click("Cancel");
     }
     await click("CompleteDrive");
-    expect(screen.getByText("selected:cust_1")).toBeTruthy();
-    expect(screen.getByText("selected:user_1")).toBeTruthy();
+    expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
+  });
+
+  test("a new drive says the lists are loading, not that they are empty", async () => {
+    signInAs("MANAGER");
+    state.listsLoading = true;
+    openDetails();
+    await click("LogTestDrive");
+    for (const picker of pickers("LogTestDriveDesc")) {
+      fireEvent.click(picker);
+      expect(screen.queryByText("No options available.")).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("Loading");
+      fireEvent.click(picker);
+    }
+  });
+
+  test("a saved drive names its customer and salesperson while the lists load", async () => {
+    signInAs("MANAGER");
+    state.listsLoading = true;
+    state.testDrives = [inProgress];
+    openDetails();
+    await click("CompleteDrive");
+    expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
+  });
+
+  test("a saved choice beyond the loaded page is still named", async () => {
+    signInAs("MANAGER");
+    state.customers = [{ _id: "cust_2", firstName: "Omar", lastName: "A" }];
+    state.staff = [{ userId: "user_2", userName: "Lina Lead" }];
+    state.testDrives = [inProgress];
+    openDetails();
+    await click("CompleteDrive");
+    expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
   });
 });
 

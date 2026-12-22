@@ -55,33 +55,19 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
   // This dialog stays mounted while closed, so the lists are read only once it is open,
   // and only by someone the server would answer.
   const { canReadCustomers, canReadStaff } = useTestDriveAccess();
-  const { results: customers } = usePaginatedQuery(
+  const { results: customers, status: customersStatus } = usePaginatedQuery(
     api.customers.list,
     open && activeOrgId && canReadCustomers ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
-  const { results: memberships } = usePaginatedQuery(
+  const { results: memberships, status: staffStatus } = usePaginatedQuery(
     api.memberships.list,
     open && activeOrgId && canReadStaff ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
-  const customerOptions = customers?.map((c) => ({
-    value: c._id as string,
-    label: `${c.firstName} ${c.lastName}`,
-    subLabel: c.phone || undefined,
-  })) ?? [];
-  const salespersonOptions = memberships?.map((m) => ({
-    value: m.userId as string,
-    label: m.userName || m.userEmail,
-    subLabel: m.roleName || undefined,
-  })) ?? [];
-  // Without a list, a drive being completed still names its own customer and salesperson.
-  if (testDrive && !canReadCustomers) {
-    customerOptions.push({ value: testDrive.customerId, label: testDrive.customerName, subLabel: undefined });
-  }
-  if (testDrive && !canReadStaff) {
-    salespersonOptions.push({ value: testDrive.salespersonId, label: testDrive.salespersonName, subLabel: undefined });
-  }
+  // A skipped query reports the same status, so it only means "loading" for a list we read.
+  const customersLoading = canReadCustomers && customersStatus === "LoadingFirstPage";
+  const staffLoading = canReadStaff && staffStatus === "LoadingFirstPage";
 
   const createTestDrive = useMutation(api.test_drives.create);
   const completeTestDrive = useMutation(api.test_drives.complete);
@@ -175,7 +161,15 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                       onValueChange={field.onChange}
                       placeholder={t("SelectACustomer" as any)}
                       disabled={!!testDrive}
-                      options={customerOptions}
+                      options={customers?.map((c) => ({
+                        value: c._id,
+                        label: `${c.firstName} ${c.lastName}`,
+                        subLabel: c.phone || undefined,
+                      })) ?? []}
+                      loading={customersLoading}
+                      loadingLabel={t("Loading")}
+                      // A saved drive names its own customer while the list cannot.
+                      selectedFallbackLabel={testDrive?.customerName}
                     />
                   </FormControl>
                   <FormMessage />
@@ -195,7 +189,14 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                       onValueChange={field.onChange}
                       placeholder={t("SelectSalesperson" as any)}
                       disabled={!!testDrive}
-                      options={salespersonOptions}
+                      options={memberships?.map((m) => ({
+                        value: m.userId,
+                        label: m.userName || m.userEmail,
+                        subLabel: m.roleName || undefined,
+                      })) ?? []}
+                      loading={staffLoading}
+                      loadingLabel={t("Loading")}
+                      selectedFallbackLabel={testDrive?.salespersonName}
                     />
                   </FormControl>
                   <FormMessage />

@@ -47,7 +47,7 @@ import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drive
 import { WorkOrderDialog } from "@/components/work_orders/WorkOrderDialog";
 import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab";
 import { MarketingSection } from "@/components/vehicles/MarketingSection";
-import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
+import { useShownDetailsGroup, useVehicleMarketingAccess, type VehicleDetailsGroup } from "@/hooks/useVehicleMarketingAccess";
 import { EmptyState } from "@/components/ui/empty-state";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -71,7 +71,6 @@ interface VehicleDetailsDialogProps {
   canViewPurchasePrice: boolean;
 }
 
-type VehicleDetailsGroup = "overview" | "sales_activity" | "operations" | "financials" | "marketing";
 
 export function VehicleDetailsDialog({
   vehicle,
@@ -181,7 +180,8 @@ export function VehicleDetailsDialog({
   // authority as recording one (SCRUM-444). Reserving without a deposit does not.
   const [reservationExpiresAt, setReservationExpiresAt] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
+  const [chosenGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
+  const activeGroup = useShownDetailsGroup(chosenGroup, canUseMarketing);
 
   // Closing the dialog, or looking at another vehicle, clears the chosen
   // methods: the next open starts with none chosen (SCRUM-469). It deliberately
