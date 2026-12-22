@@ -174,11 +174,11 @@ const EXECUTION_INPUTS: readonly { file: string; hash: string }[] = [
   },
   {
     "file": "pnpm-lock.yaml",
-    "hash": "78ac599a3786fe72b219242c616f7f4f1f549b058ca48fee17db741b1e0fe6dc"
+    "hash": "fcd29d66a23ac80b9383464a62c7fdfba96b73c267690f56648a7218dff181bd"
   },
   {
     "file": "pnpm-workspace.yaml",
-    "hash": "08f92b47188757d94cf677620aa9632c95cae81362387676082b34197e83bdef"
+    "hash": "d0bb927b55b48dfe1770d45f93ffe53269a025ee9c9b62e2339c7186ba0f8893"
   },
   {
     "file": "tsconfig.json",
