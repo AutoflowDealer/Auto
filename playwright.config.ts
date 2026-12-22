@@ -64,6 +64,9 @@ export default defineConfig({
     {
       name: "setup",
       testMatch: /auth\.setup\.ts/,
+      // Keep sign-in out of recorded evidence. Project settings win over any
+      // config that inherits this project (scripts/e2eSignInEvidence.test.ts).
+      use: { trace: "off", video: "off", screenshot: "off" },
     },
     {
       name: "chromium",

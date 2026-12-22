@@ -1,4 +1,5 @@
-import { test as setup, expect, type Page } from "@playwright/test";
+import { test as setup, expect, type Page, type TestInfo } from "@playwright/test";
+import { enterPrivately } from "../fixtures/privateEntry";
 import { APPROVER_AUTH_FILE } from "../utils";
 
 /**
@@ -75,7 +76,7 @@ async function typeVerificationCode(
 
   if (hasCodeInput) {
     await codeInput.click();
-    await codeInput.pressSequentially(verificationCode);
+    await enterPrivately(codeInput, verificationCode);
     return;
   }
 
@@ -83,7 +84,7 @@ async function typeVerificationCode(
     .getByRole("textbox", { name: /verification code/i })
     .first();
   await verificationCodeField.waitFor({ state: "visible", timeout: 15_000 });
-  await verificationCodeField.pressSequentially(verificationCode);
+  await enterPrivately(verificationCodeField, verificationCode);
 }
 
 async function completeVerificationIfNeeded(
@@ -191,7 +192,7 @@ async function completeOnboardingFromChoiceScreen(page: Page): Promise<void> {
  * Arabic/RTL on an empty localStorage, and that default would persist into the
  * saved storageState for every dependent test.
  */
-async function signIn(
+async function signInThroughForm(
   page: Page,
   options: {
     user: string;
@@ -226,7 +227,7 @@ async function signIn(
 
   const identifierField = page.locator("#identifier-field");
   await identifierField.waitFor({ state: "visible", timeout: 15_000 });
-  await identifierField.fill(options.user);
+  await enterPrivately(identifierField, options.user);
 
   // Clerk shows the password field on the same screen for some identifiers
   // (combined form) but only after clicking "Continue" for others (two-step
@@ -240,7 +241,7 @@ async function signIn(
     await continueButton.click();
   }
   await passwordField.waitFor({ state: "visible", timeout: 15_000 });
-  await passwordField.fill(options.password);
+  await enterPrivately(passwordField, options.password);
 
   await continueButton.click();
 
@@ -285,10 +286,53 @@ async function signIn(
   }
   await page.waitForURL(isOrgRoute, { timeout: 30_000 });
 
-  await expect(page.getByRole("banner")).toBeVisible();
+  // waitFor, not expect: a failed assertion attaches a snapshot of the signed-in page to the report.
+  await page.getByRole("banner").waitFor({ state: "visible", timeout: 15_000 });
 
   await page.evaluate(seedE2ELocalStorage, e2eLocalStorageEntries);
   await page.context().storageState({ path: options.storagePath });
+}
+
+/** Time kept after sign-in's own deadline to close the page and report. */
+const CLEANUP_MARGIN_MS = 30_000;
+
+/**
+ * A failed sign-in leaves no page and no sign-in value behind for the report.
+ *
+ * Playwright snapshots whatever page is still open when a test fails, and on a test timeout it does so
+ * before any code here runs again. So sign-in has its own deadline, equal to the time the config gave
+ * the test, and the test gets a margin on top: this function always regains control first.
+ */
+async function signIn(
+  page: Page,
+  testInfo: TestInfo,
+  options: Parameters<typeof signInThroughForm>[1],
+): Promise<void> {
+  const deadline = testInfo.timeout || 60_000;
+  testInfo.setTimeout(deadline + CLEANUP_MARGIN_MS);
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Sign-in did not finish within ${deadline} ms.`)), deadline);
+  });
+  try {
+    await Promise.race([signInThroughForm(page, options), expired]);
+  } catch (error) {
+    // Before anything is thrown. Not caught: a page that cannot be closed must not be reported on quietly.
+    // Closing also stops the steps that are still running after a deadline.
+    await page.close();
+    throw withoutValues(error, [options.user, options.password, verificationCodeFor()]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The same failure with the given values removed, and nothing else attached to it. */
+function withoutValues(error: unknown, values: string[]): Error {
+  const clean = (text: string) => values.reduce((out, value) => out.replaceAll(value, "[removed]"), text);
+  const source = error instanceof Error ? error : new Error(String(error));
+  const safe = new Error(clean(source.message));
+  safe.stack = clean(source.stack ?? source.message);
+  return safe;
 }
 
 /**
@@ -303,7 +347,7 @@ function mayCreateDealership(): boolean {
 }
 
 /** The dealership's salesperson — the identity every existing spec runs as. */
-setup("authenticate", async ({ page }) => {
+setup("authenticate", async ({ page }, testInfo) => {
   const user = process.env.E2E_LOGIN_USER;
   const password = process.env.E2E_LOGIN_PASSWORD;
   if (!user || !password) {
@@ -312,7 +356,7 @@ setup("authenticate", async ({ page }) => {
     );
   }
 
-  await signIn(page, {
+  await signIn(page, testInfo, {
     user,
     password,
     storagePath: authFile,
@@ -326,7 +370,7 @@ setup("authenticate", async ({ page }) => {
  * provisioned: the specs that need it skip in turn and say so, which is a
  * different and honest outcome from a suite that quietly proves less.
  */
-setup("authenticate the approver", async ({ page }) => {
+setup("authenticate the approver", async ({ page }, testInfo) => {
   const user = process.env.E2E_APPROVER_USER;
   const password = process.env.E2E_APPROVER_PASSWORD;
   setup.skip(
@@ -334,7 +378,7 @@ setup("authenticate the approver", async ({ page }) => {
     "E2E_APPROVER_USER / E2E_APPROVER_PASSWORD are not set, so no approval-workflow spec can run.",
   );
 
-  await signIn(page, {
+  await signIn(page, testInfo, {
     user: user!,
     password: password!,
     storagePath: approverAuthFile,
