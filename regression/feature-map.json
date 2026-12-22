@@ -167,8 +167,8 @@
         },
         {
           "covers": "interaction",
-          "testName": null,
-          "gap": "no interaction scenario tests this list; a setup helper (startApplication) searches it on the way to a new deal"
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
         }
       ]
     },
@@ -450,7 +450,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no interaction scenario tests this screen; setup helpers (ensureFinanceCompany, ensureCompany) add or edit a company through it"
+          "gap": "no browser interaction scenario tests this screen; setup helpers (ensureFinanceCompany, ensureCompany) add or edit a company through it"
         }
       ]
     }
