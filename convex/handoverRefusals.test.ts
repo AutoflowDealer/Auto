@@ -3,7 +3,7 @@
  * The command takes the first entry, so every message below is the text `registerVehicleHandover` threw before the move.
  * Evidence boundary: convex-test only, not the Convex runtime and not production data.
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
 import { registerHandover } from "../test-utils/convexTest";
 import { G, H, newApplication, seedFinancedDealership } from "../test-utils/financedDealFixture";
@@ -11,6 +11,7 @@ import { legacyFinancingMinor } from "../test-utils/legacyFinancing";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusal } from "./domains/deal/handoverRefusals";
+import * as depositGuards from "./utils/depositRequestGuards";
 
 const MODULES = import.meta.glob("./**/*.ts");
 const PERMS = [
@@ -136,8 +137,19 @@ async function expectFirst(d: Deal, group: "fitness" | "money", code: string, da
   return first;
 }
 
-const PENDING_REQUEST = expect.objectContaining({ code: "DEPOSIT_REQUEST_WAITING" });
-const CASH_UNAPPROVED = expect.objectContaining({ code: "CASH_HANDOVER_BALANCE_UNAPPROVED" });
+const PENDING_REQUEST = {
+  code: "DEPOSIT_REQUEST_WAITING",
+  message: "A deposit request is still waiting on this deal. Ask a manager or accountant to confirm receipt, reject the request, or have the requester withdraw it.",
+};
+const CASH_UNAPPROVED = {
+  code: "CASH_HANDOVER_BALANCE_UNAPPROVED",
+  message: "This cash deal still has an unpaid balance. Record the payment as a deposit, or get the balance approved, before handing over the vehicle. Nothing has been changed.",
+};
+const OVER_CAPACITY = {
+  code: "DEPOSIT_HANDOVER_BALANCE",
+  message: "Verify the first-payment balance before handing over the vehicle.",
+};
+const row = (d: Deal) => d.t.run((ctx) => ctx.db.get(d.applicationId));
 const UNPOSTABLE = {
   code: "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE",
   message: "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
@@ -228,6 +240,53 @@ describe("handover money refusals", () => {
       message: "Verify the first-payment balance before handing over the vehicle.",
     });
     expect(await codes(d, "money")).toEqual(["FIRST_PAYMENT_CAPACITY"]);
+  });
+
+  test("a cost line in another currency is thrown as evidence that cannot be read, not yielded as capacity", async () => {
+    const d = await approvedDeal("usdcost", { firstPaymentMinor: H, directToSupplier: true });
+    await d.t.run(async (ctx) => {
+      const app = (await ctx.db.get(d.applicationId))!;
+      await ctx.db.insert("financeDealFees", {
+        orgId: d.orgId, applicationId: d.applicationId, feeType: "LICENSING", currency: "USD", paidBy: "DEALER",
+        paidTo: "GOVERNMENT", accountingTreatment: "OWNERSHIP_TRANSFER_EXPENSE", includedInQuotation: false,
+        deductedFromSettlement: false, refundable: false, source: "MANUAL", createdBy: app.salespersonId,
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+    });
+    const unreadable = "This deal already has costs or custody recorded in USD, but recording a deposit would use JOD. A deal's money is kept in one currency; restore the organization's currency to USD or correct the records before continuing.";
+    await expect(entries(d, "money")).rejects.toMatchObject({ data: unreadable });
+    const before = await row(d);
+    expect(await thrownBy(handOver(d))).toEqual(unreadable);
+    expect(await row(d)).toEqual(before);
+  });
+
+  test("too many deposits to count is a capacity refusal, yielded like any other", async () => {
+    const d = await approvedDeal("history", { firstPaymentMinor: H, directToSupplier: true });
+    await d.t.run(async (ctx) => {
+      const app = (await ctx.db.get(d.applicationId))!;
+      for (let i = 0; i < 51; i++) {
+        await ctx.db.insert("deposits", {
+          orgId: d.orgId, vehicleId: app.vehicleId, customerId: app.customerId, quoteId: app.quoteId, amount: 1,
+          amountMinor: 1_000, currency: "JOD", method: "CASH", status: "REFUNDED", holdActive: false,
+          createdBy: app.salespersonId, createdAt: Date.now(),
+        });
+      }
+    });
+    const before = await row(d);
+    await expectFirst(d, "money", "FIRST_PAYMENT_CAPACITY", OVER_CAPACITY);
+    expect(await codes(d, "money")).toEqual(["FIRST_PAYMENT_CAPACITY"]);
+    expect(await row(d)).toEqual(before);
+  });
+
+  test("a plain Error inside a check is not a refusal: it propagates and nothing is written", async () => {
+    const d = await approvedDeal("plainerror");
+    const before = await row(d);
+    const broken = vi.spyOn(depositGuards, "assertNoPendingDepositRequest")
+      .mockRejectedValue(new Error("index unavailable"));
+    await expect(handOver(d)).rejects.toThrow("index unavailable");
+    await expect(entries(d, "money")).rejects.toThrow("index unavailable");
+    broken.mockRestore();
+    expect(await row(d)).toEqual(before);
   });
 
   test("a missing first-payment proof", async () => {
