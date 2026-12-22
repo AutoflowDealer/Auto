@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { HandCoins } from "lucide-react";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
@@ -25,11 +26,27 @@ export type DealQuoteDepositReceiptsProps = Readonly<{
  */
 export function DealQuoteDepositReceipts(props: SectionProps) {
   const { t } = useLanguage();
+  const { orgId, quoteId, receiptQuoteId, dialogQuoteId, onDialogQuoteIdChange } = props;
   return (
-    <MoneySurfaceErrorBoundary key={`${props.orgId}:${props.quoteId}`}
-      fallback={<p role="alert" className="text-sm text-destructive">{t("DealDepositReceiptsLoadFailed")}</p>}>
-      <DepositReceiptsRead {...props} />
-    </MoneySurfaceErrorBoundary>
+    <>
+      {/* SCRUM-1199: only the receipts list can fail. Recording a deposit needs nothing from it. */}
+      <MoneySurfaceErrorBoundary key={`${orgId}:${quoteId}`}
+        fallback={
+          <ReceiptsSection {...props} hasDeposits={false}>
+            <p role="alert" className="text-sm text-destructive">{t("DealDepositReceiptsLoadFailed")}</p>
+          </ReceiptsSection>
+        }>
+        <DepositReceiptsRead {...props} />
+      </MoneySurfaceErrorBoundary>
+      {receiptQuoteId && (
+        <RecordDepositDialog
+          key={receiptQuoteId}
+          quoteId={receiptQuoteId}
+          open={dialogQuoteId === receiptQuoteId}
+          onOpenChange={(open) => onDialogQuoteIdChange(open ? receiptQuoteId : undefined)}
+        />
+      )}
+    </>
   );
 }
 
@@ -38,10 +55,30 @@ type SectionProps = DealQuoteDepositReceiptsProps & Readonly<{
   onDialogQuoteIdChange: (quoteId: Id<"quotes"> | undefined) => void;
 }>;
 
-function DepositReceiptsRead({
-  orgId, quoteId, receiptQuoteId, canRecord, hasPendingRequest, dialogQuoteId, onDialogQuoteIdChange: setDialogQuoteId,
-}: SectionProps) {
+function ReceiptsSection({
+  receiptQuoteId, canRecord, hasPendingRequest, onDialogQuoteIdChange, hasDeposits, children,
+}: SectionProps & Readonly<{ hasDeposits: boolean; children?: ReactNode }>) {
   const { t } = useLanguage();
+  const recordKey = hasDeposits ? "RecordAdditionalDeposit" : "RecordDeposit";
+  const requestKey = hasDeposits ? "RequestAdditionalDeposit" : "RequestDeposit";
+  return (
+    <section aria-label={t("DepositReceiptHistory")} className="space-y-3 rounded-md border px-3 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold">{t("DepositReceiptHistory")}</h3>
+        {receiptQuoteId && (
+          <Button type="button" variant="outline" disabled={hasPendingRequest} onClick={() => onDialogQuoteIdChange(receiptQuoteId)}>
+            <HandCoins className="size-4" aria-hidden />
+            {t(canRecord ? recordKey : requestKey)}
+          </Button>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function DepositReceiptsRead(props: SectionProps) {
+  const { orgId, quoteId, receiptQuoteId } = props;
   const history = useQuery(api.paymentVouchers.listQuoteReceipts, { orgId, quoteId });
   const deposits = history?.receipts ?? [];
   const brandingArgs = deposits.length ? { orgId } : "skip";
@@ -50,18 +87,7 @@ function DepositReceiptsRead({
   if (!receiptQuoteId && deposits.length === 0) return null;
 
   return (
-    <section aria-label={t("DepositReceiptHistory")} className="space-y-3 rounded-md border px-3 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold">{t("DepositReceiptHistory")}</h3>
-        {receiptQuoteId && (
-          <Button type="button" variant="outline" disabled={hasPendingRequest} onClick={() => setDialogQuoteId(receiptQuoteId)}>
-            <HandCoins className="size-4" aria-hidden />
-            {t(canRecord
-              ? deposits.length ? "RecordAdditionalDeposit" : "RecordDeposit"
-              : deposits.length ? "RequestAdditionalDeposit" : "RequestDeposit")}
-          </Button>
-        )}
-      </div>
+    <ReceiptsSection {...props} hasDeposits={deposits.length > 0}>
       {deposits.length > 0 && (
         <DepositReceiptVouchers
           orgId={orgId}
@@ -76,14 +102,6 @@ function DepositReceiptsRead({
           }}
         />
       )}
-      {receiptQuoteId && (
-        <RecordDepositDialog
-          key={receiptQuoteId}
-          quoteId={receiptQuoteId}
-          open={dialogQuoteId === receiptQuoteId}
-          onOpenChange={(open) => setDialogQuoteId(open ? receiptQuoteId : undefined)}
-        />
-      )}
-    </section>
+    </ReceiptsSection>
   );
 }

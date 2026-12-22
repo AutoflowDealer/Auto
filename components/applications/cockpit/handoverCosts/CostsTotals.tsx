@@ -18,13 +18,13 @@ export function CostsTotals({
   money: (minor: number, currency: string) => string;
   t: (key: string) => string;
 }>) {
-  // SCRUM-1199: the expected total and the difference cover the company's fee list only.
-  // The execution fee is expected apart from it, while its recorded actual is in the actual total.
+  // SCRUM-1199: the expected total and the difference cover the company's fee list only, which may
+  // or may not contain the execution fee. Its recorded actual is in the actual total either way.
   const fee = costs.executionFee ?? null;
   const noCompanyList =
     fee !== null && fee.expectedMinor !== null &&
     expected?.expectedTotalMinor === null && expected.expectedTotalReason === null;
-  const listExcludesFee = fee !== null && typeof expected?.expectedTotalMinor === "number";
+  const listOnly = fee !== null && typeof expected?.expectedTotalMinor === "number";
   return costs.summary === null ? (
     <p
       className="text-xs text-amber-700 dark:text-amber-400"
@@ -71,9 +71,9 @@ export function CostsTotals({
               t={t}
             />
           )}
-          {listExcludesFee && (
+          {listOnly && (
             <span className="block text-xs font-normal text-muted-foreground">
-              {t("CostsExpectedExcludesExecutionFee")}
+              {t("CostsExpectedCompanyListOnly")}
             </span>
           )}
         </dd>
