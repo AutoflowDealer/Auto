@@ -5,11 +5,12 @@
  * Exit: 0 planned or not applicable, 2 could not run, 3 bad arguments.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseRawDiff } from "../ci/unitTestSelection.mjs";
 import { resolveCommit, resolveGit, runGitText } from "../contractSkew/gitExecutable.mjs";
+import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 import { planVerify } from "./plan.mjs";
 
 const USAGE = "Usage: node scripts/verify/cli.mjs plan --base <revision> --head <revision>\n";
@@ -57,10 +58,8 @@ export function runCli(argv, { root, stdout, stderr }) {
   }
 }
 
-// Real paths on both sides: started through a link, the two spellings differ, and a command that then
-// did nothing would exit 0, which reads as a pass.
-const here = fileURLToPath(import.meta.url);
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(here)) {
-  const root = path.resolve(path.dirname(here), "../..");
+// The shared check follows links: a command that did nothing would exit 0, which reads as a pass.
+if (isRunDirectly(import.meta.url)) {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   process.exitCode = runCli(process.argv.slice(2), { root, stdout: process.stdout, stderr: process.stderr });
 }

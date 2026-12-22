@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { DOCS_ONLY_PREFIXES } from "../ci/unitTestSelection.mjs";
 import { resolveGit, runGitText } from "../contractSkew/gitExecutable.mjs";
@@ -186,6 +187,14 @@ describe("verify plan command", { timeout: 60_000 }, () => {
       rmSync(link, { force: true });
       rmSync(holder, { recursive: true, force: true });
     }
+  });
+
+  test("a script Node reads from stdin can import it", () => {
+    const moduleUrl = pathToFileURL(path.join(root, "scripts/verify/cli.mjs")).href;
+    const script = `await import(${JSON.stringify(moduleUrl)});\nconsole.log("imported");\n`;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-"], { encoding: "utf8", input: script });
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toBe("imported\n");
   });
 
   test("an empty range exits 2", () => {
