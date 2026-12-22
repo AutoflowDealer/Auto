@@ -6,7 +6,7 @@
  *
  * NON-PILOT-CERTIFYING: opens the post-delivery door to test the cleared-cheque return behind the block.
  */
-import { convexTestWithComponents, registerHandover } from "../test-utils/convexTest";
+import { registerHandover } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
 import {
   approved, finalizeAsOwner, G, insertReceiptBank, legacyFinancingMinor, SCALE, seedFinancedDealership,
@@ -51,7 +51,6 @@ async function seed(tag: string) {
   const cheque = (chequeId: Id<"postDatedCheques">) => s.t.run((ctx) => ctx.db.get(chequeId));
   return { ...s, snapshot, refused, cheque };
 }
-type Seeded = Awaited<ReturnType<typeof seed>>;
 
 /** A customer cheque: HELD, no recorded face. */
 async function customerCheque(tag: string) {
