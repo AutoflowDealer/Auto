@@ -175,7 +175,8 @@ test.each(["BUYER", "VEHICLE"] as const)("corrects the %s after returning both p
     ...target, submittedQuotationMinor: 12_500_000, source: "MANUAL_ENTRY",
   });
   await seed.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    ...target, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 100), basis: "MANUAL", notes: "Replacement approval",
+    // F = A - P: an excess above the held deposit would be refused at handover (SCRUM-1202).
+    ...target, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: 11_950_000, basis: "MANUAL", notes: "Replacement approval",
   });
   const waiting = await seed.approver.as.query(api.customerFinanceCompanyPayments.firstPayment, target);
   expect(waiting.proof).toMatchObject({ status: "BLOCKED", directMinor: 0 });
