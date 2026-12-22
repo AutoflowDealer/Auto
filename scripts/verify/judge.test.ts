@@ -96,7 +96,9 @@ describe("verify judge", () => {
   };
   const attempted = (attempts: unknown) => record([passed(), { ...passed(CELLS[1]), attempts }]);
 
-  test.each([
+  type Row = [name: string, planned: unknown, recorded: unknown, reason: string];
+
+  test.each<Row>([
     ["no commit on either side", plan({ head: undefined }), record(undefined, { head: undefined }), UNREADABLE_PLAN],
     ["an empty commit on either side", plan({ head: "" }), record(undefined, { head: "" }), UNREADABLE_PLAN],
     ["no map digest on either side", plan({ mapDigest: undefined }), record(undefined, { mapDigest: undefined }), UNREADABLE_PLAN],
@@ -105,7 +107,7 @@ describe("verify judge", () => {
     ["no pending list", plan({ changedPending: undefined }), record(), UNREADABLE_PLAN],
     ["a pending page without a name", plan({ changedPending: [""] }), record(), UNREADABLE_PLAN],
     ["a pending page that is not text", plan({ changedPending: [1] as unknown as string[] }), record(), UNREADABLE_PLAN],
-    ...FIELDS.map((field) => [`a plan cell without its ${field}`, ...one({ [field]: "" }), UNREADABLE_PLAN] as const),
+    ...FIELDS.map((field): Row => [`a plan cell without its ${field}`, ...one({ [field]: "" }), UNREADABLE_PLAN]),
     ["a selected change with no cell", plan({ cells: [] }), record([]), "the plan's cells do not fit its scope"],
     ["a wide change with no cell", plan({ scope: "ALL", cells: [] }), record([]), "the plan's cells do not fit its scope"],
     ["not applicable with cells", plan({ scope: "NOT_APPLICABLE" }), record(), "the plan's cells do not fit its scope"],
@@ -120,11 +122,11 @@ describe("verify judge", () => {
     ["a negative attempt count", plan(), attempted(-1), UNREADABLE_RECORD],
     ["another commit", plan(), record(undefined, { head: "c".repeat(40) }), "the record is for another commit"],
     ["another map", plan(), record(undefined, { mapDigest: "c".repeat(64) }), "the record is for another feature map"],
-    ...FIELDS.map((field) => {
+    ...FIELDS.map((field): Row => {
       const other = { ...passed(), [field]: "other" };
       const named = FIELDS.map((name) => other[name]).join(" ");
       return [`a result for another ${field}`, plan({ cells: [cell("OWNER")] }), record([other]),
-        `a cell that was not required: ${named}`] as const;
+        `a cell that was not required: ${named}`];
     }),
     ["a result recorded twice", plan(), record([passed(), passed(), passed(CELLS[1])]),
       "a cell recorded twice: accounting /[orgId]/accounting OWNER en desktop ready"],
