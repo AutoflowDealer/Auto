@@ -67,4 +67,5 @@ It opens the current UTC month if no accounting period is open, and fails if the
 
 - A Convex harness test runs the real script sequence through the real public handlers on a bootstrapped organization, first without the commission step to show the withheld profit, then in full. It compares journals, trial balance, receivables and both deal pages with literals written in the test.
 - Negative tests cover target refusal, a non-empty organization, a read-back that disagrees, and one person attempting both sides of the approval.
+- A role baseline reads both deal page queries as every default role template. OWNER, ACCOUNTANT and SENIOR_ACCOUNTANT, which hold `VIEW_FINANCE`, receive both profits and the cost basis. MANAGER receives the cost basis and no profit. SALES receives neither. RECEPTION is refused both queries. A role template with no stated expectation fails the test.
 - The harness is not a Convex platform run. Real-backend proof comes from the first workflow run that calls the script. Until then it is unproven there.
