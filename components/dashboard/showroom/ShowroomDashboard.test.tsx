@@ -140,9 +140,9 @@ test("each sold car opens its own deal and says when its finance is not confirme
   const november = screen.getByRole("list", { name: /November/ });
   const [first, second] = within(november).getAllByRole("link");
   expect(first.getAttribute("href")).toBe("/org/sales/sale-a/deal");
-  expect(first.textContent).toContain("Finance pending");
+  expect(first.textContent).toContain("Payout not confirmed");
   expect(second.textContent).toContain("17 Nov");
-  expect(second.textContent).not.toContain("Finance pending");
+  expect(second.textContent).not.toContain("Payout not confirmed");
 });
 
 test("a deal ready for delivery joins this month's row once, even after its sale is recorded", () => {
@@ -179,7 +179,7 @@ test("a delivered car is never called ready: its row opens the deal to close it"
 test("every payout car opens its own deal and the button opens the oldest", () => {
   state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([waiting("new", "sale-new", 5), waiting("old", null, 28)], []);
   show();
-  expect(screen.getByText("Finance not paid yet on 2 deals")).toBeTruthy();
+  expect(screen.getByText("Finance payout not confirmed yet on 2 deals")).toBeTruthy();
   expect(hrefOf(/Model old.*28 days/)).toBe("/org/applications/app-old/deal?stage=DISBURSEMENT");
   expect(hrefOf(/Model new.*5 days/)).toBe("/org/sales/sale-new/deal?stage=DISBURSEMENT");
   expect(hrefOf("Confirm payout")).toBe("/org/applications/app-old/deal?stage=DISBURSEMENT");
@@ -469,7 +469,7 @@ test("a busy month keeps every car reachable and named", () => {
   expect(links.map((link) => link.getAttribute("href"))).toEqual(
     cars.slice(0, 36).map((one) => `/org/sales/${one.saleId}/deal`),
   );
-  expect(links[0].getAttribute("aria-label")).toBe("Changan E-Star 2025 · 17 Nov · Finance pending");
+  expect(links[0].getAttribute("aria-label")).toBe("Changan E-Star 2025 · 17 Nov · Payout not confirmed");
   expect(hrefOf("And 4 more")).toBe("/org/deals");
 });
 

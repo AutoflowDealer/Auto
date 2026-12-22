@@ -14,12 +14,12 @@ import { showroomLinks } from "./showroom/links";
 type Accounts = FunctionReturnType<typeof api.bankAccounts.list>;
 
 /**
- * The dialog is portalled out of <PageFrame>, so it carries the page's colours with it. Three differ, and need the
- * `!` to win over the unlayered `.warm-shell`. The main button is the page's red in both themes, with the text on red.
- * That red is too dark to read as text on the dark page, so a warning there takes the page's light accent.
+ * The dialog is portalled out of <PageFrame>, so it carries the page's colours with it. Its main button alone is the
+ * page's red in both themes, with the text on red. That red is too dark to read as text on the dark page, so a warning
+ * there takes the page's light accent; the `!` lets it win over the unlayered `.warm-shell`.
  */
 const showroomLook =
-  `${pageColours} rounded-[22px] sm:rounded-[22px] dark:[--destructive:var(--show-accent-text)]! [--primary-foreground:var(--destructive-foreground)]! [--primary:var(--show-button)]!`;
+  `${pageColours} rounded-[22px] sm:rounded-[22px] dark:[--destructive:var(--show-accent-text)]! [&_[type=submit]]:[--primary-foreground:var(--destructive-foreground)] [&_[type=submit]]:[--primary:var(--show-button)]`;
 
 /** Records a transfer without leaving the dashboard. The accounts are asked for once somebody opens it. */
 export function DashboardTransfer({ orgId, balances, className }: Readonly<{

@@ -77,6 +77,34 @@ test.each([
   expect(counted(wording("ar"), "ShowQuiet", count, { total: 40 })).toBe(quiet);
 });
 
+// The row lists deals where nobody here has recorded the company's payout (lib/deals/applicationReason.ts):
+// the company may have paid already, so the words say "not confirmed", never "not paid".
+test.each([
+  [1, "دفعة التمويل لسا مش مؤكّدة لصفقة وحدة", "Finance payout not confirmed yet on one deal"],
+  [2, "دفعات التمويل لسا مش مؤكّدة لصفقتين", "Finance payout not confirmed yet on 2 deals"],
+  [5, "دفعات التمويل لسا مش مؤكّدة لـ 5 صفقات", "Finance payout not confirmed yet on 5 deals"],
+  [12, "دفعات التمويل لسا مش مؤكّدة لـ 12 صفقة", "Finance payout not confirmed yet on 12 deals"],
+])("a payout nobody recorded is called unconfirmed, for %i", (count, ar, en) => {
+  expect(counted(wording("ar"), "ShowPayouts", count)).toBe(ar);
+  expect(counted(wording("en"), "ShowPayouts", count)).toBe(en);
+});
+
+test("the line under a car says the same as its row", () => {
+  expect(wording("ar").t("ShowFinancePending")).toBe("تمويل مش مؤكّد");
+  expect(wording("en").t("ShowFinancePending")).toBe("Payout not confirmed");
+});
+
+// The rule is no change to the lead for a week (lib/leads/staleLead.ts). Past the reading limit the title stands alone.
+test("Arabic says why the leads are on the list", () => {
+  expect(wording("ar").t("ShowQuietSince")).toBe("بدون أي حركة من أسبوع أو أكثر، والأقدم من {days}");
+  expect([1, 2, 5, 16].map((count) => counted(wording("ar"), "ShowQuietAtLeast", count))).toEqual([
+    "مهتم واحد على الأقل بدون أي حركة من أسبوع أو أكثر",
+    "مهتمين اثنين على الأقل بدون أي حركة من أسبوع أو أكثر",
+    "5 مهتمين على الأقل بدون أي حركة من أسبوع أو أكثر",
+    "16 مهتم على الأقل بدون أي حركة من أسبوع أو أكثر",
+  ]);
+});
+
 test("every showroom text exists in both languages, plural forms aside", () => {
   const keys = (locale: "ar" | "en") =>
     new Set(

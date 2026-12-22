@@ -56,7 +56,7 @@ export function PaymentsRow({ data, orgId, formatMoney, wording }: {
         urgent.count <= DRAWN_BILLS && (
           <div aria-hidden className="grid max-w-[174px] grid-cols-[repeat(auto-fill,14px)] gap-x-1.5 gap-y-[5px]">
             {Array.from({ length: urgent.count }, (_, index) => (
-              <BillShape key={index} late={urgent.family === "ShowLate"} />
+              <BillShape key={index} tone={urgent.family === "ShowLate" ? "accent" : "amber"} />
             ))}
           </div>
         )

@@ -99,7 +99,7 @@ function QuietLeadsRow({ data, orgId, canAssign, wording }: {
           // Nine to a line; fewer on a phone too narrow for nine beside the button.
           <div aria-hidden className="grid max-w-[174px] grid-cols-[repeat(auto-fill,14px)] gap-x-1.5 gap-y-[5px]">
             {Array.from({ length: total }, (_, index) => (
-              <PersonShape key={index} quiet={index < quiet} />
+              <PersonShape key={index} tone={index < quiet ? "accent" : "idle"} />
             ))}
           </div>
         ) : (

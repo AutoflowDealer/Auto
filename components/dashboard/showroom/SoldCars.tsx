@@ -5,7 +5,7 @@ import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { captionedCar, captionedCars, monthGrid } from "./Frame";
+import { captionedCar, captionedCars, carsOnPanel, monthGrid } from "./Frame";
 import { showroomLinks } from "./links";
 import type { Delivery, SoldCar, SoldCarsData, SoldMonth } from "./types";
 import { carName, counted, dayAndMonth, heroSentences, monthName, type Wording } from "./wording";
@@ -226,7 +226,7 @@ export function SoldCars({ orgId, data, deliveries, timeZone, renderRevenue }: R
   const noHistory = previous.complete && previous.cars.length === 0 && current.cars.length === 0;
   const row = { captioned, orgId, timeZone, wording };
   return (
-    <StatusPanel id="showroom-sold" sentence={`${sold} ${comparison}`}>
+    <StatusPanel id="showroom-sold" sentence={`${sold} ${comparison}`} className={carsOnPanel}>
       <MonthRow month={current} cells={thisMonth} past={false} revenue={renderRevenue(current)} {...row} />
       {!noHistory && (
         <div className="mt-[18px] border-t pt-[18px]">

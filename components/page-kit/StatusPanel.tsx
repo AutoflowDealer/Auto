@@ -14,17 +14,18 @@ export function headlineParts(text: string): { text: string; accent: boolean }[]
 }
 
 /** What is true now, in one sentence, over a picture of the real things. */
-export function StatusPanel({ id, sentence, children }: Readonly<{
+export function StatusPanel({ id, sentence, className, children }: Readonly<{
   /** The sentence's id, which names the section. */
   id: string;
   /** Its [bracketed] words take the accent colour. */
   sentence: string;
+  className?: string;
   children: ReactNode;
 }>) {
   return (
     <section
       aria-labelledby={id}
-      className={cn(panel, "px-[18px] py-[22px] [--car-surface:var(--show-panel)] @min-[640px]:p-8")}
+      className={cn(panel, "px-[18px] py-[22px] @min-[640px]:p-8", className)}
     >
       <h2
         id={id}

@@ -13,6 +13,8 @@ export const monthGrid =
 /** Cars with a caption under each, packed from the start of the line. */
 export const captionedCars = "flex flex-wrap items-start gap-x-3 gap-y-2.5 @min-[640px]:gap-x-4";
 export const captionedCar = "w-[68px] @min-[640px]:w-[84px]";
+/** Cars drawn on the warm panel: their windows show it. */
+export const carsOnPanel = "[--car-surface:var(--show-panel)]";
 
 const SHAPES: CarShapeName[] = ["box", "mini", "hatch", "mini", "box", "hatch", "mini"];
 
@@ -38,7 +40,7 @@ function CarRowSkeleton() {
 
 export function SoldCarsSkeleton() {
   return (
-    <div className={cn(panel, "px-[18px] py-[22px] [--car-surface:var(--show-panel)] @min-[640px]:p-8")}>
+    <div className={cn(panel, carsOnPanel, "px-[18px] py-[22px] @min-[640px]:p-8")}>
       <div className={cn(skeletonBar, "mb-6 h-9 w-4/5 max-w-2xl")} />
       <CarRowSkeleton />
       <div className="mt-[18px] border-t pt-[18px]">
