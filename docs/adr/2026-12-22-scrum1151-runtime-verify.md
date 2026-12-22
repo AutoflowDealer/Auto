@@ -97,3 +97,14 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 - **A proof names a test file and a test.** A missing test is stated as a `gap`, and a money screen needs a proof entry.
 
 `scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, that the role lists equal what the templates derive, and that navigation names the same permission.
+
+## The plan command
+
+`plan` is a pure function of the change list and the feature map, so it needs no secret and gives the same answer anywhere.
+
+- **Change list:** `git diff --raw --no-renames` from base to head, so both sides of a rename count.
+- **Not applicable:** the unit tests' own documentation-only rule (`classifyChange`), not a second rule.
+- **Selection:** a file selects the screens whose `sources` match it. A shared file (layout, providers, `components/ui`, schema, `convex/utils`) or a file no screen lists selects every mapped screen.
+- **Any doubt is wide or refused:** an empty change list, a map that leaves a role undecided, or a code change that needs no cell exits 2.
+- **What it cannot select:** pending pages have no access rule, so they cannot be driven. A changed pending page is named in `notExercised`; the judge (part 3) has to decide whether that may pass for a money screen.
+- **Map in use:** the one in the checkout that runs the command, identified by `mapDigest`. Letting a candidate's map add cells belongs to the workflow job (part 5).
