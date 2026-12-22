@@ -54,6 +54,10 @@ const messages = defineBilingualMessages({
     "Enter a transfer that has already been confirmed. Cash transfers require a settled drawer.",
     "سجّل تحويلاً تم تأكيده بالفعل. تتطلب التحويلات النقدية صندوقاً تمت تسويته.",
   ],
+  BankTransferRepeat: [
+    "Sent before but not confirmed. Recording again won't duplicate it. For a new transfer, change the reference.",
+    "سبق إرسال هذا التحويل ولم يتأكد. إعادة تسجيله لن تكرّره. لتحويل جديد، غيّر المرجع.",
+  ],
   BankTransferCurrencyMismatch: ["Choose two accounts in the same currency.", "اختر حسابين بالعملة نفسها."],
   BankTransferRecorded: ["Transfer recorded.", "تم تسجيل التحويل."],
   BankTransferReversed: ["Transfer reversed.", "تم عكس التحويل."],

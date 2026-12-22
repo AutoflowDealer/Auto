@@ -26,17 +26,18 @@ const action =
   "mt-auto flex min-h-11 items-center justify-center rounded-full border border-(--show-cash-line) px-4 text-center font-medium transition-colors hover:border-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** The new day is asked for this long after midnight, when a browser clock slightly ahead cannot find the server on the old one. */
-const DAY_MARGIN_MS = 5 * 60 * 1000;
+/** The new day is asked for an hour after midnight, so a browser clock up to an hour fast does not ask on the server's old day. */
+const DAY_MARGIN_MS = 60 * 60 * 1000;
 
 /**
  * The `asOf` for the UTC day `now` is in. Convex pushes a new answer after every
  * posting, but a posting dated ahead only counts once its day comes, and nothing
  * asks again then: a value that is new each day does. The server never looks past
  * its own clock but honours an earlier instant, which would leave out a posting
- * made since. So this is always AFTER the present: a midnight still to come.
+ * made since. So this is a midnight well AFTER the present, also for a browser
+ * clock nearly two days slow.
  */
-const asOfDay = (now: number) => (Math.floor((now - DAY_MARGIN_MS) / DAY_MS) + 2) * DAY_MS;
+const asOfDay = (now: number) => (Math.floor((now - DAY_MARGIN_MS) / DAY_MS) + 3) * DAY_MS;
 
 function DashboardBankRows({
   orgId,

@@ -184,7 +184,7 @@ test("the day changing under the open dialog keeps it open, and a retry is still
   await waitFor(() => expect(submit).toHaveProperty("disabled", false));
 
   // The new day's figures are asked for and have not arrived.
-  vi.setSystemTime(DAY_2 + 6 * 60_000);
+  vi.setSystemTime(DAY_2 + 61 * 60_000);
   mocks.liquidity.mockReturnValue(undefined);
   view.rerender(card(Date.now()));
   expect(form.getByLabelText("Amount")).toHaveProperty("value", "126.400");
@@ -229,6 +229,41 @@ test("the date an attempt was sent with stays with that transfer and is not give
   expect(date()).toBe("2026-12-20");
   refer("TR-107");
   expect(date()).toBe("2026-12-20");
+});
+
+test("a transfer that was sent and not confirmed says that recording it again is a repeat", async () => {
+  clockAt(DAY_1 + 9 * 3_600_000);
+  mocks.record.mockRejectedValueOnce(new Error("Lost response")).mockResolvedValueOnce({});
+  render(card());
+  let form = openTransfer();
+  const submit = form.getByRole("button", { name: "BankTransferRecord" });
+  const type = (label: string, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
+  /** The note is announced, and stands where the help was. */
+  const said = () => [form.getByRole("status").textContent, form.queryByText("BankTransferEvidenceHelp") !== null];
+  const help = ["", true], repeat = ["BankTransferRepeat", false];
+  fillTransfer(form);
+  expect(said()).toEqual(help);
+  fireEvent.click(submit);
+  expect(said()).toEqual(help);
+  await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+  expect(said()).toEqual(repeat);
+
+  for (const [label, other, sent] of [
+    ["BankTransferReference", "TR-106", "TR-105"],
+    ["Amount", "99", "126.4"],
+    ["BankTransferDate", "2026-12-20", "2026-12-22"],
+  ]) {
+    type(label, other);
+    expect(said()).toEqual(help);
+    type(label, sent);
+    expect(said()).toEqual(repeat);
+  }
+
+  fireEvent.click(submit);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  form = openTransfer();
+  fillTransfer(form);
+  expect(said()).toEqual(help);
 });
 
 test("the way to all transfers is closed while one is being sent", async () => {

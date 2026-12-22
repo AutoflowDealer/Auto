@@ -144,29 +144,29 @@ test("the card asks once more on each new UTC day, and shows its last figures un
     "dashboardLiquidity:bankBalancesForPage": [{ id: "bank-1", balanceMinor: bankMinor }],
   });
   const at = (now: number) => <DashboardLiquidity orgId={dealer} now={now} canViewTransfers />;
-  const DAY = 24 * 60 * MINUTE;
-  // Always after the present, so the server answers as of its own clock.
-  answer(MIDNIGHT + DAY, 1000, 5000);
+  // Far enough after the present that the server answers as of its own clock, even for a slow browser clock.
+  const asOf = Date.UTC(2026, 11, 25), nextAsOf = Date.UTC(2026, 11, 26);
+  answer(asOf, 1000, 5000);
   const view = render(at(NOW));
   const card = screen.getByRole("region");
-  for (const now of [NOW + MINUTE, MIDNIGHT - 1, MIDNIGHT, MIDNIGHT + 5 * MINUTE - 1]) view.rerender(at(now));
+  for (const now of [NOW + MINUTE, MIDNIGHT - 1, MIDNIGHT, MIDNIGHT + 60 * MINUTE - 1]) view.rerender(at(now));
   expect(Object.fromEntries(asked)).toEqual({
-    "dashboardLiquidity:liquidity": new Set([MIDNIGHT + DAY]),
-    "dashboardLiquidity:bankBalancesForPage": new Set([MIDNIGHT + DAY]),
+    "dashboardLiquidity:liquidity": new Set([asOf]),
+    "dashboardLiquidity:bankBalancesForPage": new Set([asOf]),
   });
 
-  view.rerender(at(MIDNIGHT + 5 * MINUTE));
+  view.rerender(at(MIDNIGHT + 60 * MINUTE));
   expect(Object.fromEntries(asked)).toEqual({
-    "dashboardLiquidity:liquidity": new Set([MIDNIGHT + DAY, MIDNIGHT + 2 * DAY]),
-    "dashboardLiquidity:bankBalancesForPage": new Set([MIDNIGHT + DAY, MIDNIGHT + 2 * DAY]),
+    "dashboardLiquidity:liquidity": new Set([asOf, nextAsOf]),
+    "dashboardLiquidity:bankBalancesForPage": new Set([asOf, nextAsOf]),
   });
   expect(screen.getByRole("region")).toBe(card);
   expect(view.container.querySelector(".animate-pulse")).toBeNull();
   expect(card.textContent).toContain("1.000");
   expect(screen.getByText("Bank 1").closest("li")?.textContent).toContain("5.000");
 
-  answer(MIDNIGHT + 2 * DAY, 1500, 6000);
-  view.rerender(at(MIDNIGHT + 6 * MINUTE));
+  answer(nextAsOf, 1500, 6000);
+  view.rerender(at(MIDNIGHT + 61 * MINUTE));
   expect(screen.getByRole("region")).toBe(card);
   expect(card.textContent).toContain("1.500");
   expect(screen.getByText("Bank 1").closest("li")?.textContent).toContain("6.000");
@@ -182,7 +182,7 @@ test("an answer that access is refused empties the card, also while the next day
   view.rerender(<DashboardLiquidity orgId={dealer} now={NOW + MINUTE} canViewTransfers />);
   expect(view.container.innerHTML).toBe("");
   hooks.query.mockReturnValue(undefined);
-  view.rerender(<DashboardLiquidity orgId={dealer} now={MIDNIGHT + 6 * MINUTE} canViewTransfers />);
+  view.rerender(<DashboardLiquidity orgId={dealer} now={MIDNIGHT + 61 * MINUTE} canViewTransfers />);
   expect(view.container.innerHTML).toBe("");
 });
 

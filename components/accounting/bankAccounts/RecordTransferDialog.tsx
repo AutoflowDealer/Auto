@@ -117,6 +117,8 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
   const confirmation = reference.trim();
   const details = JSON.stringify([from, to, currency, amountMinor, confirmation]);
   const date = chosenDate ?? sentDates.get(details) ?? today;
+  /** Recording what is on screen would send the same command again, which posts nothing if the first one arrived. */
+  const repeat = !busy && sentDates.get(details) === date;
   const selectedAccountingDate = economicDateInputToMs(date);
   const valid = fromBankAccountId !== undefined && toBankAccountId !== undefined && fromBankAccountId !== toBankAccountId &&
     !differentCurrencies && amountMinor !== null && amountMinor > 0 && Number.isSafeInteger(selectedAccountingDate) &&
@@ -187,7 +189,11 @@ export function RecordTransferDialog({ orgId, accounts, trigger, balances, histo
       )}>
         <DialogHeader className="text-start">
           <DialogTitle className="pe-10 text-xl leading-7">{t("BankTransferRecord")}</DialogTitle>
-          <DialogDescription className="max-sm:text-[0.8125rem] max-sm:leading-[1.125rem]">{t("BankTransferEvidenceHelp")}</DialogDescription>
+          <DialogDescription className="max-sm:text-[0.8125rem] max-sm:leading-[1.125rem]">
+            {/* Always present, so that the note is announced when it appears. */}
+            <span role="status" className="text-foreground">{repeat && t("BankTransferRepeat")}</span>
+            {!repeat && t("BankTransferEvidenceHelp")}
+          </DialogDescription>
         </DialogHeader>
         {accounts === null || accounts?.length === 0 ? (
           <div className="space-y-1">
