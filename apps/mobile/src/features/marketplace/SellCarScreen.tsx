@@ -1,4 +1,4 @@
-import { nativeRoutes, type MobileFoundationStringKey } from "@autoflow/shared";
+import { nativeRoutes, uploadedStorageId, type MobileFoundationStringKey } from "@autoflow/shared";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
@@ -268,10 +268,7 @@ export function SellCarScreen({
             headers: { "Content-Type": mimeType },
             body: blob,
           });
-          if (!uploadResult.ok) {
-            throw new Error(`Upload failed with status ${uploadResult.status}`);
-          }
-          const { storageId } = (await uploadResult.json()) as { storageId: string };
+          const storageId = await uploadedStorageId(uploadResult);
           const { url } = await confirmUpload({ storageId });
           setImages((prev) => [...prev, { storageId, previewUrl: url }]);
         } catch (assetError) {

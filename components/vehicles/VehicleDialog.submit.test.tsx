@@ -139,8 +139,9 @@ describe("vehicle photo upload", () => {
     ["a refusal carries an id anyway", new Response(JSON.stringify({ storageId: "stale" }), { status: 500 })],
     ["the answer has no storage id", new Response(JSON.stringify({}), { status: 200 })],
     ["the storage id is empty", new Response(JSON.stringify({ storageId: "" }), { status: 200 })],
+    ["the storage id is blank", new Response(JSON.stringify({ storageId: "   " }), { status: 200 })],
   ])("nothing is added when %s", async (_name, answer) => {
-    expect(await uploadThenSave(answer)).toEqual([]);
+    expect(await uploadThenSave(answer)).toStrictEqual([]);
     expect(toast.error).toHaveBeenCalledWith("FailedToUploadImage");
   });
 
