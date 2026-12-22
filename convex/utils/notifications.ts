@@ -213,16 +213,20 @@ async function selectManagerRecipients(
 }
 
 /** Who `notifyManagers` notifies: the managers among ALL the org's memberships. */
+async function orgManagerRecipients(ctx: MutationCtx, orgId: Id<"organizations">, excludeUserId?: Id<"users">) {
+  const memberships = await ctx.db
+    .query("memberships")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId))
+    .collect();
+  return await selectManagerRecipients(ctx, memberships, excludeUserId);
+}
+
 export async function resolveManagerRecipients(
   ctx: MutationCtx,
   orgId: Id<"organizations">,
   excludeUserId?: Id<"users">
 ): Promise<Id<"users">[]> {
-  const memberships = await ctx.db
-    .query("memberships")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .collect();
-  return (await selectManagerRecipients(ctx, memberships, excludeUserId)).map((recipient) => recipient.userId);
+  return (await orgManagerRecipients(ctx, orgId, excludeUserId)).map((recipient) => recipient.userId);
 }
 
 /**
@@ -258,11 +262,7 @@ export async function notifyManagers(
   data?: NotificationData,
   opts?: DispatchOpts & { excludeUserId?: Id<"users"> }
 ) {
-  const memberships = await ctx.db
-    .query("memberships")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .collect();
-  for (const recipient of await selectManagerRecipients(ctx, memberships, opts?.excludeUserId)) {
+  for (const recipient of await orgManagerRecipients(ctx, orgId, opts?.excludeUserId)) {
     await dispatch(ctx, orgId, recipient.userId, type, data, { ...opts, recipient });
   }
 }
