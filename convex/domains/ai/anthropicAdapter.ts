@@ -12,7 +12,7 @@ import type {
   ExpenseProviderResult,
 } from "./provider";
 
-export const ANTHROPIC_DRAFT_MODEL = "claude-opus-5-5";
+export const ANTHROPIC_DRAFT_MODEL = "claude-opus-5-6";
 
 const MAX_OUTPUT_TOKENS = 8192;
 const REQUEST_TIMEOUT_MS = 40_000;
@@ -67,9 +67,11 @@ function logFailure(failure: FailureClass): void {
   console.error("[aiDraft] provider failure", failure.label, failure.status ?? "none");
 }
 
-function firstText(message: Anthropic.Message): string | null {
-  for (const block of message.content) {
-    if (block.type === "text") return block.text;
+/** The last text block: with structured output, an earlier one can hold unfinished JSON. */
+function lastText(message: Anthropic.Message): string | null {
+  for (let index = message.content.length - 1; index >= 0; index -= 1) {
+    const block = message.content[index];
+    if (block?.type === "text") return block.text;
   }
   return null;
 }
@@ -103,8 +105,11 @@ async function callStructured(
 
   if (message.stop_reason === "refusal") return { ok: false, reason: "refusal" };
   if (message.stop_reason === "max_tokens") return { ok: false, reason: "truncated" };
+  // JSON output is usable only at end_turn. Any other stop, including Opus 5.6's
+  // schema_enforcement_failed (HTTP 200), can carry missing or unfinished JSON.
+  if (message.stop_reason !== "end_turn") return { ok: false, reason: "invalid_output" };
 
-  const text = firstText(message);
+  const text = lastText(message);
   if (text === null) return { ok: false, reason: "invalid_output" };
   return {
     ok: true,
