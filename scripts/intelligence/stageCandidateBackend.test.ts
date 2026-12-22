@@ -3,6 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sym
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import {
   DEPENDENCY_SURFACE,
   StageRefusal,
@@ -264,5 +265,95 @@ describe("stageCandidateBackend (SCRUM-350 Option C)", () => {
     rmSync(path.join(fx.candidate, "lib"), { recursive: true });
     writeFileSync(path.join(fx.candidate, "lib"), "not a directory");
     expect(() => stage(fx)).toThrow("Candidate lib/ is not a plain directory.");
+  });
+});
+
+/** The controller moved a dependency file after the tested merge was built; the PR did not touch it. */
+function behindFixture(name: string, candidateExtra: Record<string, string> = {}) {
+  const fx = fixture(candidateExtra);
+  writeFileSync(path.join(fx.trusted, name), "changed on main");
+  return { ...fx, base: tree(DEPENDENCIES) };
+}
+
+function stageBehind(fx: ReturnType<typeof behindFixture>) {
+  return stageCandidateBackend({
+    candidateRoot: fx.candidate,
+    trustedRoot: fx.trusted,
+    baseRoot: fx.base,
+    stageRoot: fx.stageRoot,
+  });
+}
+
+describe("a tested merge built on an older main", () => {
+  it.each(DEPENDENCY_SURFACE)("stages with trusted's %s when the candidate kept its base's copy", (name) => {
+    const fx = behindFixture(name);
+    stageBehind(fx);
+    expect(readFileSync(path.join(fx.stageRoot, name), "utf8")).toBe("changed on main");
+    expect(existsSync(path.join(fx.stageRoot, "convex/deals.ts"))).toBe(true);
+  });
+
+  it.each(DEPENDENCY_SURFACE)("still refuses a candidate that changes %s itself", (name) => {
+    const fx = behindFixture(name, { [name]: "changed by the candidate" });
+    expect(() => stageBehind(fx)).toThrow("Candidate changes " + name);
+    expect(existsSync(path.join(fx.stageRoot, "convex"))).toBe(false);
+  });
+
+  it("still refuses without a readable base copy", () => {
+    const fx = behindFixture("package.json");
+    rmSync(path.join(fx.base, "package.json"));
+    expect(() => stageBehind(fx)).toThrow("Candidate changes package.json");
+  });
+
+  it("still refuses a file added or removed, whatever the base holds", () => {
+    const added = behindFixture("package.json");
+    rmSync(path.join(added.trusted, "convex.json"));
+    expect(() => stageBehind(added)).toThrow("Candidate adds convex.json");
+    const removed = behindFixture("package.json");
+    rmSync(path.join(removed.candidate, "convex.json"));
+    rmSync(path.join(removed.base, "convex.json"));
+    expect(() => stageBehind(removed)).toThrow("Candidate removes convex.json");
+  });
+
+  it("refuses a relative base root", () => {
+    const fx = behindFixture("package.json");
+    expect(() => stageBehind({ ...fx, base: "merge-base" })).toThrow("BASE_ROOT must be an absolute path");
+  });
+
+  it("reads the base root from the environment", () => {
+    const fx = behindFixture("package.json");
+    const out: string[] = [];
+    const sink = { write: (text: string) => out.push(text) };
+    const env = { CANDIDATE_ROOT: fx.candidate, TRUSTED_ROOT: fx.trusted, STAGE_ROOT: fx.stageRoot, BASE_ROOT: fx.base };
+    expect(runStageCli(env, sink, sink), out.join("")).toBe(0);
+  });
+});
+
+type Step = { name?: string; if?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> };
+type Job = { steps?: Step[]; outputs?: Record<string, string> };
+
+describe("how the trusted swarm supplies the base copy", () => {
+  const source = readFileSync(path.resolve(process.cwd(), ".github/workflows/browser-attack-swarm.yml"), "utf8");
+  const jobs = (parse(source, { merge: true }) as { jobs: Record<string, Job> }).jobs;
+
+  it("gives every staging step the older base, checked out just for it", () => {
+    const staging = Object.entries(jobs).flatMap(([job, { steps = [] }]) =>
+      steps.flatMap((step, i) => (step.name === "Stage exact candidate backend as data" ? [{ job, step, before: steps[i - 1] }] : [])),
+    );
+    expect(staging.map(({ job }) => job)).toHaveLength(4);
+    for (const { job, step, before } of staging) {
+      expect(step.env?.BASE_ROOT, job).toBe("${{ github.workspace }}/merge-base");
+      expect(before?.if, job).toBe("needs.prepare.outputs.older_base_sha != ''");
+      expect(before?.uses, job).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+      expect(before?.with, job).toEqual({
+        ref: "${{ needs.prepare.outputs.older_base_sha }}",
+        path: "merge-base",
+        "persist-credentials": false,
+      });
+    }
+  });
+
+  it("names a base only when the controller already contains it", () => {
+    expect(jobs.prepare?.outputs?.older_base_sha).toBe("${{ steps.provenance.outputs.older_base_sha }}");
+    expect(source).toContain('git merge-base --is-ancestor "$FIRST_PARENT" "$GITHUB_WORKFLOW_SHA"');
   });
 });

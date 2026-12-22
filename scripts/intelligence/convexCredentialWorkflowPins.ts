@@ -88,7 +88,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // SCRUM-877: carry the native job ID only in the protected publish step.
     // SCRUM-1131 (owner-approved): the four trusted Clerk JWT resolver steps gain CLERK_SECRET_KEY and
     // E2E_LOGIN_USER in their own env (never job env or GITHUB_ENV) so a key rotation can be resolved.
-    "14371fc2fc232ab9870593ed21d082310fc445c60fc4fd8c915955dc2593ea57",
+    // SCRUM-1151: each staging job checks out the tested merge's base, when the controller contains it,
+    // for the dependency comparison only. No trigger, grant or credential step changed.
+    "01968c716fd7b6a84fd0e5d437bf219f6b99c97d06ad1ad6e5197edab996bbc9",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales

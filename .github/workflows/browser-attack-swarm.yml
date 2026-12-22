@@ -127,6 +127,7 @@ jobs:
       head_sha: ${{ steps.plan.outputs.head_sha }}
       tested_sha: ${{ steps.provenance.outputs.tested_sha }}
       base_sha: ${{ steps.provenance.outputs.base_sha }}
+      older_base_sha: ${{ steps.provenance.outputs.older_base_sha }}
       pr_number: ${{ steps.plan.outputs.pr_number }}
       explorer_required: ${{ steps.explorer-scope.outputs.required }}
       sourced_required: ${{ steps.explorer-scope.outputs.sourced_required }}
@@ -218,6 +219,11 @@ jobs:
 
           echo "TESTED_SHA=$FETCHED_MERGE" >> "$GITHUB_ENV"
           echo "base_sha=$FIRST_PARENT" >> "$GITHUB_OUTPUT"
+          # Named only when this controller already contains it: then a dependency
+          # file the PR left as its base has it is not a change made by the PR.
+          if git merge-base --is-ancestor "$FIRST_PARENT" "$GITHUB_WORKFLOW_SHA"; then
+            echo "older_base_sha=$FIRST_PARENT" >> "$GITHUB_OUTPUT"
+          fi
           echo "tested_sha=$FETCHED_MERGE" >> "$GITHUB_OUTPUT"
 
       - name: Mark trusted browser swarm pending on tested merge
@@ -724,12 +730,21 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base when only
+      # main has moved them.
+      - name: Check out the tested merge's base for the dependency comparison
+        if: needs.prepare.outputs.older_base_sha != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.older_base_sha }}
+          path: merge-base
+          persist-credentials: false
       - name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_ROOT: ${{ github.workspace }}/merge-base
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -1372,13 +1387,23 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base when only
+      # main has moved them.
+      - &runtime-base
+        name: Check out the tested merge's base for the dependency comparison
+        if: needs.prepare.outputs.older_base_sha != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.older_base_sha }}
+          path: merge-base
+          persist-credentials: false
       - &runtime-stage
         name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_ROOT: ${{ github.workspace }}/merge-base
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -1861,6 +1886,7 @@ jobs:
       - *runtime-fresh
       - *runtime-backend
       - *runtime-allowlist
+      - *runtime-base
       - *runtime-stage
       - *runtime-audit
       - *runtime-deploy
@@ -2032,12 +2058,21 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base when only
+      # main has moved them.
+      - name: Check out the tested merge's base for the dependency comparison
+        if: needs.prepare.outputs.older_base_sha != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.older_base_sha }}
+          path: merge-base
+          persist-credentials: false
       - name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_ROOT: ${{ github.workspace }}/merge-base
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}

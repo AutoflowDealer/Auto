@@ -27,10 +27,12 @@ import { fileURLToPath } from "node:url";
  *   fails closed, and auditStagedBackendInputs.mjs refuses every read channel
  *   found so far (it models the CLI; unknown channels are tracked in SCRUM-745);
  * - every dependency, CLI-configuration, package-metadata and tsconfig file is
- *   TRUSTED's copy, and the candidate's must be byte-identical to it. A PR that
- *   changes dependencies cannot be deployed this way, because its lockfile
- *   would decide which code runs beside the key; and a tsconfig's `paths` can
- *   point the bundler anywhere, so no other tsconfig or jsconfig is staged;
+ *   TRUSTED's copy, and a PR that changes one is refused: its lockfile would
+ *   decide which code runs beside the key, and a tsconfig's `paths` can point
+ *   the bundler anywhere, so no other tsconfig or jsconfig is staged. The
+ *   candidate's copy must be byte-identical to TRUSTED's, or to that of BASE
+ *   (the tested merge's base, already contained in TRUSTED) when main has moved
+ *   the file since;
  * - symlinks, hard links and special files are refused (a link is how a file
  *   outside the stage gets read into the bundle), as are `.wasm` files (the
  *   Convex bundler loads them as raw bytes) and nested `package.json` files
@@ -69,7 +71,14 @@ function sha256(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot) {
+/** True when the candidate kept the file exactly as the tested merge's base has it. */
+function keptFromBase(candidateBytes, baseRoot, name) {
+  if (!baseRoot) return false;
+  const basePath = path.join(baseRoot, name);
+  return existsSync(basePath) && lstatSync(basePath).isFile() && candidateBytes.equals(readFileSync(basePath));
+}
+
+function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, baseRoot) {
   for (const name of DEPENDENCY_SURFACE) {
     const candidatePath = path.join(candidateRoot, name);
     const trustedPath = path.join(trustedRoot, name);
@@ -86,7 +95,8 @@ function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot) {
     if (!candidateStat.isFile()) {
       throw new StageRefusal("Candidate " + name + " is not a regular file.");
     }
-    if (!readFileSync(candidatePath).equals(readFileSync(trustedPath))) {
+    const bytes = readFileSync(candidatePath);
+    if (!bytes.equals(readFileSync(trustedPath)) && !keptFromBase(bytes, baseRoot, name)) {
       throw new StageRefusal(
         "Candidate changes " + name +
           "; the trusted lane deploys only with trusted dependencies.",
@@ -140,10 +150,10 @@ function collectFiles(candidateRoot, relativeDir, files) {
 }
 
 /**
- * @param {{ candidateRoot: string, trustedRoot: string, stageRoot: string, testedSha?: string }} options
+ * @param {{ candidateRoot: string, trustedRoot: string, baseRoot?: string, stageRoot: string, testedSha?: string }} options
  * @returns {{ version: 1, testedSha: string | null, files: Array<{ path: string, sha256: string, bytes: number }> }}
  */
-export function stageCandidateBackend({ candidateRoot, trustedRoot, stageRoot, testedSha }) {
+export function stageCandidateBackend({ candidateRoot, trustedRoot, baseRoot, stageRoot, testedSha }) {
   for (const [label, value] of [
     ["CANDIDATE_ROOT", candidateRoot],
     ["TRUSTED_ROOT", trustedRoot],
@@ -153,11 +163,14 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, stageRoot, t
       throw new StageRefusal(label + " must be an absolute path.");
     }
   }
+  if (baseRoot && !path.isAbsolute(baseRoot)) {
+    throw new StageRefusal("BASE_ROOT must be an absolute path.");
+  }
   if (existsSync(stageRoot) && readdirSync(stageRoot).length > 0) {
     throw new StageRefusal("STAGE_ROOT must be empty; refusing to mix stages.");
   }
 
-  assertDependencySurfaceUnchanged(candidateRoot, trustedRoot);
+  assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, baseRoot);
 
   const files = [];
   for (const directory of STAGED_DIRECTORIES) {
@@ -212,6 +225,7 @@ export function runStageCli(env, stdout, stderr) {
     const manifest = stageCandidateBackend({
       candidateRoot: env.CANDIDATE_ROOT ?? "",
       trustedRoot: env.TRUSTED_ROOT ?? "",
+      baseRoot: env.BASE_ROOT,
       stageRoot: env.STAGE_ROOT ?? "",
       testedSha: env.TESTED_SHA,
     });
