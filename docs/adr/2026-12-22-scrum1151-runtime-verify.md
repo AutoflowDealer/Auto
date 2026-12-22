@@ -1,0 +1,99 @@
+# SCRUM-1151 step 3: one runtime verify command and a feature map
+
+Status: design accepted (option A). The feature map and its census test (split item 1) come with this record; the command does not exist yet. Risk of the whole design: HIGH (CI trust boundary).
+
+## Invariant
+
+For one PR head and its tested merge, `verify` says PASS only if every required cell (route, role, language, viewport, bound scenario) ran against that exact frontend and backend on a disposable seeded backend and showed what the feature map expects. Everything else is red. "Could not run" is a failure with its own code, never a pass or a skip (SCRUM-760 R4).
+
+## What exists (read at 2500962cb and on GitHub Actions, 2026-12-22; nothing run locally)
+
+| Asset | Drives / roles / backend | Evidence; time | State |
+|---|---|---|---|
+| `playwright.config.ts`, `playwright/tests` | Signed-in app; OWNER plus approver seat | HTML, JSON; trace, video, screenshot on failure; suite 9.6 min | Works |
+| Authenticated PR E2E (`browser-attack-swarm.yml` job `trusted-e2e`, `trustedPrE2eGate*`, #1053) | `main`'s tests against the candidate; local Convex (`localConvexBackend.mjs`); egress proxy | Counted verdict bound to head, tested merge, controller; 14 min | Green on most recent PRs (74/74); red for the causes below. Not required |
+| `trusted-main-e2e.yml` | Same suite on `main`, local backend | Required `playwright`; 21-27 min | Recent completed runs green |
+| `playwright.yml` | PR: static visual fixtures, no sign-in | Screenshots; 10 min | Green |
+| `screen-audit.spec.ts`, `role-audit/roles.spec.ts` | 35 routes, navigation only; role audit: 6 roles x EN/AR x phone/desktop | Encrypted role evidence; 11-50 min per role | Nightly red (pilot-role-audit 50753617618; deal-scenarios 50746798603, 2 failed of 147) |
+| `regression/scenarios`, `scripts/regression/prRunner.mjs` | 2441 records, 113 browser; PR tier runs backend records only | JSON; nightly 64-96 min | Nightly red (50769764820) |
+| Explorer swarm, Jev specs | Model and deterministic missions, candidate build | Reports | Advisory |
+| Bombadil, signed out and signed in (#1047, SCRUM-1177) | Random actions; 6 roles; local | `verdict.json` only for signed in | Signed out green on `main`; signed in has never run |
+| Release rehearsal (`trusted-accounting-rehearsal.yml`) | Backend cases, seeded local Convex; no browser | Release evidence JSON; 40 min cap | Works |
+| Seed: `e2ePreviewBootstrap.mjs` (`--set-role`), #1056 deal seed; sign-in: `auth.setup.ts` | | | Reuse |
+
+**Why authenticated E2E still goes red.** The admission job is fixed. In the last 45 swarm runs:
+
+1. `trusted-e2e`, step "Stage exact candidate backend as data": `stageCandidateBackend.mjs` refuses any difference in `package.json`, lockfile or workspace file between the tested merge and the controller's `main`. Intended for PRs that change them (#1045, #1047, #1051). **False for #1058** (run 50972469650): it changes none, but its tested merge (fe9884c0) was built on 239d79eb4 while the controller was 1a99810dc, after #1047 changed `package.json`.
+2. Older runs failed in the full suite (two SCRUM-612 Messages tests, red on `main` until #1044).
+3. "Prove the selected sourced deals": `g8-sourced-direct-financed-delivery-screen: TEST_FAILED` (50965511148, 50958741275); cause not diagnosed.
+4. Expected refusals of superseded heads, and `authenticated-pr-e2e-start` failures whose reason the CLI hides.
+
+`playwright/agentic` is model-driven against a shared dev deployment, so it is not reused.
+
+**Missing:** a map from changed files to screens and roles; a per-cell verdict; checks of new behaviour (the trusted lane never runs a PR's new tests); a result an agent can read.
+
+## Options
+
+- **A. Extend what exists.** A pure planner and judge over a feature map, one generic Playwright spec, run inside the trusted lane. Reuses its secret boundary, backend, seed, sign-in, egress and `readiness.ts`.
+- **B. New standalone harness.** Simpler to read, but duplicates the secret boundary.
+- **C. Promote Bombadil or the swarm.** Cannot promise the changed screen was visited.
+
+**Recommendation: A.** Explorers stay hunters; what they find becomes a scenario the map binds.
+
+## Command
+
+No `package.json` script (it would trip refusal 1 on its own PR).
+
+- `node scripts/verify/cli.mjs plan --base <sha> --head <sha>`: no secrets, runs anywhere.
+- `... run --plan plan.json --out <dir>`: CI only; refuses any backend but `127.0.0.1:3210`.
+- `... report --run <id>`: fetches the verdict for an agent.
+
+Inputs: changed files; all six roles; `en`, `ar`; 1440x900, 375x812. Routes come from each map entry's `sources` globs. Shared paths (layout, providers, `components/ui`, schema, `convex/utils`) and any unmapped code file select all routes. Such wide plans run English desktop and Arabic phone only, and the verdict names what was left out; nightly runs the full matrix. Docs-only is `NOT_APPLICABLE`, by the gate's existing scope rule.
+
+Exit: 0 PASS or NOT_APPLICABLE; 1 product FAIL; 2 CANNOT_RUN; 3 bad arguments. Folder `verify/<head>/`: `plan.json`, `verdict.json` (verdict, reason, head, tested and controller SHA, map digest, required, executed, cells, notExercised), and per cell `screen.png`, `console.json`, `network.json`; trace on failure. The judge requires required set = executed set.
+
+## Determinism
+
+- **Seed:** fresh backend per job; existing bootstrap and deal seed; one Playwright invocation per role, with `--set-role` between.
+- **Clock:** pin `timezoneId` and `locale`. The self-hosted backend's time cannot be controlled ([Convex](https://docs.convex.dev/testing/convex-backend)), so assert structure, not dates. Do not fake the browser clock by default: Clerk session expiry depends on it (our inference). Where a screen needs it, use [`setFixedTime`](https://playwright.dev/docs/clock).
+- **Network:** existing egress proxy; wait with `requireReadyScreen`, not sleeps.
+- **Animations:** `reducedMotion`; screenshots with animations disabled.
+- **Retries:** 0, plus [`--fail-on-flaky-tests`](https://playwright.dev/docs/test-cli) and `--forbid-only`; never `--pass-with-no-tests`. A test that passes on [retry is "flaky"](https://playwright.dev/docs/test-retries); today's gate accepts it (#1056: 74/74, 1 flaky).
+- **Could not run:** missing secret, fork, refused stage, failed sign-in, seed, or build, missing cell, or an empty plan for a code change: exit 2 and a red check.
+
+## Where it runs, cost, security
+
+A worktree has no Clerk secret by design (SCRUM-701): locally only `plan`. Execution is a new advisory job in the trusted `workflow_run` lane with its own backend, reusing the candidate build. Code and map come from `main`; the candidate's map may only add cells.
+
+Cost (estimate, unmeasured): about 5 min setup; a two-route PR (48 cells) adds about 4 min; a wide plan (420 cells) about 35 min, to be sharded by role if real.
+
+Security: disposable backend and synthetic seed only; [development-instance Clerk keys](https://clerk.com/docs/guides/development/testing/playwright/overview) and [test addresses](https://clerk.com/docs/guides/development/testing/test-emails-and-phones). Fork PRs never get secrets (CANNOT_RUN). The repo is public and saved auth state [can impersonate the account](https://playwright.dev/docs/auth): publish `verdict.json`, query-free path and status summaries, and screenshots with identity areas masked; never storage state or raw logs; traces only encrypted, as the role audit does. Sign-in is to record nothing (SCRUM-1197, #1062).
+
+## Five ways it could give a false green
+
+1. An allowed role sees Access Denied or a spinner with no error. Require a positive ready marker; denied roles require the denied marker.
+2. A Convex error arrives over the websocket, not as HTTP. Check console, error boundary and sync frames (`browserSwarmConvexSyncObserver`).
+3. A changed file maps to nothing. Unmapped means all routes; a census test guards the map.
+4. The wrong build or backend was tested. Bind head, tested SHA and `localConvexBackend.mjs verify`.
+5. The change is in a dialog or action that navigation never opens. A render pass is not behaviour proof: list it in `notExercised`, and require an interaction scenario for money and permission entries.
+
+## Split (each about 200 lines, useful alone)
+
+0. Fix the false refusal: compare the dependency surface against the tested merge's base, or require a fresh merge. Gate change, two seats.
+1. **First:** `feat(verify): feature map and route census test`: `regression/feature-map.json` (five entries, every other page listed as `pending`), `scripts/verify/featureMap.mjs`, `featureMap.test.ts` (pilot-door census applies).
+2. `plan` command and its tests.
+3. Verdict schema, judge, exit codes; a negative test per false green.
+4. Generic spec and config.
+5. Advisory workflow job. Gate change.
+6. Evidence publication and `report`.
+7. Fill the map; derive `screenAuditRoutes.ts` from it.
+
+## The feature map
+
+`regression/feature-map.json` names, for each mapped screen, its route, page file, source globs, entry points, languages, access rule and proof. Every other `app/**/page.tsx` is listed in `pending`. There is no third state.
+
+- **Permission is the source of truth for access.** A dealership can define its own roles. `allowed` and `denied` are only what `DEFAULT_ROLE_TEMPLATES` derives from the rule, kept so that verification knows which default seats to drive.
+- **The pending list only shrinks.** A new page is mapped when it is added.
+- **A proof names a test file and a test.** A missing test is stated as a `gap`, and a money screen needs a proof entry.
+
+`scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, that the role lists equal what the templates derive, and that navigation names the same permission.
