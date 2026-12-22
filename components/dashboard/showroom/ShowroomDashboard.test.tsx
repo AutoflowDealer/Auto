@@ -584,10 +584,8 @@ test("a page left open rolls into the new month without losing what is on screen
   // The old subscription is let go once the new one has answered.
   state.asked = [];
   redraw(view);
-  const stillAsked = state.asked.filter((query) => query.name === "dashboardShowroom:soldCars").map((query) => query.args);
-  expect(new Set(stillAsked.map((args) => JSON.stringify(args)))).toEqual(
-    new Set([JSON.stringify({ orgId: "org", refreshKey: keys[1] })]),
-  );
+  const stillAsked = state.asked.filter((query) => query.name === "dashboardShowroom:soldCars").map((query) => JSON.stringify(query.args));
+  expect(new Set(stillAsked)).toEqual(new Set([JSON.stringify({ orgId: "org", refreshKey: keys[1] })]));
 });
 
 test("Arabic reads as Arabic with Latin digits", () => {
