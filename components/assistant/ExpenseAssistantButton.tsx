@@ -3,6 +3,8 @@
 import { Sparkles } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
+import { barButton, drawerRow } from "@/components/layout/shellStyles";
+import { cn } from "@/lib/utils";
 import { openExpenseAssistant } from "./expenseAssistantStore";
 import { useExpenseAssistantAvailable } from "./useExpenseAssistantAvailable";
 
@@ -41,9 +43,9 @@ export function ExpenseAssistantButton({ variant, permissions, onOpen, returnFoc
         type="button"
         onClick={(event) => open(event.currentTarget)}
         aria-haspopup="dialog"
-        className="flex h-11 w-full items-center gap-3 px-3 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+        className={drawerRow}
       >
-        <Sparkles className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+        <Sparkles className="size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="flex-1 text-start">{label}</span>
       </button>
     );
@@ -56,9 +58,9 @@ export function ExpenseAssistantButton({ variant, permissions, onOpen, returnFoc
       aria-haspopup="dialog"
       aria-label={label}
       title={label}
-      className="hidden md:inline-flex p-2 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+      className={cn(barButton, "hidden md:inline-grid")}
     >
-      <Sparkles className="h-5 w-5" aria-hidden="true" />
+      <Sparkles className="size-[21px]" aria-hidden="true" />
     </button>
   );
 }

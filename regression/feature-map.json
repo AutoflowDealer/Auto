@@ -265,6 +265,67 @@
       ]
     },
     {
+      "id": "settings",
+      "route": "/[orgId]/settings",
+      "pageFile": "app/(dashboard)/[orgId]/settings/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/page.tsx",
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "components/settings/SettingsDoors.tsx",
+        "components/settings/BackToSettings.tsx"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "settingsEntry; shown when at least one door is"
+        },
+        {
+          "kind": "link",
+          "from": "components/settings/BackToSettings.tsx",
+          "note": "Back link on every settings page"
+        }
+      ],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Find and open a settings page",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": "main a[href$=\"/settings/general\"]",
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/settings/SettingsDoors.test.tsx",
+          "testName": "%s: old links equal new doors"
+        },
+        {
+          "covers": "access",
+          "file": "components/settings/SettingsDoors.test.tsx",
+          "testName": "someone without access gets the refusal and no door"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "nightly role matrix only; no per-PR browser proof"
+        }
+      ]
+    },
+    {
       "id": "settings-finance",
       "route": "/[orgId]/settings/finance",
       "pageFile": "app/(dashboard)/[orgId]/settings/finance/page.tsx",
@@ -274,9 +335,9 @@
       ],
       "entryPoints": [
         {
-          "kind": "nav",
-          "from": "lib/navigation.ts",
-          "note": "FinanceSettings"
+          "kind": "link",
+          "from": "components/settings/SettingsDoors.tsx",
+          "note": "FinanceSettings door on the Settings page"
         }
       ],
       "access": {

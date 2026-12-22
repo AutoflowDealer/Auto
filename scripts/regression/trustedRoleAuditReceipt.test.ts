@@ -19,7 +19,7 @@ function fixtures() {
   return ROLE_AUDIT_ROLES.map(role => ({
     schemaVersion: 1, sha: expected.testedSha, role, execution: "SUCCEEDED", complete: true,
     isolationVerified: true, isolationScope: "ORGANIZATION_AND_CUSTOMER_RELATIONS_ONLY",
-    cellsComplete: true, expectedCells: 140, observedCells: 140,
+    cellsComplete: true, expectedCells: 144, observedCells: 144,
     cells: SCREEN_AUDIT_ROUTES.flatMap(route => ["en", "ar"].flatMap(locale =>
       ["desktop", "phone"].map(viewport => ({ route, locale, viewport, destinationMatched: true, access: "ALLOWED_ROUTE" })))),
     roleRegressionsExpected: 7, roleRegressionsObserved: 7, roleRegressionsVerified: true,

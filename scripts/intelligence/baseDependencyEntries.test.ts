@@ -43,6 +43,13 @@ beforeAll(() => {
   commit("newer");
   at("checkout", "--quiet", "--force", "side");
   commit("aside");
+  // Dependency paths that name folders, holding files whose own names are dependency file names.
+  rmSync(path.join(repo, "package.json"));
+  rmSync(path.join(repo, "convex.json"));
+  write("package.json/convex.json", "{}");
+  write("convex.json/package.json", "{}");
+  at("add", "-A", "--", "package.json", "convex.json");
+  commit("folders");
 }, 120_000);
 
 afterAll(() => rmSync(repo, { recursive: true, force: true }));
@@ -61,6 +68,12 @@ describe("the base entries named to the staging step", () => {
 
   it("names the controller's own entries when it is the base", () => {
     expect(entries(commits.controller)?.["package.json"]).toBe(at("rev-parse", `${commits.controller}:package.json`));
+  });
+
+  it("names nothing inside a folder that has a dependency file's name", () => {
+    expect(entries(commits.folders, commits.folders)).toEqual({
+      "convex/tsconfig.json": at("rev-parse", `${commits.folders}:convex/tsconfig.json`),
+    });
   });
 
   it.each(["newer", "aside"])("names nothing for a base the controller does not contain: %s", (name) => {
