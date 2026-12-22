@@ -200,13 +200,37 @@ rules in `signedInRules.ts` and `surfaceRules.ts`, all unit-tested):
 
 What is published. The repository is public, so the artifact and the job log are too. Only `verdict.json` is uploaded;
 every string in it is redacted and page paths carry no query or hash. Run logs, `browser.log`, the raw traces and the
-sign-in, seeding and app logs stay on the runner and go with it, so the job log shows exit codes and counts only; no
-redacted trace copy is written. `redactSensitive` is a deny list (session parameters with their Clerk suffixes, bearer
+sign-in, seeding and app logs stay on the runner and go with it, so the job log shows exit codes, counts and the
+violation details below only; no redacted trace copy is written. `redactSensitive` is a deny list (session parameters with their Clerk suffixes, bearer
 tokens, JWTs, `dvb_` values, email addresses): defence in depth, not a licence to publish raw text.
 
 Two copies exist because a spec runs in a restricted runtime: `ROLE_PERMISSIONS` copies `DEFAULT_ROLE_TEMPLATES`
 (`signedInRules.test.ts` fails on drift) and `MONEY_RULES` ids are checked against the component sources. The route
 guard table is imported, not copied, because that file has no imports.
+
+### Violation details
+
+Each entry has `violationDetails`, and the job log repeats them one per line. They are for telling a real defect from an
+explorer artefact, and no verdict reads them. Everything in them comes from a fixed list (`violationDetail.mjs`): the
+property, the state number, milliseconds since the entry started, the route with ids replaced (`/:org/leads/:id`), the
+route of the state before, the kind of the last action (never its target or text), and whether the page had settled. A
+missing value reads `unknown`. States that differ only in time are counted once (`occurrences`); each property keeps five
+different details per entry and `violationDetailsOmitted` counts the rest.
+
+- `roleRespectsRouteGuards` adds which half failed (`content-on-screen`, or `no-denial-within-10s`), the denial heading
+  and stray content on this state and the one before, the count per selector, and `data-testid` values that are only
+  lowercase words and dashes. A test id built from a lowercase word in the data would pass that filter.
+- `noConsoleErrors` adds how many messages there were and, for each, a kind (React error number, hydration, failed
+  resource, Convex function and error class, uncaught error class, or `unclassified`) and a short hash. The hash covers
+  only common error words, so it cannot confirm a guessed name or number. **The message itself is lost**: two different
+  errors built from the same common words share a hash, an `unclassified` one says only that it happened, and Bombadil
+  itself keeps only the first line of each message, so a Convex error's class on the second line is usually gone.
+
+**A known way to get a false `content-on-screen`.** After Back, the browser changes the address before the Next App
+Router renders. When the router has to fetch the page again (for example after a reload), the previous, permitted page is
+still on screen under the guarded address. The first detail of such a case shows `lastAction: "Back"`, a different
+`previousRoute` and `settled: false`; the states that follow, until the denial renders, are listed as further details
+with another last action. Check for the first one before reporting a guard defect.
 
 ### Read a per-role verdict
 

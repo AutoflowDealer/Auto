@@ -325,19 +325,25 @@ export function isDeniedHeading(text: string): boolean {
 }
 
 interface TextQuery {
-  querySelectorAll(selector: string): Iterable<{ textContent: string | null }> & {
-    length: number;
-  };
+  querySelectorAll(selector: string): Iterable<{
+    textContent: string | null;
+    getAttribute?(name: string): string | null;
+  }> & { length: number };
 }
 
 /** Everything a denied screen must not hold: tables, forms, inputs, test-id'd content. */
 const STRAY_CONTENT =
   "main table, main form, main input, main textarea, main select, main [data-testid]";
+/** A test id written in the source, not one built from a record. */
+const STATIC_TEST_ID = /^[a-z]+(?:-[a-z]+)*$/;
 
 // A type alias, not an interface: Bombadil's extract() needs a JSON-shaped value.
 export type DeniedFacts = {
   denied: boolean;
   strayContent: number;
+  /** For the published detail only (violationDetail.mjs); no rule reads these. */
+  strayBySelector?: Record<string, number>;
+  strayTestIds?: string[];
 };
 
 /** Whether `main` shows the denial heading, and how much other screen content it holds. */
@@ -347,9 +353,21 @@ export function readDeniedFacts(document: TextQuery): DeniedFacts {
   for (const heading of headings) {
     if (isDeniedHeading(heading.textContent ?? "")) denied = true;
   }
+  const strayBySelector: Record<string, number> = {};
+  for (const selector of STRAY_CONTENT.split(", ")) {
+    const { length } = document.querySelectorAll(selector);
+    if (length > 0) strayBySelector[selector] = length;
+  }
+  const testIds = new Set<string>();
+  for (const element of document.querySelectorAll("main [data-testid]")) {
+    const id = element.getAttribute?.("data-testid") ?? "";
+    if (STATIC_TEST_ID.test(id)) testIds.add(id);
+  }
   return {
     denied,
     strayContent: document.querySelectorAll(STRAY_CONTENT).length,
+    strayBySelector,
+    strayTestIds: [...testIds].slice(0, 10),
   };
 }
 

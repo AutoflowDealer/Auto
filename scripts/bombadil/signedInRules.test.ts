@@ -325,7 +325,7 @@ describe("roleRespectsRouteGuards rules", () => {
     const denied = readDeniedFacts(
       fakeDoc({ "main h1, main h2, main h3": ["Access Not Allowed"] }),
     );
-    expect(denied).toEqual({ denied: true, strayContent: 0 });
+    expect(denied).toEqual({ denied: true, strayContent: 0, strayBySelector: {}, strayTestIds: [] });
     const content = readDeniedFacts(
       fakeDoc({
         "main h1, main h2, main h3": ["Deals"],
@@ -333,11 +333,28 @@ describe("roleRespectsRouteGuards rules", () => {
           ["", "", ""],
       }),
     );
-    expect(content).toEqual({ denied: false, strayContent: 3 });
+    expect(content).toMatchObject({ denied: false, strayContent: 3 });
     expect(readDeniedFacts(fakeDoc({}))).toEqual({
       denied: false,
       strayContent: 0,
+      strayBySelector: {},
+      strayTestIds: [],
     });
+  });
+
+  it("breaks the stray content down by selector and keeps only static test ids", () => {
+    const element = (testId: string) => ({ textContent: "", getAttribute: () => testId });
+    const facts = readDeniedFacts({
+      querySelectorAll: (selector: string) => {
+        if (selector === "main table") return [element("")];
+        if (selector === "main [data-testid]") {
+          return ["payroll-table", "row-k57abc123", "Ahmad", "payroll-table"].map(element);
+        }
+        return [];
+      },
+    });
+    expect(facts.strayBySelector).toEqual({ "main table": 1, "main [data-testid]": 4 });
+    expect(facts.strayTestIds).toEqual(["payroll-table"]);
   });
 
   it("holds a guarded screen empty of content, loading frame included", () => {
