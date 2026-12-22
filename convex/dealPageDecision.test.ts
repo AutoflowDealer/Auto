@@ -154,9 +154,10 @@ async function commandOutcome(d: Deal, as: Actor): Promise<unknown> {
 const firstRefusalData = (d: Deal) =>
   d.t.run(async (ctx) => {
     const app = (await ctx.db.get(d.applicationId))!;
-    for await (const { error } of handoverFitnessRefusals(app)) return error.data;
-    for await (const { error } of handoverMoneyRefusals(ctx, { orgId: d.orgId, app, now: Date.now() })) return error.data;
-    return null;
+    const unfit = await handoverFitnessRefusals(app).next();
+    if (!unfit.done) return unfit.value.error.data;
+    const unpaid = await handoverMoneyRefusals(ctx, { orgId: d.orgId, app, now: Date.now() }).next();
+    return unpaid.done ? null : unpaid.value.error.data;
   });
 
 interface Fixture {
