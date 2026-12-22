@@ -125,12 +125,17 @@ export function roleHolds(role: SignedInRole, permission: string): boolean {
  * What a role WITHOUT `permission` must never render on a deal screen. Each id
  * was checked against the component that renders it AND the server query that
  * serves it (SCRUM-1177):
+ * `present` means the element must not exist, `figure` that it must hold no
+ * <bdi>. `deal-net-profit` is the headline amount every deal page has
+ * (ProfitHeadline; a cash sale page has no overview, so it is its only net
+ * profit); `overview-net-profit` is the financed overview's row. The server
+ * serves a net profit only with ALL THREE permissions below.
  * - view:cost_price: `dealOverview.financedDealOverview` serves vehicleCostBasis
  *   and dealerPreparation only when canReadVehicleCost(role), so the cost basis
- *   and preparation sections are ABSENT without it; and
- *   deriveFinancedOverviewFigures returns profit `CostAccessRequired`, so the
- *   net profit row still exists but shows a dash, never a figure (`present`
- *   means the element must not exist, `figure` that it must hold no <bdi>).
+ *   and preparation sections are ABSENT without it; and both sales.ts
+ *   (`managementNetProfit`) and deriveFinancedOverviewFigures answer
+ *   `CostAccessRequired`: the headline has no figure and the overview row, which
+ *   still exists, shows a dash.
  * - view:finance: cockpitProjection.ts (and sales.ts for the cash cockpit) sets
  *   `canSeeMoney = isSystemOwnerRole(role) || VIEW_FINANCE` and serves
  *   `money: null` without it; dealOverview.financedDealOverview builds
@@ -139,9 +144,11 @@ export function roleHolds(role: SignedInRole, permission: string): boolean {
  *   without view:finance renders NONE of the overview figures (sale price, costs,
  *   customer paid, net profit...). signedInRules.test.ts pins the gate text.
  * - view:commissions: DealCommissionsRow returns null without it and
- *   `dealCommissions.forSale` requires it. UNEXERCISED today: the only role
- *   without view:commissions (RECEPTION) holds no view:sales and cannot open a
- *   deal. Kept so the rule bites the day a role with view:sales lacks it.
+ *   `dealCommissions.forSale` requires it; loadProfitCommissions answers
+ *   `CommissionAccessRequired`, which withholds the net profit. UNEXERCISED
+ *   today: the only role without view:commissions (RECEPTION) holds no
+ *   view:sales and cannot open a deal. Kept so the rule bites the day a role
+ *   with view:sales lacks it.
  */
 export const MONEY_RULES: readonly {
   permission: string;
@@ -156,7 +163,7 @@ export const MONEY_RULES: readonly {
       "deal-preparation",
       "deal-preparation-total",
     ],
-    figure: ["overview-net-profit"],
+    figure: ["deal-net-profit", "overview-net-profit"],
   },
   {
     permission: "view:finance",
@@ -168,12 +175,12 @@ export const MONEY_RULES: readonly {
       "overview-customer-paid",
       "overview-known-committed",
     ],
-    figure: ["overview-net-profit"],
+    figure: ["deal-net-profit", "overview-net-profit"],
   },
   {
     permission: "view:commissions",
     present: ["deal-commissions-row"],
-    figure: [],
+    figure: ["deal-net-profit"],
   },
 ];
 
@@ -222,7 +229,7 @@ export function forbiddenMoney(
 export type DealFacts = {
   /** The deal cockpit header rendered: the workspace loaded (not a loader or a not-found page). */
   loaded: boolean;
-  /** `overview-net-profit` rows holding a figure (a <bdi>). */
+  /** `deal-net-profit` headlines holding a figure (a <bdi>). */
   netProfitFigures: number;
 };
 
@@ -231,14 +238,15 @@ export function readDealFacts(document: CountQuery): DealFacts {
   return {
     loaded: document.querySelectorAll('[data-testid="deal-header"]').length > 0,
     netProfitFigures: document.querySelectorAll(
-      '[data-testid="overview-net-profit"] bdi',
+      '[data-testid="deal-net-profit"] bdi',
     ).length,
   };
 }
 
 /**
  * Roles that must show a net profit FIGURE on a loaded deal: those holding both
- * view:finance (the overview exists) and view:cost_price (it is not a dash).
+ * view:finance (the server serves the money) and view:cost_price (it serves the
+ * profit). The server also needs view:commissions, which every such role holds.
  */
 export function expectsNetProfitFigure(role: SignedInRole): boolean {
   return roleHolds(role, "view:finance") && roleHolds(role, "view:cost_price");

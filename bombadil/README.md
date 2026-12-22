@@ -152,9 +152,11 @@ rules in `signedInRules.ts` and `surfaceRules.ts`, all unit-tested):
   a role without `view:finance` never renders the deal overview (`deal-financial-overview`, sale price, costs, customer
   paid, net profit...), because the server serves `money: null` without it (`canSeeMoney` in `cockpitProjection.ts` and
   `sales.ts`, pinned by a drift test); a role without `view:cost_price` never renders the cost basis, preparation or a
-  net profit figure; a role without `view:commissions` never renders the commissions row. The commissions rule is
-  **unexercised today**: the only role without `view:commissions` (RECEPTION) holds no `view:sales` and cannot open a
-  deal. It is kept so it bites the day a role with `view:sales` lacks it.
+  net profit figure; a role without `view:commissions` never renders the commissions row or a net profit figure. The
+  net profit figure is read from the headline every deal page has (`deal-net-profit`; a cash sale page has no overview)
+  and from the financed overview's row (`overview-net-profit`). The commissions rule is **unexercised today**: the only
+  role without `view:commissions` (RECEPTION) holds no `view:sales` and cannot open a deal. It is kept so it bites the
+  day a role with `view:sales` lacks it.
 - `roleRespectsRouteGuards`: a screen the role may not open holds none of its content in any state and shows the denial
   heading (English or Arabic) within 10 seconds, unless the run has left that screen by then.
 - `staysInAttestedOrganisation`: no page whose first path segment is another organisation's id. States there do not

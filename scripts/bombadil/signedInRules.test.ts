@@ -237,10 +237,17 @@ describe("roleNeverSeesForbiddenMoney rules", () => {
       readDealFacts(
         doc({
           '[data-testid="deal-header"]': 1,
-          '[data-testid="overview-net-profit"] bdi': 2,
+          '[data-testid="deal-net-profit"] bdi': 2,
         }),
       ),
     ).toEqual({ loaded: true, netProfitFigures: 2 });
+  });
+
+  it("holds the headline figure to every permission the server requires to serve it", () => {
+    for (const permission of ["view:finance", "view:cost_price", "view:commissions"]) {
+      const rule = MONEY_RULES.find((r) => r.permission === permission);
+      expect(rule?.figure, permission).toContain("deal-net-profit");
+    }
   });
 
   it("expects a net profit figure from exactly the roles holding view:finance and view:cost_price", () => {
