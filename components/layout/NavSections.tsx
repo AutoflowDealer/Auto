@@ -61,19 +61,26 @@ export function NavigationBrand({ logoUrl }: { logoUrl?: string | null }) {
   );
 }
 
-export type NavDensity = "desktop" | "drawer";
+export type NavDensity = "desktop" | "short" | "drawer";
 
 /**
- * Row height and the gap around the dividing lines. The desktop list has no
- * scroll bar of its own, so its rows give way on a short window instead: 13 rows
- * (the owner's list with the longest group open) share what the brand, finder,
- * plan row and gaps (15.5rem) leave, between 30 and 44 px each.
+ * Row height and the gap around the dividing lines. The desktop bar has no
+ * scroller, so its rows give way to the window's height. `desktop` (40rem and
+ * up): 13 rows (the owner's list with the longest group open) share what the
+ * brand, finder, plan row and gaps (15.5rem) leave. `short` (25rem to 40rem,
+ * see Sidebar): an open area shows its links beside the bar, so only the closed
+ * list has to fit, 8 rows and the line naming the current page.
  */
 const DENSITY: Record<NavDensity, string> = {
   desktop:
-    "[--nav-row:clamp(1.875rem,calc((100dvh-15.5rem)/13),2.75rem)] [--nav-gap:clamp(0.25rem,1.1dvh,0.75rem)]",
-  drawer: "[--nav-row:2.75rem] [--nav-gap:0.75rem]",
+    "[--nav-row:clamp(1.875rem,calc((100dvh-15.5rem)/13),2.75rem)] [--nav-gap:clamp(0.25rem,1.1dvh,0.75rem)] [--nav-finder:2.75rem]",
+  short:
+    "[--nav-row:clamp(1.5rem,calc((100dvh-11rem)/9),2.75rem)] [--nav-gap:clamp(0.25rem,1.1dvh,0.75rem)] [--nav-finder:2rem]",
+  drawer: "[--nav-row:2.75rem] [--nav-gap:0.75rem] [--nav-finder:2.75rem]",
 };
+
+/** The finder results the bar has room for at its lowest. The drawer shows them all. */
+const BAR_RESULTS = 7;
 
 const ROW =
   "relative flex min-h-(--nav-row) w-full items-center gap-3 rounded-[10px] px-3 py-0.5 text-start text-[15px] leading-tight font-semibold text-foreground transition-colors hover:bg-accent motion-reduce:transition-none";
@@ -81,6 +88,12 @@ const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 const ICON = "size-[18px] shrink-0 text-muted-foreground";
 const DIVIDED = "mt-(--nav-gap) border-t pt-(--nav-gap)";
+
+/** "page" for the page itself, "true" for a page beneath it. */
+function currentMark(pathname: string, href: string): "page" | "true" | undefined {
+  if (pathname === href) return "page";
+  return isNavPathActive(pathname, href) ? "true" : undefined;
+}
 
 interface NavRowProps {
   item: NavItem;
@@ -101,17 +114,17 @@ function NavRow({
   onNavigate,
 }: NavRowProps) {
   const { t } = useLanguage();
-  const active = isNavPathActive(pathname, `/${orgId}${item.href}`);
+  const current = currentMark(pathname, `/${orgId}${item.href}`);
   return (
     <li>
       <Link
         href={`/${orgId}${item.href}`}
         onClick={onNavigate}
-        aria-current={active ? "page" : undefined}
+        aria-current={current}
         className={cn(
           ROW,
           FOCUS_RING,
-          active &&
+          current &&
             "bg-(--shell-page) font-extrabold before:absolute before:start-1 before:h-5 before:w-1 before:rounded-full before:bg-primary hover:bg-(--shell-page)",
         )}
       >
@@ -153,14 +166,35 @@ function NavSection({
 }: NavSectionProps) {
   const { t } = useLanguage();
   const listId = useId();
+  const areaRef = useRef<HTMLDetailsElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const beside = density === "short";
   useEffect(() => {
-    if (!expanded) return;
+    // Only the drawer moves; the desktop bar always fits.
+    if (!expanded || density !== "drawer") return;
     const list = listRef.current;
     (
-      list?.querySelector('[aria-current="page"]') ?? list?.firstElementChild
+      list?.querySelector("[aria-current]") ?? list?.firstElementChild
     )?.scrollIntoView?.({ block: "nearest" });
-  }, [expanded]);
+  }, [expanded, density]);
+  useEffect(() => {
+    if (!expanded || !beside) return;
+    const leave = (event: PointerEvent) => {
+      if (!areaRef.current?.contains(event.target as Node)) onToggle();
+    };
+    // Also when a click left the focus on the page and not on the row.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      areaRef.current?.querySelector("summary")?.focus();
+      onToggle();
+    };
+    document.addEventListener("pointerdown", leave);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", leave);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [expanded, beside, onToggle]);
   const { group, items } = section;
   const Icon = AREA_ICONS[group.id];
   const direct = !Icon || items.length === 1;
@@ -185,7 +219,11 @@ function NavSection({
       id={listId}
       aria-label={caption}
       hidden={!expanded}
-      className="mb-1 ms-5 border-s ps-2"
+      className={
+        beside
+          ? "absolute start-[calc(100%+1rem)] top-0 min-h-full w-60 rounded-xl border bg-(--shell-panel) p-1.5 shadow-lg [--nav-row:2rem]"
+          : "mb-1 ms-5 border-s ps-2"
+      }
     >
       {links}
     </ul>
@@ -194,7 +232,13 @@ function NavSection({
   // Native summary activation, coordinated by one open id.
   return (
     <details
+      ref={areaRef}
       open={expanded}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (beside && expanded && next && !event.currentTarget.contains(next))
+          onToggle();
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && expanded && density === "desktop") {
           event.preventDefault();
@@ -208,6 +252,7 @@ function NavSection({
           ROW,
           "cursor-pointer list-none [&::-webkit-details-marker]:hidden",
           FOCUS_RING,
+          beside && expanded && "bg-accent",
         )}
         aria-current={active && !expanded ? "location" : undefined}
         aria-controls={listId}
@@ -230,7 +275,7 @@ function NavSection({
           aria-hidden
           className={cn(
             "shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-            expanded && "rotate-180",
+            beside ? "-rotate-90 rtl:rotate-90" : expanded && "rotate-180",
           )}
         />
       </summary>
@@ -288,8 +333,10 @@ function Navigation({
   );
   // An explicit close (null) lasts until the route changes. Undefined follows
   // the current route, including when membership arrives after first render.
+  // Beside the bar the links would cover the page, so there they wait for a click.
   const [choice, choose] = useState<VisibleNavGroup["group"]["id"] | null>();
-  const open = choice === undefined ? active?.group.id : choice;
+  const beside = density === "short";
+  const open = choice === undefined && !beside ? active?.group.id : choice;
 
   // A page behind the Settings row is still found by its own name.
   const searchable = [
@@ -299,11 +346,19 @@ function Navigation({
       ...visibleFooterNavItems(permissions, isOwner),
     ]),
   ];
-  const row = { orgId, pathname, onNavigate };
+  const row = {
+    orgId,
+    pathname,
+    onNavigate: () => {
+      if (beside) choose(null);
+      onNavigate?.();
+    },
+  };
   return (
     <nav aria-label={t("NavMainLabel")} className={DENSITY[density]}>
       <PageFinder
         items={searchable}
+        limit={density === "drawer" ? undefined : BAR_RESULTS}
         renderItem={(item, reset) => (
           <NavRow
             key={item.name}
@@ -318,7 +373,7 @@ function Navigation({
         )}
       >
         {blocks.map((block, index) => (
-          <div key={block[0].group.id} className={cn(index > 0 && DIVIDED)}>
+          <div key={block[0].group.id} className={cn("relative", index > 0 && DIVIDED)}>
             {block.map((section) => (
               <NavSection
                 key={section.group.id}
@@ -366,18 +421,19 @@ export function PlanCard({
   );
   if (!activeOrgId || !billing) return null;
   const href = `/${activeOrgId}${billing.href}`;
-  const active = isNavPathActive(pathname, href);
+  const current = currentMark(pathname, href);
   return (
     <div data-nav-surface="plan-card">
       <Link
         href={href}
         onClick={onNavigate}
-        aria-current={active ? "page" : undefined}
+        aria-current={current}
         className={cn(
-          "flex min-h-11 items-center gap-3 rounded-[10px] px-3 py-1 hover:bg-accent",
-          density === "drawer" ? "text-[15px] font-semibold" : "text-[13px] font-semibold",
+          "flex items-center gap-3 rounded-[10px] px-3 font-semibold hover:bg-accent",
+          density === "short" ? "min-h-8" : "min-h-11 py-1",
+          density === "drawer" ? "text-[15px]" : "text-[13px]",
           FOCUS_RING,
-          active && "bg-(--shell-page) font-extrabold hover:bg-(--shell-page)",
+          current && "bg-(--shell-page) font-extrabold hover:bg-(--shell-page)",
         )}
       >
         <CreditCard size={18} className="shrink-0 text-muted-foreground" aria-hidden />

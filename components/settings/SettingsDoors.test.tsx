@@ -5,6 +5,7 @@ import SettingsPage from "@/app/(dashboard)/[orgId]/settings/page";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import { DEFAULT_ROLE_TEMPLATES } from "../../convex/utils/permissions";
 
 const state = vi.hoisted(() => ({
@@ -104,6 +105,31 @@ describe("the Settings page keeps who can reach what", () => {
     expect(sidebar.includes("/settings")).toBe(doors.length > 0);
     expect(sidebar.filter((href) => href.startsWith("/settings/"))).toEqual(isOwner ? ["/settings/billing"] : []);
     expect(sidebar.includes("/team")).toBe(["manage:users", "view:users"].every((p) => permissions.includes(p)));
+  });
+
+  test.each(["en", "ar"] as const)("every door has its own name and description in %s", (locale) => {
+    vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
+    state.membership = { permissions: [], isSystemOwnerRole: true };
+    state.pathname = "/org-a/settings";
+    render(
+      <OrgProvider>
+        <LanguageProvider>
+          <SettingsPage />
+        </LanguageProvider>
+      </OrgProvider>,
+    );
+    const doors = screen.getAllByRole("link").map((door) => Array.from(door.children, (line) => line.textContent));
+    expect(doors).toHaveLength(OLD_OWNER_LINKS.length);
+    const words = Object.values(dictionaries[locale]) as string[];
+    for (const door of doors) {
+      expect(door).toHaveLength(2);
+      // A missing translation shows its key, which is not a word of the dictionary.
+      for (const line of door) {
+        expect(words).toContain(line);
+        expect(/[\u0621-\u064a]/.test(line!), line!).toBe(locale === "ar");
+      }
+    }
+    expect(new Set(doors.flat()).size).toBe(doors.length * 2);
   });
 
   test("someone without access gets the refusal and no door", () => {

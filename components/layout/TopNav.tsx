@@ -102,7 +102,7 @@ export function TopNav() {
         <div className="flex items-center md:min-w-0 md:flex-1">
           <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
             <SheetTrigger asChild>
-              <button ref={menuTriggerRef} type="button" className={`${barButton} md:hidden`}>
+              <button ref={menuTriggerRef} type="button" className={`${barButton} shell-bar:hidden`}>
                 <Menu className="size-[21px]" aria-hidden="true" />
                 <span className="sr-only">{t("ToggleNavigationMenu")}</span>
               </button>
@@ -184,7 +184,7 @@ export function TopNav() {
 
           <div className="hidden min-w-0 flex-1 items-center gap-4 md:flex">
             {!pageHasHeading && (
-              <h1 className="truncate lg:max-w-[45%] text-lg font-extrabold [body:has(main_h1)_&]:hidden">
+              <h1 className="hidden truncate lg:block lg:max-w-[45%] text-lg font-extrabold [body:has(main_h1)_&]:hidden">
                 {pageTitle}
               </h1>
             )}
@@ -260,10 +260,11 @@ export function TopNav() {
           </div>
         </div>
       </div>
-      {/* On phones give the title its own line only when the page lacks one.
+      {/* On phones and tablets the bar's one line is for the dealership and the buttons, so
+          the title gets its own line, only when the page lacks one.
           Messages already names the directory or the open thread. */}
       {!pageHasHeading && pathname !== `/${activeOrgId}/messages` && (
-        <h1 className="px-4 pb-2 text-sm font-extrabold [overflow-wrap:anywhere] md:hidden [body:has(main_h1)_&]:hidden">
+        <h1 className="px-4 pb-2 text-sm font-extrabold [overflow-wrap:anywhere] lg:hidden [body:has(main_h1)_&]:hidden">
           {pageTitle}
         </h1>
       )}

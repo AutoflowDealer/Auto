@@ -3,6 +3,8 @@
 @plugin "tailwindcss-animate";
 
 @custom-variant dark (&:is(.dark *));
+/* Where the side bar shows. Under 25rem high (a phone on its side) its rows would be too small, so the menu button takes over. */
+@custom-variant shell-bar (@media (width >= 48rem) and (height >= 25rem));
 
 @font-face {
   font-family: "Material Symbols Outlined";

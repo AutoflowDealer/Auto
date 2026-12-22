@@ -8,6 +8,7 @@ import { defineBilingualMessages } from "../defineBilingualMessages";
 export const shellMessages = defineBilingualMessages({
   NavFindPage: ["Find a page", "ابحث عن صفحة"],
   NavMatches: ["Matching pages", "الصفحات المطابقة"],
+  NavMoreMatches: ["First {shown} of {count}. Type more of the name.", "أول {shown} من {count}. اكتب أكثر من الاسم."],
   NavNoMatch: ["No page with this name.", "ما في صفحة بهالاسم."],
 
   NavHome: ["Dashboard", "الرئيسية"],

@@ -7,7 +7,7 @@ import { TopNav } from "./TopNav";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
-const state = vi.hoisted(() => ({ membership: {} as unknown, members: [] as Array<{
+const state = vi.hoisted(() => ({ membership: {} as unknown, orgs: [{ _id: "org-a", name: "Dealer" }], members: [] as Array<{
   _id: string; userId: string; userName: string; userEmail: string; roleName: string; isSystemOwnerRole: boolean;
 }> }));
 vi.mock("convex/react", async () => {
@@ -16,7 +16,7 @@ vi.mock("convex/react", async () => {
     useConvexAuth: () => ({ isAuthenticated: true }),
     useQuery: (ref: never) => {
       const name = getFunctionName(ref);
-      if (name === "organizations:listMine") return [{ _id: "org-a", name: "Dealer" }];
+      if (name === "organizations:listMine") return state.orgs;
       if (name === "memberships:getMyMembership") return state.membership;
       if (name === "notifications:list" || name === "roles:list" || name === "branches:list") return [];
       return null;
@@ -29,7 +29,7 @@ vi.mock("convex/react", async () => {
 vi.mock("@clerk/nextjs", () => ({ UserButton: () => null }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
-beforeEach(() => { state.members = []; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
+beforeEach(() => { state.members = []; state.orgs = [{ _id: "org-a", name: "Dealer" }]; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 test.each([
   ["reports only", ["view:reports"], "/reports"],
@@ -38,6 +38,30 @@ test.each([
   state.membership = { isSystemOwnerRole: false, permissions };
   const { container } = render(<OrgProvider><LanguageProvider><Sidebar /></LanguageProvider></OrgProvider>);
   expect(Array.from(container.querySelectorAll("aside a"), a => a.getAttribute("href"))).toEqual(["/org-a" + route]);
+});
+
+test.each([[false, true], [true, false]])("the side bar has no scroller; on a short window (%s) its areas start closed", (short, open) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: short, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  state.membership = { isSystemOwnerRole: true, permissions: ["view:finance", "view:reports"] };
+  const { container } = render(<OrgProvider><LanguageProvider><Sidebar /></LanguageProvider></OrgProvider>);
+  const classes = Array.from(container.querySelectorAll("aside, aside *"), (part) => part.getAttribute("class") ?? "");
+  expect(classes.length).toBeGreaterThan(10);
+  expect(classes.filter((names) => /overflow-(?!wrap)|scrollbar/.test(names))).toEqual([]);
+  expect(container.querySelector("aside details[open]") !== null).toBe(open);
+});
+
+test("someone with two dealerships sees which one is open, in the bar and in the menu", () => {
+  state.membership = { isSystemOwnerRole: true, permissions: [] };
+  state.orgs = [{ _id: "org-b", name: "Desert Cars" }, { _id: "org-a", name: "Dealer" }];
+  render(<OrgProvider><LanguageProvider><MessengerProvider><TopNav /></MessengerProvider></LanguageProvider></OrgProvider>);
+  const trigger = screen.getByRole("button", { name: "Dealer" });
+  // From 640 px up nothing hides the name again.
+  for (let box = screen.getByText("Dealer"); box !== trigger; box = box.parentElement!)
+    expect(box.className).not.toMatch(/\S:hidden/);
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const current = screen.getAllByRole("menuitem").filter((item) => item.hasAttribute("aria-current"));
+  expect(current.map((item) => [item.textContent, item.getAttribute("aria-current")])).toEqual([["DDealer", "true"]]);
+  expect(current[0].querySelector("svg")).not.toBeNull();
 });
 
 test.each(["desktop", "mobile"] as const)("%s settings links follow qualified authority", (surface) => {

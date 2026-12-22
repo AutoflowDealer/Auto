@@ -128,15 +128,36 @@ describe("grouped sections", () => {
 });
 
 describe("active route", () => {
-  test("marks only the matching link with aria-current", () => {
+  const current = () =>
+    [...document.querySelectorAll("a[aria-current]")].map((link) => [
+      link.getAttribute("href"),
+      link.getAttribute("aria-current"),
+    ]);
+
+  test("only the page itself is the current page; a page above it is marked as its section", () => {
+    state.pathname = "/org-a/sales";
+    const { unmount } = mount(ownerNav());
+    expect(current()).toEqual([["/org-a/sales", "page"]]);
+    unmount();
     state.pathname = "/org-a/sales/abc123";
     mount(ownerNav());
-    const current = screen
-      .getAllByRole("link")
-      .filter((link) => link.getAttribute("aria-current") === "page");
-    expect(current.map((link) => link.getAttribute("href"))).toEqual([
-      "/org-a/sales",
+    expect(current()).toEqual([["/org-a/sales", "true"]]);
+  });
+
+  test("on a settings page the Settings row, the finder and the plan row agree", () => {
+    state.pathname = "/org-a/settings/billing";
+    mount(
+      <>
+        {ownerNav()}
+        <PlanCard permissions={[]} isOwner density="desktop" />
+      </>,
+    );
+    expect(current()).toEqual([
+      ["/org-a/settings", "true"],
+      ["/org-a/settings/billing", "page"],
     ]);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Branches" } });
+    expect(current()).toEqual([["/org-a/settings/billing", "page"]]);
   });
 
   test("matches on a path-segment boundary", () => {
@@ -182,7 +203,7 @@ describe("area disclosure", () => {
       screen
         .getByRole("link", { name: "Settings" })
         .getAttribute("aria-current"),
-    ).toBe("page");
+    ).toBe("true");
     expect(document.querySelectorAll("details[open]")).toHaveLength(0);
     state.pathname = "/org-a/leads/123";
     rerender(
@@ -192,7 +213,7 @@ describe("area disclosure", () => {
     );
     expect(
       screen.getByRole("link", { name: "Leads" }).getAttribute("aria-current"),
-    ).toBe("page");
+    ).toBe("true");
     expect(
       screen
         .getByRole("link", { name: "Settings" })
@@ -251,16 +272,78 @@ describe("Approvals badge and navigation callback", () => {
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 
-  test("drawer rows are 44px high; desktop rows give way on a short window", () => {
-    const { unmount } = mount(ownerNav({ density: "drawer" }));
-    expect(screen.getByRole("navigation").className).toContain(
-      "[--nav-row:2.75rem]",
-    );
-    unmount();
-    mount(ownerNav({ density: "desktop" }));
-    expect(screen.getByRole("navigation").className).toContain(
-      "[--nav-row:clamp(1.875rem,",
-    );
+  test.each([
+    ["drawer", "[--nav-row:2.75rem]"],
+    ["desktop", "[--nav-row:clamp(1.875rem,"],
+    ["short", "[--nav-row:clamp(1.5rem,"],
+  ] as const)("every %s row takes its height from the list", (density, height) => {
+    mount(ownerNav({ density }));
+    const nav = screen.getByRole("navigation");
+    expect(nav.className).toContain(height);
+    const rows = [...nav.querySelectorAll("a, summary")];
+    expect(rows.length).toBeGreaterThan(8);
+    for (const row of rows)
+      expect(row.classList.contains("min-h-(--nav-row)"), row.textContent!).toBe(true);
+  });
+});
+
+describe("short window: an open area shows its links beside the bar", () => {
+  const summary = () =>
+    screen.getByText("Finance & reports").closest("summary")!;
+  const link = () => screen.queryByRole("link", { name: "Accounting" });
+  const open = () => {
+    mount(ownerNav({ density: "short" }));
+    fireEvent.click(summary());
+    expect(link()).not.toBeNull();
+  };
+
+  test("the current page's area starts closed and still names the page", () => {
+    mount(ownerNav({ density: "short" }));
+    expect(link()).toBeNull();
+    expect(summary().getAttribute("aria-current")).toBe("location");
+    expect(summary().textContent).toContain("Accounting");
+  });
+  test("the links follow their row in the document and take no room in the bar", () => {
+    open();
+    const list = document.getElementById(summary().getAttribute("aria-controls")!)!;
+    expect(summary().nextElementSibling).toBe(list);
+    expect(list.classList.contains("absolute")).toBe(true);
+  });
+  test("Escape closes it from anywhere and returns to its row", () => {
+    open();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(link()).toBeNull();
+    expect(document.activeElement).toBe(summary());
+  });
+  test("closes when focus or the pointer leaves it, not inside it", () => {
+    open();
+    fireEvent.pointerDown(link()!);
+    fireEvent.blur(summary(), { relatedTarget: link() });
+    expect(link()).not.toBeNull();
+    fireEvent.blur(link()!, { relatedTarget: screen.getByRole("searchbox") });
+    expect(link()).toBeNull();
+    fireEvent.click(summary());
+    fireEvent.pointerDown(document.body);
+    expect(link()).toBeNull();
+  });
+  test("closes when its link is chosen, also the link of the current page", () => {
+    open();
+    fireEvent.click(link()!);
+    expect(link()).toBeNull();
+  });
+});
+
+describe("finder results fit the bar", () => {
+  test.each(["desktop", "short"] as const)("%s shows the first ones and says there are more", (density) => {
+    mount(ownerNav({ density }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "s" } });
+    expect(screen.getAllByRole("link")).toHaveLength(7);
+    expect(screen.getByRole("status").textContent).toMatch(/^First 7 of \d\d\. Type more of the name\.$/);
+  });
+  test("the drawer shows them all", () => {
+    mount(ownerNav({ density: "drawer" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "s" } });
+    expect(screen.getAllByRole("link").length).toBeGreaterThan(7);
   });
 });
 
@@ -339,7 +422,7 @@ describe("plan card", () => {
   });
 });
 
-describe.each(["desktop", "drawer"] as const)("%s route parity", (density) => {
+describe.each(["desktop", "short", "drawer"] as const)("%s route parity", (density) => {
   test("the dashboard shows the direct pages and the approvals badge survives switching areas", () => {
     state.pathname = "/org-a/dashboard";
     mount(ownerNav({ density, badges: { Approvals: 7 } }));
@@ -375,6 +458,7 @@ describe.each(["desktop", "drawer"] as const)("%s route parity", (density) => {
       screen.getByRole("link", { name: "Branches" }).getAttribute("href"),
     ).toBe("/org-a/settings/branches");
     fireEvent.keyDown(input, { key: "Escape" });
+    if (density === "short") fireEvent.click(screen.getByText("Finance & reports"));
     expect(
       screen
         .getByRole("link", { name: "Accounting" })
@@ -410,14 +494,18 @@ describe.each(["desktop", "drawer"] as const)("%s route parity", (density) => {
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(document.activeElement).toBe(input);
   });
-  test("a route opens its own area", () => {
+  test("a route opens its own area, or names it where the links would cover the page", () => {
     state.pathname = "/org-a/vehicles/123";
     mount(ownerNav({ density }));
+    if (density === "short") {
+      expect(screen.queryByRole("link", { name: "Vehicles" })).toBeNull();
+      fireEvent.click(screen.getByText("Inventory & sourcing"));
+    }
     expect(
       screen
         .getByRole("link", { name: "Vehicles" })
         .getAttribute("aria-current"),
-    ).toBe("page");
+    ).toBe("true");
     expect(screen.getByRole("link", { name: "Suppliers" })).toBeTruthy();
   });
   const members = [

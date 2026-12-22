@@ -1,5 +1,7 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
+import { cn } from "@/lib/utils";
 import { visibleNavGroups } from "@/lib/navigation";
 import Link from "next/link";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -11,8 +13,22 @@ import {
   PlanCard,
 } from "@/components/layout/NavSections";
 
+/** Too low for the longest area to open inside the bar. In rem, like the rows, so larger text counts too. */
+const shortWindow = () => window.matchMedia?.("(height < 40rem)");
+function onHeightChange(changed: () => void) {
+  const query = shortWindow();
+  query?.addEventListener("change", changed);
+  return () => query?.removeEventListener("change", changed);
+}
+
 export function Sidebar() {
   const { activeOrgId } = useOrg();
+  const short = useSyncExternalStore(
+    onHeightChange,
+    () => shortWindow()?.matches === true,
+    () => false,
+  );
+  const density = short ? "short" : "desktop";
 
   const myMembership = useQuery(
     api.memberships.getMyMembership,
@@ -35,8 +51,9 @@ export function Sidebar() {
   );
 
   return (
-    <aside className="hidden md:flex flex-col self-stretch w-64 shrink-0 warm-shell border-e bg-(--shell-panel)">
-      <div className="sticky top-0 flex h-dvh min-h-0 flex-col">
+    <aside className="hidden shell-bar:flex flex-col self-stretch w-64 shrink-0 warm-shell border-e bg-(--shell-panel)">
+      {/* Above the top bar (z-30), for the links an open area shows beside the bar. */}
+      <div className="sticky top-0 z-40 flex h-dvh min-h-0 flex-col">
         {/* 64px, the same height as the top bar, so the two borders line up. */}
         <div className="flex h-16 items-center px-5 border-b shrink-0">
           {home && activeOrgId ? (
@@ -51,22 +68,21 @@ export function Sidebar() {
           )}
         </div>
 
-        {/* The rows shrink to fit (see DENSITY in NavSections), so this only
-            moves on a window under about 640px high, and then without a bar. */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 [scrollbar-width:none]">
+        {/* No scroller: the rows give way to the height (DENSITY in NavSections). */}
+        <div className={cn("min-h-0 flex-1 px-3", short ? "py-1.5" : "py-3")}>
           <NavSections
             permissions={permissions}
             isOwner={isOwner}
-            density="desktop"
+            density={density}
             badges={{ Approvals: pendingCount }}
           />
         </div>
 
-        <div className="shrink-0 border-t px-3 py-1.5 empty:hidden">
+        <div className={cn("shrink-0 border-t px-3 empty:hidden", short ? "py-0.5" : "py-1.5")}>
           <PlanCard
             permissions={permissions}
             isOwner={isOwner}
-            density="desktop"
+            density={density}
           />
         </div>
       </div>
