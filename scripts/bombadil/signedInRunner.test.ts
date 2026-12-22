@@ -256,6 +256,7 @@ describe("runSignedIn", () => {
     expect(lines).toHaveLength(entry.violationDetails.length);
     expect(lines.join("\n")).toContain("dashboard");
     expect(lines.join("\n")).not.toContain(ORG);
+    expect(entry.carriedOverStates).toBe(0);
   });
 
   it("is CANNOT_RUN, never PASS, when the first state is the sign-in page", async () => {
