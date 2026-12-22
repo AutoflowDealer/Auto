@@ -172,6 +172,16 @@ async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: 
   return { waitingOn: WAITING_ON[code], since };
 }
 
+/** Whom a blocker waits on is secondary to the blocker: if it cannot be read, the blockers already read still stand. */
+async function waitingForOrDefault(ctx: QueryCtx, app: Doc<"financeApplications">, code: HandoverRefusalCode) {
+  try {
+    return await waitingFor(ctx, app, code);
+  } catch (error) {
+    console.error(error);
+    return { waitingOn: WAITING_ON[code], since: null };
+  }
+}
+
 /**
  * Whether cash is owed cannot be worked out on a deal that can be a cash deal. A recorded mode other than `CASH`, or a
  * financed sale plan, rules that out without reading anything.
@@ -198,7 +208,7 @@ async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, ro
       return { now, blockers };
     }
     const now: Now = blockers.length > 0
-      ? { ...step, kind: "WAIT", ...(await waitingFor(ctx, app, blockers[0])) }
+      ? { ...step, kind: "WAIT", ...(await waitingForOrDefault(ctx, app, blockers[0])) }
       : { ...step, kind: "DO" };
     return { now, blockers };
   } catch (error) {

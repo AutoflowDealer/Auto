@@ -93,6 +93,26 @@ test("a request whose terms changed waits on the customer, and a new one on the 
   }
 }, 30_000);
 
+test("a request with an unreadable date keeps the blocker, waits on the customer and is logged", async () => {
+  const d = await requestedBalance("s1206pendingnan");
+  await d.s.t.run(async (ctx) => {
+    const request = (await ctx.db.query("cashSaleBalanceApprovals").first())!;
+    await ctx.db.patch(request._id, { promisedDate: Number.NaN });
+  });
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const ids = { orgId: d.s.orgId, applicationId: d.s.applicationId };
+  try {
+    expect(await d.s.salesperson.as.query(api.dealPage.decision, { ...ids, asOfDay: "2026-12-22" }))
+      .toMatchObject({ now: ON_CUSTOMER, blockers: ["CASH_HANDOVER_BALANCE_UNAPPROVED"] });
+    expect(logged).toHaveBeenCalled();
+  } finally {
+    logged.mockRestore();
+  }
+  expect(await refusalDataOf(
+    d.s.salesperson.as.mutation(api.applications.registerVehicleHandover, { ...ids, economicsStamp: "v2|0" }),
+  )).toMatchObject({ code: "CASH_HANDOVER_BALANCE_UNAPPROVED" });
+}, 30_000);
+
 async function approvedBalance(tag: string) {
   const s = await seedCashApplicationDeal(tag, MODULES);
   const ids = { orgId: s.orgId, applicationId: s.applicationId };

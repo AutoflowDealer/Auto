@@ -11,6 +11,7 @@ import {
 import { finalizeThenTakeForwardBack, H, newApplication } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
 import { handoverFitnessRefusals, handoverMoneyRefusals } from "./domains/deal/handoverRefusals";
+import * as depositGuards from "./utils/depositRequestGuards";
 
 // Cancelling from the sale side is rate limited, and the limiter is a component this harness does not register.
 vi.mock("./rateLimit", () => ({
@@ -295,6 +296,25 @@ describe("when the wait began", () => {
       { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER", since: 1_000 });
     const reader = await addActor(d.t, d.orgId, ["view:sales"]);
     expect((await decide(d, reader.as))!.now).toEqual(GENERIC_WAIT);
+  });
+
+  test("a date that cannot be read is logged and leaves the blocker and its usual wait", async () => {
+    const d = await approvedDeal("sinceunreadable");
+    await addDepositRequest(d);
+    // Only the page's own read: the command's check calls it inside its module.
+    const broken = vi.spyOn(depositGuards, "pendingDepositRequestsForQuote")
+      .mockRejectedValue(new Error("index unavailable"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect((await decide(d))!).toMatchObject({
+        now: { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER", since: null },
+        blockers: ["DEPOSIT_REQUEST_WAITING"],
+      });
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      broken.mockRestore();
+      logged.mockRestore();
+    }
   });
 
   test("a wait with no recorded start says so", async () => {
