@@ -148,7 +148,9 @@ async function cashBalanceHandoverRefusal(
 ): Promise<HandoverRefusal | null> {
   const cashTerms = await applicationCashTerms(ctx, app);
   // Off with the pay-first rule itself (the same stand-down as the completion gate and the readiness check).
-  if (!CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED || cashTerms.kind !== "CASH" || cashTerms.balanceMinor <= 0) return null;
+  const owesCash =
+    CASH_SALE_FULL_PAYMENT_PILOT_REQUIRED && cashTerms.kind === "CASH" && cashTerms.balanceMinor > 0;
+  if (!owesCash) return null;
   const live = await findApprovedApproval(ctx, orgId, app._id);
   // While the balance switch is disabled an approval row covers nothing (the same rule as readiness and completion).
   const covered =
