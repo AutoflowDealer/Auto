@@ -14,7 +14,7 @@ import type { Page, TestInfo } from "@playwright/test";
 const PRIVATE_DIR = "E2E_PRIVATE_SIGN_IN_DIR";
 /** On top of the configured test time: start and stop of the private run. */
 export const CHILD_GRACE_MS = 20_000;
-/** The most each system command of a kill may take. */
+/** The most each system command of a kill may take; it is then stopped by a signal it cannot ignore. */
 export const KILL_COMMAND_MS = 5_000;
 /** How long to wait for a killed run to be gone before reporting without it. */
 export const CLOSE_WAIT_MS = 10_000;
@@ -99,9 +99,7 @@ async function runPrivately(testInfo: TestInfo, storagePath: string): Promise<St
     const exit = await runToEnd(args, childEnv(dir), budget && budget + CHILD_GRACE_MS);
     if (exit === "killed") return "timeout";
     if (exit === 0 && holdsSession(storagePath)) return undefined;
-    const reached = readFileSync(path.join(dir, "stage"), "utf8");
-    if (exit === 0) return "session-not-saved";
-    return Object.hasOwn(STAGES, reached) ? (reached as Stage) : "not-started";
+    return exit === 0 ? "session-not-saved" : reachedStage(dir);
   } finally {
     discard(dir);
   }
@@ -113,6 +111,16 @@ function discard(dir: string): void {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch {
     console.warn("The private sign-in folder could not be removed.");
+  }
+}
+
+/** An error of its own would name files or repeat their content, so there is none. */
+function reachedStage(dir: string): Stage {
+  try {
+    const reached = readFileSync(path.join(dir, "stage"), "utf8");
+    return Object.hasOwn(STAGES, reached) ? (reached as Stage) : "not-started";
+  } catch {
+    return "not-started";
   }
 }
 
@@ -178,7 +186,7 @@ export function runToEnd(
 export function killTree(pid: number): void {
   if (process.platform === "win32") {
     const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-    execFileSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", timeout: KILL_COMMAND_MS });
+    execFileSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", timeout: KILL_COMMAND_MS, killSignal: "SIGKILL" });
     return;
   }
   for (const target of [...descendants(pid), pid]) {
@@ -203,7 +211,7 @@ function descendants(pid: number): number[] {
             return [];
           }
         })
-    : execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: KILL_COMMAND_MS })
+    : execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", timeout: KILL_COMMAND_MS, killSignal: "SIGKILL" })
         .trim()
         .split("\n")
         .map((line) => line.trim().split(/\s+/).map(Number) as [number, number]);
@@ -212,8 +220,12 @@ function descendants(pid: number): number[] {
   return childrenOf(pid);
 }
 
-function holdsSession(storagePath: string): boolean {
-  if (!existsSync(storagePath)) return false;
-  const saved = JSON.parse(readFileSync(storagePath, "utf8")) as { cookies?: { name: string }[] };
-  return Boolean(saved.cookies?.some((cookie) => cookie.name.startsWith("__session")));
+/** A missing or broken file holds none. A parse error would repeat what the file says. */
+export function holdsSession(storagePath: string): boolean {
+  try {
+    const saved = JSON.parse(readFileSync(storagePath, "utf8")) as { cookies?: { name: string }[] };
+    return Boolean(saved.cookies?.some((cookie) => cookie.name.startsWith("__session")));
+  } catch {
+    return false;
+  }
 }

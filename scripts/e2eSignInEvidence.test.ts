@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,6 +10,7 @@ import {
   CLOSE_WAIT_MS,
   KILL_COMMAND_MS,
   childEnv,
+  holdsSession,
   isInside,
   killTree,
   runToEnd,
@@ -174,4 +175,23 @@ test("the private run keeps its temporary files, browser profile included, in it
 test("a slow kill and the wait after it stay inside the test's own margin", () => {
   // The child's limit uses one grace; the kill command and the bounded wait must fit in the other.
   expect(KILL_COMMAND_MS + CLOSE_WAIT_MS).toBeLessThan(CHILD_GRACE_MS);
+});
+
+test("a system command that does not end is stopped with a signal it cannot ignore", () => {
+  const source = readFileSync(path.join(repoRoot, "playwright/fixtures/privateSignIn.ts"), "utf8");
+  const calls = source.split("\n").filter((line) => line.includes("execFileSync(") && !line.includes("import"));
+  expect(calls).toHaveLength(2);
+  for (const call of calls) expect(call).toContain('timeout: KILL_COMMAND_MS, killSignal: "SIGKILL"');
+});
+
+test("a session file that cannot be read says nothing about its content", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "session-file-"));
+  try {
+    const file = path.join(dir, "user.json");
+    writeFileSync(file, '{"cookies":[{"name":"__session","value":made-up-value');
+    expect(holdsSession(file)).toBe(false);
+    expect(holdsSession(path.join(dir, "absent.json"))).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
