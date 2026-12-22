@@ -29,7 +29,8 @@ const READABLE = /\.[cm]?[jt]s$/;
  * container path that the same workflow mounts from scripts/.
  */
 function unfollowedStarts(workflow: string): string[] {
-  const text = withoutComments(workflow);
+  // A step's or job's display name runs nothing, whatever words it holds.
+  const text = withoutComments(workflow).replace(/^\s*(?:-\s+)?name:.*$/gm, "");
   const followed = (argument: string) =>
     /^(?:trusted\/)?scripts\//.test(argument) || argument === "-e" || argument.startsWith("/app/node_modules/") ||
     (argument.startsWith("/audit/") && new RegExp(`scripts/[\\w./-]+:${argument.replaceAll(".", "\\.")}\\b`).test(text));
@@ -166,6 +167,11 @@ describe("release path census", () => {
       expect.stringMatching(/^scripts\/releaseChild\.sh:/),
       expect.stringMatching(/^scripts\/releaseSample\.sh:/),
     ]);
+  });
+
+  test("the name of a step is not a start, and does not hide the step's own command", () => {
+    expect(unfollowedStarts("- name: Verify source inputs\n  run: node scripts/sample.mjs")).toEqual([]);
+    expect(unfollowedStarts("- name: Verify source inputs\n  run: node sample.mjs")).toEqual(["node sample.mjs"]);
   });
 
   test("a script in a workflow comment is not a start", () => {

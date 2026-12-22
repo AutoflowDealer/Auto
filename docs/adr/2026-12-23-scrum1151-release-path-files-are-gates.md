@@ -27,7 +27,8 @@ a path under `scripts/`, a workflow command run by a relative path, and a file i
 JavaScript or TypeScript. These are checks of known forms, not a shell parser.
 
 The rule is by workflow file. The scripts that `trusted-accounting-rehearsal.yml` runs only for pull requests stay
-gate files, because they decide the required `rehearsal` check. A review proposed leaving them out, and we rejected it.
+gate files: they decide whether a pull request is rehearsed and against which dependency files. A review proposed
+leaving them out, and we rejected it.
 
 `scripts/contractSkew/` is listed file by file. Most of that directory is the pull-request skew check and its evidence
 baseline, which many ordinary pull requests renew.
