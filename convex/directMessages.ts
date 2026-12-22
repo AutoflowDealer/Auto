@@ -6,6 +6,8 @@ import { paginationOptsValidator } from "convex/server";
 import { requireTenantAuth, requireAuth } from "./utils/tenancy";
 import { Doc, Id } from "./_generated/dataModel";
 import { notifyUser } from "./utils/notifications";
+import { assertAttachableRecord, withReceipts, withVisibleRecords } from "./utils/messageView";
+import { messageRecordValidator } from "./schema/internalMessaging.schema";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -176,45 +178,9 @@ export const listMessages = query({
       }),
     );
 
-    const otherStates = memberInfoAndStates.filter(
-      (s) => s.userId !== user._id,
-    );
+    const visible = await withVisibleRecords(ctx, conv.orgId, messagesWithSenders);
 
-    // Compute per-message status + seenBy list (for group read-receipt avatars)
-    const messagesWithStatus = messagesWithSenders.map((msg) => {
-      if (msg.senderId !== user._id)
-        return {
-          ...msg,
-          status: "received" as const,
-          seenBy: [] as {
-            userId: Id<"users">;
-            name: string;
-            imageUrl?: string;
-          }[],
-        };
-
-      const msgTime = msg._creationTime;
-      const seenBy = otherStates
-        .filter((s) => s.lastReadAt >= msgTime)
-        .map((s) => ({ userId: s.userId, name: s.name, imageUrl: s.imageUrl }));
-      const deliveredBy = otherStates.filter(
-        (s) => s.lastDeliveredAt >= msgTime,
-      );
-
-      const allSeen =
-        otherStates.length > 0 && seenBy.length === otherStates.length;
-      const someDelivered = deliveredBy.length > 0;
-
-      const status = allSeen
-        ? ("seen" as const)
-        : someDelivered
-          ? ("delivered" as const)
-          : ("sent" as const);
-
-      return { ...msg, status, seenBy };
-    });
-
-    return { ...page, page: messagesWithStatus };
+    return { ...page, page: withReceipts(visible, user._id, memberInfoAndStates) };
   },
 });
 
@@ -432,6 +398,7 @@ export const sendMessage = mutation({
   args: {
     conversationId: v.id("dmConversations"),
     body: v.string(),
+    record: v.optional(messageRecordValidator),
   },
   handler: async (ctx, args) => {
     const user = await requireAuth(ctx);
@@ -442,11 +409,13 @@ export const sendMessage = mutation({
 
     const trimmed = args.body.trim();
     if (!trimmed) throw new Error("Message body cannot be empty.");
+    if (args.record) await assertAttachableRecord(ctx, conv.orgId, args.record);
 
     const msgId = await ctx.db.insert("dmMessages", {
       conversationId: args.conversationId,
       senderId: user._id,
       body: trimmed,
+      record: args.record,
     });
 
     const now = Date.now();
