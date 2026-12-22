@@ -275,6 +275,38 @@ describe("what a failure prints, in job logs that are public", () => {
     expect(error.message).toBe(`The product command organizations:listMine failed${shown}.`);
   });
 
+  test("a rate-limited attempt's status is not reported for a later attempt that got no response", async () => {
+    let attempts = 0;
+    const fetchImpl = (async () => {
+      if (attempts++ > 0) throw new TypeError("fetch failed: canary-target");
+      return new Response(JSON.stringify({ status: "error", errorMessage: "Rate limit exceeded. Try again in 1s" }), { status: 429 });
+    }) as typeof fetch;
+    const run = harness();
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, fetchImpl }));
+    expect(attempts).toBe(2);
+    expect(error.message).toBe("The product command organizations:listMine failed.");
+  });
+
+  test("a token request that gets no response reports no status", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      if (calls++ > 0) throw new TypeError("fetch failed: canary-target");
+      return new Response('{"id":"sess_abcdefgh12345678"}');
+    }) as typeof fetch;
+    const run = harness();
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, mintToken: undefined, fetchImpl }));
+    expect(error.message).toBe("The token mint failed.");
+  });
+
+  test("an identity lookup error that only quotes the server reports no status", async () => {
+    const run = harness();
+    const resolveId = async () => {
+      throw new SyntaxError('Unexpected token, "canary-token (HTTP 418)" is not valid JSON');
+    };
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, resolveId }));
+    expect(error.message).toBe("The identity lookup of the primary seat failed.");
+  });
+
   test.each<[string, number]>([["the session", 0], ["the token", 1]])(
     "a Clerk refusal of %s keeps only its status", async (_label, succeeded) => {
       let calls = 0;

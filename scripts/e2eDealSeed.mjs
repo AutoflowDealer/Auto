@@ -45,14 +45,15 @@ const TRIAL_BALANCE = {
 };
 
 /**
+ * The job log is public and `actual` is whatever the backend returned, so a mismatch prints the
+ * check's label and no value.
  * @param {unknown} actual
  * @param {unknown} expected
- * @param {string} what
+ * @param {string} what our own fixed label, never text read from the backend
  */
 function expectEqual(actual, expected, what) {
-  const shown = (/** @type {unknown} */ value) => JSON.stringify(value) ?? "undefined";
-  if (shown(actual) !== shown(expected)) {
-    throw new SeedError(`${what}: expected ${shown(expected)}, got ${shown(actual)}`);
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new SeedError(`${what} is not as expected`);
   }
 }
 
@@ -212,14 +213,14 @@ async function assertLedger(primary, orgId, keyOf, expected) {
   const entries = await primary("query", "accountingLedger:listJournalEntries", {
     orgId, paginationOpts: { numItems: 100, cursor: null },
   });
-  expectEqual(entries.isDone, true, "journal entry listing is complete");
+  expectEqual(entries.isDone, true, "journal entry listing completeness");
   expectEqual(sorted(entries.page.map((/** @type {{_id: string}} */ row) => row._id)), sorted(journalIds), "journal entries");
 }
 
 /** @param {Caller} primary @param {string} orgId @param {Map<string, string>} keyOf @param {number} toDate */
 async function assertTrialBalance(primary, orgId, keyOf, toDate) {
   const report = await primary("query", "accountingReports:trialBalance", { orgId, toDate });
-  expectEqual(report.isBalanced, true, "trial balance is balanced");
+  expectEqual(report.isBalanced, true, "trial balance balanced flag");
   expectEqual(report.totalDebits, 94_850_000, "trial balance total debits");
   expectEqual(report.totalCredits, 94_850_000, "trial balance total credits");
   expectEqual(
@@ -332,13 +333,14 @@ export async function seedE2EDeals({ primary, approver, orgId, now }) {
   await assertInvoices(primary, orgId, cash, financed);
 
   const started = utcMonth(startedAt);
-  expectEqual(utcMonth(now()).start, started.start, "UTC accounting month changed during the run");
+  expectEqual(utcMonth(now()).start, started.start, "UTC accounting month at the end of the run");
   return {
     orgId,
     cash: { saleId: cash.saleId, path: `/${orgId}/sales/${cash.saleId}/deal` },
     financed: {
       applicationId: financed.applicationId, saleId: financed.saleId,
-      path: `/${orgId}/applications/${financed.applicationId}/deal`,
+      // The sale's page: a finalized application's own page only redirects here.
+      path: `/${orgId}/sales/${financed.saleId}/deal`,
     },
     confirmed: {
       currency: "JOD",
@@ -404,6 +406,8 @@ function watchStatus(fetchImpl) {
   let status;
   return {
     fetch: /** @type {typeof fetch} */ (async (input, init) => {
+      // An attempt that gets no response has no status, whatever the one before it got.
+      status = undefined;
       const response = await fetchImpl(input, init);
       status = response.ok ? undefined : response.status;
       return response;
@@ -413,12 +417,14 @@ function watchStatus(fetchImpl) {
 }
 
 /**
- * The user lookup takes no fetch seam. Its refusal is our own fixed text around the status and
- * quotes nothing the server said.
+ * The user lookup takes no fetch seam. The status is read only from its own refusal, which quotes
+ * nothing the server said; another error (a reply that is not JSON) can quote the server.
  * @param {unknown} error
  */
 const lookupStatus = (error) => ({
-  status: /\(HTTP (\d{3})\)/.exec(error instanceof Error ? error.message : "")?.[1],
+  status: /^Clerk rejected the user lookup for [^\n]* \(HTTP (\d{3})\)\./.exec(
+    error instanceof Error ? error.message : "",
+  )?.[1],
 });
 
 /** Everything a local run needs. Only the NAMES of the missing ones are ever printed. */

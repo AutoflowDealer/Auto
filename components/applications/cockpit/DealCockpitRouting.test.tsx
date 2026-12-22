@@ -69,6 +69,8 @@ const { queryResults, replace } = stubs;
 
 import { DealCockpit } from "./DealCockpit";
 import { SaleDealCockpit } from "./SaleDealCockpit";
+import { readDealFacts } from "../../../scripts/bombadil/signedInRules";
+import { parseDeals } from "../../../scripts/bombadil/signedInVerdict.mjs";
 
 const ORG = "org1" as Id<"organizations">;
 const SALE = "sale1" as Id<"sales">;
@@ -295,6 +297,48 @@ describe("the application URL hands a finalized deal to the sale", () => {
 
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getAllByText("ProfitEstimatedAwaitingSettlement").length).toBeGreaterThan(0);
+  });
+
+  /**
+   * SCRUM-1178: the signed-in explorer starts on the page the deal seed wrote and
+   * reads these facts off it. The seed finalizes its financed deal, so only the
+   * sale page of that deal ever loads.
+   */
+  describe("the seeded financed deal", () => {
+    const seededPath = `/${ORG}/sales/${SALE}/deal`;
+
+    function finalizedDeal() {
+      queryResults.set("sales:dealCockpit", cashDeal({ financingApplicationId: APP, money: null }));
+      queryResults.set("dealWorkspace:financedDealCockpit", financedDeal({ saleId: SALE, canonicalSaleId: SALE }));
+      queryResults.set("dealOverview:financedDealOverview", financedOverview());
+    }
+
+    test("the application URL never loads the deal and redirects to the sale page", () => {
+      finalizedDeal();
+      render(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+      expect(readDealFacts(document)).toEqual({ loaded: false, netProfitFigures: 0 });
+      expect(replace).toHaveBeenCalledWith(seededPath);
+    });
+
+    test("the page the explorer accepts from the deals file loads with a net profit figure", () => {
+      finalizedDeal();
+      const deals = parseDeals(
+        JSON.stringify({
+          orgId: ORG,
+          cash: { saleId: "cash1", path: `/${ORG}/sales/cash1/deal` },
+          financed: { applicationId: APP, saleId: SALE, path: seededPath },
+        }),
+        ORG,
+      );
+      expect(deals).toHaveProperty("financed", seededPath);
+
+      render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
+
+      const facts = readDealFacts(document);
+      expect(facts.loaded).toBe(true);
+      expect(facts.netProfitFigures).toBeGreaterThan(0);
+    });
   });
 
   test("a deal still loading is not redirected on absent evidence", () => {

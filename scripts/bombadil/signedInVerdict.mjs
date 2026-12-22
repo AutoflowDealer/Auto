@@ -9,7 +9,6 @@ import {
   entryPointsFor,
   exactRouteOf,
   expectsNetProfitFigure,
-  isDealWorkspacePath,
   isSignedInRole,
   roleHolds,
   roleMayOpen,
@@ -99,14 +98,18 @@ export function parseSeatClerkId(text) {
   };
 }
 
-// Which section of the app each seeded deal's page lives under.
-const DEAL_SECTIONS = { cash: "sales", financed: "applications" };
-
-/** Whether `value` is exactly /{orgId}/{section}/{id}/deal, with nothing added. */
-function isSeededDealPage(value, orgId, section) {
-  if (typeof value !== "string" || !isDealWorkspacePath(value, orgId)) return false;
-  const id = value.split("/")[3] ?? "";
-  return /^[A-Za-z0-9_-]+$/.test(id) && value === `/${orgId}/${section}/${id}/deal`;
+/**
+ * Whether the deal names a sale and its page is exactly that sale's deal page.
+ * Both seeded deals are completed sales: a finalized application's own page only
+ * redirects there.
+ */
+function isSeededSalePage(deal, orgId) {
+  const saleId = deal?.saleId;
+  return (
+    typeof saleId === "string" &&
+    /^[A-Za-z0-9_-]+$/.test(saleId) &&
+    deal.path === `/${orgId}/sales/${saleId}/deal`
+  );
 }
 
 /**
@@ -126,11 +129,13 @@ export function parseDeals(text, orgId) {
   }
   const pages = {};
   for (const kind of DEAL_KINDS) {
-    const page = data[kind]?.path;
-    if (!isSeededDealPage(page, orgId, DEAL_SECTIONS[kind])) {
-      return { error: `deals file has no ${DEAL_SECTIONS[kind]} deal page for the ${kind} deal` };
+    if (!isSeededSalePage(data[kind], orgId)) {
+      return { error: `deals file has no sale deal page for the ${kind} deal` };
     }
-    pages[kind] = page;
+    pages[kind] = data[kind].path;
+  }
+  if (pages.cash === pages.financed) {
+    return { error: "deals file names one sale for both deals" };
   }
   return pages;
 }

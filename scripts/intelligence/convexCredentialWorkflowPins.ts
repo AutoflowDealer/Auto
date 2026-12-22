@@ -208,7 +208,8 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // SCRUM-1178: one more step on the runner-local backend, after the bootstrap, that seeds
   // one cash and one financed deal (scripts/e2eDealSeed.mjs) with the bootstrap step's own
   // env. It adds no secret, trigger, grant or checkout. Its output and ids file stay on the
-  // runner; only its own fixed-prefix last error line is printed. The explorer step gains
+  // runner; only its own fixed-prefix last error line is printed. That line names the failed
+  // stage or check and prints no value the backend returned. The explorer step gains
   // --deals and an 8m limit.
   // Previous pin ff60eba9f457c361b830c723addfceb8b4592553ec01ebe6b83455455f00bf9c.
   "bombadil-explorer-signed-in.yml":

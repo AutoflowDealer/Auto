@@ -487,7 +487,7 @@ describe("entry points, required screens and coverage", () => {
 
 // SCRUM-1178: the two seeded deals are where a run starts.
 describe("entryPointsFor with the seeded deals", () => {
-  const deals = { cash: `/${ORG}/sales/c1/deal`, financed: `/${ORG}/applications/f1/deal` };
+  const deals = { cash: `/${ORG}/sales/c1/deal`, financed: `/${ORG}/sales/f1/deal` };
 
   it.each(["OWNER", "MANAGER", "SALES", "ACCOUNTANT", "SENIOR_ACCOUNTANT"] as const)(
     "puts both deal pages first for %s and leaves the other entries as they were",

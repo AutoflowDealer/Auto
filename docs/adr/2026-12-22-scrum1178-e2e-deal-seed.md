@@ -8,7 +8,7 @@ Status: Proposed. [SCRUM-1178](https://autoflowdealer.atlassian.net/browse/SCRUM
 
 ## Decision
 
-Add a separate, opt-in script, `scripts/e2eDealSeed.mjs`. It creates one CASH deal and one FINANCED deal by calling the same public Convex commands the product calls, as the two seeded E2E people, and writes their ids to a JSON file. Nothing is added under `convex/` except a test.
+Add a separate, opt-in script, `scripts/e2eDealSeed.mjs`. It creates one CASH deal and one FINANCED deal by calling the same public Convex commands the product calls, as the two seeded E2E people, and writes their ids and page addresses to a JSON file. Both pages are sale pages (`/<org>/sales/<sale>/deal`): the financed deal is finalized, and its application page only redirects there. Nothing is added under `convex/` except a test.
 
 **Invariant.** Every economic row of a seeded deal is written by a public product command, run as an authenticated member with that command's own permission, separation-of-duties, idempotency and posting rules. The seed reports success only after the public accounting and deal queries return the literal expected figures. It can run only against the disposable runner-local backend.
 
@@ -55,7 +55,7 @@ The seed runs once per fresh backend. It refuses if the organization already hol
 
 It opens the current UTC month if no accounting period is open, and fails if the month changes while it runs.
 
-Because the job logs are public, a failure prints only the seed's own messages: the stage, the command path and any HTTP status or exit code for a Clerk, bootstrap assertion or product command failure, the expected and actual fixture figures and ids for a read-back mismatch, and `unexpected error` for anything else. An environment failure names the missing variables, never their values. An identity lookup failure names the seat. The HTTP status comes from the response, not from text the server sent. An unexpected currency is not printed.
+Because the job logs are public, a failure prints only the seed's own messages: the stage, the command path and any HTTP status or exit code for a Clerk, bootstrap assertion or product command failure, the fixed label of the check for a read-back mismatch (no value, expected or actual, because the actual one is whatever the backend returned), and `unexpected error` for anything else. An environment failure names the missing variables, never their values. An identity lookup failure names the seat. The HTTP status comes from the response, not from text the server sent. An unexpected currency is not printed.
 
 ## Consequences
 

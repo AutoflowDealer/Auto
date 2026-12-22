@@ -43,7 +43,7 @@ const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => 
 });
 const DEAL_PAGES = {
   cash: `/${ORG}/sales/cash1/deal`,
-  financed: `/${ORG}/applications/fin1/deal`,
+  financed: `/${ORG}/sales/s2/deal`,
 };
 /** A seeded deal's own entry. It adds nothing to the run totals the older tests count. */
 const dealEntry = (kind: "cash" | "financed") =>
@@ -74,7 +74,7 @@ describe("decideSignedInVerdict", () => {
     expect(v.verdict).toBe("PASS");
     expect(v.role).toBe("OWNER");
     // The two seeded deal pages are reached routes too.
-    expect(v.reachedRoutes).toEqual(["accounting", "applications", "deals", "sales"]);
+    expect(v.reachedRoutes).toEqual(["accounting", "deals", "sales"]);
     expect(v.reason).toContain("loaded deal workspace states 10");
   });
 
@@ -527,8 +527,10 @@ describe("the seeded deal entries", () => {
 });
 
 describe("parseDeals", () => {
+  const cash = { saleId: "cash1", path: DEAL_PAGES.cash };
   const file = (over: Record<string, unknown> = {}) =>
-    JSON.stringify({ orgId: ORG, cash: { path: DEAL_PAGES.cash }, financed: { path: DEAL_PAGES.financed }, ...over });
+    JSON.stringify({ orgId: ORG, cash, financed: { saleId: "s2", path: DEAL_PAGES.financed }, ...over });
+  const cashAt = (saleId: unknown, path: unknown) => file({ cash: { saleId, path } });
 
   it("returns the two deal pages of the attested organisation", () => {
     expect(parseDeals(file(), ORG)).toEqual(DEAL_PAGES);
@@ -539,15 +541,20 @@ describe("parseDeals", () => {
     ["null", "null"],
     ["another organisation", file({ orgId: "other" })],
     ["no financed deal", file({ financed: undefined })],
-    ["a non-string path", file({ cash: { path: 5 } })],
-    ["a full address", file({ cash: { path: `http://evil.test/${ORG}/sales/a/deal` } })],
-    ["a protocol-relative address", file({ cash: { path: `//${ORG}/sales/a/deal` } })],
-    ["a trailing slash", file({ cash: { path: `${DEAL_PAGES.cash}/` } })],
-    ["a query", file({ cash: { path: `${DEAL_PAGES.cash}?__session=x` } })],
-    ["a dot segment", file({ cash: { path: `/${ORG}/sales/../deal` } })],
-    ["a list page", file({ cash: { path: `/${ORG}/sales` } })],
-    ["another organisation's page", file({ cash: { path: "/other/sales/a/deal" } })],
-    ["the wrong section", file({ financed: { path: DEAL_PAGES.cash } })],
+    ["a non-string path", cashAt("cash1", 5)],
+    ["a full address", cashAt("a", `http://evil.test/${ORG}/sales/a/deal`)],
+    ["a protocol-relative address", cashAt("a", `//${ORG}/sales/a/deal`)],
+    ["a trailing slash", cashAt("cash1", `${DEAL_PAGES.cash}/`)],
+    ["a query", cashAt("cash1", `${DEAL_PAGES.cash}?__session=x`)],
+    ["a dot segment", cashAt("..", `/${ORG}/sales/../deal`)],
+    ["a list page", cashAt("cash1", `/${ORG}/sales`)],
+    ["another organisation's page", cashAt("a", "/other/sales/a/deal")],
+    ["an application page", cashAt("a", `/${ORG}/applications/a/deal`)],
+    ["a page of another sale than its own", cashAt("cash1", `/${ORG}/sales/other/deal`)],
+    ["no sale id", file({ cash: { path: DEAL_PAGES.cash } })],
+    ["a sale id that is not a string", cashAt(["cash1"], DEAL_PAGES.cash)],
+    ["a sale id with a slash", cashAt("a/b", `/${ORG}/sales/a/b/deal`)],
+    ["one sale for both deals", file({ financed: cash })],
   ])("refuses %s, without repeating the file", (_name, text) => {
     const parsed = parseDeals(text, ORG);
     expect(parsed).toHaveProperty("error");

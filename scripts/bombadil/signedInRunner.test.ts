@@ -165,7 +165,8 @@ const stateLine = (
   });
 const DEALS = {
   cash: `/${ORG}/sales/cash1/deal`,
-  financed: `/${ORG}/applications/fin1/deal`,
+  // The seed finalizes the financed deal, so its page is the sale's page.
+  financed: `/${ORG}/sales/s2/deal`,
 };
 const dealsFile = JSON.stringify({
   orgId: ORG,
@@ -513,7 +514,9 @@ describe("runSignedIn on the seeded deals", () => {
     ["of another organisation", withDeals({ orgId: "other" }), "another organisation"],
     ["without the cash deal", withDeals({ cash: undefined }), "cash deal"],
     ["with a foreign deal page", withDeals({ financed: { path: "/other/applications/f/deal" } }), "financed deal"],
-    ["with a cash deal under applications", withDeals({ cash: { path: DEALS.financed } }), "cash deal"],
+    ["with the financed deal under applications", withDeals({ financed: { saleId: "s2", path: `/${ORG}/applications/fin1/deal` } }), "financed deal"],
+    ["with a cash path naming another sale", withDeals({ cash: { saleId: "cash1", path: DEALS.financed } }), "cash deal"],
+    ["with one sale for both deals", withDeals({ financed: { saleId: "cash1", path: DEALS.cash } }), "one sale for both"],
   ])("is CANNOT_RUN for every role when the deals file is %s", async (_name, deals, reason) => {
     const roles: [string[], Parameters<typeof rig>[0]][] = [
       [ARGS, {}],
@@ -543,6 +546,27 @@ describe("runSignedIn on the seeded deals", () => {
     expect(result.verdict).toBe("CANNOT_RUN");
     expect(result.reason).toContain("deal-financed: its deal page was never seen loaded");
     expect(result.reason).not.toContain("deal-cash:");
+  });
+
+  // What the product does with a finalized application: a loader on the application
+  // URL (DealCockpitRouting.test.tsx), then the sale URL with the loaded deal.
+  const loader = Array.from({ length: 40 }, () =>
+    stateLine(`${BASE}/${ORG}/applications/fin1/deal`, [], false, { loaded: false, netProfitFigures: 0 }),
+  ).join("\n");
+
+  it("counts the sale page the application URL redirects to as the financed deal", async () => {
+    const r = rig({
+      dump: (slug) => (slug === "deal-financed" ? `${loader}\n${goodDump(slug)}` : goodDump(slug)),
+    });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("PASS");
+  });
+
+  it("does not count the loader on the application URL as the financed deal", async () => {
+    const r = rig({ dump: (slug) => (slug === "deal-financed" ? loader : goodDump(slug)) });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("CANNOT_RUN");
+    expect(result.reason).toContain("deal-financed: its deal page was never seen loaded");
   });
 
   it("gives RECEPTION no deal entry", async () => {

@@ -111,7 +111,8 @@ SENIOR_ACCOUNTANT). Spec: `signed-in-surface.spec.ts`. Rules: `scripts/bombadil/
 `.github/workflows/bombadil-explorer-signed-in.yml` (nightly and manual, main only; one job per role; advisory).
 
 The seeded deals (SCRUM-1178). After the bootstrap, `scripts/e2eDealSeed.mjs` makes one cash and one financed deal and
-writes their page addresses to a file on the runner. The runner takes that file as `--deals`. If it is missing, broken
+writes their page addresses to a file on the runner. Both are sale pages: the financed deal is finalized, and its
+application page only redirects to the sale. The runner takes that file as `--deals`. If it is missing, broken
 or belongs to another organisation, every role is CANNOT_RUN. There is no run without the deals.
 
 There is no push trigger yet. The workflow runs on main only, so the first run with the seeded deals is after this
