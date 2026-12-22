@@ -48,6 +48,7 @@ import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab
 import { VehicleMarketingTab } from "@/components/vehicles/VehicleMarketingTab";
 import { EmptyState } from "@/components/ui/empty-state";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import { isChosenMethod } from "@/components/payments/paymentMethod";
@@ -85,6 +86,7 @@ export function VehicleDetailsDialog({
   const canEditVehicles = !permissionsLoading && hasPermission(PERMISSIONS.EDIT_VEHICLES);
   const canViewCustomers = !permissionsLoading && hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const canCreateVehicles = !permissionsLoading && hasPermission(PERMISSIONS.CREATE_VEHICLES);
+  const canUseMarketing = useVehicleMarketingAccess(open);
   // Correcting a posted cost returns the cost, so it needs both permissions (SCRUM-650).
   const canCorrectCost =
     !permissionsLoading &&
@@ -480,7 +482,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {(!permissionsLoading && hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO)) && (
+              {canUseMarketing && (
                 <button
                   type="button"
                   aria-current={activeGroup === "marketing" ? "page" : undefined}
@@ -1229,10 +1231,13 @@ export function VehicleDetailsDialog({
                 )}
               </div>
             </section>
-            <section hidden={activeGroup !== "marketing"} className="m-0 rounded-lg border p-4 focus-visible:outline-none">
-              <h2 className="text-base font-semibold mb-4">{t("Marketing")}</h2>
-              <VehicleMarketingTab vehicleId={vehicle._id} />
-            </section>
+            {/* A hidden section still mounts its children and runs their queries. */}
+            {canUseMarketing && (
+              <section hidden={activeGroup !== "marketing"} className="m-0 rounded-lg border p-4 focus-visible:outline-none">
+                <h2 className="text-base font-semibold mb-4">{t("Marketing")}</h2>
+                <VehicleMarketingTab vehicleId={vehicle._id} />
+              </section>
+            )}
           </div>
         </div>
       </DialogContent>
