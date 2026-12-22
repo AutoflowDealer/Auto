@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/applications/cockpit/DealForwardSetOffSection.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/applications/cockpit/DealForwardSetOffSection.tsx",
+      "callSiteId": "components/applications/cockpit/DealForwardSetOffSection.tsx:100:19",
+      "functionId": "financeCompanyForwardSetOff:requestFinanceCompanyForwardSetOff",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the forward set-off request (DealForwardSetOffSection.tsx:100): the key is minted by useCommandIdentity (line 70), a bounded non-empty string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends commandId.for(intent with applicationId, forwardDueMinor, adviceReference, reason): string; source hooks/useCommandIdentity.ts:75; v.string(); free text in the intent only affects the prefix, cut at 160 characters with lone surrogates removed, so the key stays a valid string.; evidence-blobs [[\"components/applications/cockpit/DealForwardSetOffSection.tsx\",\"b1baced9cb776bc6e696d0a0963d5543588aa899\"],[\"convex/financeCompanyForwardSetOff.ts\",\"a510e467c9c4f9da09e5ba3a862a0448cb886f8a\"]]"
+    }
+  ]
+}

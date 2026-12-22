@@ -10,6 +10,7 @@
 import { act, fireEvent, render } from "@testing-library/react-native";
 import { Alert } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import { launchImageLibraryAsync } from "expo-image-picker";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 
 jest.mock("convex/react", () => ({
@@ -19,6 +20,7 @@ jest.mock("convex/react", () => ({
 }));
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
 jest.mock("expo-image-picker", () => ({ launchImageLibraryAsync: jest.fn() }));
+jest.mock("../../../permissions/mediaPermissions", () => ({ ensurePhotoLibraryPermission: jest.fn().mockResolvedValue({ granted: true }) }));
 jest.mock("./moduleShared", () => {
   const actual = jest.requireActual("./moduleShared");
   return {
@@ -393,4 +395,44 @@ test("editing a SOURCED vehicle omits purchasePrice from the payload", async () 
   await save(view);
   expect(updateVehicle).toHaveBeenCalledTimes(1);
   expect(updateVehicle.mock.calls[0]![0]).not.toHaveProperty("purchasePrice");
+});
+
+/** SCRUM-711: an upload answer without a storage id must not reach the save. */
+describe("mobile vehicle photo upload", () => {
+  const originalFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = originalFetch; });
+
+  async function uploadThenSave(answer: unknown) {
+    (launchImageLibraryAsync as jest.Mock).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///tmp/car.jpg", mimeType: "image/jpeg", fileSize: 2048 }],
+    });
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({ blob: async () => ({ type: "image/jpeg", size: 2048 }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer }) as unknown as typeof fetch;
+    const view = await openWizard();
+    await fillBasics(view);
+    await fireEvent.press(view.getByText("Owned"));
+    await fireEvent.changeText(view.getByLabelText("Purchase price"), "15000");
+    await fireEvent.changeText(view.getByTestId("select-Payment method"), "BANK_TRANSFER");
+    await fireEvent.changeText(view.getByTestId("select-Bank account paid from"), "bank_1");
+    await next(view);
+    await act(async () => { await fireEvent.press(view.getByText("Add photos")); await settle(); });
+    await fireEvent.press(await view.findByRole("button", { name: "Save vehicle" }));
+    await settle();
+    expect(createVehicle).toHaveBeenCalledTimes(1);
+    return createVehicle.mock.calls[0]![0].imageIds;
+  }
+
+  test.each([
+    ["no storage id", {}],
+    ["a blank storage id", { storageId: " " }],
+  ])("adds no photo when the answer has %s", async (_name, answer) => {
+    expect(await uploadThenSave(answer)).toStrictEqual([]);
+  });
+
+  test("a successful upload is saved with the vehicle", async () => {
+    expect(await uploadThenSave({ storageId: "storage_1" })).toEqual(["storage_1"]);
+  });
 });

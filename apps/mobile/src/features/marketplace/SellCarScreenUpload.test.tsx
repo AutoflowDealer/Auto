@@ -143,6 +143,34 @@ describe("SellCarScreen photo upload", () => {
     expect(getByText("تعذّر رفع صورة واحدة. الرجاء إضافتها مرة أخرى.")).toBeTruthy();
   });
 
+  test.each([
+    ["no storage id", {}],
+    ["a blank storage id", { storageId: " " }],
+  ])("confirms nothing when the upload answer has %s", async (_name, answer) => {
+    const confirmUpload = jest.fn().mockResolvedValue({ url: "https://convex.test/stored.jpg" });
+    mockUseMutation.mockImplementation(
+      ((ref: unknown) =>
+        ref === api.marketplaceListings.confirmListingImageUpload
+          ? confirmUpload
+          : jest.fn().mockResolvedValue("https://convex.test/upload-slot")) as unknown as typeof useMutation,
+    );
+    (launchImageLibraryAsync as jest.Mock).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///tmp/car.jpg", mimeType: "image/jpeg", fileSize: 2048 }],
+    });
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({ blob: async () => ({ type: "image/jpeg", size: 2048 }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer }) as unknown as typeof fetch;
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const { getByText, findByText } = await renderScreen();
+    fireEvent.press(getByText("رفع صور"));
+
+    expect(await findByText("تعذّر رفع صورة واحدة. الرجاء إضافتها مرة أخرى.")).toBeTruthy();
+    expect(confirmUpload).not.toHaveBeenCalled();
+  });
+
   test("rejects a disallowed image type client-side, before requesting an upload slot", async () => {
     const generateUploadUrl = jest.fn();
     mockUseMutation.mockImplementation(
