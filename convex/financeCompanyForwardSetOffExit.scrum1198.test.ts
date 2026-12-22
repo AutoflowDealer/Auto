@@ -5,6 +5,8 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
+import { FINANCE_SET_OFF_MESSAGES } from "./utils/financeSetOffMessages";
+import { financeSetOffMessages } from "../lib/i18n/domains/sales/financeSetOff";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
 import { insertReceiptBank, refusalDataOf } from "../test-utils/financedDealFixture";
 import {
@@ -73,6 +75,14 @@ async function paidDealWithPendingRequest(tag: string) {
   await receiveFromFinanceCompany(d.s, d.applicationId, G);
   return { ...d, requestId };
 }
+
+describe("SCRUM-1198: the refusal the deal page shows", () => {
+  test("the dictionary carries the server's sentence and an Arabic one under the code", () => {
+    const key = `ServerError_${PENDING}` as const;
+    expect(financeSetOffMessages.en[key]).toBe(FINANCE_SET_OFF_MESSAGES.DEAL_EXIT_SET_OFF_PENDING);
+    expect(financeSetOffMessages.ar[key]).toMatch(/[\u0600-\u06FF]/);
+  });
+});
 
 describe("SCRUM-1198: cancelling a closed deal", () => {
   test("is refused while a set-off request is pending, writes nothing, and works once the request is withdrawn", async () => {
