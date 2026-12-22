@@ -2,8 +2,12 @@
  * Every refusal `registerVehicleHandover` makes from recorded state, in the order it makes them (SCRUM-1206). The
  * command takes the first entry and throws its error; a generator stops there, so a refused command reads nothing
  * further. A reader that keeps going gets the later entries, but a check that only makes sense once an earlier one
- * has passed is not run when that one refused. Only refusals are yielded: evidence that cannot be read is thrown, so
- * the command fails there as it always did and a reader knows the check was not answered.
+ * has passed is not run when that one refused.
+ *
+ * Only refusals are yielded. A first-payment balance that the command itself refuses by name is one of them, including
+ * too many deposits to count and a held amount that cannot be worked out: it is listed as FIRST_PAYMENT_CAPACITY,
+ * because its message tells the person to verify the balance. Every other check that cannot read its evidence is
+ * thrown, so the command fails there as it always did and a reader knows the check was not answered.
  *
  * The two groups are separate because the command checks the economics stamp between them, and the second is
  * meaningful only when the first is empty.

@@ -89,7 +89,7 @@ Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is re
 6. The new page, once 1 to 5 are deployed.
 
 The current page keeps its own rules until step 6. Old sales without an application keep their own page. Employee
-custody is not offered as an action; a deal with open custody still reports the blocker the command raises.
+custody is not offered as an action. A deal with open custody still reports the blocker the command raises.
 
 ## Changes to the approved screens
 
