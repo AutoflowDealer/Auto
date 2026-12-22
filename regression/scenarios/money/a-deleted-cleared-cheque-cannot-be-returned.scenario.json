@@ -1,0 +1,64 @@
+{
+  "id": "a-deleted-cleared-cheque-cannot-be-returned",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.returnClearedCheque",
+      "input": {
+        "cheque": "DELETED"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.returnClearedCheque",
+      "input": {
+        "cheque": "DELETED",
+        "idempotencyKey": "THAT_OF_AN_EARLIER_SUCCESS"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "CHEQUE_NOT_FOUND"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.outcome",
+      "value": "REPLAYED"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "refuses a deleted cheque, and still replays an earlier success"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum518-deleted-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "901dbe41caea2e5b758e60f74bf91fca02bf1f01abbfae7fc42fdc04a9249619"
+}

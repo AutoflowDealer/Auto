@@ -208,8 +208,12 @@ describe("roleNeverSeesForbiddenMoney rules", () => {
       readFileSync(path.resolve(process.cwd(), file), "utf8").replaceAll(/\s+/g, " ");
     const gate =
       /canSeeMoney = isSystemOwnerRole\(role\) \|\| role\.permissions\.includes\(PERMISSIONS\.VIEW_FINANCE\)/;
-    expect(squash("convex/domains/deal/cockpitProjection.ts")).toMatch(gate);
     expect(squash("convex/sales.ts")).toMatch(gate);
+    // The financed cockpit asks the shared helper, so the call AND the helper's body are both pinned.
+    expect(squash("convex/domains/deal/cockpitProjection.ts")).toContain("const canSeeMoney = canViewFinance(role);");
+    expect(squash("convex/utils/permissions.ts")).toContain(
+      "export function canViewFinance(role: RoleLike): boolean { return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE); }",
+    );
     // The overview exists only when the cockpit served money.
     expect(squash("convex/dealOverview.ts")).toContain(
       "if (cockpit.money !== null) {",
