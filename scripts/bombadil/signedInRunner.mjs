@@ -141,7 +141,11 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Opens `url` in the first page target over the DevTools protocol; resolves when it has loaded. */
+/**
+ * Opens `url` in the first page target over the DevTools protocol. Once it has
+ * loaded, clears the tab's history, so `back` cannot reach an earlier entry's
+ * pages; resolves when Chrome has answered the reset.
+ */
 async function cdpNavigate(debuggerUrl, url) {
   const response = await fetch(`${debuggerUrl}/json/list`, {
     signal: AbortSignal.timeout(DEBUGGER_FETCH_TIMEOUT_MS),
@@ -182,8 +186,15 @@ async function cdpNavigate(debuggerUrl, url) {
           reject(new Error(message.result.errorText));
         }
         if (message.method === "Page.loadEventFired") {
+          socket.send(JSON.stringify({ id: 3, method: "Page.resetNavigationHistory" }));
+        }
+        if (message.id === 3) {
           clearTimeout(timer);
-          resolve(undefined);
+          if (message.error) {
+            reject(new Error(`history reset failed: ${message.error.message}`));
+          } else {
+            resolve(undefined);
+          }
         }
       });
       socket.send(JSON.stringify({ id: 1, method: "Page.enable" }));
