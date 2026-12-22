@@ -143,11 +143,13 @@ export function useFinancedClosingReadiness({
   applicationId,
   deal,
   canViewApplications,
+  permissionsLoading,
 }: Readonly<{
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
   deal: Readonly<{ status: string }> | null | undefined;
   canViewApplications: boolean;
+  permissionsLoading: boolean;
 }>) {
   // The deal's automatic closing readiness (SCRUM-407) — the same evaluator
   // `finalizeDeal` re-runs, so the panel previews the server's verdict. Same
@@ -183,8 +185,9 @@ export function useFinancedClosingReadiness({
   // derivation until the deal is ready to close. The payment itself (which one to take
   // back, and that Cancel must wait) is answered either way (SCRUM-411 B1). Read
   // without throwing like the readiness above.
+  const asksPreFinalizeForward = canViewApplications && deal?.status === "APPROVED";
   const preFinalizeForward = usePreFinalizeForward(
-    canViewApplications && deal?.status === "APPROVED"
+    asksPreFinalizeForward
       ? { orgId, applicationId, planReady: finalizeAllowedByReadiness }
       : "skip",
   );
@@ -195,5 +198,7 @@ export function useFinancedClosingReadiness({
     finalizeReadinessHoldKey,
     finalizeAllowedByReadiness,
     preFinalizeForward,
+    // Not asked at all, as opposed to loading: `undefined` above will stay.
+    preFinalizeForwardSkipped: !permissionsLoading && !asksPreFinalizeForward,
   };
 }

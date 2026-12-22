@@ -106,6 +106,8 @@ export function DealPreRailNotices({
           stops the disbursement stage. */}
       {fcCheque && "chequePaymentRegistered" in deal && (
         <FcChequePanel
+          // Another deal starts the panel clean: no open dialog, typed text or late answer carries over.
+          key={deal.applicationId}
           canManage={canCorrectAdvice}
           canRegisterPayment={canRegisterPayment}
           needsCorrection={deal.chequeNeedsCorrection === true}

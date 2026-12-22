@@ -1233,7 +1233,7 @@ describe("SCRUM-447 finance-company cheque panel wiring in the cockpit", () => {
     expectedPaymentReRegistrable: false,
   };
 
-  test("an attest with no unattested cheque to write to stays open and reports, never a success", async () => {
+  test("an attest whose cheque is gone closes and says so, never a success", async () => {
     grantTheWholeTail();
     permissions.add(PERMISSIONS.MANAGE_FINANCE);
     queryResults.set(COCKPIT_QUERY, cockpit({ stages: stages("AFTER_HANDOVER"), ...FC_PANEL }));
@@ -1250,11 +1250,9 @@ describe("SCRUM-447 finance-company cheque panel wiring in the cockpit", () => {
       cockpit({ stages: stages("AFTER_HANDOVER"), ...FC_PANEL, unattestedChequeId: null })
     );
     view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("UnexpectedError");
-    expect(screen.getByLabelText("FcChequeFaceLabel")).toBeTruthy();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("DealDialogTargetChanged"));
+    expect(screen.queryByLabelText("FcChequeFaceLabel")).toBeNull();
     expect(mutationCalls.get("applications:attestChequeFace")).toBeUndefined();
     expect(toast.success).not.toHaveBeenCalled();
   });

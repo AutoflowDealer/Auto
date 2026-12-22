@@ -218,6 +218,7 @@ export function useDealExitActions({
 
   return {
     unwindBars,
+    unwindUnread: applicationStatus === "CLOSED" && unwindStatus === undefined,
     unwind,
     cancelHint,
     cancel: canCancel
