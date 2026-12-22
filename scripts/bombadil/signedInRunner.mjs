@@ -43,6 +43,7 @@ import {
   violatedNames,
   visitedPaths,
 } from "./trace.mjs";
+import { describeViolations } from "./violationDetail.mjs";
 import {
   BINARIES,
   MIN_STATES_PER_ENTRY,
@@ -378,11 +379,18 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       : 0,
     ...ownDealCounts(dump, opts.baseUrl, entry),
   };
-  // The job log of a public repository is public: exit code and counts only,
-  // never Bombadil's own output (it stays in run-<entry>.log on the runner).
+  const found = describeViolations(dump, { origin: opts.baseUrl, orgId });
+  result.violationDetails = found.details;
+  result.violationDetailsOmitted = found.omitted;
+  // The job log of a public repository is public: exit code, counts and the
+  // allow-listed details only, never Bombadil's own output (it stays in
+  // run-<entry>.log on the runner).
   deps.log(
     `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states (settled ${result.settledStates}), off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
   );
+  for (const detail of found.details) {
+    deps.log(`  ${entry.slug} violation detail: ${JSON.stringify(publishableVerdict(detail))}`);
+  }
   return result;
 }
 

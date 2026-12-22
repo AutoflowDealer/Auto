@@ -235,6 +235,29 @@ describe("runSignedIn", () => {
     expect(r.events.at(-1)).toBe("stop");
   });
 
+  it("publishes the detail of a violation in verdict.json and the job log", async () => {
+    const r = rig({
+      dump: (slug) =>
+        slug === "dashboard"
+          ? Array.from({ length: 40 }, () =>
+              stateLine(`${BASE}/${ORG}/sales`, ["noConsoleErrors"]),
+            ).join("\n")
+          : goodDump(slug),
+      exit: (slug) => (slug === "dashboard" ? 2 : 0),
+    });
+    const logged: string[] = [];
+    const { result } = await run(ARGS, { ...r.deps, log: (text: string) => logged.push(text) });
+    expect(result.violations).toEqual(["dashboard: noConsoleErrors"]);
+    const entry = JSON.parse(r.written["verdict.json"]).entries.find(
+      (e: { slug: string }) => e.slug === "dashboard",
+    );
+    expect(entry.violationDetails[0]).toMatchObject({ property: "noConsoleErrors", route: "/:org/sales" });
+    const lines = logged.filter((text) => text.includes("violation detail"));
+    expect(lines).toHaveLength(entry.violationDetails.length);
+    expect(lines.join("\n")).toContain("dashboard");
+    expect(lines.join("\n")).not.toContain(ORG);
+  });
+
   it("is CANNOT_RUN, never PASS, when the first state is the sign-in page", async () => {
     const r = rig({
       dump: () => Array.from({ length: 40 }, () => stateLine(`${BASE}/sign-in`)).join("\n"),

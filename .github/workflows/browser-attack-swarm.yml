@@ -127,6 +127,7 @@ jobs:
       head_sha: ${{ steps.plan.outputs.head_sha }}
       tested_sha: ${{ steps.provenance.outputs.tested_sha }}
       base_sha: ${{ steps.provenance.outputs.base_sha }}
+      base_dependencies: ${{ steps.provenance.outputs.base_dependencies }}
       pr_number: ${{ steps.plan.outputs.pr_number }}
       explorer_required: ${{ steps.explorer-scope.outputs.required }}
       sourced_required: ${{ steps.explorer-scope.outputs.sourced_required }}
@@ -218,6 +219,8 @@ jobs:
 
           echo "TESTED_SHA=$FETCHED_MERGE" >> "$GITHUB_ENV"
           echo "base_sha=$FIRST_PARENT" >> "$GITHUB_OUTPUT"
+          # Read from git here, where the history is: the staging step gets blob ids, not a checkout.
+          BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs
           echo "tested_sha=$FETCHED_MERGE" >> "$GITHUB_OUTPUT"
 
       - name: Mark trusted browser swarm pending on tested merge
@@ -724,12 +727,14 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base blob when only
+      # main has moved them.
       - name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_DEPENDENCIES: ${{ needs.prepare.outputs.base_dependencies }}
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -1372,13 +1377,15 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base blob when only
+      # main has moved them.
       - &runtime-stage
         name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_DEPENDENCIES: ${{ needs.prepare.outputs.base_dependencies }}
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -2033,12 +2040,14 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base blob when only
+      # main has moved them.
       - name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_DEPENDENCIES: ${{ needs.prepare.outputs.base_dependencies }}
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
