@@ -6,6 +6,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSignedIn } from "./signedInRunner.mjs";
+import { redactSensitive } from "./signedInVerdict.mjs";
 
 try {
   const root = path.resolve(
@@ -23,7 +24,7 @@ try {
 } catch (error) {
   // A crash is never a pass: no verdict was written, so say so and fail.
   console.error(
-    `bombadil verdict: CANNOT_RUN - the signed-in runner crashed: ${error?.stack ?? error}`,
+    `bombadil verdict: CANNOT_RUN - the signed-in runner crashed: ${redactSensitive(error?.stack ?? error)}`,
   );
   process.exitCode = 1;
 }

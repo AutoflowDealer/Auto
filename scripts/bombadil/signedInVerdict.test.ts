@@ -20,6 +20,7 @@ interface Verdict {
   role?: string;
   reachedRoutes?: string[];
   dealWorkspaceStates?: number;
+  notExercised?: string[];
 }
 const decide = (input: unknown) => decideUntyped(input as never) as Verdict;
 
@@ -273,6 +274,59 @@ describe("redactSensitive", () => {
   });
   it("leaves ordinary text alone", () => {
     expect(redactSensitive("Clicking <a> Reports")).toBe("Clicking <a> Reports");
+  });
+});
+
+// SCRUM-1177: the repository is public, so nothing a signed-in run publishes may
+// carry a session credential or a seat identity. All values here are fake.
+describe("redactSensitive on published text", () => {
+  it.each([
+    ["a suffixed dev browser cookie", "__clerk_db_jwt_AbC=dvb_123456789abcdef", "123456789abcdef"],
+    ["a suffixed session cookie", "__session_AbC=opaque12345", "opaque12345"],
+    ["a bare dev browser value in JSON", '"value":"dvb_123456789abcdef"', "123456789abcdef"],
+    ["a URL-encoded equals sign", "next=%2Fx%3F__session%3Dabcdef", "abcdef"],
+    ["an email address", "signed in as person@example.com today", "person@"],
+    ["a URL-encoded email address", "?email_address=person%40example.com", "person%40"],
+    ["a masked email address", "lookup for pe****@example.com failed", "@example.com"],
+  ])("removes %s", (_name, text, secret) => {
+    const out = redactSensitive(text);
+    expect(out).not.toContain(secret);
+    expect(out).toContain("REDACTED");
+  });
+
+  it.each([
+    "session_count=3 and __sessionStorage is empty",
+    "the dvb_ prefix marks a dev browser value",
+    "pnpm@11.13.0 and @antithesishq/bombadil",
+  ])("keeps %s readable", (text) => {
+    expect(redactSensitive(text)).toBe(text);
+  });
+});
+
+describe("notExercised", () => {
+  const listed = (role: string, paths: string[]) => {
+    const v = decide(healthy(role, paths));
+    expect(v.verdict, role).toBe("PASS");
+    for (const item of v.notExercised ?? []) expect(v.reason).toContain(item);
+    return (v.notExercised ?? []).join("\n");
+  };
+
+  it("says OWNER has no denied route, so the route guards were not exercised", () => {
+    expect(listed("OWNER", ["deals", "accounting"])).toContain("roleRespectsRouteGuards: ");
+    expect(listed("MANAGER", ["deals"])).not.toContain("roleRespectsRouteGuards");
+  });
+
+  it("says RECEPTION opens no deal, so the money rules were not exercised", () => {
+    const list = listed("RECEPTION", ["leads"]);
+    expect(list).toContain("roleNeverSeesForbiddenMoney: ");
+    expect(list).toContain("netProfitFigureOnlyForPermittedRoles: ");
+  });
+
+  it("says where the commissions rule had nothing to look at", () => {
+    const list = listed("MANAGER", ["deals"]);
+    expect(list).toContain("view:commissions");
+    expect(list).not.toContain("roleNeverSeesForbiddenMoney: ");
+    expect(list).not.toContain("netProfitFigureOnlyForPermittedRoles: ");
   });
 });
 

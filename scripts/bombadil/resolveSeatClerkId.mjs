@@ -6,6 +6,7 @@
 import { pathToFileURL } from "node:url";
 import { resolveClerkUserId } from "../e2ePreviewBootstrap.mjs";
 import { clerkFrontendOrigin } from "./signedInSafety.ts";
+import { redactSensitive } from "./signedInVerdict.mjs";
 
 /** The JSON text for the approver seat, or throws a message that names no secret. */
 export async function approverSeatClerkIdJson(env, resolve = resolveClerkUserId) {
@@ -25,7 +26,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     process.stdout.write(`${await approverSeatClerkIdJson(process.env)}\n`);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    // The job log is public: a lookup error names the seat's (masked) email.
+    console.error(redactSensitive(error instanceof Error ? error.message : String(error)));
     process.exit(1);
   }
 }

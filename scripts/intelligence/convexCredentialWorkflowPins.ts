@@ -203,6 +203,8 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // nightly, manual; no pull_request trigger). Only the sign-in step holds the E2E
   // seat credentials; the explorer step blanks the local admin key and holds no
   // secret; the session state file is deleted by an always() step and never uploaded.
+  // The repository is public: only verdict.json is uploaded, and output that can name
+  // or carry a seat session stays on the runner.
   "bombadil-explorer-signed-in.yml":
-    "2bf26fef0dafc104f0829f0766e3c35d4f55d7939d43748b5dc571f9ec720ff6",
+    "ff60eba9f457c361b830c723addfceb8b4592553ec01ebe6b83455455f00bf9c",
 };

@@ -398,14 +398,46 @@ describe("runSignedIn", () => {
     );
   });
 
-  it("writes redacted logs and a redacted trace copy", async () => {
-    const r = rig({
-      dump: (slug) => `${goodDump(slug)}\n{"x":"?__clerk_db_jwt=SECRET1"}`,
+  it("writes a redacted run log for the runner and no trace copy", async () => {
+    const r = rig({ dump: goodDump });
+    const spawn = r.deps.spawn;
+    r.deps.spawn = (bin, args, options) => ({
+      ...spawn(bin, args, options),
+      stderr: " __session_AbC=opaque12345",
     });
     await run(ARGS, r.deps);
-    const copy = r.written["trace-dashboard.redacted.jsonl"] ?? "";
-    expect(copy).toContain("REDACTED");
-    expect(copy).not.toContain("SECRET1");
+    expect(r.written["run-dashboard.log"]).toContain("REDACTED");
+    expect(r.written["run-dashboard.log"]).not.toContain("opaque12345");
+    expect(Object.keys(r.written).filter((name) => name.includes("redacted"))).toEqual([]);
+  });
+
+  it("prints exit codes and counts to the job log, never Bombadil's own output", async () => {
+    const r = rig({ dump: goodDump, exit: () => 1 });
+    const lines: string[] = [];
+    r.deps.log = (...args: unknown[]) => void lines.push(args.join(" "));
+    const spawn = r.deps.spawn;
+    r.deps.spawn = (bin, args, options) => ({
+      ...spawn(bin, args, options),
+      stderr: "\nRAW BOMBADIL LINE person@example.com",
+    });
+    await run(ARGS, r.deps);
+    const published = lines.join("\n");
+    expect(published).not.toContain("RAW BOMBADIL LINE");
+    expect(published).toContain("dashboard: exit 1, ");
+  });
+
+  it("keeps credentials and seat identity out of verdict.json and the verdict lines", async () => {
+    const r = rig({ dump: goodDump });
+    const lines: string[] = [];
+    r.deps.log = (...args: unknown[]) => void lines.push(args.join(" "));
+    r.deps.navigate = async () => {
+      throw new Error("no page for person@example.com at ?__session_AbC=opaque12345");
+    };
+    await run(ARGS, r.deps);
+    const published = `${r.written["verdict.json"]}\n${lines.join("\n")}`;
+    expect(published).toContain("could not open the entry page");
+    expect(published).not.toContain("person@");
+    expect(published).not.toContain("opaque12345");
   });
 });
 

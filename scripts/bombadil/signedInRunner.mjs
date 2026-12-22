@@ -25,6 +25,7 @@ import {
   decideSignedInVerdict,
   parseAttestation,
   parseSeatClerkId,
+  publishableVerdict,
   redactSensitive,
 } from "./signedInVerdict.mjs";
 import {
@@ -196,7 +197,8 @@ export const realSignedInDeps = {
   startBrowser: async ({ root, env, statePath, baseUrl, port, readyFile, logFile }) => {
     rmSync(readyFile, { force: true });
     // The host's output is redacted before it is written: Playwright error call
-    // logs can carry handshake URLs with __clerk_db_jwt, and browser.log is uploaded.
+    // logs can carry handshake URLs with __clerk_db_jwt. browser.log stays on
+    // the runner.
     const log = createRedactedLog(logFile, (file, text) =>
       writeFileSync(file, text, { mode: 0o600 }),
     );
@@ -294,11 +296,6 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       traceError = read.error?.message ?? `trace dump exited ${read.status}`;
     }
   }
-  // The raw .bin stays on the runner; only this redacted copy is meant to be uploaded.
-  deps.write(
-    path.join(opts.outDir, `trace-${entry.slug}.redacted.jsonl`),
-    redactSensitive(dump),
-  );
   const first = firstPage(dump);
   const result = {
     slug: entry.slug,
@@ -336,11 +333,10 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
         )
       : 0,
   };
-  if (result.exitCode !== 0) {
-    deps.log(log.split("\n").slice(-12).join("\n"));
-  }
+  // The job log of a public repository is public: exit code and counts only,
+  // never Bombadil's own output (it stays in run-<entry>.log on the runner).
   deps.log(
-    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states, off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}`,
+    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states, off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
   );
   return result;
 }
@@ -408,6 +404,11 @@ async function exploreEntries(deps, ctx, entryPoints, seconds) {
   return entries;
 }
 
+/** verdict.json and the job log lines of it are both public: redact them first. */
+function publish(deps, outDir, result) {
+  return finish(deps, outDir, publishableVerdict(result));
+}
+
 /**
  * The whole run for one role. `input` is { argv, env, platform, arch, root }.
  * @returns {Promise<{ result: object, exitCode: number }>}
@@ -420,9 +421,9 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
     new URL(opts.baseUrl); // throws on an unusable base URL
   } catch (error) {
     const outDir = env.BOMBADIL_OUT_DIR ?? DEFAULT_OUT_DIR;
-    return finish(deps, outDir, cannotRun(`bad arguments: ${error.message}`));
+    return publish(deps, outDir, cannotRun(`bad arguments: ${error.message}`));
   }
-  const refuse = (reason) => finish(deps, opts.outDir, cannotRun(reason));
+  const refuse = (reason) => publish(deps, opts.outDir, cannotRun(reason));
   if (!opts.role || !opts.attestation) {
     return refuse("bad arguments: --role and --attestation are required");
   }
@@ -439,7 +440,7 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
     minStates: opts.minStates,
   };
   const early = preflightRefusal(facts);
-  if (early) return finish(deps, opts.outDir, early);
+  if (early) return publish(deps, opts.outDir, early);
 
   const total = timeLimitSeconds(opts.timeLimit);
   if (!deps.exists(bin)) return refuse(`missing binary ${bin}`);
@@ -503,7 +504,7 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
       healthStatus: health,
       entries,
     });
-    return finish(deps, opts.outDir, verdict);
+    return publish(deps, opts.outDir, verdict);
   } catch (error) {
     // Whatever went wrong, the verdict is still written and it is CANNOT_RUN.
     return refuse(

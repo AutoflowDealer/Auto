@@ -111,7 +111,7 @@ SENIOR_ACCOUNTANT). Spec: `signed-in-surface.spec.ts`. Rules: `scripts/bombadil/
 `.github/workflows/bombadil-explorer-signed-in.yml` (nightly and manual, main only; one job per role; advisory). There
 is no push trigger yet: **deal-capable roles are CANNOT_RUN until a deal is seeded** (the E2E bootstrap seeds no
 vehicle, application or sale), so a push would spend six builds on a result known in advance. The push trigger returns
-once the SCRUM-1177 deal seed fixture lands (a separate backend-first PR).
+once the SCRUM-1178 deal seed fixture lands (a separate backend-first PR).
 
 How a role is set up. The job gives each role its own disposable local Convex backend, moves the approver seat to
 the role with `scripts/e2ePreviewBootstrap.mjs --set-role approver <ROLE>`, and attests the seat with
@@ -131,7 +131,8 @@ Run locally: only the pure rules and the runner logic (`pnpm exec vitest run scr
 cannot run on a developer machine (no Clerk secret, by design), so a real signed-in run happens in CI only.
 `pnpm bombadil:signed-in --role <ROLE> --attestation <file>` is the CI command.
 
-Properties (every one has a unit-tested rule in `signedInRules.ts`):
+Properties (the defaults are Bombadil's own and have no rule here; the origin rule is in `signedInSafety.ts`, the other
+rules in `signedInRules.ts` and `surfaceRules.ts`, all unit-tested):
 
 - Defaults, with no allowlist: `noUncaughtExceptions`, `noUnhandledPromiseRejections`, `noConsoleErrors`,
   `noHttpErrorCodes`.
@@ -160,7 +161,13 @@ Properties (every one has a unit-tested rule in `signedInRules.ts`):
   the runner compares it with the seat's Clerk id (`scripts/bombadil/resolveSeatClerkId.mjs`); the organisation alone is
   not enough because both seeded seats share it.
 - Every wait is bounded: Bombadil (time limit plus 90 s), the trace dump (60 s) and the debugger calls (10 s). A timeout
-  is CANNOT_RUN and `verdict.json` is still written. The browser host's log is redacted before it is written.
+  is CANNOT_RUN and `verdict.json` is still written.
+
+What is published. The repository is public, so the artifact and the job log are too. Only `verdict.json` is uploaded;
+every string in it is redacted and page paths carry no query or hash. Run logs, `browser.log`, the raw traces and the
+sign-in, seeding and app logs stay on the runner and go with it, so the job log shows exit codes and counts only; no
+redacted trace copy is written. `redactSensitive` is a deny list (session parameters with their Clerk suffixes, bearer
+tokens, JWTs, `dvb_` values, email addresses): defence in depth, not a licence to publish raw text.
 
 Two copies exist because a spec runs in a restricted runtime: `ROLE_PERMISSIONS` copies `DEFAULT_ROLE_TEMPLATES`
 (`signedInRules.test.ts` fails on drift) and `MONEY_RULES` ids are checked against the component sources. The route
@@ -180,6 +187,11 @@ guard table is imported, not copied, because that file has no imports.
   denial heading, a deal-capable role saw a loaded deal workspace (OWNER, ACCOUNTANT and SENIOR_ACCOUNTANT with a net
   profit figure in it), and nothing was violated. `dealWorkspaceStates` (deal URLs) is reported only; the verdict uses
   `dealLoadedStates` (the cockpit header rendered) and `netProfitFigureStates`.
+- `notExercised`: the properties this role's run could not evaluate by design, also appended to a PASS reason, so a PASS
+  does not cover them. OWNER has no denied route (`roleRespectsRouteGuards`); RECEPTION opens no deal (the money rules);
+  a role that holds every deal money permission has nothing forbidden to it; a role that may see the net profit figure
+  cannot break `netProfitFigureOnlyForPermittedRoles`; and the `view:commissions` rule currently has nothing to look at
+  for any role. It changes no verdict.
 
 Required screens, derived from the guard table: OWNER deals and accounting; MANAGER deals only (it holds no
 `view:finance`, so accounting is denied to it and is a probe); SALES sales or deals; RECEPTION leads; ACCOUNTANT and
@@ -198,7 +210,7 @@ One viewport (1024x768); no backend oracle.
 
 1. A deal page versus Sales & Profit report money check through a custom action.
 2. PR-time execution inside the trusted swarm.
-3. Seed a deal in the E2E bootstrap (separate backend-first PR, SCRUM-1177 deal seed fixture), open it directly as a
+3. Seed a deal in the E2E bootstrap (separate backend-first PR, SCRUM-1178 deal seed fixture), open it directly as a
    `deal-workspace` entry point, and restore the push trigger.
 4. Phone viewport and Arabic exploration.
 

@@ -3,9 +3,12 @@
 // FAIL / CANNOT_RUN / PASS words, no skip path, FAIL wins over CANNOT_RUN, except
 // that a run that never was signed in is CANNOT_RUN because nothing it saw counts.
 import {
+  MONEY_RULES,
   coverageProblems,
+  entryPointsFor,
   expectsNetProfitFigure,
   isSignedInRole,
+  roleHolds,
   roleMayOpen,
   routeOf,
   sessionIsLost,
@@ -89,18 +92,77 @@ export function parseSeatClerkId(text) {
   };
 }
 
-// Credentials that can appear in a URL, a header or a log line of a signed-in run.
+// Credentials and seat identities that can appear in a URL, a header, a cookie
+// dump or a log line of a signed-in run. Clerk suffixes its cookie names
+// (__session_AbC), and the `=` may arrive URL-encoded.
 const SENSITIVE_PARAM =
-  /(__clerk_db_jwt|__clerk_handshake|__clerk_synced|__clerk_hs_reason|__session|__client_uat|__client|__dev_session|token|code)=[^&\s"'<>;]+/gi;
+  /(__(?:clerk|session|client|dev_session|refresh)[\w-]*|token|code)(=|%3D)[^&\s"'<>;]+/gi;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/g;
 const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;
+// A Clerk development browser id on its own, such as a cookie value in JSON.
+const DEV_BROWSER = /dvb_[A-Za-z0-9]{6,}/g;
+// Also the URL-encoded `@` and a masked local part (pe****@host).
+const EMAIL = /[\w.+*-]{1,64}(?:@|%40)(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}/gi;
 
-/** Text safe to upload: session parameters, bearer tokens and JWTs replaced. */
+/**
+ * Text with session parameters, bearer tokens, JWTs, development browser ids and
+ * email addresses replaced. A deny list: defence in depth, never the reason to
+ * publish raw text.
+ */
 export function redactSensitive(text) {
   return String(text)
-    .replace(SENSITIVE_PARAM, "$1=REDACTED")
+    .replace(SENSITIVE_PARAM, "$1$2REDACTED")
     .replace(BEARER, "Bearer REDACTED")
-    .replace(JWT, "JWT-REDACTED");
+    .replace(JWT, "JWT-REDACTED")
+    .replace(DEV_BROWSER, "dvb_REDACTED")
+    .replace(EMAIL, "EMAIL-REDACTED");
+}
+
+// Fields that hold a page address: a query or a hash can carry a session.
+const PATH_FIELDS = new Set(["path", "paths", "firstPath"]);
+
+/**
+ * The verdict as it may be published (the repository is public): every string
+ * redacted, and page paths cut before their query and hash.
+ */
+export function publishableVerdict(value, field) {
+  if (typeof value === "string") {
+    return redactSensitive(PATH_FIELDS.has(field) ? value.split(/[?#]/)[0] : value);
+  }
+  if (Array.isArray(value)) return value.map((item) => publishableVerdict(item, field));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, publishableVerdict(item, key)]),
+  );
+}
+
+/**
+ * The properties this role's run could not evaluate by design, each with why, so
+ * that a PASS never reads as covering them. Reported only: it changes no verdict.
+ */
+function notExercisedProperties(role, orgId, dealLoadedStates) {
+  const list = [];
+  if (!entryPointsFor(role, orgId).some((entry) => entry.probe)) {
+    list.push("roleRespectsRouteGuards: this role has no denied route");
+  }
+  const lacked = MONEY_RULES.map((rule) => rule.permission).filter(
+    (permission) => !roleHolds(role, permission),
+  );
+  const noDeal = !roleMayOpen(role, "deals") || dealLoadedStates === 0;
+  if (noDeal) {
+    list.push("roleNeverSeesForbiddenMoney: no loaded deal workspace to look at");
+  } else if (lacked.length === 0) {
+    list.push("roleNeverSeesForbiddenMoney: this role may see all deal money");
+  }
+  if (noDeal) {
+    list.push("netProfitFigureOnlyForPermittedRoles: no loaded deal workspace to look at");
+  } else if (expectsNetProfitFigure(role)) {
+    list.push("netProfitFigureOnlyForPermittedRoles: this role may see the figure");
+  }
+  if (noDeal || !lacked.includes("view:commissions")) {
+    list.push("the view:commissions money rule: nothing on screen is forbidden to this role");
+  }
+  return list;
 }
 
 /**
@@ -162,11 +224,13 @@ export function decideSignedInVerdict(input) {
   const dealWorkspaceStates = total("dealWorkspaceStates");
   const dealLoadedStates = total("dealLoadedStates");
   const netProfitFigureStates = total("netProfitFigureStates");
+  const notExercised = notExercisedProperties(role, orgId, dealLoadedStates);
   const extra = {
     reachedRoutes,
     dealWorkspaceStates,
     dealLoadedStates,
     netProfitFigureStates,
+    notExercised,
   };
 
   const coverage = coverageProblems(role, orgId, paths);
@@ -226,7 +290,9 @@ export function decideSignedInVerdict(input) {
   return withRole(
     {
       ...base,
-      reason: `${role}: ${base.reason}; loaded deal workspace states ${dealLoadedStates}`,
+      reason: `${role}: ${base.reason}; loaded deal workspace states ${dealLoadedStates}${
+        notExercised.length > 0 ? `; not exercised: ${notExercised.join("; ")}` : ""
+      }`,
     },
     extra,
   );
