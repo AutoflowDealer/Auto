@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 
 /**
  * Stages the PR candidate's Convex backend as DATA for a trusted deploy
@@ -289,8 +289,8 @@ export function runStageCli(env, stdout, stderr) {
   }
 }
 
-const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (invokedPath && invokedPath === fileURLToPath(import.meta.url)) {
+// The shared check follows links: a step that staged nothing would exit 0.
+if (isRunDirectly(import.meta.url)) {
   const code = runStageCli(process.env, process.stdout, process.stderr);
   if (code !== 0) process.exit(code);
 }

@@ -82,6 +82,24 @@ afterEach(() => {
 });
 
 describe("stageCandidateBackend (SCRUM-350 Option C)", () => {
+  it("still stages when the step starts it through a linked path", () => {
+    const fx = fixture();
+    const link = path.join(tree({}), "linked");
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    symlinkSync(path.resolve(import.meta.dirname, ".."), link, "junction");
+    try {
+      const result = spawnSync(process.execPath, [path.join(link, "intelligence/stageCandidateBackend.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, CANDIDATE_ROOT: fx.candidate, TRUSTED_ROOT: fx.trusted, STAGE_ROOT: fx.stageRoot },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("candidate backend files");
+    } finally {
+      // The link itself first, never what it points at.
+      rmSync(link, { force: true });
+    }
+  });
+
   it("stages only convex/, lib/ and packages/shared/src/ from the candidate, with trusted config, and a manifest", () => {
     const fx = fixture();
     const manifest = stage(fx);
