@@ -4,6 +4,16 @@ import { Component, type ReactNode } from "react";
 import * as Sentry from "@sentry/nextjs";
 import { usePathname } from "next/navigation";
 
+/** The one way a failed widget is reported, also for a failure its caller handles without showing it. */
+export function reportWidgetError(widget: string, error: unknown) {
+  console.error(`[optional-widget:${widget}]`, error);
+  try {
+    Sentry.captureException(error, { tags: { widget } });
+  } catch {
+    // Reporting must never throw out of the boundary.
+  }
+}
+
 interface FenceProps {
   widget: string;
   resetKey: string | null;
@@ -26,12 +36,7 @@ class Fence extends Component<FenceProps, { failed: boolean }> {
   }
 
   componentDidCatch(error: unknown) {
-    console.error(`[optional-widget:${this.props.widget}]`, error);
-    try {
-      Sentry.captureException(error, { tags: { widget: this.props.widget } });
-    } catch {
-      // Reporting must never throw out of the boundary.
-    }
+    reportWidgetError(this.props.widget, error);
   }
 
   componentDidUpdate(previous: FenceProps) {

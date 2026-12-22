@@ -226,7 +226,7 @@ describe("attesting a face", () => {
 describe("confirming the finance company's transfer", () => {
   test("is refused when the cheque was swapped, or the reviewed state differs", async () => {
     const d = await dealCheque("confirm-stale", true);
-    await d.refused(() => d.confirm(key(), named(null)));
+    await d.refused(() => d.confirm(key(), { expectedChequeId: null }));
     await d.refused(() => d.confirm(key(), { ...named(d.first._id), expectedStatus: "DEPOSITED" }));
     await d.refused(() => d.confirm(key(), { ...named(d.first._id), expectedFace: { ...FACE, currency: "USD" } }));
     await d.refused(() => d.confirm(key(), { ...named(d.first._id), expectedFace: { ...FACE, amountMinor: 1 } }));
@@ -253,7 +253,7 @@ describe("confirming the finance company's transfer", () => {
 describe("correcting the expected payment", () => {
   test("is refused when the cheque was swapped or moved since the review", async () => {
     const d = await dealCheque("correct-stale", false);
-    await d.refused(() => d.correct(named(null)));
+    await d.refused(() => d.correct({ expectedChequeId: null }));
     await d.refused(() => d.correct({ ...named(d.first._id), expectedStatus: "DEPOSITED" }));
     await d.correct();
     await d.register("correct-stale-2");
@@ -279,6 +279,19 @@ describe("correcting the expected payment", () => {
       await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "correct-two-9" });
     });
     await d.refused(() => d.correct(), "FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
+    await expect(d.correct()).rejects.toMatchObject({ data: { message: expect.stringContaining("correcting the payment") } });
     await d.refused(() => d.correct(named(d.first._id)), "FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
+  });
+});
+
+describe.each(["confirm", "correct"] as const)("%s with a reviewed state that names no cheque", (door) => {
+  test.each([
+    ["a status", { expectedStatus: "HELD" }],
+    ["a face", { expectedFace: null }],
+    ["no cheque and a status", { expectedChequeId: null, expectedStatus: "HELD" }],
+    ["no cheque and a face", { expectedChequeId: null, expectedFace: FACE }],
+  ])("is refused as invalid when it sends %s", async (_label, reviewed) => {
+    const d = await dealCheque(`partial-${door}`, door === "confirm");
+    await d.refused(() => (door === "confirm" ? d.confirm(key(), reviewed) : d.correct(reviewed)), "VALIDATION_FAILED");
   });
 });

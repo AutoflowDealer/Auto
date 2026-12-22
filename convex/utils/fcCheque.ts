@@ -168,7 +168,7 @@ export const FC_RETURN_MESSAGES = {
   FINANCE_CONFIRM_CHEQUE_NOT_FOUND:
     "Expected cheque record not found for this application. Nothing has been changed.",
   FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES:
-    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming disbursement. Nothing has been changed.",
+    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming the disbursement or correcting the payment. Nothing has been changed.",
   FINANCE_CONFIRM_CHEQUE_FACE_UNRECORDED:
     "This cheque's face amount was never recorded in minor units. Have a finance manager attest the face from the deal before confirming disbursement. Nothing has been changed.",
   FINANCE_CONFIRM_CHEQUE_FACE_MISMATCH:
@@ -291,7 +291,11 @@ export function assertChequeAsReviewed(cheque: Doc<"postDatedCheques">, reviewed
 
 /** The same for a command that names no cheque: compare what the operator saw with the deal's live rows. */
 export function assertLiveChequeAsReviewed(liveRows: Array<Doc<"postDatedCheques">>, reviewed: ReviewedCheque): void {
-  const { expectedChequeId } = reviewed;
+  const { expectedChequeId, expectedStatus, expectedFace } = reviewed;
+  // A state with no cheque to compare it with would be dropped in silence: the caller asked for a check it cannot get.
+  if (!expectedChequeId && (expectedStatus !== undefined || expectedFace !== undefined)) {
+    throwAppError(AppErrorCode.VALIDATION_FAILED, "A reviewed status or face needs the cheque it was read from.");
+  }
   if (expectedChequeId === undefined) return;
   if (expectedChequeId === null) {
     if (liveRows.length > 0) refuseChangedSinceReview();

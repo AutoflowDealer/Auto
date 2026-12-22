@@ -112,6 +112,10 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This cheque has already been returned, so it cannot be returned again. Nothing has been changed.",
     "سبق تسجيل هذا الشيك كمرتجع، لذلك لا يمكن إرجاعه مرة أخرى. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_DUPLICATE_BANK_NUMBER: [
+    "A cheque with this bank and number already exists.",
+    "يوجد شيك مسجَّل بهذا البنك وهذا الرقم.",
+  ],
   ServerError_CHEQUE_NOT_RETURNABLE: [
     "This cheque can no longer be returned. Nothing has been changed.",
     "لا يمكن إرجاع هذا الشيك بعد الآن. لم يتم تغيير أي شيء.",
@@ -209,8 +213,8 @@ export const settlementErrorMessages = defineBilingualMessages({
     "لم يتم العثور على سجل الشيك المتوقع لهذا الطلب. لم يتم تغيير أي شيء.",
   ],
   ServerError_FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES: [
-    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming disbursement. Nothing has been changed.",
-    "لهذه الصفقة أكثر من شيك واحد فعّال لشركة التمويل. عالج التكرار قبل تأكيد الصرف. لم يتم تغيير أي شيء.",
+    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming the disbursement or correcting the payment. Nothing has been changed.",
+    "لهذه الصفقة أكثر من شيك واحد فعّال لشركة التمويل. عالج التكرار قبل تأكيد الصرف أو تصحيح الدفعة. لم يتم تغيير أي شيء.",
   ],
   ServerError_FINANCE_CONFIRM_CHEQUE_FACE_UNRECORDED: [
     "This cheque's face amount was never recorded in minor units. Have a finance manager attest the face from the deal before confirming disbursement. Nothing has been changed.",

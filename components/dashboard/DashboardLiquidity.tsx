@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import type { FunctionReturnType } from "convex/server";
 import { usePaginatedQuery, useQuery } from "convex/react";
@@ -50,7 +50,7 @@ function DashboardBankRows({
   return banks.map((bank) => (
     <li key={bank.id} className={line}>
       <span className="min-w-0 break-words ps-5">
-        <bdi>{bank.name}</bdi>
+        <bdi>{bank.name.trim()}</bdi>
         {!bank.active && (
           <span className="ms-2 text-sm text-(--show-cash-soft)">{inactiveLabel}</span>
         )}
@@ -86,6 +86,18 @@ function SplitBar({ cash, bankTotals, cashAndBankTotals }: Pick<Liquidity, "cash
       {banks > 0 && <span className="min-w-2 rounded bg-(--show-cash-bank)" style={{ flex: banks }} />}
     </div>
   );
+}
+
+/**
+ * How wide the longest total is, in ems: a character is at most 0.58em on
+ * average. The totals' type size divides by it, so that they are as large as the
+ * card allows and still keep to one line beside their currency (3rem).
+ */
+function totalWidth(rows: NonNullable<Liquidity["cashAndBankTotals"]>): CSSProperties {
+  const lengths = rows.map(({ balanceMinor, currency }) =>
+    balanceMinor == null ? 1 : formatExactMinorAmount(balanceMinor, currency, "fixed").length,
+  );
+  return { "--total-width": (Math.max(...lengths) * 0.58).toFixed(2) } as CSSProperties;
 }
 
 function CashLine({ label, swatch, rows, amount, unavailable }: {
@@ -151,7 +163,8 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
         {unavailable} · {moneyDisplayLabel(currency, locale)}
       </bdi>
     ) : (
-      <bdi className="inline-block max-w-full overflow-x-auto whitespace-nowrap align-bottom font-medium">
+      // Never a scrolling box: one too long for its line moves below its label, which the rows allow by wrapping.
+      <bdi className="whitespace-nowrap font-medium">
         <bdi dir="ltr">{formatExactMinorAmount(minor, currency, "fixed")}</bdi>
         {"\u00a0"}
         <small className="text-[0.8em] font-normal text-(--show-cash-soft)">{moneyDisplayLabel(currency, locale)}</small>
@@ -168,7 +181,10 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
         {t("ShowCash")}
       </h2>
       {data.cashAndBankTotals?.length ? (
-        <ul className="text-[clamp(1.375rem,11.5cqi,2.125rem)] leading-snug [&_bdi]:font-semibold rtl:[&_bdi]:font-bold [&_small]:text-base">
+        <ul
+          className="text-[length:min(2.125rem,11.5cqi,(100cqi-3rem)/var(--total-width))] leading-snug [&_bdi]:font-semibold rtl:[&_bdi]:font-bold [&_small]:text-[length:min(1rem,1em)]"
+          style={totalWidth(data.cashAndBankTotals)}
+        >
           {data.cashAndBankTotals.map((row) => (
             <li key={row.currency}>{amount(row.balanceMinor, row.currency)}</li>
           ))}
