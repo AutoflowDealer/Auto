@@ -72,13 +72,19 @@ describe("the base entries named to the staging step", () => {
 
   it("writes one output line, and none without a contained base", () => {
     const output = path.join(repo, "output.txt");
+    let said = "";
     const run = (base: string) => {
       writeFileSync(output, "");
+      said = "";
       const env = { BASE_SHA: base, GITHUB_WORKFLOW_SHA: commits.controller, GITHUB_OUTPUT: output };
-      runBaseDependencyCli(env, repo, { write: () => true });
+      runBaseDependencyCli(env, repo, { write: (text: string) => (said += text) });
       return readFileSync(output, "utf8");
     };
     expect(run(commits.base)).toBe(`base_dependencies=${JSON.stringify(entries(commits.base))}\n`);
     expect(run(commits.newer)).toBe("");
+    // Also what a missing or failed git ends in, so it claims no more than that.
+    expect(said).toBe(
+      "It could not be shown that the controller contains the tested merge's base; the dependency comparison stays strict.\n",
+    );
   });
 }, 60_000);

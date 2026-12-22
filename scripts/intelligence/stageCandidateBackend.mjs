@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   constants,
-  copyFileSync,
   existsSync,
   fstatSync,
   lstatSync,
@@ -61,8 +60,6 @@ export const DEPENDENCY_SURFACE = Object.freeze([
   "packages/shared/package.json",
   "packages/shared/tsconfig.json",
 ]);
-// Trusted copies the CLI and esbuild read from the stage.
-const TRUSTED_ROOT_FILES = DEPENDENCY_SURFACE;
 const RESOLUTION_CONFIG = /^(ts|js)config.*\.json$/i;
 
 export class StageRefusal extends Error {
@@ -78,17 +75,21 @@ function sha256(buffer) {
 
 const BLOB_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** The blob ids of the tested merge's base, by path. Anything not exactly that shape gives none. */
+/**
+ * The blob ids of the tested merge's base, by path: empty when there is no value, null when the value is
+ * not exactly that shape.
+ */
 function parseBaseDependencies(text) {
   let value;
   try {
     value = JSON.parse(text || "{}");
   } catch {
-    return new Map();
+    return null;
   }
-  const entries = value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value);
   const valid = entries.every(([name, id]) => DEPENDENCY_SURFACE.includes(name) && typeof id === "string" && BLOB_ID.test(id));
-  return new Map(valid ? entries : []);
+  return valid ? new Map(entries) : null;
 }
 
 /** The id git gives these bytes as a blob, in the object format the expected id is written in. */
@@ -117,10 +118,19 @@ function readRegularFile(file) {
   }
 }
 
+/** Trusted's copy of a dependency file, null when it has none. Anything but a regular file is refused. */
+function readTrusted(trustedRoot, name) {
+  const bytes = readRegularFile(path.join(trustedRoot, name));
+  if (bytes === undefined) throw new StageRefusal("Trusted " + name + " is not a regular file.");
+  return bytes;
+}
+
+/** Trusted's bytes by name, the ones compared here and the ones to stage. */
 function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base) {
+  const staged = new Map();
   for (const name of DEPENDENCY_SURFACE) {
     const candidate = readRegularFile(path.join(candidateRoot, name));
-    const trusted = readRegularFile(path.join(trustedRoot, name));
+    const trusted = readTrusted(trustedRoot, name);
     if ((candidate === null) !== (trusted === null)) {
       throw new StageRefusal(
         "Candidate " + (candidate === null ? "removes" : "adds") + " " + name +
@@ -138,7 +148,9 @@ function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base) {
           "; the trusted lane deploys only with trusted dependencies.",
       );
     }
+    staged.set(name, trusted);
   }
+  return staged;
 }
 function collectFiles(candidateRoot, relativeDir, files) {
   const absoluteDir = path.join(candidateRoot, relativeDir);
@@ -202,7 +214,8 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, baseDependen
     throw new StageRefusal("STAGE_ROOT must be empty; refusing to mix stages.");
   }
 
-  assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, parseBaseDependencies(baseDependencies));
+  const base = parseBaseDependencies(baseDependencies) ?? new Map();
+  const dependencies = assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base);
 
   const files = [];
   for (const directory of STAGED_DIRECTORIES) {
@@ -231,11 +244,10 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, baseDependen
     writeFileSync(target, bytes, { flag: "wx" });
     manifest.push({ path: relative, sha256: sha256(bytes), bytes: bytes.length });
   }
-  for (const name of TRUSTED_ROOT_FILES) {
-    const trustedPath = path.join(trustedRoot, name);
-    if (!existsSync(trustedPath)) continue;
+  // Trusted copies the CLI and esbuild read from the stage.
+  for (const [name, bytes] of dependencies) {
     mkdirSync(path.dirname(path.join(stageRoot, name)), { recursive: true });
-    copyFileSync(trustedPath, path.join(stageRoot, name));
+    writeFileSync(path.join(stageRoot, name), bytes, { flag: "wx" });
   }
   // The mount point for the trusted node_modules. Created here so docker never
   // has to create it inside a read-only bind.
@@ -253,6 +265,10 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, baseDependen
  * @returns {number}
  */
 export function runStageCli(env, stdout, stderr) {
+  // Never the value: it reaches public logs.
+  if (parseBaseDependencies(env.BASE_DEPENDENCIES) === null) {
+    stdout.write("BASE_DEPENDENCIES was not readable and is ignored; the dependency comparison stays strict.\n");
+  }
   try {
     const manifest = stageCandidateBackend({
       candidateRoot: env.CANDIDATE_ROOT ?? "",

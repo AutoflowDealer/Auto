@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
   DEPENDENCY_SURFACE,
@@ -11,6 +11,22 @@ import {
   runStageCli,
   stageCandidateBackend,
 } from "./stageCandidateBackend.mjs";
+
+/** When `file` is set, it is rewritten as soon as a handle on it is closed. */
+const swap = vi.hoisted(() => ({ file: "", handles: new Set<number>() }));
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs")>();
+  const openSync: typeof real.openSync = (file, ...rest) => {
+    const handle = real.openSync(file, ...rest);
+    if (file === swap.file) swap.handles.add(handle);
+    return handle;
+  };
+  const closeSync: typeof real.closeSync = (handle) => {
+    real.closeSync(handle);
+    if (swap.handles.delete(handle)) real.writeFileSync(swap.file, "swapped after the comparison");
+  };
+  return { ...real, default: { ...real, openSync, closeSync }, openSync, closeSync };
+});
 
 const roots: string[] = [];
 
@@ -277,6 +293,18 @@ function gitBlobId(content: string): string {
 
 const BASE_IDS = Object.fromEntries(Object.entries(DEPENDENCIES).map(([name, content]) => [name, gitBlobId(content)]));
 
+/** False, with the test marked skipped, only where this platform cannot create a file link. */
+function linked(target: string, file: string, skip: (note: string) => void): boolean {
+  try {
+    symlinkSync(target, file, "file");
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    skip("this platform does not let the test user create a file link");
+    return false;
+  }
+}
+
 /** The controller moved a dependency file after the tested merge was built; the PR did not touch it. */
 function behindFixture(name: string, candidateExtra: Record<string, string> = {}) {
   const fx = fixture(candidateExtra);
@@ -337,6 +365,64 @@ describe("a tested merge built on an older main", () => {
     expect(() => stage(fx)).toThrow("Candidate convex.json is not a regular file");
   });
 
+  it("refuses a trusted file that is not a regular file, before writing anything", () => {
+    const fx = fixture();
+    rmSync(path.join(fx.trusted, "convex.json"));
+    mkdirSync(path.join(fx.trusted, "convex.json"));
+    expect(() => stageBehind(fx, JSON.stringify(BASE_IDS))).toThrow("Trusted convex.json is not a regular file");
+    expect(existsSync(fx.stageRoot)).toBe(false);
+  });
+
+  it.for([
+    ["Candidate", "candidate"],
+    ["Trusted", "trusted"],
+  ] as const)("refuses a %s dependency file that is a link, whatever it points at", ([label, side], { skip }) => {
+    const fx = fixture();
+    const file = path.join(fx[side], "convex.json");
+    // Same content: only the refusal to follow the link can stop it.
+    const target = path.join(tree({ "same.json": DEPENDENCIES["convex.json"] }), "same.json");
+    rmSync(file);
+    if (!linked(target, file, skip)) return;
+    expect(() => stageBehind(fx, JSON.stringify(BASE_IDS))).toThrow(label + " convex.json is not a regular file");
+    expect(existsSync(fx.stageRoot)).toBe(false);
+  });
+
+  it("stages the trusted bytes it compared, without reading the file again", () => {
+    const fx = fixture();
+    swap.file = path.join(fx.trusted, "convex.json");
+    try {
+      stage(fx);
+    } finally {
+      swap.file = "";
+    }
+    expect(readFileSync(path.join(fx.stageRoot, "convex.json"), "utf8")).toBe(DEPENDENCIES["convex.json"]);
+  });
+
+  const IGNORED = "BASE_DEPENDENCIES was not readable and is ignored; the dependency comparison stays strict.\n";
+  const cli = (value: string | undefined) => {
+    const fx = behindFixture("package.json");
+    const out: string[] = [];
+    const sink = { write: (text: string) => out.push(text) };
+    const env = { CANDIDATE_ROOT: fx.candidate, TRUSTED_ROOT: fx.trusted, STAGE_ROOT: fx.stageRoot, BASE_DEPENDENCIES: value };
+    return { code: runStageCli(env, sink, sink), text: out.join("") };
+  };
+
+  it.each([
+    "{cut-off",
+    '["list-value"]',
+    "null",
+    '{"convex.json":"not-an-id"}',
+    '{"lib/money.ts":"0000000000000000000000000000000000000000"}',
+  ])("says in one fixed line that a malformed value was ignored: %s", (value) => {
+    const result = cli(value);
+    expect(result.code).toBe(1);
+    expect(result.text).toBe(IGNORED + "Candidate changes package.json; the trusted lane deploys only with trusted dependencies.\n");
+  });
+
+  it.each([undefined, "", "{}"])("says nothing about an absent value: %s", (value) => {
+    expect(cli(value).text).not.toContain("BASE_DEPENDENCIES");
+  });
+
   it("reads the base ids from the environment", () => {
     const fx = behindFixture("package.json");
     const out: string[] = [];
@@ -367,7 +453,27 @@ describe("how the trusted swarm supplies the base ids", () => {
       expect(step.env?.BASE_DEPENDENCIES).toBe("${{ needs.prepare.outputs.base_dependencies }}");
     }
     expect(jobs.prepare?.outputs?.base_dependencies).toBe("${{ steps.provenance.outputs.base_dependencies }}");
+  });
+
+  it("runs the producer only after the merge base is read and shown to be on the live main", () => {
     const provenance = jobs.prepare?.steps?.find((step) => step.id === "provenance");
-    expect(provenance?.run).toContain('BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs');
+    // What the shell would execute: a commented or empty line is not a command.
+    const commands = (provenance?.run ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "" && !line.startsWith("#"));
+    const at = (command: string) => {
+      const found = commands.flatMap((line, index) => (line === command ? [index] : []));
+      expect(found, command).toHaveLength(1);
+      return found[0];
+    };
+    const producer = at('BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs');
+    for (const before of [
+      'read -r FIRST_PARENT SECOND_PARENT EXTRA_PARENT <<< "$PARENTS"',
+      'if ! git merge-base --is-ancestor "$FIRST_PARENT" refs/autoflow/swarm-main; then',
+      'if [ "$live_base_ref" != "main" ]; then',
+    ]) {
+      expect(at(before), before).toBeLessThan(producer);
+    }
   });
 });

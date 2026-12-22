@@ -4,8 +4,8 @@
  * A tested merge built on an older main than the controller differs in a dependency file the pull request
  * never touched. When the controller contains that base, the base's own blob ids of the dependency files
  * are passed on, and stageCandidateBackend.mjs accepts a candidate file that is exactly that blob. Only
- * regular files are named. Anything that cannot be shown here is simply not named, which leaves the
- * staging comparison strict.
+ * regular files are named. When it cannot be shown that the controller contains the base, nothing is
+ * named, which leaves the staging comparison strict. A failed read of a contained base stops the job.
  */
 import { appendFileSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +18,7 @@ const REGULAR_ENTRY = /^100644 blob ([0-9a-f]{40,64})\t(.+)$/s;
 
 /**
  * @param {{ repoRoot: string, base: string, controller: string }} options
- * @returns {Record<string, string> | null} blob ids by path, or null when the controller does not contain the base
+ * @returns {Record<string, string> | null} blob ids by path, or null when containment could not be shown
  */
 export function baseDependencyEntries({ repoRoot, base, controller }) {
   const git = resolveGit();
@@ -41,7 +41,7 @@ export function baseDependencyEntries({ repoRoot, base, controller }) {
 export function runBaseDependencyCli(env, repoRoot, stdout) {
   const found = baseDependencyEntries({ repoRoot, base: env.BASE_SHA ?? "", controller: env.GITHUB_WORKFLOW_SHA ?? "" });
   if (!found) {
-    stdout.write("The controller does not contain the tested merge's base; the dependency comparison stays strict.\n");
+    stdout.write("It could not be shown that the controller contains the tested merge's base; the dependency comparison stays strict.\n");
     return;
   }
   stdout.write(`Dependency files named from the tested merge's base: ${Object.keys(found).length}.\n`);
