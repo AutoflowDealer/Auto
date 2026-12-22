@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { expect, test } from "@playwright/test";
+import { STAGES, type Stage } from "../fixtures/privateSignIn";
 
 /**
  * Keep sign-in values out of test reports. Runs the real auth setup, with the real configs and
@@ -20,29 +21,39 @@ const account = (seat: string) => ({ user: `Zq.${seat}+${made()}@Example.test`, 
 const salesperson = account("One");
 const approver = account("Two");
 const CODE = String(randomInt(100_000, 1_000_000));
-const SENTINELS = [salesperson.user, salesperson.password, approver.user, approver.password, CODE];
+// Stands in for the development token the identity provider puts in URLs.
+const TOKEN = `dvb_${made()}`;
+const SENTINELS = [salesperson.user, salesperson.password, approver.user, approver.password, CODE, TOKEN];
 
 /**
  * succeeds · password-refused: stays on the sign-in page · no-app-shell: fails after sign-in
  * hangs: Continue never enables after the password · fails-once: no app shell on the first attempt only
+ * covered: an element showing the identifier lies over Continue
+ * bounced: after sign-in, lands on URLs holding the identifier and a token, and stays off every app route
+ * no-session: reaches the app, which sets no session cookie · absent: the seat is not provisioned
  */
-type Behaviour = "succeeds" | "password-refused" | "no-app-shell" | "hangs" | "fails-once";
+type Behaviour = "succeeds" | "password-refused" | "no-app-shell" | "hangs" | "fails-once" | "covered" | "bounced" | "no-session" | "absent";
 type Sent = { user: string; password: string; code?: string };
 
 // Inputs are prefilled and state driven, and mirror their value into the attribute as React does.
-const signInPage = (hanging: string[]) => `<!doctype html><title>Sign in</title><main>
+const signInPage = (hanging: string[], covered: string[]) => `<!doctype html><title>Sign in</title><main>
 <input id="identifier-field" value="stale@example.test"><input id="password-field" type="password" value="stale" hidden>
 <p id="who"></p><div id="boxes" hidden></div><button type="button">Continue</button></main>
 <script>
 const state = { user: "", password: "" }, digits = ["", "", "", "", "", ""];
 const user = document.getElementById("identifier-field"), password = document.getElementById("password-field");
-const button = document.querySelector("button"), hanging = ${JSON.stringify(hanging)};
+const button = document.querySelector("button"), hanging = ${JSON.stringify(hanging)}, covered = ${JSON.stringify(covered)};
 const send = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body), keepalive: true }).then((r) => r.json());
 for (const [field, key] of [[user, "user"], [password, "password"]]) {
   field.addEventListener("input", () => {
     state[key] = field.value;
     field.setAttribute("value", field.value);
     if (key === "password") button.disabled = hanging.includes(state.user);
+    if (key === "password" && covered.includes(state.user)) {
+      const cover = document.body.appendChild(document.createElement("div"));
+      cover.textContent = "Signing in as " + state.user;
+      cover.style.cssText = "position:fixed;inset:0;background:#fff";
+    }
     send("/typed", state);
   });
 }
@@ -74,18 +85,22 @@ function appPage(shell: boolean, user: string): string {
   return `<!doctype html><title>App</title>${shell ? "<header>App</header>" : ""}<main>${account}</main>`;
 }
 
-async function startStandIn(behaviour: Record<string, Behaviour>) {
+async function startStandIn(behaviour: Map<string, Behaviour>) {
   const received: Sent[] = [];
-  const codes: Record<string, number> = {};
-  const hanging = Object.keys(behaviour).filter((user) => behaviour[user] === "hangs");
+  const codes = new Map<string, number>();
+  const seatsThat = (what: Behaviour) => [...behaviour].filter(([, value]) => value === what).map(([user]) => user);
   const answer = (sent: Sent) => {
     const known = [salesperson, approver].find((a) => a.user === sent.user && a.password === sent.password);
-    if (!known || behaviour[sent.user] === "password-refused") return {};
+    if (!known || behaviour.get(known.user) === "password-refused") return {};
     if (sent.code === undefined) return { challenge: true };
     if (sent.code !== CODE) return {};
-    codes[sent.user] = (codes[sent.user] ?? 0) + 1;
-    const works = behaviour[sent.user] === "succeeds" || (behaviour[sent.user] === "fails-once" && codes[sent.user] > 1);
-    return { next: works ? "/org1/dashboard" : "/org2/dashboard" };
+    const attempt = (codes.get(known.user) ?? 0) + 1;
+    codes.set(known.user, attempt);
+    const does = behaviour.get(known.user);
+    if (does === "bounced") return { next: `/elsewhere?__clerk_db_jwt=${TOKEN}&who=${known.user}` };
+    const works = does === "succeeds" || does === "no-session" || (does === "fails-once" && attempt > 1);
+    const cookieless = does === "no-session" ? "?cookieless" : "";
+    return { next: works ? `/org1/dashboard${cookieless}` : "/org2/dashboard" };
   };
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
@@ -99,7 +114,10 @@ async function startStandIn(behaviour: Record<string, Behaviour>) {
         return;
       }
       response.setHeader("content-type", "text/html");
-      if (url.pathname === "/sign-in") response.end(signInPage(hanging));
+      if (url.pathname.startsWith("/org") && url.search !== "?cookieless") response.setHeader("set-cookie", "__session=stand-in; Path=/");
+      if (url.pathname === "/sign-in") response.end(signInPage(seatsThat("hangs"), seatsThat("covered")));
+      // Keeps changing its URL, so a navigation wait has something to list.
+      else if (url.pathname === "/elsewhere") response.end(`<title>Moving</title><script>setInterval(() => history.pushState(0, "", location.search + "&t=" + Date.now()), 2000)</script>`);
       else response.end(url.pathname === "/org1/dashboard" ? appPage(true, salesperson.user + approver.user) : appPage(false, approver.user));
     });
   });
@@ -107,22 +125,31 @@ async function startStandIn(behaviour: Record<string, Behaviour>) {
   return { server, received, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
-async function runSignIn(config: string, retries: number, baseURL: string, cwd: string): Promise<string> {
+async function runSignIn(run: Run, baseURL: string, cwd: string): Promise<string> {
+  const { config, retries, timeout = 25_000 } = run;
+  // Temporary files land inside the searched folder, so anything left behind is found.
+  const temp = path.join(cwd, "temp");
+  await mkdir(temp);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CI: "1",
+    TMPDIR: temp,
+    TEMP: temp,
+    TMP: temp,
     PLAYWRIGHT_BASE_URL: baseURL,
     PLAYWRIGHT_SKIP_WEBSERVER: "1",
     PLAYWRIGHT_HTML_OUTPUT_DIR: path.join(cwd, "html"),
     PLAYWRIGHT_JSON_OUTPUT_FILE: path.join(cwd, "results.json"),
     E2E_LOGIN_USER: salesperson.user,
     E2E_LOGIN_PASSWORD: salesperson.password,
-    E2E_APPROVER_USER: approver.user,
-    E2E_APPROVER_PASSWORD: approver.password,
+    E2E_APPROVER_USER: run.behaviour[1] === "absent" ? "" : approver.user,
+    E2E_APPROVER_PASSWORD: run.behaviour[1] === "absent" ? "" : approver.password,
     E2E_LOGIN_VERIFICATION_CODE: CODE,
+    // The mark of the private run, set on a run that does report: it must refuse.
+    ...(run.direct ? { E2E_PRIVATE_SIGN_IN_DIR: temp } : {}),
   };
   const args = [path.join(repoRoot, "node_modules/@playwright/test/cli.js"), "test", "-c", path.join(repoRoot, config),
-    "--project=setup", `--retries=${retries}`, "--timeout=25000", `--output=${path.join(cwd, "results")}`];
+    "--project=setup", `--retries=${retries}`, `--timeout=${timeout}`, `--output=${path.join(cwd, "results")}`];
   const child = spawn(process.execPath, args, { cwd, env });
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
@@ -177,32 +204,51 @@ const outcomes = (suite: Suite): [string, string][] => [
   ...(suite.suites ?? []).flatMap(outcomes),
 ];
 
-const runs: { name: string; config: string; retries: number; behaviour: [Behaviour, Behaviour]; expected: string[] }[] = [
+type Run = {
+  name: string; config: string; retries: number; behaviour: [Behaviour, Behaviour]; expected: string[];
+  says: (Stage | "refused")[]; timeout?: number; direct?: boolean;
+};
+
+const runs: Run[] = [
   { name: "one seat hangs", config: "playwright.config.ts", retries: 0,
-    behaviour: ["succeeds", "hangs"], expected: ["passed", "failed"] },
+    behaviour: ["succeeds", "hangs"], expected: ["passed", "failed"], says: ["password-step"] },
   { name: "one seat is refused", config: "playwright.scenarios.config.ts", retries: 0,
-    behaviour: ["password-refused", "succeeds"], expected: ["failed", "passed"] },
+    behaviour: ["password-refused", "succeeds"], expected: ["failed", "passed"], says: ["password-step"] },
   { name: "passes on retry", config: "playwright.config.ts", retries: 1,
-    behaviour: ["fails-once", "no-app-shell"], expected: ["failed then passed", "failed then failed"] },
+    behaviour: ["fails-once", "no-app-shell"], expected: ["failed then passed", "failed then failed"], says: ["app-did-not-open"] },
+  // Long enough for the navigation wait to give up by itself and list what it saw.
+  { name: "covered button and token in the URL", config: "playwright.config.ts", retries: 0, timeout: 60_000,
+    behaviour: ["covered", "bounced"], expected: ["failed", "failed"], says: ["password-step", "app-did-not-open"] },
+  { name: "no session saved, approver not provisioned", config: "playwright.config.ts", retries: 0,
+    behaviour: ["no-session", "absent"], expected: ["failed", "skipped"], says: ["session-not-saved"] },
+  { name: "private run started by hand", config: "playwright.config.ts", retries: 0, direct: true,
+    behaviour: ["succeeds", "succeeds"], expected: ["failed", "failed"], says: ["refused"] },
 ];
 
 for (const run of runs) {
   test(`sign-in values stay out of test reports: ${run.name} (${run.config})`, async () => {
     test.setTimeout(240_000);
     const cwd = await mkdtemp(path.join(os.tmpdir(), "sign-in-reports-"));
-    const standIn = await startStandIn({ [salesperson.user]: run.behaviour[0], [approver.user]: run.behaviour[1] });
+    const standIn = await startStandIn(new Map([[salesperson.user, run.behaviour[0]], [approver.user, run.behaviour[1]]]));
     try {
-      const output = await runSignIn(run.config, run.retries, standIn.url, cwd);
+      const output = await runSignIn(run, standIn.url, cwd);
       const report = JSON.parse(await readFile(path.join(cwd, "results.json"), "utf8")) as { suites: Suite[] };
       const statuses = Object.fromEntries(report.suites.flatMap(outcomes));
       // The form was really driven: the server saw each seat's exact values, so an early failure cannot pass.
       for (const [seat, behaviour] of [[salesperson, run.behaviour[0]], [approver, run.behaviour[1]]] as const) {
+        if (behaviour === "absent") continue;
+        if (run.direct) {
+          expect(standIn.received, "nothing was typed").toEqual([]);
+          continue;
+        }
         expect(standIn.received, behaviour).toContainEqual(expect.objectContaining(seat));
         // All six code boxes were filled, in order, wherever the flow gets that far.
-        if (behaviour !== "hangs" && behaviour !== "password-refused") {
+        if (behaviour !== "hangs" && behaviour !== "password-refused" && behaviour !== "covered") {
           expect(standIn.received, behaviour).toContainEqual({ ...seat, code: CODE });
         }
       }
+      const left = await readdir(path.join(cwd, "temp"));
+      expect(left.filter((name) => name.startsWith("private-sign-in-")), "the private folders are gone").toEqual([]);
       const files = await producedFiles(cwd);
       expect(files.some(([name]) => name.includes("index.html#")), "the HTML report data was searched").toBe(true);
       const leaks = [...files, ["console output", Buffer.from(output)] as [string, Buffer]]
@@ -210,6 +256,10 @@ for (const run of runs) {
         .filter(([name]) => !name.replaceAll("\\", "/").startsWith("playwright/.auth/"))
         .flatMap(([name, data]) => SENTINELS.filter((value) => data.includes(value)).map((value) => `${value} in ${name}`));
       expect.soft(leaks).toEqual([]);
+      for (const what of run.says) {
+        const text = what === "refused" ? "only starts with no reporter" : `Sign-in failed: ${STAGES[what]}.`;
+        expect(output).toContain(text);
+      }
       expect([statuses.authenticate, statuses["authenticate the approver"]], output).toEqual(run.expected);
     } finally {
       standIn.server.close();

@@ -1,5 +1,5 @@
-import { test as setup, expect, type Page, type TestInfo } from "@playwright/test";
-import { enterPrivately } from "../fixtures/privateEntry";
+import { test as setup, expect, type Page } from "@playwright/test";
+import { markStage, privately } from "../fixtures/privateSignIn";
 import { APPROVER_AUTH_FILE } from "../utils";
 
 /**
@@ -76,7 +76,7 @@ async function typeVerificationCode(
 
   if (hasCodeInput) {
     await codeInput.click();
-    await enterPrivately(codeInput, verificationCode);
+    await codeInput.pressSequentially(verificationCode);
     return;
   }
 
@@ -84,7 +84,7 @@ async function typeVerificationCode(
     .getByRole("textbox", { name: /verification code/i })
     .first();
   await verificationCodeField.waitFor({ state: "visible", timeout: 15_000 });
-  await enterPrivately(verificationCodeField, verificationCode);
+  await verificationCodeField.pressSequentially(verificationCode);
 }
 
 async function completeVerificationIfNeeded(
@@ -124,6 +124,7 @@ async function completeVerificationIfNeeded(
     );
   }
 
+  markStage("code-step");
   await typeVerificationCode(page, verificationCode);
 
   if (await waitUntilNotSignIn(page, 3_000)) return;
@@ -192,7 +193,7 @@ async function completeOnboardingFromChoiceScreen(page: Page): Promise<void> {
  * Arabic/RTL on an empty localStorage, and that default would persist into the
  * saved storageState for every dependent test.
  */
-async function signInThroughForm(
+async function signIn(
   page: Page,
   options: {
     user: string;
@@ -223,11 +224,14 @@ async function signInThroughForm(
 
   await page.addInitScript(seedE2ELocalStorage, e2eLocalStorageEntries);
 
+  markStage("page-did-not-load");
   await page.goto("/sign-in");
+  markStage("identifier-field-missing");
 
   const identifierField = page.locator("#identifier-field");
   await identifierField.waitFor({ state: "visible", timeout: 15_000 });
-  await enterPrivately(identifierField, options.user);
+  markStage("password-step");
+  await identifierField.fill(options.user);
 
   // Clerk shows the password field on the same screen for some identifiers
   // (combined form) but only after clicking "Continue" for others (two-step
@@ -241,12 +245,13 @@ async function signInThroughForm(
     await continueButton.click();
   }
   await passwordField.waitFor({ state: "visible", timeout: 15_000 });
-  await enterPrivately(passwordField, options.password);
+  await passwordField.fill(options.password);
 
   await continueButton.click();
 
   await completeVerificationIfNeeded(page, verificationCode);
   await page.waitForURL((url) => !isSignInRoute(url), { timeout: 30_000 });
+  markStage("app-did-not-open");
 
   /**
    * Seeded fixtures land on a role-dependent /{orgId}/... route. An identity
@@ -268,6 +273,7 @@ async function signInThroughForm(
     if (strandedOnChoice && options.mayCreateDealership) {
       await completeOnboardingFromChoiceScreen(page);
     } else if (strandedOnChoice) {
+      markStage("no-dealership");
       throw new Error(
         `${options.seatLabel} signed in successfully and was then offered the "How will you be using AutoFlow?" choice, ` +
           `which means it belongs to no dealership on this deployment.\n\n` +
@@ -286,53 +292,10 @@ async function signInThroughForm(
   }
   await page.waitForURL(isOrgRoute, { timeout: 30_000 });
 
-  // waitFor, not expect: a failed assertion attaches a snapshot of the signed-in page to the report.
-  await page.getByRole("banner").waitFor({ state: "visible", timeout: 15_000 });
+  await expect(page.getByRole("banner")).toBeVisible();
 
   await page.evaluate(seedE2ELocalStorage, e2eLocalStorageEntries);
   await page.context().storageState({ path: options.storagePath });
-}
-
-/** Time kept after sign-in's own deadline to close the page and report. */
-const CLEANUP_MARGIN_MS = 30_000;
-
-/**
- * A failed sign-in leaves no page and no sign-in value behind for the report.
- *
- * Playwright snapshots whatever page is still open when a test fails, and on a test timeout it does so
- * before any code here runs again. So sign-in has its own deadline, equal to the time the config gave
- * the test, and the test gets a margin on top: this function always regains control first.
- */
-async function signIn(
-  page: Page,
-  testInfo: TestInfo,
-  options: Parameters<typeof signInThroughForm>[1],
-): Promise<void> {
-  const deadline = testInfo.timeout || 60_000;
-  testInfo.setTimeout(deadline + CLEANUP_MARGIN_MS);
-  let timer: NodeJS.Timeout | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Sign-in did not finish within ${deadline} ms.`)), deadline);
-  });
-  try {
-    await Promise.race([signInThroughForm(page, options), expired]);
-  } catch (error) {
-    // Before anything is thrown. Not caught: a page that cannot be closed must not be reported on quietly.
-    // Closing also stops the steps that are still running after a deadline.
-    await page.close();
-    throw withoutValues(error, [options.user, options.password, verificationCodeFor()]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The same failure with the given values removed, and nothing else attached to it. */
-function withoutValues(error: unknown, values: string[]): Error {
-  const clean = (text: string) => values.reduce((out, value) => out.replaceAll(value, "[removed]"), text);
-  const source = error instanceof Error ? error : new Error(String(error));
-  const safe = new Error(clean(source.message));
-  safe.stack = clean(source.stack ?? source.message);
-  return safe;
 }
 
 /**
@@ -347,7 +310,7 @@ function mayCreateDealership(): boolean {
 }
 
 /** The dealership's salesperson — the identity every existing spec runs as. */
-setup("authenticate", async ({ page }, testInfo) => {
+setup("authenticate", privately(() => {
   const user = process.env.E2E_LOGIN_USER;
   const password = process.env.E2E_LOGIN_PASSWORD;
   if (!user || !password) {
@@ -356,21 +319,25 @@ setup("authenticate", async ({ page }, testInfo) => {
     );
   }
 
-  await signIn(page, testInfo, {
-    user,
-    password,
+  return {
     storagePath: authFile,
-    seatLabel: "E2E_LOGIN_USER (the salesperson seat)",
-    mayCreateDealership: mayCreateDealership(),
-  });
-});
+    signIn: (page) =>
+      signIn(page, {
+        user,
+        password,
+        storagePath: authFile,
+        seatLabel: "E2E_LOGIN_USER (the salesperson seat)",
+        mayCreateDealership: mayCreateDealership(),
+      }),
+  };
+}));
 
 /**
  * The approving colleague. Skipped, loudly, where the identity is not
  * provisioned: the specs that need it skip in turn and say so, which is a
  * different and honest outcome from a suite that quietly proves less.
  */
-setup("authenticate the approver", async ({ page }, testInfo) => {
+setup("authenticate the approver", privately(() => {
   const user = process.env.E2E_APPROVER_USER;
   const password = process.env.E2E_APPROVER_PASSWORD;
   setup.skip(
@@ -378,14 +345,18 @@ setup("authenticate the approver", async ({ page }, testInfo) => {
     "E2E_APPROVER_USER / E2E_APPROVER_PASSWORD are not set, so no approval-workflow spec can run.",
   );
 
-  await signIn(page, testInfo, {
-    user: user!,
-    password: password!,
+  return {
     storagePath: approverAuthFile,
-    seatLabel: "E2E_APPROVER_USER (the approving colleague's seat)",
-    // Unconditionally false, even under E2E_ALLOW_DEALERSHIP_CREATION: this
-    // identity must JOIN the salesperson's dealership. A wizard here could only
-    // ever produce a second, empty org — which is the failure, not the fix.
-    mayCreateDealership: false,
-  });
-});
+    signIn: (page) =>
+      signIn(page, {
+        user: user!,
+        password: password!,
+        storagePath: approverAuthFile,
+        seatLabel: "E2E_APPROVER_USER (the approving colleague's seat)",
+        // Unconditionally false, even under E2E_ALLOW_DEALERSHIP_CREATION: this
+        // identity must JOIN the salesperson's dealership. A wizard here could only
+        // ever produce a second, empty org — which is the failure, not the fix.
+        mayCreateDealership: false,
+      }),
+  };
+}));

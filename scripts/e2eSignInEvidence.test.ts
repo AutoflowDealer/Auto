@@ -1,8 +1,10 @@
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { killTree } from "../playwright/fixtures/privateSignIn";
 
 /** Sign-in must stay out of recorded evidence in every Playwright config. */
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -71,11 +73,12 @@ describe("sign-in evidence", () => {
   const testsDir = path.join(repoRoot, "playwright/tests");
   const setupFiles = readdirSync(testsDir).filter((name) => /\.setup\.ts$/.test(name));
 
-  test.each(setupFiles)("%s enters no sign-in value through a reported input method", (name) => {
+  test.each(setupFiles)("%s signs in only inside the private run", (name) => {
     const source = readFileSync(path.join(testsDir, name), "utf8");
-    // The only typed value allowed here is the name of a dealership the setup creates.
-    const typed = [...source.matchAll(/\b(\w+)\.(?:fill|type|pressSequentially|insertText|press|toHaveValue)\(/g)];
-    expect(typed.map((match) => match[1]).filter((target) => target !== "dealershipNameField")).toEqual([]);
+    const registered = source.match(/^setup(\.\w+)?\(.*$/gm) ?? [];
+    expect(registered.length).toBeGreaterThan(0);
+    // A setup body that takes a page would be reported, with its steps, errors and snapshots.
+    expect(registered.filter((line) => !/^setup\("[^"]+", privately\(\(\) => \{$/.test(line))).toEqual([]);
   });
 });
 
@@ -120,3 +123,20 @@ describe("uploaded swarm evidence", () => {
     expect(uploads.filter((step) => uploaded(step.entries, archive)).map((step) => step.name)).toEqual([]);
   });
 });
+
+/** A private sign-in run that overruns is stopped with everything it started, browsers included. */
+test("killTree stops grandchildren that lead their own process group", async () => {
+  const idle = "setInterval(() => {}, 1000)";
+  const middle = `const c = require("node:child_process").spawn(process.execPath, ["-e", "${idle}"], { detached: true, stdio: "ignore" }); console.log(c.pid); ${idle}`;
+  const child = spawn(process.execPath, ["-e", middle], { stdio: ["ignore", "pipe", "ignore"] });
+  const grandchild = await new Promise<number>((resolve) => child.stdout.once("data", (chunk) => resolve(Number(chunk))));
+  killTree(child.pid!);
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  await expect.poll(() => [alive(child.pid!), alive(grandchild)], { timeout: 10_000 }).toEqual([false, false]);
+}, 30_000);
