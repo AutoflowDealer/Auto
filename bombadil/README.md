@@ -133,6 +133,16 @@ dashboard (which redirects per role), then deals, sales, accounting, reports, ve
 Up to two routes the role may NOT open are added as probes, so the guard has to show "Access Not Allowed" on them.
 The time (default 8 minutes per role) is split across the entries.
 
+Time to render (SCRUM-1178). Bombadil acts every few tens of milliseconds, which throws pages away before their queries
+answer. So a page is first only held (a 250 ms `settle` action) until it is 3 seconds old, counted again after a
+client-side route change. A deal page is also held until its header is rendered and its money overview is no longer
+loading, at most 20 seconds, so a page that hangs is still explored. After that the run clicks and types, and leaving
+(back, forward, reload, navigation) is about one action in ten. Escaping a page that is off limits never waits, and the
+properties are checked on every state, loading ones included.
+
+The tab history is cleared after the session is set up and after each entry page is opened (CDP
+`Page.resetNavigationHistory`), so `back` cannot reach the session probe (`/api/health`) or an earlier entry's pages.
+
 Run locally: only the pure rules and the runner logic (`pnpm exec vitest run scripts/bombadil`). The signed-in app
 cannot run on a developer machine (no Clerk secret, by design), so a real signed-in run happens in CI only.
 `pnpm bombadil:signed-in --role <ROLE> --attestation <file> --seat-clerk-id <file> --deals <file>` is the CI command.
@@ -203,12 +213,15 @@ guard table is imported, not copied, because that file has no imports.
   route, a probe that never showed the denial heading, **a deal-capable role that did not see each seeded deal loaded on
   its own page**, a role that must see a net profit figure and did not on both deals, a missing or foreign deals file, a
   timeout, too few states, Bombadil exit 1, an unhealthy app, a seat that does not hold the role, a session that is
-  another Clerk user. A probe counts only the denied screen itself, not a sub-page of it.
+  another Clerk user, an entry with no settled state. A probe counts only the denied screen itself, not a sub-page of it.
+  A missing net profit figure says how many loaded deal states were ready and how many were still loading, to tell "too
+  slow" from "not shown".
 - `PASS`: every entry exited 0 with enough states, the role reached its required screens, every denied probe showed its
   denial heading, a deal-capable role saw both seeded deals loaded (OWNER, ACCOUNTANT and SENIOR_ACCOUNTANT with a net
   profit figure on each), and nothing was violated. `dealWorkspaceStates` (deal URLs) is reported only; the verdict uses
   `dealLoadedStates`, `netProfitFigureStates` and, per deal entry, `ownLoadedStates` and `ownNetProfitStates`.
   A seeded deal page does not count towards the required screens, because the runner opened it.
+  Required screens, probes and denial headings count only from settled states (`settledStates`, `settledPaths`).
 - `notExercised`: the properties this role's run could not evaluate by design, also appended to a PASS reason, so a PASS
   does not cover them. OWNER has no denied route (`roleRespectsRouteGuards`); RECEPTION opens no deal (the money rules);
   a role that holds every deal money permission has nothing forbidden to it; a role that may see the net profit figure

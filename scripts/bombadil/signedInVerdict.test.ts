@@ -33,6 +33,9 @@ const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => 
   states: 40,
   offOriginStates: 0,
   paths: [p],
+  settledStates: 30,
+  // A test that moves `paths` moves what settled with it, unless it says otherwise.
+  settledPaths: (extra.paths as string[] | undefined) ?? [p],
   violations: [],
   firstPath: p,
   dealWorkspaceStates: 5,
@@ -473,6 +476,38 @@ describe("parseSeatClerkId", () => {
 
 // SCRUM-1178: each seeded deal must have been seen on its own page.
 describe("the seeded deal entries", () => {
+  it("is CANNOT_RUN, naming the entry, when no state of an entry was settled", () => {
+    const input = healthy("SALES", ["sales", "leads"]);
+    input.entries[1] = entry("e1", `/${ORG}/leads`, { settledStates: 0, settledPaths: [] });
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.problems).toEqual(["e1: no settled state, so no screen had time to render"]);
+  });
+
+  it("does not count a required screen that was visited but never settled", () => {
+    const input = healthy("SALES", ["leads"]);
+    input.entries[0] = entry("e0", `/${ORG}/leads`, {
+      paths: [`/${ORG}/leads`, `/${ORG}/sales`],
+      settledPaths: [`/${ORG}/leads`],
+    });
+    // The seeded deal pages settle but never count towards the required screens.
+    const v = decide(input);
+    expect(v.reason).toContain("required screen never reached: sales or deals");
+    expect(v.reachedRoutes).not.toContain("deals");
+  });
+
+  it("does not credit a probe whose route was only passed through unsettled", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+        settledPaths: [`/${ORG}/sales`],
+      }),
+    );
+    expect(decide(input).reason).toContain("denied-accounting: the probe never stayed");
+  });
+
   const changed = (role: string, paths: string[], kind: "cash" | "financed", extra: Record<string, unknown>) => {
     const input = healthy(role, paths);
     input.entries = input.entries.map((e) => (e.slug === `deal-${kind}` ? { ...e, ...extra } : e));
@@ -488,8 +523,31 @@ describe("the seeded deal entries", () => {
   it.each(["cash", "financed"] as const)("requires the net profit figure on the %s deal for a finance role", (kind) => {
     const v = changed("OWNER", ["deals", "accounting"], kind, { ownNetProfitStates: 0 });
     expect(v.verdict).toBe("CANNOT_RUN");
-    expect(v.problems).toEqual([`deal-${kind}: its deal page never showed a net profit figure`]);
+    expect(v.problems).toEqual([
+      `deal-${kind}: its deal page never showed a net profit figure (3 loaded states ready, 0 still loading)`,
+    ]);
     expect(changed("MANAGER", ["deals"], kind, { ownNetProfitStates: 0 }).verdict).toBe("PASS");
+  });
+
+  it("says whether a missing figure was never ready or really withheld", () => {
+    const v = changed("OWNER", ["deals", "accounting"], "financed", {
+      ownLoadedStates: 7,
+      ownLoadingStates: 5,
+      ownNetProfitStates: 0,
+    });
+    expect(v.problems).toEqual([
+      "deal-financed: its deal page never showed a net profit figure (2 loaded states ready, 5 still loading)",
+    ]);
+    const input = healthy("OWNER", ["deals", "accounting"]);
+    input.entries = input.entries.map((e) => ({
+      ...e,
+      dealLoadedStates: 4,
+      dealLoadingStates: 1,
+      netProfitFigureStates: 0,
+    }));
+    expect(decide(input).reason).toContain(
+      "never showed a net profit figure (12 loaded states ready, 4 still loading)",
+    );
   });
 
   it("is CANNOT_RUN when a role that may open deals ran without a deal entry", () => {

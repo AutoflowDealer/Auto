@@ -16,6 +16,7 @@ import {
   countStatesWhere,
   deniedPaths,
   firstPage,
+  settledStatePaths,
 } from "./trace.mjs";
 
 const ORG = "k17abc";
@@ -119,12 +120,30 @@ describe("trace readers for the signed-in verdict", () => {
     ).toBe(1);
     expect(countDealStates("", BASE, onDeal, () => true)).toBe(0);
   });
+  it("lists the path of every settled on-origin state", () => {
+    const text = [
+      stateLine(`${BASE}/${ORG}/sales`),
+      stateLine(`${BASE}/${ORG}/sales`),
+      stateLine(`${BASE}/${ORG}/deals`, [], false, undefined, false),
+      line(`${BASE}/${ORG}/leads`),
+      stateLine("http://evil.test/x"),
+    ].join("\n");
+    expect(settledStatePaths(text, BASE)).toEqual([`/${ORG}/sales`, `/${ORG}/sales`]);
+  });
+  it("takes no denial from a state that had not settled", () => {
+    const text = stateLine(`${BASE}/${ORG}/payroll`, [], true, undefined, false);
+    expect(countDeniedStates(text, BASE, () => true)).toBe(0);
+    expect(deniedPaths(text, BASE)).toEqual([]);
+  });
   it("counts the states that showed the denial heading, by path", () => {
     const denied = (url: string, on: boolean) =>
       JSON.stringify({
         metadata: {
           state: { url },
-          snapshots: [{ name: "deniedFacts", value: { denied: on, strayContent: 0 } }],
+          snapshots: [
+            { name: "deniedFacts", value: { denied: on, strayContent: 0 } },
+            { name: "pageSettled", value: true },
+          ],
         },
       });
     const text = [
@@ -151,7 +170,11 @@ const stateLine = (
   url: string,
   violations: string[] = [],
   denied = false,
-  deal = { loaded: false, netProfitFigures: 0 },
+  deal: { loaded: boolean; netProfitFigures: number; overviewLoading?: boolean } = {
+    loaded: false,
+    netProfitFigures: 0,
+  },
+  settled = true,
 ) =>
   JSON.stringify({
     metadata: {
@@ -160,6 +183,7 @@ const stateLine = (
       snapshots: [
         { name: "deniedFacts", value: { denied, strayContent: 0 } },
         { name: "dealFacts", value: deal },
+        { name: "pageSettled", value: settled },
       ],
     },
   });
@@ -474,6 +498,35 @@ describe("runSignedIn", () => {
     expect(result.reason).toContain("only 0 states explored");
     // Entry 2 is the first screen after the two seeded deals.
     expect(JSON.parse(r.written["verdict.json"]).entries[2].paths).toEqual([]);
+  });
+
+  it("records per entry how many states had settled, and where", async () => {
+    const elsewhere = "k".repeat(32);
+    const sales = `${BASE}/${ORG}/sales`;
+    const loading = { loaded: true, overviewLoading: true, netProfitFigures: 0 };
+    const deal = `${BASE}${DEALS.cash}`;
+    const r = rig({
+      dump: (slug) => {
+        if (slug === "dashboard") {
+          return [
+            stateLine(sales),
+            stateLine(sales),
+            stateLine(`${BASE}/${ORG}/deals`, [], false, undefined, false),
+            stateLine(`${BASE}/${elsewhere}/sales`),
+          ].join("\n");
+        }
+        if (slug === "deal-cash") {
+          return [stateLine(deal, [], false, loading), goodDump(slug)].join("\n");
+        }
+        return goodDump(slug);
+      },
+    });
+    await run(ARGS, r.deps);
+    const entries = JSON.parse(r.written["verdict.json"]).entries;
+    expect(entries[2].slug).toBe("dashboard");
+    expect(entries[2].settledStates).toBe(2);
+    expect(entries[2].settledPaths).toEqual([`/${ORG}/sales`]);
+    expect(entries[0]).toMatchObject({ dealLoadingStates: 1, ownLoadingStates: 1 });
   });
 
   it("records where the denial heading was seen", async () => {

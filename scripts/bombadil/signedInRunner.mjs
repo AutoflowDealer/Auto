@@ -39,6 +39,7 @@ import {
   deniedPaths,
   firstPage,
   offOriginStates,
+  settledStatePaths,
   violatedNames,
   visitedPaths,
 } from "./trace.mjs";
@@ -270,6 +271,7 @@ function ownDealCounts(dump, origin, entry) {
   return {
     deal: true,
     ownLoadedStates: count((facts) => facts.loaded === true),
+    ownLoadingStates: count((facts) => facts.loaded === true && facts.overviewLoading === true),
     ownNetProfitStates: count((facts) => facts.loaded === true && facts.netProfitFigures > 0),
   };
 }
@@ -327,6 +329,7 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   const first = firstPage(dump);
   // States of another organisation explore nothing of the attested seat's app.
   const foreign = (p) => leavesAttestedOrganisation(p, orgId);
+  const settled = settledStatePaths(dump, opts.baseUrl).filter((p) => !foreign(p));
   const result = {
     slug: entry.slug,
     path: entry.path,
@@ -340,6 +343,8 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       countStatesWhere(dump, opts.baseUrl, foreign),
     offOriginStates: offOriginStates(dump, opts.baseUrl),
     paths: visitedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
+    settledStates: settled.length,
+    settledPaths: [...new Set(settled)].sort((a, b) => a.localeCompare(b)),
     deniedPaths: deniedPaths(dump, opts.baseUrl).filter((p) => !foreign(p)),
     violations: violatedNames(dump),
     firstPath: first?.pathname,
@@ -351,6 +356,12 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
       opts.baseUrl,
       (p) => isDealWorkspacePath(p, orgId),
       (facts) => facts.loaded === true,
+    ),
+    dealLoadingStates: countDealStates(
+      dump,
+      opts.baseUrl,
+      (p) => isDealWorkspacePath(p, orgId),
+      (facts) => facts.loaded === true && facts.overviewLoading === true,
     ),
     netProfitFigureStates: countDealStates(
       dump,
@@ -370,7 +381,7 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   // The job log of a public repository is public: exit code and counts only,
   // never Bombadil's own output (it stays in run-<entry>.log on the runner).
   deps.log(
-    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states, off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
+    `  ${entry.slug}: exit ${result.exitCode}, ${result.states} states (settled ${result.settledStates}), off-origin ${result.offOriginStates}, deal workspace ${result.dealWorkspaceStates} (loaded ${result.dealLoadedStates}), paths ${result.paths.length}, violations ${result.violations.length}`,
   );
   return result;
 }
