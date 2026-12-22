@@ -45,7 +45,7 @@
       "rationale": "New: reversalDate is a UTC ms number from a required date field, matching required v.number().",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends dateInputToUtcMs(date); empty date is stopped at line 78; source components/accounting/ManualJournalReversalAction.tsx:87; The date input yields a valid day or empty; empty returns early, and the server refuses a non-safe integer (convex/manualJournalReversal.ts:92).; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends dateInputToUtcMs(date); empty date is stopped at line 78; source components/accounting/ManualJournalReversalAction.tsx:87; The date input yields a valid day or empty; empty returns early.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     }
   ]
 }
