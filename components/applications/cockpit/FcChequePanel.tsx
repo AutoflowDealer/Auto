@@ -15,8 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isChangedSinceReview, reviewedLiveCheque, reviewedNamedCheque } from "../reviewedCheque";
-import type { LiveChequeView } from "@/convex/utils/fcCheque";
+import { isChangedSinceReview, reviewedLiveCheque, reviewedNamedCheque, type LiveChequeView } from "@/lib/reviewedCheque";
 
 type ReviewedNamedCheque = ReturnType<typeof reviewedNamedCheque>;
 type ReviewedLiveCheque = ReturnType<typeof reviewedLiveCheque>;

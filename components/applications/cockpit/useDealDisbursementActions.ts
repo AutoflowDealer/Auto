@@ -1,5 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
-import { reviewedLiveCheque, type LiveChequeView } from "../reviewedCheque";
+import { reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -103,11 +103,10 @@ export function useDealDisbursementActions({
   const observedDisbursementVersion = version ?? 1;
   // SCRUM-54: the physical bank a BANK_TRANSFER / CHEQUE receipt reached, named
   // by the operator on every open - never preselected, never carried over. The
-  // kept confirm key is bound to the bank it was minted for (like the version):
+  // kept confirm key is bound to its bank and reviewed cheque (like the version):
   // a different bank is a different command, and the server's already-confirmed
   // refusal keeps a changed bank from double-posting after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
-  // SCRUM-974: and to the reviewed cheque, so the key is bound to the pair.
   const confirmDisbursementKeyIntentRef = useRef("");
   const disbursementBankOptions = useQuery(
     api.applications.listDisbursementBankOptions,

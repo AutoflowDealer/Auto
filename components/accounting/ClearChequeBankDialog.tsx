@@ -8,7 +8,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { isConvexError } from "@/lib/errors";
 import { collectionActionErrorMessage, toastChequeActionError, type reviewedChequeRow } from "./collections/collectionActionErrorMessage";
-import { isChangedSinceReview } from "@/components/applications/reviewedCheque";
+import { isChangedSinceReview } from "@/lib/reviewedCheque";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";

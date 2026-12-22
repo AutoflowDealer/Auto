@@ -68,20 +68,34 @@ describe("confirm the finance company's payment", () => {
     return { ...view, open, close, submit, sent };
   }
 
-  test.each([
-    ["one cheque with its face", one(), REVIEWED],
-    ["one cheque with no recorded face", one({ face: null }), { ...REVIEWED, expectedFace: null }],
-    ["a face this viewer is not shown", one({ face: "NOT_SHOWN" }), { expectedChequeId: "cheque-A", expectedStatus: "HELD" }],
-    ["no cheque", { kind: "NONE" } as const, { expectedChequeId: null }],
-    ["two cheques", { kind: "MANY" } as const, {}],
-    ["a viewer shown nothing", { kind: "HIDDEN" } as const, {}],
-  ])("%s", async (_name, live, expected) => {
+  const confirmSends = async (live: LiveChequeView) => {
     const d = mount(live);
     d.open();
     await d.submit();
-    expect(d.sent().map(reviewedOf)).toEqual([expected]);
+    return d.sent().map(reviewedOf);
+  };
+
+  test("confirm sends the reviewed cheque's id, status and face", async () => {
+    expect(await confirmSends(one())).toEqual([REVIEWED]);
   });
 
+  test("confirm sends that no face was recorded", async () => {
+    expect(await confirmSends(one({ face: null }))).toEqual([{ ...REVIEWED, expectedFace: null }]);
+  });
+
+  test("confirm sends no face to a viewer who was not shown it", async () => {
+    expect(await confirmSends(one({ face: "NOT_SHOWN" }))).toEqual([{ expectedChequeId: "cheque-A", expectedStatus: "HELD" }]);
+  });
+
+  test("confirm says it saw no cheque", async () => {
+    expect(await confirmSends({ kind: "NONE" })).toEqual([{ expectedChequeId: null }]);
+  });
+
+  test("confirm names no cheque when the deal has two or the viewer is shown none", async () => {
+    expect(await confirmSends({ kind: "MANY" })).toEqual([{}]);
+    mocks.send.mockClear();
+    expect(await confirmSends({ kind: "HIDDEN" })).toEqual([{}]);
+  });
   test("what was reviewed is what is sent, though the cheque moved under the open dialog", async () => {
     const d = mount(one());
     d.open();
@@ -155,8 +169,9 @@ describe("the confirmation dialog", () => {
     expect(screen.getByTestId("disbursement-cheque").textContent).toBe("DisbursementManyCheques");
   });
 
-  test.each([{ kind: "NONE" }, { kind: "HIDDEN" }] as const)("says nothing about a cheque when $kind", (live) => {
-    dialog(live);
+  test("says nothing about a cheque when there is none or it is hidden", () => {
+    dialog({ kind: "NONE" });
+    dialog({ kind: "HIDDEN" });
     expect(screen.queryByTestId("disbursement-cheque")).toBeNull();
   });
 });

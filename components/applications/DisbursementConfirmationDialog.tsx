@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { dateInputToUtcMs, todayDateInput } from "@/lib/dateInput";
-import type { LiveChequeView } from "@/convex/utils/fcCheque";
+import type { LiveChequeView } from "@/lib/reviewedCheque";
 import {
   Dialog,
   DialogContent,

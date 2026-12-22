@@ -584,6 +584,26 @@ describe("Collections, Cheques tab: each action sends the row that was reviewed 
     await closedWith(send, "RETURNED");
   });
 
+  test("a retried clearance sends what was reviewed, not what the row shows now", async () => {
+    const { send, dialog } = await open("Clear", "collections:clearCheque", "DEPOSITED");
+    send.mockReset();
+    send.mockImplementationOnce(async () => {
+      stubs.paginated.set("collections:listCheques", [row("HELD")]);
+      throw new TypeError("Failed to fetch");
+    });
+    send.mockResolvedValue("payment1");
+    fireEvent.pointerDown(within(dialog).getByRole("combobox", { name: "ReceiptBankAccount" }),
+      { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("option", { name: /Operating bank/ }));
+    const submit = () => fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
+    submit();
+    await within(dialog).findByRole("alert");
+    submit();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1][0]).toEqual(send.mock.calls[0][0]);
+    expect(send.mock.calls[1][0]).toMatchObject(reviewed("DEPOSITED"));
+  });
+
   test("a clearance refused because the cheque changed closes the dialog", async () => {
     const { send, dialog } = await open("Clear", "collections:clearCheque", "DEPOSITED");
     fireEvent.pointerDown(within(dialog).getByRole("combobox", { name: "ReceiptBankAccount" }),

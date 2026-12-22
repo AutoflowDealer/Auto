@@ -1,9 +1,9 @@
 import { getCodedErrorMessage, getErrorMessage } from "@/lib/errors";
 import type { Locale } from "@/lib/i18n/dictionaries";
 import { toast } from "@/components/ui/sonner";
-import { isChangedSinceReview } from "@/components/applications/reviewedCheque";
+import { isChangedSinceReview } from "@/lib/reviewedCheque";
 
-export { reviewedChequeRow } from "@/components/applications/reviewedCheque";
+export { reviewedChequeRow } from "@/lib/reviewedCheque";
 
 /** SCRUM-974: a cheque that moved since review also closes its window, so that it is reviewed again on the fresh row. */
 export function toastChequeActionError(error: unknown, locale: Locale, t: (key: string) => string, close: () => void): void {
