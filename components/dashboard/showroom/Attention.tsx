@@ -1,7 +1,18 @@
 import { Fragment, type ReactNode } from "react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { comma, DealCars, FactLines, Facts, PartialRow, Row, RowSkeleton, ShareBar } from "./AttentionRow";
+import {
+  comma,
+  DealCars,
+  FactLines,
+  Facts,
+  PartialRow,
+  Row,
+  RowSkeleton,
+  sentenceWithName,
+  ShareBar,
+  StoredName,
+} from "./AttentionRow";
 import { CarShape, PersonShape } from "./CarShape";
 import { owedPayments, PaymentsRow } from "./PaymentsRow";
 import { ReadFailure } from "./ReadFailure";
@@ -45,10 +56,10 @@ function PayoutRow({ data, orgId, now, canConfirm, renderPrice, wording }: {
         <FactLines
           wording={wording}
           facts={[
-            deals.length === 1 && <bdi>{carName(oldest.vehicle, t, "sentence")}</bdi>,
+            deals.length === 1 && <StoredName>{carName(oldest.vehicle, t, "sentence")}</StoredName>,
             ...deals.slice(0, PRICED_DEALS).map((deal) => (
               <Fragment key={deal.applicationId}>
-                <bdi>{deal.companyLabelKey ? t(deal.companyLabelKey) : deal.companyName}</bdi>
+                <StoredName>{deal.companyLabelKey ? t(deal.companyLabelKey) : deal.companyName}</StoredName>
                 {renderPrice(deal.applicationId, " ")}
               </Fragment>
             )),
@@ -109,13 +120,16 @@ function QuietLeadsRow({ data, orgId, canAssign, wording }: {
   );
 }
 
-/** "With Baker since 1 December", from whichever of the two is recorded. */
-function waitingWith(deal: Delivery, timeZone: string, { t, locale }: Wording): string | null {
-  const name = deal.salespersonName;
+/** "With Baker since 1 December", from whichever of the two is recorded. After another fact, "With" becomes "with". */
+function waitingWith(deal: Delivery, continues: boolean, timeZone: string, { t, locale }: Wording): ReactNode {
+  const name = deal.salespersonName?.trim();
   const date = deal.since === null ? null : dayAndMonth(locale, deal.since, timeZone);
-  if (name && date) return interpolate(t("ShowWithSince"), { name, date });
-  if (name) return interpolate(t("ShowWith"), { name });
-  return date && interpolate(t("ShowSince"), { date });
+  const cased = (text: string) => (continues ? text.charAt(0).toLowerCase() + text.slice(1) : text);
+  if (name)
+    return sentenceWithName(name, (slot) =>
+      cased(interpolate(t(date ? "ShowWithSince" : "ShowWith"), { name: slot, date: date ?? "" })),
+    );
+  return date && cased(interpolate(t("ShowSince"), { date }));
 }
 
 type DeliveryProps = {
@@ -152,16 +166,20 @@ function DeliveryRow({ deals, handedOver, partial, orgId, timeZone, canDeliver, 
   if (!oldest) return null;
   const href = (deal: Delivery) => (handedOver ? showroomLinks.closing(orgId, deal) : showroomLinks.delivery(orgId, deal));
   const car = carName(oldest.vehicle, t, "sentence");
-  // `since` is the approval date, which says how long a delivery has waited but not when it happened.
-  const waiting = waitingWith(handedOver ? { ...oldest, since: null } : oldest, timeZone, wording);
-  const facts =
-    deals.length > 1
-      ? // After the car's name it continues a sentence, so "With" becomes "with".
-        [interpolate(t("ShowOldest"), { car }), waiting && waiting.charAt(0).toLowerCase() + waiting.slice(1)]
-      : [waiting];
+  const several = deals.length > 1;
+  const family = handedOver ? "ShowClosing" : "ShowReady";
+  const facts = [
+    several && sentenceWithName(car, (slot) => interpolate(t("ShowOldest"), { car: slot })),
+    // `since` is the approval date, which says how long a delivery has waited but not when it happened.
+    waitingWith(handedOver ? { ...oldest, since: null } : oldest, several, timeZone, wording),
+  ];
   return (
     <Row
-      title={counted(wording, handedOver ? "ShowClosing" : "ShowReady", deals.length, { car })}
+      title={
+        several
+          ? counted(wording, family, deals.length)
+          : sentenceWithName(car, (slot) => counted(wording, family, 1, { car: slot }))
+      }
       detail={
         <>
           <Facts facts={facts} wording={wording} />
