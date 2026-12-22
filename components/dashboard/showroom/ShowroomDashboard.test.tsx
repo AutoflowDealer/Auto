@@ -593,7 +593,7 @@ test("a page left open rolls into the new month without losing what is on screen
 test("Arabic reads as Arabic with Latin digits", () => {
   state.locale = "ar";
   show();
-  expect(screen.getByRole("heading", { level: 1, name: "لوحة القيادة: الثلاثاء، 22 ديسمبر" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "الرئيسية: الثلاثاء، 22 ديسمبر" })).toBeTruthy();
   expect(screen.getAllByRole("heading", { level: 2 })[0].textContent).toBe(
     "بعت سيارة وحدة هالشهر. سيارة وحدة بتفصلك عن نوفمبر.",
   );

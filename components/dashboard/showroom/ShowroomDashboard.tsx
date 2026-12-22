@@ -117,7 +117,7 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
   return (
     <PageFrame className="space-y-7">
       <PageHead
-        name={t("Dashboard")}
+        name={t("NavHome")}
         title={weekday(locale, header.at, header.timeZone) + separator + dayAndMonth(locale, header.at, header.timeZone)}
         note={counted(wording, "ShowDaysLeft", header.daysLeft)}
         action={

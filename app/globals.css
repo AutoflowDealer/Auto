@@ -477,15 +477,14 @@ body:has(.mobile-chat-bar) main {
   padding-bottom: calc(3.75rem + env(safe-area-inset-bottom));
 }
 
-/* The warm page look (SCRUM-1191, SCRUM-1208). It lives only under .showroom, so
-   no other screen inherits it; components/page-kit/styles.ts re-points the app's
-   text, border and card tokens to it. The dark values are chosen, not inverted. */
+/* The warm page look (SCRUM-1191, SCRUM-1208). An element that has it also has
+   .warm-shell below, which holds the colours that pages and the bars share. The
+   dark values are chosen, not inverted. */
 .showroom {
-  --show-page: #ffffff;
-  --show-panel: #faf6f3;
-  --show-rule: #e9dfd8;
+  --show-page: var(--shell-page);
+  --show-panel: var(--shell-panel);
   --show-accent: #b4412c;
-  --show-accent-text: #b4412c;
+  --show-accent-text: var(--ring);
   --show-button: #b4412c;
   --show-button-hover: #94321f;
   --show-wheel: #4a1c12;
@@ -497,10 +496,9 @@ body:has(.mobile-chat-bar) main {
   --show-idle: #dcd1ca;
   --show-amber: #e08a1e;
   --show-amber-text: #8f4600;
-  --show-ink: #221d1b;
   --show-ink-text: #ffffff;
-  --show-pill: #c4b7ad;
-  --show-pill-hover: #221d1b;
+  --show-pill: var(--input);
+  --show-pill-hover: var(--foreground);
   --show-cash: #221d1b;
   --show-cash-soft: #d9cfc9;
   --show-cash-rule: #423833;
@@ -510,11 +508,7 @@ body:has(.mobile-chat-bar) main {
 }
 
 .dark .showroom {
-  --show-page: #171311;
-  --show-panel: #231c19;
-  --show-rule: #40352f;
   --show-accent: #d8614a;
-  --show-accent-text: #f2937b;
   --show-wheel: #f4d3c9;
   --show-past: #75665c;
   --show-past-strong: #978779;
@@ -524,10 +518,7 @@ body:has(.mobile-chat-bar) main {
   --show-idle: #4f433c;
   --show-amber: #e9a13b;
   --show-amber-text: #f3b566;
-  --show-ink: #f5ede8;
   --show-ink-text: #221d1b;
-  --show-pill: #75665c;
-  --show-pill-hover: #f5ede8;
   --show-cash: #f5ede8;
   --show-cash-soft: #574c46;
   --show-cash-rule: #d9cbc2;
