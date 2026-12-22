@@ -48,13 +48,14 @@ const secretsOf = (entry: Step) =>
 /** Everything of a step but its variables, which must reach no secret. */
 const outsideVariables = (entry: Step) => secretReferences({ ...entry, env: undefined, with: undefined });
 const DRIVE = "Drive the planned screens against the exact candidate";
+const FETCH = "Fetch the two commits the plan compares, as git objects";
 
 const PREPARATION = [
   "Checkout trusted browser controller from immutable workflow revision",
   "pnpm/action-setup",
   "Use Node.js",
   "Install trusted controller dependencies",
-  "Fetch the two commits the plan compares, as git objects",
+  FETCH,
   "Plan the screens this change selects",
 ];
 const SAME_REPOSITORY_PR =
@@ -82,7 +83,7 @@ describe("advisory screen verification", () => {
   it("fetches the two commits by full id and plans them with main's code", () => {
     const ids = { BASE_SHA: "${{ needs.prepare.outputs.base_sha }}", TESTED_SHA: "${{ needs.prepare.outputs.tested_sha }}" };
     for (const job of [planJob, screens]) {
-      const fetch = step(job, "Fetch the two commits the plan compares, as git objects");
+      const fetch = step(job, FETCH);
       expect(fetch.env).toEqual(ids);
       expect(commands(fetch)).toEqual([
         "set -euo pipefail",
@@ -220,8 +221,8 @@ describe("advisory screen verification", () => {
   // A job that reaches its limit is cancelled, which continue-on-error does not absorb and the consumers of
   // this run refuse. A step that reaches its limit only fails.
   it.each([
-    { name: "verify-plan", limit: 30, steps: { "Install trusted controller dependencies": 15 } },
-    { name: "verify-screens", limit: 75, steps: { "Install trusted controller dependencies": 15, "Install trusted Chromium": 30, [DRIVE]: 15 } },
+    { name: "verify-plan", limit: 35, steps: { "Install trusted controller dependencies": 15, [FETCH]: 5 } },
+    { name: "verify-screens", limit: 80, steps: { "Install trusted controller dependencies": 15, "Install trusted Chromium": 30, [FETCH]: 5, [DRIVE]: 15 } },
   ])("$name stops at a step's limit long before the job's", ({ name, limit, steps }) => {
     const limited = jobs[name].steps.filter((entry) => entry["timeout-minutes"] !== undefined);
     expect(Object.fromEntries(limited.map((entry) => [label(entry), entry["timeout-minutes"]]))).toEqual(steps);

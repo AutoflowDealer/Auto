@@ -64,9 +64,9 @@ function output(verdict: object | null) {
   return { out, publicRoot: path.join(root, `public${runs}`) };
 }
 
-const cell = { feature: "deals", role: "OWNER", language: "en", viewport: "desktop", expect: "ready" };
+const cell = { feature: "deals", role: "OWNER", language: "en", viewport: "desktop", expect: "ready", status: "passed", attempts: 1 };
 const folder = "cells/deals-OWNER-en-desktop-ready";
-const passed = { verdict: "PASS", exitCode: 0, reasons: [] as string[], cells: [cell] };
+const passed = { verdict: "PASS", exitCode: 0, reasons: [] as string[], required: 1, executed: 1, cells: [cell] };
 const identity = { prNumber: "1095", prHead: "a".repeat(40), testedSha: "b".repeat(40) };
 const publish = (paths: { out: string; publicRoot: string }, extra: Partial<Parameters<typeof publishEvidence>[0]> = {}) =>
   publishEvidence({ ...paths, identity, recipient, jobStatus: "success", driveOutcome: "success", gpgBinary: gpg, tarBinary: tar, ...extra });
@@ -235,6 +235,23 @@ describe("publishing a run", () => {
     damage(paths.out);
     await expect(publish(paths)).rejects.toThrow("is not a pass");
     expect(published(paths.publicRoot)).toMatchObject(unevidenced);
+  }, 120_000);
+
+  test.each([
+    ["a failed cell", { cells: [{ ...cell, status: "failed" }] }],
+    ["a cell that passed only on retry", { cells: [{ ...cell, attempts: 2 }] }],
+    ["more cells required than listed", { required: 2 }],
+    ["fewer cells executed than listed", { executed: 0 }],
+    ["no counts", { required: undefined, executed: undefined }],
+    ["a reason", { reasons: ["a cell failed"] }],
+  ])("does not publish a PASS that states %s", async (_name, contradiction) => {
+    const paths = output({ ...passed, ...contradiction });
+    await expect(publish(paths)).rejects.toThrow("is not a pass");
+    expect(published(paths.publicRoot)).toMatchObject({
+      verdict: "CANNOT_RUN",
+      exitCode: 2,
+      reasons: ["the run's verdict contradicts its own cells"],
+    });
   }, 120_000);
 
   // Windows refuses a file link without elevation; the publisher runs on Linux, and so does CI.

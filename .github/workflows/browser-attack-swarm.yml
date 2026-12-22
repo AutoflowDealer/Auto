@@ -1956,7 +1956,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     continue-on-error: true
     permissions:
       contents: read
@@ -1973,6 +1973,7 @@ jobs:
       # credential is used or kept.
       - &verify-fetch
         name: Fetch the two commits the plan compares, as git objects
+        timeout-minutes: 5
         working-directory: trusted
         env:
           BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
@@ -2008,7 +2009,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 80
     continue-on-error: true
     permissions:
       contents: read
