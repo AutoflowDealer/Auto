@@ -145,7 +145,9 @@ test.each(["en", "ar"] as const)("an approved correction shows in %s with its jo
   expect(screen.getByText(words().ExpPrepaidTitle)).toBeTruthy();
   expect(screen.getByText(words().ExpPrepaidStatus_APPROVED)).toBeTruthy();
   expect(screen.getByText(locale === "ar" ? "218.200 د.أ" : "218.200 JOD")).toBeTruthy();
-  expect(screen.getByText("journal-9")).toBeTruthy();
+  // SCRUM-1199: the journal's record id is not shown; the screen says where the entry is.
+  expect(screen.queryByText("journal-9")).toBeNull();
+  expect(screen.getByText(words().JournalPostedSeeLedger)).toBeTruthy();
   const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
   expect(rows).toHaveLength(6);
   const first = new Date(Date.UTC(2026, 10, 1)).toLocaleDateString(locale === "ar" ? "ar-JO" : "en-US", { month: "long", year: "numeric", timeZone: "UTC" });

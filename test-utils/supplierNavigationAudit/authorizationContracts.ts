@@ -178,9 +178,11 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       // SCRUM-455 adds CASH_DEAL_NO_FINANCIER_STEP and CASH_DEAL_CANNOT_BE_REJECTED to AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 17d7bfa0...: re-measured from the analyser at this commit.
       // SCRUM-1098 adds CASH_DEAL_SOURCED_VEHICLE_REFUSED, APPLICATION_SINGLE_VEHICLE_ONLY, APPLICATION_ALREADY_EXISTS_FOR_QUOTE and VEHICLE_HAS_ACTIVE_APPLICATION to AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 74138172...: re-measured from the analyser at this commit.
       // SCRUM-1068 adds the set-off refusal codes through FINANCE_SET_OFF_CODES spread into AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 3b60a30b...: re-measured from the analyser at this commit.
+      // SCRUM-974 adds CHEQUE_CHANGED_SINCE_REVIEW to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
+      // Merge of SCRUM-1195 and SCRUM-974: both refusal codes are in AppErrorCode. Superseded a5e6197f... and a6822940...: re-measured from the analyser on the merged source.
       "d92672595e01efc96b177b3a645ef554becd8cd0bce42e99d9f179487b15d801",
       // SCRUM-1195 adds CHEQUE_DUPLICATE_BANK_NUMBER to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
-      "a5e6197fad6bc859ddc8695b8d544a36112880a0cae0c7a8722b1b96357cd74b"
+      "5ebfd584e9d080fb3441d51dedd6163d1b1d29ba4f464627fba2f835375cbd95"
     ]
   },
   {

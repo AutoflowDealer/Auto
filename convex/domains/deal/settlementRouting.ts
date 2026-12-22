@@ -286,7 +286,7 @@ export async function executeSetSupplierSettlementRoute(
   if (args.route === "DIRECT_TO_SUPPLIER") {
     // SCRUM-447 D3: on the direct route the company pays the supplier, so a
     // live finance-company cheque to the dealership contradicts it.
-    if ((await liveChequesForApplication(ctx, args.applicationId)).length > 0) {
+    if ((await liveChequesForApplication(ctx, args.orgId, args.applicationId)).length > 0) {
       throw new ConvexError(
         "This deal has a live finance-company cheque to the dealership, which contradicts the direct route. Correct the expected payment first.",
       );

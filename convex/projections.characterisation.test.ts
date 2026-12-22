@@ -195,7 +195,7 @@ describe("finance application projection through get, list and dealCockpit", () 
     "applicationId", "canonicalSaleId", "chequeFaceAttested", "chequeFaceUnrecorded", "chequeNeedsAccountingReview", "chequeNeedsCorrection",
     "chequePaymentRegistered", "createdAt", "customer", "customerInvoiceState", "dealKind", "dealNumber", "dealRef", "denomination",
     "disbursementReturn", "documents", "economicsRecorded", "economicsStamp", "expectedPaymentCorrectable", "expectedPaymentReRegistrable",
-    "expectedPaymentRegistered", "financeCompanyName", "firstPaymentCorrection", "forward", "handoverEvidence", "money", "pendingForwardSetOff", "saleId",
+    "expectedPaymentRegistered", "fcCheque", "financeCompanyName", "firstPaymentCorrection", "forward", "handoverEvidence", "money", "pendingForwardSetOff", "saleId",
     "salespersonName", "settlementAdviceDiscrepancy", "settlementAdviceRequiresReconciliation", "stages", "status",
     "supplierSettlementRouteRequired", "timeline", "unattestedChequeId", "updatedAt", "vehicle",
   ];

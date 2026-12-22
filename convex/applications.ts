@@ -1,4 +1,5 @@
 import { economicsStamp, projectApplicationCockpit } from "./domains/deal";
+import { reviewedChequeArgs, reviewedStateArgs } from "./utils/fcCheque";
 import {
   closeOutCancelledApplication as completeCancelledApplication,
   cancelClosedApplicationTeardown as tearDownClosedApplication,
@@ -13,6 +14,7 @@ import {
   executeRegisterExpectedPayment,
   executeCorrectExpectedPayment,
   executeAttestChequeFace,
+  confirmDisbursementReplayKey,
   executeSetSupplierSettlementRoute,
   executeGetClosingReadiness,
   prepareFinancedClosing,
@@ -425,6 +427,7 @@ export const correctExpectedPayment = mutation({
     orgId: v.id("organizations"),
     applicationId: v.id("financeApplications"),
     reason: v.string(),
+    ...reviewedChequeArgs,
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [
@@ -460,6 +463,7 @@ export const attestChequeFace = mutation({
     chequeId: v.id("postDatedCheques"),
     faceAmount: v.string(),
     note: v.string(),
+    ...reviewedStateArgs,
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [
@@ -577,6 +581,7 @@ export const confirmDisbursement = mutation({
     idempotencyKey: v.string(),
     expectedDisbursementVersion: v.optional(v.number()),
     bankAccountId: v.optional(v.id("bankAccounts")),
+    ...reviewedChequeArgs,
   },
   handler: async (ctx, args) => {
     assertValidMinorAmount(args.disbursedAmountMinor, "disbursed amount");
@@ -593,18 +598,7 @@ export const confirmDisbursement = mutation({
         economic: true,
         idempotencyKey: args.idempotencyKey,
         actorId: user._id,
-        fingerprint: JSON.stringify({
-          applicationId: args.applicationId,
-          disbursedAmountMinor: args.disbursedAmountMinor,
-          ...(version > 1 ? { disbursementVersion: version } : {}),
-          ...(args.bankAccountId ? { bankAccountId: args.bankAccountId } : {}),
-        }),
-        ...(version > 1
-          ? {
-              onFingerprintConflict: (): never =>
-                refuseFinanceReturn("FINANCE_CONFIRM_STALE_REQUEST"),
-            }
-          : {}),
+        ...confirmDisbursementReplayKey(args, version),
       },
       () =>
         executeConfirmDisbursement(

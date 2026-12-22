@@ -1,4 +1,5 @@
 import type { PaginationOptions } from "convex/server";
+import { chequeFace } from "../utils/fcCheque";
 import { ConvexError } from "convex/values";
 import { AppErrorCode, throwAppError } from "../utils/errors";
 import type { Id } from "../_generated/dataModel";
@@ -119,7 +120,7 @@ export async function listSaleCustomerChequesHandler(
     (cheque.status === "HELD" || cheque.status === "DEPOSITED")
   ).map((cheque) => ({ chequeId: cheque._id, bank: cheque.bank,
     chequeNumber: cheque.chequeNumber, chequeDate: cheque.chequeDate,
-    amount: cheque.amount, status: cheque.status })) };
+    amount: cheque.amount, status: cheque.status, face: chequeFace(cheque) })) };
 }
 
 export async function registerSaleInvoiceChequeHandler(
