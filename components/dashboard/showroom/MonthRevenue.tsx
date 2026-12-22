@@ -5,6 +5,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { formatMoneyAmount, moneyDisplayLabel } from "@/lib/moneyDisplay";
+import { cn } from "@/lib/utils";
 import type { SoldMonth } from "./types";
 
 type Props = Readonly<{
@@ -37,11 +38,18 @@ function Revenue({ orgId, month, currency }: Props) {
         <span className="sr-only">{t("ShowMonthRevenue")}</span> {t("FigureUnavailable")}
       </p>
     );
+  const total = formatMoneyAmount(report.totalRevenue, currency);
   return (
     <div>
-      <p className="text-xl font-semibold leading-snug rtl:font-bold @min-[960px]:text-2xl">
+      <p
+        className={cn(
+          "text-xl font-semibold leading-snug rtl:font-bold @min-[960px]:text-2xl",
+          // Beside the cars the column is narrow: a longer figure is set smaller instead of running over them.
+          total.length > 9 && "@min-[640px]:text-base @min-[960px]:text-base",
+        )}
+      >
         <span className="sr-only">{t("ShowMonthRevenue")}</span>{" "}
-        <bdi dir="ltr">{formatMoneyAmount(report.totalRevenue, currency)}</bdi>{" "}
+        <bdi dir="ltr">{total}</bdi>{" "}
         <small className="text-sm font-normal text-muted-foreground">{moneyDisplayLabel(currency, locale)}</small>
       </p>
       {excluded > 0 && <p className="text-sm text-(--show-amber-text)">{t("ShowRevenueIncomplete")}</p>}
