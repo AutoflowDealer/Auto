@@ -20,3 +20,6 @@ export function useShowroomClock(timeZone: string) {
   // A day of the month is below 32, so no two pairs of hour and day share a key.
   return { now, today, refreshKey: Math.floor(now / HOUR_MS) * 32 + today.day };
 }
+
+/** The day of the month a refresh key was made on. */
+export const refreshKeyDay = (refreshKey: number) => refreshKey % 32;

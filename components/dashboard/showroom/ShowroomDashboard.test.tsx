@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dictionaries } from "@/lib/i18n/dictionaries";
@@ -11,6 +12,9 @@ const state = vi.hoisted(() => ({
   /** What each query answers; an Error is a failed read, a missing name is still loading. */
   answers: {} as Record<string, unknown>,
   asked: [] as { name: string; args: unknown }[],
+  /** Queries the page stopped subscribing to, in order; `closed` is the set just replaced. */
+  dropped: [] as string[],
+  closed: [] as string[],
   /** Null is what the server answers someone without view:settings. */
   settings: null as object | null,
 }));
@@ -30,8 +34,15 @@ vi.mock("convex/react", async () => {
       if (result instanceof Error) throw result;
       return result;
     },
-    useQueries: (queries: Record<string, { query: never; args: unknown }>) =>
-      Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => [key, read(query, args)])),
+    useQueries: (queries: Record<string, { query: never; args: unknown }>) => {
+      const names = Object.values(queries).map(({ query }) => getFunctionName(query)).join();
+      useEffect(() => {
+        const live = names.split(",");
+        state.dropped.push(...state.closed.filter((name) => !live.includes(name)));
+        return () => { state.closed = live; };
+      }, [names]);
+      return Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => [key, read(query, args)]));
+    },
     usePaginatedQuery: (ref: never, args: unknown) => {
       read(ref, args);
       return { results: [], status: "Exhausted", loadMore: vi.fn() };
@@ -82,9 +93,9 @@ const report = (totalRevenue: number, sales: number, unknownMarginSaleCount: num
 const owner = { roleName: "OWNER", isSystemOwnerRole: true, permissions: [] };
 const withPermissions = (...permissions: string[]) => ({ roleName: "Viewer", isSystemOwnerRole: false, permissions });
 
-function show(member: object = owner) {
-  return render(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={member as never} />);
-}
+const page = (member: object) => <ShowroomDashboard orgId={"org" as Id<"organizations">} member={member as never} />;
+const show = (member: object = owner) => render(page(member));
+const redraw = (view: ReturnType<typeof show>) => view.rerender(page(owner));
 /** Amounts hold their currency with a space that does not break. */
 const plainSpaces = (element: Element | null) => element?.textContent?.replace(/\u00a0/g, " ");
 const askedFor = (name: string) => state.asked.some((query) => query.name === name);
@@ -94,7 +105,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   vi.spyOn(console, "error").mockImplementation(() => {});
   state.locale = "en";
-  state.asked = [];
+  Object.assign(state, { asked: [], dropped: [], closed: [] });
   state.settings = { currency: "JOD", timezone: "Asia/Amman", enabledPaymentTypes: ["CASH", "INSTALLMENT"] };
   state.answers = {
     "dashboardShowroom:soldCars": {
@@ -266,7 +277,7 @@ test("a failed month's revenue can be tried again, and a new month starts withou
   state.answers["dashboardShowroom:soldCars"] = {
     current: { ...month(1, []), year: 2027, start: Date.UTC(2027, 0, 1) }, previous: month(11, []), today: 1, daysLeft: 30,
   };
-  view.rerender(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={owner as never} />);
+  redraw(view);
   expect(screen.queryByRole("alert")).toBeNull();
   cleanup();
   state.answers["dashboardShowroom:soldCars"] = { current: month(12, []), previous: month(11, []), today: 22, daysLeft: 9 };
@@ -289,7 +300,8 @@ test("late customer payments come first, open the receivables and stop the all c
 
 test.each([
   ["due today", payments(0, 2, 1), "2 payments due today", "1,400 JOD, 1 cheque due this week"],
-  ["cheques", payments(0, 0, 4), "4 cheques due this week", "1,000 JOD"],
+  // The server adds cheques up whatever their currency, so their sum is never shown.
+  ["cheques", payments(0, 0, 4), "4 cheques due this week", undefined],
 ])("without anything more urgent the payments row is titled by %s", (_case, answer, title, detail) => {
   state.answers["dashboard:todayForRole"] = answer;
   show();
@@ -324,13 +336,9 @@ test("customer payments follow view:finance, and all is clear only once they are
 });
 
 test("New sale is offered only to someone who may both open the sales page and record a sale", () => {
-  for (const [permissions, offered] of [
-    [["create:sales"], false],
-    [["view:sales"], false],
-    [["view:sales", "create:sales"], true],
-  ] as const) {
+  for (const permissions of [["create:sales"], ["view:sales"], ["view:sales", "create:sales"]]) {
     show(withPermissions(...permissions));
-    expect(screen.queryByRole("button", { name: "New sale" }) !== null, permissions.join()).toBe(offered);
+    expect(screen.queryAllByRole("button", { name: "New sale" }).length, permissions.join()).toBe(permissions.length - 1);
     cleanup();
   }
 });
@@ -344,8 +352,15 @@ test("without settings the day is the server's and the currency one the person w
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("DashboardTuesday, 22 December9 days left this month");
   expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue 9,800 USD");
   cleanup();
+  // Stock is still loading, so its currency may yet come: no figure and no verdict.
+  state.answers["dashboardShowroom:agingStock"] = undefined;
+  show(withPermissions("view:sales", "view:reports", "view:cost_price", "view:vehicles"));
+  expect(screen.queryByText(/9,800|Unavailable/)).toBeNull();
+  cleanup();
+  // Nothing this person may read states a currency.
   show(withPermissions("view:sales", "view:reports", "view:cost_price"));
-  expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue 9,800");
+  expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue Unavailable");
+  expect(screen.queryByText(/9,800/)).toBeNull();
 });
 
 test("loading and all clear are said once in one polite region, not again on every refresh", () => {
@@ -354,7 +369,7 @@ test("loading and all clear are said once in one polite region, not again on eve
   const region = within(screen.getByRole("region", { name: "Needs your attention" })).getByRole("status");
   expect(region.textContent).toBe("Loading...");
   state.answers["dashboardShowroom:quietLeads"] = noQuietLeads;
-  view.rerender(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={owner as never} />);
+  redraw(view);
   expect(region.isConnected).toBe(true);
   expect(region.textContent).toBe("Nothing needs you right now.");
   const changes = new MutationObserver(() => {});
@@ -468,6 +483,74 @@ test("a busy month keeps every car reachable and named", () => {
   expect(hrefOf("And 4 more")).toBe("/org/deals");
 });
 
+/** Like Convex: the answer stays the same while subscribed, and is worked out again once dropped and re-asked. */
+function answerPaymentsAgain(before: unknown) {
+  const server = { answer: undefined as unknown };
+  state.answers["dashboard:todayForRole"] = () => (state.dropped.includes("dashboard:todayForRole") ? server.answer : before);
+  return server;
+}
+const paymentsDropped = () => state.dropped.filter((name) => name === "dashboard:todayForRole");
+const minutes = (count: number) => act(() => { vi.advanceTimersByTime(count * 60_000); });
+
+test("a page left open past midnight asks for payments again before saying all is clear", () => {
+  // 23:58 in Amman.
+  vi.setSystemTime(Date.UTC(2026, 11, 22, 20, 58));
+  const server = answerPaymentsAgain(payments(0, 0, 0));
+  const view = show();
+  expect(screen.getByText("Nothing needs you right now.")).toBeTruthy();
+  minutes(2);
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+  minutes(1);
+  expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
+  server.answer = payments(0, 1, 0);
+  redraw(view);
+  expect(screen.getByText("1 payment due today")).toBeTruthy();
+  minutes(30);
+  expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
+});
+
+test("the hourly look at payments keeps the last answer on screen until the new one arrives", () => {
+  const server = answerPaymentsAgain(payments(3, 0, 0));
+  const view = show();
+  minutes(60);
+  expect(screen.getByText("3 payments are late")).toBeTruthy();
+  minutes(1);
+  expect(paymentsDropped()).toEqual(["dashboard:todayForRole"]);
+  expect(screen.getByText("3 payments are late")).toBeTruthy();
+  server.answer = payments(4, 0, 0);
+  redraw(view);
+  expect(screen.getByText("4 payments are late")).toBeTruthy();
+  expect(screen.queryByText("3 payments are late")).toBeNull();
+});
+
+test("payments that failed can be tried again without showing an older answer", () => {
+  const server = answerPaymentsAgain(payments(3, 0, 0));
+  server.answer = new Error("Synthetic failure");
+  const view = show();
+  minutes(60);
+  minutes(1);
+  server.answer = undefined;
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+  minutes(1);
+  expect(screen.queryByText("3 payments are late")).toBeNull();
+  expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+  server.answer = payments(2, 0, 0);
+  redraw(view);
+  expect(screen.getByText("2 payments are late")).toBeTruthy();
+});
+
+test("leaving the page while a read is being asked again leaves no timer behind", () => {
+  state.answers["dashboardShowroom:quietLeads"] = new Error("Synthetic failure");
+  const retried = show();
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+  retried.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+  const refreshed = show();
+  minutes(60);
+  refreshed.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("a page left open rolls into the new month without losing what is on screen", () => {
   // 23:58 on 31 December in Amman.
   vi.setSystemTime(Date.UTC(2026, 11, 31, 20, 58));
@@ -493,11 +576,11 @@ test("a page left open rolls into the new month without losing what is on screen
   expect(view.container.querySelector("[data-car='idle']")).toBeNull();
 
   serverHasAnswered = true;
-  view.rerender(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={owner as never} />);
+  redraw(view);
   expect(screen.getByText("One car would match December.")).toBeTruthy();
   // The old subscription is let go once the new one has answered.
   state.asked = [];
-  view.rerender(<ShowroomDashboard orgId={"org" as Id<"organizations">} member={owner as never} />);
+  redraw(view);
   const stillAsked = state.asked.filter((query) => query.name === "dashboardShowroom:soldCars").map((query) => query.args);
   expect(new Set(stillAsked.map((args) => JSON.stringify(args)))).toEqual(
     new Set([JSON.stringify({ orgId: "org", refreshKey: keys[1] })]),

@@ -95,9 +95,10 @@ export function ShowroomDashboard({ orgId, member }: Readonly<{ orgId: OrgId; me
           daysLeft: reads.sold.data.daysLeft,
         }
       : { at: now, timeZone, daysLeft: new Date(Date.UTC(today.year, today.month, 0)).getUTCDate() - today.day };
-  // The same currency as another read states it, or no label at all: never a guess.
-  const stated = [reads.stock, reads.payments].find((read) => read.state === "ready");
-  const currency = settings ? settings.currency || "JOD" : (stated?.data.currency ?? null);
+  // The same currency as another read states it, undefined while one still may, null when none can.
+  const stated = [reads.stock, reads.payments].find((read) => read.state === "ready")?.data.currency;
+  const mayBeStated = settings === undefined || [reads.stock, reads.payments].some((read) => read.state === "loading");
+  const currency = settings ? settings.currency || "JOD" : (stated ?? (mayBeStated ? undefined : null));
   const separator = locale === "ar" ? "، " : ", ";
 
   const more = [

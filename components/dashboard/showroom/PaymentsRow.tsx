@@ -14,7 +14,8 @@ export function owedPayments({ overdueReceivables, collectionsDueToday, chequesD
   return [
     { family: "ShowLate", ...overdueReceivables },
     { family: "ShowDueToday", ...collectionsDueToday },
-    { family: "ShowCheques", ...chequesDueThisWeek },
+    // Cheques are added up by the server whatever their currency, so their sum is not a figure to show.
+    { family: "ShowCheques", count: chequesDueThisWeek.count, amount: null },
   ].filter(({ count }) => count > 0);
 }
 
@@ -37,7 +38,7 @@ export function PaymentsRow({ data, orgId, formatMoney, wording }: {
     return data.truncated ? interpolate(t("ShowAtLeast"), { what }) : what;
   };
   const facts: ReactNode[] = [
-    !data.truncated && <bdi className="whitespace-nowrap">{formatMoney(urgent.amount, data.currency)}</bdi>,
+    !data.truncated && urgent.amount !== null && <bdi className="whitespace-nowrap">{formatMoney(urgent.amount, data.currency)}</bdi>,
     // Lines break between facts, not inside them.
     ...others.map((other) => (
       <span key={other.family} className="inline-block">

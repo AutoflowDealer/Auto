@@ -7,7 +7,12 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { formatMoneyAmount, moneyDisplayLabel } from "@/lib/moneyDisplay";
 import type { SoldMonth } from "./types";
 
-type Props = Readonly<{ orgId: Id<"organizations">; month: SoldMonth; currency: string | null }>;
+type Props = Readonly<{
+  orgId: Id<"organizations">;
+  month: SoldMonth;
+  /** Undefined while a read that may state it is loading, null when none can. Its precision is never guessed. */
+  currency: string | null | undefined;
+}>;
 
 /**
  * The month's recognised revenue, exactly as the sales report states it. No
@@ -21,12 +26,12 @@ function Revenue({ orgId, month, currency }: Props) {
     endDate: month.end,
   });
   if (report === null) return null;
-  if (report === undefined)
+  if (report === undefined || currency === undefined)
     return <div aria-hidden className="h-7 w-20 animate-pulse rounded-full bg-(--show-idle)/60 motion-reduce:animate-none" />;
   const excluded = report.unknownMarginSaleCount;
   // The report adds up only the sales it could establish. With none of them
   // established its total is 0, which would read as a month that earned nothing.
-  if (excluded > 0 && excluded === report.sales.length)
+  if (currency === null || (excluded > 0 && excluded === report.sales.length))
     return (
       <p className="text-sm text-muted-foreground">
         <span className="sr-only">{t("ShowMonthRevenue")}</span> {t("FigureUnavailable")}
@@ -36,13 +41,8 @@ function Revenue({ orgId, month, currency }: Props) {
     <div>
       <p className="text-xl font-semibold leading-snug rtl:font-bold @min-[960px]:text-2xl">
         <span className="sr-only">{t("ShowMonthRevenue")}</span>{" "}
-        <bdi dir="ltr">{formatMoneyAmount(report.totalRevenue, currency ?? "JOD")}</bdi>
-        {currency && (
-          <>
-            {" "}
-            <small className="text-sm font-normal text-muted-foreground">{moneyDisplayLabel(currency, locale)}</small>
-          </>
-        )}
+        <bdi dir="ltr">{formatMoneyAmount(report.totalRevenue, currency)}</bdi>{" "}
+        <small className="text-sm font-normal text-muted-foreground">{moneyDisplayLabel(currency, locale)}</small>
       </p>
       {excluded > 0 && <p className="text-sm text-(--show-amber-text)">{t("ShowRevenueIncomplete")}</p>}
     </div>

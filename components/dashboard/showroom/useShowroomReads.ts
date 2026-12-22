@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { owedPayments } from "./PaymentsRow";
 import type { AgingStockData, PaymentsData, QuietLeadsData, Read, SoldCarsData, WaitingDealsData } from "./types";
+import { refreshKeyDay } from "./useShowroomClock";
 
 type DatedName = "sold" | "leads" | "stock";
 type ReadName = DatedName | "waiting" | "payments";
@@ -25,17 +27,28 @@ const dated = (name: DatedName, refreshKey: number) => `${name}:${refreshKey}`;
  */
 export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAccess, refreshKey: number) {
   const { sales, leads, vehicles, finance } = access;
-  const [paused, setPaused] = useState<ReadName | null>(null);
+  const [paused, setPaused] = useState<readonly ReadName[]>([]);
   const [settledKey, setSettledKey] = useState(refreshKey);
+  const [paymentsKey, setPaymentsKey] = useState(refreshKey);
+  const [heldPayments, setHeldPayments] = useState<{ orgId: string; key: number; data: PaymentsData } | null>(null);
+  // Convex keeps a result while anything subscribes to it, so a read is asked
+  // again by dropping its subscription for one turn.
+  const askAgain = (name: ReadName) => setPaused((names) => [...names, name]);
+  useEffect(() => {
+    if (paused.length === 0) return;
+    const timer = setTimeout(() => setPaused([]), 0);
+    return () => clearTimeout(timer);
+  }, [paused]);
   const queries = useMemo((): RequestForQueries => {
     const requests: RequestForQueries = {};
-    if (sales && paused !== "waiting") requests.waiting = { query: api.dashboardShowroom.waitingDeals, args: { orgId } };
-    if (finance && paused !== "payments") requests.payments = { query: api.dashboard.todayForRole, args: { orgId } };
+    const asks = (name: ReadName, allowed: boolean) => allowed && !paused.includes(name);
+    if (asks("waiting", sales)) requests.waiting = { query: api.dashboardShowroom.waitingDeals, args: { orgId } };
+    if (asks("payments", finance)) requests.payments = { query: api.dashboard.todayForRole, args: { orgId } };
     for (const key of new Set([settledKey, refreshKey])) {
       const args = { orgId, refreshKey: key };
-      if (sales && paused !== "sold") requests[dated("sold", key)] = { query: api.dashboardShowroom.soldCars, args };
-      if (leads && paused !== "leads") requests[dated("leads", key)] = { query: api.dashboardShowroom.quietLeads, args };
-      if (vehicles && paused !== "stock") requests[dated("stock", key)] = { query: api.dashboardShowroom.agingStock, args };
+      if (asks("sold", sales)) requests[dated("sold", key)] = { query: api.dashboardShowroom.soldCars, args };
+      if (asks("leads", leads)) requests[dated("leads", key)] = { query: api.dashboardShowroom.quietLeads, args };
+      if (asks("stock", vehicles)) requests[dated("stock", key)] = { query: api.dashboardShowroom.agingStock, args };
     }
     return requests;
   }, [orgId, sales, leads, vehicles, finance, paused, settledKey, refreshKey]);
@@ -43,9 +56,21 @@ export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAcc
 
   const arrived = (["sold", "leads", "stock"] as const).every((name) => {
     const id = dated(name, refreshKey);
-    return !(id in queries) || results[id] !== undefined;
+    return !paused.includes(name) && (!(id in queries) || results[id] !== undefined);
   });
-  if (settledKey !== refreshKey && paused === null && arrived) setSettledKey(refreshKey);
+  if (settledKey !== refreshKey && arrived) setSettledKey(refreshKey);
+
+  // `todayForRole` reads the clock but takes no key, so it is asked again instead.
+  // The server then works it out afresh: it discards a cached result that observed
+  // the time once that is older than MAX_CACHE_AGE, the query timeout plus a second
+  // (get-convex/convex-backend, crates/application/src/cache/mod.rs).
+  if (paymentsKey !== refreshKey) {
+    const answer: PaymentsData | Error | undefined = results.payments;
+    if (answer instanceof Error) setHeldPayments(null);
+    else if (answer) setHeldPayments({ orgId, key: paymentsKey, data: answer });
+    setPaymentsKey(refreshKey);
+    askAgain("payments");
+  }
 
   function read<T>(name: ReadName, allowed: boolean): Read<T> {
     if (!allowed) return { state: "off" };
@@ -56,14 +81,21 @@ export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAcc
     if (result === undefined) return { state: "loading" };
     if (result instanceof Error) {
       const retry = () => {
-        // Convex keeps a failed result while anything subscribes to it, so the
-        // subscription is dropped for one turn and then asked for again.
-        setPaused(name);
-        setTimeout(() => setPaused(null), 0);
+        if (name === "payments") setHeldPayments(null);
+        askAgain(name);
       };
       return { state: "failed", error: result, retry };
     }
     return { state: "ready", data: result };
+  }
+
+  /** The last answer stands in for the next one, except that yesterday's "nothing owed" is no longer an answer. */
+  function readPayments(): Read<PaymentsData> {
+    const fresh = read<PaymentsData>("payments", finance);
+    if (fresh.state !== "loading" || heldPayments?.orgId !== orgId) return fresh;
+    const { key, data } = heldPayments;
+    const sameDay = refreshKeyDay(key) === refreshKeyDay(refreshKey);
+    return sameDay || owedPayments(data).length > 0 ? { state: "ready", data } : fresh;
   }
 
   return {
@@ -71,6 +103,6 @@ export function useShowroomReads(orgId: Id<"organizations">, access: ShowroomAcc
     waiting: read<WaitingDealsData>("waiting", sales),
     leads: read<QuietLeadsData>("leads", leads),
     stock: read<AgingStockData>("stock", vehicles),
-    payments: read<PaymentsData>("payments", finance),
+    payments: readPayments(),
   };
 }
