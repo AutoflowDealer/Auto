@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/accounting/prepaidReclassification/PrepaidReclassRequestDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/prepaidReclassification/PrepaidReclassRequestDialog.tsx",
+      "callSiteId": "components/accounting/prepaidReclassification/PrepaidReclassRequestDialog.tsx:108:13",
+      "functionId": "openingPrepaidReclassification:requestPrepaidReclassification",
+      "contractPath": "lines",
+      "kind": "SHAPE_UNKNOWN",
+      "cause": "value is `any` where the backend declares array: undeclared keys could hide inside it",
+      "fingerprint": "14b76971bed0e4a0",
+      "multiplicity": 1,
+      "rationale": "New with SCRUM-961: lines are built as explicit {userId, amountMinor} literals from validated draft lines, matching the array of line objects the mutation declares.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends parsed.map to literal {userId, amountMinor}; source components/accounting/prepaidReclassification/PrepaidReclassRequestDialog.tsx:110; Submit requires every line to have a selected member id and a positive parsed amount (totalMinor !== null, line 104); userId values are option ids from memberships.list and no other keys are spread.; evidence-blobs [[\"components/accounting/prepaidReclassification/PrepaidReclassRequestDialog.tsx\",\"871cfd79b943b387ea27e360e58c8dead320db8a\"],[\"convex/openingPrepaidReclassification.ts\",\"521de0fd38078f783c8678bf54cd43eea7e45103\"]]"
+    }
+  ]
+}

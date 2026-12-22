@@ -48,6 +48,10 @@ Closing readiness is not the whole close. `finalizeDeal` also refuses on the sup
 the expected payment, the live cheque, the quote, the papers and cost access. The close therefore gets its own generator
 from `finalizeDeal`, which calls the readiness evaluator as one of its entries.
 
+A status change has three groups, because the permission checks sit between them: the transition itself, the rejection,
+and the approval. The rule on approving one's own deal belongs to the approval group, since it depends on the person and
+the recorded deal, not only on a permission.
+
 ### What the query returns
 
 - `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`

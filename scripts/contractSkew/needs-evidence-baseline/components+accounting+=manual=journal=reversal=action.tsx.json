@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "file": "components/accounting/ManualJournalReversalAction.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/ManualJournalReversalAction.tsx",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:84:13",
+      "functionId": "manualJournalReversal:requestManualJournalReversal",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New with the reversal-request dialog: idempotencyKey is a UUID string for required v.string().",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends crypto.randomUUID(); source components/accounting/ManualJournalReversalAction.tsx:89; Always a non-empty string.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/ManualJournalReversalAction.tsx",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:84:13",
+      "functionId": "manualJournalReversal:requestManualJournalReversal",
+      "contractPath": "journalEntryId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "fingerprint": "86e5f70de2bd5c89",
+      "multiplicity": 1,
+      "rationale": "New: the id is that of the journal row shown in the lines dialog, read from the server; only the prop type widens it to string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (PROVABLE; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends entry._id of the getJournalEntry query result, cast to Id<\"journalEntries\">; source components/accounting/ManualJournalReversalAction.tsx:86; The entry is the server row (JournalEntryLinesDialog.tsx:155). Proved by narrowing ReversibleJournalEntry._id (line 23) from Id|string to Id<\"journalEntries\"> and removing the cast.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/ManualJournalReversalAction.tsx",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:84:13",
+      "functionId": "manualJournalReversal:requestManualJournalReversal",
+      "contractPath": "reversalDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "e07bb43ee9a4da63",
+      "multiplicity": 1,
+      "rationale": "New: reversalDate is a UTC ms number from a required date field, matching required v.number().",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends dateInputToUtcMs(date); empty date is stopped at line 78; source components/accounting/ManualJournalReversalAction.tsx:87; The date input yields a valid day or empty; empty returns early.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+    }
+  ]
+}

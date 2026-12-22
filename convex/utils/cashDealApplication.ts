@@ -80,6 +80,6 @@ export async function assertNoFinancierStepOnCashDeal(ctx: Pick<MutationCtx, "db
 }
 
 /** Rejecting is a lender's decision; a cash deal has no lender, so it is cancelled. */
-export async function assertCashDealIsNotRejected(ctx: Pick<MutationCtx, "db">, app: Doc<"financeApplications">): Promise<void> {
+export async function assertCashDealIsNotRejected(ctx: Pick<QueryCtx, "db">, app: Doc<"financeApplications">): Promise<void> {
   if (await isCashDeal(ctx, app)) throwAppError(AppErrorCode.CASH_DEAL_CANNOT_BE_REJECTED, CASH_DEAL_CANNOT_BE_REJECTED_MESSAGE);
 }
