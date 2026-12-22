@@ -31,6 +31,11 @@ export const SOLD_CARS_PER_MONTH_CAP = 200;
  * cap an org reaches first.
  */
 export const WAITING_APPLICATIONS_CAP = 500;
+/**
+ * Served per list. Each item costs several `db.get`/`db.query` calls, and one query may make 4,096
+ * (https://docs.convex.dev/production/state/limits, "Index ranges read").
+ */
+export const WAITING_ITEMS_CAP = 100;
 /** Rows read across all active stages, soft-deleted ones included. */
 export const ACTIVE_LEADS_CAP = 2000;
 /** AVAILABLE rows read, soft-deleted ones included. */
@@ -235,9 +240,18 @@ const waitingFields = {
   since: nullableNumber,
 };
 
-async function matching(ctx: QueryCtx, apps: Doc<"financeApplications">[], reason: DealReason) {
-  const reasons = await Promise.all(apps.map((app) => queueReason(ctx, app)));
-  return apps.filter((_, index) => reasons[index] === reason);
+/** The oldest matches of a newest-first scan, still newest first. They have waited longest. */
+async function oldestMatching(
+  ctx: QueryCtx,
+  scan: Awaited<ReturnType<typeof applicationsInStatus>>,
+  reason: DealReason
+) {
+  const reasons = await Promise.all(scan.rows.map((app) => queueReason(ctx, app)));
+  const matches = scan.rows.filter((_, index) => reasons[index] === reason);
+  return {
+    apps: matches.slice(-WAITING_ITEMS_CAP),
+    complete: scan.complete && matches.length <= WAITING_ITEMS_CAP,
+  };
 }
 
 export const waitingDeals = query({
@@ -253,17 +267,17 @@ export const waitingDeals = query({
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
     const closed = await applicationsInStatus(ctx, args.orgId, "CLOSED");
     const approved = await applicationsInStatus(ctx, args.orgId, "APPROVED");
-    const unpaid = await matching(ctx, closed.rows, "AWAITING_RECEIPT");
-    const ready = await matching(ctx, approved.rows, "READY_FOR_HANDOVER");
+    const unpaid = await oldestMatching(ctx, closed, "AWAITING_RECEIPT");
+    const ready = await oldestMatching(ctx, approved, "READY_FOR_HANDOVER");
     const readOrgUser = createOrgUserReader(ctx, args.orgId);
     return {
       payouts: {
-        items: await Promise.all(unpaid.map((app) => payoutItem(ctx, app))),
-        complete: closed.complete,
+        items: await Promise.all(unpaid.apps.map((app) => payoutItem(ctx, app))),
+        complete: unpaid.complete,
       },
       deliveries: {
-        items: await Promise.all(ready.map((app) => deliveryItem(ctx, app, readOrgUser))),
-        complete: approved.complete,
+        items: await Promise.all(ready.apps.map((app) => deliveryItem(ctx, app, readOrgUser))),
+        complete: ready.complete,
       },
     };
   },
@@ -313,7 +327,7 @@ export const quietLeads = query({
   },
 });
 
-/** Null unless every price is a whole number of thousandths and their sum stays an exact integer. */
+/** Null unless every price and the returned total are exact in thousandths. */
 function exactTotal(amounts: number[]): number | null {
   let thousandths = 0;
   for (const amount of amounts) {
@@ -322,7 +336,8 @@ function exactTotal(amounts: number[]): number | null {
     thousandths += next;
     if (!Number.isSafeInteger(thousandths)) return null;
   }
-  return thousandths / 1000;
+  const total = thousandths / 1000;
+  return toThousandths(total) === thousandths ? total : null;
 }
 
 export const agingStock = query({

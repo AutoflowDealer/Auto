@@ -8,6 +8,7 @@ import {
   AVAILABLE_VEHICLES_CAP,
   SOLD_CARS_PER_MONTH_CAP,
   WAITING_APPLICATIONS_CAP,
+  WAITING_ITEMS_CAP,
 } from "./dashboardShowroom";
 import schema from "./schema";
 import { PERMISSIONS } from "./utils/permissions";
@@ -295,7 +296,7 @@ describe("waitingDeals", () => {
     const result = await mine.owner.query(api.dashboardShowroom.waitingDeals, { orgId: mine.orgId });
 
     expect(result.deliveries.complete).toBe(false);
-    expect(result.deliveries.items).toHaveLength(WAITING_APPLICATIONS_CAP);
+    expect(result.deliveries.items).toHaveLength(WAITING_ITEMS_CAP);
     expect(result.payouts.complete).toBe(true);
   }, HEAVY);
 
@@ -314,6 +315,27 @@ describe("waitingDeals", () => {
 
     expect(deliveries.items.map((item) => [item.applicationId, item.handedOver])).toEqual([[applicationId, handedOver]]);
   });
+
+  test.each([
+    { matches: WAITING_ITEMS_CAP, complete: true },
+    { matches: WAITING_ITEMS_CAP + 1, complete: false },
+  ])("serves the oldest items of each list, newest first: $matches match", async ({ matches, complete }) => {
+    const { mine } = await setup();
+    const vehicleId = await mine.vehicle({ status: "SOLD" });
+    const payoutIds = [];
+    const deliveryIds = [];
+    for (let index = 0; index < matches; index++) {
+      payoutIds.push(await mine.application({ vehicleId }));
+      deliveryIds.push(await mine.application({ vehicleId, status: "APPROVED" }));
+    }
+
+    const result = await mine.owner.query(api.dashboardShowroom.waitingDeals, { orgId: mine.orgId });
+
+    for (const [list, seeded] of [[result.payouts, payoutIds], [result.deliveries, deliveryIds]] as const) {
+      expect(list.complete).toBe(complete);
+      expect(list.items.map((item) => item.applicationId)).toEqual(seeded.slice(0, WAITING_ITEMS_CAP).reverse());
+    }
+  }, HEAVY);
 
   test("says a list past the cap is incomplete", async () => {
     const { mine } = await setup();
@@ -452,6 +474,7 @@ describe("agingStock", () => {
   test.each([
     { name: "a three-decimal sum is exact", prices: [1234.567, 0.005], total: 1234.572 },
     { name: "a price finer than a thousandth withholds it", prices: [0.0001, 0.0002], total: null },
+    { name: "a safe sum that prints a different amount withholds it", prices: [8_796_093_022_208, 0.001], total: null },
     { name: "a sum past exact integers withholds it", prices: [9_000_000_000_000, 9_000_000_000_000], total: null },
   ])("asking total: $name", async ({ prices, total }) => {
     const { mine } = await setup();
@@ -522,6 +545,28 @@ describe("permissions", () => {
     ["quietLeads", PERMISSIONS.VIEW_LEADS],
     ["agingStock", PERMISSIONS.VIEW_VEHICLES],
   ] as const;
+
+  const served = {
+    soldCars: { current: { cars: [{ vehicle: { model: "Sportage" } }] } },
+    waitingDeals: {
+      payouts: { items: [{ companyName: "mine Finance" }] },
+      deliveries: { items: [{ salespersonName: "mine seller" }] },
+    },
+    quietLeads: { activeCount: 1 },
+    agingStock: { availableCount: 1, cars: [{ ageDays: 70 }], askingTotal: 10_000 },
+  };
+
+  test.each(gates)("%s serves the seeded rows to a holder of only %s", async (name, permission) => {
+    const { mine } = await setup();
+    await mine.sale();
+    await mine.application();
+    await mine.application({ status: "APPROVED" });
+    await mine.lead();
+    await mine.vehicle({ createdAt: NOW - 70 * DAY });
+    const holder = await mine.member("holder", [permission]);
+
+    await expect(holder.query(api.dashboardShowroom[name], { orgId: mine.orgId })).resolves.toMatchObject(served[name]);
+  });
 
   test.each(gates)("%s needs %s", async (name, permission) => {
     const { mine, other } = await setup();
