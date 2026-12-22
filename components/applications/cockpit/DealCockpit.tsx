@@ -218,6 +218,7 @@ export function DealCockpit({
     applicationId,
     deal,
     canViewApplications,
+    permissionsLoading,
   });
   const {
     closingReadiness,
@@ -274,6 +275,7 @@ export function DealCockpit({
   const disbursementActions = useDealDisbursementActions({
     orgId,
     applicationId,
+    deal,
     version: app != null ? (app.disbursementVersion ?? 1) : undefined,
     canConfirmFinanceDisbursement,
     trackRecorded,
@@ -327,11 +329,12 @@ export function DealCockpit({
     commandId,
     deal,
     preFinalizeForward,
+    preFinalizeForwardSkipped: closingRead.preFinalizeForwardSkipped,
     costCurrency: dealCosts?.currency,
     economicsCurrencyCode,
     canConfirmFinanceDisbursement,
     canViewFinance: hasPermission(PERMISSIONS.VIEW_FINANCE),
-    unwindBars,
+    unwindBars: exitActions.unwindUnread ? undefined : unwindBars,
     formatEconomics,
     t,
   });
@@ -352,7 +355,6 @@ export function DealCockpit({
   const expectedPaymentActions = useExpectedPaymentActions({
     orgId,
     applicationId,
-    deal,
     chequeAllowed: quoteMode !== "CASH",
     trackRecorded,
     t,
