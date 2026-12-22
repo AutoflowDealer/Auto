@@ -1,7 +1,7 @@
 /**
  * What the deal page should offer next, decided on the server (SCRUM-1206,
- * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). Only the handover step is answered so far; every
- * other situation is `NOT_COVERED` and the current page still answers for it.
+ * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval and the handover are
+ * answered so far; every other situation is `NOT_COVERED` and the current page still answers for it.
  *
  * Read only, and it returns codes and states: no amount, name, reference or free text.
  */
@@ -14,6 +14,7 @@ import {
   readCockpitWorkflow,
   type HandoverRefusalCode,
 } from "./domains/deal";
+import { isBeforeApproval, statusStepAnswer, type StatusViewer } from "./domains/deal/dealPageStatusStep";
 import { applicationCashTerms } from "./utils/cashBalanceApproval";
 import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
@@ -30,6 +31,7 @@ const journeyStep = v.union(
 );
 const waitingOn = v.union(
   v.literal("CUSTOMER"), v.literal("APPROVER"), v.literal("ACCOUNTING"), v.literal("HANDOVER_STAFF"),
+  v.literal("SALES"), v.literal("REVIEWER"), v.literal("FINANCE_COMPANY"),
 );
 const blocker = v.union(
   v.literal("NOT_APPROVED"), v.literal("ALREADY_HANDED_OVER"), v.literal("DEALER_ECONOMICS_NOT_READY"),
@@ -37,11 +39,15 @@ const blocker = v.union(
   v.literal("DEPOSIT_REQUEST_WAITING"), v.literal("FIRST_PAYMENT_CAPACITY"),
   v.literal("FIRST_PAYMENT_PROOF_MISSING"), v.literal("FIRST_PAYMENT_PROOF_UNAVAILABLE"),
   v.literal("CASH_HANDOVER_BALANCE_UNAPPROVED"), v.literal("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"),
+  v.literal("CLOSED_BY_FINALIZING_ONLY"), v.literal("TRANSITION_NOT_ALLOWED"), v.literal("LEFT_THE_PIPELINE"),
+  v.literal("CASH_DEAL_CANNOT_BE_REJECTED"), v.literal("OWN_APPLICATION"), v.literal("VEHICLE_MISSING_OR_DELETED"),
+  v.literal("REQUIRED_DOCUMENTS_INCOMPLETE"),
 );
-const action = v.literal("HAND_OVER");
+const action = v.union(v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"));
 /** One shape per kind, so that an impossible combination does not type-check. */
 const nowValidator = v.union(
-  v.object({ kind: v.literal("DO"), action }),
+  /** `waitingOn` here: the finance company decides, and this person may record its answer. */
+  v.object({ kind: v.literal("DO"), action, waitingOn: v.optional(v.literal("FINANCE_COMPANY")) }),
   /** `since` is when the thing waited for was asked for, where that is recorded. */
   v.object({ kind: v.literal("WAIT"), action, waitingOn, since: v.union(v.number(), v.null()) }),
   v.object({ kind: v.literal("UNKNOWN"), action }),
@@ -52,6 +58,8 @@ const decisionValidator = v.object({
   journey: v.array(v.object({ step: journeyStep, state: stepState })),
   now: nowValidator,
   blockers: v.array(blocker),
+  /** Other actions this person can take now. */
+  also: v.array(v.literal("REJECT")),
 });
 
 type Now = typeof nowValidator.type;
@@ -93,9 +101,6 @@ function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, dealMod
   ];
 }
 
-const BEFORE_APPROVAL: ReadonlySet<Doc<"financeApplications">["status"]> = new Set(
-  ["DRAFT", "PENDING_DOCS", "UNDER_REVIEW"],
-);
 const AWAITING_APPROVAL_JOURNEY: ReturnType<typeof journeyOf> = [
   { step: "APPROVAL", state: "CURRENT" },
   { step: "DELIVERY", state: "PENDING" },
@@ -186,6 +191,24 @@ async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, ro
   }
 }
 
+const isLive = (stages: DealStage[], keys: readonly DealStageKey[]) =>
+  stages.some((stage) => keys.includes(stage.key) && (stage.state === "CURRENT" || stage.state === "BLOCKED"));
+
+/** The step of an active deal, from whichever of its parts is answered so far. */
+async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]) {
+  const { status } = app;
+  if (status === "APPROVED" && isLive(stages, ["HANDOVER"])) {
+    return { ...(await handoverAnswer(ctx, app, actor.role)), also: [] };
+  }
+  // On a financed deal the rail must agree that the decision is still to come. A cash deal's rail has no such stage.
+  if (isBeforeApproval(status) && (cash || isLive(stages, ["APPLICATION", "CREDIT_DECISION"]))) {
+    return await statusStepAnswer(ctx, { app, actor, cash }, status);
+  }
+  return NOT_COVERED;
+}
+
+const NOT_COVERED = { now: { kind: "NOT_COVERED" } satisfies Now, blockers: [], also: [] };
+
 export const decision = query({
   args: {
     orgId: v.id("organizations"),
@@ -198,11 +221,11 @@ export const decision = query({
   },
   returns: v.union(decisionValidator, v.null()),
   handler: async (ctx, args) => {
-    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    const actor = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
     const app = await ctx.db.get(args.applicationId);
     if (!app || app.orgId !== args.orgId) return null;
 
-    const { stages, settlementFacts } = await readCockpitWorkflow(ctx, app, await ctx.db.get(app.quoteId), role);
+    const { stages, settlementFacts } = await readCockpitWorkflow(ctx, app, await ctx.db.get(app.quoteId), actor.role);
     const unwinding = (await activeDealUnwindFor(ctx, args.orgId, app._id)) !== null;
     const stopped = settlementFacts.saleCancelled || stages.some((stage) => stage.state === "STOPPED");
     const dealMode = unwinding ? "UNWINDING" as const
@@ -210,17 +233,11 @@ export const decision = query({
         : stages.every(isDone) ? "FINISHED" as const
           : "ACTIVE" as const;
     // A cash deal's rail has no approval stage, so before approval it already points at the handover.
-    const handoverIsLive = dealMode === "ACTIVE" && app.status === "APPROVED" && stages.some(
-      (stage) => stage.key === "HANDOVER" && (stage.state === "CURRENT" || stage.state === "BLOCKED"),
-    );
     const cashAwaitingApproval =
-      dealMode === "ACTIVE" && BEFORE_APPROVAL.has(app.status) && (await isCashDeal(ctx, app));
-    const answer = handoverIsLive
-      ? await handoverAnswer(ctx, app, role)
-      : {
-          now: { kind: "NOT_COVERED" } satisfies Now,
-          blockers: [],
-        };
+      dealMode === "ACTIVE" && isBeforeApproval(app.status) && (await isCashDeal(ctx, app));
+    const answer = dealMode === "ACTIVE"
+      ? await stepOf(ctx, { app, actor, cash: cashAwaitingApproval }, stages)
+      : NOT_COVERED;
     const journey = cashAwaitingApproval ? AWAITING_APPROVAL_JOURNEY : journeyOf(stages, app, dealMode, stopped);
     return { mode: dealMode, journey, ...answer };
   },

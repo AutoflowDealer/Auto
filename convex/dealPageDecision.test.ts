@@ -44,7 +44,12 @@ interface Fixture {
    * work out whether cash is owed, and the page says it cannot check. SCRUM-1214 closes the command's side.
    */
   cashUndecidable?: true;
+  /** A deal before approval: nobody in this suite may change its status, so each actor gets this one wait. */
+  agreement?: { kind: "WAIT"; action: "START_REVIEW" | "APPROVE"; waitingOn: string; since: null };
 }
+
+const agreementWait = (action: "START_REVIEW" | "APPROVE", waitingOn: string) =>
+  ({ kind: "WAIT" as const, action, waitingOn, since: null });
 
 /** A cash deal owing its whole price, then made impossible to work out. */
 const undecidableCash = (break_: (d: Deal, app: Awaited<ReturnType<typeof appOf>>) => Promise<unknown>) =>
@@ -171,6 +176,9 @@ const FIXTURES: Fixture[] = [
     name: `cash deal in ${status}`,
     build: async (tag) => (await cashDealBeforeApproval(tag, status)).deal,
     blockers: null,
+    agreement: status === "PENDING_DOCS"
+      ? agreementWait("START_REVIEW", "REVIEWER")
+      : agreementWait("APPROVE", "APPROVER"),
   })),
   {
     name: "awaiting the credit decision",
@@ -181,6 +189,7 @@ const FIXTURES: Fixture[] = [
       return dealOf(s, applicationId);
     },
     blockers: null,
+    agreement: agreementWait("APPROVE", "FINANCE_COMPANY"),
   },
   { name: "delivered", build: async (tag) => (await handedOverDeal(tag)).deal, blockers: null },
   { name: "closed and still owed", build: async (tag) => (await closedDeal(tag)).deal, blockers: null },
@@ -215,7 +224,7 @@ const ACTORS = [
 ];
 
 describe("the handover is offered exactly when the command accepts it", () => {
-  describe.each(FIXTURES)("$name", ({ name, build, blockers, cashUndecidable }) => {
+  describe.each(FIXTURES)("$name", ({ name, build, blockers, cashUndecidable, agreement }) => {
     test.each(ACTORS)("$actor", async ({ actor, permissions, own, permitted }) => {
       const d = await build(`${name} ${actor}`.replace(/[^a-z]/gi, ""));
       const person = await addActor(d.t, d.orgId, permissions);
@@ -235,7 +244,7 @@ describe("the handover is offered exactly when the command accepts it", () => {
       expect(answer.now.kind === "DO").toBe(outcome === "ACCEPTED");
 
       if (blockers === null) {
-        expect(answer.now).toEqual({ kind: "NOT_COVERED" });
+        expect(answer.now).toEqual(agreement ?? { kind: "NOT_COVERED" });
         expect(answer.blockers).toEqual([]);
         return;
       }
@@ -388,7 +397,8 @@ describe("mode, journey and failures", () => {
     "a cash deal in %s is waiting on approval, not on the handover",
     async (status) => {
       const { deal, approve } = await cashDealBeforeApproval(`journey${status}`, status);
-      expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "NOT_COVERED" } });
+      const action = status === "PENDING_DOCS" ? "START_REVIEW" : "APPROVE";
+      expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "DO", action } });
       expect(await states(deal)).toEqual(NOT_YET_APPROVED);
       await approve();
       expect(await states(deal)).toEqual(
@@ -409,7 +419,12 @@ describe("mode, journey and failures", () => {
     const deal = dealOf(s, applicationId);
     expect((await appOf(deal)).status).toBe(status);
     expect(await states(deal)).toEqual(NOT_YET_APPROVED);
-    expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "NOT_COVERED" } });
+    // The viewer is the deal's own salesperson, so their approval of a financed deal is refused.
+    expect((await decide(deal))!).toMatchObject({
+      mode: "ACTIVE",
+      now: status === "PENDING_DOCS" ? { kind: "DO", action: "START_REVIEW" } : { kind: "WAIT", action: "APPROVE" },
+      blockers: status === "PENDING_DOCS" ? [] : ["OWN_APPLICATION"],
+    });
   });
 
   test("closed is not finished while money is owed", async () => {

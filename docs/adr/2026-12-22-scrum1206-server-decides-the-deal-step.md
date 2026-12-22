@@ -57,18 +57,27 @@ the recorded deal, not only on a permission.
 - `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`
 - `journey`: the four steps and their states
 - `now`: one shape per `kind`, so an impossible combination does not type-check.
-  - `DO`: `action` (the command's step, such as `SEND` or `HAND_OVER`).
+  - `DO`: `action` (`SEND`, `START_REVIEW`, `APPROVE` or `HAND_OVER`), and `waitingOn: FINANCE_COMPANY` where the
+    finance company decides and this person may record its answer.
   - `WAIT`: `action`, `waitingOn` and `since`. `since` is when the thing waited for was asked for, today a pending deposit
     request or a pending cash balance approval. Otherwise it is null.
   - `UNKNOWN`: `action`.
   - `NOT_COVERED`: nothing else.
-- `blockers`: codes, for handover and close
+- `blockers`: codes, for approval, handover and close
+- `also`: other actions this person can take now. Today only `REJECT`. A refused one is left out without a reason, and so
+  is one whose evidence cannot be read, because the step beside it was read and stands.
 
-`DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `DO` may carry
-`waitingOn` too, because a deal can wait for the finance company while this person may record its answer.
-`NOT_COVERED` means the current page still answers for this situation. It is never shown as finished.
+`DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `NOT_COVERED` means the current page still answers for this situation. It is never shown as finished.
 
 The query returns no amount, name, reference or free text.
+
+Before approval the recorded status decides the step: `DRAFT` is `SEND`, `PENDING_DOCS` is `START_REVIEW`,
+`UNDER_REVIEW` is `APPROVE`. On a financed deal the rail must also show the application or the credit decision as the
+live stage. Otherwise the answer is `NOT_COVERED`. Without the permission the wait is `SALES`, `REVIEWER`, and for the
+approval `FINANCE_COMPANY` on a financed deal or `APPROVER` on a cash deal.
+
+Moving a deal from review back to documents is not offered. No screen offers it today, and its permission is an open
+question.
 
 ## Who may do what
 
