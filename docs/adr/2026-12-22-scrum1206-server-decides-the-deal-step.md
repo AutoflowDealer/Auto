@@ -97,7 +97,9 @@ custody is not offered as an action; a deal with open custody still reports the 
 
 - "Sent to accounting" is not something the system records. The screen shows the wait for the accountant without a send
   button.
-- The end of a reversal is one command, so returning the money, the car and the customer's payment is one step.
+- If the customer's payment was sent on to the finance company, getting it back is its own reversal step and comes first
+  (`recordDealUnwindForwardReturn`). The end of a reversal is one command (`finishDealUnwind`), so returning the
+  finance company's money, taking the car back and settling the customer's payment is one step.
 - "Money must be returned before this correction" is the command's answer in the dialog, not a state of the deal.
 
 ## How it is proven

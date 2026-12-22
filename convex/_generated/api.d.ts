@@ -176,6 +176,7 @@ import type * as dealListRow from "../dealListRow.js";
 import type * as dealNumberBackfill from "../dealNumberBackfill.js";
 import type * as dealNumbers from "../dealNumbers.js";
 import type * as dealOverview from "../dealOverview.js";
+import type * as dealPage from "../dealPage.js";
 import type * as dealUnwind from "../dealUnwind.js";
 import type * as dealWorkspace from "../dealWorkspace.js";
 import type * as dealerProductDeferrals from "../dealerProductDeferrals.js";
@@ -952,6 +953,7 @@ declare const fullApi: ApiFromModules<{
   dealNumberBackfill: typeof dealNumberBackfill;
   dealNumbers: typeof dealNumbers;
   dealOverview: typeof dealOverview;
+  dealPage: typeof dealPage;
   dealUnwind: typeof dealUnwind;
   dealWorkspace: typeof dealWorkspace;
   dealerProductDeferrals: typeof dealerProductDeferrals;

@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 deal page query
+
+`convex/domains/deal/index.ts` additionally exports `readCockpitWorkflow` and the two handover refusal generators for the read-only `dealPage.decision` query. No existing export changes. Previous postimage: 2452 bytes, sha256 a5a3fde3de693253d4440490b768a7f50208522be8e9c183c89d5eebc2370045. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 handover refusals moved out of the handover command
 
 The refusals `executeRegisterVehicleHandover` makes moved from `handover.ts` into two ordered generators in `convex/domains/deal/handoverRefusals.ts`, which is pinned so the moved decisions stay covered. Order, error values and reads are unchanged; the economics stamp check stays in `handover.ts`. Previous postimage: handover.ts 14836 bytes, sha256 1fc8ac74260cf29e7365708d0e5de8fa6e59b30c683deeb50b290e35d5b5977f. Both pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

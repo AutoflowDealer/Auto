@@ -1,0 +1,377 @@
+/**
+ * SCRUM-1206 delivery step 2: `dealPage.decision` offers the handover if and only if `registerVehicleHandover` would
+ * accept it from the same person, and tells nobody a fact they may not read today. ADR
+ * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`.
+ * Evidence boundary: convex-test only, not the Convex runtime and not production data.
+ */
+import { describe, expect, test, vi } from "vitest";
+import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
+import { convexTestWithComponents } from "../test-utils/convexTest";
+import {
+  finalizeAsOwner, G, H, insertReceiptBank, newApplication, readyDeal, seedFinancedDealership,
+} from "../test-utils/financedDealFixture";
+import { legacyFinancingMinor } from "../test-utils/legacyFinancing";
+import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { economicsStamp } from "./domains/deal/handover";
+import { handoverFitnessRefusals, handoverMoneyRefusals } from "./domains/deal/handoverRefusals";
+
+const MODULES = import.meta.glob("./**/*.ts");
+const PERMS = [
+  "create:sales", "view:sales", "edit:sales", "view:vehicles", "create:vehicles", "edit:vehicles",
+  "view:customers", "create:customers", "approve:requests", "view:finance_applications",
+  "create:finance_application", "review:finance_application", "approve:finance_application",
+  "manage:supplier_settlement", "cancel:closed_deal", "confirm:finance_disbursement", "verify:finance_documents",
+  "register:vehicle_handover", "register:expected_payment", "manage:finance", "view:finance", "view:commissions",
+  "manage:commissions", "view:reports", "manage:settings", "view:cost_price",
+];
+/** The approval-excess fixture of SCRUM-613: F + P exceeds A by 240,000. */
+const A = 12_500_000;
+const F = 11_000_000;
+const P = 1_740_000;
+
+type T = ReturnType<typeof convexTestWithComponents>;
+type Actor = ReturnType<T["withIdentity"]>;
+/** `user` rows carry no org, so each deal names its own org and application and who may approve it. */
+interface Deal {
+  t: T;
+  orgId: Id<"organizations">;
+  applicationId: Id<"financeApplications">;
+  owner: Actor;
+}
+
+let actorCounter = 0;
+async function addActor(t: T, orgId: Id<"organizations">, permissions: string[]) {
+  const name = `actor${++actorCounter}`;
+  const userId = await t.run((ctx) => ctx.db.insert("users", { clerkId: name, email: `${name}@example.com`, name }));
+  const roleId = await t.run((ctx) => ctx.db.insert("roles", { orgId, name: name.toUpperCase(), permissions }));
+  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
+  return { userId, as: t.withIdentity({ subject: name, clerkId: name }) };
+}
+
+const seed = (tag: string, sourced = false) =>
+  seedFinancedDealership(tag, { modules: MODULES, ownerPerms: PERMS, label: "S1206Q", vinPrefix: "VIN1206Q", actors: {}, sourced });
+const dealOf = (s: Awaited<ReturnType<typeof seed>>, applicationId: Id<"financeApplications">): Deal => ({
+  t: s.t as unknown as T, orgId: s.orgId, applicationId, owner: s.owner.as as unknown as Actor,
+});
+
+async function approvedDeal(tag: string, o: { firstPaymentMinor?: number; directToSupplier?: boolean } = {}) {
+  const s = await seed(tag, o.directToSupplier);
+  const { applicationId } = await newApplication(s, { firstPaymentMinor: o.firstPaymentMinor });
+  const ids = { orgId: s.orgId, applicationId };
+  await s.owner.as.mutation(api.applications.updateStatus, { ...ids, status: "UNDER_REVIEW" });
+  await s.approver.as.mutation(api.applications.updateStatus, { ...ids, status: "APPROVED" });
+  if (o.directToSupplier) {
+    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { ...ids, route: "DIRECT_TO_SUPPLIER" });
+  }
+  await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
+    ...ids, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
+  });
+  await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+    ...ids, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL",
+    notes: "Approved at the quotation.",
+  });
+  return dealOf(s, applicationId);
+}
+
+/** An approval above the approved value on a consigned car, which the close cannot post (SCRUM-1202). */
+async function unpostableExcessDeal(tag: string) {
+  const s = await seed(tag, true);
+  const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
+    orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId, mode: "CONFIGURED_FINANCE_COMPANY",
+    companyId: s.companyId, customerEligibilityStatusIds: [s.customerStatusId],
+    vehiclePrice: A / 1000, downPayment: P / 1000, totalFinancedAmount: (A - P) / 1000, termMonths: 48,
+  });
+  await s.owner.as.mutation(api.deposits.create, {
+    orgId: s.orgId, quoteId, amount: P / 1000, method: "CASH", idempotencyKey: `s1206q-deposit-${tag}`,
+  });
+  const applicationId = await s.owner.as.mutation(api.applications.createFromQuote, { orgId: s.orgId, quoteId });
+  const ids = { orgId: s.orgId, applicationId };
+  await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
+    ...ids, submittedQuotationMinor: A, source: "MANUAL_ENTRY",
+  });
+  await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+    ...ids, approvedAmountMinor: A, approvedFinancingAmountMinor: F, basis: "MANUAL", notes: "Above the approved value.",
+  });
+  await s.owner.as.mutation(api.applications.updateStatus, { ...ids, status: "UNDER_REVIEW" });
+  await s.approver.as.mutation(api.applications.updateStatus, { ...ids, status: "APPROVED" });
+  return dealOf(s, applicationId);
+}
+
+async function cashDeal(tag: string, depositJod?: number): Promise<Deal> {
+  const s = await seedCashApplicationDeal(tag, MODULES, { depositJod });
+  return { t: s.t, orgId: s.orgId, applicationId: s.applicationId, owner: s.owner.as };
+}
+
+const patch = (d: Deal, fields: Record<string, unknown>) => d.t.run((ctx) => ctx.db.patch(d.applicationId, fields));
+const appOf = async (d: Deal) => (await d.t.run((ctx) => ctx.db.get(d.applicationId)))!;
+
+const addDepositRequest = (d: Deal) =>
+  d.t.run(async (ctx) => {
+    const app = (await ctx.db.get(d.applicationId))!;
+    await ctx.db.insert("depositRequests", {
+      orgId: d.orgId, quoteId: app.quoteId, customerId: app.customerId, vehicleId: app.vehicleId, amount: 1,
+      amountMinor: 1_000, currency: "JOD", status: "PENDING", requestedBy: app.salespersonId,
+      requestedAt: Date.now(), idempotencyKey: "s1206q-request",
+    });
+  });
+
+async function handedOverDeal(tag: string) {
+  const s = await seed(tag);
+  const { applicationId } = await readyDeal(s);
+  return { s, deal: dealOf(s, applicationId) };
+}
+async function closedDeal(tag: string) {
+  const { s, deal } = await handedOverDeal(tag);
+  await finalizeAsOwner(s, deal.applicationId);
+  return { s, deal };
+}
+async function disbursedDeal(tag: string) {
+  const { s, deal } = await closedDeal(tag);
+  await s.owner.as.mutation(api.applications.confirmDisbursement, {
+    orgId: s.orgId, applicationId: deal.applicationId, disbursedAmountMinor: G,
+    idempotencyKey: `s1206q-disburse-${tag}`, bankAccountId: await insertReceiptBank(s),
+  });
+  return { s, deal };
+}
+
+const decide = (d: Deal, as: Actor = d.owner) =>
+  as.query(api.dealPage.decision, { orgId: d.orgId, applicationId: d.applicationId, asOfDay: "2026-12-22" });
+
+/** The error data the command refuses with for this person, or `"ACCEPTED"`. */
+async function commandOutcome(d: Deal, as: Actor): Promise<unknown> {
+  try {
+    await as.mutation(api.applications.registerVehicleHandover, {
+      orgId: d.orgId, applicationId: d.applicationId, economicsStamp: economicsStamp(await appOf(d)),
+    });
+  } catch (error) {
+    return (error as { data?: unknown }).data;
+  }
+  return "ACCEPTED";
+}
+
+/** The error data of the first refusal the command would reach, from the command's own checks. */
+const firstRefusalData = (d: Deal) =>
+  d.t.run(async (ctx) => {
+    const app = (await ctx.db.get(d.applicationId))!;
+    for await (const { error } of handoverFitnessRefusals(app)) return error.data;
+    for await (const { error } of handoverMoneyRefusals(ctx, { orgId: d.orgId, app, now: Date.now() })) return error.data;
+    return null;
+  });
+
+interface Fixture {
+  name: string;
+  build: (tag: string) => Promise<Deal>;
+  /** The blockers a permitted person is told, or `null` when the handover is not the step the page answers. */
+  blockers: string[] | null;
+}
+
+const FIXTURES: Fixture[] = [
+  { name: "clear financed", build: (tag) => approvedDeal(tag), blockers: [] },
+  { name: "clear cash", build: (tag) => cashDeal(tag, 20_000), blockers: [] },
+  {
+    name: "waiting deposit request",
+    build: async (tag) => { const d = await approvedDeal(tag); await addDepositRequest(d); return d; },
+    blockers: ["DEPOSIT_REQUEST_WAITING"],
+  },
+  {
+    name: "first payment missing",
+    build: (tag) => approvedDeal(tag, { firstPaymentMinor: H }),
+    blockers: ["FIRST_PAYMENT_PROOF_MISSING"],
+  },
+  { name: "unapproved cash balance", build: (tag) => cashDeal(tag), blockers: ["CASH_HANDOVER_BALANCE_UNAPPROVED"] },
+  { name: "unpostable excess", build: unpostableExcessDeal, blockers: ["HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"] },
+  {
+    name: "two faults together",
+    build: async (tag) => { const d = await cashDeal(tag); await addDepositRequest(d); return d; },
+    blockers: ["DEPOSIT_REQUEST_WAITING", "CASH_HANDOVER_BALANCE_UNAPPROVED"],
+  },
+  {
+    name: "awaiting the credit decision",
+    build: async (tag) => {
+      const s = await seed(tag);
+      const { applicationId } = await newApplication(s);
+      await s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "UNDER_REVIEW" });
+      return dealOf(s, applicationId);
+    },
+    blockers: null,
+  },
+  { name: "delivered", build: async (tag) => (await handedOverDeal(tag)).deal, blockers: null },
+  { name: "closed and still owed", build: async (tag) => (await closedDeal(tag)).deal, blockers: null },
+  {
+    name: "cancelled",
+    build: async (tag) => {
+      const d = await approvedDeal(tag);
+      await d.owner.mutation(api.applications.cancelApplication, {
+        orgId: d.orgId, applicationId: d.applicationId, idempotencyKey: `s1206q-cancel-${d.applicationId}`,
+      });
+      return d;
+    },
+    blockers: null,
+  },
+  {
+    name: "legacy row without a quote mode",
+    build: async (tag) => {
+      const d = await approvedDeal(tag);
+      // The row as written before the mode was recorded: inserted directly, not through any command.
+      const applicationId = await d.t.run(async (ctx) => {
+        const { _id, _creationTime, quoteModeAtSubmission: _mode, ...row } = (await ctx.db.get(d.applicationId))!;
+        await ctx.db.delete(_id);
+        return await ctx.db.insert("financeApplications", row);
+      });
+      return { ...d, applicationId };
+    },
+    blockers: [],
+  },
+];
+
+const ACTORS = [
+  { actor: "a permitted person", permissions: ["view:sales", "register:vehicle_handover"], own: false, permitted: true },
+  { actor: "the deal's own salesperson", permissions: ["view:sales", "register:vehicle_handover"], own: true, permitted: true },
+  { actor: "a person without the permission", permissions: ["view:sales"], own: false, permitted: false },
+];
+
+describe("the handover is offered exactly when the command accepts it", () => {
+  describe.each(FIXTURES)("$name", ({ name, build, blockers }) => {
+    test.each(ACTORS)("$actor", async ({ actor, permissions, own, permitted }) => {
+      const d = await build(`${name} ${actor}`.replace(/[^a-z]/gi, ""));
+      const person = await addActor(d.t, d.orgId, permissions);
+      if (own) await patch(d, { salespersonId: person.userId });
+      const answer = (await decide(d, person.as))!;
+      expect(answer.now.kind).not.toBe("UNKNOWN");
+      const expectedData = blockers?.length ? await firstRefusalData(d) : null;
+
+      const outcome = await commandOutcome(d, person.as);
+      expect(answer.now.kind === "DO").toBe(outcome === "ACCEPTED");
+
+      if (blockers === null) {
+        expect(answer.now).toMatchObject({ kind: "NOT_COVERED", action: null, waitingOn: null });
+        expect(answer.blockers).toEqual([]);
+        return;
+      }
+      expect(answer.now.action).toBe("HAND_OVER");
+      if (!permitted) return;
+      expect(answer.blockers).toEqual(blockers);
+      expect(answer.now.kind).toBe(blockers.length === 0 ? "DO" : "WAIT");
+      if (blockers.length > 0) expect(outcome).toEqual(expectedData);
+    });
+
+    test("another organisation gets nothing and may do nothing", async () => {
+      const d = await build(`${name} outsider`.replace(/[^a-z]/gi, ""));
+      const otherOrgId = await d.t.run((ctx) => ctx.db.insert("organizations", { name: "Other", createdAt: Date.now() }));
+      const outsider = await addActor(d.t, otherOrgId, ["view:sales", "register:vehicle_handover"]);
+      await expect(decide(d, outsider.as)).rejects.toThrow(/not a member/);
+      expect(await commandOutcome(d, outsider.as)).not.toBe("ACCEPTED");
+      expect(await decide({ ...d, orgId: otherOrgId }, outsider.as)).toBeNull();
+      expect(await commandOutcome({ ...d, orgId: otherOrgId }, outsider.as)).toBe("Application not found");
+    });
+  });
+
+  test("a person without view:sales is refused", async () => {
+    const d = await approvedDeal("noread");
+    const person = await addActor(d.t, d.orgId, ["register:vehicle_handover"]);
+    await expect(decide(d, person.as)).rejects.toThrow(/view:sales/);
+  });
+});
+
+const GENERIC_WAIT = { kind: "WAIT", action: "HAND_OVER", reason: null, waitingOn: "HANDOVER_STAFF", since: null };
+
+describe("what a person without the permission is told", () => {
+  const answerFor = async (d: Deal, permissions: string[]) =>
+    (await decide(d, (await addActor(d.t, d.orgId, permissions)).as))!;
+
+  test("view:sales only: deals that differ only in finance facts answer identically", async () => {
+    const badCurrency = await approvedDeal("hidecurrency");
+    await patch(badCurrency, { economicsCurrency: "XXX" });
+    const excessAndRequest = await unpostableExcessDeal("hideboth");
+    await addDepositRequest(excessAndRequest);
+
+    const clear = await answerFor(await approvedDeal("hideclear"), ["view:sales"]);
+    expect(clear.now).toEqual(GENERIC_WAIT);
+    expect(clear.blockers).toEqual([]);
+    expect(await answerFor(await approvedDeal("hidefirst", { firstPaymentMinor: H }), ["view:sales"])).toEqual(clear);
+    expect(await answerFor(await unpostableExcessDeal("hideexcess"), ["view:sales"])).toEqual(clear);
+    expect(await answerFor(badCurrency, ["view:sales"])).toEqual(clear);
+    // The request alone is readable, but naming it here would show that nothing else is there.
+    expect(await answerFor(excessAndRequest, ["view:sales"])).toEqual(clear);
+  });
+
+  test("view:sales sees a waiting request and an unpaid cash balance", async () => {
+    const d = await cashDeal("salescash");
+    await addDepositRequest(d);
+    const answer = await answerFor(d, ["view:sales"]);
+    expect(answer.blockers).toEqual(["DEPOSIT_REQUEST_WAITING", "CASH_HANDOVER_BALANCE_UNAPPROVED"]);
+    expect(answer.now).toEqual({ ...GENERIC_WAIT, waitingOn: "APPROVER" });
+  });
+
+  test("first-payment evidence needs view:finance", async () => {
+    const d = await approvedDeal("firsttier", { firstPaymentMinor: H });
+    expect((await answerFor(d, ["view:sales", "view:finance_applications"])).blockers).toEqual([]);
+    const reader = await answerFor(d, ["view:sales", "view:finance"]);
+    expect(reader.blockers).toEqual(["FIRST_PAYMENT_PROOF_MISSING"]);
+    expect(reader.now.waitingOn).toBe("CUSTOMER");
+  });
+
+  test("the excess needs both permissions closing readiness asks for", async () => {
+    const d = await unpostableExcessDeal("excesstier");
+    expect((await answerFor(d, ["view:sales", "view:finance"])).blockers).toEqual([]);
+    expect((await answerFor(d, ["view:sales", "view:finance_applications"])).blockers).toEqual([]);
+    const reader = await answerFor(d, ["view:sales", "view:finance", "view:finance_applications"]);
+    expect(reader.blockers).toEqual(["HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"]);
+    expect(reader.now).toEqual({ ...GENERIC_WAIT, waitingOn: "ACCOUNTING" });
+  });
+});
+
+describe("mode, journey and failures", () => {
+  const states = async (d: Deal) => (await decide(d))!.journey.map((entry) => `${entry.step}:${entry.state}`);
+
+  test("the journey follows the rail and the recorded close", async () => {
+    expect(await states(await approvedDeal("journeyopen"))).toEqual(
+      ["APPROVAL:COMPLETE", "DELIVERY:CURRENT", "CLOSING:PENDING", "COLLECTION:PENDING"]);
+    expect(await states((await handedOverDeal("journeyout")).deal)).toEqual(
+      ["APPROVAL:COMPLETE", "DELIVERY:COMPLETE", "CLOSING:CURRENT", "COLLECTION:PENDING"]);
+    expect(await states((await closedDeal("journeyclosed")).deal)).toEqual(
+      ["APPROVAL:COMPLETE", "DELIVERY:COMPLETE", "CLOSING:COMPLETE", "COLLECTION:CURRENT"]);
+  });
+
+  test("closed is not finished while money is owed", async () => {
+    expect((await decide((await closedDeal("owed")).deal))!.mode).toBe("ACTIVE");
+  });
+
+  test("finished once no stage is outstanding", async () => {
+    const answer = (await decide((await disbursedDeal("done")).deal))!;
+    expect(answer.mode).toBe("FINISHED");
+    expect(answer.now.kind).toBe("NOT_COVERED");
+    expect(answer.journey.map((entry) => entry.state)).toEqual(["COMPLETE", "COMPLETE", "COMPLETE", "COMPLETE"]);
+  });
+
+  test("an unwind in progress", async () => {
+    const { s, deal } = await disbursedDeal("unwind");
+    await s.owner.as.mutation(api.dealUnwind.startDealUnwind, {
+      orgId: s.orgId, applicationId: deal.applicationId, reason: "Customer returned the car.",
+      idempotencyKey: "s1206q-unwind",
+    });
+    expect((await decide(deal))!).toMatchObject({ mode: "UNWINDING", now: { kind: "NOT_COVERED" } });
+  });
+
+  test("a cancelled deal is stopped", async () => {
+    const d = await approvedDeal("stopped");
+    await d.owner.mutation(api.applications.cancelApplication, {
+        orgId: d.orgId, applicationId: d.applicationId, idempotencyKey: `s1206q-cancel-${d.applicationId}`,
+      });
+    expect((await decide(d))!).toMatchObject({ mode: "STOPPED", now: { kind: "NOT_COVERED" } });
+    expect(await states(d)).toContain("DELIVERY:STOPPED");
+  });
+
+  test("evidence that cannot be read is UNKNOWN, never ready, and is logged", async () => {
+    const d = await approvedDeal("unknown", { firstPaymentMinor: H, directToSupplier: true });
+    await d.t.run(async (ctx) => ctx.db.delete((await ctx.db.get(d.applicationId))!.quoteId));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = (await decide(d))!;
+    expect(answer.now).toEqual({ kind: "UNKNOWN", action: "HAND_OVER", reason: null, waitingOn: null, since: null });
+    expect(answer.blockers).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+    expect(await commandOutcome(d, d.owner)).not.toBe("ACCEPTED");
+  });
+});
