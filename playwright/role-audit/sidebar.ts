@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { navPlacementOf, type NavItem } from "../../lib/navigation";
 import { requireReadyScreen } from "./readiness";
 
@@ -21,6 +21,17 @@ function mayHave(item: NavItem, seat: AuditSeat): boolean {
   if (item.ownerOnly) return seat.isOwner;
   if (item.anyPermission) return item.anyPermission.some((permission) => seat.permissions.includes(permission));
   return !item.permission || seat.permissions.includes(item.permission);
+}
+
+/** The app's own pages these links open, sorted. Resolved, so an absolute link counts like a relative one. */
+function pagesOf(links: Locator): Promise<string[]> {
+  return links.evaluateAll((anchors) =>
+    anchors
+      .map((anchor) => new URL((anchor as HTMLAnchorElement).href, location.href))
+      .filter((url) => url.origin === location.origin)
+      .map((url) => url.pathname.replace(/(.)\/+$/, "$1"))
+      .sort(),
+  );
 }
 
 /** Checks every link of the open side bar. Returns whether the settings pages sit behind one Settings row. */
@@ -49,11 +60,13 @@ export async function checkSideBar(page: Page, navigation: readonly NavItem[], s
   const forbidden = items.filter((item) => !mayHave(item, seat)).map((item) => item.href);
   if (!seat.isOwner) forbidden.push("/settings");
   if (settingsBehindRow) forbidden.push(...allowed.filter(listed).map((item) => item.href));
+  const forbiddenPages = new Set(forbidden.map((href) => `/${seat.orgId}${href}`));
   // Counts links that are in the page but not shown, wherever in the side bar they are.
   const requireNoForbiddenLink = async (when: string) => {
-    for (const href of forbidden) {
-      await expect(page.locator(`:is(nav, ${PLAN_CARD}) ${link(href)}`), `${href} must not be in the side bar ${when}`).toHaveCount(0);
-    }
+    await expect.poll(
+      async () => (await pagesOf(page.locator(`:is(nav, ${PLAN_CARD}) a[href]`))).filter((path) => forbiddenPages.has(path)),
+      { message: `links that must not be in the side bar ${when}` },
+    ).toEqual([]);
   };
   // First as it loads: opening an area can remove other links, such as the shortcut strip.
   await requireNoForbiddenLink("as it first loads");
@@ -82,7 +95,17 @@ export async function checkSideBar(page: Page, navigation: readonly NavItem[], s
     else if (item.group === "settings" && await closedButton.count() > 0) await closedButton.first().click();
     await expect(page.locator(`${place(item)} ${link(item.href)}`).locator("visible=true").first(), `${item.href} is shown`).toBeVisible();
   }
-  if (settingsBehindRow) await expect(settingsRow.locator("visible=true").first()).toBeVisible();
+  if (settingsBehindRow) {
+    await expect(settingsRow.locator("visible=true").first()).toBeVisible();
+    // On every screen, because the row stands in for the links there. Asked for as a document, with the
+    // member's session. Redirects are not followed: this request does not use the browser's egress proxy.
+    const url = new URL(`/${seat.orgId}/settings`, page.url()).href;
+    const headers = { accept: "text/html", "sec-fetch-dest": "document" };
+    await expect.poll(
+      async () => (await page.context().request.get(url, { headers, maxRedirects: 0 })).status(),
+      { message: "the Settings row must open a page that exists", timeout: 15_000 },
+    ).toBe(200);
+  }
   return settingsBehindRow;
 }
 
@@ -109,21 +132,30 @@ export async function checkSettingsPage(
     expect(response, "navigation must return an actual response").not.toBeNull();
     if (response!.status() === 404) {
       expect(settingsBehindRow, "the Settings row must open a page that exists").toBe(false);
+      // Wait until the page has drawn itself, or "no links" is read from an unfinished page.
+      await expect(tab.locator("body")).toHaveText(/\S/, { useInnerText: true, timeout: 15_000 });
+      await expect(tab.locator('.animate-spin, .animate-pulse, [aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
+      const settingsLinks = (await pagesOf(tab.locator("a[href]"))).filter((to) => to === path || to.startsWith(`${path}/`));
+      expect(settingsLinks, "a missing Settings page shows no settings links").toEqual([]);
       return;
     }
     expect(response!.status()).toBeLessThan(400);
 
-    const doors = tab.locator(`main a[href^="${path}/"]`);
+    // Wide on purpose; doorsIn compares the resolved addresses.
+    const doors = tab.locator(`main a[href*="${path}/"]`);
+    const doorsIn = async (links: Locator) => (await pagesOf(links)).filter((to) => to.startsWith(`${path}/`));
     const denied = tab.getByRole("heading", { name: locale === "ar" ? "الوصول غير مسموح" : "Access Not Allowed", exact: true });
     // Both waits end only once the guard has decided, so "no doors" is never read from a loading page.
     if (seat.isOwner) await requireReadyScreen(tab, 15_000, path);
     else await expect(denied.or(doors).first()).toBeVisible({ timeout: 15_000 });
 
-    const expected = navigation.filter((item) => isSettingsPage(item) && mayHave(item, seat));
-    await expect(doors, "the Settings page shows exactly the doors this role may open").toHaveCount(expected.length);
-    for (const item of expected) {
-      await expect(tab.locator(`main a[href="/${seat.orgId}${item.href}"]:visible`), `the door to ${item.href}`).toHaveCount(1);
-    }
+    const expected = navigation
+      .filter((item) => isSettingsPage(item) && mayHave(item, seat))
+      .map((item) => `/${seat.orgId}${item.href}`)
+      .sort();
+    const message = "the Settings page shows exactly the doors this role may open";
+    await expect.poll(() => doorsIn(tab.locator("main a[href]")), { message }).toEqual(expected);
+    await expect.poll(() => doorsIn(tab.locator("main a[href]:visible")), { message: `${message}, all visible` }).toEqual(expected);
     if (!seat.isOwner) await expect(denied).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
