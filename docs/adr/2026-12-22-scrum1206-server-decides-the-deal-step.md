@@ -28,6 +28,8 @@ through `readCockpitWorkflow` and never derives a stage of its own. The four ste
 its stages. "Finished" means that no stage is outstanding, not that the status is `CLOSED`. A sale cancelled from the
 sales side is stopped, as it is there.
 
+On a cash deal the rail has no approval stage, so the query reads the recorded status for it.
+
 ### One check per command
 
 The refusals a command makes from recorded state move into an ordered generator beside it. Each entry has a code and the

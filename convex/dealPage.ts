@@ -15,6 +15,7 @@ import {
   type HandoverRefusalCode,
 } from "./domains/deal";
 import { applicationCashTerms } from "./utils/cashBalanceApproval";
+import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
@@ -90,6 +91,18 @@ function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, dealMod
   ];
 }
 
+const BEFORE_APPROVAL: ReadonlySet<Doc<"financeApplications">["status"]> = new Set(
+  ["DRAFT", "PENDING_DOCS", "UNDER_REVIEW"],
+);
+const AWAITING_APPROVAL_JOURNEY: ReturnType<typeof journeyOf> = [
+  { step: "APPROVAL", state: "CURRENT" },
+  { step: "DELIVERY", state: "PENDING" },
+  { step: "CLOSING", state: "PENDING" },
+  { step: "COLLECTION", state: "PENDING" },
+];
+
+// `NOT_APPROVED` is never answered here, because the step is offered only on an approved deal. It stays because the
+// code type is the generator's own.
 const WAITING_ON: Record<HandoverRefusalCode, typeof waitingOn.type> = {
   NOT_APPROVED: "APPROVER",
   ALREADY_HANDED_OVER: "ACCOUNTING",
@@ -185,15 +198,19 @@ export const decision = query({
       : stopped ? "STOPPED" as const
         : stages.every(isDone) ? "FINISHED" as const
           : "ACTIVE" as const;
-    const handoverIsLive = dealMode === "ACTIVE" && stages.some(
+    // A cash deal's rail has no approval stage, so before approval it already points at the handover.
+    const handoverIsLive = dealMode === "ACTIVE" && app.status === "APPROVED" && stages.some(
       (stage) => stage.key === "HANDOVER" && (stage.state === "CURRENT" || stage.state === "BLOCKED"),
     );
+    const cashAwaitingApproval =
+      dealMode === "ACTIVE" && BEFORE_APPROVAL.has(app.status) && (await isCashDeal(ctx, app));
     const answer = handoverIsLive
       ? await handoverAnswer(ctx, app, role)
       : {
           now: { kind: "NOT_COVERED", action: null, reason: null, since: null, waitingOn: null } satisfies Now,
           blockers: [],
         };
-    return { mode: dealMode, journey: journeyOf(stages, app, dealMode, stopped), ...answer };
+    const journey = cashAwaitingApproval ? AWAITING_APPROVAL_JOURNEY : journeyOf(stages, app, dealMode, stopped);
+    return { mode: dealMode, journey, ...answer };
   },
 });

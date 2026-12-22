@@ -5,16 +5,11 @@
  * Evidence boundary: convex-test only, not the Convex runtime and not production data.
  */
 import { describe, expect, test, vi } from "vitest";
-import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
-import { convexTestWithComponents } from "../test-utils/convexTest";
 import {
-  finalizeAsOwner, finalizeThenTakeForwardBack, G, H, insertReceiptBank, newApplication, readyDeal,
-  seedFinancedDealership,
-} from "../test-utils/financedDealFixture";
-import { legacyFinancingMinor } from "../test-utils/legacyFinancing";
+  addActor, addDepositRequest, appOf, commandOutcome, dealBuilders, decide, patch, PERMS, type Deal,
+} from "../test-utils/dealPageDecisionFixture";
+import { finalizeThenTakeForwardBack, H, newApplication } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
-import { economicsStamp } from "./domains/deal/handover";
 import { handoverFitnessRefusals, handoverMoneyRefusals } from "./domains/deal/handoverRefusals";
 
 // Cancelling from the sale side is rate limited, and the limiter is a component this harness does not register.
@@ -24,138 +19,10 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const MODULES = import.meta.glob("./**/*.ts");
-const PERMS = [
-  "create:sales", "view:sales", "edit:sales", "view:vehicles", "create:vehicles", "edit:vehicles",
-  "view:customers", "create:customers", "approve:requests", "view:finance_applications",
-  "create:finance_application", "review:finance_application", "approve:finance_application",
-  "manage:supplier_settlement", "cancel:closed_deal", "confirm:finance_disbursement", "verify:finance_documents",
-  "register:vehicle_handover", "register:expected_payment", "manage:finance", "view:finance", "view:commissions",
-  "manage:commissions", "view:reports", "manage:settings", "view:cost_price",
-];
-/** The approval-excess fixture of SCRUM-613: F + P exceeds A by 240,000. */
-const A = 12_500_000;
-const F = 11_000_000;
-const P = 1_740_000;
-
-type T = ReturnType<typeof convexTestWithComponents>;
-type Actor = ReturnType<T["withIdentity"]>;
-/** `user` rows carry no org, so each deal names its own org and application and who may approve it. */
-interface Deal {
-  t: T;
-  orgId: Id<"organizations">;
-  applicationId: Id<"financeApplications">;
-  owner: Actor;
-}
-
-let actorCounter = 0;
-async function addActor(t: T, orgId: Id<"organizations">, permissions: string[]) {
-  const name = `actor${++actorCounter}`;
-  const userId = await t.run((ctx) => ctx.db.insert("users", { clerkId: name, email: `${name}@example.com`, name }));
-  const roleId = await t.run((ctx) => ctx.db.insert("roles", { orgId, name: name.toUpperCase(), permissions }));
-  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
-  return { userId, as: t.withIdentity({ subject: name, clerkId: name }) };
-}
-
-const seed = (tag: string, sourced = false) =>
-  seedFinancedDealership(tag, { modules: MODULES, ownerPerms: PERMS, label: "S1206Q", vinPrefix: "VIN1206Q", actors: {}, sourced });
-const dealOf = (s: Awaited<ReturnType<typeof seed>>, applicationId: Id<"financeApplications">): Deal => ({
-  t: s.t as unknown as T, orgId: s.orgId, applicationId, owner: s.owner.as as unknown as Actor,
-});
-
-async function approvedDeal(tag: string, o: { firstPaymentMinor?: number; directToSupplier?: boolean } = {}) {
-  const s = await seed(tag, o.directToSupplier);
-  const { applicationId } = await newApplication(s, { firstPaymentMinor: o.firstPaymentMinor });
-  const ids = { orgId: s.orgId, applicationId };
-  await s.owner.as.mutation(api.applications.updateStatus, { ...ids, status: "UNDER_REVIEW" });
-  await s.approver.as.mutation(api.applications.updateStatus, { ...ids, status: "APPROVED" });
-  if (o.directToSupplier) {
-    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { ...ids, route: "DIRECT_TO_SUPPLIER" });
-  }
-  await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
-    ...ids, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
-  });
-  await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    ...ids, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100), basis: "MANUAL",
-    notes: "Approved at the quotation.",
-  });
-  return dealOf(s, applicationId);
-}
-
-/** An approval above the approved value on a consigned car, which the close cannot post (SCRUM-1202). */
-async function unpostableExcessDeal(tag: string) {
-  const s = await seed(tag, true);
-  const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
-    orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId, mode: "CONFIGURED_FINANCE_COMPANY",
-    companyId: s.companyId, customerEligibilityStatusIds: [s.customerStatusId],
-    vehiclePrice: A / 1000, downPayment: P / 1000, totalFinancedAmount: (A - P) / 1000, termMonths: 48,
-  });
-  await s.owner.as.mutation(api.deposits.create, {
-    orgId: s.orgId, quoteId, amount: P / 1000, method: "CASH", idempotencyKey: `s1206q-deposit-${tag}`,
-  });
-  const applicationId = await s.owner.as.mutation(api.applications.createFromQuote, { orgId: s.orgId, quoteId });
-  const ids = { orgId: s.orgId, applicationId };
-  await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
-    ...ids, submittedQuotationMinor: A, source: "MANUAL_ENTRY",
-  });
-  await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    ...ids, approvedAmountMinor: A, approvedFinancingAmountMinor: F, basis: "MANUAL", notes: "Above the approved value.",
-  });
-  await s.owner.as.mutation(api.applications.updateStatus, { ...ids, status: "UNDER_REVIEW" });
-  await s.approver.as.mutation(api.applications.updateStatus, { ...ids, status: "APPROVED" });
-  return dealOf(s, applicationId);
-}
-
-async function cashDeal(tag: string, depositJod?: number): Promise<Deal> {
-  const s = await seedCashApplicationDeal(tag, MODULES, { depositJod });
-  return { t: s.t, orgId: s.orgId, applicationId: s.applicationId, owner: s.owner.as };
-}
-
-const patch = (d: Deal, fields: Record<string, unknown>) => d.t.run((ctx) => ctx.db.patch(d.applicationId, fields));
-const appOf = async (d: Deal) => (await d.t.run((ctx) => ctx.db.get(d.applicationId)))!;
-
-const addDepositRequest = (d: Deal) =>
-  d.t.run(async (ctx) => {
-    const app = (await ctx.db.get(d.applicationId))!;
-    await ctx.db.insert("depositRequests", {
-      orgId: d.orgId, quoteId: app.quoteId, customerId: app.customerId, vehicleId: app.vehicleId, amount: 1,
-      amountMinor: 1_000, currency: "JOD", status: "PENDING", requestedBy: app.salespersonId,
-      requestedAt: Date.now(), idempotencyKey: "s1206q-request",
-    });
-  });
-
-async function handedOverDeal(tag: string) {
-  const s = await seed(tag);
-  const { applicationId } = await readyDeal(s);
-  return { s, deal: dealOf(s, applicationId) };
-}
-async function closedDeal(tag: string) {
-  const { s, deal } = await handedOverDeal(tag);
-  await finalizeAsOwner(s, deal.applicationId);
-  return { s, deal };
-}
-async function disbursedDeal(tag: string) {
-  const { s, deal } = await closedDeal(tag);
-  await s.owner.as.mutation(api.applications.confirmDisbursement, {
-    orgId: s.orgId, applicationId: deal.applicationId, disbursedAmountMinor: G,
-    idempotencyKey: `s1206q-disburse-${tag}`, bankAccountId: await insertReceiptBank(s),
-  });
-  return { s, deal };
-}
-
-const decide = (d: Deal, as: Actor = d.owner) =>
-  as.query(api.dealPage.decision, { orgId: d.orgId, applicationId: d.applicationId, asOfDay: "2026-12-22" });
-
-/** The error data the command refuses with for this person, or `"ACCEPTED"`. */
-async function commandOutcome(d: Deal, as: Actor): Promise<unknown> {
-  try {
-    await as.mutation(api.applications.registerVehicleHandover, {
-      orgId: d.orgId, applicationId: d.applicationId, economicsStamp: economicsStamp(await appOf(d)),
-    });
-  } catch (error) {
-    return (error as { data?: unknown }).data;
-  }
-  return "ACCEPTED";
-}
+const {
+  seed, dealOf, approvedDeal, unpostableExcessDeal, cashDeal, cashDealBeforeApproval, handedOverDeal, closedDeal,
+  disbursedDeal,
+} = dealBuilders(MODULES);
 
 /** The error data of the first refusal the command would reach, from the command's own checks. */
 const firstRefusalData = (d: Deal) =>
@@ -263,6 +130,11 @@ const FIXTURES: Fixture[] = [
     blockers: ["DEALER_ECONOMICS_NOT_READY"],
   },
   ...UNDECIDABLE,
+  ...(["PENDING_DOCS", "UNDER_REVIEW"] as const).map((status): Fixture => ({
+    name: `cash deal in ${status}`,
+    build: async (tag) => (await cashDealBeforeApproval(tag, status)).deal,
+    blockers: null,
+  })),
   {
     name: "awaiting the credit decision",
     build: async (tag) => {
@@ -443,6 +315,36 @@ describe("mode, journey and failures", () => {
       ["APPROVAL:COMPLETE", "DELIVERY:COMPLETE", "CLOSING:CURRENT", "COLLECTION:PENDING"]);
     expect(await states((await closedDeal("journeyclosed")).deal)).toEqual(
       ["APPROVAL:COMPLETE", "DELIVERY:COMPLETE", "CLOSING:COMPLETE", "COLLECTION:CURRENT"]);
+  });
+
+  const NOT_YET_APPROVED = ["APPROVAL:CURRENT", "DELIVERY:PENDING", "CLOSING:PENDING", "COLLECTION:PENDING"];
+
+  test.each(["PENDING_DOCS", "UNDER_REVIEW"] as const)(
+    "a cash deal in %s is waiting on approval, not on the handover",
+    async (status) => {
+      const { deal, approve } = await cashDealBeforeApproval(`journey${status}`, status);
+      expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "NOT_COVERED", action: null } });
+      expect(await states(deal)).toEqual(NOT_YET_APPROVED);
+      await approve();
+      expect(await states(deal)).toEqual(
+        ["APPROVAL:COMPLETE", "DELIVERY:CURRENT", "CLOSING:PENDING", "COLLECTION:PENDING"]);
+      expect((await decide(deal))!).toMatchObject({
+        now: { kind: "WAIT", action: "HAND_OVER", waitingOn: "CUSTOMER" },
+        blockers: ["CASH_HANDOVER_BALANCE_UNAPPROVED"],
+      });
+    },
+  );
+
+  test.each(["PENDING_DOCS", "UNDER_REVIEW"] as const)("a financed deal in %s keeps what the rail says", async (status) => {
+    const s = await seed(`financed${status}`);
+    const { applicationId } = await newApplication(s);
+    if (status === "UNDER_REVIEW") {
+      await s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status });
+    }
+    const deal = dealOf(s, applicationId);
+    expect((await appOf(deal)).status).toBe(status);
+    expect(await states(deal)).toEqual(NOT_YET_APPROVED);
+    expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "NOT_COVERED", action: null } });
   });
 
   test("closed is not finished while money is owed", async () => {
