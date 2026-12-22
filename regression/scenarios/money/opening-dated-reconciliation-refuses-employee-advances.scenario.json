@@ -66,7 +66,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.provenance.test.ts",
     "testName": "employee advances refuses unsupported historical dates including before cutover and intraday"
   },
   "matrixRow": "SCRUM-858-opening-closure-readers"

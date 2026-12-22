@@ -435,3 +435,28 @@ describe("SCRUM-1068: the set-off is offered only on a closed deal whose payment
     expect(screen.getByTestId("deal-set-off-pending")).toBeTruthy();
   });
 });
+
+describe("SCRUM-974: the screen tells the forward correction when the pre-finalize status is no longer asked", () => {
+  test("a deal cancelled under an open void closes the dialog with the notice", async () => {
+    permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
+    permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
+    const show = (status: string) => {
+      queryResults.set(COCKPIT_QUERY, cockpit({ status, forward: forward({ planV2: false, applies: false, onBooksForwardId: null }) }));
+      queryResults.set(GET_QUERY, application({ status }));
+    };
+    show("APPROVED");
+    queryResults.set("financeCompanyForward:preFinalizeForwardStatus", {
+      state: "SETTLED", mayRecord: true, onBooksForwardId: "fwd_1", blocksCancel: true, money: null,
+    });
+    vi.mocked(toast.error).mockClear();
+    const view = render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    fireEvent.click(screen.getByTestId("deal-forward-void"));
+    expect(screen.getByLabelText("ForwardReasonLabel")).toBeTruthy();
+
+    show("CANCELLED");
+    view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("DealDialogTargetChanged"));
+    expect(screen.queryByLabelText("ForwardReasonLabel")).toBeNull();
+  });
+});

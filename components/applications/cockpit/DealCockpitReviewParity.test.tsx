@@ -814,7 +814,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     expect(mutationCalls.get("financeCompanyForward:reportFinanceCompanyForwardReturned")).toBeUndefined();
   });
 
-  test("a void dialog opened before the transfer does not submit once the transfer is confirmed, and says what to do", async () => {
+  test("a void dialog opened before the transfer closes once the transfer is confirmed, and says what to do", async () => {
     permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
     const before = cockpit({
       status: "CLOSED",
@@ -839,9 +839,9 @@ describe("disbursement - the payment to the finance company comes first", () => 
       })
     );
     view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "ForwardVoidAction" }).at(-1)!);
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("ForwardVoidAfterTransfer"));
+    expect(screen.queryByLabelText("ForwardReasonLabel")).toBeNull();
     expect(mutationCalls.get("financeCompanyForward:reverseFinanceCompanyForward")).toBeUndefined();
   });
 
@@ -3940,9 +3940,10 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
       show(2);
       view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
       expect(toast.error).not.toHaveBeenCalled();
-      // The operator opens the confirm dialog at v2 and clicks Confirm.
-      fireEvent.click(within(focusRow()).getByRole("button", { name: "ConfirmDisbursement" }));
-      fireEvent.click(screen.getByRole("button", { name: "ConfirmReceipt" }));
+      // The in-flight return dialog stays up, so a real pointer cannot get behind it (SCRUM-974). The hook's own
+      // defence is still driven here: the confirm is opened and clicked through the hidden page.
+      fireEvent.click(within(focusRow()).getByRole("button", { name: "ConfirmDisbursement", hidden: true }));
+      fireEvent.click(screen.getByRole("button", { name: "ConfirmReceipt", hidden: true }));
       expect(vi.mocked(toast.error).mock.calls).toEqual([[UNKNOWN]]);
       // "Review ... before confirming again": nothing was sent on that click.
       expect(confirmCalls()).toHaveLength(1);
@@ -3960,7 +3961,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
       expect(confirmCalls()[1].idempotencyKey).not.toBe(confirmCalls()[0].idempotencyKey);
     });
 
-    test("round 8 LOW-2: a return clicked while the app is NOT loaded does not clear a v1 unknown mark (no version was observed)", async () => {
+    test("round 8 LOW-2: with the app NOT loaded no return can be started (no version is observed), and a v1 unknown mark stays owed", async () => {
       permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
       show();
       const view = renderCockpit();
@@ -3972,13 +3973,8 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
       // The app read drops out (reconnecting) just before the return is submitted.
       queryResults.delete(GET_QUERY);
       view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-      fireEvent.click(screen.getByTestId(ACTION));
-      fireEvent.change(screen.getByLabelText("ChequeReturnedByBankReasonLabel"), { target: { value: "Insufficient funds" } });
-      fireEvent.click(screen.getByRole("button", { name: "ChequeReturnedByBankConfirm" }));
-      await waitFor(() => expect(mutationCalls.get(RETURN_MUTATION)).toHaveLength(1));
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
+      expect(screen.queryByTestId(ACTION)).toBeNull();
+      expect(mutationCalls.get(RETURN_MUTATION)).toBeUndefined();
       expect(toast.error).not.toHaveBeenCalled();
       // The app returns at v2: the lost v1 confirm was never proven committed by THIS return, so the notice is still owed.
       show(2);
