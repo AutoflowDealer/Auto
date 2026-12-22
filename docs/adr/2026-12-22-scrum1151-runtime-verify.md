@@ -136,8 +136,20 @@ A cell is its feature, route, role, language, viewport and expected access; all 
 - **A cell passes when:** its last attempt says `passed`, in the report of the invocation for its role, from a Playwright that ended cleanly or showed a failure; the signed-in membership is the one the role audit's backend check attests for that role (organization, membership id, role id), and the route opened is that organization's; the page has the planned language and direction; an allowed role gets the audit's readiness check and no Access Denied, a refused role gets Access Denied; every sync socket goes to the local backend, at least one delivered a transition, and none holds a refused query or write, an unreadable frame or a transition still in parts; no page error, Convex console error or 5xx.
 - **Differs from the text above:** no trace (it holds the signed-in session and nothing encrypts it until part 6). Sync frames are read passively; `ConvexSyncObserver` watches only chosen mutations. The map has no usable `readyMarker` yet, so readiness is the audit's generic check.
 - **Evidence:** per cell `screen.png` (identity areas masked), `console.json` (counts and function names), `network.json` (query-free paths and statuses). `<dir>/private/` holds raw reports and everything the seat calls and Playwright print, and is never published. The report's place is set in `PLAYWRIGHT_JSON_OUTPUT_FILE`, so that neither the caller nor a `.env.local` in the checkout can move it.
+
 **Limits of the run (accepted 2026-12-22):**
 
 - It takes the plan file as what main's plan command printed in the same job, so it does not notice sizes swapped in that file. This is the judge's limit too.
 - A candidate can fake its own screen: an invisible heading, the DOM language, the console. The run checks a change for mistakes. It is not proof against an author who sets out to deceive it.
 - The candidate page receives a signed-in session, which a signed-in screen needs; the role audit does the same. What contains it is the egress proxy and the local backend.
+
+## The workflow job (part 5)
+
+Two jobs in `browser-attack-swarm.yml`, beside `trusted-e2e`: `verify-plan`, which holds no secret, and `verify-screens`, which runs only when the plan selects a screen. Two, because the shared setup steps cannot be skipped one by one, and a change with nothing to verify must start no backend, seed or sign-in. Both are `continue-on-error`, no job needs them, they post no status and are required nowhere.
+
+- **The two commits:** fetched by full id, as git objects, in a step with no secret in its environment and no kept credential, and never checked out. The plan runs before any step that holds a secret.
+- **Trust:** main's code, map, judge and spec. Only the staged backend and the candidate frontend are the candidate's. Letting a candidate's map add cells is not built.
+- **Published:** `verdict.json`, and one archive of `screen.png`, `console.json` and `network.json` that only the audit recipient can open. `private/`, which now also holds Playwright's own output, is never uploaded, not even encrypted. A verdict written before a later step failed is published as `CANNOT_RUN`, unless it is already a failure.
+- **Sign-in limits:** six role audits and this job may sign the same two users in at once, which is untested. There is no wait loop: a refused sign-in fails this advisory job visibly. If role audits turn red because of it, it moves behind `role-proof`.
+- **First real runs:** red runs caused by the harness are accepted while the job is advisory. Record here what they show, the sign-in limits included.
+- **Seen from outside:** a `workflow_run` job does not appear on the pull request; until `report` exists the verdict is read from the run page.

@@ -36,7 +36,7 @@ function resolverSteps(): { job: string; step: Step }[] {
 describe("Clerk key resolver steps hold the test secret only in their own env (SCRUM-1131)", () => {
   it("finds the resolver in the four jobs that build or run the offline swarm", () => {
     const jobs = new Set(resolverSteps().map(({ job }) => job));
-    for (const expected of ["candidate-build", "trusted-e2e", "attack-worker", "role-proof", "opening-proof"]) {
+    for (const expected of ["candidate-build", "trusted-e2e", "attack-worker", "role-proof", "opening-proof", "verify-screens"]) {
       expect(jobs.has(expected), expected).toBe(true);
     }
   });

@@ -91,7 +91,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // SCRUM-1197: the swarm evidence upload excludes zip archives under its own folder. Nothing else changed.
     // SCRUM-1151: the plan job reads the dependency blob ids of an already contained merge base with a
     // trusted script and the staging steps receive them as a value. No trigger, grant or credential step changed.
-    "12fb066894f235c22ed318ca79f5a544444212ee07d5084abc6f4d9450e2d822",
+    // SCRUM-1151 step 3: two advisory jobs, verify-plan (no secret) and verify-screens, which reuses the
+    // role audit's backend, seed, sign-in, candidate and egress steps. No new secret, trigger or permission.
+    "55338c71b8d52b358aa29e322218f14897b4e2e7faa8ac7c885d296352a42958",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales

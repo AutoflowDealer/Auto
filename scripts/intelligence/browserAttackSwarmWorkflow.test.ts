@@ -654,6 +654,9 @@ describe("SCRUM-350 trusted browser swarm workflow authority", () => {
       "trusted-e2e": "trusted-e2e",
       "attack-worker": "attack-worker-${{ matrix.worker_index }}",
       "role-proof": "candidate-role-audit-${{ matrix.worker_index }}",
+      // SCRUM-1151 step 3: advisory, required nowhere.
+      "verify-plan": "verify-plan",
+      "verify-screens": "verify-screens-${{ matrix.worker_index }}",
       "opening-proof": "terminal-opening-proof",
       verdict: "trusted-browser-swarm-verdict",
       "e2e-gate-finish": "authenticated-pr-e2e-publish",
@@ -2054,7 +2057,7 @@ describe("SCRUM-892 local-backend CSP switch on the trusted frontend", () => {
         .map((candidate) => ({ jobName, candidate })),
     );
     expect(authSteps.map(({ jobName }) => jobName).sort()).toEqual(
-      ["attack-worker", "opening-proof", "role-proof", "trusted-e2e"].sort(),
+      ["attack-worker", "opening-proof", "role-proof", "trusted-e2e", "verify-screens"].sort(),
     );
     for (const { candidate } of authSteps) {
       expect(candidate.env).toHaveProperty("AUTOFLOW_LOCAL_CONVEX_CI", "1");

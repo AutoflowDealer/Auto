@@ -519,7 +519,7 @@ describe("Convex credential boundary across every workflow (SCRUM-350)", () => {
     const producerMinutes = time(jobs("playwright.yml").playwright) + time(swarm["e2e-gate-begin"]) + time(swarm.prepare) +
       Math.max(time(swarm["candidate-build"]), time(swarm["candidate-source"])) + time(swarm["trusted-e2e"]) +
       Math.max(time(swarm["role-proof"]), time(swarm["attack-worker"]) + time(swarm["opening-proof"]) + time(swarm.verdict),
-        time(swarm["e2e-gate-finish"]));
+        time(swarm["e2e-gate-finish"]), time(swarm["verify-plan"]) + time(swarm["verify-screens"]));
     const verifier = jobs("scenario-runner.yml")["verify-browser-replays"];
     expect(HOSTED_REPLAY_WAIT_MINUTES).toBeGreaterThanOrEqual(producerMinutes + 10);
     expect(time(verifier)).toBeGreaterThanOrEqual(HOSTED_REPLAY_WAIT_MINUTES + 15);
@@ -703,6 +703,8 @@ describe("Convex credential boundary across every workflow (SCRUM-350)", () => {
       "browser-attack-swarm.yml :: opening-proof",
       "browser-attack-swarm.yml :: role-proof",
       "browser-attack-swarm.yml :: trusted-e2e",
+      // SCRUM-1151 step 3: the advisory screen verification.
+      "browser-attack-swarm.yml :: verify-screens",
       // SCRUM-892 c24441: one local form for the pull request and the release.
       "trusted-accounting-rehearsal.yml :: rehearsal",
     ]);
