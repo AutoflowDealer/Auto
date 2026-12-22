@@ -251,7 +251,7 @@ describe("no currency the app supports is stated", () => {
   });
 
   test.each([
-    "دينار", "دنانير", "ريال", "ريالات", "درهم", "دراهم", "جنيه", "جنيهات", "دولار", "يورو", "ين", "ليرة", "ليرات",
+    "دينار", "دنانير", "ريال", "ريالات", "درهم", "دراهم", "جنيه", "جنيهات", "دولار", "يورو", "ين", "ليرة", "ليرات", "الين", "اليِنّ", "باوند",
     "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م",
   ])("an amount in %s drops the model", (word) => {
     expect(namedModel(`Niro — 8,500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
@@ -289,6 +289,11 @@ describe("no currency the app supports is stated", () => {
       handover: true,
       visitRequest: null,
     });
+  });
+
+  test("an amount in Arabic digits in the dealership name counts as unnamed", () => {
+    const dealership = { ...DEALER, name: "Test Motors ٨٥٠٠ JOD" };
+    expect(decide(["availability"], { isFirstReply: true, dealership })).toMatchObject({ text: "", handover: true });
   });
 });
 

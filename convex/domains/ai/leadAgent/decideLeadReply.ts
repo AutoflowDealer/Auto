@@ -71,9 +71,9 @@ const PLACEHOLDER = /^(?:unknown|n\/a|غير معروف)$/i;
 // Every currency the settings offer (SUPPORTED_CURRENCIES), and the lira; the test loops over that list.
 const CODES = ["JOD", "JD", "SAR", "AED", "KWD", "EGP", "QAR", "BHD", "OMR", "USD", "EUR", "GBP", "JPY"];
 const ENGLISH_NAMES = ["dinar", "riyal", "rial", "dirham", "pound", "dollar", "euro", "yen", "lira"];
-const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "جنية", "دولار", "يورو", "ليرة", "ليرات"];
+const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "جنية", "دولار", "يورو", "ليرة", "ليرات", "باوند"];
 // Short enough to sit inside ordinary words: "فلسطين", and "د.أحمد" is a name.
-const ARABIC_WHOLE_WORDS = ["ين", "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م"];
+const ARABIC_WHOLE_WORDS = ["ين", "الين", "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م"];
 const MONEY = new RegExp(
   [
     // Latin words match beside digits, not inside a longer word.
