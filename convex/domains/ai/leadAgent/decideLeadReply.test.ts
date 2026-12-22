@@ -343,6 +343,17 @@ describe("only plain stored text is used", () => {
     const dealership = { ...DEALER, hours: "٩:٠٠ - ١٨:٠٠" };
     expect(decide(["location"], { dealership }).text).toContain("٩:٠٠ - ١٨:٠٠");
   });
+
+  test.each(["Niro 8,500 ينًا", "Niro 8500 ينًا", "Niro 8,500", "Niro ٨،٥٠٠", "Niro 12,500,000"])("the model %s is not named", (model) => {
+    expect(namedModel(model)).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test("numbers without a thousands separator are kept as stored", () => {
+    expect(decide(["availability"], { vehicle: { ...CAR, model: "RAM 1500" } }).text).toContain("RAM 1500");
+    const dealership = { ...DEALER, hours: "9,10,11" };
+    expect(decide(["location"], { dealership }).text).toContain("9,10,11");
+    for (const address of ["Street 12, 345 Building", "Building 1,20"]) expect(addressReply(address)).toContain(address);
+  });
 });
 
 describe("one question per reply", () => {

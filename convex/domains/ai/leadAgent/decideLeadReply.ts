@@ -74,10 +74,14 @@ const ENGLISH_NAMES = ["dinar", "riyal", "rial", "dirham", "pound", "dollar", "e
 const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "جنية", "دولار", "يورو", "ليرة", "ليرات", "باوند"];
 // Short enough to sit inside ordinary words: "فلسطين", and "د.أحمد" is a name.
 // Yen: bare, or "ال" with any attached preposition ("بالين", "للين"). Without "ال", "بين" and "لين" are words.
-const YEN = "(?:[بوفك]?ال|لل)?ين";
+const YEN = "(?:[بوفك]?ال|لل)?ينا?"; // The last alif is the accusative "ينًا" once its mark is gone.
+// "8,500": no model, address or opening time is written that way, whatever follows it.
+const DIGIT = "[0-9\\u0660-\\u0669]";
+const GROUPED_NUMBER = `(?<!${DIGIT})${DIGIT}{1,3}(?:[,،]${DIGIT}{3})+(?!${DIGIT})`;
 const ARABIC_WHOLE_WORDS = [YEN, "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م"];
 const MONEY = new RegExp(
   [
+    GROUPED_NUMBER,
     // Latin words match beside digits, not inside a longer word.
     `(?<!\\p{Script=Latin})(?:${[...CODES, ...ENGLISH_NAMES].join("|")})s?(?!\\p{Script=Latin})`,
     ...ARABIC_NAMES,
