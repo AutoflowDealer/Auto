@@ -35,7 +35,7 @@ import { liveChequesForApplication } from "../../utils/fcCheque";
 import { manualPayerOf } from "../../utils/manualFinancePayer";
 import { assertDealerEconomicsReady } from "./settlementRouting";
 import { QuoteMode } from "./quoteIntake";
-import { assertRequiredApplicationDocumentsComplete } from "./applicationStatus";
+import { assertRequiredApplicationDocumentsComplete } from "./statusRefusals";
 import { closingReadinessInputsOrRefusal } from "./closingReadiness";
 import { settlementPayerForApplication } from "./settlementRouting";
 import { recordFinancedClosing } from "./finalizationPosting";
