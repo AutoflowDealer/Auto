@@ -69,9 +69,17 @@ test("approval screen renders authorized queue or explicit role refusal", async 
   const { allowed, permissions, client, orgId } = await visit(page, baseURL, "approvals");
   if (allowed && permissions.includes("confirm:finance_disbursement")) {
     const pending = await client.query(api.depositRequests.listPending, { orgId });
-    await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
-    if (pending.length === 0) await expect(page.getByTestId("pending-deposit-empty")).toBeVisible();
-    else await expect(page.getByTestId("pending-deposit-requests")).toHaveCount(pending.length);
+    // A queue tile reads "…" while loading and "—" after a failure: wait for numbers.
+    const tiles = page.locator('button[aria-controls="approvals-list"]');
+    await expect(tiles.locator("strong").filter({ hasText: /[…—]/ })).toHaveCount(0);
+    await expect(page.getByTestId("pending-deposit-requests")).toHaveCount(pending.length);
+    if (pending.length === 0 && permissions.includes("approve:requests")) {
+      // One inbox: the deposit tile says 0, and "nothing waiting" shows only when no other kind has rows.
+      await expect(tiles.filter({ hasText: /^(Deposit|عربون)\s*0$/ })).toBeVisible();
+      const empty = page.getByRole("heading", { name: /^(No pending approvals|لا توجد موافقات معلقة)$/ });
+      const others = page.getByTestId(/^(approval-card|cash-balance-approval-row|refund-approval-row|no-cost-row)$/);
+      await expect(empty.or(others.first())).toBeVisible();
+    } else if (pending.length === 0) await expect(page.getByTestId("pending-deposit-empty")).toBeVisible();
   }
   expect(errors).toEqual([]);
 });
