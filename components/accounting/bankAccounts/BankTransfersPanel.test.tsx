@@ -46,6 +46,23 @@ beforeEach(() => {
   mocks.isRtl = false;
 });
 
+test("a link to the transfers scrolls to them once they exist, and any other visit does not", () => {
+  const scrolled: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+  try {
+    render(<BankTransfersPanel orgId={orgId} accounts={accounts} canManageFinance />).unmount();
+    expect(scrolled).toEqual([]);
+    window.history.replaceState(null, "", "/dealer/accounting?section=cash#bank-transfers");
+    render(<BankTransfersPanel orgId={orgId} accounts={accounts} canManageFinance />);
+    expect(scrolled.map((element) => element.id)).toEqual(["bank-transfers"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  } finally {
+    Element.prototype.scrollIntoView = original;
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 test("records exact Arabic minor units and reuses the same identity after a lost response", async () => {
   mocks.isRtl = true;
   mocks.record.mockRejectedValueOnce(new Error("Lost response")).mockResolvedValueOnce({});

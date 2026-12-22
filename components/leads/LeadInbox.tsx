@@ -14,6 +14,7 @@ import { OverviewPanel, IconTile } from "@/components/ui/OverviewPanel";
 import { QueueTile } from "@/components/ui/QueueTile";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LEAD_STAGES } from "@/convex/constants";
 
 import { LeadColumns, LeadRow } from "./LeadRow";
@@ -157,7 +158,14 @@ export function LeadInbox() {
           <p className="text-xs text-muted-foreground">{t("LeadLoaded")}</p>
         )}
         <div id="lead-results">
-          {!q.filteredLeads.length ? (
+          {q.stillLooking ? (
+            <div role="status" className="space-y-3">
+              <span className="sr-only">{t("Loading")}</span>
+              {[1, 2, 3, 4, 5].map((row) => (
+                <Skeleton key={row} aria-hidden className="h-16" />
+              ))}
+            </div>
+          ) : !q.filteredLeads.length ? (
             <div className="flex flex-col items-center gap-3 py-12 text-center">
               <IconTile
                 icon={SearchX}
