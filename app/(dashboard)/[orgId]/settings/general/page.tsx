@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "@/components/ui/sonner";
 import { Settings, Palette, CreditCard, Upload, ShieldCheck, MessageCircle, Sparkles, MessageSquareText, UserPlus, Send } from "lucide-react";
 import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
+import { uploadedStorageId } from "@/lib/uploadedStorageId";
 
 const CURRENCIES = [
   { code: "JOD", symbol: "د.أ", label: "Jordanian Dinar (JOD)" },
@@ -195,9 +196,8 @@ export default function GeneralSettingsPage() {
         headers: { "Content-Type": file.type },
         body: file,
       });
-      if (!result.ok) throw new Error("Upload failed.");
-      const { storageId } = await result.json();
-      await upsert({ orgId: activeOrgId, logoStorageId: storageId });
+      const logoStorageId = await uploadedStorageId(result, "Upload failed.");
+      await upsert({ orgId: activeOrgId, logoStorageId });
       toast.success(t("LogoUploadedSuccess"));
     } catch (error) {
       toast.error(getErrorMessage(error));

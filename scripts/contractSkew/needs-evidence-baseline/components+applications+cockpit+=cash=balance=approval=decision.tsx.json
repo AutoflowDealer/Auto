@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/applications/cockpit/CashBalanceApprovalDecision.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/applications/cockpit/CashBalanceApprovalDecision.tsx",
+      "callSiteId": "components/applications/cockpit/CashBalanceApprovalDecision.tsx:88:13",
+      "functionId": "cashSaleBalanceApprovals:decideBalanceApproval",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the SCRUM-968 approval decision: the key comes from useCommandIdentity (components/applications/cockpit/CashBalanceApprovalDecision.tsx:63), one per (approval, decision); always a non-empty string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(`cash-balance-decide:<approvalId>:<status>`): string \"<prefix up to 160>:<uuid>\", never empty; source hooks/useCommandIdentity.ts:75; v.string(); for() returns either the stored string or the freshly minted template string (line 84), at most 197 characters.; evidence-blobs [[\"components/applications/cockpit/CashBalanceApprovalDecision.tsx\",\"642d3461511351f8025469df67c7b16deeb7409e\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
+    }
+  ]
+}
