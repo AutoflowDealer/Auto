@@ -15,7 +15,13 @@ import {
   parseFaceAmountMinor,
   dealChequeCurrency,
   ATTESTATION_NOTE_MAX_LENGTH,
+  assertChequeAsReviewed,
+  assertLiveChequeAsReviewed,
+  isLiveFcCheque,
+  type ReviewedCheque,
+  type ReviewedState,
 } from "../../utils/fcCheque";
+import { refuseFinanceReturn } from "./financeReturn";
 import {
   settlesDirectToSupplier,
   closedDealSettlesDirectToSupplier,
@@ -180,7 +186,7 @@ type CorrectExpectedPaymentInput = {
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
   reason: string;
-};
+} & ReviewedCheque;
 
 /**
  * SCRUM-447 D3: undoes a registered expected payment on a deal that has not
@@ -246,6 +252,7 @@ export async function executeCorrectExpectedPayment(
   }
 
   const rows = await chequesForApplication(ctx, args.applicationId);
+  assertLiveChequeAsReviewed(rows.filter(isLiveFcCheque), args);
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
@@ -257,6 +264,8 @@ export async function executeCorrectExpectedPayment(
     );
   }
   const heldRows = rows.filter((row) => row.status === "HELD");
+  // SCRUM-974: the operator reviewed one cheque; a second live one would be cancelled unseen.
+  if (heldRows.length > 1) refuseFinanceReturn("FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
   const now = Date.now();
   for (const row of heldRows) {
     await ctx.db.patch(row._id, {
@@ -298,7 +307,7 @@ type AttestChequeFaceInput = {
   chequeId: Id<"postDatedCheques">;
   faceAmount: string;
   note: string;
-};
+} & ReviewedState;
 
 /**
  * SCRUM-447 D1: records the printed face of a finance-company cheque that has
@@ -329,6 +338,7 @@ export async function executeAttestChequeFace(
     "Cheque not found.",
   );
   if (cheque.isDeleted === true) throw new ConvexError("Cheque not found.");
+  assertChequeAsReviewed(cheque, args);
   if (!cheque.applicationId) {
     throw new ConvexError(
       "Only a finance-deal cheque can have its face attested here.",

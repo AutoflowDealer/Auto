@@ -50,6 +50,12 @@ An action on a cheque applies only to the exact cheque, in the exact state, that
 
 Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceCheque` have no key: a retry after a lost response is refused and never acts twice. Mobile calls no cheque door; there is no direct cancel or delete door.
 
+## PR B as built (backend)
+
+- **Face proof.** A type-checker enumeration of every `db.patch`/`db.replace` call found one post-insert writer of `amountMinor`/`currency` (`executeAttestChequeFace`, which refuses when a face exists), and no writer that clears it or returns a row to `HELD`. The admin raw editor excludes the table. No revision counter.
+- One helper in `utils/fcCheque.ts`. Deposit, return, replace and attest compare straight after the row, organisation and deleted checks; clear compares inside its idempotent body; confirm compares after the already-confirmed refusal, so a swapped cheque is reported as a change.
+- On confirm and correct, status and face are compared only for a named cheque: sending them without `expectedChequeId` compares nothing.
+- Correct refuses two live `HELD` rows with `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, for every caller.
 ## Rollout
 
 The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.

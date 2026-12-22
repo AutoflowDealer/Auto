@@ -178,8 +178,9 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       // SCRUM-455 adds CASH_DEAL_NO_FINANCIER_STEP and CASH_DEAL_CANNOT_BE_REJECTED to AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 17d7bfa0...: re-measured from the analyser at this commit.
       // SCRUM-1098 adds CASH_DEAL_SOURCED_VEHICLE_REFUSED, APPLICATION_SINGLE_VEHICLE_ONLY, APPLICATION_ALREADY_EXISTS_FOR_QUOTE and VEHICLE_HAS_ACTIVE_APPLICATION to AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 74138172...: re-measured from the analyser at this commit.
       // SCRUM-1068 adds the set-off refusal codes through FINANCE_SET_OFF_CODES spread into AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 3b60a30b...: re-measured from the analyser at this commit.
+      // SCRUM-974 adds CHEQUE_CHANGED_SINCE_REVIEW to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
       "d92672595e01efc96b177b3a645ef554becd8cd0bce42e99d9f179487b15d801",
-      "f1980a2a5cca395f2f82c4e4d02184e302e8d52588be6b6b458ffc844f9ebabc"
+      "a68229409ebc68deeec6ca0c0b03d574905854988180f0440874bfb42692cf19"
     ]
   },
   {

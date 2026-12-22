@@ -172,6 +172,10 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This sale's invoice can no longer cover the cheque, so it cannot be deposited. Return it to the customer. Nothing has been changed.",
     "لم تعد فاتورة هذه الصفقة تغطي الشيك، لذلك لا يمكن إيداعه. أعده إلى العميل. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_CHANGED_SINCE_REVIEW: [
+    "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
+    "تغيّر هذا الشيك بعد أن راجعته. لم يتغيّر شيء. راجعه من جديد قبل المحاولة.",
+  ],
   ServerError_CHEQUE_NOT_FOUND: [
     "Cheque not found. Nothing has been changed.",
     "لم يتم العثور على الشيك. لم يتم تغيير أي شيء.",
