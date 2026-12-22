@@ -38,6 +38,16 @@ const messages = defineBilingualMessages({
   BankTransferFrom: ["From", "من"],
   BankTransferTo: ["To", "إلى"],
   BankTransferChooseAccount: ["Choose an account", "اختر حساباً"],
+  BankTransferSwap: ["Swap the two accounts", "تبديل الحسابين"],
+  BankTransferBalance: ["Balance", "الرصيد"],
+  BankTransferNoAccounts: [
+    "There is no active bank account to transfer to or from. Add one in Accounting first.",
+    "لا يوجد حساب بنكي نشط للتحويل منه أو إليه. أضف حساباً من صفحة المحاسبة أولاً.",
+  ],
+  BankTransferAccountsUnavailable: [
+    "The accounts could not be loaded. Close this window and try again.",
+    "تعذّر تحميل الحسابات. أغلق هذه النافذة وحاول مرة أخرى.",
+  ],
   BankTransferDate: ["Transfer date", "تاريخ التحويل"],
   BankTransferReference: ["Confirmation reference", "مرجع التأكيد"],
   BankTransferEvidenceHelp: [

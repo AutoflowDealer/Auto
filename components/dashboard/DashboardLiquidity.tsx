@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import type { FunctionReturnType } from "convex/server";
 import { usePaginatedQuery, useQuery } from "convex/react";
@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { usePermissions } from "@/hooks/use-permissions";
 import { formatExactMinorAmount, moneyDisplayLabel } from "@/lib/moneyDisplay";
+import { DashboardTransfer } from "./DashboardTransfer";
 import { CashSkeleton } from "./showroom/Frame";
 import { showroomLinks } from "./showroom/links";
 
@@ -21,17 +22,17 @@ type Amount = (minor: number | null, currency: string) => ReactNode;
 
 const line = "flex flex-wrap items-baseline justify-between gap-x-3 border-t border-(--show-cash-rule) py-2.5";
 const pending = "h-4 w-16 animate-pulse rounded-full bg-(--show-cash-line) motion-reduce:animate-none";
+const action =
+  "mt-auto flex min-h-11 items-center justify-center rounded-full border border-(--show-cash-line) px-4 text-center font-medium transition-colors hover:border-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
 
 function DashboardBankRows({
   orgId,
-  asOf,
   banks,
   verifiedBalances,
   inactiveLabel,
   amount,
 }: {
   orgId: Id<"organizations">;
-  asOf: number;
   banks: DashboardBank[];
   verifiedBalances: ReadonlyMap<Id<"bankAccounts">, number>;
   inactiveLabel: string;
@@ -42,10 +43,13 @@ function DashboardBankRows({
     .map((bank) => bank.id);
   const extraBalances = useQuery(
     api.dashboardLiquidity.bankBalancesForPage,
-    bankIds.length ? { orgId, asOf, bankIds } : "skip",
+    bankIds.length ? { orgId, bankIds } : "skip",
   );
+  // Asking about another group of banks has no answer at first. Until it comes, each bank keeps its own last figure.
+  const [lastBalances, setLastBalances] = useState(extraBalances);
+  if (extraBalances && extraBalances !== lastBalances) setLastBalances(extraBalances);
   const balancesById = new Map(
-    extraBalances?.map((bank) => [bank.id, bank.balanceMinor]),
+    (extraBalances ?? lastBalances)?.map((bank) => [bank.id, bank.balanceMinor]),
   );
   return banks.map((bank) => (
     <li key={bank.id} className={line}>
@@ -56,7 +60,7 @@ function DashboardBankRows({
         )}
       </span>
       <span className="ms-auto">
-        {!verifiedBalances.has(bank.id) && extraBalances === undefined ? (
+        {!verifiedBalances.has(bank.id) && !balancesById.has(bank.id) && extraBalances === undefined ? (
           <span className={`block ${pending}`} />
         ) : (
           amount(
@@ -68,6 +72,8 @@ function DashboardBankRows({
     </li>
   ));
 }
+
+const share = "min-w-2 rounded transition-[flex-grow] duration-500 ease-out motion-reduce:transition-none";
 
 /**
  * How the total splits between the cash box and the banks. Drawn only when both
@@ -82,8 +88,8 @@ function SplitBar({ cash, bankTotals, cashAndBankTotals }: Pick<Liquidity, "cash
   if (box === null || banks === null || box < 0 || banks < 0 || (box === 0 && banks === 0)) return null;
   return (
     <div aria-hidden data-split-bar className="mb-2 mt-3.5 flex h-3 gap-1">
-      {box > 0 && <span className="min-w-2 rounded bg-(--show-cash-box)" style={{ flex: box }} />}
-      {banks > 0 && <span className="min-w-2 rounded bg-(--show-cash-bank)" style={{ flex: banks }} />}
+      {box > 0 && <span className={`${share} bg-(--show-cash-box)`} style={{ flex: box }} />}
+      {banks > 0 && <span className={`${share} bg-(--show-cash-bank)`} style={{ flex: banks }} />}
     </div>
   );
 }
@@ -124,21 +130,18 @@ function CashLine({ label, swatch, rows, amount, unavailable }: {
 
 export function DashboardLiquidity({ orgId, canViewTransfers }: {
   orgId: Id<"organizations">;
-  /** The transfers page asks for finance access; without it no link is offered. */
+  /** The transfers and the bank accounts ask for finance access; without it no way to them is offered. */
   canViewTransfers: boolean;
 }) {
   const { t, locale } = useLanguage();
-  const [asOf, setAsOf] = useState(() => Date.now());
-  useEffect(() => {
-    const interval = window.setInterval(() => setAsOf(Date.now()), 60_000);
-    return () => window.clearInterval(interval);
-  }, []);
   const banks = usePaginatedQuery(
     api.dashboardLiquidity.bankInventory,
     { orgId },
     { initialNumItems: BANK_PAGE_SIZE },
   );
-  const data = useQuery(api.dashboardLiquidity.liquidity, { orgId, asOf });
+  // No `asOf`: the server uses its own clock and Convex pushes a new answer after every posting. An argument
+  // that changes with time would ask anew each time, and empty the card until the answer came.
+  const data = useQuery(api.dashboardLiquidity.liquidity, { orgId });
   const { canManageFinance } = usePermissions();
 
   if (data === undefined) return <CashSkeleton />;
@@ -207,7 +210,6 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
               <DashboardBankRows
                 key={page[0].id}
                 orgId={orgId}
-                asOf={asOf}
                 banks={page}
                 verifiedBalances={byBank}
                 inactiveLabel={t("DashboardBankInactive")}
@@ -231,13 +233,12 @@ export function DashboardLiquidity({ orgId, canViewTransfers }: {
           </button>
         )}
       </div>
-      {canViewTransfers && (
-        <Link
-          prefetch={false}
-          href={showroomLinks.transfers(orgId)}
-          className="mt-auto flex min-h-11 items-center justify-center rounded-full border border-(--show-cash-line) px-4 text-center font-medium transition-colors hover:border-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
-          {t(canManageFinance ? "ShowTransfer" : "ShowViewTransfers")}
+      {canViewTransfers && canManageFinance && (
+        <DashboardTransfer key={orgId} orgId={orgId} balances={{ cash: data.cash, banks: byBank }} className={action} />
+      )}
+      {canViewTransfers && !canManageFinance && (
+        <Link prefetch={false} href={showroomLinks.transfers(orgId)} className={action}>
+          {t("ShowViewTransfers")}
         </Link>
       )}
     </section>

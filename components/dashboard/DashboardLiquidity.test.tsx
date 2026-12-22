@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -9,6 +9,9 @@ const hooks = vi.hoisted(() => ({ query: vi.fn(), paginated: vi.fn(), permission
 vi.mock("convex/react", () => ({
   useQuery: hooks.query,
   usePaginatedQuery: hooks.paginated,
+  // The transfer dialog's own hooks; DashboardTransfer.test.tsx exercises them.
+  useQueries: () => ({}),
+  useMutation: () => vi.fn(),
 }));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -17,7 +20,7 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 
 vi.mock("@/hooks/use-permissions", () => ({ usePermissions: hooks.permissions }));
 
-afterEach(() => { cleanup(); hooks.locale = "en"; });
+afterEach(() => { cleanup(); vi.useRealTimers(); hooks.locale = "en"; });
 
 const dealer = "dealer" as Id<"organizations">;
 
@@ -30,7 +33,11 @@ test("the Dashboard resolves missing bank figures in bounded groups and preserve
     active: true,
   }));
   hooks.paginated.mockReturnValue({ results: banks, status: "Exhausted" });
-  const requestedGroups: Id<"bankAccounts">[][] = [];
+  const groups = [banks.slice(1, 12), banks.slice(12)].map(group => group.map(bank => bank.id));
+  // As in Convex, the same request keeps its answer object from one render to the next.
+  const answers = new Map(groups.map(ids => [ids.join(), ids.filter(id => id !== banks[14].id)
+    .map(id => ({ id, balanceMinor: Number(id.slice(5)) * 1000 + 321 }))]));
+  const requestedGroups = new Map<string, Id<"bankAccounts">[]>();
   hooks.query.mockImplementation((ref: FunctionReference<"query">, args: { bankIds: Id<"bankAccounts">[] } | "skip") => {
     if (getFunctionName(ref) === "dashboardLiquidity:liquidity") {
       return { cash: [], banks: [{ id: banks[0].id, balanceMinor: 0 }] };
@@ -38,17 +45,13 @@ test("the Dashboard resolves missing bank figures in bounded groups and preserve
     if (getFunctionName(ref) !== "dashboardLiquidity:bankBalancesForPage" || args === "skip") {
       throw new Error("Unexpected Dashboard query");
     }
-    requestedGroups.push(args.bankIds);
-    return args.bankIds.filter(id => id !== banks[14].id)
-      .map(id => ({ id, balanceMinor: Number(id.slice(5)) * 1000 + 321 }));
+    requestedGroups.set(args.bankIds.join(), args.bankIds);
+    return answers.get(args.bankIds.join());
   });
 
   render(<DashboardLiquidity orgId={dealer} canViewTransfers />);
 
-  expect(requestedGroups).toEqual([
-    banks.slice(1, 12).map(bank => bank.id),
-    banks.slice(12).map(bank => bank.id),
-  ]);
+  expect([...requestedGroups.values()]).toEqual(groups);
   expect(screen.getByText("Bank 1").closest("li")?.textContent).toMatch(/0\.000\u00a0JOD$/);
   expect(screen.getByText("Bank 14").closest("li")?.textContent).toContain("14.321");
   expect(screen.getByText("Bank 15").closest("li")?.textContent).toContain("FigureUnavailable");
@@ -64,7 +67,6 @@ test("displays server totals for separate currencies when the rendered bank page
     cashAndBankTotals: [{ currency: "JOD", balanceMinor: 715_450 }, { currency: "USD", balanceMinor: 0 }],
   });
   render(<DashboardLiquidity orgId={dealer} canViewTransfers />);
-  expect(screen.getByRole("link", { name: "ShowTransfer" }).getAttribute("href")).toBe("/dealer/accounting?section=cash#bank-transfers");
   expect(screen.getByText("ShowBanks").closest("dl")?.textContent).toMatch(/5,112\.000\u00a0JOD/);
   expect(screen.getByText("ShowCashBox").closest("dl")?.textContent).toMatch(/4,396\.550\u00a0JOD/);
   const combined = screen.getByRole("heading", { name: "ShowCash" }).closest("section");
@@ -104,15 +106,71 @@ test("uses the Arabic currency label when the bank amount is unavailable", () =>
   expect(combined?.textContent).toContain("FigureUnavailable · د.أ");
 });
 
-test("someone who cannot move money is shown the transfers, and someone without finance access gets no link", () => {
+test("moving money, only seeing the transfers and no finance access each get their own action", () => {
   hooks.permissions.mockReturnValue({ canManageFinance: false });
   hooks.paginated.mockReturnValue({ results: [], status: "Exhausted" });
   hooks.query.mockReturnValue({ cash: [], banks: null, bankTotals: null, cashAndBankTotals: null });
   const view = render(<DashboardLiquidity orgId={dealer} canViewTransfers />);
-  expect(screen.getByRole("link", { name: "ShowViewTransfers" })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "ShowTransfer" })).toBeNull();
-  view.rerender(<DashboardLiquidity orgId={dealer} canViewTransfers={false} />);
+  expect(screen.getByRole("link", { name: "ShowViewTransfers" }).getAttribute("href")).toBe("/dealer/accounting?section=cash#bank-transfers");
+  expect(screen.queryByRole("button")).toBeNull();
+  hooks.permissions.mockReturnValue({ canManageFinance: true });
+  view.rerender(<DashboardLiquidity orgId={dealer} canViewTransfers />);
+  expect(screen.getByRole("button", { name: "ShowTransfer" })).toBeTruthy();
   expect(screen.queryByRole("link")).toBeNull();
+  view.rerender(<DashboardLiquidity orgId={dealer} canViewTransfers={false} />);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+test("time passing asks for nothing again, so the card never goes back to its loading shape", () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 11, 22, 9) });
+  hooks.permissions.mockReturnValue({ canManageFinance: false });
+  hooks.paginated.mockReturnValue({
+    results: [{ id: "bank-1", name: "Bank 1", currency: "JOD", active: true }], status: "Exhausted",
+  });
+  const answers: Record<string, unknown> = {
+    "dashboardLiquidity:liquidity": { cash: [], banks: [], bankTotals: null, cashAndBankTotals: null },
+    "dashboardLiquidity:bankBalancesForPage": [{ id: "bank-1", balanceMinor: 5000 }],
+  };
+  // As in Convex, a request with other arguments has no answer yet.
+  const answered = new Map<string, string>();
+  hooks.query.mockImplementation((ref: FunctionReference<"query">, args: object) => {
+    const name = getFunctionName(ref);
+    const request = JSON.stringify(args);
+    if (!answered.has(name)) answered.set(name, request);
+    return answered.get(name) === request ? answers[name] : undefined;
+  });
+  const { container } = render(<DashboardLiquidity orgId={dealer} canViewTransfers />);
+  act(() => { vi.advanceTimersByTime(10 * 60_000); });
+  expect(screen.queryByRole("heading", { name: "ShowCash" })).not.toBeNull();
+  expect(container.querySelector(".animate-pulse")).toBeNull();
+  expect(Object.fromEntries(answered)).toEqual({
+    "dashboardLiquidity:liquidity": '{"orgId":"dealer"}',
+    "dashboardLiquidity:bankBalancesForPage": '{"orgId":"dealer","bankIds":["bank-1"]}',
+  });
+});
+
+test("a bank keeps its own last figure while the group of banks asked about changes", () => {
+  hooks.permissions.mockReturnValue({ canManageFinance: false });
+  hooks.paginated.mockReturnValue({
+    results: ["bank-1", "bank-2"].map(id => ({ id, name: id, currency: "JOD", active: true })), status: "Exhausted",
+  });
+  const show = (verified: object[], group: object[] | undefined) => {
+    hooks.query.mockImplementation((ref: FunctionReference<"query">) =>
+      getFunctionName(ref) === "dashboardLiquidity:liquidity"
+        ? { cash: [], banks: verified, bankTotals: null, cashAndBankTotals: null }
+        : group);
+    return <DashboardLiquidity orgId={dealer} canViewTransfers />;
+  };
+  const row = (name: string) => screen.getByText(name).closest("li");
+  const view = render(show([{ id: "bank-2", balanceMinor: 2000 }], [{ id: "bank-1", balanceMinor: 1000 }]));
+  view.rerender(show([], undefined));
+  expect(row("bank-1")?.textContent).toContain("1.000");
+  // This group never answered for the second bank, so no figure is claimed for it.
+  expect(row("bank-2")?.textContent).toBe("bank-2");
+  view.rerender(show([], [{ id: "bank-2", balanceMinor: 2500 }]));
+  expect(row("bank-1")?.textContent).toContain("FigureUnavailable");
+  expect(row("bank-2")?.textContent).toContain("2.500");
 });
 
 test.each([
