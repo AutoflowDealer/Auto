@@ -113,8 +113,6 @@ const messages = defineBilingualMessages({
     "The bank's opening figures changed since this screen loaded. Review them and try again. Nothing was posted.",
     "تغيّرت الأرقام الافتتاحية للبنك منذ تحميل هذه الشاشة. راجعها ثم حاول مرة أخرى. لم يُرحَّل أي شيء.",
   ],
-  DashboardBankTotal: ["Total bank accounts", "إجمالي الحسابات البنكية"],
-  DashboardCashAndBankTotal: ["Total cash and bank accounts", "إجمالي النقد والحسابات البنكية"],
 });
 
 export const treasuryEn = messages.en;

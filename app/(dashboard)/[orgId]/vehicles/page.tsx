@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -66,46 +67,20 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { StatusBadge } from "@/components/vehicles/VehicleListStatusBadge";
 import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
 import { SupplierVehicleTarget } from "@/components/suppliers/management/SupplierVehicleTarget";
+import {
+  VEHICLE_STATUS_FILTERS,
+  VEHICLE_VIEW_OPTIONS,
+  isVehicleSavedView,
+  readVehicleListLink,
+  type AgingFilter,
+  type VehicleSavedView,
+  type VehicleStatus,
+  type VehicleStatusFilter,
+  type VehicleView,
+} from "@/components/vehicles/vehicleListView";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-type AgingFilter = "ALL" | "0-30" | "31-60" | "61-90" | "90+";
-type VehicleStatus = Doc<"vehicles">["status"];
 type RequestableVehicleStatus = Exclude<VehicleStatus, "SOURCING">;
-type VehicleStatusFilter = "ALL" | VehicleStatus;
-type VehicleView = "table" | "cards";
-
-const VEHICLE_VIEW_OPTIONS = ["table", "cards"] as const;
-const VEHICLE_STATUS_FILTERS = new Set<VehicleStatusFilter>([
-  "ALL", "AVAILABLE", "SOURCING", "RESERVED", "SOLD", "IN_INSPECTION", "IN_REPAIR", "ARCHIVED",
-]);
-const VEHICLE_AGING_FILTERS = new Set<AgingFilter>(["ALL", "0-30", "31-60", "61-90", "90+"]);
-const VEHICLE_SORT_KEYS = new Set(["model", "price", "year", "addedDate"]);
-
-interface VehicleSavedView {
-  id: string;
-  name: string;
-  search: string;
-  status: VehicleStatusFilter;
-  aging: AgingFilter;
-  view: VehicleView;
-  sortKey?: string;
-  sortDir: "asc" | "desc";
-}
-
-function isVehicleSavedView(value: unknown): value is VehicleSavedView {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<VehicleSavedView>;
-  return (
-    typeof candidate.id === "string" &&
-    typeof candidate.name === "string" &&
-    typeof candidate.search === "string" &&
-    !!candidate.status && VEHICLE_STATUS_FILTERS.has(candidate.status) &&
-    !!candidate.aging && VEHICLE_AGING_FILTERS.has(candidate.aging) &&
-    (candidate.view === "table" || candidate.view === "cards") &&
-    (candidate.sortKey === undefined || VEHICLE_SORT_KEYS.has(candidate.sortKey)) &&
-    (candidate.sortDir === "asc" || candidate.sortDir === "desc")
-  );
-}
 
 function isRequestableVehicleStatus(status: VehicleStatus): status is RequestableVehicleStatus {
   return status !== "SOURCING";
@@ -123,6 +98,8 @@ export default function VehiclesPage() {
     { initialNumItems: 20 }
   );
   const removeVehicle = useMutation(api.vehicles.softDelete);
+  const searchParams = useSearchParams();
+  const [link] = useState(() => readVehicleListLink(searchParams));
 
   const {
     search: searchQuery,
@@ -142,12 +119,19 @@ export default function VehiclesPage() {
       addedDate: (v) => v.createdAt ?? v._creationTime,
     },
     defaultSortKey: "addedDate",
-    defaultSortDir: "desc",
-    pagination: { status: vehiclesStatus, loadMore: loadMoreVehicles, batchSize: 20 },
+    defaultSortDir: link.oldestFirst ? "asc" : "desc",
+    // Sorting covers loaded rows only, so an "oldest first" link loads them all.
+    pagination: {
+      status: vehiclesStatus,
+      loadMore: loadMoreVehicles,
+      batchSize: link.oldestFirst ? 100 : 20,
+      exhaustWhen: link.oldestFirst,
+    },
   });
   type VehicleListItem = NonNullable<typeof vehicles>[number];
   const [agingFilter, setAgingFilter] = useState<AgingFilter>("ALL");
-  const [statusFilter, setStatusFilter] = useState<VehicleStatusFilter>("ALL");
+  const [statusFilter, setStatusFilter] = useState<VehicleStatusFilter>(link.status);
+  const [minAgeDays, setMinAgeDays] = useState(link.minAgeDays);
   const [view, setView] = useStoredViewPreference<VehicleView>(
     `autoflow:${activeOrgId ?? "default"}:vehicle-view`,
     "table",
@@ -315,7 +299,9 @@ export default function VehiclesPage() {
     const matchesAge = agingFilter === "ALL" || (
       v.sourceType !== "SOURCED" && getVehicleAgeBucket(v.createdAt ?? v._creationTime) === agingFilter
     );
-    return matchesStatus && matchesAge;
+    // Consigned cars count here: the dashboard link that sets this counts every available car.
+    const matchesMinAge = minAgeDays === null || getVehicleAgeDays(v) >= minAgeDays;
+    return matchesStatus && matchesAge && matchesMinAge;
   });
 
   const selectedVehicles = useMemo(
@@ -355,6 +341,7 @@ export default function VehiclesPage() {
       search: searchQuery,
       status: statusFilter,
       aging: agingFilter,
+      minAgeDays: minAgeDays ?? undefined,
       view,
       sortKey,
       sortDir,
@@ -374,6 +361,7 @@ export default function VehiclesPage() {
     setSearchQuery(savedView.search);
     setStatusFilter(savedView.status);
     setAgingFilter(savedView.aging);
+    setMinAgeDays(savedView.minAgeDays ?? null);
     setView(savedView.view);
     setSort(savedView.sortKey, savedView.sortDir);
     setActiveSavedViewId(savedView.id);
@@ -390,6 +378,7 @@ export default function VehiclesPage() {
     setSearchQuery("");
     setStatusFilter("ALL");
     setAgingFilter("ALL");
+    setMinAgeDays(null);
     setActiveSavedViewId("");
   };
 
@@ -598,9 +587,9 @@ export default function VehiclesPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Select value={agingFilter} onValueChange={(nextAge) => { setAgingFilter(nextAge as AgingFilter); setActiveSavedViewId(""); }}>
+            <Select value={minAgeDays === null ? agingFilter : ""} onValueChange={(nextAge) => { setAgingFilter(nextAge as AgingFilter); setMinAgeDays(null); setActiveSavedViewId(""); }}>
               <SelectTrigger className="w-[170px]">
-                <SelectValue placeholder={t("InventoryAging")} />
+                <SelectValue placeholder={minAgeDays === null ? t("InventoryAging") : interpolate(t("ShowMinAgeDays"), { n: minAgeDays })} />
               </SelectTrigger>
               <SelectContent>
                 {agingFilterOptions.map((option) => (
@@ -682,7 +671,10 @@ export default function VehiclesPage() {
             {agingFilter !== "ALL" && (
               <Badge variant="secondary" className="gap-1">{interpolate(t("AgeFilterChip"), { value: interpolate(t("DaysCount"), { count: agingFilter }) })}<button type="button" onClick={() => setAgingFilter("ALL")} aria-label={t("ClearAgeFilter")}><X className="h-3 w-3" /></button></Badge>
             )}
-            {(searchQuery || statusFilter !== "ALL" || agingFilter !== "ALL") && (
+            {minAgeDays !== null && (
+              <Badge variant="secondary" className="gap-1">{interpolate(t("AgeFilterChip"), { value: interpolate(t("ShowMinAgeDays"), { n: minAgeDays }) })}<button type="button" onClick={() => setMinAgeDays(null)} aria-label={t("ClearAgeFilter")}><X className="h-3 w-3" /></button></Badge>
+            )}
+            {(searchQuery || statusFilter !== "ALL" || agingFilter !== "ALL" || minAgeDays !== null) && (
               <Button variant="ghost" size="sm" onClick={clearFilters}>{t("ClearAll")}</Button>
             )}
           </div>

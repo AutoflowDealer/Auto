@@ -36,6 +36,7 @@ export function SalesWizard({
   initialDraft,
   resumeDraft,
   initialCustomer,
+  saveOnOpen = true,
 }: {
   paymentType: PaymentType;
   onClose: () => void;
@@ -45,6 +46,11 @@ export function SalesWizard({
   resumeDraft?: WizardDraft;
   /** Pre-selected customer when launching from a lead's context */
   initialCustomer?: Doc<"customers"> | null;
+  /**
+   * False when a link opened the wizard: following an address must write
+   * nothing, so the first draft waits until the person completes a step.
+   */
+  saveOnOpen?: boolean;
 }) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
@@ -77,6 +83,7 @@ export function SalesWizard({
       leadId: initialDraft?.leadId,
     };
   });
+  const openedWith = useRef(wizardData);
   // SCRUM-746: the "source another like this" seed is a one-shot UI hint, kept out
   // of wizardData (the saved-draft validator is strict) and consumed on Next so
   // Back to step 1 does not reopen the form.
@@ -136,6 +143,7 @@ export function SalesWizard({
   useEffect(() => {
     if (!activeOrgId || showResumePrompt) return;
     if (currentStep === 4) return;
+    if (!saveOnOpen && currentStep === 1 && wizardData === openedWith.current) return;
 
     let active = true;
     const timer = setTimeout(() => {

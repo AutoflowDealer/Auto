@@ -95,6 +95,17 @@ test.each(["en", "ar"] as const)("successful %s autosave does not report failure
   expect(failure).not.toHaveBeenCalled();
 });
 
+test("a wizard opened by a link saves its first draft only after a completed step", async () => {
+  vi.useFakeTimers();
+  render(<SalesWizard paymentType="CASH" onClose={vi.fn()} initialDraft={{ vehicleId: "vehicle-a" }} saveOnOpen={false} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(stubs.saved).toHaveLength(0);
+  fireEvent.click(screen.getByText("next"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(stubs.saved).toHaveLength(1);
+  expect(stubs.saved[0]).toMatchObject({ currentStep: 2 });
+});
+
 function pendingSave() {
   let reject: (error: Error) => void = () => { throw new Error("Pending save not initialized"); };
   const promise = new Promise<null>((_resolve, rejectPromise) => { reject = rejectPromise; });
