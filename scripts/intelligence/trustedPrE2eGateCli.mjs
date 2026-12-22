@@ -589,7 +589,7 @@ if (
   mkdirSync("g5", { recursive: true });
   runGate(process.argv[2])
     .then((verdict) => {
-      process.exitCode = reportVerdict(verdict);
+      if (reportVerdict(verdict)) process.exitCode = 1; // never clears an earlier failure
     })
     .catch(() => {
       console.error(

@@ -1,7 +1,12 @@
 // SCRUM-1151: admission runs before any suite result exists. That expected state
 // must not fail the job; every other non-pass still does.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { scenario } from "../../test-utils/trustedPrE2eGateCliScenario";
+import { controllerSha, headSha, scenario, testedSha } from "../../test-utils/trustedPrE2eGateCliScenario";
 import { reportVerdict } from "./trustedPrE2eGateCli.mjs";
 
 const AWAITING =
@@ -23,6 +28,16 @@ describe("admission while the trusted suite result is pending", () => {
     expect(records[0]).toMatchObject({ status: "completed", conclusion: "failure" });
   });
 
+  it("publishes the suite title for an unset finish result and never publishes reasonCode", async () => {
+    const finish = await scenario({ files: ["app/page.tsx"], mode: "finish", envOverride: { E2E_RESULT: undefined } });
+    expect(finish.records[0].output).toMatchObject({
+      title: "The applicable authenticated suite could not run successfully.",
+    });
+    const initialize = await scenario({ files: ["app/page.tsx"] });
+    const published = JSON.stringify([...finish.publications, ...initialize.publications]);
+    expect(published).not.toMatch(/reasonCode|suite-result-pending/);
+  });
+
   it.each<[string, Parameters<typeof scenario>[0]]>([
     ["in-scope fork", { files: ["app/page.tsx"], fork: true }],
     ["incomplete file inventory", { files: ["app/page.tsx"], incomplete: true }],
@@ -32,5 +47,71 @@ describe("admission while the trusted suite result is pending", () => {
   ])("still exits 1 for %s", async (_label, options) => {
     const { verdict } = await scenario(options);
     expect(report(verdict)).toEqual({ exitCode: 1, lines: [] });
+  });
+});
+
+// The exit status is decided by the entry point, which only a real process runs.
+// The stub replaces fetch with a module that must load before the CLI does.
+const STUB = pathToFileURL(path.resolve("test-utils/trustedPrE2eGateFetchStub.mjs")).href;
+
+// Only what the event needs; the stub answers the API's copy of the PR.
+const PR = { number: 42, base: { ref: "main" }, head: { sha: headSha } };
+
+function runCli(mode: "initialize" | "finish", stubEnv: Record<string, string> = {}) {
+  const directory = mkdtempSync(path.join(tmpdir(), "autoflow-g5-cli-"));
+  try {
+    const event = mode === "initialize"
+      ? { pull_request: PR }
+      : { workflow_run: { head_sha: headSha, conclusion: "success", pull_requests: [PR] } };
+    writeFileSync(path.join(directory, "event.json"), JSON.stringify(event));
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      G5_REPO_ROOT: process.cwd(),
+      GITHUB_WORKFLOW_SHA: controllerSha,
+      GITHUB_REPOSITORY: "aalzriqat/Auto",
+      GITHUB_API_URL: "https://api.github.com",
+      GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_RUN_ID: "123",
+      GITHUB_RUN_ATTEMPT: "1",
+      GITHUB_TOKEN: "test-token",
+      GITHUB_EVENT_PATH: path.join(directory, "event.json"),
+      GITHUB_STEP_SUMMARY: path.join(directory, "summary.md"),
+      TESTED_SHA: testedSha,
+      ...stubEnv,
+    };
+    delete env.E2E_RESULT;
+    delete env.EVIDENCE_PATH;
+    const cli = path.resolve("scripts/intelligence/trustedPrE2eGateCli.mjs");
+    // The CLI writes g5/ into its working directory, so it runs in the temp one.
+    return spawnSync(process.execPath, ["--import", STUB, cli, mode], {
+      cwd: directory, env, encoding: "utf8", timeout: 45_000,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+describe("trusted gate CLI process exit status", { timeout: 60_000 }, () => {
+  it("exits 0 and says it is awaiting the suite on admission", () => {
+    const { status, stdout } = runCli("initialize");
+    expect({ status, stdout: stdout.trim() }).toEqual({ status: 0, stdout: AWAITING });
+  });
+
+  it("exits 1 when finish has no suite result", () => {
+    const { status, stdout } = runCli("finish");
+    expect({ status, stdout }).toEqual({ status: 1, stdout: "" });
+  });
+
+  it("exits 1 and prints the reason on a refusal", () => {
+    const { status, stderr } = runCli("initialize", { STUB_DUPLICATE_RECORDS: "1" });
+    expect({ status, stderr: stderr.trim() }).toEqual({
+      status: 1,
+      stderr: "The PR gate has unproven or duplicate records; it stays failed.",
+    });
+  });
+
+  it("keeps a failure code set before the verdict", () => {
+    const { status, stdout } = runCli("initialize", { STUB_PRIOR_EXIT_CODE: "1" });
+    expect({ status, stdout: stdout.trim() }).toEqual({ status: 1, stdout: AWAITING });
   });
 });

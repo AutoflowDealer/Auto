@@ -1,0 +1,44 @@
+// `node --import` preload for running the trusted PR gate CLI as a real process:
+// GitHub's API is answered in memory, so nothing reaches the network.
+const headSha = "a".repeat(40);
+const testedSha = "b".repeat(40);
+const STUB_PR = {
+  number: 42,
+  state: "open",
+  changed_files: 1,
+  base: { ref: "main", sha: "c".repeat(40) },
+  head: { sha: headSha, repo: { full_name: "aalzriqat/Auto" } },
+};
+
+const gateRecord = (id) => ({
+  id,
+  name: "authenticated-pr-e2e",
+  head_sha: headSha,
+  status: "completed",
+  conclusion: "failure",
+  app: { slug: "github-actions" },
+});
+// Two same-name records make the gate refuse to publish.
+const records = process.env.STUB_DUPLICATE_RECORDS ? [gateRecord(1), gateRecord(2)] : [];
+
+function answer(route, method, body) {
+  if (route.endsWith("/check-runs") && method === "GET") return { check_runs: records };
+  if (route.endsWith("/check-runs") && method === "POST") {
+    records.push({ ...gateRecord(99), ...body });
+    return records.at(-1);
+  }
+  if (/\/check-runs\/\d+$/.test(route))
+    return Object.assign(records.find((record) => route.endsWith(`/${record.id}`)) ?? {}, body);
+  if (route.endsWith("/pulls/42/files")) return [{ filename: "app/page.tsx" }];
+  if (route.endsWith("/pulls/42/merge")) return { object: { sha: testedSha } };
+  if (route.endsWith("/pulls/42")) return STUB_PR;
+  throw new Error("Unexpected API route");
+}
+
+globalThis.fetch = async (input, init) => {
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  return Response.json(answer(new URL(String(input)).pathname, init?.method, body));
+};
+
+// Stands for a failure recorded before the gate settles its verdict.
+if (process.env.STUB_PRIOR_EXIT_CODE) process.exitCode = Number(process.env.STUB_PRIOR_EXIT_CODE);
