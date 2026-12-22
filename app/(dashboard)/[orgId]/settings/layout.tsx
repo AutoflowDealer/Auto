@@ -1,6 +1,7 @@
 "use client";
 
 import { RoleGuard } from "@/components/auth/RoleGuard";
+import { BackToSettings } from "@/components/settings/BackToSettings";
 
 export default function SettingsLayout({
   children,
@@ -9,6 +10,7 @@ export default function SettingsLayout({
 }) {
   return (
     <RoleGuard ownerOnly>
+      <BackToSettings />
       {children}
     </RoleGuard>
   );

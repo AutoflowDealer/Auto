@@ -169,8 +169,12 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // provenance, release verdict) stay byte-identical, pinned in
   // trustedAccountingRehearsalReleasePath.test.ts. PR #760 round 3: verify runs
   // under always() plus the run condition, so a missing baseline refuses.
+  // SCRUM-1151: the provenance step also names the dependency blobs of the
+  // merge base, and the staging step reads them, as in the trusted swarm. No
+  // secret, permission or gate step changed.
+  // Previous pin 3c288c65ca0c64d48a5ac8c8f6fdf650d23533ba4cf4e09b3177c8d3ad114bad.
   "trusted-accounting-rehearsal.yml":
-    "3c288c65ca0c64d48a5ac8c8f6fdf650d23533ba4cf4e09b3177c8d3ad114bad",
+    "70253f5c86403d4d6f4079fe5b8e60ae96d9210ed5e2a35a3973521cd841752d",
   // SCRUM-976: manual main-only timing for ordinary Explorer journeys. Each
   // shard owns a disposable loopback backend and emits only timing and census.
   "explorer-shard-benchmark.yml":
