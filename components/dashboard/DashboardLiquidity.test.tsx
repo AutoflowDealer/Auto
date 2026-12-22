@@ -72,6 +72,23 @@ test("displays server totals for separate currencies when the rendered bank page
   expect(combined?.textContent).toMatch(/0\.00\u00a0USD/);
 });
 
+test("no amount sits in a scrolling box, and a longer total is set in smaller type", () => {
+  hooks.permissions.mockReturnValue({ canManageFinance: false });
+  hooks.paginated.mockReturnValue({ results: [], status: "Exhausted" });
+  const total = (balanceMinor: number) => {
+    const rows = [{ currency: "JOD", balanceMinor }];
+    hooks.query.mockReturnValue({ cash: rows, banks: [], bankTotals: rows, cashAndBankTotals: rows });
+    const { container } = render(<DashboardLiquidity orgId={dealer} canViewTransfers />);
+    // On Windows a scrolling box draws scroll bars as soon as Arabic letters are taller than its line.
+    expect(container.querySelector("[class*='overflow-']")).toBeNull();
+    const width = container.querySelector("ul")?.style.getPropertyValue("--total-width");
+    cleanup();
+    return width;
+  };
+  expect(total(9_230_924)).toBe("5.22");
+  expect(total(Number.MAX_SAFE_INTEGER)).toBe("12.18");
+});
+
 test("uses the Arabic currency label when the bank amount is unavailable", () => {
   hooks.locale = "ar";
   hooks.permissions.mockReturnValue({ canManageFinance: false });
