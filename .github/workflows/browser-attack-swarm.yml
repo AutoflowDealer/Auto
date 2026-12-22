@@ -1311,13 +1311,16 @@ jobs:
         with:
           node-version: "22.21.1"
 
+      # A step at its limit fails; a job at its limit is cancelled. The two installs have hung before.
       - &runtime-dependencies
         name: Install trusted controller dependencies
+        timeout-minutes: 15
         working-directory: trusted
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - &runtime-chromium
         name: Install trusted Chromium
+        timeout-minutes: 30
         working-directory: trusted
         run: pnpm exec playwright install --with-deps chromium
 
@@ -1938,6 +1941,160 @@ jobs:
           path: ${{ runner.temp }}/pilot-role-audit-public/results.json
           if-no-files-found: error
           retention-days: 14
+
+  # SCRUM-1151 step 3: advisory screen verification. It gates nothing: no job needs it and it posts no status.
+  # continue-on-error keeps a failure of these jobs out of the run's conclusion, which its consumers require to
+  # be success. It does not absorb a cancellation, and a job at its time limit is cancelled, so the job limits
+  # sit well above the step limits. Everything is main's code except the staged candidate backend and the
+  # candidate frontend. The plan runs in a job with no secret, so a change that selects no screen starts no
+  # backend, seed or sign-in.
+  verify-plan:
+    name: verify-plan
+    needs: [prepare]
+    if: >-
+      needs.prepare.result == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+
+    steps:
+      - *runtime-controller
+      - *runtime-packageManager
+      - *runtime-node
+      - *runtime-dependencies
+
+      # The candidate is read as git objects and never checked out. The repository is public, so no
+      # credential is used or kept.
+      - &verify-fetch
+        name: Fetch the two commits the plan compares, as git objects
+        working-directory: trusted
+        env:
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+        run: |
+          set -euo pipefail
+          for sha in "$BASE_SHA" "$TESTED_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a full commit id." >&2; exit 1; }
+          done
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "$TESTED_SHA"
+
+      - &verify-plan
+        name: Plan the screens this change selects
+        id: plan
+        working-directory: trusted
+        env:
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/verify/cli.mjs plan --base "$BASE_SHA" --head "$TESTED_SHA" > "$RUNNER_TEMP/verify-plan.json"
+          scope="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).scope' "$RUNNER_TEMP/verify-plan.json")"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Screen verification scope: $scope" >> "$GITHUB_STEP_SUMMARY"
+
+  verify-screens:
+    name: verify-screens-${{ matrix.worker_index }}
+    needs: [prepare, candidate-build, candidate-source, verify-plan]
+    if: >-
+      needs.prepare.result == 'success' &&
+      needs.candidate-build.result == 'success' &&
+      (needs.verify-plan.outputs.scope == 'SELECTED' || needs.verify-plan.outputs.scope == 'ALL') &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    continue-on-error: true
+    permissions:
+      contents: read
+    # One entry: the shared steps name their containers with it.
+    strategy:
+      matrix:
+        worker_index: [verify]
+
+    steps:
+      - *runtime-controller
+      - *runtime-packageManager
+      - *runtime-node
+      - *runtime-dependencies
+      - *verify-fetch
+      - *verify-plan
+      - *runtime-chromium
+      - *runtime-source
+      - *runtime-extract
+      - *runtime-fresh
+      - *runtime-backend
+      - *runtime-allowlist
+      - *runtime-stage
+      - *runtime-audit
+      - *runtime-deploy
+      - *runtime-mark
+      - *runtime-seed
+      - *runtime-clerk
+      - *runtime-build
+      - *runtime-verifyBuild
+      - *runtime-assertSeed
+      - *runtime-auth
+      - *runtime-frontend
+      - *runtime-egress
+      - *runtime-proveEgress
+      - *runtime-finalFresh
+
+      # A verdict other than a pass is a non-zero exit. The step continues so that the backend check and the
+      # publication run after every verdict. The last step turns the job red. The verdict it prints is preliminary,
+      # so it goes to a file that is not uploaded: only the publisher, after the backend check, prints one.
+      - name: Drive the planned screens against the exact candidate
+        id: drive
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: trusted
+        run: node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run" > "$RUNNER_TEMP/verify-drive.json"
+        env:
+          CI: true
+          AUTOFLOW_LOCAL_CONVEX_CI: "1"
+          BROWSER_EGRESS_REQUIRED: "1"
+          PLAYWRIGHT_SKIP_WEBSERVER: "1"
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+          NEXT_PUBLIC_CONVEX_URL: ${{ needs.prepare.outputs.convex_cloud_url }}
+          VERIFY_TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
+      - *runtime-closeFrontend
+      - *runtime-tripwire
+      - *runtime-closeBackend
+
+      - name: Seal the screen evidence and keep only what may be published
+        if: always()
+        working-directory: trusted
+        run: node scripts/verify/publish.mjs "$RUNNER_TEMP/verify-run" "$RUNNER_TEMP/verify-public"
+        env:
+          VERIFY_JOB_STATUS: ${{ job.status }}
+          VERIFY_DRIVE_OUTCOME: ${{ steps.drive.outcome }}
+          VERIFY_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          VERIFY_PR_HEAD: ${{ needs.prepare.outputs.head_sha }}
+          VERIFY_TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+
+      - name: Upload screen verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trusted-verify-screens-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/verify-public/verdict.json
+            ${{ runner.temp }}/verify-public/evidence.tar.gpg
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail the job unless the screens passed
+        if: steps.drive.outcome == 'failure'
+        run: exit 1
 
   opening-proof:
     name: terminal-opening-proof
