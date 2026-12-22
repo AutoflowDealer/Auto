@@ -64,13 +64,33 @@ export function fillSlots(template: string, values: Readonly<Record<string, stri
 
 // What import and staff write for "not filled in".
 const PLACEHOLDER = /^(?:unknown|n\/a|غير معروف)$/i;
-// Latin words match beside digits, not inside a longer word; "د.أحمد" is a name, not dinars.
-const MONEY = /\p{Sc}|(?<!\p{Script=Latin})(?:JODs?|JDs?|USD|dinars?|dollars?)(?!\p{Script=Latin})|دينار|دنانير|دولار|(?<!\p{L})د\.[أا](?!\p{L})/iu;
+// Every currency the settings offer (SUPPORTED_CURRENCIES), and the lira; the test loops over that list.
+const CODES = ["JOD", "JD", "SAR", "AED", "KWD", "EGP", "QAR", "BHD", "OMR", "USD", "EUR", "GBP", "JPY"];
+const ENGLISH_NAMES = ["dinar", "riyal", "rial", "dirham", "pound", "dollar", "euro", "yen", "lira"];
+const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "دراهم", "جنيه", "دولار", "يورو", "ليرة", "ليرات"];
+// Short enough to sit inside ordinary words: "فلسطين", and "د.أحمد" is a name.
+const ARABIC_WHOLE_WORDS = ["ين", "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م"];
+const MONEY = new RegExp(
+  [
+    "\\p{Sc}",
+    // Latin words match beside digits, not inside a longer word.
+    `(?<!\\p{Script=Latin})(?:${[...CODES, ...ENGLISH_NAMES].join("|")})s?(?!\\p{Script=Latin})`,
+    ...ARABIC_NAMES,
+    `(?<!\\p{L})(?:${ARABIC_WHOLE_WORDS.join("|").replaceAll(".", "\\.")})(?!\\p{L})`,
+  ].join("|"),
+  "iu"
+);
 
 /** A stored value fit for a slot, or null. A brace would look like an unfilled slot to the customer. */
 function slotValue(value: string | null): string | null {
   const trimmed = value?.trim();
   return trimmed && !/[{}]/.test(trimmed) && !PLACEHOLDER.test(trimmed) ? trimmed : null;
+}
+
+/** A legal name may hold a currency word ("Dinar Motors"), but not an amount. */
+function dealershipName(value: string | null): string | null {
+  const usable = slotValue(value);
+  return usable && !(MONEY.test(usable) && /\p{Nd}/u.test(usable)) ? usable : null;
 }
 
 /** A slot value that also states no money. Not for the dealership's legal name. */
@@ -201,7 +221,7 @@ export function decideLeadReply(input: LeadReplyInput): LeadReplyDecision {
 
   let opening: Line | null = null;
   if (isFirstReply) {
-    const name = slotValue(dealership.name);
+    const name = dealershipName(dealership.name);
     // The first message must say it is an automated assistant; without that, send nothing.
     if (!name) return { keys: [], text: "", handover: true, visitRequest: visit };
     opening = line("firstContact", locale, { dealershipName: name });

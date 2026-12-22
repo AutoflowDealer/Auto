@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, test } from "vitest";
+import { SUPPORTED_CURRENCIES } from "../../../orgSettings";
 import { decideLeadReply, fillSlots, type LeadReplyInput, type LeadVehicleFacts } from "./decideLeadReply";
 import { LEAD_INTENTS, type LeadIntent, type LeadReading } from "./leadReading";
 import { REPLY_SENTENCES } from "./replySentences";
@@ -231,6 +232,48 @@ describe("missing and money values are never stated", () => {
     expect(decision.text).toContain("Dinar Motors");
     expect(decision.text).toContain("Dodge RAM 1500");
     expect(decision.text).toContain("JDM Street, شارع د.أحمد, open 9:00 - 18:00.");
+  });
+});
+
+describe("no currency the app supports is stated", () => {
+  const namedModel = (model: string) => decide(["availability", "price"], { vehicle: { ...CAR, model } }).text;
+
+  test.each(SUPPORTED_CURRENCIES)("an amount in %s, spaced or glued, drops the model", (code) => {
+    expect(namedModel(`Niro — 8,500 ${code}`)).toBe(REPLY_SENTENCES.handover.en);
+    expect(namedModel(`Niro 8500${code}`)).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test.each([
+    "JD", "JDs", "dinar", "dinars", "riyal", "riyals", "rial", "rials", "dirham", "dirhams",
+    "pound", "pounds", "dollar", "dollars", "euro", "euros", "yen", "lira", "liras",
+  ])("an amount in %s drops the model", (word) => {
+    expect(namedModel(`Niro — 8,500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test.each([
+    "دينار", "دنانير", "ريال", "ريالات", "درهم", "دراهم", "جنيه", "جنيهات", "دولار", "يورو", "ين", "ليرة", "ليرات",
+    "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م",
+  ])("an amount in %s drops the model", (word) => {
+    expect(namedModel(`Niro — 8,500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test("an amount in the opening hours drops the hours", () => {
+    const dealership = { ...DEALER, hours: "9 to 6, visit fee 5 SAR" };
+    expect(decide(["location"], { dealership }).text).toBe("Our showroom is at Example Street. You're welcome any time.");
+  });
+
+  test.each(["JDM Street", "شارع د.أحمد", "شارع فلسطين", "9:00 - 18:00"])("%s is not money", (address) => {
+    expect(decide(["location"], { dealership: { ...DEALER, address } }).text).toContain(address);
+  });
+
+  test("a dealership name carrying an amount counts as unnamed", () => {
+    const dealership = { ...DEALER, name: "Test Motors — 8,500 JOD" };
+    expect(decide(["availability"], { isFirstReply: true, dealership })).toEqual({
+      keys: [],
+      text: "",
+      handover: true,
+      visitRequest: null,
+    });
   });
 });
 
