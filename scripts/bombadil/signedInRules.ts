@@ -229,6 +229,8 @@ export function forbiddenMoney(
 export type DealFacts = {
   /** The deal cockpit header rendered: the workspace loaded (not a loader or a not-found page). */
   loaded: boolean;
+  /** The financed overview's loading block is on screen: the headline is not there yet. */
+  overviewLoading: boolean;
   /** `deal-net-profit` headlines holding a figure (a <bdi>). */
   netProfitFigures: number;
 };
@@ -237,6 +239,9 @@ export type DealFacts = {
 export function readDealFacts(document: CountQuery): DealFacts {
   return {
     loaded: document.querySelectorAll('[data-testid="deal-header"]').length > 0,
+    overviewLoading:
+      document.querySelectorAll('[data-testid="deal-financial-overview-loading"]')
+        .length > 0,
     netProfitFigures: document.querySelectorAll(
       '[data-testid="deal-net-profit"] bdi',
     ).length,
@@ -370,6 +375,53 @@ export function isDealWorkspacePath(pathname: string, orgId: string): boolean {
 /** A denied screen shows the denial heading and none of the guarded screen's content. */
 export function deniedScreenIsClean(facts: DeniedFacts): boolean {
   return facts.denied && facts.strayContent === 0;
+}
+
+// --- settling -----------------------------------------------------------------
+// Actions come every few tens of milliseconds, so without this a page is left
+// before its queries answer and the rules only ever see loading frames.
+
+/** A page younger than this is still settling. */
+export const MIN_PAGE_AGE_MS = 3_000;
+/** A deal page that is still not ready by now is explored anyway, so a hung one cannot freeze the run. */
+export const DEAL_PAGE_CEILING_MS = 20_000;
+
+/** The parts of the page's `window` the age is read from, plus the arrival note kept on it. */
+export interface PageWindow {
+  location: { pathname: string };
+  performance: { now(): number };
+  __autoflowArrival?: { pathname: string; at: number };
+}
+
+/**
+ * Whether the page on screen has had the time to render. Its age counts from the
+ * first state that saw this pathname in this document: a new document has a new
+ * `window`, and a client-side route change has a new pathname. A deal page is
+ * also held until its header is there and its overview has stopped loading.
+ */
+export function readPageSettled(page: PageWindow, document: CountQuery): boolean {
+  const { pathname } = page.location;
+  const now = page.performance.now();
+  if (page.__autoflowArrival?.pathname !== pathname) {
+    page.__autoflowArrival = { pathname, at: now };
+  }
+  const age = now - page.__autoflowArrival.at;
+  if (age < MIN_PAGE_AGE_MS) return false;
+  if (!isDealWorkspacePath(pathname, pathname.split("/")[1] ?? "")) return true;
+  const deal = readDealFacts(document);
+  return (deal.loaded && !deal.overviewLoading) || age >= DEAL_PAGE_CEILING_MS;
+}
+
+/**
+ * What the explorer may do in a state. Leaving a page that is off limits
+ * ("escape") comes first and never waits for it to settle.
+ */
+export function explorationPhase(
+  allowed: boolean,
+  settled: boolean,
+): "escape" | "settle" | "explore" {
+  if (!allowed) return "escape";
+  return settled ? "explore" : "settle";
 }
 
 // --- session and origin ---------------------------------------------------------

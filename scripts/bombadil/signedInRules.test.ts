@@ -16,6 +16,7 @@ import {
   deniedScreenIsClean,
   entryPointsFor,
   expectsNetProfitFigure,
+  explorationPhase,
   forbiddenMoney,
   guardedScreenHoldsNoContent,
   isDealWorkspacePath,
@@ -25,6 +26,7 @@ import {
   readDealFacts,
   readDeniedFacts,
   readMoneyFacts,
+  readPageSettled,
   readSignedInConfig,
   requiredScreens,
   roleHolds,
@@ -232,15 +234,104 @@ describe("roleNeverSeesForbiddenMoney rules", () => {
     const doc = (table: Record<string, number>) => ({
       querySelectorAll: (selector: string) => ({ length: table[selector] ?? 0 }),
     });
-    expect(readDealFacts(doc({}))).toEqual({ loaded: false, netProfitFigures: 0 });
+    expect(readDealFacts(doc({}))).toEqual({
+      loaded: false,
+      overviewLoading: false,
+      netProfitFigures: 0,
+    });
     expect(
       readDealFacts(
         doc({
           '[data-testid="deal-header"]': 1,
+          '[data-testid="deal-financial-overview-loading"]': 1,
           '[data-testid="deal-net-profit"] bdi': 2,
         }),
       ),
-    ).toEqual({ loaded: true, netProfitFigures: 2 });
+    ).toEqual({ loaded: true, overviewLoading: true, netProfitFigures: 2 });
+  });
+
+  /** A browser tab whose clock and address the test moves. */
+  function tab(pathname: string) {
+    let now = 0;
+    const window = {
+      location: { pathname },
+      performance: { now: () => now },
+    };
+    return {
+      window,
+      at: (ms: number) => {
+        now = ms;
+      },
+    };
+  }
+  const dealDoc = (header: boolean, loading: boolean) => ({
+    querySelectorAll: (selector: string) => ({
+      length:
+        (header && selector === '[data-testid="deal-header"]') ||
+        (loading && selector === '[data-testid="deal-financial-overview-loading"]')
+          ? 1
+          : 0,
+    }),
+  });
+  const EMPTY = dealDoc(false, false);
+
+  it("holds a page as settling until it is 3 seconds old", () => {
+    const t = tab(`/${ORG}/sales`);
+    t.at(500);
+    expect(readPageSettled(t.window, EMPTY)).toBe(false);
+    t.at(3_499);
+    expect(readPageSettled(t.window, EMPTY)).toBe(false);
+    t.at(3_500);
+    expect(readPageSettled(t.window, EMPTY)).toBe(true);
+  });
+
+  it("restarts the age on a client-side pathname change", () => {
+    const t = tab(`/${ORG}/sales`);
+    expect(readPageSettled(t.window, EMPTY)).toBe(false);
+    t.at(10_000);
+    expect(readPageSettled(t.window, EMPTY)).toBe(true);
+    t.window.location.pathname = `/${ORG}/vehicles`;
+    expect(readPageSettled(t.window, EMPTY)).toBe(false);
+    t.at(13_000);
+    expect(readPageSettled(t.window, EMPTY)).toBe(true);
+    // And back again: the earlier visit does not count for this one.
+    t.window.location.pathname = `/${ORG}/sales`;
+    expect(readPageSettled(t.window, EMPTY)).toBe(false);
+  });
+
+  it.each(["sales", "applications"])(
+    "holds a %s deal page until its facts are ready",
+    (kind) => {
+      const t = tab(`/${ORG}/${kind}/d1/deal`);
+      expect(readPageSettled(t.window, EMPTY)).toBe(false);
+      t.at(5_000);
+      expect(readPageSettled(t.window, EMPTY)).toBe(false);
+      expect(readPageSettled(t.window, dealDoc(true, true))).toBe(false);
+      expect(readPageSettled(t.window, dealDoc(true, false))).toBe(true);
+    },
+  );
+
+  it("still explores a deal page that hangs, after 20 seconds", () => {
+    const t = tab(`/${ORG}/sales/d1/deal`);
+    readPageSettled(t.window, EMPTY);
+    t.at(19_999);
+    expect(readPageSettled(t.window, dealDoc(true, true))).toBe(false);
+    t.at(20_000);
+    expect(readPageSettled(t.window, dealDoc(true, true))).toBe(true);
+  });
+
+  it("gives a ready deal page its 3 seconds too", () => {
+    const t = tab(`/${ORG}/sales/d1/deal`);
+    readPageSettled(t.window, dealDoc(true, false));
+    t.at(2_999);
+    expect(readPageSettled(t.window, dealDoc(true, false))).toBe(false);
+  });
+
+  it("escapes a page that is off limits at once, and only settles or explores elsewhere", () => {
+    expect(explorationPhase(false, false)).toBe("escape");
+    expect(explorationPhase(false, true)).toBe("escape");
+    expect(explorationPhase(true, false)).toBe("settle");
+    expect(explorationPhase(true, true)).toBe("explore");
   });
 
   it("holds the headline figure to every permission the server requires to serve it", () => {
