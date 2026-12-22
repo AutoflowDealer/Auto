@@ -81,6 +81,15 @@ const MONEY = new RegExp(
   "iu"
 );
 
+/**
+ * Matches the text as typed, and again without the look-alike forms, vowel
+ * marks, invisible characters and tatweel that hide a word. Both: NFKC turns
+ * some currency signs ("﷼") into letters.
+ */
+function statesMoney(value: string): boolean {
+  return MONEY.test(value) || MONEY.test(value.normalize("NFKC").replace(/[\p{M}\p{Cf}\u0640]/gu, ""));
+}
+
 /** A stored value fit for a slot, or null. A brace would look like an unfilled slot to the customer. */
 function slotValue(value: string | null): string | null {
   const trimmed = value?.trim();
@@ -90,13 +99,14 @@ function slotValue(value: string | null): string | null {
 /** A legal name may hold a currency word ("Dinar Motors"), but not an amount. */
 function dealershipName(value: string | null): string | null {
   const usable = slotValue(value);
-  return usable && !(MONEY.test(usable) && /\p{Nd}/u.test(usable)) ? usable : null;
+  return usable && !(statesMoney(usable) && /\p{Nd}/u.test(usable)) ? usable : null;
 }
 
-/** A slot value that also states no money. Not for the dealership's legal name. */
+/** A slot value that also states no money and asks nothing. Not for the dealership's legal name. */
 function factValue(value: string | null): string | null {
   const usable = slotValue(value);
-  return usable && !MONEY.test(usable) ? usable : null;
+  // A stored question would be a second question in the reply.
+  return usable && !statesMoney(usable) && !/[?؟]/.test(usable) ? usable : null;
 }
 
 function line(key: ReplyKey, locale: DraftLocale, values: Readonly<Record<string, string>> = {}): Line {

@@ -262,7 +262,22 @@ describe("no currency the app supports is stated", () => {
     expect(decide(["location"], { dealership }).text).toBe("Our showroom is at Example Street. You're welcome any time.");
   });
 
-  test.each(["JDM Street", "شارع د.أحمد", "شارع فلسطين", "9:00 - 18:00"])("%s is not money", (address) => {
+  test.each([
+    ["a fullwidth code", "\uFF33\uFF21\uFF32"],
+    ["vowel marks", "رِيَال"],
+    ["a tatweel", "ري\u0640ال"],
+    ["a zero-width space", "S\u200BAR"],
+    ["the riyal sign", "\uFDFC"],
+  ])("an amount written with %s drops the model", (_how, currency) => {
+    expect(namedModel(`Niro — 8,500 ${currency}`)).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test("a fullwidth amount in the dealership name counts as unnamed", () => {
+    const dealership = { ...DEALER, name: "Test Motors — 8,500 \uFF33\uFF21\uFF32" };
+    expect(decide(["availability"], { isFirstReply: true, dealership }).text).toBe("");
+  });
+
+  test.each(["JDM Street", "شارع د.أحمد", "شارع فلسطين", "شارع درب التبانة", "9:00 - 18:00"])("%s is not money", (address) => {
     expect(decide(["location"], { dealership: { ...DEALER, address } }).text).toContain(address);
   });
 
@@ -274,6 +289,20 @@ describe("no currency the app supports is stated", () => {
       handover: true,
       visitRequest: null,
     });
+  });
+});
+
+describe("a stored question is not repeated", () => {
+  test.each(["availability", "price"] as const)("beside location + %s, a question in the hours or address is dropped", (other) => {
+    const reply = (change: Partial<typeof DEALER>) => decide(["location", other], { dealership: { ...DEALER, ...change } }).text;
+
+    const askingHours = reply({ hours: "9 to 6. Need directions?" });
+    expect(askingHours).toContain("Our showroom is at Example Street. You're welcome any time.");
+    expect(askingHours).not.toContain("Need directions");
+
+    const askingAddress = reply({ address: "شارع المثال، تعرفه؟" });
+    expect(askingAddress).toContain("Our showroom is open 9 to 6. You're welcome any time.");
+    expect(askingAddress).not.toContain("تعرفه");
   });
 });
 
