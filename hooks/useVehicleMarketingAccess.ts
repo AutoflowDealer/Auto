@@ -1,6 +1,8 @@
 "use client";
 
-import { useQuery } from "convex/react";
+import { useMemo } from "react";
+import { useQueries, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -19,9 +21,16 @@ export function useVehicleMarketingAccess(dialogOpen: boolean): boolean {
     !isLoading &&
     hasPermission(PERMISSIONS.VIEW_SETTINGS) &&
     hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO);
-  const subscription = useQuery(
-    api.subscriptions.getMySubscription,
-    dialogOpen && permitted && activeOrgId ? { orgId: activeOrgId } : "skip",
+  const queries = useMemo(
+    (): RequestForQueries =>
+      dialogOpen && permitted && activeOrgId
+        ? { plan: { query: api.subscriptions.getMySubscription, args: { orgId: activeOrgId } } }
+        : {},
+    [dialogOpen, permitted, activeOrgId],
   );
-  return permitted && subscription?.planDetails?.gates?.socialInbox === true;
+  // This read only decides whether a tab is offered. `useQueries` hands a refusal back as a
+  // value, where `useQuery` would throw it and take the page down.
+  const plan: FunctionReturnType<typeof api.subscriptions.getMySubscription> | Error | undefined =
+    useQueries(queries).plan;
+  return permitted && !(plan instanceof Error) && plan?.planDetails?.gates?.socialInbox === true;
 }

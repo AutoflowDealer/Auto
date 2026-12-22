@@ -20,29 +20,42 @@ const state = vi.hoisted(() => ({
   listReads: [] as string[],
   listsLoading: false,
   permissionsLoading: false,
+  planRefused: false,
+  deposits: [] as unknown[],
   customers: [] as unknown[],
   staff: [] as unknown[],
 }));
 
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
+  const answer = (reference: never, args: { purpose?: string }) => {
+    const name = getFunctionName(reference);
+    const key = args?.purpose ? `${name}:${args.purpose}` : name;
+    const refusal = readRefusal(key, state.permissions, state.hasSocialInbox);
+    if (refusal) throw new ConvexError(refusal);
+    if (name === "subscriptions:getMySubscription") {
+      if (state.planRefused) throw new ConvexError("Forbidden: the plan read is refused");
+      return { planDetails: { gates: { socialInbox: state.hasSocialInbox } } };
+    }
+    if (name === "vehicles:getRelations") {
+      return { testDrives: state.testDrives, workOrders: [], leads: [], sales: [], tasks: [], expenses: [] };
+    }
+    if (name === "vehicles:getPurchaseCostLockState") return { locked: false };
+    if (name === "deposits:listByVehicle") return state.deposits;
+    return undefined;
+  };
   return {
-    useQuery: (reference: never, args: { purpose?: string } | "skip") => {
-      if (args === "skip") return undefined;
-      const name = getFunctionName(reference);
-      const key = args?.purpose ? `${name}:${args.purpose}` : name;
-      const refusal = readRefusal(key, state.permissions, state.hasSocialInbox);
-      if (refusal) throw new ConvexError(refusal);
-      if (name === "subscriptions:getMySubscription") {
-        return { planDetails: { gates: { socialInbox: state.hasSocialInbox } } };
-      }
-      if (name === "vehicles:getRelations") {
-        return { testDrives: state.testDrives, workOrders: [], leads: [], sales: [], tasks: [], expenses: [] };
-      }
-      if (name === "vehicles:getPurchaseCostLockState") return { locked: false };
-      if (name === "deposits:listByVehicle") return [];
-      return undefined;
-    },
+    useQuery: (reference: never, args: { purpose?: string } | "skip") =>
+      args === "skip" ? undefined : answer(reference, args),
+    // As Convex does, a failed query comes back as a value here instead of throwing.
+    useQueries: (queries: Record<string, { query: never; args: { purpose?: string } }>) =>
+      Object.fromEntries(Object.entries(queries).map(([id, { query, args }]) => {
+        try {
+          return [id, answer(query, args)];
+        } catch (error) {
+          return [id, error];
+        }
+      })),
     usePaginatedQuery: (reference: never, args: unknown) => {
       const page = (results: unknown[], status = "Exhausted") => ({ results, status, loadMore: () => undefined });
       // As Convex does, a skipped query also reports that its first page is loading.
@@ -131,6 +144,8 @@ beforeEach(() => {
   state.listReads = [];
   state.listsLoading = false;
   state.permissionsLoading = false;
+  state.planRefused = false;
+  state.deposits = [];
   state.customers = [{ _id: "cust_1", firstName: "Dana", lastName: "K" }];
   state.staff = [{ userId: "user_1", userName: "Sam Seller" }];
 });
@@ -154,6 +169,25 @@ describe("vehicle details, by default role", () => {
     expect(marketingTab()).toBeNull();
   });
 });
+
+test("a refused plan read opens the vehicle without Marketing", () => {
+  signInAs("MANAGER");
+  state.planRefused = true;
+  openDetails();
+  expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
+  expect(marketingTab()).toBeNull();
+});
+
+test.each(["view:vehicle_tasks", "view:vehicle_test_drives"])(
+  "%s without view:vehicle_info still lands on Overview, with the held deposit's actions",
+  (permission) => {
+    state.permissions = ["view:vehicles", permission, "approve:requests"];
+    state.deposits = [{ _id: "dep_1", amount: 1000, status: "HELD", releaseCount: 0 }];
+    openDetails();
+    // Not "hidden": the actions have to be in a section that is showing.
+    for (const name of ["Refund", "Forfeit"]) expect(screen.getByRole("button", { name })).toBeTruthy();
+  },
+);
 
 test("view:settings without view:vehicle_info offers no Marketing: its post history is refused", () => {
   state.permissions = ["view:vehicles", "view:settings"];

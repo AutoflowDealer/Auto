@@ -19,6 +19,9 @@ const TAB_PERMISSIONS: Record<PermissionTab, string[]> = {
  * Which vehicle details tabs to offer, and which one to show. A chosen tab that is not
  * offered (a permission or the plan was lost) would leave no current tab, so the first
  * offered one is shown instead. While permissions load, the chosen tab is kept.
+ *
+ * Overview is never left: the dialog lands on it, offered or not, and it holds the
+ * held-deposit actions, which need `approve:requests` and not `view:vehicle_info`.
  */
 export function useVehicleDetailsTabs(chosen: VehicleDetailsGroup, canUseMarketing: boolean) {
   const { hasPermission, isLoading } = usePermissions();
@@ -33,5 +36,6 @@ export function useVehicleDetailsTabs(chosen: VehicleDetailsGroup, canUseMarketi
     marketing: canUseMarketing,
   };
   const first = (Object.keys(offered) as VehicleDetailsGroup[]).find((tab) => offered[tab]) ?? "overview";
-  return { offered, activeGroup: isLoading || offered[chosen] ? chosen : first };
+  const keep = isLoading || chosen === "overview" || offered[chosen];
+  return { offered, activeGroup: keep ? chosen : first };
 }

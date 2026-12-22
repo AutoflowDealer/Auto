@@ -31,8 +31,22 @@ describe("useVehicleDetailsTabs", () => {
     });
   });
 
+  // Overview is where the dialog lands, and it holds the held-deposit actions, so it is
+  // shown even to someone who is not offered its tab.
+  test.each(["view:vehicle_tasks", "view:vehicle_test_drives"])(
+    "a chosen Overview is never left, with only %s",
+    (held) => {
+      state.permissions = [held];
+      expect(tabs("overview").activeGroup).toBe("overview");
+    },
+  );
+
+  test("a lost tab with nothing else offered falls back to Overview", () => {
+    state.permissions = [];
+    expect(tabs("operations").activeGroup).toBe("overview");
+  });
+
   test.each([
-    ["overview", "view:vehicle_tasks", "operations"],
     ["sales_activity", "view:vehicle_tasks", "operations"],
     ["operations", "view:vehicle_expenses", "financials"],
     ["financials", "view:vehicle_tasks", "operations"],

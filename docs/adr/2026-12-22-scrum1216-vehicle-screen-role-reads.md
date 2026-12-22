@@ -4,8 +4,9 @@ Status: accepted for SCRUM-1216 (PR #1085). ADR required before a permission PR 
 
 ## Invariant
 
-A screen does not start a read the server refuses for that person. The server stays the only authority: this change adds no
-permission, removes none, and edits no Convex function. A hidden control is a courtesy, not a boundary.
+For the reads this change gates or adds, the screen does not start one the server refuses for that person. The other reads the
+vehicle dialogs already made are unchanged, and this record says nothing about them. The server stays the only authority: this
+change adds no permission, removes none, and edits no Convex function. A hidden control is a courtesy, not a boundary.
 
 ## Cause
 
@@ -25,9 +26,15 @@ therefore lost the vehicles page on opening a car.
 | Bank list on a new bank-paid car | `create:vehicles` |
 | Bank list on a consignment buy-out | `edit:vehicles` |
 
-Someone who loses the tab that is showing, Marketing or any other, is moved to the first tab they still have. If the right to log
-or complete a test drive is withdrawn while its dialog is open, submit is disabled, the dialog says why, and what was typed stays.
-A role that may only request a car is told it cannot choose the bank.
+Overview is the landing section and is never left, as before this change: a role without `view:vehicle_info` still sees it, and
+with `approve:requests` still refunds or forfeits a held deposit there, although its tab is not offered. Someone who loses any
+other tab while it is showing, Marketing included, is moved to the first tab they still have, or to Overview when none is offered.
+If the right to log or complete a test drive is withdrawn while its dialog is open, submit is disabled, the dialog says why, and
+what was typed stays. A role that may only request a car is told it cannot choose the bank.
+
+The plan read only decides whether Marketing is offered. It goes through `useQueries`, which returns a failure as a value, so a
+refused or unanswered plan read means no Marketing tab. Inside the tab, "not connected" is shown only after both the Instagram and
+the Facebook connection reads have answered. Until then it shows loading.
 
 ## Decision
 
