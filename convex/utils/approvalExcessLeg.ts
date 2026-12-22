@@ -1,7 +1,7 @@
 import { type Doc } from "../_generated/dataModel";
 import { type MutationCtx, type QueryCtx } from "../_generated/server";
 import { reasonOf, type ClosingReadinessReason } from "../../lib/closingReadinessReasonCodes";
-import { readDeliveredFirstPaymentEvidence } from "./firstPaymentEvidence";
+import { readDeliveredFirstPaymentEvidence, type FirstPaymentEvidence } from "./firstPaymentEvidence";
 import { isManualFinanceApplication } from "./manualFinancePayer";
 import { toMinorUnits } from "./money";
 import { heldDepositRowsForVehicle } from "./saleCompletion";
@@ -53,7 +53,8 @@ const DIRECT_EXCEEDS_UNFUNDED = reasonOf(
 export async function approvalExcessRefusal(
   ctx: QueryCtx | MutationCtx,
   app: Doc<"financeApplications">,
-  opts: { settlesDirect: boolean; currency: string },
+  // `firstPayment` is for the handover, which has read the evidence before the deal counts as delivered.
+  opts: { settlesDirect: boolean; currency: string; firstPayment?: FirstPaymentEvidence },
 ): Promise<ClosingReadinessReason | null> {
   const excessMinor = app.approvalExcessMinor ?? 0;
   if (excessMinor <= 0) return null;
@@ -80,7 +81,7 @@ export async function approvalExcessRefusal(
   // The part of P that is not in the dealership's hands must be proven as paid to the finance company. A deal
   // that records the evidence (every deal handed over since the evidence rule) states it; an older row states
   // none, so for it P must be wholly held.
-  const proof = await readDeliveredFirstPaymentEvidence(ctx, app, opts);
+  const proof = opts.firstPayment ?? (await readDeliveredFirstPaymentEvidence(ctx, app, opts));
   if (proof !== undefined && proof.status !== "READY") return FIRST_PAYMENT_UNPROVEN;
   const provenDirectMinor = proof?.status === "READY" ? proof.directMinor : 0;
   if (heldMinor + provenDirectMinor < firstPaymentMinor) return FIRST_PAYMENT_UNPROVEN;

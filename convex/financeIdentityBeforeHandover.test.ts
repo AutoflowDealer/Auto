@@ -331,7 +331,8 @@ test.each(["BUYER", "VEHICLE"] as const)("%s correction preserves an agreed but 
   await expect(seed.t.run((ctx) => ctx.db.get(target.applicationId)))
     .resolves.toMatchObject({ customerFirstPaymentMinor: 500_000 });
   await seed.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    ...target, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: legacyFinancingMinor(12_500_000, 100), basis: "MANUAL", notes: "Replacement approval",
+    // F = A - P: an excess above the held deposit would be refused at handover (SCRUM-1202).
+    ...target, approvedAmountMinor: 12_500_000, approvedFinancingAmountMinor: 12_000_000, basis: "MANUAL", notes: "Replacement approval",
   });
   const deliver = () => registerHandover(seed.owner.as, api, target.orgId, target.applicationId);
   await expect(deliver()).rejects.toThrow(/verify the customer's agreed first payment/i);

@@ -52,14 +52,20 @@ interface DealOptions {
   sourced?: boolean;
   /** After the handover, shrink the held deposit row to this (the first payment is then unproven). */
   shrinkHeldToMinor?: number;
+  /**
+   * "none" stops before the handover. "legacy" builds a deal delivered before handover checked the excess
+   * (SCRUM-1202): the excess is hidden for the handover only, so the later doors can still be asked.
+   */
+  handover?: "none" | "legacy";
+  actors?: Record<string, string[]>;
 }
 
 /** A deal driven through the real mutations to the point where it can be paid forward and finalized. */
 async function excessDeal(tag: string, o: DealOptions = {}) {
   const heldMinor = o.heldMinor ?? P;
   const s = await seedFinancedDealership(tag, {
-    modules: MODULES, ownerPerms: PERMS, label: "S613L", vinPrefix: "VIN613L", actors: {}, sourced: o.sourced ?? false,
-    commissionMode: "AUTO_MEMBER",
+    modules: MODULES, ownerPerms: PERMS, label: "S613L", vinPrefix: "VIN613L", actors: o.actors ?? {},
+    sourced: o.sourced ?? false, commissionMode: "AUTO_MEMBER",
   });
   const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
     orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId, mode: "CONFIGURED_FINANCE_COMPANY",
@@ -85,7 +91,11 @@ async function excessDeal(tag: string, o: DealOptions = {}) {
       reference: "Direct lender receipt", kind: "RECEIPT", idempotencyKey: `s613-direct-${tag}`,
     });
   }
+  if (o.handover === "none") return { s, applicationId, quoteId, depositId };
+  const excessMinor = (await s.t.run((ctx) => ctx.db.get(applicationId)))?.approvalExcessMinor;
+  if (o.handover === "legacy") await s.t.run((ctx) => ctx.db.patch(applicationId, { approvalExcessMinor: 0 }));
   await registerHandover(s.owner.as, api, s.orgId, applicationId);
+  if (o.handover === "legacy") await s.t.run((ctx) => ctx.db.patch(applicationId, { approvalExcessMinor: excessMinor }));
   if (o.shrinkHeldToMinor !== undefined) {
     // The proof that satisfied the handover is gone: P is more than the deposit rows plus confirmed direct payments.
     await s.t.run(async (ctx) => {
@@ -346,7 +356,7 @@ describe("SCRUM-613 approval excess: unsupported shapes refuse with a coded reas
 
   test("a held deposit smaller than the excess refuses with EXCESS_EXCEEDS_HELD_DEPOSIT and writes nothing", async () => {
     // P is all direct (nothing held): H = 0 < E.
-    const { s, applicationId } = await excessDeal("belowE", { heldMinor: 100_000, directMinor: 1_640_000 });
+    const { s, applicationId } = await excessDeal("belowE", { heldMinor: 100_000, directMinor: 1_640_000, handover: "legacy" });
     const before = await writes(s);
     const d = await doors(s, applicationId);
     expect(d.forward?.code).toBe("EXCESS_EXCEEDS_HELD_DEPOSIT");
@@ -355,7 +365,7 @@ describe("SCRUM-613 approval excess: unsupported shapes refuse with a coded reas
   });
 
   test("a consigned (SOURCED) vehicle refuses with EXCESS_SHAPE_UNSUPPORTED and writes nothing", async () => {
-    const { s, applicationId } = await excessDeal("sourced", { sourced: true });
+    const { s, applicationId } = await excessDeal("sourced", { sourced: true, handover: "legacy" });
     await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { orgId: s.orgId, applicationId, route: "THROUGH_DEALERSHIP" });
     const before = await writes(s);
     const d = await doors(s, applicationId);
@@ -365,10 +375,87 @@ describe("SCRUM-613 approval excess: unsupported shapes refuse with a coded reas
   });
 
   test("the refusal text no longer promises a correction of the approved financing amount", async () => {
-    const { s, applicationId } = await excessDeal("text", { sourced: true });
+    const { s, applicationId } = await excessDeal("text", { sourced: true, handover: "legacy" });
     await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { orgId: s.orgId, applicationId, route: "THROUGH_DEALERSHIP" });
     const d = await doors(s, applicationId);
     expect(d.finalize?.message).not.toMatch(/until the approved financing amount is corrected/i);
+  });
+});
+
+describe("SCRUM-1202 handover refuses an approval excess the close cannot post", () => {
+  const refusal = {
+    code: "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE",
+    message: "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
+  };
+  const handOver = (s: Seeded, applicationId: Id<"financeApplications">, as = s.owner.as) =>
+    registerHandover(as, api, s.orgId, applicationId);
+
+  async function expectRefusedAndUnchanged(s: Seeded, applicationId: Id<"financeApplications">, as = s.owner.as) {
+    const before = await appOf(s, applicationId);
+    expect(await refusalDataOf(handOver(s, applicationId, as))).toEqual(refusal);
+    const after = await appOf(s, applicationId);
+    expect(after?.vehicleHandoverAt).toBeUndefined();
+    expect(after).toEqual(before);
+  }
+
+  test("a consigned (SOURCED) deal with an excess is refused at handover and the car is not handed over", async () => {
+    const { s, applicationId } = await excessDeal("ho-sourced", { sourced: true, handover: "none" });
+    await expectRefusedAndUnchanged(s, applicationId);
+  });
+
+  test("an owned deal whose excess is above the held deposit is refused at handover", async () => {
+    const { s, applicationId } = await excessDeal("ho-belowE", { heldMinor: 100_000, directMinor: 1_640_000, handover: "none" });
+    await expectRefusedAndUnchanged(s, applicationId);
+  });
+
+  test("a postable excess with part of the first payment confirmed direct is handed over, paid forward and finalized", async () => {
+    const { s, applicationId } = await excessDeal("ho-direct", { heldMinor: 1_000_000, directMinor: 740_000, handover: "none" });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+    await s.owner.as.mutation(api.applications.registerExpectedPayment, {
+      orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
+    });
+    const feeId = await s.owner.as.mutation(api.financeDealCosts.recordDealFee, {
+      expectedCurrency: "JOD", idempotencyKey: "s1202-fee", orgId: s.orgId, applicationId,
+      feeType: "OTHER_CLOSING_EXPENSE", paidBy: "DEALER", paidTo: "OTHER", accountingTreatment: "SELLING_EXPENSE",
+      deductedFromSettlement: false, actualAmountMinor: 0, description: "No closing costs.",
+    });
+    await s.owner.as.mutation(api.financeDealCosts.reconcileDealFee, {
+      orgId: s.orgId, feeId, notes: "Matched.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
+    });
+    await s.owner.as.mutation(api.financeCompanyForward.recordFinanceCompanyForward, await forwardArgs(s, applicationId, 760_000));
+    await finalizeAsOwner(s, applicationId, { payForward: false });
+    expect((await appOf(s, applicationId))?.status).toBe("CLOSED");
+  });
+
+  test("a consigned deal with no excess is handed over as before", async () => {
+    // F = A - P, so E = 0.
+    const { s, applicationId } = await excessDeal("ho-none", { sourced: true, financingMinor: A - P, handover: "none" });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+  });
+
+  test("correcting the approval lets the refused deal be handed over", async () => {
+    const { s, applicationId } = await excessDeal("ho-fix", { sourced: true, handover: "none" });
+    await expectRefusedAndUnchanged(s, applicationId);
+    await s.approver.as.mutation(api.financingEconomics.reopenApproval, {
+      orgId: s.orgId, applicationId, reason: "Approved financing was recorded wrong.",
+    });
+    await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: s.orgId, applicationId, approvedAmountMinor: A, approvedFinancingAmountMinor: A - P,
+      basis: "MANUAL", notes: "Corrected approval.",
+    });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+  });
+
+  test("a role that may hand over but has no finance access gets the same code and no figure", async () => {
+    const { s, applicationId } = await excessDeal("ho-role", {
+      sourced: true, handover: "none", actors: { handler: ["register:vehicle_handover", "view:finance_applications"] },
+    });
+    const handler = (s.actors as Record<string, typeof s.owner>).handler;
+    await expectRefusedAndUnchanged(s, applicationId, handler.as);
+    expect(refusal.message).not.toMatch(/\d|excess/i);
   });
 });
 
