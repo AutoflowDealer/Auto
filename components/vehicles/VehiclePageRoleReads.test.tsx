@@ -3,6 +3,8 @@
  * then replaces the whole vehicles page. These render the real dialogs as each default
  * role against a mocked server that refuses what the real one refuses (see
  * `convex/vehiclePageRoleReads.test.ts`).
+ *
+ * NON-PILOT-CERTIFYING: opens the closed consignment buy-out to cover its bank rule.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -39,6 +41,11 @@ vi.mock("convex/react", async () => {
     useAction: () => async () => undefined,
   };
 });
+// The buy-out is closed during the pilot; open it so its bank rule stays covered.
+vi.mock("@/convex/utils/rt11DoorContainment", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/convex/utils/rt11DoorContainment")>()),
+  isRt11DoorDisabled: () => false,
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -137,6 +144,17 @@ describe("adding a bank-paid car", () => {
     render(<VehicleDialog open onOpenChange={() => undefined} />);
     await reachBankPayment();
     expect(screen.getByText("ManualJournalBanksNoAccess")).toBeTruthy();
+  });
+
+  test("a buy-out asks for edit:vehicles, not create:vehicles", async () => {
+    state.permissions = ["view:vehicles", "edit:vehicles"];
+    const consigned = { ...(vehicle as object), sourceType: "SOURCED", sourceCost: 9000 } as never;
+    render(<VehicleDialog open onOpenChange={() => undefined} vehicle={consigned} canEdit />);
+    fireEvent.click(screen.getByRole("button", { name: "VehicleOwnershipOwned" }));
+    fireEvent.change(screen.getByLabelText(/PurchasePrice/), { target: { value: "5000" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "pay-by-bank" })); });
+    expect(screen.queryByText("ManualJournalBanksNoAccess")).toBeNull();
+    expect(screen.getByText("DirectPaymentBankLabel *")).toBeTruthy();
   });
 
   test("control: a role that may create still gets the bank list", async () => {
