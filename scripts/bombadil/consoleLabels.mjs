@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 const FOLDERS = ["app", "components", "lib", "hooks"];
 const MIN_LABEL_LENGTH = 8;
@@ -48,9 +49,9 @@ function labelsIn(ts, path, source) {
 
 // Reading every client file takes seconds on a busy machine; git names the few
 // that mention console.error at once. Without git (or a match) all are listed.
-function filesToRead(root) {
+function filesToRead(root, resolveGit) {
   try {
-    return execFileSync("git", ["grep", "-l", "-z", "-F", "console.error", "--", ...FOLDERS], {
+    return execFileSync(resolveGit(), ["grep", "-l", "-z", "-F", "console.error", "--", ...FOLDERS], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
@@ -67,19 +68,18 @@ function filesToRead(root) {
   }
 }
 
-const sourceFiles = (root) =>
-  filesToRead(root).filter((path) => SOURCE_FILE.test(path) && !TEST_FILE.test(path));
+const sourceFiles = (root, resolveGit) =>
+  filesToRead(root, resolveGit).filter((path) => SOURCE_FILE.test(path) && !TEST_FILE.test(path));
 
 /**
  * Every label with the files that use it, longest first. Any failure gives no
  * labels: a message is then classified without them.
  */
-export function readConsoleLabels(root) {
-  try {
+export function readConsoleLabels(root, resolveGit = resolveTrustedGitExecutable) {  try {
     root ??= repoRoot();
     const ts = createRequire(import.meta.url)("typescript");
     const labels = new Map();
-    for (const path of sourceFiles(root).sort((a, b) => a.localeCompare(b))) {
+    for (const path of sourceFiles(root, resolveGit).sort((a, b) => a.localeCompare(b))) {
       const source = readFileSync(join(root, path), "utf8");
       if (!source.includes("console.error")) continue;
       for (const { label, whole } of labelsIn(ts, path, source)) {

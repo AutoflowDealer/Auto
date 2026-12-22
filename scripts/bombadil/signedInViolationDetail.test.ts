@@ -11,7 +11,8 @@ import {
 
 const ORG = "k17abc";
 const BASE = "http://localhost:3000";
-const WHERE = { origin: BASE, orgId: ORG };
+// No labels: the real-tree scan for them is signedInConsoleLabels.test.ts's to prove.
+const WHERE = { origin: BASE, orgId: ORG, labels: [] };
 const START = 1_797_938_000_000_000;
 
 interface StateInput {

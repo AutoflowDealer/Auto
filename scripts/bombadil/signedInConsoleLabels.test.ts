@@ -2,11 +2,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readConsoleLabels } from "./consoleLabels.mjs";
 import { classifyConsoleMessage, describeViolations } from "./violationDetail.mjs";
 
-const where = { origin: "http://localhost:3000", orgId: "k17abc" };
+// No labels: nothing here scans the real tree unless a test says so.
+const where = { origin: "http://localhost:3000", orgId: "k17abc", labels: [] };
 const SECRET = "Ahmad k57abc123 0791234567";
 
 const SOURCES: Record<string, string> = {
@@ -44,6 +45,15 @@ describe("readConsoleLabels", () => {
       "Unhandled Application Error:",
       "[widget-host:",
     ]);
+  });
+
+  it("asks for the trusted git, and lists every file when there is none", () => {
+    const noGit = vi.fn(() => {
+      throw new Error("no trusted git");
+    });
+
+    expect(readConsoleLabels(root, noGit)).toHaveLength(4);
+    expect(noGit).toHaveBeenCalledTimes(1);
   });
 
   it("gives no labels, and does not throw, when the sources cannot be read", () => {
@@ -87,22 +97,25 @@ describe("a message that starts with one of our labels", () => {
 });
 
 describe("the labels of this repository", () => {
-  it("come from no test file", () => {
-    const files = readConsoleLabels().flatMap((entry) => entry.files);
+  // The one test that scans the real tree (every other test passes its labels in).
+  // It reads hundreds of files when there is no git, which has taken over 8 s on a
+  // loaded machine, so the default 5 s is not enough.
+  it("resolve to their files, and come from no test file", { timeout: 60_000 }, () => {
+    const labels = readConsoleLabels();
+    const files = labels.flatMap((entry) => entry.files);
 
-    expect(files.length).toBeGreaterThan(0);
     expect(files.filter((file) => /\.(?:test|spec)\.|__tests__/.test(file))).toEqual([]);
-  });
-
-  it.each([
-    ["Audio playback failed", "components/layout/NotificationsBell.tsx"],
-    ["[optional-widget:pending-approvals]", "components/layout/OptionalWidgetBoundary.tsx"],
-    ["Dashboard error boundary caught error:", "app/(dashboard)/error.tsx"],
-    ["Failed to delete image from server", "components/vehicles/VehicleDialog.tsx"],
-    ["Error downloading image:", "app/(dashboard)/[orgId]/vehicles/page.tsx"],
-    ["Vehicle export failed:", "components/vehicles/VehicleExportButton.tsx"],
-  ])("resolves %s", (start, file) => {
-    expect(classifyConsoleMessage(`${start} ${SECRET}`, where).kind).toContain(`app ${file} "`);
+    for (const [start, file] of [
+      ["Audio playback failed", "components/layout/NotificationsBell.tsx"],
+      ["[optional-widget:pending-approvals]", "components/layout/OptionalWidgetBoundary.tsx"],
+      ["Dashboard error boundary caught error:", "app/(dashboard)/error.tsx"],
+      ["Failed to delete image from server", "components/vehicles/VehicleDialog.tsx"],
+      ["Error downloading image:", "app/(dashboard)/[orgId]/vehicles/page.tsx"],
+      ["Vehicle export failed:", "components/vehicles/VehicleExportButton.tsx"],
+    ]) {
+      const { kind } = classifyConsoleMessage(`${start} ${SECRET}`, { ...where, labels });
+      expect(kind).toContain(`app ${file} "`);
+    }
   });
 });
 
