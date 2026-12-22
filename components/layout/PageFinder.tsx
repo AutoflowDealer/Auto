@@ -1,8 +1,9 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Search, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { dictionaries, type TranslationKey } from "@/lib/i18n/dictionaries";
-import type { NavItem } from "@/lib/navigation";
+import { navLabelKey, type NavItem } from "@/lib/navigation";
+import { cn } from "@/lib/utils";
 
 // Tatweel (U+0640) and the Arabic harakat U+064B to U+065F, listed one by one:
 // a regex class holding combining marks is flagged (typescript:S5868).
@@ -19,8 +20,11 @@ function matches(items: NavItem[], term: string) {
   const exact: NavItem[] = [];
   const partial: NavItem[] = [];
   for (const item of items) {
-    const key = item.name as TranslationKey;
-    const labels = [dictionaries.en[key], dictionaries.ar[key]];
+    // Both the menu wording and the page's own name, in both languages.
+    const labels = [item.name, navLabelKey(item)].flatMap((name) => {
+      const key = name as TranslationKey;
+      return [dictionaries.en[key], dictionaries.ar[key]];
+    });
     if (item.name === "Billing")
       labels.push(
         dictionaries.en.BillingManagePlan,
@@ -36,10 +40,13 @@ function matches(items: NavItem[], term: string) {
 // Filter already-authorized links locally. Keep ordinary link semantics and tab order.
 export function PageFinder({
   items,
+  limit = Infinity,
   renderItem,
   children,
 }: {
   items: NavItem[];
+  /** The most results to show; the rest take a longer name. A full name always comes first. */
+  limit?: number;
   renderItem: (item: NavItem, reset: () => void) => ReactNode;
   children: ReactNode;
 }) {
@@ -49,7 +56,9 @@ export function PageFinder({
   const list = useRef<HTMLUListElement>(null);
   if (items.length < 2) return children;
   const term = normalize(query);
-  const results = term ? matches(items, term) : [];
+  const found = term ? matches(items, term) : [];
+  const results = found.slice(0, limit);
+  const more = found.length > results.length;
   const reset = () => setQuery("");
   function clear() {
     reset();
@@ -57,8 +66,7 @@ export function PageFinder({
   }
   return (
     <>
-      <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 ps-3 text-slate-300 focus-within:ring-2 focus-within:ring-teal-200">
-        <Search size={16} aria-hidden />
+      <div className="mb-2 flex items-center rounded-xl border border-input bg-(--shell-page) ps-3.5 focus-within:border-transparent focus-within:ring-2 focus-within:ring-ring">
         <input
           ref={field}
           data-page-finder=""
@@ -67,7 +75,7 @@ export function PageFinder({
           spellCheck={false}
           aria-label={t("NavFindPage")}
           placeholder={t("NavFindPage")}
-          className="min-h-11 min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-slate-300 md:text-sm [&::-webkit-search-cancel-button]:hidden"
+          className="min-h-(--nav-finder) min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground placeholder:opacity-100 md:text-[15px] [&::-webkit-search-cancel-button]:hidden"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -87,7 +95,7 @@ export function PageFinder({
             type="button"
             aria-label={t("ClearSearch")}
             onClick={clear}
-            className="grid size-11 place-items-center rounded-lg focus-visible:ring-2 focus-visible:ring-teal-200"
+            className="grid size-(--nav-finder) place-items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X size={17} aria-hidden />
           </button>
@@ -95,14 +103,18 @@ export function PageFinder({
       </div>
       <p
         role="status"
-        className={
-          term && !results.length ? "p-3 text-sm text-slate-200" : "sr-only"
-        }
+        className={cn(
+          more && "px-1 pb-1 text-xs text-muted-foreground",
+          term && !found.length && "p-3 text-[15px] text-muted-foreground",
+          !more && (!term || found.length > 0) && "sr-only",
+        )}
       >
-        {term &&
-          (results.length
-            ? t("NavMatches") + " " + results.length
-            : t("SearchNoResults"))}
+        {term && !found.length && t("NavNoMatch")}
+        {more &&
+          t("NavMoreMatches")
+            .replace("{shown}", String(results.length))
+            .replace("{count}", String(found.length))}
+        {found.length > 0 && !more && t("NavMatches") + " " + found.length}
       </p>
       {term ? (
         <ul ref={list} aria-label={t("NavMatches")}>

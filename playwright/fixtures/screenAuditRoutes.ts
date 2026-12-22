@@ -1,7 +1,7 @@
 /** Reviewed audit scope shared by the original screen hunter and the role matrix. */
 export const SCREEN_AUDIT_ROUTES = [
   "dashboard", "accounting", "applications", "approvals", "commissions", "customers", "deals", "expenses",
-  "leads", "marketplace/requests", "messages", "notifications", "payroll", "reports", "sales", "sales/sales",
+  "leads", "marketplace/requests", "messages", "notifications", "payroll", "reports", "sales", "sales/sales", "settings",
   "settings/billing", "settings/branches", "settings/commission", "settings/custom-fields", "settings/feedback",
   "settings/finance", "settings/general", "settings/integrations", "settings/lead-sources", "settings/marketplace",
   "settings/pipeline", "settings/valuation-companies", "settings/website", "social-inbox", "sourcing", "suppliers", "tasks", "team", "vehicles",
@@ -21,6 +21,11 @@ export function auditDestination(route: ScreenAuditRoute, roleName: string): Scr
     case "SENIOR_ACCOUNTANT": return "accounting";
     default: return route;
   }
+}
+
+/** settings/layout.tsx guards the Settings page and every page under it with ownerOnly. */
+export function isOwnerOnlyAuditRoute(route: string): boolean {
+  return route === "settings" || route.startsWith("settings/");
 }
 
 /**
