@@ -1,4 +1,5 @@
 import { notificationsEn, notificationsAr } from "../i18n/domains/notifications";
+import { notificationsWithheldAr, notificationsWithheldEn } from "../i18n/domains/notificationsWithheld";
 import { NotificationType, isNotificationType } from "./types";
 
 /** Same {placeholder} interpolation convention as convex/utils/smartReplyBuilder.ts. */
@@ -34,7 +35,8 @@ export function renderNotification(
   type: string,
   data: Record<string, string | number> | undefined
 ): RenderedNotification {
-  const strings = locale === "ar" ? notificationsAr : notificationsEn;
+  const strings =
+    locale === "ar" ? { ...notificationsAr, ...notificationsWithheldAr } : { ...notificationsEn, ...notificationsWithheldEn };
   const values = data ?? {};
 
   if (!isNotificationType(type)) {

@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { paginationOptsValidator } from "convex/server";
 import { requireTenantAuth } from "./utils/tenancy";
+import { notificationDataForRole } from "./utils/roleLimitedFields";
 
 /** Capped recent feed for the bell dropdown. */
 export const list = query({
@@ -14,7 +15,7 @@ export const list = query({
   },
   handler: async (ctx, args) => {
     // userId is derived from the authenticated identity, never trusted from the client.
-    const { user } = await requireTenantAuth(ctx, args.orgId);
+    const { user, role } = await requireTenantAuth(ctx, args.orgId);
 
     const notifications = await ctx.db
       .query("notifications")
@@ -22,7 +23,11 @@ export const list = query({
       .order("desc") // newest first
       .take(75);
 
-    return notifications.filter((n) => !n.isArchived).slice(0, 50);
+    // SCRUM-31: rows written before the amount rule are cut on the way out.
+    return notifications
+      .filter((n) => !n.isArchived)
+      .slice(0, 50)
+      .map((n) => ({ ...n, data: notificationDataForRole(n.type, n.data, role) }));
   },
 });
 
@@ -95,7 +100,7 @@ export const listPage = query({
     showArchived: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId);
+    const { user, role } = await requireTenantAuth(ctx, args.orgId);
 
     const wantArchived = Boolean(args.showArchived);
 
@@ -124,7 +129,8 @@ export const listPage = query({
               .eq("isArchived", wantArchived ? (true as const) : undefined)
           );
 
-    return await baseQuery.order("desc").paginate(args.paginationOpts);
+    const result = await baseQuery.order("desc").paginate(args.paginationOpts);
+    return { ...result, page: result.page.map((n) => ({ ...n, data: notificationDataForRole(n.type, n.data, role) })) };
   },
 });
 
