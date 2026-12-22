@@ -53,6 +53,7 @@
       "action": "applications.confirmDisbursement",
       "input": {
         "idempotencyKey": "THAT_OF_ITS_OWN_SUCCESS",
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedStatus": "HELD",
         "expectedFace": {
           "amountMinor": 12500000,
@@ -68,6 +69,7 @@
       "action": "applications.confirmDisbursement",
       "input": {
         "idempotencyKey": "THAT_OF_ITS_OWN_SUCCESS",
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedStatus": "HELD",
         "expectedFace": {
           "amountMinor": 1,
@@ -83,6 +85,7 @@
       "action": "applications.confirmDisbursement",
       "input": {
         "idempotencyKey": "THAT_OF_ITS_OWN_SUCCESS",
+        "expectedChequeId": "THE_DEALS_CHEQUE",
         "expectedStatus": "HELD",
         "expectedFace": null
       }
@@ -155,5 +158,5 @@
       "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
     }
   ],
-  "fingerprint": "5fbd4d4e8786de60ff9e4b7b68a77d15b165b58afb5c93e21dd596ccad4b056b"
+  "fingerprint": "498a0e235460cd138a39f8e0952ff6e33cdbbdc3c80b13f279b3ea7b1df92919"
 }
