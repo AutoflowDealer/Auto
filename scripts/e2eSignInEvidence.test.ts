@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { killTree } from "../playwright/fixtures/privateSignIn";
+import { childEnv, isInside, killTree, runToEnd } from "../playwright/fixtures/privateSignIn";
 
 /** Sign-in must stay out of recorded evidence in every Playwright config. */
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -140,3 +141,24 @@ test("killTree stops grandchildren that lead their own process group", async () 
   };
   await expect.poll(() => [alive(child.pid!), alive(grandchild)], { timeout: 10_000 }).toEqual([false, false]);
 }, 30_000);
+
+test("a kill that fails ends the wait anyway, without its error", async () => {
+  let survivor = 0;
+  const result = await runToEnd(["-e", "setInterval(() => {}, 1000)"], process.env, 500, (pid) => {
+    survivor = pid;
+    throw new Error(`Command failed: taskkill /pid ${pid}`);
+  });
+  process.kill(survivor, "SIGKILL");
+  expect(result).toBe("killed");
+}, 30_000);
+
+test("an output folder on another drive is outside the private folder", () => {
+  expect(isInside("C:\\temp\\private", "C:\\temp\\private\\output", path.win32)).toBe(true);
+  expect(isInside("C:\\temp\\private", "D:\\work\\test-results", path.win32)).toBe(false);
+  expect(isInside("/tmp/private", "/tmp/other", path.posix)).toBe(false);
+});
+
+test("the private run keeps its temporary files, browser profile included, in its own folder", () => {
+  const dir = path.join(os.tmpdir(), "private-sign-in-x");
+  expect(childEnv(dir)).toMatchObject({ TEMP: dir, TMP: dir, TMPDIR: dir });
+});

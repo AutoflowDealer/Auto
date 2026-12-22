@@ -14,6 +14,8 @@ import type { Page, TestInfo } from "@playwright/test";
 const PRIVATE_DIR = "E2E_PRIVATE_SIGN_IN_DIR";
 /** On top of the configured test time: start and stop of the private run. */
 const CHILD_GRACE_MS = 20_000;
+/** How long to wait for a killed run to be gone before reporting without it. */
+const CLOSE_WAIT_MS = 10_000;
 
 /** Everything a failed sign-in can say. Nothing else leaves the private run. */
 export const STAGES = {
@@ -26,7 +28,7 @@ export const STAGES = {
   "no-dealership":
     "the account signed in but belongs to no dealership on this deployment; check the E2E bootstrap step (scripts/e2ePreviewBootstrap.mjs)",
   "session-not-saved": "the run ended without saving a signed-in session",
-  timeout: "the private sign-in run did not finish in time and was stopped",
+  timeout: "the private sign-in run did not finish in time",
 } as const;
 export type Stage = keyof typeof STAGES;
 
@@ -62,10 +64,17 @@ export function privately(prepare: () => Seat) {
 /** The private run must keep nothing outside its own folder, however it was started. */
 function refuseUnlessDiscarded(testInfo: TestInfo, dir: string): void {
   const reports = testInfo.config.reporter.some(([name]) => name !== "null");
-  const outside = path.relative(dir, testInfo.project.outputDir).startsWith("..");
+  const outside = !isInside(dir, testInfo.project.outputDir);
   if (reports || outside) {
     throw new Error("The private sign-in run only starts with no reporter and its output in its own folder.");
   }
+}
+
+/** `paths` is the platform's path module; a test passes the Windows one. */
+export function isInside(dir: string, target: string, paths: typeof path.posix = path): boolean {
+  const relative = paths.relative(dir, target);
+  // On Windows, the way to another drive is an absolute path.
+  return !relative.startsWith("..") && !paths.isAbsolute(relative);
 }
 
 /** Returns nothing on success, otherwise how far the run got. */
@@ -91,7 +100,16 @@ async function runPrivately(testInfo: TestInfo, storagePath: string): Promise<St
     if (exit === 0) return "session-not-saved";
     return Object.hasOwn(STAGES, reached) ? (reached as Stage) : "not-started";
   } finally {
+    discard(dir);
+  }
+}
+
+/** A process that outlived its kill can hold files open; that must not replace the result. */
+function discard(dir: string): void {
+  try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    console.warn("The private sign-in folder could not be removed.");
   }
 }
 
@@ -101,28 +119,48 @@ function markIn(dir: string, stage: Stage): void {
 
 /**
  * The parent's environment (credentials, egress proxy, base URL) without the settings by which a
- * nested run could write into the parent's reports, traces or job summary.
+ * nested run could write into the parent's reports, traces or job summary. Temporary files go to the
+ * private folder, so a browser profile left by a killed run is removed with it.
  */
-function childEnv(dir: string): NodeJS.ProcessEnv {
+export function childEnv(dir: string): NodeJS.ProcessEnv {
   const parentOnly =
     /^(TEST_WORKER_INDEX|TEST_PARALLEL_INDEX|PW_TEST_|PWTEST_|PLAYWRIGHT_(HTML|JSON|BLOB|JUNIT|LIST|DOT|LINE|TRACING)_|GITHUB_(STEP_SUMMARY|OUTPUT|ENV)$|DEBUG)/;
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !parentOnly.test(name)));
-  return { ...(inherited as NodeJS.ProcessEnv), [PRIVATE_DIR]: dir, PLAYWRIGHT_SKIP_WEBSERVER: "1" };
+  const temporary = { TEMP: dir, TMP: dir, TMPDIR: dir };
+  return { ...(inherited as NodeJS.ProcessEnv), ...temporary, [PRIVATE_DIR]: dir, PLAYWRIGHT_SKIP_WEBSERVER: "1" };
 }
 
-/** Runs node with its output discarded. After `limitMs` (0: never) the whole process tree is killed. */
-function runToEnd(args: string[], env: NodeJS.ProcessEnv, limitMs: number): Promise<number | "killed"> {
+/**
+ * Runs node with its output discarded. After `limitMs` (0: never) the whole process tree is killed.
+ * A kill that fails is not reported, and the wait for the exit is bounded.
+ */
+export function runToEnd(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  limitMs: number,
+  kill: (pid: number) => void = killTree,
+): Promise<number | "killed"> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { env, stdio: "ignore", detached: process.platform !== "win32" });
     let killed = false;
+    let giveUp: NodeJS.Timeout | undefined;
     const timer = limitMs
       ? setTimeout(() => {
           killed = true;
-          killTree(child.pid!);
+          try {
+            kill(child.pid!);
+          } catch {
+            // Its message would carry the command; the caller reports the timeout.
+          }
+          giveUp = setTimeout(() => {
+            child.unref();
+            done(null);
+          }, CLOSE_WAIT_MS);
         }, limitMs)
       : undefined;
     const done = (code: number | null) => {
       clearTimeout(timer);
+      clearTimeout(giveUp);
       resolve(killed ? "killed" : (code ?? 1));
     };
     child.on("error", () => done(1));
@@ -136,7 +174,8 @@ function runToEnd(args: string[], env: NodeJS.ProcessEnv, limitMs: number): Prom
  */
 export function killTree(pid: number): void {
   if (process.platform === "win32") {
-    execFileSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    execFileSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
     return;
   }
   for (const target of [...descendants(pid), pid]) {
@@ -161,7 +200,7 @@ function descendants(pid: number): number[] {
             return [];
           }
         })
-    : execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
+    : execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
         .trim()
         .split("\n")
         .map((line) => line.trim().split(/\s+/).map(Number) as [number, number]);
