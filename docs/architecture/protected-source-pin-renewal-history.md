@@ -2,6 +2,18 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 handover refusals module comment
+
+Comment only in `handoverRefusals.ts`: it now says which unreadable first-payment balances are listed as `FIRST_PAYMENT_CAPACITY` and that every other unreadable check is thrown. Previous postimage: 10103 bytes, sha256 21839ebef16caff436c7ce8c8b03f807697ecd72bf4a52c028ebff2ad3de08ad. Renewed: 10396 bytes, sha256 5419826e434d3784f51f99917203976849822c95d3a2ffa4ea16086ed7883d49, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 deal page query merged with main
+
+`convex/domains/deal/index.ts` carries both the deal page query exports and main's cheque changes. Previous postimages: 2620 bytes, sha256 2076427a587b204448ea715f67ac4989ae2829f7bf02de0c05a7a07b5aec4283 (query branch); 2482 bytes, sha256 8ad6162806189880a4d2d7e00413a78275dcf1f7826e417c2a58912c658cbd32 (main). Renewed: 2650 bytes, sha256 22ec11ccddb9ca50758987e26678677d3696a7b8214340f5496ba9a1ca36f231, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 deal page query
+
+`convex/domains/deal/index.ts` additionally exports `readCockpitWorkflow` and the two handover refusal generators for the read-only `dealPage.decision` query. No existing export changes. Previous postimage: 2452 bytes, sha256 a5a3fde3de693253d4440490b768a7f50208522be8e9c183c89d5eebc2370045. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 handover refusals moved out of the handover command
 
 The refusals `executeRegisterVehicleHandover` makes moved from `handover.ts` into two ordered generators in `convex/domains/deal/handoverRefusals.ts`, which is pinned so the moved decisions stay covered. Order, error values and reads are unchanged; the economics stamp check stays in `handover.ts`. Previous postimage: handover.ts 14836 bytes, sha256 1fc8ac74260cf29e7365708d0e5de8fa6e59b30c683deeb50b290e35d5b5977f. Both pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
