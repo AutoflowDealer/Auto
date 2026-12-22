@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Profiler } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 import { readRefusal } from "@/test-utils/vehiclePageReadRules";
@@ -119,6 +119,7 @@ vi.mock("@/components/payments/PaymentMethodSelect", async (importOriginal) => {
 
 import { VehicleDetailsDialog } from "./VehicleDetailsDialog";
 import { VehicleDialog } from "./VehicleDialog";
+import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 
 vi.stubGlobal("ResizeObserver", class {
   observe() {}
@@ -320,20 +321,49 @@ describe("losing Marketing while it is showing", () => {
     }
   });
 
-  test("reopening while the plan is unanswered keeps Marketing at every render", () => {
-    signInAs("MANAGER");
+  /** The current tab and the showing sections, at every committed render of the open dialog. */
+  const recorded = () => {
     const renders: Array<[string | null, Array<string | null | undefined>]> = [];
     // Reopening builds new nodes, so the showing section is known by its heading.
-    const record = () =>
-      renders.push([
-        current(),
-        sections().filter((each) => !each.closest("[hidden]")).map((each) => each.querySelector("h2")?.textContent),
-      ]);
+    const snapshot = (): (typeof renders)[number] => [
+      current(),
+      sections().filter((each) => !each.closest("[hidden]")).map((each) => each.querySelector("h2")?.textContent),
+    ];
+    const record = () => renders.push(snapshot());
     const profiled = (open: boolean) => (
       <Profiler id="details" onRender={() => open && screen.queryByLabelText("VehicleDetailsSections") && record()}>
         {details(open)}
       </Profiler>
     );
+    return { renders, snapshot, profiled };
+  };
+
+  test("a closed dialog does not know, even when a permission is missing", () => {
+    signInAs("RECEPTION");
+    expect(renderHook(() => useVehicleMarketingAccess(false)).result.current).toBe("unknown");
+  });
+
+  test.each([true, false])("view:settings withdrawn while closed, restored before reopening: %s", (restored) => {
+    signInAs("MANAGER");
+    const full = [...state.permissions];
+    const { renders, snapshot, profiled } = recorded();
+    const view = render(profiled(true));
+    const overview = snapshot();
+    fireEvent.click(nav().getByRole("button", { name: "Marketing" }));
+    view.rerender(profiled(false));
+    state.permissions = without("view:settings");
+    view.rerender(profiled(false));
+    if (restored) state.permissions = full;
+    view.rerender(profiled(false));
+    renders.length = 0;
+    view.rerender(profiled(true));
+    expect(renders.length).toBeGreaterThan(0);
+    for (const render of renders) expect(render).toEqual(restored ? ["Marketing", ["Marketing"]] : overview);
+  });
+
+  test("reopening while the plan is unanswered keeps Marketing at every render", () => {
+    signInAs("MANAGER");
+    const { renders, profiled } = recorded();
     const view = render(profiled(true));
     fireEvent.click(nav().getByRole("button", { name: "Marketing" }));
     view.rerender(profiled(false));

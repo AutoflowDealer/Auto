@@ -35,6 +35,7 @@ export function useVehicleMarketingAccess(dialogOpen: boolean): VehicleMarketing
   // value, where `useQuery` would throw it and take the page down.
   const plan: FunctionReturnType<typeof api.subscriptions.getMySubscription> | Error | undefined =
     useQueries(queries).plan;
+  if (!dialogOpen) return "unknown";
   if (!isLoading && !permitted) return "refused";
   if (plan instanceof Error) return "refused";
   if (plan === undefined) return "unknown";
