@@ -94,7 +94,7 @@ export const getUnreadCount = query({
 
     const all = await ctx.db
       .query("dmConversations")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+      .withIndex("by_org_lastMessageAt", (q) => q.eq("orgId", args.orgId)).order("desc") // newest, as listConversations
       .take(100);
 
     const mine = all.filter((c) => c.memberIds.includes(user._id));
