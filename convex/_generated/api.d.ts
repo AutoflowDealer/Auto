@@ -230,6 +230,7 @@ import type * as domains_deal_financeReceivables from "../domains/deal/financeRe
 import type * as domains_deal_financeReturn from "../domains/deal/financeReturn.js";
 import type * as domains_deal_financeSetOff from "../domains/deal/financeSetOff.js";
 import type * as domains_deal_handover from "../domains/deal/handover.js";
+import type * as domains_deal_handoverRefusals from "../domains/deal/handoverRefusals.js";
 import type * as domains_deal_index from "../domains/deal/index.js";
 import type * as domains_deal_quoteIntake from "../domains/deal/quoteIntake.js";
 import type * as domains_deal_settlementRouting from "../domains/deal/settlementRouting.js";
@@ -1005,6 +1006,7 @@ declare const fullApi: ApiFromModules<{
   "domains/deal/financeReturn": typeof domains_deal_financeReturn;
   "domains/deal/financeSetOff": typeof domains_deal_financeSetOff;
   "domains/deal/handover": typeof domains_deal_handover;
+  "domains/deal/handoverRefusals": typeof domains_deal_handoverRefusals;
   "domains/deal/index": typeof domains_deal_index;
   "domains/deal/quoteIntake": typeof domains_deal_quoteIntake;
   "domains/deal/settlementRouting": typeof domains_deal_settlementRouting;

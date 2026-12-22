@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 handover refusals moved out of the handover command
+
+The refusals `executeRegisterVehicleHandover` makes moved from `handover.ts` into two ordered generators in `convex/domains/deal/handoverRefusals.ts`, which is pinned so the moved decisions stay covered. Order, error values and reads are unchanged; the economics stamp check stays in `handover.ts`. Previous postimage: handover.ts 14836 bytes, sha256 1fc8ac74260cf29e7365708d0e5de8fa6e59b30c683deeb50b290e35d5b5977f. Both pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1191 financier display moved out of the applications list
 
 `applicationReads.ts` changes in one place: the derivation of `companyName` and `companyLabelKey` moved, unchanged, to `convex/utils/financierDisplay.ts`, so that `applications.list` and the showroom dashboard read one rule. The list serves the same fields; no permission, projection or money path changes. Previous postimage: 13798 bytes, sha256 fac1c6b1edb802db510c8226ec828737bda7e479343c8421a4f34b74860b947b. Renewed: 11092 bytes, sha256 2df58696cc5318afa4a1d7e674476e3ebc5ceb515b7082c2298caa6064ecd968, recomputed from the LF-normalized source. Independent certification is required on the exact renewed revision.
