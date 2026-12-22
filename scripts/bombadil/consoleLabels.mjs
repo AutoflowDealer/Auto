@@ -75,7 +75,8 @@ const sourceFiles = (root, resolveGit) =>
  * Every label with the files that use it, longest first. Any failure gives no
  * labels: a message is then classified without them.
  */
-export function readConsoleLabels(root, resolveGit = resolveTrustedGitExecutable) {  try {
+export function readConsoleLabels(root, resolveGit = resolveTrustedGitExecutable) {
+  try {
     root ??= repoRoot();
     const ts = createRequire(import.meta.url)("typescript");
     const labels = new Map();
