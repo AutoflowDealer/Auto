@@ -4,6 +4,7 @@
  * whose words could reach the customer.
  */
 import { extractSharedMobileNumber } from "../../../utils/socialMobile";
+import { calendarDayNumber } from "../expenseProposal";
 
 export const LEAD_INTENTS = [
   "greeting",
@@ -37,19 +38,6 @@ export interface LeadReading {
 const READING_KEYS: readonly (keyof LeadReading)[] = ["intents", "customerName", "phone", "preferredDate", "preferredTime"];
 const MAX_NAME_CHARS = 80;
 const MAX_DAYS_AHEAD = 60;
-const DAY_MS = 86_400_000;
-
-/**
- * A calendar date as UTC midnight, or null when the string is not a real date.
- * UTC on both ends, so no server time zone can move it to a neighbouring day.
- */
-export function calendarDate(value: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return null;
-  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  // Date.UTC rolls 30 February into March; the round trip catches it.
-  return date.toISOString().startsWith(value) ? date : null;
-}
 
 function isLeadIntent(value: unknown): value is LeadIntent {
   return typeof value === "string" && (LEAD_INTENTS as readonly string[]).includes(value);
@@ -70,10 +58,10 @@ function readPhone(value: unknown): string | null {
 
 function readDate(value: unknown, today: string): string | null {
   if (typeof value !== "string") return null;
-  const date = calendarDate(value);
-  const start = calendarDate(today);
-  if (!date || !start) return null;
-  const daysAhead = (date.getTime() - start.getTime()) / DAY_MS;
+  const day = calendarDayNumber(value);
+  const start = calendarDayNumber(today);
+  if (day === null || start === null) return null;
+  const daysAhead = day - start;
   return daysAhead >= 0 && daysAhead <= MAX_DAYS_AHEAD ? value : null;
 }
 

@@ -6,7 +6,8 @@
  */
 import type { Doc } from "../../../_generated/dataModel";
 import { MAX_DRAFT_BYTES, type DraftLocale } from "../draftAnswers";
-import { calendarDate, type LeadIntent, type LeadReading } from "./leadReading";
+import { calendarDayNumber } from "../expenseProposal";
+import type { LeadIntent, LeadReading } from "./leadReading";
 import { REPLY_SENTENCES, type ReplyKey } from "./replySentences";
 
 /** The vehicle fields a reply may use. No price field, so none can be quoted. */
@@ -118,8 +119,10 @@ function locationLine(dealership: LeadReplyInput["dealership"], locale: DraftLoc
 }
 
 function formatDay(date: string, locale: DraftLocale): string {
-  const parsed = calendarDate(date);
-  if (!parsed) throw new Error("A reading carries only validated dates");
+  const dayNumber = calendarDayNumber(date);
+  if (dayNumber === null) throw new Error("A reading carries only validated dates");
+  // UTC on both ends, so no server time zone can move it to a neighbouring day.
+  const parsed = new Date(dayNumber * 86_400_000);
   const weekday = WEEKDAYS[locale][parsed.getUTCDay()];
   const month = MONTHS[locale][parsed.getUTCMonth()];
   const separator = locale === "ar" ? "، " : ", ";
