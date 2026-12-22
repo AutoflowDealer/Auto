@@ -254,6 +254,14 @@ export function isSystemOwnerRole(role: RoleLike | null | undefined): boolean {
   return role.name === SYSTEM_OWNER_ROLE_NAME && holdsTheFrozenOwnerSet(role.permissions);
 }
 
+/** Whether the role is the system owner's, or holds at least one of `permissions`. */
+export function hasAnyPermission(
+  role: { permissions: string[]; isSystemOwnerRole?: boolean; name: string },
+  permissions: string[],
+): boolean {
+  return isSystemOwnerRole(role) || permissions.some((permission) => role.permissions.includes(permission));
+}
+
 /**
  * SCRUM-413 S413B-3: a row NAMED like the owner that does not qualify as one
  * (explicit `false`, or unflagged and short of the frozen set). Never promoted,

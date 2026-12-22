@@ -6,14 +6,14 @@
  */
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
-import { PERMISSIONS, isSystemOwnerRole, type Permission } from "../../utils/permissions";
+import { PERMISSIONS, hasAnyPermission } from "../../utils/permissions";
 import { outstandingRequiredDocuments } from "./statusRefusals";
 
 /** What this person holds, or `null` when no document command accepts them at all. */
 function papersPermissions(role: Doc<"roles">) {
-  const holds = (permission: Permission) => isSystemOwnerRole(role) || role.permissions.includes(permission);
-  const verify = holds(PERMISSIONS.VERIFY_FINANCE_DOCUMENTS);
-  return verify || holds(PERMISSIONS.CREATE_FINANCE_APPLICATION) ? { verify } : null;
+  const { CREATE_FINANCE_APPLICATION, VERIFY_FINANCE_DOCUMENTS } = PERMISSIONS;
+  if (!hasAnyPermission(role, [CREATE_FINANCE_APPLICATION, VERIFY_FINANCE_DOCUMENTS])) return null;
+  return { verify: hasAnyPermission(role, [VERIFY_FINANCE_DOCUMENTS]) };
 }
 
 async function readPapers(ctx: QueryCtx, app: Doc<"financeApplications">, { verify }: { verify: boolean }) {
@@ -44,17 +44,22 @@ export async function papersStepAnswer(ctx: QueryCtx, app: Doc<"financeApplicati
   const step = { action: "COMPLETE_PAPERS" as const };
   const wait = (waitingOn: "CUSTOMER" | "DOCUMENT_VERIFIER") =>
     ({ now: { ...step, kind: "WAIT" as const, waitingOn, since: null }, blockers: [] });
+  const unknown = (error: unknown) => {
+    console.error(error);
+    return { now: { ...step, kind: "UNKNOWN" as const }, blockers: [] };
+  };
   const permissions = papersPermissions(role);
   // Someone who can move no paper gets one fixed answer and nothing is evaluated for them.
   if (!permissions) return wait("CUSTOMER");
   try {
     const { papers, movable } = await readPapers(ctx, app, permissions);
     // The rail reads the quote without the commands' ownership check, so it can show a paper they do not ask for.
-    if (papers.length === 0) throw new Error("The rail shows a paper outstanding and the approval check finds none.");
+    if (papers.length === 0) {
+      return unknown(new Error("The rail shows a paper outstanding and the approval check finds none."));
+    }
     if (movable) return { now: { ...step, kind: "DO" as const }, blockers: [] };
     return wait(papers.every(({ doc }) => doc?.status === "UPLOADED") ? "DOCUMENT_VERIFIER" : "CUSTOMER");
   } catch (error) {
-    console.error(error);
-    return { now: { ...step, kind: "UNKNOWN" as const }, blockers: [] };
+    return unknown(error);
   }
 }

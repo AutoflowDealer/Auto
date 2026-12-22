@@ -12,6 +12,7 @@ import {
   handoverFitnessRefusals,
   handoverMoneyRefusals,
   isBeforeApproval,
+  otherAction,
   papersStepAnswer,
   readCockpitWorkflow,
   statusStepAnswer,
@@ -66,7 +67,7 @@ const decisionValidator = v.object({
   now: nowValidator,
   blockers: v.array(blocker),
   /** Other actions this person can take now. */
-  also: v.array(v.union(v.literal("REJECT"), v.literal("COMPLETE_PAPERS"))),
+  also: v.array(otherAction),
 });
 
 type Now = typeof nowValidator.type;

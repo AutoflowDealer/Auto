@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 one source for the other actions
+
+No behaviour change: `convex/domains/deal/index.ts` additionally exports the `otherAction` validator, which `dealPage.decision` uses for `also`. Previous postimage: 2797 bytes, sha256 ef0d0d0e31d4a588ad904b9847399d8a23040bf41084a13146d4c2e0f3355aed. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 the deal page answers the papers step
 
 `statusRefusals.ts`: the approval check's list of outstanding required papers is now the exported `outstandingRequiredDocuments`, shared with the deal page query; the check's reads, order and error are unchanged. `convex/domains/deal/index.ts` additionally exports `papersStepAnswer`. Previous postimages: statusRefusals.ts 11229 bytes, sha256 30b6665394cad29338397c9f9500fccb269180e7709ff4247f4d9b5349de6bb7; index.ts 2744 bytes, sha256 34b579552b98efc4535a6036a31d101c5129251be9c112ded0ca375d12687c7b. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
