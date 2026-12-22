@@ -70,12 +70,14 @@ function groupState(stages: DealStage[], keys: readonly DealStageKey[]): StepSta
   return group.some((stage) => stage.state === "CURRENT" || stage.state === "BLOCKED") ? "CURRENT" : "PENDING";
 }
 
-function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, stopped: boolean) {
+function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, dealMode: typeof mode.type, stopped: boolean) {
   const closed = app.status === "CLOSED" || app.finalizedSaleId !== undefined;
   const approval = groupState(stages, STEP_STAGES.APPROVAL);
-  // A car that was handed over was delivered, whatever paperwork a later cancellation leaves unneeded on the rail.
+  // On a deal that is over, a car that was handed over was delivered, whatever paperwork the rail leaves unneeded. On
+  // a live deal the rail decides, so paperwork required after the handover keeps the step current.
+  const over = dealMode === "STOPPED" || dealMode === "UNWINDING";
   const delivery: StepState =
-    app.vehicleHandoverAt === undefined ? groupState(stages, STEP_STAGES.DELIVERY) : "COMPLETE";
+    over && app.vehicleHandoverAt !== undefined ? "COMPLETE" : groupState(stages, STEP_STAGES.DELIVERY);
   const collection = groupState(stages, STEP_STAGES.COLLECTION);
   const readyToClose = approval === "COMPLETE" && delivery === "COMPLETE";
   const closing: StepState = closed ? "COMPLETE" : stopped ? "STOPPED" : readyToClose ? "CURRENT" : "PENDING";
@@ -124,6 +126,16 @@ async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: 
   return WAITING_ON[code];
 }
 
+/**
+ * Whether cash is owed cannot be worked out on a deal that can be a cash deal. A recorded mode other than `CASH`, or a
+ * financed sale plan, rules that out without reading anything.
+ */
+async function cashTermsUnanswered(ctx: QueryCtx, app: Doc<"financeApplications">) {
+  const recordedMode = app.quoteModeAtSubmission;
+  if ((recordedMode !== undefined && recordedMode !== "CASH") || app.financedSalePlanVersion !== undefined) return false;
+  return (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE";
+}
+
 async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, role: Doc<"roles">) {
   const step = { action: "HAND_OVER" as const, reason: null, since: null };
   // Someone who may not hand over gets one fixed answer and nothing is evaluated for them: a list of only the
@@ -135,7 +147,7 @@ async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, ro
   try {
     const blockers = await handoverRefusalCodes(ctx, app.orgId, app);
     // The command lets cash terms nobody can work out pass; remove this when its generator covers them (SCRUM-1214).
-    if (blockers.length === 0 && (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE") {
+    if (blockers.length === 0 && (await cashTermsUnanswered(ctx, app))) {
       const now: Now = { ...step, kind: "UNKNOWN", waitingOn: null };
       return { now, blockers };
     }
@@ -182,6 +194,6 @@ export const decision = query({
           now: { kind: "NOT_COVERED", action: null, reason: null, since: null, waitingOn: null } satisfies Now,
           blockers: [],
         };
-    return { mode: dealMode, journey: journeyOf(stages, app, stopped), ...answer };
+    return { mode: dealMode, journey: journeyOf(stages, app, dealMode, stopped), ...answer };
   },
 });

@@ -186,6 +186,20 @@ const undecidableCash = (break_: (d: Deal, app: Awaited<ReturnType<typeof appOf>
     await break_(d, await appOf(d));
     return d;
   };
+/** The row as written before the mode was recorded: inserted directly, not through any command. */
+async function withoutRecordedMode(d: Deal): Promise<Deal> {
+  const applicationId = await d.t.run(async (ctx) => {
+    const { _id, _creationTime, quoteModeAtSubmission: _mode, ...row } = (await ctx.db.get(d.applicationId))!;
+    await ctx.db.delete(_id);
+    return await ctx.db.insert("financeApplications", row);
+  });
+  return { ...d, applicationId };
+}
+const dropQuote = async (d: Deal) => {
+  const app = await appOf(d);
+  await d.t.run((ctx) => ctx.db.delete(app.quoteId));
+};
+
 /** No public command leaves these states today, so each is written directly. */
 const UNDECIDABLE: Fixture[] = [
   {
@@ -203,6 +217,14 @@ const UNDECIDABLE: Fixture[] = [
       const app = await appOf(d);
       // The deposit command refuses more than the price, so the price is lowered under the deposit instead.
       await d.t.run((ctx) => ctx.db.patch(app.quoteId, { vehiclePrice: 1_000 }));
+      return d;
+    },
+  },
+  {
+    name: "no recorded mode and no quote",
+    build: async (tag: string) => {
+      const d = await withoutRecordedMode(await approvedDeal(tag));
+      await dropQuote(d);
       return d;
     },
   },
@@ -266,16 +288,13 @@ const FIXTURES: Fixture[] = [
   },
   {
     name: "legacy row without a quote mode",
-    build: async (tag) => {
-      const d = await approvedDeal(tag);
-      // The row as written before the mode was recorded: inserted directly, not through any command.
-      const applicationId = await d.t.run(async (ctx) => {
-        const { _id, _creationTime, quoteModeAtSubmission: _mode, ...row } = (await ctx.db.get(d.applicationId))!;
-        await ctx.db.delete(_id);
-        return await ctx.db.insert("financeApplications", row);
-      });
-      return { ...d, applicationId };
-    },
+    build: async (tag) => withoutRecordedMode(await approvedDeal(tag)),
+    blockers: [],
+  },
+  {
+    // The recorded mode says it is not cash, so the missing quote leaves nothing unanswered.
+    name: "financed with the quote gone",
+    build: async (tag) => { const d = await approvedDeal(tag); await dropQuote(d); return d; },
     blockers: [],
   },
 ];
@@ -444,6 +463,32 @@ describe("mode, journey and failures", () => {
       idempotencyKey: "s1206q-unwind",
     });
     expect((await decide(deal))!).toMatchObject({ mode: "UNWINDING", now: { kind: "NOT_COVERED" } });
+  });
+
+  test("paperwork required after the handover keeps delivery current on an active deal", async () => {
+    const { s, deal } = await handedOverDeal("latepaper");
+    await s.t.run((ctx) => ctx.db.insert("companyDocumentRules", {
+      orgId: s.orgId, companyId: s.companyId, documentName: "Signed delivery note", isRequired: true,
+    }));
+    expect((await decide(deal))!.mode).toBe("ACTIVE");
+    expect(await states(deal)).toContain("DELIVERY:CURRENT");
+  });
+
+  test("a finished unwind leaves the car shown as delivered", async () => {
+    const { s, deal } = await disbursedDeal("unwound");
+    const unwindId = await s.owner.as.mutation(api.dealUnwind.startDealUnwind, {
+      orgId: s.orgId, applicationId: deal.applicationId, reason: "Customer returned the car.",
+      idempotencyKey: "s1206q-unwound",
+    });
+    await s.owner.as.mutation(api.dealUnwind.recordDealUnwindForwardReturn, {
+      orgId: s.orgId, unwindId, returnedAt: Date.now(), reference: "FC-RET-1", idempotencyKey: "s1206q-returned",
+    });
+    await s.owner.as.mutation(api.dealUnwind.finishDealUnwind, {
+      orgId: s.orgId, unwindId, method: "BANK_TRANSFER", refundedAt: Date.now(), bankReference: "TRF-1206",
+      creditNoteReference: "CN-1206", vehicleReturnedAt: Date.now(), vehicleReturnNote: "Returned to the lot.",
+      customerPaymentDisposition: "RETAIN_CREDIT", idempotencyKey: "s1206q-finished",
+    });
+    await stoppedButDelivered(deal);
   });
 
   test("a cancelled deal is stopped", async () => {

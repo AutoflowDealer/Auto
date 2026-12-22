@@ -85,8 +85,9 @@ Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is re
 - A failure to read the stages themselves fails the query, as `dealCockpit` does. The page's error boundary handles it.
 - Paperwork required after approval keeps the deal on the document step, so the query answers `NOT_COVERED` although the
   handover command would accept.
-- When the cash terms of a deal cannot be worked out, the handover command still accepts it. The query answers `UNKNOWN`,
-  which is stricter than the command, until the command's check covers it (SCRUM-1214).
+- When the cash terms cannot be worked out on a cash deal, or on a deal whose mode is unknown, the handover command still
+  accepts it. The query answers `UNKNOWN`, which is stricter than the command, until the command's check covers it
+  (SCRUM-1214).
 
 ## Delivery, one PR each
 
