@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -68,6 +69,26 @@ describe("the base entries named to the staging step", () => {
 
   it("names nothing for a commit git does not have", () => {
     expect(entries("0".repeat(40))).toBeNull();
+  });
+
+  it("still runs when the step starts it through a linked path", () => {
+    const holder = mkdtempSync(path.join(os.tmpdir(), "base-dependencies-link-"));
+    const link = path.join(holder, "linked");
+    // A junction needs no privilege on Windows; elsewhere the type is ignored.
+    symlinkSync(path.resolve(import.meta.dirname, ".."), link, "junction");
+    try {
+      const unknown = "0".repeat(40);
+      const result = spawnSync(process.execPath, [path.join(link, "intelligence/baseDependencyEntries.mjs")], {
+        encoding: "utf8",
+        env: { ...process.env, BASE_SHA: unknown, GITHUB_WORKFLOW_SHA: unknown, GITHUB_OUTPUT: path.join(holder, "output") },
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("the dependency comparison stays strict");
+    } finally {
+      // The link itself first, never what it points at.
+      rmSync(link, { force: true });
+      rmSync(holder, { recursive: true, force: true });
+    }
   });
 
   it("writes one output line, and none without a contained base", () => {

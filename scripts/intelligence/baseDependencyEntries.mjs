@@ -11,6 +11,7 @@ import { appendFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isAncestor, resolveGit, runGitText } from "../contractSkew/gitExecutable.mjs";
+import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 import { DEPENDENCY_SURFACE } from "./stageCandidateBackend.mjs";
 
 /** `<mode> blob <id>TAB<path>`, a regular non-executable file only. */
@@ -48,7 +49,6 @@ export function runBaseDependencyCli(env, repoRoot, stdout) {
   appendFileSync(env.GITHUB_OUTPUT ?? "", `base_dependencies=${JSON.stringify(found)}\n`);
 }
 
-const invoked = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-if (invoked && invoked === fileURLToPath(import.meta.url)) {
-  runBaseDependencyCli(process.env, path.resolve(path.dirname(invoked), "../.."), process.stdout);
+if (isRunDirectly(import.meta.url)) {
+  runBaseDependencyCli(process.env, path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."), process.stdout);
 }
