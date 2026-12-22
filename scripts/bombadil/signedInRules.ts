@@ -125,12 +125,17 @@ export function roleHolds(role: SignedInRole, permission: string): boolean {
  * What a role WITHOUT `permission` must never render on a deal screen. Each id
  * was checked against the component that renders it AND the server query that
  * serves it (SCRUM-1177):
+ * `present` means the element must not exist, `figure` that it must hold no
+ * <bdi>. `deal-net-profit` is the headline amount every deal page has
+ * (ProfitHeadline; a cash sale page has no overview, so it is its only net
+ * profit); `overview-net-profit` is the financed overview's row. The server
+ * serves a net profit only with ALL THREE permissions below.
  * - view:cost_price: `dealOverview.financedDealOverview` serves vehicleCostBasis
  *   and dealerPreparation only when canReadVehicleCost(role), so the cost basis
- *   and preparation sections are ABSENT without it; and
- *   deriveFinancedOverviewFigures returns profit `CostAccessRequired`, so the
- *   net profit row still exists but shows a dash, never a figure (`present`
- *   means the element must not exist, `figure` that it must hold no <bdi>).
+ *   and preparation sections are ABSENT without it; and both sales.ts
+ *   (`managementNetProfit`) and deriveFinancedOverviewFigures answer
+ *   `CostAccessRequired`: the headline has no figure and the overview row, which
+ *   still exists, shows a dash.
  * - view:finance: cockpitProjection.ts (and sales.ts for the cash cockpit) sets
  *   `canSeeMoney = isSystemOwnerRole(role) || VIEW_FINANCE` and serves
  *   `money: null` without it; dealOverview.financedDealOverview builds
@@ -139,9 +144,11 @@ export function roleHolds(role: SignedInRole, permission: string): boolean {
  *   without view:finance renders NONE of the overview figures (sale price, costs,
  *   customer paid, net profit...). signedInRules.test.ts pins the gate text.
  * - view:commissions: DealCommissionsRow returns null without it and
- *   `dealCommissions.forSale` requires it. UNEXERCISED today: the only role
- *   without view:commissions (RECEPTION) holds no view:sales and cannot open a
- *   deal. Kept so the rule bites the day a role with view:sales lacks it.
+ *   `dealCommissions.forSale` requires it; loadProfitCommissions answers
+ *   `CommissionAccessRequired`, which withholds the net profit. UNEXERCISED
+ *   today: the only role without view:commissions (RECEPTION) holds no
+ *   view:sales and cannot open a deal. Kept so the rule bites the day a role
+ *   with view:sales lacks it.
  */
 export const MONEY_RULES: readonly {
   permission: string;
@@ -156,7 +163,7 @@ export const MONEY_RULES: readonly {
       "deal-preparation",
       "deal-preparation-total",
     ],
-    figure: ["overview-net-profit"],
+    figure: ["deal-net-profit", "overview-net-profit"],
   },
   {
     permission: "view:finance",
@@ -168,12 +175,12 @@ export const MONEY_RULES: readonly {
       "overview-customer-paid",
       "overview-known-committed",
     ],
-    figure: ["overview-net-profit"],
+    figure: ["deal-net-profit", "overview-net-profit"],
   },
   {
     permission: "view:commissions",
     present: ["deal-commissions-row"],
-    figure: [],
+    figure: ["deal-net-profit"],
   },
 ];
 
@@ -222,7 +229,7 @@ export function forbiddenMoney(
 export type DealFacts = {
   /** The deal cockpit header rendered: the workspace loaded (not a loader or a not-found page). */
   loaded: boolean;
-  /** `overview-net-profit` rows holding a figure (a <bdi>). */
+  /** `deal-net-profit` headlines holding a figure (a <bdi>). */
   netProfitFigures: number;
 };
 
@@ -231,14 +238,15 @@ export function readDealFacts(document: CountQuery): DealFacts {
   return {
     loaded: document.querySelectorAll('[data-testid="deal-header"]').length > 0,
     netProfitFigures: document.querySelectorAll(
-      '[data-testid="overview-net-profit"] bdi',
+      '[data-testid="deal-net-profit"] bdi',
     ).length,
   };
 }
 
 /**
  * Roles that must show a net profit FIGURE on a loaded deal: those holding both
- * view:finance (the overview exists) and view:cost_price (it is not a dash).
+ * view:finance (the server serves the money) and view:cost_price (it serves the
+ * profit). The server also needs view:commissions, which every such role holds.
  */
 export function expectsNetProfitFigure(role: SignedInRole): boolean {
   return roleHolds(role, "view:finance") && roleHolds(role, "view:cost_price");
@@ -257,6 +265,16 @@ export function routeOf(pathname: string, orgId: string): string | null {
     if (matches && (best === null || route.length > best.length)) best = route;
   }
   return best;
+}
+
+/**
+ * The audited route `pathname` IS, or null for a sub-page of one. A denial or a
+ * visit on sales/<id> says nothing of the sales screen itself.
+ */
+export function exactRouteOf(pathname: string, orgId: string): string | null {
+  const route = routeOf(pathname, orgId);
+  const rest = pathname.split(/[?#]/)[0]?.split("/").filter((s) => s !== "").slice(1);
+  return rest?.join("/") === route ? route : null;
 }
 
 function isAuditRoute(route: string): route is ScreenAuditRoute {
@@ -403,7 +421,17 @@ export interface SignedInEntry {
   path: string;
   /** A deliberately denied route: the run proves the guard shows the denial. */
   probe: boolean;
+  /** One of the two seeded deals: the run must see this exact page loaded. */
+  deal?: boolean;
 }
+
+/** The deal pages the seed made (scripts/e2eDealSeed.mjs). */
+export interface DealPages {
+  cash: string;
+  financed: string;
+}
+
+export const DEAL_KINDS = ["cash", "financed"] as const;
 
 const ENTRY_ROUTES = [
   "dashboard",
@@ -425,15 +453,26 @@ const PROBE_ROUTES = [
 const MAX_PROBES = 2;
 
 /**
- * Where each run of a role starts: the routes in ENTRY_ROUTES it may open (one
- * per destination, so a redirect is not explored twice), then up to two routes
- * it may NOT open, to prove the guard.
+ * Where each run of a role starts. A role that may open deals starts on the two
+ * seeded ones, so the money rules see them before anything has been clicked.
+ * Then the routes in ENTRY_ROUTES it may open (one per destination, so a redirect
+ * is not explored twice), then up to two routes it may NOT open, to prove the
+ * guard.
  */
 export function entryPointsFor(
   role: SignedInRole,
   orgId: string,
+  deals?: DealPages,
 ): SignedInEntry[] {
-  const entries: SignedInEntry[] = [];
+  const entries: SignedInEntry[] =
+    deals && roleMayOpen(role, "deals")
+      ? DEAL_KINDS.map((kind) => ({
+          slug: `deal-${kind}`,
+          path: deals[kind],
+          probe: false,
+          deal: true,
+        }))
+      : [];
   const seen = new Set<string>();
   for (const route of ENTRY_ROUTES) {
     if (!roleMayOpen(role, route) || !isAuditRoute(route)) continue;

@@ -6,6 +6,7 @@ import {
   debuggerRefusal,
   decideSignedInVerdict as decideUntyped,
   parseAttestation,
+  parseDeals,
   parseSeatClerkId,
   redactSensitive,
 } from "./signedInVerdict.mjs";
@@ -40,6 +41,20 @@ const entry = (slug: string, p: string, extra: Record<string, unknown> = {}) => 
   deniedStates: 0,
   ...extra,
 });
+const DEAL_PAGES = {
+  cash: `/${ORG}/sales/cash1/deal`,
+  financed: `/${ORG}/sales/s2/deal`,
+};
+/** A seeded deal's own entry. It adds nothing to the run totals the older tests count. */
+const dealEntry = (kind: "cash" | "financed") =>
+  entry(`deal-${kind}`, DEAL_PAGES[kind], {
+    deal: true,
+    dealWorkspaceStates: 0,
+    dealLoadedStates: 0,
+    netProfitFigureStates: 0,
+    ownLoadedStates: 3,
+    ownNetProfitStates: 3,
+  });
 const healthy = (role: string, paths: string[]) => ({
   role,
   orgId: ORG,
@@ -47,7 +62,10 @@ const healthy = (role: string, paths: string[]) => ({
   arch: "x64",
   hostname: "localhost",
   healthStatus: 200,
-  entries: paths.map((p, i) => entry(`e${i}`, `/${ORG}/${p}`)),
+  entries: [
+    ...paths.map((p, i) => entry(`e${i}`, `/${ORG}/${p}`)),
+    ...(role === "RECEPTION" ? [] : [dealEntry("cash"), dealEntry("financed")]),
+  ],
 });
 
 describe("decideSignedInVerdict", () => {
@@ -55,7 +73,8 @@ describe("decideSignedInVerdict", () => {
     const v = decide(healthy("OWNER", ["deals", "accounting"]));
     expect(v.verdict).toBe("PASS");
     expect(v.role).toBe("OWNER");
-    expect(v.reachedRoutes).toEqual(["accounting", "deals"]);
+    // The two seeded deal pages are reached routes too.
+    expect(v.reachedRoutes).toEqual(["accounting", "deals", "sales"]);
     expect(v.reason).toContain("loaded deal workspace states 10");
   });
 
@@ -139,7 +158,7 @@ describe("decideSignedInVerdict", () => {
     const input = healthy("MANAGER", ["deals"]);
     input.entries = input.entries.map((e) => ({
       ...e,
-      dealWorkspaceStates: 30,
+      dealWorkspaceStates: 10,
       dealLoadedStates: 0,
       netProfitFigureStates: 0,
     }));
@@ -449,5 +468,96 @@ describe("parseSeatClerkId", () => {
     for (const bad of ["", "{", "{}", '{"approverClerkUserId":"x y"}', '{"approverClerkUserId":5}']) {
       expect(parseSeatClerkId(bad), bad).toHaveProperty("error");
     }
+  });
+});
+
+// SCRUM-1178: each seeded deal must have been seen on its own page.
+describe("the seeded deal entries", () => {
+  const changed = (role: string, paths: string[], kind: "cash" | "financed", extra: Record<string, unknown>) => {
+    const input = healthy(role, paths);
+    input.entries = input.entries.map((e) => (e.slug === `deal-${kind}` ? { ...e, ...extra } : e));
+    return decide(input);
+  };
+
+  it.each(["cash", "financed"] as const)("is CANNOT_RUN when the %s deal page was never seen loaded", (kind) => {
+    const v = changed("MANAGER", ["deals"], kind, { ownLoadedStates: 0, dealLoadedStates: 9 });
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.problems).toEqual([`deal-${kind}: its deal page was never seen loaded`]);
+  });
+
+  it.each(["cash", "financed"] as const)("requires the net profit figure on the %s deal for a finance role", (kind) => {
+    const v = changed("OWNER", ["deals", "accounting"], kind, { ownNetProfitStates: 0 });
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.problems).toEqual([`deal-${kind}: its deal page never showed a net profit figure`]);
+    expect(changed("MANAGER", ["deals"], kind, { ownNetProfitStates: 0 }).verdict).toBe("PASS");
+  });
+
+  it("is CANNOT_RUN when a role that may open deals ran without a deal entry", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries = input.entries.filter((e) => e.slug !== "deal-financed");
+    const v = decide(input);
+    expect(v.verdict).toBe("CANNOT_RUN");
+    expect(v.reason).toContain("deal-financed: its deal page was never seen loaded");
+  });
+
+  it("does not let a deal entry alone satisfy the screens a role must reach", () => {
+    const input = healthy("SALES", ["leads"]);
+    expect(decide(input).reason).toContain("required screen never reached: sales or deals");
+  });
+
+  it("no longer says the bootstrap seeds no deal", () => {
+    const input = healthy("MANAGER", ["deals"]);
+    input.entries = input.entries.map((e) => ({ ...e, dealLoadedStates: 0, ownLoadedStates: 0 }));
+    const v = decide(input);
+    expect(v.reason).toContain("no loaded deal workspace was seen");
+    expect(v.reason).not.toContain("seeds no deal");
+  });
+
+  it("does not credit a probe that only stayed on a sub-page of its denied route", () => {
+    const input = healthy("SALES", ["sales"]);
+    input.entries.push(
+      entry("denied-accounting", `/${ORG}/accounting`, {
+        probe: true,
+        deniedStates: 3,
+        paths: [`/${ORG}/accounting/journal`],
+      }),
+    );
+    expect(decide(input).reason).toContain("denied-accounting: the probe never stayed");
+  });
+});
+
+describe("parseDeals", () => {
+  const cash = { saleId: "cash1", path: DEAL_PAGES.cash };
+  const file = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ orgId: ORG, cash, financed: { saleId: "s2", path: DEAL_PAGES.financed }, ...over });
+  const cashAt = (saleId: unknown, path: unknown) => file({ cash: { saleId, path } });
+
+  it("returns the two deal pages of the attested organisation", () => {
+    expect(parseDeals(file(), ORG)).toEqual(DEAL_PAGES);
+  });
+
+  it.each([
+    ["no JSON", "nope"],
+    ["null", "null"],
+    ["another organisation", file({ orgId: "other" })],
+    ["no financed deal", file({ financed: undefined })],
+    ["a non-string path", cashAt("cash1", 5)],
+    ["a full address", cashAt("a", `http://evil.test/${ORG}/sales/a/deal`)],
+    ["a protocol-relative address", cashAt("a", `//${ORG}/sales/a/deal`)],
+    ["a trailing slash", cashAt("cash1", `${DEAL_PAGES.cash}/`)],
+    ["a query", cashAt("cash1", `${DEAL_PAGES.cash}?__session=x`)],
+    ["a dot segment", cashAt("..", `/${ORG}/sales/../deal`)],
+    ["a list page", cashAt("cash1", `/${ORG}/sales`)],
+    ["another organisation's page", cashAt("a", "/other/sales/a/deal")],
+    ["an application page", cashAt("a", `/${ORG}/applications/a/deal`)],
+    ["a page of another sale than its own", cashAt("cash1", `/${ORG}/sales/other/deal`)],
+    ["no sale id", file({ cash: { path: DEAL_PAGES.cash } })],
+    ["a sale id that is not a string", cashAt(["cash1"], DEAL_PAGES.cash)],
+    ["a sale id with a slash", cashAt("a/b", `/${ORG}/sales/a/b/deal`)],
+    ["one sale for both deals", file({ financed: cash })],
+  ])("refuses %s, without repeating the file", (_name, text) => {
+    const parsed = parseDeals(text, ORG);
+    expect(parsed).toHaveProperty("error");
+    expect(JSON.stringify(parsed)).not.toMatch(/evil|__session|other\//);
   });
 });

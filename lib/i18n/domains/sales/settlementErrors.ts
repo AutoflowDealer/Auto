@@ -112,6 +112,10 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This cheque has already been returned, so it cannot be returned again. Nothing has been changed.",
     "سبق تسجيل هذا الشيك كمرتجع، لذلك لا يمكن إرجاعه مرة أخرى. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_DUPLICATE_BANK_NUMBER: [
+    "A cheque with this bank and number already exists.",
+    "يوجد شيك مسجَّل بهذا البنك وهذا الرقم.",
+  ],
   ServerError_CHEQUE_NOT_RETURNABLE: [
     "This cheque can no longer be returned. Nothing has been changed.",
     "لا يمكن إرجاع هذا الشيك بعد الآن. لم يتم تغيير أي شيء.",

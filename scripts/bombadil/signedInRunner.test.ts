@@ -72,7 +72,7 @@ describe("renderWrapper and parseSignedInArgs", () => {
     const o = parseSignedInArgs(["--role", "SALES", "--attestation", "a.json"], {});
     expect(o.role).toBe("SALES");
     expect(o.baseUrl).toBe(BASE);
-    expect(o.timeLimit).toBe("6m");
+    expect(o.timeLimit).toBe("8m");
     expect(o.debuggerPort).toBe("9222");
     expect(() => parseSignedInArgs(["--allow-url", "*://*/*"], {})).toThrow(/unknown/);
     expect(() => parseSignedInArgs(["--cookie", "a=b"], {})).toThrow(/unknown/);
@@ -163,6 +163,16 @@ const stateLine = (
       ],
     },
   });
+const DEALS = {
+  cash: `/${ORG}/sales/cash1/deal`,
+  // The seed finalizes the financed deal, so its page is the sale's page.
+  financed: `/${ORG}/sales/s2/deal`,
+};
+const dealsFile = JSON.stringify({
+  orgId: ORG,
+  cash: { saleId: "cash1", path: DEALS.cash },
+  financed: { applicationId: "fin1", saleId: "s2", path: DEALS.financed },
+});
 const READY = { debuggerUrl: "http://127.0.0.1:9222", orgId: ORG, clerkUserId: SEAT_ID };
 
 describe("deniedPaths", () => {
@@ -183,6 +193,8 @@ function rig(plan: {
     ready?: { debuggerUrl: string; orgId: string; clerkUserId?: string };
   };
   clerkId?: string;
+  /** The deals file; null means it does not exist. */
+  deals?: string | null;
   timeout?: boolean;
   navigateFails?: boolean;
   dump?: (slug: string) => string;
@@ -214,8 +226,11 @@ function rig(plan: {
       written[path.basename(file)] = text;
     },
     log: () => undefined,
-    read: (file: string) =>
-      file.endsWith("clerk.json") ? (plan.clerkId ?? clerkIdFile) : (plan.attestation ?? attestation),
+    read: (file: string) => {
+      if (file.endsWith("clerk.json")) return plan.clerkId ?? clerkIdFile;
+      if (file.endsWith("deals.json")) return plan.deals === null ? undefined : (plan.deals ?? dealsFile);
+      return plan.attestation ?? attestation;
+    },
     navigate: async (_dbg: string, url: string) => {
       events.push(`navigate:${url}`);
       if (plan.navigateFails) throw new Error("no page");
@@ -233,10 +248,16 @@ const run = (argv: string[], deps: unknown, platform = "linux") =>
   ) as Promise<{ result: Verdict; exitCode: number }>;
 const ARGS = [
   "--role", "SALES", "--attestation", "seat.json",
-  "--seat-clerk-id", "clerk.json", "--out-dir", "out",
+  "--seat-clerk-id", "clerk.json", "--out-dir", "out", "--deals", "deals.json",
 ];
 /** Every state sits on a SALES-reachable page, 40 per entry. */
 const goodDump = (slug: string) => {
+  if (slug === "deal-cash" || slug === "deal-financed") {
+    const page = `${BASE}${DEALS[slug === "deal-cash" ? "cash" : "financed"]}`;
+    return Array.from({ length: 40 }, () =>
+      stateLine(page, [], false, { loaded: true, netProfitFigures: 0 }),
+    ).join("\n");
+  }
   const probe = slug.startsWith("denied-");
   const target = probe
     ? `${BASE}/${ORG}/${slug.slice(7)}`
@@ -277,7 +298,12 @@ describe("runSignedIn", () => {
       expect(args.at(-1)).toMatch(/spec[\\/]spec\.ts$/);
     }
     // The page is opened before each exploration, and the browser is stopped last.
-    expect(r.events[0]).toBe(`navigate:${BASE}/${ORG}/dashboard`);
+    // The two seeded deals come first, before the explorer has clicked anything.
+    expect(r.events.slice(0, 3)).toEqual([
+      `navigate:${BASE}${DEALS.cash}`,
+      `navigate:${BASE}${DEALS.financed}`,
+      `navigate:${BASE}/${ORG}/dashboard`,
+    ]);
     expect(r.events.at(-1)).toBe("stop");
     expect(r.written["verdict.json"]).toContain('"PASS"');
     expect(r.written["config.ts"]).toContain('"role":"SALES"');
@@ -446,7 +472,8 @@ describe("runSignedIn", () => {
     const { result } = await run(ARGS, r.deps);
     expect(result.verdict).toBe("CANNOT_RUN");
     expect(result.reason).toContain("only 0 states explored");
-    expect(JSON.parse(r.written["verdict.json"]).entries[0].paths).toEqual([]);
+    // Entry 2 is the first screen after the two seeded deals.
+    expect(JSON.parse(r.written["verdict.json"]).entries[2].paths).toEqual([]);
   });
 
   it("records where the denial heading was seen", async () => {
@@ -471,6 +498,98 @@ describe("runSignedIn", () => {
     expect(published).toContain("could not open the entry page");
     expect(published).not.toContain("person@");
     expect(published).not.toContain("opaque12345");
+  });
+});
+
+// SCRUM-1178: the explorer starts on the seeded deals and must really see them.
+describe("runSignedIn on the seeded deals", () => {
+  const receptionAttestation = JSON.stringify({ orgId: ORG, approver: { roleName: "RECEPTION" } });
+  const RECEPTION_ARGS = ["--role", "RECEPTION", ...ARGS.slice(2)];
+  const withDeals = (over: Record<string, unknown>) =>
+    JSON.stringify({ ...JSON.parse(dealsFile), ...over });
+
+  it.each<[string, string | null, string]>([
+    ["missing", null, "missing or not valid JSON"],
+    ["not JSON", "{", "missing or not valid JSON"],
+    ["of another organisation", withDeals({ orgId: "other" }), "another organisation"],
+    ["without the cash deal", withDeals({ cash: undefined }), "cash deal"],
+    ["with a foreign deal page", withDeals({ financed: { path: "/other/applications/f/deal" } }), "financed deal"],
+    ["with the financed deal under applications", withDeals({ financed: { saleId: "s2", path: `/${ORG}/applications/fin1/deal` } }), "financed deal"],
+    ["with a cash path naming another sale", withDeals({ cash: { saleId: "cash1", path: DEALS.financed } }), "cash deal"],
+    ["with one sale for both deals", withDeals({ financed: { saleId: "cash1", path: DEALS.cash } }), "one sale for both"],
+  ])("is CANNOT_RUN for every role when the deals file is %s", async (_name, deals, reason) => {
+    const roles: [string[], Parameters<typeof rig>[0]][] = [
+      [ARGS, {}],
+      [RECEPTION_ARGS, { attestation: receptionAttestation }],
+    ];
+    for (const [argv, plan] of roles) {
+      const r = rig({ ...plan, deals, dump: goodDump });
+      const { result, exitCode } = await run(argv, r.deps);
+      expect(result.verdict).toBe("CANNOT_RUN");
+      expect(result.reason).toContain(reason);
+      expect(exitCode).toBe(1);
+      expect(r.spawned).toEqual([]);
+    }
+  });
+
+  it("is CANNOT_RUN without --deals", async () => {
+    const r = rig({ dump: goodDump });
+    const { result } = await run(ARGS.slice(0, -2), r.deps);
+    expect(result.verdict).toBe("CANNOT_RUN");
+    expect(result.reason).toContain("--deals");
+    expect(r.spawned).toEqual([]);
+  });
+
+  it("is CANNOT_RUN, naming the entry, when one deal page only ever showed the other deal", async () => {
+    const r = rig({ dump: (slug) => goodDump(slug === "deal-financed" ? "deal-cash" : slug) });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("CANNOT_RUN");
+    expect(result.reason).toContain("deal-financed: its deal page was never seen loaded");
+    expect(result.reason).not.toContain("deal-cash:");
+  });
+
+  // What the product does with a finalized application: a loader on the application
+  // URL (DealCockpitRouting.test.tsx), then the sale URL with the loaded deal.
+  const loader = Array.from({ length: 40 }, () =>
+    stateLine(`${BASE}/${ORG}/applications/fin1/deal`, [], false, { loaded: false, netProfitFigures: 0 }),
+  ).join("\n");
+
+  it("counts the sale page the application URL redirects to as the financed deal", async () => {
+    const r = rig({
+      dump: (slug) => (slug === "deal-financed" ? `${loader}\n${goodDump(slug)}` : goodDump(slug)),
+    });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("PASS");
+  });
+
+  it("does not count the loader on the application URL as the financed deal", async () => {
+    const r = rig({ dump: (slug) => (slug === "deal-financed" ? loader : goodDump(slug)) });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("CANNOT_RUN");
+    expect(result.reason).toContain("deal-financed: its deal page was never seen loaded");
+  });
+
+  it("gives RECEPTION no deal entry", async () => {
+    const r = rig({ attestation: receptionAttestation, dump: goodDump });
+    await run(RECEPTION_ARGS, r.deps);
+    expect(r.events.length).toBeGreaterThan(1);
+    expect(r.events.filter((event) => event.endsWith("/deal"))).toEqual([]);
+    expect(r.written["verdict.json"]).not.toContain('"deal-');
+  });
+
+  it("does not take a denial on a sub-page as the denial of the probed screen", async () => {
+    const r = rig({
+      dump: (slug) =>
+        slug === "denied-payroll"
+          ? [
+              ...Array.from({ length: 40 }, () => stateLine(`${BASE}/${ORG}/payroll`)),
+              stateLine(`${BASE}/${ORG}/payroll/run1`, [], true),
+            ].join("\n")
+          : goodDump(slug),
+    });
+    const { result } = await run(ARGS, r.deps);
+    expect(result.verdict).toBe("CANNOT_RUN");
+    expect(result.reason).toContain("denied-payroll: the denial heading was never seen");
   });
 });
 

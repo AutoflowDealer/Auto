@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createVehicleForRehearsal } from "./accountingRehearsalCases.mjs";
-import { main, type seedE2EDeals } from "./e2eDealSeed.mjs";
+import { main, seedE2EDeals } from "./e2eDealSeed.mjs";
 
 /** SCRUM-1178: the command line entry. Every outside effect is injected; nothing here reaches a network. */
 const ENV = {
@@ -99,6 +99,8 @@ describe("refuses before any lookup, token or write", () => {
     }, ["--out", "s.json"], "only against the runner-local backend"],
     ["another local address", { ...ENV, NEXT_PUBLIC_CONVEX_URL: "http://127.0.0.1:9999" }, ["--out", "s.json"],
       "The environment check failed."],
+    ["without two variables", { ...ENV, CLERK_SECRET_KEY: undefined, E2E_APPROVER_USER: "  " }, ["--out", "s.json"],
+      "The environment check failed: missing CLERK_SECRET_KEY, E2E_APPROVER_USER."],
   ])("%s", async (_label, env, argv, message) => {
     const run = harness({ argv });
     await expect(main(env, run.deps)).rejects.toThrow(message);
@@ -249,7 +251,60 @@ describe("what a failure prints, in job logs that are public", () => {
     const run = harness();
     const env = { ...ENV, E2E_LOGIN_USER: "canary-person@canary-domain.example" };
     const error = await capture(run.logged)(main(env, { ...run.deps, resolveId: undefined }));
-    expect(error.message).toBe("The identity lookup failed (HTTP 401).");
+    expect(error.message).toBe("The identity lookup of the primary seat failed (HTTP 401).");
+  });
+
+  test("an identity lookup refusal for the approver names that seat", async () => {
+    const run = harness();
+    const resolveId = async (email: string) => {
+      if (email === ENV.E2E_APPROVER_USER) throw new Error(`Clerk rejected the user lookup for ${LEAK} (HTTP 403).`);
+      return "user_primary";
+    };
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, resolveId }));
+    expect(error.message).toBe("The identity lookup of the approver seat failed (HTTP 403).");
+  });
+
+  test.each<[number, string, string]>([
+    [500, JSON.stringify({ status: "error", errorMessage: "boom (HTTP 418)" }), " (HTTP 500)"],
+    [502, "<html>(HTTP 418)</html>", " (HTTP 502)"],
+    [200, JSON.stringify({ status: "error", errorMessage: "boom (HTTP 418)" }), ""],
+  ])("a product command answered %s reports that status, not digits from its body", async (status, body, shown) => {
+    const run = harness();
+    const fetchImpl = (async () => new Response(body, { status })) as typeof fetch;
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, fetchImpl }));
+    expect(error.message).toBe(`The product command organizations:listMine failed${shown}.`);
+  });
+
+  test("a rate-limited attempt's status is not reported for a later attempt that got no response", async () => {
+    let attempts = 0;
+    const fetchImpl = (async () => {
+      if (attempts++ > 0) throw new TypeError("fetch failed: canary-target");
+      return new Response(JSON.stringify({ status: "error", errorMessage: "Rate limit exceeded. Try again in 1s" }), { status: 429 });
+    }) as typeof fetch;
+    const run = harness();
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, fetchImpl }));
+    expect(attempts).toBe(2);
+    expect(error.message).toBe("The product command organizations:listMine failed.");
+  });
+
+  test("a token request that gets no response reports no status", async () => {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      if (calls++ > 0) throw new TypeError("fetch failed: canary-target");
+      return new Response('{"id":"sess_abcdefgh12345678"}');
+    }) as typeof fetch;
+    const run = harness();
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, mintToken: undefined, fetchImpl }));
+    expect(error.message).toBe("The token mint failed.");
+  });
+
+  test("an identity lookup error that only quotes the server reports no status", async () => {
+    const run = harness();
+    const resolveId = async () => {
+      throw new SyntaxError('Unexpected token, "canary-token (HTTP 418)" is not valid JSON');
+    };
+    const error = await capture(run.logged)(main(ENV, { ...run.deps, resolveId }));
+    expect(error.message).toBe("The identity lookup of the primary seat failed.");
   });
 
   test.each<[string, number]>([["the session", 0], ["the token", 1]])(
@@ -295,16 +350,30 @@ describe("what a failure prints, in job logs that are public", () => {
     expect(error.message).toBe("organizations of an E2E seat: not exactly the asserted organization");
   });
 
-  test.each<[string, Record<string, string | undefined>]>([
+  test.each<[string, Record<string, string | undefined>, string]>([
     ["a cloud target", {
       CONVEX_SELF_HOSTED_URL: undefined, CONVEX_SELF_HOSTED_ADMIN_KEY: undefined, CONVEX_DEPLOY_KEY: "preview:team:project|abc",
       CONVEX_PREVIEW_NAME: "pr-1", NEXT_PUBLIC_CONVEX_URL: "https://canary-target.example.com",
-    }],
-    ["a local target", { CONVEX_SELF_HOSTED_URL: "http://canary-target.example.com" }],
-  ])("a refused environment does not print %s", async (_label, overrides) => {
+    }, ": missing CONVEX_SELF_HOSTED_URL, CONVEX_SELF_HOSTED_ADMIN_KEY"],
+    ["a local target", { CONVEX_SELF_HOSTED_URL: "http://canary-target.example.com" }, ""],
+  ])("a refused environment does not print %s", async (_label, overrides, names) => {
     const run = harness();
     const error = await capture(run.logged)(main({ ...ENV, ...overrides }, run.deps));
-    expect(error.message).toBe("The environment check failed.");
+    expect(error.message).toBe(`The environment check failed${names}.`);
+  });
+
+  test("a seat's organization list that is not an array is refused", async () => {
+    const run = harness({ orgsFor: () => ({ length: 1, 0: { _id: "org-1" } }) });
+    const error = await capture(run.logged)(main(ENV, run.deps));
+    expect(error.message).toBe("organizations of an E2E seat: not exactly the asserted organization");
+    expect(run.steps).not.toContain("seed");
+  });
+
+  test("an unexpected currency is not printed", async () => {
+    const run = harness();
+    const primary = (async () => ({ currency: "canary-token" })) as Parameters<typeof seedE2EDeals>[0]["primary"];
+    const error = await capture(run.logged)(seedE2EDeals({ primary, approver: primary, orgId: "org-1", now: () => 0 }));
+    expect(error.message).toBe("organization currency is not JOD");
   });
 
   test("the real process prints a fixed text for an error that is not the seed's own", async () => {
