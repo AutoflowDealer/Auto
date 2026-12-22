@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
+import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { AgingStockData, PaymentsData, QuietLeadsData, Read, SoldCarsData, WaitingDealsData } from "./types";
@@ -7,6 +8,22 @@ import { refreshKeyDay } from "./useShowroomClock";
 
 type DatedName = "sold" | "leads" | "stock";
 type ReadName = DatedName | "waiting" | "payments";
+type Tries = Readonly<Partial<Record<ReadName, string>>>;
+/** A read whose subscription is dropped for now, with the failure that started it when it was an automatic try. */
+type Pause = Readonly<{ name: ReadName; failure?: Error }>;
+
+/** How long a failed read waits before it is asked again by itself, once. */
+const AUTO_RETRY_MS = 2000;
+/** The names the boundary reports each failed read under (see ReadFailure). */
+const WIDGETS: Readonly<Record<ReadName, string>> = {
+  sold: "dashboard-sold-cars",
+  waiting: "dashboard-waiting-deals",
+  leads: "dashboard-quiet-leads",
+  stock: "dashboard-aging-stock",
+  payments: "dashboard-customer-payments",
+};
+const READ_NAMES = Object.keys(WIDGETS) as ReadName[];
+
 export type ShowroomAccess = Readonly<{ sales: boolean; leads: boolean; vehicles: boolean; finance: boolean }>;
 
 /** The three reads that take a refresh key, asked again whenever it changes. */
@@ -23,6 +40,10 @@ const dated = (name: DatedName, refreshKey: number) => `${name}:${refreshKey}`;
  * A new `refreshKey` makes the server look at its calendar again. Until every
  * answer for it has arrived the previous subscriptions stay open and on screen,
  * so the page rolls over without flashing its skeleton.
+ *
+ * A read that fails is reported and asked again once by itself. It counts as
+ * loading until that second answer; only a second failure is shown. An answer or
+ * a new key gives the automatic try back, so a lasting error never loops.
  */
 export function useShowroomReads(
   orgId: Id<"organizations">,
@@ -30,22 +51,39 @@ export function useShowroomReads(
   { refreshKey, paymentsKey }: Readonly<{ refreshKey: number; paymentsKey: number }>,
 ) {
   const { sales, leads, vehicles, finance } = access;
-  const [paused, setPaused] = useState<readonly ReadName[]>([]);
+  const [paused, setPaused] = useState<readonly Pause[]>([]);
+  const timers = useRef(new Map<Pause, ReturnType<typeof setTimeout>>());
   const [settledKey, setSettledKey] = useState(refreshKey);
   /** The key payments were last asked for under. */
   const [askedKey, setAskedKey] = useState(paymentsKey);
   const [heldPayments, setHeldPayments] = useState<{ orgId: string; key: number; data: PaymentsData } | null>(null);
+  /** The key under which each read has used its one automatic try. */
+  const [tried, setTried] = useState<Tries>({});
   // Convex keeps a result while anything subscribes to it, so a read is asked
-  // again by dropping its subscription for one turn.
-  const askAgain = (name: ReadName) => setPaused((names) => [...names, name]);
+  // again by dropping its subscription: for one turn, or for a while after a failure.
+  const askAgain = (name: ReadName, failure?: Error) => setPaused((pauses) => [...pauses, { name, failure }]);
   useEffect(() => {
-    if (paused.length === 0) return;
-    const timer = setTimeout(() => setPaused([]), 0);
-    return () => clearTimeout(timer);
+    for (const pause of paused) {
+      if (timers.current.has(pause)) continue;
+      if (pause.failure) reportWidgetError(WIDGETS[pause.name], pause.failure);
+      const resume = () => {
+        timers.current.delete(pause);
+        setPaused((pauses) => pauses.filter((other) => other !== pause));
+      };
+      timers.current.set(pause, setTimeout(resume, pause.failure ? AUTO_RETRY_MS : 0));
+    }
   }, [paused]);
+  useEffect(() => {
+    const running = timers.current;
+    return () => {
+      running.forEach((timer) => clearTimeout(timer));
+      running.clear();
+    };
+  }, []);
+  const isPaused = (name: ReadName) => paused.some((pause) => pause.name === name);
   const queries = useMemo((): RequestForQueries => {
     const requests: RequestForQueries = {};
-    const asks = (name: ReadName, allowed: boolean) => allowed && !paused.includes(name);
+    const asks = (name: ReadName, allowed: boolean) => allowed && !paused.some((pause) => pause.name === name);
     if (asks("waiting", sales)) requests.waiting = { query: api.dashboardShowroom.waitingDeals, args: { orgId } };
     if (asks("payments", finance)) requests.payments = { query: api.dashboard.todayForRole, args: { orgId } };
     for (const key of new Set([settledKey, refreshKey])) {
@@ -60,7 +98,7 @@ export function useShowroomReads(
 
   const arrived = (["sold", "leads", "stock"] as const).every((name) => {
     const id = dated(name, refreshKey);
-    return !paused.includes(name) && (!(id in queries) || results[id] !== undefined);
+    return !isPaused(name) && (!(id in queries) || results[id] !== undefined);
   });
   if (settledKey !== refreshKey && arrived) setSettledKey(refreshKey);
 
@@ -76,7 +114,28 @@ export function useShowroomReads(
     if (payments instanceof Error) setHeldPayments(null);
     else if (payments) setHeldPayments({ orgId, key: askedKey, data: payments });
     setAskedKey(paymentsKey);
-    askAgain("payments");
+    // One that had failed is asked again below: the new key gives it back its automatic try.
+    if (!(payments instanceof Error)) askAgain("payments");
+  }
+
+  // A busy server can miss Convex's one-second limit once. The subscription stays
+  // dropped for the whole wait, so the old failure is gone when it is asked again.
+  const tryKey = (name: ReadName) => `${orgId}:${name === "payments" ? askedKey : refreshKey}`;
+  const current: Record<ReadName, unknown> = {
+    sold: results[dated("sold", refreshKey)],
+    leads: results[dated("leads", refreshKey)],
+    stock: results[dated("stock", refreshKey)],
+    waiting: results.waiting,
+    payments,
+  };
+  for (const name of READ_NAMES) {
+    const result = current[name];
+    if (result instanceof Error && tried[name] !== tryKey(name)) {
+      setTried((tries) => ({ ...tries, [name]: tryKey(name) }));
+      askAgain(name, result);
+    } else if (result !== undefined && !(result instanceof Error) && tried[name] !== undefined) {
+      setTried((tries) => ({ ...tries, [name]: undefined }));
+    }
   }
 
   const latest = (name: DatedName) => results[dated(name, refreshKey)] ?? results[dated(name, settledKey)];
@@ -84,6 +143,7 @@ export function useShowroomReads(
   function read<T>(name: ReadName, allowed: boolean, result: T | Error | undefined): Read<T> {
     if (!allowed) return { state: "off" };
     if (result === undefined) return { state: "loading" };
+    if (result instanceof Error && tried[name] !== tryKey(name)) return { state: "loading" };
     if (result instanceof Error) {
       const retry = () => {
         if (name === "payments") setHeldPayments(null);
