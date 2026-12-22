@@ -1,0 +1,46 @@
+{
+  "id": "a-face-cannot-be-attested-from-a-stale-screen",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.attestChequeFace",
+      "input": {
+        "expectedStatus": "DEPOSITED",
+        "actualStatus": "HELD"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "is refused when the reviewed status or face differs"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "68ca8993e4060e875fc0ee7fa0c4f4208bdd9363e8f388597e3309af92a81626"
+}

@@ -1,0 +1,46 @@
+{
+  "id": "a-stale-screen-cannot-clear-a-cheque",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.clearCheque",
+      "input": {
+        "expectedStatus": "DEPOSITED",
+        "actualStatus": "HELD"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "is refused when the reviewed status moved, and applies when it matches"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "8c286c414ffa8e5cde55c16bc50d4e4724a1827fdbc84be6896c9af982e35562"
+}

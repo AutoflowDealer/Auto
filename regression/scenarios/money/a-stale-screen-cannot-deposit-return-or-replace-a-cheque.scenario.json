@@ -1,0 +1,65 @@
+{
+  "id": "a-stale-screen-cannot-deposit-return-or-replace-a-cheque",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.depositCheque",
+      "input": {
+        "expectedStatus": "DEPOSITED"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.returnCheque",
+      "input": {
+        "expectedFace": "A_FACE_THE_ROW_DOES_NOT_HAVE"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.replaceCheque",
+      "input": {
+        "expectedStatus": "DEPOSITED"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "a stale screen is refused by deposit, return and replace, and nothing is written"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "d55a2af1f7573e8174696e58f7969ccd4824d3ba8db81959a7d71e9ba4e1484c"
+}

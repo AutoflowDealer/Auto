@@ -9,6 +9,7 @@ import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import {
   hasClearedLinkedCheque,
   latestReturnedAfterClearing,
+  canViewFinance,
   liveChequeView,
   hasSecondHeldCheque,
 } from "../../utils/fcCheque";
@@ -43,9 +44,7 @@ export async function projectApplicationCockpit(
   // salesperson tracks their own deal's progress without seeing what the
   // dealership makes on it. Withheld on the SERVER rather than hidden in the
   // component, because a permission enforced by rendering is not enforced.
-  const canSeeMoney =
-    isSystemOwnerRole(role) ||
-    role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
+  const canSeeMoney = canViewFinance(role);
 
   const [customer, vehicle, company, salesperson, quote, finalizedSale] =
     await Promise.all([
@@ -179,7 +178,7 @@ export async function projectApplicationCockpit(
     ...(app.dealNumber === undefined ? {} : { dealNumber: app.dealNumber }),
     applicationId: app._id,
     /** SCRUM-974: the cheque a confirm or correct would act on, as the screen must send it back. */
-    fcCheque: { live: liveChequeView(linkedCheques, canSeeMoney) },
+    fcCheque: { live: liveChequeView(linkedCheques, role) },
     /** The sale this became, once it has one. Absent before finalization. */
     saleId: app.finalizedSaleId ?? null,
     /**

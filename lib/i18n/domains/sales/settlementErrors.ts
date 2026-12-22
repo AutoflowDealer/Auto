@@ -181,6 +181,10 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This sale's invoice can no longer cover the cheque, so it cannot be deposited. Return it to the customer. Nothing has been changed.",
     "لم تعد فاتورة هذه الصفقة تغطي الشيك، لذلك لا يمكن إيداعه. أعده إلى العميل. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_FACE_NOT_SHOWN: [
+      "You do not have access to this cheque's amount, so it cannot be checked. Nothing has been changed. Reload the page and try again.",
+      "ليست لديك صلاحية الاطلاع على مبلغ هذا الشيك، لذلك لا يمكن التحقق منه. لم يتغيّر شيء. أعد تحميل الصفحة وحاول مرة أخرى.",
+  ],
   ServerError_CHEQUE_CHANGED_SINCE_REVIEW: [
     "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
     "تغيّر هذا الشيك بعد أن راجعته. لم يتغيّر شيء. راجعه من جديد قبل المحاولة.",

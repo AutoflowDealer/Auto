@@ -206,6 +206,7 @@ export async function executeCorrectExpectedPayment(
   args: CorrectExpectedPaymentInput,
   app: Doc<"financeApplications">,
   user: Doc<"users">,
+  seesFace: boolean,
   reason: string,
   assertNoActiveAllocations: (
     ctx: QueryCtx | MutationCtx,
@@ -252,7 +253,7 @@ export async function executeCorrectExpectedPayment(
   }
 
   const rows = await chequesForApplication(ctx, args.orgId, args.applicationId);
-  assertLiveChequeAsReviewed(rows, args);
+  assertLiveChequeAsReviewed(rows, args, seesFace);
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
@@ -321,6 +322,7 @@ export async function executeAttestChequeFace(
   ctx: MutationCtx,
   args: AttestChequeFaceInput,
   user: Doc<"users">,
+  seesFace: boolean,
 ) {
   const note = args.note.trim();
   if (!note)
@@ -338,7 +340,7 @@ export async function executeAttestChequeFace(
     "Cheque not found.",
   );
   if (cheque.isDeleted === true) throw new ConvexError("Cheque not found.");
-  assertChequeAsReviewed(cheque, args);
+  assertChequeAsReviewed(cheque, args, seesFace);
   if (!cheque.applicationId) {
     throw new ConvexError(
       "Only a finance-deal cheque can have its face attested here.",

@@ -6,7 +6,7 @@ import { assertSaleInvoiceChequeAllowed } from "../utils/customerCreditPayoutCon
 import { assertNoActiveDealUnwind } from "../utils/dealUnwindGuard";
 import { AppErrorCode, throwAppError } from "../utils/errors";
 import {
-  assertChequeAsReviewed, dealChequeCurrency, FC_CHEQUE_DEAL_NEXT_STEP, FC_RETURN_MESSAGES, isFcLineage, parseFaceAmountMinor,
+  assertChequeAsReviewed, canViewFinance, dealChequeCurrency, FC_CHEQUE_DEAL_NEXT_STEP, FC_RETURN_MESSAGES, isFcLineage, parseFaceAmountMinor,
   type ReviewedState,
 } from "../utils/fcCheque";
 import { fromMinorUnits } from "../utils/money";
@@ -31,12 +31,12 @@ export async function replaceChequeHandler(
     notes?: string;
   } & ReviewedState,
 ) {
-  const { user, membership } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  const { user, membership, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const oldCheque = await ctx.db.get(args.chequeId);
   if (!oldCheque || oldCheque.orgId !== args.orgId || oldCheque.isDeleted) {
     throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
   }
-  assertChequeAsReviewed(oldCheque, args);
+  assertChequeAsReviewed(oldCheque, args, canViewFinance(role));
   // SCRUM-447 D9a: REPLACED is terminal for replacement, whatever the lineage.
   // A second replacement of the same row would fork the chain, and a pre-447
   // row lost its applicationId when it was replaced, so its lineage cannot be

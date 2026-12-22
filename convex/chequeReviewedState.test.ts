@@ -14,7 +14,7 @@ import {
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 
 // The cleared-cheque return is blocked for the narrow pilot; this suite exercises the door behind the block.
 vi.mock("./utils/postDeliveryDoorContainment", async (importOriginal) =>
@@ -33,7 +33,13 @@ const key = () => crypto.randomUUID();
 
 async function seed(tag: string) {
   const s = await seedFinancedDealership(tag, {
-    modules: MODULES, ownerPerms: PERMS, actors: { viewer: ["view:sales"] }, label: "S974", vinPrefix: "VIN974",
+    modules: MODULES, ownerPerms: PERMS, actors: {
+      viewer: ["view:sales"],
+      // May confirm a disbursement and may not see finance figures (the default MANAGER role).
+      confirmer: ["view:sales", "confirm:finance_disbursement", "view:cost_price"],
+      // May manage money and may not see finance figures (only a custom role can be shaped so).
+      blindManager: ["view:sales", "manage:finance"],
+    }, label: "S974", vinPrefix: "VIN974",
   });
   const snapshot = () => dbSnapshot(s.t, Object.keys(schema.tables));
   /** The call is refused with `code` and no row of any table changes. */
@@ -118,31 +124,39 @@ async function dealCheque(tag: string, finalize: boolean) {
       orgId, applicationId, reason: "Cheque exchanged", ...reviewed,
     });
   const [first] = await rows();
-  return { ...s, applicationId, register, rows, confirm, correct, first };
+  return { ...s, applicationId, bankAccountId, register, rows, confirm, correct, first };
 }
+/** A second row on the deal, copied from its cheque. */
+const insertCopy = (d: Awaited<ReturnType<typeof dealCheque>>, patch: Partial<Doc<"postDatedCheques">> = {}) =>
+  d.t.run(async (ctx) => {
+    const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
+    return await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "copy", ...patch });
+  });
 const named = (chequeId: Id<"postDatedCheques"> | null) => ({
   expectedChequeId: chequeId, expectedStatus: "HELD", expectedFace: FACE,
 });
 
-describe.each(["deposit", "giveBack", "replace"] as const)("customer cheque %s", (door) => {
-  test.each([
-    ["the status", { expectedStatus: "DEPOSITED", expectedFace: null }],
-    ["the face", { expectedStatus: "HELD", expectedFace: FACE }],
-  ])("is refused when %s differs from what was reviewed", async (_label, reviewed) => {
-    const c = await customerCheque(`stale-${door}`);
-    await c.refused(() => c[door](reviewed));
-  });
-
+describe.each([
+  ["deposit", "DEPOSITED"], ["giveBack", "RETURNED"], ["replace", "REPLACED"],
+] as const)("customer cheque %s", (door, statusAfter) => {
   test("applies when it matches, and for a client that sends nothing", async () => {
     for (const reviewed of [{ expectedStatus: "HELD", expectedFace: null }, {}]) {
       const c = await customerCheque(`ok-${door}`);
       await c[door](reviewed);
-      expect((await c.cheque(c.chequeId))!.status).not.toBe("HELD");
+      expect((await c.cheque(c.chequeId))!.status).toBe(statusAfter);
     }
   });
 });
 
 // Deposit and clear refused a deleted row already.
+test("a stale screen is refused by deposit, return and replace, and nothing is written", async () => {
+  for (const door of ["deposit", "giveBack", "replace"] as const) {
+    const c = await customerCheque(`stale-${door}`);
+    await c.refused(() => c[door]({ expectedStatus: "DEPOSITED", expectedFace: null }));
+    await c.refused(() => c[door]({ expectedStatus: "HELD", expectedFace: FACE }));
+  }
+});
+
 test.each(["giveBack", "replace"] as const)("a deleted customer cheque refuses %s", async (door) => {
   const c = await customerCheque(`del-${door}`);
   await c.softDelete();
@@ -274,41 +288,36 @@ describe("correcting the expected payment", () => {
 
   test("refuses when a second live HELD cheque would be cancelled unseen", async () => {
     const d = await dealCheque("correct-two", false);
-    await d.t.run(async (ctx) => {
-      const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
-      await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "correct-two-9" });
-    });
+    await insertCopy(d);
     await d.refused(() => d.correct(), "FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
     await expect(d.correct()).rejects.toMatchObject({ data: { message: expect.stringContaining("correcting the payment") } });
     await d.refused(() => d.correct(named(d.first._id)), "FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
   });
 });
 
-describe.each(["confirm", "correct"] as const)("%s with a reviewed state that names no cheque", (door) => {
-  test.each([
-    ["a status", { expectedStatus: "HELD" }],
-    ["a face", { expectedFace: null }],
-    ["no cheque and a status", { expectedChequeId: null, expectedStatus: "HELD" }],
-    ["no cheque and a face", { expectedChequeId: null, expectedFace: FACE }],
-  ])("is refused as invalid when it sends %s", async (_label, reviewed) => {
+test("a status or face with no named cheque is refused as invalid by confirm and correct", async () => {
+  for (const door of ["confirm", "correct"] as const) {
     const d = await dealCheque(`partial-${door}`, door === "confirm");
-    await d.refused(() => (door === "confirm" ? d.confirm(key(), reviewed) : d.correct(reviewed)), "VALIDATION_FAILED");
-  });
+    for (const reviewed of [
+      { expectedStatus: "HELD" },
+      { expectedFace: null },
+      { expectedChequeId: null, expectedStatus: "HELD" },
+      { expectedChequeId: null, expectedFace: FACE },
+    ]) {
+      await d.refused(() => (door === "confirm" ? d.confirm(key(), reviewed) : d.correct(reviewed)), "VALIDATION_FAILED");
+    }
+  }
 });
+
 describe("what the screens read before acting", () => {
   const live = async (d: Awaited<ReturnType<typeof dealCheque>>, as = d.owner.as) =>
     (await as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque.live;
-  const insertCopy = (d: Awaited<ReturnType<typeof dealCheque>>, patch: object) =>
-    d.t.run(async (ctx) => {
-      const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
-      await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "copy", ...patch });
-    });
-
   test("one live cheque, with and without a recorded face", async () => {
     const d = await dealCheque("read-one", false);
-    expect(await live(d)).toEqual({ kind: "ONE", id: d.first._id, status: "HELD", face: FACE });
+    const paper = { id: d.first._id, status: "HELD", bank: "Arab Bank", chequeNumber: "read-one-1" };
+    expect(await live(d)).toEqual({ kind: "ONE", ...paper, face: FACE });
     await d.t.run((ctx) => ctx.db.patch(d.first._id, { amountMinor: undefined, currency: undefined }));
-    expect(await live(d)).toEqual({ kind: "ONE", id: d.first._id, status: "HELD", face: null });
+    expect(await live(d)).toEqual({ kind: "ONE", ...paper, face: null });
   });
 
   test("none and more than one stay apart", async () => {
@@ -330,12 +339,15 @@ describe("what the screens read before acting", () => {
     const d = await dealCheque("read-foreign", false);
     const otherOrg = await d.t.run((ctx) => ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() }));
     await insertCopy(d, { orgId: otherOrg });
-    expect(await live(d)).toEqual({ kind: "ONE", id: d.first._id, status: "HELD", face: FACE });
+    expect(await live(d)).toEqual({
+      kind: "ONE", id: d.first._id, status: "HELD", bank: "Arab Bank", chequeNumber: "read-foreign-1", face: FACE,
+    });
     const foreign = (await d.rows()).find((row) => row.orgId === otherOrg)!;
     await d.refused(() => d.correct(named(foreign._id)));
   });
 
-  test.each(["confirm", "correct"] as const)("what the cockpit serves is accepted by %s, and refused after the cheque changes", async (door) => {
+  test.each([["confirm", "CLEARED"], ["correct", "CANCELLED"]] as const)(
+    "what the cockpit serves is accepted by %s, and refused after the cheque changes", async (door, statusAfter) => {
     const d = await dealCheque(`round-${door}`, door === "confirm");
     const send = async () => {
       const seen = await live(d);
@@ -348,11 +360,13 @@ describe("what the screens read before acting", () => {
     await d.refused(run);
     await d.t.run((ctx) => ctx.db.patch(d.first._id, { status: "HELD" }));
     await run();
-    expect((await d.cheque(d.first._id))!.status).not.toBe("HELD");
+    expect((await d.cheque(d.first._id))!.status).toBe(statusAfter);
   });
 
-  test.each([["with a face", { amountMinor: 100_000, currency: "JOD" }], ["without a face", {}]])(
-    "a sale-invoice cheque row carries its face %s", async (_label, face) => {
+  test.each([
+    ["with a face", { amountMinor: 100_000, currency: "JOD" }, { amountMinor: 100_000, currency: "JOD" }],
+    ["without a face", {}, null],
+  ])("a sale-invoice cheque row carries its face %s", async (_label, face, served) => {
       const d = await dealCheque("read-sale", true);
       const saleId = (await d.t.run((ctx) => ctx.db.get(d.applicationId)))!.finalizedSaleId!;
       await d.t.run(async (ctx) => {
@@ -364,7 +378,7 @@ describe("what the screens read before acting", () => {
       const listed = await d.owner.as.query(api.collections.listSaleCustomerCheques, {
         orgId: d.orgId, saleId, paginationOpts: { numItems: 10, cursor: null },
       });
-      expect(listed.page.map((row) => row.face)).toEqual(["amountMinor" in face ? face : null]);
+      expect(listed.page.map((row) => row.face)).toEqual([served]);
     });
 });
 
@@ -373,11 +387,8 @@ describe("a row of another organization is not a cheque of this deal", () => {
     ["correct", "HELD"], ["correct", "DEPOSITED"], ["correct", "CLEARED"], ["confirm", "HELD"], ["confirm", "CLEARED"],
   ] as const)("%s acts on what the cockpit served beside a foreign %s row, and never touches it", async (door, status) => {
     const d = await dealCheque(`foreign-${door}-${status}`, door === "confirm");
-    const foreignId = await d.t.run(async (ctx) => {
-      const orgId = await ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() });
-      const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
-      return await ctx.db.insert("postDatedCheques", { ...copy, orgId, chequeNumber: "foreign", status });
-    });
+    const orgId = await d.t.run((ctx) => ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() }));
+    const foreignId = await insertCopy(d, { orgId, status });
     const foreign = await d.cheque(foreignId);
     const seen = (await d.owner.as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque.live;
     if (seen.kind !== "ONE") throw new Error(seen.kind);
@@ -394,11 +405,77 @@ test("correct is not offered while two cheques are held, and is offered again on
     (await d.owner.as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!
       .expectedPaymentCorrectable;
   expect(await offered()).toBe(true);
-  const secondId = await d.t.run(async (ctx) => {
-    const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
-    return await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "offer-two-9" });
-  });
+  const secondId = await insertCopy(d);
   expect(await offered()).toBe(false);
   await d.owner.as.mutation(api.collections.returnCheque, { orgId: d.orgId, chequeId: secondId });
   expect(await offered()).toBe(true);
+});
+
+describe("whoever may confirm is served enough to name the cheque, and no amount they may not see", () => {
+  const served = async (d: Awaited<ReturnType<typeof dealCheque>>, as = d.owner.as) =>
+    (await as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque.live;
+  const confirmAs = (d: Awaited<ReturnType<typeof dealCheque>>, reviewed: object) =>
+    d.actors.confirmer.as.mutation(api.applications.confirmDisbursement, {
+      orgId: d.orgId, applicationId: d.applicationId, disbursedAmountMinor: G, bankAccountId: d.bankAccountId,
+      idempotencyKey: key(), ...reviewed,
+    });
+
+  test("a confirm holder without finance access is served the cheque with its face not shown", async () => {
+    const d = await dealCheque("b2-served", true);
+    const paper = { id: d.first._id, status: "HELD", bank: "Arab Bank", chequeNumber: "b2-served-1" };
+    expect(await served(d, d.actors.confirmer.as)).toEqual({ kind: "ONE", ...paper, face: "NOT_SHOWN" });
+    expect(await served(d)).toEqual({ kind: "ONE", ...paper, face: FACE });
+    expect(await served(d, d.actors.viewer.as)).toEqual({ kind: "HIDDEN" });
+  });
+
+  test("a face sent by someone who is not shown it is refused alike, whether right, wrong or none", async () => {
+    const d = await dealCheque("b2-guess", true);
+    const named = { expectedChequeId: d.first._id, expectedStatus: "HELD" };
+    const before = await d.snapshot();
+    const answers: unknown[] = [];
+    for (const expectedFace of [FACE, { ...FACE, amountMinor: 1 }, null]) {
+      const error = await confirmAs(d, { ...named, expectedFace }).then(() => "accepted", (e) => e.data);
+      answers.push(error);
+    }
+    const refusal = { code: "CHEQUE_FACE_NOT_SHOWN", message: expect.any(String) };
+    expect(answers).toEqual([refusal, refusal, refusal]);
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[2]).toEqual(answers[0]);
+    expect(await d.snapshot()).toEqual(before);
+  });
+
+  test("the not-shown marker cannot be sent back as a face", async () => {
+    const d = await dealCheque("b2-marker", true);
+    await expect(confirmAs(d, { expectedChequeId: d.first._id, expectedFace: "NOT_SHOWN" })).rejects.toThrow(/Validator error/);
+  });
+
+  test("a confirm holder confirms with the id and status they were served", async () => {
+    const d = await dealCheque("b2-confirm", true);
+    const seen = await served(d, d.actors.confirmer.as);
+    if (seen.kind !== "ONE") throw new Error(seen.kind);
+    await confirmAs(d, { expectedChequeId: seen.id, expectedStatus: seen.status });
+    expect((await d.cheque(d.first._id))!.status).toBe("CLEARED");
+  });
+});
+
+test("no door that takes a face accepts one from a caller who is not shown it", async () => {
+  const c = await customerCheque("b2-doors");
+  const d = await dealCheque("b2-deal-doors", false);
+  const reviewed = { expectedStatus: "HELD", expectedFace: null } as const;
+  const blind = c.actors.blindManager.as;
+  const ids = { orgId: c.orgId, chequeId: c.chequeId };
+  const bankAccountId = await insertReceiptBank(c);
+  await c.refused(() => blind.mutation(api.collections.depositCheque, { ...ids, ...reviewed }), "CHEQUE_FACE_NOT_SHOWN");
+  await c.refused(() => blind.mutation(api.collections.returnCheque, { ...ids, ...reviewed }), "CHEQUE_FACE_NOT_SHOWN");
+  await c.refused(() => blind.mutation(api.collections.clearCheque, { ...ids, ...reviewed, bankAccountId, idempotencyKey: key() }),
+    "CHEQUE_FACE_NOT_SHOWN");
+  await c.refused(() => blind.mutation(api.collections.replaceCheque, {
+    ...ids, ...reviewed, bank: "Arab Bank", chequeNumber: "new", chequeDate: 1, amount: 100,
+  }), "CHEQUE_FACE_NOT_SHOWN");
+  await d.refused(() => d.actors.blindManager.as.mutation(api.applications.attestChequeFace, {
+    orgId: d.orgId, chequeId: d.first._id, faceAmount: "1", note: "n", ...reviewed,
+  }), "CHEQUE_FACE_NOT_SHOWN");
+  await d.refused(() => d.actors.blindManager.as.mutation(api.applications.correctExpectedPayment, {
+    orgId: d.orgId, applicationId: d.applicationId, reason: "r", expectedChequeId: d.first._id, ...reviewed,
+  }), "CHEQUE_FACE_NOT_SHOWN");
 });

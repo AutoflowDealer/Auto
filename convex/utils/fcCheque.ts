@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { chequeStatusValidator } from "../collections/validators";
 import { AppErrorCode, throwAppError } from "./errors";
+import { isSystemOwnerRole, PERMISSIONS } from "./permissions";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { assertSupportedDenomination, scaleForCurrency } from "./money";
@@ -154,6 +155,8 @@ export const FC_RETURN_MESSAGES = {
     "This cheque can no longer be returned. Nothing has been changed.",
   CHEQUE_NOT_FOUND:
     "Cheque not found. Nothing has been changed.",
+  CHEQUE_FACE_NOT_SHOWN:
+    "You do not have access to this cheque's amount, so it cannot be checked. Nothing has been changed. Reload the page and try again.",
   CHEQUE_CHANGED_SINCE_REVIEW:
     "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
   CHEQUE_NOT_CLEARED:
@@ -282,9 +285,26 @@ function refuseChangedSinceReview(): never {
   throwAppError(AppErrorCode.CHEQUE_CHANGED_SINCE_REVIEW, FC_RETURN_MESSAGES.CHEQUE_CHANGED_SINCE_REVIEW);
 }
 
+/** Who is shown finance figures, a cheque's face among them. */
+export function canViewFinance(role: Doc<"roles">): boolean {
+  return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
+}
+
+/** Comparing a face answers a guess about it, so a caller who is not shown it may not send one, right or wrong. */
+function assertMayReviewFace(expectedFace: ReviewedState["expectedFace"], seesFace: boolean): void {
+  if (expectedFace !== undefined && !seesFace) {
+    throwAppError(AppErrorCode.CHEQUE_FACE_NOT_SHOWN, FC_RETURN_MESSAGES.CHEQUE_FACE_NOT_SHOWN);
+  }
+}
+
 /** Refuse before any write when the row is not in the reviewed state. */
-export function assertChequeAsReviewed(cheque: Doc<"postDatedCheques">, reviewed: ReviewedState): void {
+export function assertChequeAsReviewed(
+  cheque: Doc<"postDatedCheques">,
+  reviewed: ReviewedState,
+  seesFace: boolean,
+): void {
   const { expectedStatus, expectedFace } = reviewed;
+  assertMayReviewFace(expectedFace, seesFace);
   if (expectedStatus !== undefined && expectedStatus !== cheque.status) refuseChangedSinceReview();
   if (expectedFace === undefined) return;
   const same =
@@ -304,28 +324,43 @@ export function chequeFace(cheque: Pick<Doc<"postDatedCheques">, "amountMinor" |
   return cheque.amountMinor === undefined ? null : { amountMinor: cheque.amountMinor, currency: cheque.currency ?? "" };
 }
 
-/** What a screen shows for review. HIDDEN is for a viewer who may not see it, and is never the same as NONE. */
+/**
+ * What a screen shows for review. HIDDEN is for a viewer who may neither see finance figures nor confirm the
+ * disbursement, and is never the same as NONE. "NOT_SHOWN" is a face withheld from this viewer, and is never the
+ * same as `null`, no face recorded.
+ */
 export type LiveChequeView =
   | { kind: "HIDDEN" | "NONE" | "MANY" }
-  | { kind: "ONE"; id: Id<"postDatedCheques">; status: Doc<"postDatedCheques">["status"]; face: ReturnType<typeof chequeFace> };
+  | {
+      kind: "ONE";
+      id: Id<"postDatedCheques">;
+      status: Doc<"postDatedCheques">["status"];
+      bank: string;
+      chequeNumber: string;
+      face: ReturnType<typeof chequeFace> | "NOT_SHOWN";
+    };
 
 export function liveChequeView(
   rows: ReadonlyArray<Doc<"postDatedCheques">>,
-  mayView: boolean,
+  role: Doc<"roles">,
 ): LiveChequeView {
-  if (!mayView) return { kind: "HIDDEN" };
+  const seesFace = canViewFinance(role);
+  if (!seesFace && !role.permissions.includes(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT)) return { kind: "HIDDEN" };
   const [first, ...rest] = rows.filter(isLiveFcCheque);
   if (!first) return { kind: "NONE" };
   if (rest.length > 0) return { kind: "MANY" };
-  return { kind: "ONE", id: first._id, status: first.status, face: chequeFace(first) };
+  const { _id: id, status, bank, chequeNumber } = first;
+  return { kind: "ONE", id, status, bank, chequeNumber, face: seesFace ? chequeFace(first) : "NOT_SHOWN" };
 }
 
 /** The same for a command that names no cheque: compare what the operator saw with the deal's live rows. */
 export function assertLiveChequeAsReviewed(
   rows: ReadonlyArray<Doc<"postDatedCheques">>,
   reviewed: ReviewedCheque,
+  seesFace: boolean,
 ): void {
   const { expectedChequeId, expectedStatus, expectedFace } = reviewed;
+  assertMayReviewFace(expectedFace, seesFace);
   // A state with no cheque to compare it with would be dropped in silence: the caller asked for a check it cannot get.
   if (!expectedChequeId && (expectedStatus !== undefined || expectedFace !== undefined)) {
     throwAppError(AppErrorCode.VALIDATION_FAILED, "A reviewed status or face needs the cheque it was read from.");
@@ -337,7 +372,7 @@ export function assertLiveChequeAsReviewed(
   }
   const seen = rows.filter(isLiveFcCheque).find((row) => row._id === expectedChequeId);
   if (!seen) refuseChangedSinceReview();
-  assertChequeAsReviewed(seen, reviewed);
+  assertChequeAsReviewed(seen, reviewed, seesFace);
 }
 
 /** Only what was sent joins an idempotency fingerprint, so keys minted before these fields still replay. */

@@ -1,0 +1,45 @@
+{
+  "id": "a-face-guessed-by-someone-not-shown-it-is-refused-alike",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "MANAGER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedFace": "RIGHT_WRONG_OR_NONE"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "CHEQUE_FACE_NOT_SHOWN"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-withheld-face",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "a face sent by someone who is not shown it is refused alike, whether right, wrong or none"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "a57439e235a052f97c91a88a166e54db5169706226861c6582bfe84503751e2f"
+}

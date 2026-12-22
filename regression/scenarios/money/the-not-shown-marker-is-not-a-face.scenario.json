@@ -1,0 +1,45 @@
+{
+  "id": "the-not-shown-marker-is-not-a-face",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "MANAGER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedFace": "NOT_SHOWN"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusal",
+      "value": "ARGUMENT_VALIDATOR"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-withheld-face",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "the not-shown marker cannot be sent back as a face"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "3b86db1929e7fbb3d10a8f0d9e54db58854423cb621b7babbdb908c084f7e887"
+}
