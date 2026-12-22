@@ -251,7 +251,7 @@ describe("no currency the app supports is stated", () => {
   });
 
   test.each([
-    "دينار", "دنانير", "ريال", "ريالات", "درهم", "دراهم", "جنيه", "جنيهات", "دولار", "يورو", "ين", "ليرة", "ليرات", "الين", "اليِنّ", "باوند",
+    "دينار", "دنانير", "ريال", "ريالات", "درهم", "دراهم", "جنيه", "جنيهات", "دولار", "يورو", "ين", "ليرة", "ليرات", "الين", "اليِنّ", "بالين", "للين", "باوند",
     "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م",
   ])("an amount in %s drops the model", (word) => {
     expect(namedModel(`Niro — 8,500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
@@ -277,7 +277,7 @@ describe("no currency the app supports is stated", () => {
     expect(decide(["availability"], { isFirstReply: true, dealership }).text).toBe("");
   });
 
-  test.each(["JDM Street", "شارع د.أحمد", "شارع فلسطين", "شارع درب التبانة", "9:00 - 18:00"])("%s is not money", (address) => {
+  test.each(["JDM Street", "شارع د.أحمد", "شارع فلسطين", "شارع بين الدوارين", "شارع درب التبانة", "9:00 - 18:00"])("%s is not money", (address) => {
     expect(decide(["location"], { dealership: { ...DEALER, address } }).text).toContain(address);
   });
 
