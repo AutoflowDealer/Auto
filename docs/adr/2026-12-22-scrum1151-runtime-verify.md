@@ -104,7 +104,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 
 - **Change list:** `git diff --raw --no-renames` from base to head, so both sides of a rename count.
 - **Not applicable:** the unit tests' own documentation-only rule (`classifyChange`), not a second rule.
-- **Selection:** a file selects the screens whose `sources` match it. A shared file (layout, providers, `components/ui`, schema, `convex/utils`) or a file no screen lists selects every mapped screen.
+- **Selection:** a file selects the screens whose `sources` match it. A shared file (layout, providers, `components/ui`, schema, `convex/utils`) or a file no screen lists adds every other mapped screen, in English desktop and Arabic phone. A screen with a changed source keeps all four combinations. Adding a file to a change never removes a required cell.
 - **Any doubt is wide or refused:** an empty change list, a map that leaves a role undecided, or a code change that needs no cell exits 2.
 - **What it cannot select:** pending pages have no access rule, so they cannot be driven. A changed pending page is named in `notExercised`; the judge (part 3) has to decide whether that may pass for a money screen.
 - **Map in use:** the one in the checkout that runs the command, identified by `mapDigest`. Letting a candidate's map add cells belongs to the workflow job (part 5).

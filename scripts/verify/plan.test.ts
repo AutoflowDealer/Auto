@@ -30,7 +30,6 @@ describe("verify plan", () => {
     "convex/utils/permissions.ts",
     "components/ui/button.tsx",
     "components/providers/OrgProvider.tsx",
-    "app/(dashboard)/[orgId]/settings/layout.tsx",
     "lib/money.ts",
     "playwright/tests/sales.spec.ts",
   ])("%s selects every mapped screen, in the narrower matrix it names", (file) => {
@@ -41,7 +40,50 @@ describe("verify plan", () => {
     expect(new Set(result.cells.map((cell) => `${cell.language} ${cell.viewport}`))).toEqual(
       new Set(["en desktop", "ar phone"]),
     );
-    expect(result.notExercised).toContain("Arabic on desktop and English on a phone are left to the full run");
+    expect(result.notExercised).toContain("on screens with no changed source, Arabic desktop and English phone are left to the full run");
+  });
+
+  const key = (cell: Record<string, string>) => [cell.feature, cell.role, cell.language, cell.viewport, cell.expect].join(" ");
+  const SAMPLES = [
+    "components/sales/QuotePrintTemplate.tsx",
+    "components/accounting/CostAccessNote.tsx",
+    "app/(dashboard)/[orgId]/settings/layout.tsx",
+    "convex/schema.ts",
+    "lib/money.ts",
+    "docs/agents/notes.md",
+    map.pending[0] as string,
+  ];
+
+  test("adding a file to a change never removes a required cell, in any order", () => {
+    for (const first of SAMPLES) {
+      for (const second of SAMPLES) {
+        const both = plan(first, second);
+        const required = new Set(both.cells.map(key));
+        const lost = plan(first).cells.map(key).filter((cell) => !required.has(cell));
+        expect(lost, `${first} then ${second}`).toEqual([]);
+        expect(plan(second, first), `${second} before ${first}`).toEqual(both);
+      }
+    }
+  });
+
+  test("a screen changed directly keeps every combination beside a shared file", () => {
+    const result = plan("app/(dashboard)/[orgId]/settings/layout.tsx", "components/sales/QuotePrintTemplate.tsx");
+    const count = (feature: string) => result.cells.filter((cell) => cell.feature === feature).length;
+    expect(result.scope).toBe("ALL");
+    expect([count("settings-finance"), count("sale-wizard"), count("accounting")]).toEqual([24, 24, 12]);
+  });
+
+  test("a documentation file of an unusual kind does not narrow or widen by its neighbour", () => {
+    const linked = { status: "M", path: "docs/agents/notes.md", oldMode: "100644", newMode: "120000" };
+    const code = changedFile("components/accounting/CostAccessNote.tsx");
+    const alone = planVerify({ changed: [linked], map }).cells.map(key);
+    const together = new Set(planVerify({ changed: [linked, code], map }).cells.map(key));
+    expect(alone.filter((cell) => !together.has(cell))).toEqual([]);
+  });
+
+  test("the changed pages that are only pending are listed as such", () => {
+    expect(plan(map.pending[1], map.pending[0]).changedPending).toEqual([map.pending[0], map.pending[1]].sort((a: string, b: string) => a.localeCompare(b, "en")));
+    expect(plan("lib/money.ts").changedPending).toEqual([]);
   });
 
   test("a changed page that is only listed as pending is named as not exercised", () => {
