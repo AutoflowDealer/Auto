@@ -175,34 +175,34 @@ export async function* rejectionRefusals(
   app: Doc<"financeApplications">,
 ): AsyncGenerator<StatusRefusal> {
   // SCRUM-455: rejecting is a lender's decision, and a cash deal has no lender: it is cancelled instead.
-  const cash = await refusalError(() => assertCashDealIsNotRejected(ctx, app));
-  if (cash) yield { code: "CASH_DEAL_CANNOT_BE_REJECTED", error: cash };
+  const cashRefusal = await refusalError(() => assertCashDealIsNotRejected(ctx, app));
+  if (cashRefusal) yield { code: "CASH_DEAL_CANNOT_BE_REJECTED", error: cashRefusal };
 
   // SCRUM-444 DA-03: rejecting ends the deal like cancelling does.
-  const pending = await refusalError(() =>
+  const depositRefusal = await refusalError(() =>
     assertNoPendingDepositRequest(ctx, { orgId: app.orgId, quoteId: app.quoteId, action: "reject this application" }),
   );
-  if (pending) yield { code: "DEPOSIT_REQUEST_WAITING", error: pending };
+  if (depositRefusal) yield { code: "DEPOSIT_REQUEST_WAITING", error: depositRefusal };
 }
 
 type Approval = { app: Doc<"financeApplications">; actor: TenantAuthContext };
 
 /**
- * Whether approving is the owner approving their own deal, which is allowed and recorded. Owner ruling c26609: only the
- * system OWNER, not impersonated, and only on a CASH deal. Reads nothing unless the actor is the salesperson.
+ * Whether this is the person's own deal, which they may not approve. The one exception is allowed and recorded (owner
+ * ruling c26609): the system OWNER, not impersonated, on a CASH deal. Reads nothing unless the actor is the salesperson.
  */
-async function isOwnerSelfApproval(ctx: QueryCtx, { app, actor }: Approval): Promise<boolean> {
-  return (
-    actor.user._id === app.salespersonId &&
+async function isRefusedOwnDeal(ctx: QueryCtx, { app, actor }: Approval): Promise<boolean> {
+  if (actor.user._id !== app.salespersonId) return false;
+  const ownerOnCashDeal =
     !actor.membership.impersonationGrantId &&
     isSystemOwnerRole(actor.role) &&
-    (await dealModeOf(ctx, app)) === "CASH"
-  );
+    (await dealModeOf(ctx, app)) === "CASH";
+  return !ownerOnCashDeal;
 }
 
 /** Whether this person may approve this deal as it is recorded. */
 export async function* approvalRefusals(ctx: QueryCtx, { app, actor }: Approval): AsyncGenerator<StatusRefusal> {
-  if (actor.user._id === app.salespersonId && !(await isOwnerSelfApproval(ctx, { app, actor }))) {
+  if (await isRefusedOwnDeal(ctx, { app, actor })) {
     yield { code: "OWN_APPLICATION", error: new ConvexError("You cannot approve your own application") };
   }
 
@@ -212,11 +212,11 @@ export async function* approvalRefusals(ctx: QueryCtx, { app, actor }: Approval)
   }
 
   // SCRUM-641 (D-35): approval is new authority over the car; see convex/utils/vehicleLiveness.ts.
-  const vehicle = await refusalError(async () =>
+  const vehicleRefusal = await refusalError(async () =>
     requireCommercialVehicle(await ctx.db.get(app.vehicleId), app.orgId),
   );
-  if (vehicle) yield { code: "VEHICLE_MISSING_OR_DELETED", error: vehicle };
+  if (vehicleRefusal) yield { code: "VEHICLE_MISSING_OR_DELETED", error: vehicleRefusal };
 
-  const documents = await refusalError(() => assertRequiredApplicationDocumentsComplete(ctx, app, quote));
-  if (documents) yield { code: "REQUIRED_DOCUMENTS_INCOMPLETE", error: documents };
+  const documentsRefusal = await refusalError(() => assertRequiredApplicationDocumentsComplete(ctx, app, quote));
+  if (documentsRefusal) yield { code: "REQUIRED_DOCUMENTS_INCOMPLETE", error: documentsRefusal };
 }

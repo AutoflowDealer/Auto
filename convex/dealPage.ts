@@ -17,6 +17,7 @@ import {
 import { applicationCashTerms } from "./utils/cashBalanceApproval";
 import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
+import { pendingDepositRequestsForQuote } from "./utils/depositRequestGuards";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { isCashBalanceApprovalDisabled } from "./utils/saleDebtContainment";
@@ -37,14 +38,15 @@ const blocker = v.union(
   v.literal("FIRST_PAYMENT_PROOF_MISSING"), v.literal("FIRST_PAYMENT_PROOF_UNAVAILABLE"),
   v.literal("CASH_HANDOVER_BALANCE_UNAPPROVED"), v.literal("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"),
 );
-const nowValidator = v.object({
-  kind: v.union(v.literal("DO"), v.literal("WAIT"), v.literal("UNKNOWN"), v.literal("NOT_COVERED")),
-  action: v.union(v.literal("HAND_OVER"), v.null()),
-  /** The handover needs no explanation of why it is the step, and no time it began is recorded. */
-  reason: v.null(),
-  since: v.null(),
-  waitingOn: v.union(waitingOn, v.null()),
-});
+const action = v.literal("HAND_OVER");
+/** One shape per kind, so that an impossible combination does not type-check. */
+const nowValidator = v.union(
+  v.object({ kind: v.literal("DO"), action }),
+  /** `since` is when the thing waited for was asked for, where that is recorded. */
+  v.object({ kind: v.literal("WAIT"), action, waitingOn, since: v.union(v.number(), v.null()) }),
+  v.object({ kind: v.literal("UNKNOWN"), action }),
+  v.object({ kind: v.literal("NOT_COVERED") }),
+);
 const decisionValidator = v.object({
   mode,
   journey: v.array(v.object({ step: journeyStep, state: stepState })),
@@ -126,6 +128,14 @@ async function handoverRefusalCodes(ctx: QueryCtx, orgId: Id<"organizations">, a
   return codes;
 }
 
+/** When the oldest deposit request still waiting on the deal was made. */
+async function depositRequestedAt(ctx: QueryCtx, app: Doc<"financeApplications">) {
+  const pending = await pendingDepositRequestsForQuote(ctx, app.quoteId);
+  const times = pending.filter((request) => request.orgId === app.orgId).map((request) => request.requestedAt);
+  return times.length > 0 ? Math.min(...times) : null;
+}
+
+/** Whom the first blocker waits on, and since when. */
 async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: HandoverRefusalCode) {
   // A balance already sent for approval waits on the approver, where approvals are available at all.
   if (code === "CASH_HANDOVER_BALANCE_UNAPPROVED" && !isCashBalanceApprovalDisabled()) {
@@ -134,9 +144,10 @@ async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: 
       .withIndex("by_org_application_status", (q) =>
         q.eq("orgId", app.orgId).eq("applicationId", app._id).eq("status", "PENDING"))
       .first();
-    if (pending) return "APPROVER" as const;
+    if (pending) return { waitingOn: "APPROVER" as const, since: pending.requestedAt };
   }
-  return WAITING_ON[code];
+  const since = code === "DEPOSIT_REQUEST_WAITING" ? await depositRequestedAt(ctx, app) : null;
+  return { waitingOn: WAITING_ON[code], since };
 }
 
 /**
@@ -150,27 +161,27 @@ async function cashTermsUnanswered(ctx: QueryCtx, app: Doc<"financeApplications"
 }
 
 async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, role: Doc<"roles">) {
-  const step = { action: "HAND_OVER" as const, reason: null, since: null };
+  const step = { action: "HAND_OVER" as const };
   // Someone who may not hand over gets one fixed answer and nothing is evaluated for them: a list of only the
   // refusals they may read would still let the hidden ones be inferred.
   if (!isSystemOwnerRole(role) && !role.permissions.includes(PERMISSIONS.REGISTER_VEHICLE_HANDOVER)) {
-    const now: Now = { ...step, kind: "WAIT", waitingOn: "HANDOVER_STAFF" };
+    const now: Now = { ...step, kind: "WAIT", waitingOn: "HANDOVER_STAFF", since: null };
     return { now, blockers: [] };
   }
   try {
     const blockers = await handoverRefusalCodes(ctx, app.orgId, app);
     // The command lets cash terms nobody can work out pass; remove this when its generator covers them (SCRUM-1214).
     if (blockers.length === 0 && (await cashTermsUnanswered(ctx, app))) {
-      const now: Now = { ...step, kind: "UNKNOWN", waitingOn: null };
+      const now: Now = { ...step, kind: "UNKNOWN" };
       return { now, blockers };
     }
     const now: Now = blockers.length > 0
-      ? { ...step, kind: "WAIT", waitingOn: await waitingFor(ctx, app, blockers[0]) }
-      : { ...step, kind: "DO", waitingOn: null };
+      ? { ...step, kind: "WAIT", ...(await waitingFor(ctx, app, blockers[0])) }
+      : { ...step, kind: "DO" };
     return { now, blockers };
   } catch (error) {
     console.error(error);
-    const now: Now = { ...step, kind: "UNKNOWN", waitingOn: null };
+    const now: Now = { ...step, kind: "UNKNOWN" };
     return { now, blockers: [] };
   }
 }
@@ -207,7 +218,7 @@ export const decision = query({
     const answer = handoverIsLive
       ? await handoverAnswer(ctx, app, role)
       : {
-          now: { kind: "NOT_COVERED", action: null, reason: null, since: null, waitingOn: null } satisfies Now,
+          now: { kind: "NOT_COVERED" } satisfies Now,
           blockers: [],
         };
     const journey = cashAwaitingApproval ? AWAITING_APPROVAL_JOURNEY : journeyOf(stages, app, dealMode, stopped);

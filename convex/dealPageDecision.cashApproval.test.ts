@@ -26,13 +26,15 @@ test("an unpaid balance waits on the customer until approval is requested, then 
   const decide = async () =>
     (await s.salesperson.as.query(api.dealPage.decision, {
       orgId: s.orgId, applicationId: s.applicationId, asOfDay: "2026-12-22",
-    }))!.now.waitingOn;
-  expect(await decide()).toBe("CUSTOMER");
+    }))!.now;
+  expect(await decide()).toEqual({ kind: "WAIT", action: "HAND_OVER", waitingOn: "CUSTOMER", since: null });
   await s.t.run((ctx) => ctx.db.patch(s.applicationId, { expectedPaymentDate: Date.now() + 14 * 86_400_000 }));
   await s.salesperson.as.mutation(api.cashSaleBalanceApprovals.requestBalanceApproval, {
     orgId: s.orgId, applicationId: s.applicationId, reason: "Pays on delivery", idempotencyKey: "s1206-approval",
   });
-  expect(await decide()).toBe("APPROVER");
+  const request = await s.t.run((ctx) => ctx.db.query("cashSaleBalanceApprovals").first());
+  expect(await decide()).toEqual(
+    { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER", since: request!.requestedAt });
 }, 30_000); // The first call imports the whole backend, which can pass the 5 second default on a slow machine.
 
 async function approvedBalance(tag: string) {
@@ -56,7 +58,7 @@ async function approvedBalance(tag: string) {
 
 test("an approved balance is offered and the command accepts it", async () => {
   const d = await approvedBalance("s1206approved");
-  expect(await d.decide()).toMatchObject({ now: { kind: "DO", waitingOn: null }, blockers: [] });
+  expect(await d.decide()).toMatchObject({ now: { kind: "DO", action: "HAND_OVER" }, blockers: [] });
   await expect(d.handOver()).resolves.not.toThrow();
 }, 30_000);
 
