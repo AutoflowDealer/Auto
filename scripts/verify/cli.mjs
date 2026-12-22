@@ -4,6 +4,8 @@
  *   JSON. Exit: 0 planned or not applicable, 2 could not run.
  * - `node scripts/verify/cli.mjs run --plan <file> --out <dir>` drives the plan in CI and prints the
  *   verdict. Exit: the judge's exit code.
+ * - `node scripts/verify/cli.mjs report --run <id> [--attempt <n>] [--commit <sha>]` reads what a swarm run
+ *   published, with the GitHub CLI. Exit: the verdict's code, or the code of why there is none (report.mjs).
  *
  * Bad arguments exit 3. The map is read from this checkout.
  */
@@ -14,19 +16,34 @@ import { parseRawDiff } from "../ci/unitTestSelection.mjs";
 import { resolveCommit, resolveGit, runGitText } from "../contractSkew/gitExecutable.mjs";
 import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 import { planVerify } from "./plan.mjs";
+import { createGitHub, reportRun } from "./report.mjs";
 import { mapDigestOf, runVerify } from "./run.mjs";
 
 const USAGE =
   "Usage: node scripts/verify/cli.mjs plan --base <revision> --head <revision>\n" +
-  "       node scripts/verify/cli.mjs run --plan <file> --out <directory>\n";
-const OPTIONS = { plan: ["--base", "--head"], run: ["--plan", "--out"] };
+  "       node scripts/verify/cli.mjs run --plan <file> --out <directory>\n" +
+  "       node scripts/verify/cli.mjs report --run <id> [--attempt <number>] [--commit <tested merge sha>]\n";
+const ANY = /[^]/;
+const NUMBER = /^[1-9]\d{0,14}$/;
+/** Each command's options, the required ones first, and what each value must look like. */
+const COMMANDS = {
+  plan: { required: { "--base": ANY, "--head": ANY } },
+  run: { required: { "--plan": ANY, "--out": ANY } },
+  report: { required: { "--run": NUMBER }, optional: { "--attempt": NUMBER, "--commit": /^[a-f0-9]{40}$/ } },
+};
 
 function parse([command, ...rest]) {
-  const found = {};
-  for (let i = 0; i < rest.length; i += 2) found[rest[i]] = rest[i + 1];
-  const wanted = OPTIONS[command];
-  const known = wanted && rest.length === 4 && wanted.every((name) => found[name]);
-  return known ? { command, values: wanted.map((name) => found[name]) } : null;
+  if (!Object.hasOwn(COMMANDS, command ?? "") || rest.length % 2) return null;
+  const { required, optional = {} } = COMMANDS[command];
+  const options = { ...required, ...optional };
+  const found = new Map();
+  for (let i = 0; i < rest.length; i += 2) {
+    const [name, value] = [rest[i], rest[i + 1]];
+    if (!Object.hasOwn(options, name) || found.has(name) || !options[name].test(value)) return null;
+    found.set(name, value);
+  }
+  if (!Object.keys(required).every((name) => found.has(name))) return null;
+  return { command, values: Object.keys(options).map((name) => found.get(name)) };
 }
 
 function makePlan(root, [baseRevision, headRevision]) {
@@ -48,16 +65,28 @@ function makePlan(root, [baseRevision, headRevision]) {
 /**
  * @param {string[]} argv
  * @param {{ root: string, stdout: { write(text: string): unknown }, stderr: { write(text: string): unknown },
- *   env?: Record<string, string | undefined> }} io
+ *   env?: Record<string, string | undefined>,
+ *   github?: { api(route: string): any, download(route: string, file: string): void } }} io
  * @returns {number}
  */
-export function runCli(argv, { root, stdout, stderr, env = process.env }) {
+export function runCli(argv, { root, stdout, stderr, env = process.env, github }) {
   const wanted = parse(argv);
   if (!wanted) {
     stderr.write(USAGE);
     return 3;
   }
   try {
+    if (wanted.command === "report") {
+      const [runId, attempt, commit] = wanted.values;
+      const report = reportRun({
+        runId: Number(runId),
+        attempt: attempt ? Number(attempt) : undefined,
+        commit,
+        github: github ?? createGitHub({ root, env }),
+      });
+      stdout.write([`Outcome: ${report.outcome} (exit ${report.exitCode})`, ...report.lines, ""].join("\n"));
+      return report.exitCode;
+    }
     if (wanted.command === "run") {
       const [planFile, out] = wanted.values;
       const plan = JSON.parse(readFileSync(path.resolve(planFile), "utf8"));

@@ -1,0 +1,403 @@
+import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { crc32 } from "node:zlib";
+import { describe, expect, test } from "vitest";
+import { runCli } from "./cli.mjs";
+import { createGitHub, GitHubError, REPORT_EXIT, reportRun } from "./report.mjs";
+
+const RUN = 500;
+const REPO = 77;
+const CONTROLLER = "c".repeat(40);
+const TESTED = "a".repeat(40);
+const NAME = `trusted-verify-screens-${RUN}-1`;
+
+/** A stored (uncompressed) zip, enough for unzip to list and read. */
+function zip(entries: Record<string, string>) {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(entries)) {
+    const data = Buffer.from(text);
+    const file = Buffer.from(name);
+    const fields = Buffer.alloc(26);
+    fields.writeUInt16LE(20, 0);
+    fields.writeUInt32LE(crc32(data), 10);
+    fields.writeUInt32LE(data.length, 14);
+    fields.writeUInt32LE(data.length, 18);
+    fields.writeUInt16LE(file.length, 22);
+    const local = Buffer.concat([Buffer.from("PK\x03\x04"), fields, file, data]);
+    const tail = Buffer.alloc(14);
+    tail.writeUInt32LE(offset, 10);
+    centrals.push(Buffer.concat([Buffer.from("PK\x01\x02"), Buffer.from([20, 0]), fields, tail, file]));
+    locals.push(local);
+    offset += local.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.write("PK\x05\x06");
+  end.writeUInt16LE(centrals.length, 8);
+  end.writeUInt16LE(centrals.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+const cell = (role: string, extra = {}) => ({
+  feature: "deals-list",
+  route: "/[orgId]/deals",
+  role,
+  language: "en",
+  viewport: "desktop",
+  expect: "ready",
+  status: "passed",
+  attempts: 1,
+  ...extra,
+});
+const passing = {
+  verdict: "PASS",
+  exitCode: 0,
+  reasons: [],
+  head: TESTED,
+  mapDigest: "d".repeat(64),
+  required: 2,
+  testedSha: TESTED,
+  controllerSha: CONTROLLER,
+  executed: 2,
+  cells: [cell("OWNER"), cell("SALES")],
+  notExercised: ["41 pages are not mapped"],
+};
+
+const job = (name: string, conclusion = "success") => ({
+  name,
+  status: "completed",
+  conclusion,
+  started_at: "2026-12-23T10:00:00Z",
+  completed_at: "2026-12-23T10:20:00Z",
+});
+const EARLIER = [
+  "authenticated-pr-e2e-start",
+  "trusted-plan",
+  "exact-candidate-source-data",
+  "exact-candidate-build",
+  "verify-plan",
+];
+/** GitHub does not expand the matrix name of a job it skipped. */
+const jobsWith = (screens: string | null, changed: Record<string, string> = {}) => [
+  ...EARLIER.map((name) => job(name, changed[name])),
+  ...(screens === null
+    ? []
+    : [job(screens === "skipped" ? "verify-screens-${{ matrix.worker_index }}" : "verify-screens-verify", screens)]),
+];
+
+type World = {
+  run?: Record<string, unknown>;
+  jobs?: unknown[];
+  verdict?: unknown;
+  entries?: Record<string, string>;
+  artifact?: Record<string, unknown> | null;
+  fail?: { route: RegExp; error: Error };
+};
+
+function fakeGitHub({ run, jobs = jobsWith("success"), verdict = passing, entries, artifact = {}, fail }: World = {}) {
+  const bytes = zip(entries ?? { "verdict.json": JSON.stringify(verdict), "evidence.tar.gpg": "sealed" });
+  const listed =
+    artifact === null
+      ? []
+      : [
+          {
+            id: 9,
+            name: NAME,
+            expired: false,
+            size_in_bytes: bytes.length,
+            digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+            created_at: "2026-12-23T10:19:00Z",
+            expires_at: "2027-01-06T10:19:00Z",
+            workflow_run: { id: RUN, repository_id: REPO, head_repository_id: REPO, head_branch: "main", head_sha: CONTROLLER },
+            ...artifact,
+          },
+        ];
+  const guard = (route: string) => {
+    if (fail?.route.test(route)) throw fail.error;
+  };
+  const answer = (route: string): unknown => {
+    if (route === "") return { id: REPO, full_name: "o/r" };
+    if (route === "/actions/workflows/browser-attack-swarm.yml") return { id: 3 };
+    if (route.includes("/jobs?")) return { total_count: jobs.length, jobs };
+    if (route.includes("/artifacts?")) {
+      const wanted = new URL(route, "https://x").searchParams.get("name");
+      const artifacts = listed.filter((entry) => entry.name === wanted);
+      return { total_count: artifacts.length, artifacts };
+    }
+    return {
+      id: RUN,
+      run_attempt: 1,
+      workflow_id: 3,
+      path: ".github/workflows/browser-attack-swarm.yml",
+      event: "workflow_run",
+      status: "completed",
+      conclusion: "success",
+      head_branch: "main",
+      head_sha: CONTROLLER,
+      repository: { id: REPO },
+      head_repository: { id: REPO },
+      ...run,
+    };
+  };
+  return {
+    api(route: string) {
+      guard(route);
+      return answer(route);
+    },
+    download(route: string, file: string) {
+      guard(route);
+      writeFileSync(file, bytes);
+    },
+  };
+}
+
+type Asked = { attempt?: number; commit?: string };
+const ask = (world: World = {}, extra: Asked = {}) => reportRun({ runId: RUN, github: fakeGitHub(world), ...extra });
+const outcomeOf = (world: World = {}, extra: Asked = {}) => {
+  const { outcome, exitCode } = ask(world, extra);
+  return `${outcome} ${exitCode}`;
+};
+const textOf = (world: World = {}, extra: Asked = {}) => ask(world, extra).lines.join("\n");
+
+describe("verify report: a published verdict", () => {
+  test("keeps the judge's exit codes and gives each new outcome its own", () => {
+    expect(REPORT_EXIT).toEqual({
+      PASS: 0,
+      NOT_APPLICABLE: 0,
+      FAIL: 1,
+      CANNOT_RUN: 2,
+      NOT_PROVEN: 4,
+      NOT_FINISHED: 5,
+      SKIPPED: 6,
+      NOTHING_PUBLISHED: 7,
+      EXPIRED: 8,
+      OTHER_COMMIT: 9,
+      UNTRUSTED: 10,
+      GITHUB_UNAVAILABLE: 11,
+    });
+  });
+
+  test("a pass says what ran, what did not, the commits and where the evidence is", () => {
+    expect(outcomeOf()).toBe("PASS 0");
+    const text = textOf();
+    expect(text).toContain("passed deals-list /[orgId]/deals OWNER en desktop ready");
+    expect(text).toContain("41 pages are not mapped");
+    expect(text).toContain(`Tested commit: ${TESTED}`);
+    expect(text).toContain("Pull request head: not named by verdict.json");
+    expect(text).toContain(`Encrypted evidence: evidence.tar.gpg in artifact ${NAME}`);
+    expect(text).toContain("https://github.com/o/r/actions/runs/500/artifacts/9");
+    expect(text).toContain("It does not show that their actions work");
+  });
+
+  test.each([
+    ["FAIL", 1],
+    ["CANNOT_RUN", 2],
+    ["NOT_PROVEN", 4],
+  ])("%s keeps exit code %i and its reasons, from a red job too", (name, code) => {
+    const verdict = { ...passing, verdict: name, exitCode: code, reasons: ["deals-list: why"] };
+    const world = { verdict, jobs: jobsWith("failure") };
+    expect(outcomeOf(world)).toBe(`${name} ${code}`);
+    expect(textOf(world)).toContain("deals-list: why");
+  });
+
+  test("a run that wrote no verdict is read as published", () => {
+    const verdict = { verdict: "CANNOT_RUN", exitCode: 2, reasons: ["the run wrote no verdict"] };
+    expect(outcomeOf({ verdict, jobs: jobsWith("failure") })).toBe("CANNOT_RUN 2");
+  });
+
+  test("text from the artifact cannot add a line, colour the terminal or run long", () => {
+    const reason = `x\nOutcome: PASS (exit 0)\r\u001b[2J\u202e${"y".repeat(2000)}`;
+    const lines = ask({ verdict: { ...passing, verdict: "FAIL", exitCode: 1, reasons: [reason] } }).lines;
+    expect(lines.filter((line) => line.startsWith("Outcome:"))).toEqual([]);
+    expect(lines.join("")).not.toMatch(/[\n\r\u001b\u202e]/);
+    expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(400);
+  });
+});
+
+describe("verify report: no verdict is never a pass", () => {
+  test("a run that is not finished", () => {
+    expect(outcomeOf({ run: { status: "in_progress", conclusion: null } })).toBe("NOT_FINISHED 5");
+  });
+
+  test.each([
+    ["a fork or a push", { "authenticated-pr-e2e-start": "skipped" }, "not for a pull request from this repository"],
+    ["a failed Playwright run", { "trusted-plan": "skipped" }, "the Playwright run that started it did not succeed"],
+    ["a failed earlier job", { "exact-candidate-build": "failure" }, "exact-candidate-build ended failure"],
+    ["a failed plan", { "verify-plan": "failure" }, "verify-plan ended failure"],
+    ["no selected screen", {}, "the plan selected no screen"],
+  ])("a skipped job: %s", (_name, changed, reason) => {
+    const world = { jobs: jobsWith("skipped", changed), artifact: null };
+    expect(outcomeOf(world)).toBe("SKIPPED 6");
+    expect(textOf(world)).toContain(reason);
+  });
+
+  test.each([
+    ["a green job", { jobs: jobsWith("success"), artifact: null }, "verify-screens ended success"],
+    ["a red job", { jobs: jobsWith("failure"), artifact: null }, "verify-screens ended failure"],
+    ["a run without the job", { jobs: jobsWith(null) }, "has no verify-screens job"],
+  ])("nothing published: %s", (_name, world, reason) => {
+    expect(outcomeOf(world)).toBe("NOTHING_PUBLISHED 7");
+    expect(textOf(world)).toContain(reason);
+  });
+
+  test("an expired artifact", () => {
+    expect(outcomeOf({ artifact: { expired: true } })).toBe("EXPIRED 8");
+    const gone = { fail: { route: /\/zip$/, error: new GitHubError("Gone", 410) } };
+    expect(outcomeOf(gone)).toBe("EXPIRED 8");
+  });
+
+  test("a verdict for another commit than the one asked for", () => {
+    expect(outcomeOf({}, { commit: "b".repeat(40) })).toBe("OTHER_COMMIT 9");
+    expect(outcomeOf({}, { commit: TESTED })).toBe("PASS 0");
+    const bare = { verdict: { verdict: "CANNOT_RUN", exitCode: 2, reasons: [] }, jobs: jobsWith("failure") };
+    expect(outcomeOf(bare, { commit: TESTED })).toBe("CANNOT_RUN 2");
+    expect(textOf(bare, { commit: TESTED })).toContain("The verdict names no commit");
+    expect(textOf(bare)).toContain("Cells: not stated");
+  });
+
+  test("a pass without sealed evidence", () => {
+    expect(outcomeOf({ entries: { "verdict.json": JSON.stringify(passing) } })).toBe("UNTRUSTED 10");
+  });
+
+  test("a local fault is CANNOT_RUN, and its message is printed as data", () => {
+    const fail = { route: /jobs/, error: new SyntaxError("bad\nOutcome: PASS (exit 0)") };
+    expect(outcomeOf({ fail })).toBe("CANNOT_RUN 2");
+    expect(textOf({ fail }).split("\n").filter((line) => line.startsWith("Outcome:"))).toEqual([]);
+  });
+
+  test.each([
+    ["refused", new GitHubError("Not Found", 404), "GitHub refused the request (HTTP 404)"],
+    ["unreachable", new GitHubError("dial tcp: lookup failed", null), "GitHub could not be reached"],
+  ])("GitHub %s", (_name, error, reason) => {
+    for (const route of [/^$/, /\/runs\/500$/, /jobs/, /artifacts\?/, /\/zip$/]) {
+      const world = { fail: { route, error } };
+      expect(outcomeOf(world)).toBe("GITHUB_UNAVAILABLE 11");
+      expect(textOf(world)).toContain(reason);
+    }
+  });
+});
+
+describe("verify report: what it will not believe", () => {
+  test.each([
+    ["another workflow", { workflow_id: 4 }],
+    ["another workflow file", { path: ".github/workflows/other.yml" }],
+    ["another event", { event: "pull_request" }],
+    ["a controller off main", { head_branch: "feature" }],
+    ["another repository", { repository: { id: 1 } }],
+    ["a fork's run", { head_repository: { id: 1 } }],
+    ["another run attempt", { run_attempt: 2 }],
+  ])("%s", (_name, run) => {
+    expect(outcomeOf({ run }, { attempt: 1 })).toBe("UNTRUSTED 10");
+  });
+
+  const own = { id: RUN, repository_id: REPO, head_repository_id: REPO, head_branch: "main", head_sha: CONTROLLER };
+  test.each([
+    ["an artifact of another run", { workflow_run: { ...own, id: 1 } }],
+    ["an artifact of another repository", { workflow_run: { ...own, repository_id: 1 } }],
+    ["an artifact of another controller", { workflow_run: { ...own, head_sha: TESTED } }],
+    ["an artifact made outside the job", { created_at: "2026-12-23T09:00:00Z" }],
+    ["bytes that are not the listed ones", { digest: `sha256:${"0".repeat(64)}` }],
+    ["an artifact over the size limit", { size_in_bytes: 1e9 }],
+  ])("%s", (_name, artifact) => {
+    expect(outcomeOf({ artifact })).toBe("UNTRUSTED 10");
+  });
+
+  test("two screen jobs", () => {
+    expect(outcomeOf({ jobs: [...jobsWith("success"), job("verify-screens-verify")] })).toBe("UNTRUSTED 10");
+  });
+
+  test.each<[string, Record<string, string>]>([
+    ["no verdict.json", { "evidence.tar.gpg": "sealed" }],
+    ["a verdict.json only under a folder", { "a/verdict.json": JSON.stringify(passing) }],
+    ["text that is not JSON", { "verdict.json": "PASS" }],
+    ["a verdict.json over the size limit", { "verdict.json": JSON.stringify(passing) + " ".repeat(3 * 1024 * 1024) }],
+  ])("%s", (_name, entries) => {
+    expect(outcomeOf({ entries })).toBe("UNTRUSTED 10");
+  });
+
+  test.each([
+    ["an unknown verdict", { verdict: "GREEN" }],
+    ["an exit code that is not the verdict's", { verdict: "FAIL", exitCode: 0 }],
+    ["NOT_APPLICABLE, which this job cannot publish", { verdict: "NOT_APPLICABLE" }],
+    ["reasons that are not text", { reasons: [1] }],
+    ["a pass with no cell", { cells: [], required: 0, executed: 0 }],
+    ["a pass with a cell missing", { required: 3 }],
+    ["a pass with a failed cell", { cells: [cell("OWNER"), cell("SALES", { status: "failed" })] }],
+    ["a pass on a retry", { cells: [cell("OWNER"), cell("SALES", { attempts: 2 })] }],
+    ["a pass with a reason", { reasons: ["x"] }],
+    ["a pass whose record is for another commit", { head: "b".repeat(40) }],
+    ["a pass of another controller", { controllerSha: TESTED }],
+    ["a pass that does not list what was left out", { notExercised: undefined }],
+  ])("%s", (_name, change) => {
+    expect(outcomeOf({ verdict: { ...passing, ...change } })).toBe("UNTRUSTED 10");
+  });
+
+  test.each(["failure", "cancelled"])("a pass from a job that ended %s", (conclusion) => {
+    expect(outcomeOf({ jobs: jobsWith(conclusion) })).toBe("UNTRUSTED 10");
+  });
+});
+
+describe("verify report: the command", () => {
+  const run = (argv: string[], github = fakeGitHub()) => {
+    const out: string[] = [];
+    const sink = { write: (text: string) => out.push(text) };
+    const code = runCli(argv, { root: ".", stdout: sink, stderr: sink, github });
+    return { code, text: out.join("") };
+  };
+
+  test("prints the outcome first and exits with its code", () => {
+    const { code, text } = run(["report", "--run", "500"]);
+    expect(code).toBe(0);
+    expect(text.split("\n")[0]).toBe("Outcome: PASS (exit 0)");
+    expect(run(["report", "--run", "500", "--attempt", "1", "--commit", "b".repeat(40)]).code).toBe(9);
+  });
+
+  test.each([
+    [["report"]],
+    [["report", "--run", "0"]],
+    [["report", "--run", "5/jobs"]],
+    [["report", "--run", "500", "--run", "501"]],
+    [["report", "--run", "500", "--attempt", "x"]],
+    [["report", "--run", "500", "--commit", "abc"]],
+    [["report", "--run", "500", "--pr", "1"]],
+  ])("bad arguments exit 3: %j", (argv) => {
+    expect(run(argv).code).toBe(3);
+  });
+
+  test("anything unexpected is CANNOT_RUN, never a pass", () => {
+    const broken = fakeGitHub({ fail: { route: /jobs/, error: new TypeError("boom") } });
+    expect(run(["report", "--run", "500"], broken).code).toBe(2);
+  });
+});
+
+describe("verify report: the GitHub transport", () => {
+  type Options = { cwd: string; env: Record<string, string | undefined> };
+  const gh = (exec: (file: string, args: string[], options: Options) => unknown) =>
+    createGitHub({ root: "/checkout", env: { GH_REPO: "other/repo", PATH: "p" }, exec, exists: () => true });
+
+  test("only reads, from the checkout's own repository", () => {
+    const calls: { file: string; args: string[]; options: Options }[] = [];
+    gh((file, args, options) => {
+      calls.push({ file, args, options });
+      return Buffer.from("{}");
+    }).api("/actions/runs/5");
+    expect(calls[0].file).toMatch(/gh(\.exe)?$/);
+    expect(calls[0].args).toEqual(["api", "--hostname", "github.com", "--method", "GET", "repos/{owner}/{repo}/actions/runs/5"]);
+    expect(calls[0].options.cwd).toBe("/checkout");
+    expect(calls[0].options.env.GH_REPO).toBeUndefined();
+  });
+
+  test.each([
+    ["gh: Not Found (HTTP 404)", 404],
+    ["error connecting to api.github.com", null],
+  ])("an error '%s' keeps its HTTP status", (stderr, status) => {
+    const github = gh(() => {
+      throw Object.assign(new Error("Command failed"), { stderr: Buffer.from(stderr) });
+    });
+    expect(() => github.api("")).toThrow(expect.objectContaining({ name: "GitHubError", status }));
+  });
+});

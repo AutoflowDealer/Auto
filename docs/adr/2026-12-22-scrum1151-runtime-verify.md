@@ -46,7 +46,7 @@ No `package.json` script (it would trip refusal 1 on its own PR).
 
 - `node scripts/verify/cli.mjs plan --base <sha> --head <sha>`: no secrets, runs anywhere.
 - `... run --plan plan.json --out <dir>`: CI only; refuses any backend but `127.0.0.1:3210`.
-- `... report --run <id>`: fetches the verdict for an agent.
+- `... report --run <id> [--attempt <n>] [--commit <sha>]`: reads what a swarm run published (see The report command).
 
 Inputs: changed files; all six roles; `en`, `ar`; 1440x900, 375x812. Routes come from each map entry's `sources` globs. Shared paths (layout, providers, `components/ui`, schema, `convex/utils`) and any unmapped code file select all routes. Such wide plans run English desktop and Arabic phone only, and the verdict names what was left out; nightly runs the full matrix. Docs-only is `NOT_APPLICABLE`, by the gate's existing scope rule.
 
@@ -85,7 +85,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 3. Verdict schema, judge, exit codes; a negative test per false green.
 4. Generic spec and config.
 5. Advisory workflow job. Gate change.
-6. Evidence publication and `report`.
+6. Evidence publication (comes with the workflow job) and `report` (see The report command).
 7. Fill the map; derive `screenAuditRoutes.ts` from it. A mapped screen's `sources` must also include the backend modules its queries come from, checked by the census and not by hand (today a change to `convex/sales.ts` selects no Deals cell, though the Deals list reads `api.sales.list`).
 
 ## The feature map
@@ -128,6 +128,31 @@ Order when several apply: a record that cannot be trusted (`CANNOT_RUN`), then `
 A cell is its feature, route, role, language, viewport and expected access; all six must match. A plan that requires the same feature, route, role, language and viewport twice, with any expected access, cannot be judged. Plan and record are judged as a file would hold them.
 
 **What the judge trusts:** that the plan is what main's plan command printed in the same job. It does not detect a plan from which a pending page or a cell was removed, because it has nothing to compare it with; the job makes the plan and judges it with main's code.
+
+## The report command
+
+`report` reads one run of `browser-attack-swarm.yml` with read-only `gh api` calls, from the repository of the checkout. It never says more than the run proved. A published verdict keeps the judge's exit code. Every other answer has its own code, and none is a pass.
+
+| Outcome | Exit | When |
+|---|---|---|
+| `PASS`, `FAIL`, `CANNOT_RUN`, `NOT_PROVEN` | 0, 1, 2, 4 | The published `verdict.json` |
+| `NOT_FINISHED` | 5 | The run attempt is not completed |
+| `SKIPPED` | 6 | `verify-screens` was skipped. The report says why: a fork or a push, a failed Playwright run, a failed earlier job, or no selected screen |
+| `NOTHING_PUBLISHED` | 7 | The job ran and GitHub lists no artifact, or the run has no such job |
+| `EXPIRED` | 8 | GitHub lists the artifact as expired, or answers the download with 410 |
+| `OTHER_COMMIT` | 9 | `--commit` is not the `head` that the verdict names. A verdict that names none keeps its outcome, which is never `PASS`, and the report says so |
+| `UNTRUSTED` | 10 | The run, the artifact, or `verdict.json` is not what the job makes |
+| `GITHUB_UNAVAILABLE` | 11 | GitHub refused the request or could not be reached |
+
+Exit 3 stays bad arguments. A local fault, such as a missing `gh` or `unzip`, is exit 2. A `PASS` also needs sealed evidence in the artifact, because every passed cell leaves a screenshot.
+
+- **Why the jobs are read.** GitHub [reports a skipped job as successful](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions). The [jobs of one attempt](https://docs.github.com/en/rest/actions/workflow-jobs) come from the attempt endpoint, and the report refuses a list that is shorter than its `total_count`.
+- **Why the name is not trusted.** Any job of a run can upload an [artifact](https://docs.github.com/en/rest/actions/artifacts) with any name, and the artifact record names no attempt. So the run must be this workflow, from `workflow_run`, on `main` of this repository. The artifact must belong to that run, and GitHub must have created it while `verify-screens` ran. The downloaded bytes must match the listed digest, which is part of the artifact record with its expiry.
+- **A candidate that takes the name first.** A second [upload of the same name fails](https://github.com/actions/upload-artifact), so the screen job turns red. The report refuses a `PASS` from a job that is not green.
+- **Attempts.** A [re-run of failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) keeps the jobs it does not run again. An attempt that did not run the screen job has no artifact of its own, and the report suggests `--attempt`.
+- **The artifact's text is data.** The report removes control and direction characters and cuts long lines. It reads `verdict.json` through a pipe, with a 2 MiB limit, and extracts and decrypts nothing else.
+
+**What it cannot say yet.** A [`workflow_run`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) run carries the default branch's commit, and `verdict.json` names no pull request. Its `head` and `testedSha` are both the tested merge commit. So `report` cannot find a run by pull request or by pull request head, and `--commit` compares with the tested merge commit. For `--pr` and `--head`, the published verdict needs `prNumber` and `prHead`. For a run with no verdict, the report does not say which pull request it was for.
 
 ## The browser run
 
