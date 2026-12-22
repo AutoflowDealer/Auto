@@ -26,18 +26,11 @@ export function createScenarioCompletionApi({ repository, token }, execute = exe
     if (!read && !write) throw new Error("SCENARIO_COMPLETION_ROUTE_REFUSED");
     const args = ["api", "--hostname", "github.com", "--method", method, `repos/${repository}${route}`];
     if (write) args.push("--input", "-");
-    let raw;
-    try {
-      raw = execute("/usr/bin/gh", args, {
-        env: { GH_TOKEN: token, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", HOME: process.env.HOME },
-        ...(write ? { input: JSON.stringify(body) } : {}),
-        encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 30_000, stdio: ["pipe", "pipe", "pipe"],
-      });
-    } catch (failure) {
-      // Only a read's 404 means "there is none"; every other failure stays what it is.
-      if (read && String(failure?.stderr).includes("(HTTP 404)")) throw new Error("SCENARIO_COMPLETION_NOT_FOUND");
-      throw failure;
-    }
+    const raw = execute("/usr/bin/gh", args, {
+      env: { GH_TOKEN: token, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", HOME: process.env.HOME },
+      ...(write ? { input: JSON.stringify(body) } : {}),
+      encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 30_000, stdio: ["pipe", "pipe", "pipe"],
+    });
     return JSON.parse(raw);
   };
   return { api: route => request("GET", route), request };

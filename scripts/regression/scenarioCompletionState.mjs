@@ -14,63 +14,24 @@ function complete(payload, field) {
 /** Read the exact publication destination independently of both producers. */
 export function readScenarioCompletionCandidate({ api, repositoryId, prNumber, resolveBase }) {
   if (!positiveId(repositoryId) || !positiveId(prNumber)) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  const pull = readOpenPull(api, repositoryId, prNumber);
-  const { mergeRef, merge, testedSha } = readHeadMerge(api, prNumber, pull.head.sha);
+  const pull = api(`/pulls/${prNumber}`);
+  if (pull?.number !== prNumber || pull.state !== "open" || pull.base?.ref !== "main" ||
+      pull.head?.repo?.id !== repositoryId || pull.base?.repo?.id !== repositoryId ||
+      !SHA.test(pull.base.sha ?? "") || !SHA.test(pull.head.sha ?? "")) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
+  const mergeRef = api(`/git/ref/pull/${prNumber}/merge`);
+  const testedSha = mergeRef?.object?.sha;
+  if (mergeRef?.ref !== `refs/pull/${prNumber}/merge` || mergeRef.object?.type !== "commit" || !SHA.test(testedSha ?? "")) {
+    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
+  }
+  const merge = api(`/git/commits/${testedSha}`);
+  if (merge?.sha !== testedSha || merge.parents?.length !== 2 || merge.parents[1]?.sha !== pull.head.sha) {
+    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
+  }
   // The same rule the local producer applies (SCRUM-1215); it throws rather than guess a base.
   const baseSha = resolveBase({ testedSha, headSha: pull.head.sha, eventBaseSha: pull.base.sha });
   if (merge.parents[0]?.sha !== baseSha) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
   return { pull, mergeRef, merge,
     candidate: { repositoryId, prNumber, baseSha, headSha: pull.head.sha, testedSha } };
-}
-
-function readOpenPull(api, repositoryId, prNumber) {
-  const pull = api(`/pulls/${prNumber}`);
-  if (pull?.number !== prNumber || pull.state !== "open" || pull.base?.ref !== "main" ||
-      pull.head?.repo?.id !== repositoryId || pull.base?.repo?.id !== repositoryId ||
-      !SHA.test(pull.base.sha ?? "") || !SHA.test(pull.head.sha ?? "")) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  return pull;
-}
-
-/** The answer for the pull request's merge ref, checked to be that ref and to name a commit. */
-function checkedMergeRef(mergeRef, prNumber) {
-  if (mergeRef?.ref !== `refs/pull/${prNumber}/merge` || mergeRef.object?.type !== "commit" || !SHA.test(mergeRef.object.sha ?? "")) {
-    throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  }
-  return mergeRef;
-}
-
-/** The commit behind that ref, checked to be it and to be a merge of two parents. */
-function readMergeCommit(api, testedSha) {
-  const merge = api(`/git/commits/${testedSha}`);
-  if (merge?.sha !== testedSha || merge.parents?.length !== 2) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  return merge;
-}
-
-/** GitHub's merge of this pull request's head, or a refusal. */
-function readHeadMerge(api, prNumber, headSha) {
-  const mergeRef = checkedMergeRef(api(`/git/ref/pull/${prNumber}/merge`), prNumber);
-  const testedSha = mergeRef.object.sha;
-  const merge = readMergeCommit(api, testedSha);
-  if (merge.parents[1]?.sha !== headSha) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  return { mergeRef, merge, testedSha };
-}
-
-/**
- * Where a refusal is published: the merge of the current head, or the head when GitHub says there is no
- * merge for it (no ref, or a merge of another head). Any other failed read throws: nothing is written.
- */
-export function readScenarioRefusalTarget({ api, repositoryId, prNumber }) {
-  const headSha = readOpenPull(api, repositoryId, prNumber).head.sha;
-  let answer;
-  try {
-    answer = api(`/git/ref/pull/${prNumber}/merge`);
-  } catch (failure) {
-    if (failure?.message !== "SCENARIO_COMPLETION_NOT_FOUND") throw failure;
-    return { headSha, targetSha: headSha };
-  }
-  const testedSha = checkedMergeRef(answer, prNumber).object.sha;
-  const ofHead = readMergeCommit(api, testedSha).parents[1]?.sha === headSha;
-  return { headSha, targetSha: ofHead ? testedSha : headSha };
 }
 
 /** Re-sample before publishing; callbacks never carry a verdict from an earlier attempt. */

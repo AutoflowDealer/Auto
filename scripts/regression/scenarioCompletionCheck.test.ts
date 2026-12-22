@@ -218,17 +218,6 @@ describe("scenario completion required check publisher", () => {
     expect(writes(h)).toHaveLength(1);
   });
 
-  it("keeps an update answered for another check UNKNOWN", async () => {
-    const h = harness([existing()]);
-    const api = async (method: string, route: string, body?: Record<string, unknown>) => {
-      const result = await h.api(method, route, body);
-      return method === "PATCH" ? { ...result, id: 901 } : result;
-    };
-    const { publishScenarioCompletion } = await load();
-    await expect(publishScenarioCompletion({ ...h, api, candidate, verdict: { kind: "pending" }, detailsUrl, now })).rejects.toThrow("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
-    expect(writes(h)).toHaveLength(1);
-  });
-
   it.each([
     { app: { slug: "another-app" } }, { head_sha: candidate.headSha },
     { name: "unrelated-check" }, { external_id: "foreign-pointer" },

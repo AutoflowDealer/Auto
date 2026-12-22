@@ -281,8 +281,7 @@ it("refuses a moved merge ref before reading or executing candidate files", asyn
   const { input, candidate, git, checks, downloadZip } = fixture();
   git("update-ref", "refs/pull/12/merge", candidate.headSha);
   await expect(runScenarioCompletionCommand(input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_CHANGED");
-  expect(checks).toEqual([expect.objectContaining({ head_sha: candidate.testedSha,
-    output: expect.objectContaining(REFUSED.output) })]);
+  expect(checks).toEqual([]);
   expect(downloadZip).not.toHaveBeenCalled();
 });
 
@@ -336,9 +335,6 @@ it("refuses evidence whose producer recorded another base than the one derived f
   expect(value.checks[0].conclusion).toBe("failure");
 });
 
-const REFUSED = { name: "pr-scenario-runner", conclusion: "failure",
-  output: { summary: "Scenario evidence could not be bound to this pull request. Code: SCENARIO_CONTEXT_UNAVAILABLE." } };
-
 /** The merge ref now holds a merge whose first parent never reached main. */
 function offMain(value: ReturnType<typeof fixture>) {
   const { git, candidate } = value;
@@ -348,68 +344,14 @@ function offMain(value: ReturnType<typeof fixture>) {
   git("update-ref", "refs/pull/12/merge", tested);
   value.responses.set("/git/ref/pull/12/merge", { ref: "refs/pull/12/merge", object: { type: "commit", sha: tested } });
   value.responses.set(`/git/commits/${tested}`, { sha: tested, parents: [{ sha: stray }, { sha: candidate.headSha }] });
-  return tested;
 }
 
-/** Serve check runs for one more commit, as GitHub would. */
-function checksFor(value: ReturnType<typeof fixture>, sha: string, existing: Record<string, unknown>[] = []) {
-  const written: Record<string, unknown>[] = [...existing];
-  const served = value.request.getMockImplementation()!;
-  value.request.mockImplementation((method, route, body) => {
-    if (method === "GET" && route === `/commits/${sha}/check-runs?check_name=pr-scenario-runner&filter=all&per_page=100`) {
-      return structuredClone({ total_count: written.length, check_runs: written });
-    }
-    if (method === "POST" && route === "/check-runs" && body?.head_sha === sha) {
-      written.push({ ...body, id: 700, app: { slug: "github-actions" } });
-      return structuredClone(written.at(-1));
-    }
-    return served(method, route, body);
-  });
-  return written;
-}
-
-it("publishes a failed check on the tested merge when its base cannot be accepted", async () => {
+it("still fails, and writes no check, when the tested merge's first parent is not on main", async () => {
   const value = fixture();
-  const tested = offMain(value);
-  const written = checksFor(value, tested);
+  offMain(value);
   await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
-  expect(written).toEqual([expect.objectContaining({ ...REFUSED, output: expect.objectContaining(REFUSED.output),
-    head_sha: tested, external_id: `scenario:12:${tested}` })]);
-});
-
-it.each([
-  ["a success already published for that merge",
-    (tested: string) => ({ external_id: `scenario:12:${tested}`, status: "completed", conclusion: "success" })],
-  ["a failure already published for that merge",
-    (tested: string) => ({ external_id: `scenario:12:${tested}`, status: "completed", conclusion: "failure" })],
-  ["a check this controller did not write", () => ({ external_id: "a-job", status: "in_progress", conclusion: null })],
-])("leaves %s as it is", async (_name, existing) => {
-  const value = fixture();
-  const tested = offMain(value);
-  const before = { id: 700, name: "pr-scenario-runner", head_sha: tested, app: { slug: "github-actions" }, ...existing(tested) };
-  const written = checksFor(value, tested, [before]);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
-  expect(written).toEqual([before]);
   expect(value.request.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
 });
-
-it("publishes the failed check on the head when there is no merge", async () => {
-  const value = fixture();
-  failAlways(value, "/git/ref/pull/12/merge", "SCENARIO_COMPLETION_NOT_FOUND");
-  const written = checksFor(value, value.candidate.headSha);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_NOT_FOUND");
-  expect(written).toEqual([expect.objectContaining({ head_sha: value.candidate.headSha, conclusion: "failure" })]);
-});
-
-/** The next GET of one route fails, as a passing read error does. */
-function failOnce(value: ReturnType<typeof fixture>, route: string, after = 0) {
-  const served = value.request.getMockImplementation()!;
-  let seen = 0;
-  value.request.mockImplementation((method, requested, body) => {
-    if (method === "GET" && requested === route && seen++ === after) throw new Error("passing read error");
-    return served(method, requested, body);
-  });
-}
 
 it("certifies when main moved on after the controller started", async () => {
   const value = fixture({ mainMoved: true });
@@ -417,160 +359,6 @@ it("certifies when main moved on after the controller started", async () => {
   value.git("checkout", "-q", "--detach", value.eventBaseSha);
   value.input.env.GITHUB_WORKFLOW_SHA = value.eventBaseSha;
   await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "success" });
-});
-
-it.each([
-  ["the controller checkout is not the workflow commit", "SCENARIO_COMPLETION_CONTEXT_CHANGED",
-    (value: ReturnType<typeof fixture>) => { value.input.env.GITHUB_WORKFLOW_SHA = value.candidate.headSha; }],
-  ["the read before the first write fails", "passing read error",
-    (value: ReturnType<typeof fixture>) => failOnce(value, "/pulls/12", 1)],
-])("publishes the failed check when %s", async (_name, reason, arrange) => {
-  const value = fixture();
-  arrange(value);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow(reason);
-  expect(value.checks).toEqual([expect.objectContaining({ head_sha: value.candidate.testedSha,
-    output: expect.objectContaining(REFUSED.output) })]);
-});
-
-/** Another merge of the same head, as GitHub builds when the merge ref is rebuilt. */
-function rebuiltMerge(value: ReturnType<typeof fixture>, parents: string[]) {
-  const tree = value.git("rev-parse", `${value.candidate.baseSha}^{tree}`);
-  const tested = value.git("commit-tree", tree, ...parents.flatMap(parent => ["-p", parent]), "-m", "rebuilt merge");
-  value.responses.set("/git/ref/pull/12/merge", { ref: "refs/pull/12/merge", object: { type: "commit", sha: tested } });
-  value.responses.set(`/git/commits/${tested}`, { sha: tested, parents: parents.map(sha => ({ sha })) });
-  return tested;
-}
-
-it("writes nothing more when the merge is rebuilt after the first write", async () => {
-  const value = fixture();
-  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
-  const original = value.downloadZip.getMockImplementation()!;
-  let written: Record<string, unknown>[] = [];
-  value.downloadZip.mockImplementation(id => {
-    written = checksFor(value, rebuiltMerge(value, [value.candidate.baseSha, value.candidate.headSha]));
-    return original(id);
-  });
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_CHANGED");
-  expect(written).toEqual([]);
-});
-
-it("publishes on the head when the merge answer is of another head", async () => {
-  const value = fixture();
-  rebuiltMerge(value, [value.candidate.headSha, value.candidate.baseSha]);
-  const written = checksFor(value, value.candidate.headSha);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  expect(written).toEqual([expect.objectContaining({ head_sha: value.candidate.headSha, conclusion: "failure" })]);
-});
-
-it("does not write again after a write whose outcome is unknown", async () => {
-  const value = fixture();
-  const served = value.request.getMockImplementation()!;
-  value.request.mockImplementation((method, route, body) => {
-    if (method === "POST") throw new Error("lost response");
-    return served(method, route, body);
-  });
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
-  expect(value.request.mock.calls.filter(([method]) => method !== "GET")).toHaveLength(1);
-});
-
-it("keeps a completed verdict for the same merge when a later read fails", async () => {
-  const value = fixture();
-  Object.assign(value.localRun, { status: "completed", conclusion: "failure" });
-  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ code: "LOCAL_SCENARIOS_FAILED" });
-  const before = structuredClone(value.checks);
-  failOnce(value, "/git/ref/pull/12/merge");
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("passing read error");
-  expect(value.checks).toEqual(before);
-});
-
-it("replaces a check of its own that is not completed", async () => {
-  const value = fixture();
-  const tested = offMain(value);
-  const written = checksFor(value, tested, [{ id: 501, name: "pr-scenario-runner", head_sha: tested,
-    external_id: `scenario:12:${tested}`, app: { slug: "github-actions" }, status: "in_progress", conclusion: null }]);
-  const served = value.request.getMockImplementation()!;
-  value.request.mockImplementation((method, route, body) => {
-    if (method === "PATCH" && route === "/check-runs/501") return structuredClone(Object.assign(written[0], body));
-    return served(method, route, body);
-  });
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
-  expect(written).toEqual([expect.objectContaining({ ...REFUSED, output: expect.objectContaining(REFUSED.output) })]);
-});
-
-it.each([
-  ["ref name", { ref: "refs/pull/13/merge", type: "commit" }],
-  ["object type", { ref: "refs/pull/12/merge", type: "tag" }],
-])("publishes nothing when the merge answer has another %s", async (_name, answer) => {
-  const value = fixture();
-  value.responses.set("/git/ref/pull/12/merge", { ref: answer.ref, object: { type: answer.type, sha: value.candidate.testedSha } });
-  const written = checksFor(value, value.candidate.headSha);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  expect(written).toEqual([]);
-  expect(writes(value)).toEqual([]);
-});
-
-const writes = (value: ReturnType<typeof fixture>) => value.request.mock.calls.filter(([method]) => method !== "GET");
-
-function failAlways(value: ReturnType<typeof fixture>, route: string, reason: string) {
-  const served = value.request.getMockImplementation()!;
-  value.request.mockImplementation((method, requested, body) => {
-    if (method === "GET" && requested === route) throw new Error(reason);
-    return served(method, requested, body);
-  });
-}
-
-/** The first write runs `during` while the verification holds its base checkout. */
-function onFirstWrite(value: ReturnType<typeof fixture>, during: (checkout: string) => void, lost: boolean) {
-  const served = value.request.getMockImplementation()!;
-  let first = true;
-  value.request.mockImplementation((method, route, body) => {
-    if (method === "GET" || !first) return served(method, route, body);
-    first = false;
-    const checkout = /^worktree (.*autoflow-scenario-base-.*)$/mu.exec(value.git("worktree", "list", "--porcelain"))![1];
-    during(checkout);
-    if (lost) throw new Error("lost response");
-    return served(method, route, body);
-  });
-}
-
-it("writes once when the answer is lost and the checkout cannot be removed", async () => {
-  const value = fixture();
-  onFirstWrite(value, checkout => value.git("worktree", "lock", checkout), true);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
-  expect(writes(value)).toHaveLength(1);
-});
-
-it("still fails, and writes no refusal, when only the clean-up fails", async () => {
-  const value = fixture();
-  onFirstWrite(value, checkout => value.git("worktree", "lock", checkout), false);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("worktree remove");
-  expect(value.checks).toEqual([expect.objectContaining({ output: expect.objectContaining({ title: "Awaiting scenario evidence" }) })]);
-  // The verification's own two writes: the placeholder and its verdict. No refusal follows them.
-  expect(writes(value).map(([method]) => method)).toEqual(["POST", "PATCH"]);
-});
-
-it.each([
-  ["merge", (value: ReturnType<typeof fixture>) => { rebuiltMerge(value, [value.candidate.baseSha, value.candidate.headSha]); }],
-  ["head", (value: ReturnType<typeof fixture>) => { value.pull.head.sha = value.candidate.baseSha; value.responses.set("/pulls/12", value.pull); }],
-])("publishes nothing when the %s changes before the refusal is written", async (_name, change) => {
-  const value = fixture();
-  const tested = offMain(value);
-  checksFor(value, tested);
-  const served = value.request.getMockImplementation()!;
-  value.request.mockImplementation((method, route, body) => {
-    if (method === "GET" && route.startsWith(`/commits/${tested}/check-runs`)) change(value);
-    return served(method, route, body);
-  });
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
-  expect(writes(value)).toEqual([]);
-});
-
-it.each(["ref", "commit"])("publishes nothing when the merge %s cannot be read just now", async part => {
-  const value = fixture();
-  failAlways(value, part === "ref" ? "/git/ref/pull/12/merge" : `/git/commits/${value.candidate.testedSha}`, "HTTP 502");
-  checksFor(value, value.candidate.headSha);
-  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("HTTP 502");
-  expect(writes(value)).toEqual([]);
 });
 
 it("refuses the evidence an honest producer recorded for an earlier merge", async () => {

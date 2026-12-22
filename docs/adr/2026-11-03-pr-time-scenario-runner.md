@@ -162,13 +162,8 @@ request's own. The browser receipt no longer compares `pull.base.sha`; it still 
 therefore checks that base against the `main` it has just fetched, not against its workflow commit. The checkout it
 runs from must still be the workflow commit, and the base is only read as data.
 
-**When verification fails before it sends its first write:** the completion publishes a failed `pr-scenario-runner`
-with the code `SCENARIO_CONTEXT_UNAVAILABLE`, on the merge of the current head. It goes on the head only when GitHub
-says there is no merge for that head: no merge ref, or a merge of another head. It reads the target again directly
-before writing, and on any other failed read, or a changed target, it writes nothing and the job fails. It replaces no
-completed check, whatever it says, and no check it did not write. GitHub reports the pending placeholder as completed
-too, so that one also stays. Once a write has been sent, no refusal follows it, whatever fails afterwards. The check
-stays advisory: only requiring it would catch a run that never happened, and that is a separate owner decision.
+**Not changed here:** a verification that fails before its first write ends the job and writes no check, as on
+`main` before this change. Publishing a refusal for that case is a follow-up.
 
 **Grafts:** the ancestry reads turn off replace refs and graft files, so neither can change what a parent is.
 

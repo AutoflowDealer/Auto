@@ -21,7 +21,7 @@ export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
   // `--no-replace-objects` leaves grafts in force; a graft file that cannot exist turns them off.
   const env = { ...process.env, GIT_GRAFT_FILE: path.join(os.devNull, "no-grafts") };
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), ["--no-replace-objects", ...args], {
-    cwd: root, env, encoding: "utf8",timeout: 60_000, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "pipe"],
+    cwd: root, env, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
   try {
     git("fetch", "--no-tags", "origin", `+refs/heads/main:${PROTECTED_MAIN}`);

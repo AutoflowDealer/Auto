@@ -93,48 +93,6 @@ function matchesBody(record, body) {
     ["title", "summary", "text"].every(key => record.output?.[key] === body.output[key]);
 }
 
-const REFUSAL_CODE = "SCENARIO_CONTEXT_UNAVAILABLE";
-
-/** One write, never retried: the answer must be this controller's check with exactly this body. */
-async function writeCheck(api, previous, sha, body) {
-  let record;
-  try {
-    record = await api(previous ? "PATCH" : "POST", previous ? `/check-runs/${previous.id}` : "/check-runs",
-      { ...body, ...(previous ? {} : { head_sha: sha }) });
-  } catch {
-    // A lost response may follow a successful write. No retry or fallback POST.
-    throw new Error("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
-  }
-  if (!positiveId(record?.id) || (previous && record.id !== previous.id) || record.head_sha !== sha ||
-      record.app?.slug !== "github-actions" || !matchesBody(record, body)) {
-    throw new Error("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
-  }
-  return record;
-}
-
-/**
- * SCRUM-1215: the pull request's evidence could not be bound to a commit at all. Say so with a failed
- * check instead of leaving none. Fixed text and checked identifiers only. A completed check for this
- * commit, whatever it says, or a check this controller did not write, is left as it is.
- */
-export async function publishScenarioRefusal({ api, prNumber, headSha, targetSha, snapshot, detailsUrl = "", now = () => new Date() }) {
-  if (typeof snapshot !== "function" || !positiveId(prNumber) || ![headSha, targetSha].every(value => typeof value === "string" && SHA.test(value))) {
-    throw new Error("SCENARIO_COMPLETION_PUBLICATION_INVALID");
-  }
-  const previous = await destination(api, targetSha);
-  const externalId = `scenario:${prNumber}:${targetSha}`;
-  if (previous && (previous.external_id !== externalId || previous.status === "completed")) return { outcome: "kept" };
-  const body = { name: SCENARIO_COMPLETION_CHECK, external_id: externalId, details_url: detailsUrl,
-    status: "completed", conclusion: "failure", completed_at: now().toISOString(),
-    output: { title: TITLES.failure,
-      summary: `Scenario evidence could not be bound to this pull request. Code: ${REFUSAL_CODE}.`,
-      text: `PR ${prNumber}; head ${headSha}; checked commit ${targetSha}.` } };
-  // Read again directly before the write: a superseded commit gets nothing.
-  if (await snapshot() !== true) throw new Error("SCENARIO_COMPLETION_SNAPSHOT_STALE");
-  await writeCheck(api, previous, targetSha, body);
-  return { outcome: "written" };
-}
-
 /**
  * The protected caller serializes publications for a candidate and verifies
  * source identity in snapshot(). Existing check metadata is a destination,
@@ -151,6 +109,18 @@ export async function publishScenarioCompletion({ api, candidate, verdict, detai
   if (previous && matchesBody(previous, body)) return { outcome: "unchanged", record: previous };
   const time = now();
   if (!(time instanceof Date) || !Number.isFinite(time.getTime())) throw new Error("SCENARIO_COMPLETION_PUBLICATION_INVALID");
-  const record = await writeCheck(api, previous, candidate.testedSha, { ...body, completed_at: time.toISOString() });
+  let record;
+  try {
+    record = await api(previous ? "PATCH" : "POST", previous ? `/check-runs/${previous.id}` : "/check-runs", {
+      ...body, completed_at: time.toISOString(), ...(previous ? {} : { head_sha: candidate.testedSha }),
+    });
+  } catch {
+    // A lost response may follow a successful write. No retry or fallback POST.
+    throw new Error("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
+  }
+  if (!positiveId(record?.id) || (previous && record.id !== previous.id) || record.head_sha !== candidate.testedSha ||
+      record.app?.slug !== "github-actions" || !matchesBody(record, body)) {
+    throw new Error("SCENARIO_COMPLETION_PUBLICATION_UNKNOWN");
+  }
   return { outcome: "written", record };
 }
