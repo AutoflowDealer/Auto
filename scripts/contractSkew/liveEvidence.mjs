@@ -101,15 +101,16 @@ export async function captureLiveEvidence(env, deps = {}) {
  *
  * @param {string} file
  * @param {Record<string, string|undefined>} env
- * @param {Parameters<typeof captureLiveEvidence>[1]} [deps]
+ * @param {Parameters<typeof captureLiveEvidence>[1] & { files?: Pick<typeof fs, "writeFileSync"> }} [deps]
  */
 export async function runCapture(file, env, deps, log = console.log) {
+  const files = deps?.files ?? fs;
   let category = "unexpected";
   let cliExit = null;
   try {
     const result = await captureLiveEvidence(env, deps);
     if (result.ok) {
-      fs.writeFileSync(file, JSON.stringify(result.evidence));
+      files.writeFileSync(file, JSON.stringify(result.evidence));
       log(`Read ${result.evidence.entryCount} function spec entries from instance ${result.evidence.instance}.`);
       return 0;
     }
@@ -190,12 +191,13 @@ export async function locateLiveEvidence({ api, repository }) {
   }
 }
 
-const locate = () =>
+/** @param {Record<string, string|undefined>} env @param {typeof fetch} fetchImpl */
+const locate = (env, fetchImpl) =>
   locateLiveEvidence({
-    repository: process.env.GITHUB_REPOSITORY,
+    repository: env.GITHUB_REPOSITORY,
     api: async (route) => {
-      const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${route}`, {
-        headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
+      const response = await fetchImpl(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/${route}`, {
+        headers: { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
         signal: AbortSignal.timeout(30_000),
       });
       if (!response.ok) throw new Error(`GitHub API answered HTTP ${response.status}`);
@@ -216,44 +218,47 @@ const attemptOf = (/** @type {any} */ { runId, runAttempt, startedAt, completedA
 export const unchanged = (current, env) =>
   current.ok && current.commit === env.DEPLOYED_SHA && attemptOf(current) === env.DEPLOY_ATTEMPT;
 
-/** @param {string[]} argv */
-async function main([command, file]) {
-  if (command === "capture" && file) return runCapture(file, process.env);
-  if (command === "recheck") {
-    const current = await locate();
-    if (unchanged(current, process.env)) return 0;
-    console.log(
-      `::error::The production deploy record changed during the comparison, so its verdict is withdrawn (UNAVAILABLE). ${current.ok ? "" : current.reason}`
-    );
-    return 3;
-  }
-  if (command === "locate" && file) {
-    const result = await locate();
-    if (result.ok) {
-      console.log(`Live spec evidence: deploy run ${result.runId} attempt ${result.runAttempt}, commit ${result.commit}.`);
-      fs.appendFileSync(
-        String(process.env.GITHUB_OUTPUT),
-        `run_id=${result.runId}\nrun_attempt=${result.runAttempt}\nsha=${result.commit}\nattempt=${attemptOf(result)}\n`
+/**
+ * The command line. Returns the exit code and never throws.
+ *
+ * @param {string[]} argv
+ * @param {{ env?: Record<string, string|undefined>, fetchImpl?: typeof fetch, runCli?: typeof runConvex,
+ *           now?: () => Date, files?: Pick<typeof fs, "writeFileSync"|"appendFileSync"|"mkdirSync">,
+ *           log?: (line: string) => void }} [deps]
+ */
+export async function runCommand([command, file], deps = {}) {
+  const { env = process.env, fetchImpl = fetch, runCli, now, files = fs, log = console.log } = deps;
+  try {
+    if (command === "capture" && file) return await runCapture(file, env, { runCli, fetchImpl, now, files }, log);
+    if (command === "recheck") {
+      const current = await locate(env, fetchImpl);
+      if (unchanged(current, env)) return 0;
+      log(
+        `::error::The production deploy record changed during the comparison, so its verdict is withdrawn (UNAVAILABLE). ${current.ok ? "" : current.reason}`
       );
-    } else {
-      console.log(`::error::Live spec UNAVAILABLE: ${result.reason}`);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify({ unavailable: result.reason }));
+      return 3;
     }
-    return 0;
+    if (command === "locate" && file) {
+      const result = await locate(env, fetchImpl);
+      if (result.ok) {
+        log(`Live spec evidence: deploy run ${result.runId} attempt ${result.runAttempt}, commit ${result.commit}.`);
+        files.appendFileSync(
+          String(env.GITHUB_OUTPUT),
+          `run_id=${result.runId}\nrun_attempt=${result.runAttempt}\nsha=${result.commit}\nattempt=${attemptOf(result)}\n`
+        );
+      } else {
+        log(`::error::Live spec UNAVAILABLE: ${result.reason}`);
+        files.mkdirSync(path.dirname(file), { recursive: true });
+        files.writeFileSync(file, JSON.stringify({ unavailable: result.reason }));
+      }
+      return 0;
+    }
+    log("usage: liveEvidence.mjs <capture <file>|locate <file>|recheck>");
+    return 2;
+  } catch (error) {
+    log(redact(`::error::${String(/** @type {any} */ (error)?.message || error)}`));
+    return 1;
   }
-  console.error("usage: liveEvidence.mjs <capture <file>|locate <file>|recheck>");
-  return 2;
 }
 
-if (isRunDirectly(import.meta.url)) {
-  main(process.argv.slice(2)).then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (error) => {
-      console.error(redact(`::error::${String(error?.message || error)}`));
-      process.exitCode = 1;
-    }
-  );
-}
+if (isRunDirectly(import.meta.url)) process.exitCode = await runCommand(process.argv.slice(2));

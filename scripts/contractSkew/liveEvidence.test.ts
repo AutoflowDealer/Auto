@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { captureLiveEvidence, checkEvidence, locateLiveEvidence, runCapture, unchanged } from "./liveEvidence.mjs";
+import { captureLiveEvidence, checkEvidence, locateLiveEvidence, runCapture, runCommand, unchanged } from "./liveEvidence.mjs";
 import { fetchDeployedSpec } from "./fetchSpec.mjs";
 
 const INSTANCE = "autoflow-selfhosted";
@@ -246,6 +246,90 @@ describe("locateLiveEvidence (runs in the monitor)", () => {
     const later = await locateLiveEvidence(world({ runs: [run(101), run(100)], artifacts: [{ name: "production-function-spec-101-2", expired: false }] }));
     expect(unchanged(later, used)).toBe(false);
     expect(unchanged(await locateLiveEvidence(world({ artifacts: [] })), used)).toBe(false);
+  });
+});
+
+describe("runCommand (the command line, in process)", () => {
+  const record = {
+    id: 100, run_attempt: 2, event: "workflow_dispatch", head_repository: { full_name: REPOSITORY }, head_sha: SHA,
+    head_branch: "main", conclusion: "success", run_started_at: STARTED, updated_at: COMPLETED,
+  };
+  const attempt = JSON.stringify({ runId: 100, runAttempt: 2, startedAt: STARTED, completedAt: COMPLETED });
+  const harness = (options: { env?: Record<string, string>; artifacts?: unknown[]; status?: number; broken?: boolean } = {}) => {
+    const lines: string[] = [];
+    const written: Array<[string, string]> = [];
+    const requests: Array<[string, string | undefined]> = [];
+    const write = (file: unknown, data: unknown) => {
+      if (options.broken) throw new Error("disk full");
+      written.push([String(file), String(data)]);
+    };
+    const deps = {
+      env: { GITHUB_REPOSITORY: REPOSITORY, GITHUB_TOKEN: TOKEN, GITHUB_OUTPUT: "outputs", ...options.env },
+      fetchImpl: (async (url: string, init?: { headers?: Record<string, string> }) => {
+        requests.push([url, init?.headers?.authorization]);
+        if (url.endsWith("/instance_name")) return new Response(INSTANCE);
+        const artifacts = options.artifacts ?? [{ name: "production-function-spec-100-2", expired: false }];
+        const body = url.includes("/artifacts") ? { artifacts } : { workflow_runs: [record] };
+        return new Response(JSON.stringify(body), { status: options.status ?? 200 });
+      }) as unknown as typeof fetch,
+      files: { writeFileSync: write, appendFileSync: write, mkdirSync: () => undefined } as never,
+      log: (line: string) => lines.push(line),
+    };
+    return { deps, lines, written, requests };
+  };
+
+  test("capture writes the evidence file", async () => {
+    const h = harness({
+      env: {
+        CONVEX_SELF_HOSTED_URL: ORIGIN, CONVEX_SELF_HOSTED_ADMIN_KEY: `${INSTANCE}|${TOKEN}`, CONVEX_PROD_DEPLOYMENT: INSTANCE,
+        RELEASE_SHA: SHA, GITHUB_RUN_ID: "100", GITHUB_RUN_ATTEMPT: "2",
+      },
+    });
+    const code = await runCommand(["capture", "out.json"], {
+      ...h.deps,
+      runCli: () => JSON.stringify({ url: ORIGIN, functions: [fn, route] }),
+      now: () => new Date("2026-12-22T10:00:00.000Z"),
+    });
+    expect(code, h.lines.join("\n")).toBe(0);
+    expect(h.written.map(([file, data]) => [file, JSON.parse(data)])).toEqual([["out.json", evidence()]]);
+  });
+  test("locate publishes the attempt as step outputs, read with the workflow token", async () => {
+    const h = harness();
+    expect(await runCommand(["locate", "live/spec.json"], h.deps)).toBe(0);
+    expect(h.written).toEqual([["outputs", `run_id=100\nrun_attempt=2\nsha=${SHA}\nattempt=${attempt}\n`]]);
+    expect(h.requests[0]).toEqual([
+      `https://api.github.com/repos/${REPOSITORY}/actions/workflows/deploy-production.yml/runs?branch=main&per_page=50`,
+      `Bearer ${TOKEN}`,
+    ]);
+  });
+  test.each<[string, Parameters<typeof harness>[0], RegExp]>([
+    ["no artifact", { artifacts: [] }, /published no/],
+    ["an API error", { status: 500 }, /HTTP 500/],
+  ])("locate records why it refused: %s", async (_label, options, pattern) => {
+    const h = harness(options);
+    expect(await runCommand(["locate", "live/spec.json"], h.deps)).toBe(0);
+    expect(h.written).toHaveLength(1);
+    expect(h.written[0][0]).toBe("live/spec.json");
+    expect(JSON.parse(h.written[0][1]).unavailable).toMatch(pattern);
+  });
+  test.each<[string, Parameters<typeof harness>[0], number]>([
+    ["the same answer", { env: { DEPLOYED_SHA: SHA, DEPLOY_ATTEMPT: attempt } }, 0],
+    ["another commit", { env: { DEPLOYED_SHA: OTHER_SHA, DEPLOY_ATTEMPT: attempt } }, 3],
+    ["a refusal", { env: { DEPLOYED_SHA: SHA, DEPLOY_ATTEMPT: attempt }, artifacts: [] }, 3],
+  ])("recheck with %s", async (_label, options, expected) => {
+    const h = harness(options);
+    expect(await runCommand(["recheck"], h.deps)).toBe(expected);
+    expect(h.lines.some((line) => line.startsWith("::error::"))).toBe(expected === 3);
+  });
+  test.each([[[]], [["capture"]], [["locate"]], [["deploy", "x"]]])("bad usage %j exits 2 and does nothing", async (argv) => {
+    const h = harness();
+    expect(await runCommand(argv, h.deps)).toBe(2);
+    expect([h.written, h.requests]).toEqual([[], []]);
+  });
+  test("an unwritable file is exit 1, not a crash", async () => {
+    const h = harness({ broken: true });
+    expect(await runCommand(["locate", "live/spec.json"], h.deps)).toBe(1);
+    expect(h.lines.at(-1)).toBe("::error::disk full");
   });
 });
 

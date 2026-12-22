@@ -209,6 +209,21 @@ function attemptProblem(doc, attempt) {
 }
 
 /**
+ * @param {Parameters<typeof fetchDeployedSpec>[0] & {}} options
+ * @returns {ReturnType<typeof fetchDeployedSpec>}
+ */
+function fromEvidence({ evidenceFile, expectedDeployment, deployedSha, attempt }) {
+  let checked;
+  try {
+    checked = checkEvidence(readSpecFile(evidenceFile), { instance: expectedDeployment, commit: deployedSha, attempt });
+  } catch (error) {
+    checked = { ok: /** @type {const} */ (false), reason: `no readable live-spec evidence: ${/** @type {Error} */ (error).message}` };
+  }
+  if (!checked.ok) return { ok: false, unavailable: true, reason: checked.reason, tried: [] };
+  return { ok: true, spec: checked.spec, url: checked.spec.url, rung: "DEPLOY_EVIDENCE" };
+}
+
+/**
  * @param {{ specFile?: string, evidenceFile?: string, attempt?: unknown, deployedSha?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
  * @returns {{ ok: true, spec: object, url: string, rung: string }
  *          | { ok: false, unavailable: true, reason: string, tried: string[] }}
@@ -219,20 +234,7 @@ export function fetchDeployedSpec(options = {}) {
 
   // The monitor's source. It returns or refuses here: it never reaches a
   // credential rung, so there is nothing for it to fall back to.
-  if (options.evidenceFile) {
-    let checked;
-    try {
-      checked = checkEvidence(readSpecFile(options.evidenceFile), {
-        instance: expectedDeployment,
-        commit: options.deployedSha,
-        attempt: options.attempt,
-      });
-    } catch (error) {
-      checked = { ok: /** @type {const} */ (false), reason: `no readable live-spec evidence: ${/** @type {Error} */ (error).message}` };
-    }
-    if (!checked.ok) return { ok: false, unavailable: true, reason: checked.reason, tried };
-    return { ok: true, spec: checked.spec, url: checked.spec.url, rung: "DEPLOY_EVIDENCE" };
-  }
+  if (options.evidenceFile) return fromEvidence(options);
 
   // An explicitly supplied spec file is not a credential rung — it is evidence
   // handed in by the caller, and it is still identity-checked below.
