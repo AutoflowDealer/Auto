@@ -53,6 +53,79 @@ export function offOriginStates(jsonLines, origin) {
   }).length;
 }
 
+/**
+ * Origin and pathname of the FIRST parsed state, or undefined when the trace has
+ * no state or the first one is not an http(s) page (chrome-error://). A signed-in
+ * run uses it to see whether the session was alive when exploration began.
+ */
+export function firstPage(jsonLines) {
+  const [state] = parseStates(jsonLines);
+  if (state === undefined) return undefined;
+  const url = webUrl(state);
+  return url === undefined
+    ? undefined
+    : { origin: url.origin, pathname: url.pathname };
+}
+
+/** Parsed on-origin states whose pathname satisfies `predicate`. */
+export function countStatesWhere(jsonLines, origin, predicate) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).filter((state) => {
+    const url = webUrl(state);
+    return url?.origin === wanted && predicate(url.pathname);
+  }).length;
+}
+
+/**
+ * On-origin states on a path satisfying `predicate` whose `deniedFacts` snapshot
+ * (the spec's extractor of that name) says the denial heading was on screen.
+ * A guard probe needs at least one, or its property never looked at a denial.
+ */
+export function countDeniedStates(jsonLines, origin, predicate) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).filter((state) => {
+    const url = webUrl(state);
+    if (url?.origin !== wanted || !predicate(url.pathname)) return false;
+    const snapshot = (state.metadata?.snapshots ?? []).find(
+      (s) => s.name === "deniedFacts",
+    );
+    return snapshot?.value?.denied === true;
+  }).length;
+}
+
+/** Distinct on-origin pathnames where the `deniedFacts` snapshot saw the denial. */
+export function deniedPaths(jsonLines, origin) {
+  const wanted = new URL(origin).origin;
+  const paths = new Set();
+  for (const state of parseStates(jsonLines)) {
+    const url = webUrl(state);
+    const snapshot = (state.metadata?.snapshots ?? []).find(
+      (s) => s.name === "deniedFacts",
+    );
+    if (url?.origin === wanted && snapshot?.value?.denied === true) {
+      paths.add(url.pathname);
+    }
+  }
+  return [...paths].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * On-origin states on a path satisfying `predicate` whose `dealFacts` snapshot
+ * (the spec's extractor of that name) satisfies `test`. A deal URL alone is not
+ * proof a deal rendered: a not-found page or an endless loader has the same URL.
+ */
+export function countDealStates(jsonLines, origin, predicate, test) {
+  const wanted = new URL(origin).origin;
+  return parseStates(jsonLines).filter((state) => {
+    const url = webUrl(state);
+    if (url?.origin !== wanted || !predicate(url.pathname)) return false;
+    const snapshot = (state.metadata?.snapshots ?? []).find(
+      (s) => s.name === "dealFacts",
+    );
+    return snapshot?.value !== undefined && snapshot.value !== null && test(snapshot.value);
+  }).length;
+}
+
 /** Names of violated properties. Bombadil 0.8.0 nests them under metadata.violations. */
 export function violatedNames(jsonLines) {
   const names = new Set();
