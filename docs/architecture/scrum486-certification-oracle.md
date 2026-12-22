@@ -2413,3 +2413,17 @@ All tests in `convex/financeReadLimits.scrum728.test.ts`. Design: `docs/adr/2026
 | Amount on write, per type and role | served only to the permitted roles, on every channel | `the amount rule on write` |
 
 Harness evidence only (convex-test): no production or browser certification.
+
+## SCRUM-1216: reads behind the vehicles page (2026-12-22)
+
+Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `components/vehicles/VehiclePageRoleReads.test.tsx`. Design: `docs/adr/2026-12-22-scrum1216-vehicle-screen-role-reads.md`.
+
+| Cell | Required result | Bound test |
+| --- | --- | --- |
+| Each default role, each restricted read or write behind the page | the real function refuses or answers exactly as the table says | `%s is refused exactly what the table says` |
+| Custom roles holding one permission | the same | `a custom role with %s %s is refused exactly what the table says` |
+| Plan without Social Inbox, owner included | marketing reads refused | `a plan without Social Inbox refuses the marketing reads even for the owner` |
+| Each default role opens a vehicle | no crash; Marketing only with `view:settings` | `%s can open a vehicle; Marketing is offered only with view:settings` |
+| Test drive controls per default role | only what the server accepts | `%s is offered only the test drive actions the server accepts` |
+
+Harness evidence only (convex-test and jsdom): no production or real-backend certification.
