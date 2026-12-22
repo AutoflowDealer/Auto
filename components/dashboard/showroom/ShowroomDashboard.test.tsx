@@ -340,7 +340,8 @@ test("without settings the day is the server's and the currency one the person w
   state.settings = null;
   state.answers["dashboardShowroom:agingStock"] = { ...noAgedStock, currency: "USD" };
   show(withPermissions("view:sales", "view:reports", "view:cost_price", "view:vehicles"));
-  expect(screen.getByRole("heading", { level: 1 }).parentElement?.textContent).toBe("DashboardTuesday, 22 December9 days left this month");
+  expect(screen.getByRole("heading", { level: 1, name: "Dashboard: Tuesday, 22 December" })).toBeTruthy();
+  expect(screen.getByText("9 days left this month")).toBeTruthy();
   expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue 9,800 USD");
   cleanup();
   // Stock is still loading, so its currency may yet come: no figure and no verdict.
@@ -592,7 +593,7 @@ test("a page left open rolls into the new month without losing what is on screen
 test("Arabic reads as Arabic with Latin digits", () => {
   state.locale = "ar";
   show();
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("الثلاثاء، 22 ديسمبر");
+  expect(screen.getByRole("heading", { level: 1, name: "لوحة القيادة: الثلاثاء، 22 ديسمبر" })).toBeTruthy();
   expect(screen.getAllByRole("heading", { level: 2 })[0].textContent).toBe(
     "بعت سيارة وحدة هالشهر. سيارة وحدة بتفصلك عن نوفمبر.",
   );

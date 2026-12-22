@@ -38,8 +38,7 @@ export function PageHead({ name, title, note, action }: Readonly<{
     <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
       <div className="min-w-0">
         <h1 className="text-balance text-xl font-extrabold leading-[1.35] @min-[640px]:text-[1.625rem]">
-          {name && <span className="sr-only">{name}</span>}
-          <span>{title}</span>
+          {name && <span className="sr-only">{name}:</span>} <span>{title}</span>
         </h1>
         {note && <p className="text-[0.9375rem] text-muted-foreground">{note}</p>}
       </div>
