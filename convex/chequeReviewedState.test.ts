@@ -510,7 +510,7 @@ test("every public function that takes expectedFace has a not-shown case", async
   // Config modules declare no functions and do not load under the test runner.
   for (const [path, load] of Object.entries(MODULES)) {
     if (path.endsWith(".test.ts") || path.startsWith("./_generated/") || path.endsWith(".config.ts")) continue;
-    for (const [name, value] of Object.entries((await load()) as Record<string, unknown>)) {
+    for (const [name, value] of Object.entries((await (load as () => Promise<Record<string, unknown>>)()))) {
       const fn = value as { isPublic?: boolean; exportArgs?: () => string } | null | undefined;
       if (!fn?.isPublic || !fn.exportArgs) continue;
       if ("expectedFace" in (JSON.parse(fn.exportArgs()).value ?? {})) taking.push(`${path.slice(2, -3)}:${name}`);
