@@ -1849,6 +1849,7 @@ jobs:
           name: trusted-browser-swarm-worker-${{ matrix.worker_index }}
           path: |
             trusted/swarm/
+            !trusted/swarm/**/*.zip
             trusted/playwright-report/
             trusted/test-results/
             trusted/playwright-report-swarm-period/
