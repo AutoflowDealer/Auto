@@ -43,9 +43,9 @@ function Revenue({ orgId, month, currency }: Props) {
     <div>
       <p
         className={cn(
-          "text-xl font-semibold leading-snug rtl:font-bold @min-[960px]:text-2xl",
+          "text-xl font-extrabold leading-[1.4]",
           // Beside the cars the column is narrow: a longer figure is set smaller instead of running over them.
-          total.length > 9 && "@min-[640px]:text-base @min-[960px]:text-base",
+          total.length > 9 && "@min-[640px]:text-base",
         )}
       >
         <span className="sr-only">{t("ShowMonthRevenue")}</span>{" "}
