@@ -168,8 +168,33 @@ function handoverLine({ reading, locale, withinHours }: LeadReplyInput): Line {
   return line(withinHours ? "handover" : "handoverAfterHours", locale);
 }
 
+/** The answers this message gets, and whether one of them needs a person. */
+function gatherFacts({ reading, locale, vehicle, dealership }: LeadReplyInput): { facts: Line[]; forcesHandover: boolean } {
+  const has = (intent: LeadIntent): boolean => reading.intents.includes(intent);
+  let forcesHandover = false;
+  const facts: Line[] = [];
+  const add = (fact: Line | null): void => {
+    if (fact) facts.push(fact);
+    else forcesHandover = true;
+  };
+
+  const asksAboutCar = has("availability") || has("specs");
+  if (!vehicle) {
+    if (asksAboutCar) facts.push(line("whichCar", locale));
+  } else if ((asksAboutCar || has("book_visit")) && vehicle.status !== "AVAILABLE") {
+    // Also for a visit alone: nobody should be invited to see a car that has gone.
+    add(carLine("notAvailable", vehicle, locale));
+    forcesHandover = true;
+  } else {
+    if (has("availability")) add(carLine("available", vehicle, locale));
+    if (has("specs")) add(specsLine(vehicle, locale));
+  }
+  if (has("location")) add(locationLine(dealership, locale));
+  return { facts, forcesHandover };
+}
+
 export function decideLeadReply(input: LeadReplyInput): LeadReplyDecision {
-  const { reading, locale, vehicle, dealership, isFirstReply } = input;
+  const { reading, locale, dealership, isFirstReply } = input;
   const has = (intent: LeadIntent): boolean => reading.intents.includes(intent);
   const { preferredDate: date, preferredTime: time } = reading;
   const visit = date && time ? { date, time } : null;
@@ -184,25 +209,8 @@ export function decideLeadReply(input: LeadReplyInput): LeadReplyDecision {
     opening = line("greeting", locale);
   }
 
-  let handover = HANDOVER_INTENTS.some(has);
-  const facts: Line[] = [];
-  const add = (fact: Line | null): void => {
-    if (fact) facts.push(fact);
-    else handover = true;
-  };
-
-  const asksAboutCar = has("availability") || has("specs");
-  if (!vehicle) {
-    if (asksAboutCar) facts.push(line("whichCar", locale));
-  } else if ((asksAboutCar || has("book_visit")) && vehicle.status !== "AVAILABLE") {
-    // Also for a visit alone: nobody should be invited to see a car that has gone.
-    add(carLine("notAvailable", vehicle, locale));
-    handover = true;
-  } else {
-    if (has("availability")) add(carLine("available", vehicle, locale));
-    if (has("specs")) add(specsLine(vehicle, locale));
-  }
-  if (has("location")) add(locationLine(dealership, locale));
+  const { facts, forcesHandover } = gatherFacts(input);
+  let handover = HANDOVER_INTENTS.some(has) || forcesHandover;
 
   const closing = handover ? handoverLine(input) : visitClosing(input, visit, facts);
   // After a handover the agent goes silent, so it must not ask a question it will not hear answered.
