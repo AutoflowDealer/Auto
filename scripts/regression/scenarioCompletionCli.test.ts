@@ -526,7 +526,7 @@ function onFirstWrite(value: ReturnType<typeof fixture>, during: (checkout: stri
   value.request.mockImplementation((method, route, body) => {
     if (method === "GET" || !first) return served(method, route, body);
     first = false;
-    const checkout = value.git("worktree", "list", "--porcelain").match(/^worktree .*autoflow-scenario-base-.*$/mu)![0].slice(9);
+    const checkout = /^worktree (.*autoflow-scenario-base-.*)$/mu.exec(value.git("worktree", "list", "--porcelain"))![1];
     during(checkout);
     if (lost) throw new Error("lost response");
     return served(method, route, body);
@@ -545,7 +545,8 @@ it("still fails, and writes no refusal, when only the clean-up fails", async () 
   onFirstWrite(value, checkout => value.git("worktree", "lock", checkout), false);
   await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("worktree remove");
   expect(value.checks).toEqual([expect.objectContaining({ output: expect.objectContaining({ title: "Awaiting scenario evidence" }) })]);
-  expect(writes(value)).toHaveLength(1);
+  // The verification's own two writes: the placeholder and its verdict. No refusal follows them.
+  expect(writes(value).map(([method]) => method)).toEqual(["POST", "PATCH"]);
 });
 
 it.each([

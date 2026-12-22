@@ -47,24 +47,33 @@ function testedBaseReader(root, prNumber) {
 /** A pull request whose evidence cannot be bound gets a failed check, not silence. */
 async function publishRefusal({ connection, repositoryId, prNumber, detailsUrl }) {
   try {
-    const target = readScenarioRefusalTarget({ api: connection.api, repositoryId, prNumber });
+    const read = () => readScenarioRefusalTarget({ api: connection.api, repositoryId, prNumber });
+    const target = read();
+    const unchanged = () => {
+      const current = read();
+      return current.headSha === target.headSha && current.targetSha === target.targetSha;
+    };
     const { publishScenarioRefusal } = await import("./scenarioCompletionCheck.mjs");
-    await publishScenarioRefusal({ api: connection.request, prNumber, detailsUrl, ...target });
+    await publishScenarioRefusal({ api: connection.request, prNumber, detailsUrl, snapshot: unchanged, ...target });
   } catch {
     // The command still fails with the first reason.
   }
 }
 
 /**
- * Run one verification. A failure before its first write publishes the refusal instead of leaving no
- * check; a write with an unknown outcome is never followed by another.
+ * Run one verification. A failure before it sends its first write publishes the refusal instead of
+ * leaving no check. Once a write is sent, whatever its outcome, no refusal follows it.
  */
 async function refusingOnFailure(refusal, verify) {
-  let published = false;
+  let sent = false;
+  const request = (method, ...rest) => {
+    sent ||= method !== "GET";
+    return refusal.connection.request(method, ...rest);
+  };
   try {
-    return await verify(() => { published = true; });
+    return await verify(request);
   } catch (failure) {
-    if (!published && failure?.message !== "SCENARIO_COMPLETION_PUBLICATION_UNKNOWN") await publishRefusal(refusal);
+    if (!sent) await publishRefusal(refusal);
     throw failure;
   }
 }
@@ -90,18 +99,32 @@ async function withBaseCheckout(root, candidate, workflowSha, operation) {
   const temporary = mkdtempSync(path.join(tmpdir(), "autoflow-scenario-base-"));
   const checkout = path.join(temporary, "base");
   let registered = false;
+  const remove = () => {
+    try {
+      if (registered) git("worktree", "remove", "--force", checkout);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  };
+  let result;
   try {
     git("worktree", "add", "--detach", checkout, candidate.baseSha);
     registered = true;
-    return await operation(checkout);
-  } finally {
-    if (registered) git("worktree", "remove", "--force", checkout);
-    rmSync(temporary, { recursive: true, force: true });
+    result = await operation(checkout);
+  } catch (failure) {
+    try {
+      remove();
+    } catch {
+      // The first failure is the one to report.
+    }
+    throw failure;
   }
+  remove();
+  return result;
 }
 
 /** Revoke first, then read both producers and publish their verdict for the exact merge. */
-async function verifyPullRequest({ root, env, transport, log, connection, repository, stateArgs, detailsUrl }, hasPublished) {
+async function verifyPullRequest({ root, env, transport, log, repository, stateArgs, detailsUrl }, request) {
   const { candidate } = readScenarioCompletionCandidate(stateArgs);
   const assertSameMerge = current => {
     if (["baseSha", "headSha", "testedSha"].some(key => current[key] !== candidate[key])) {
@@ -112,11 +135,10 @@ async function verifyPullRequest({ root, env, transport, log, connection, reposi
     const { publishScenarioCompletion } = await import("./scenarioCompletionCheck.mjs");
     // Revoke any earlier success before a producer lookup can fail.
     await publishScenarioCompletion({
-      candidate, api: connection.request, detailsUrl,
+      candidate, api: request, detailsUrl,
       snapshot: () => assertSameMerge(readScenarioCompletionCandidate(stateArgs).candidate),
       verdict: { kind: "pending", code: "WAITING_FOR_PRODUCERS" },
     });
-    hasPublished();
     const [evidence, { createGitHubReceiptTransport }] = await Promise.all([
       import("./scenarioCompletionEvidence.mjs"), import("./trustedBrowserSource.mjs"),
     ]);
@@ -140,7 +162,7 @@ async function verifyPullRequest({ root, env, transport, log, connection, reposi
         result = { kind: "failure", code: "SCENARIO_CERTIFICATION_UNAVAILABLE" };
       }
     }
-    const published = await publishScenarioCompletion({ candidate: state.candidate, api: connection.request, detailsUrl, snapshot, verdict: result });
+    const published = await publishScenarioCompletion({ candidate: state.candidate, api: request, detailsUrl, snapshot, verdict: result });
     log(`Scenario completion check ${published.record.id} for PR ${candidate.prNumber}, merge ${candidate.testedSha}: ${result.kind}.`);
     return result;
   });
@@ -164,8 +186,8 @@ export async function runScenarioCompletionCommand({ root, args, env, transport,
   const prNumber = Number(env.SCENARIO_PR_NUMBER);
   const stateArgs = { api: connection.api, repositoryId, prNumber, resolveBase: testedBaseReader(root, prNumber) };
   const detailsUrl = `https://github.com/${repository}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
-  const run = { root, env, transport, log, connection, repository, stateArgs, detailsUrl };
-  return refusingOnFailure({ connection, repositoryId, prNumber, detailsUrl }, hasPublished => verifyPullRequest(run, hasPublished));
+  const run = { root, env, transport, log, repository, stateArgs, detailsUrl };
+  return refusingOnFailure({ connection, repositoryId, prNumber, detailsUrl }, request => verifyPullRequest(run, request));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

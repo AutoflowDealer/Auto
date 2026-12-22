@@ -5,20 +5,23 @@
  * main has only moved forward to it from the event's base.
  */
 import { execFileSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { hostedReplayCandidate } from "./trustedBrowserSource.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
-/** Written only by the fetch below: no ref an event or a pull request can supply. */
-/** Where readTestedBase leaves the main it has just fetched. */
+/** The main readTestedBase has just fetched. Only its fetch writes this: no event or pull request names it. */
 export const PROTECTED_MAIN = "refs/autoflow/scenario-main";
 
 /** Refuses on any doubt, a Git error included. */
 export function readTestedBase(root, { testedSha, headSha, eventBaseSha }) {
   const refusal = () => new Error("SCENARIO_TESTED_BASE_INVALID");
   if (![testedSha, headSha, eventBaseSha].every(value => typeof value === "string" && SHA.test(value))) throw refusal();
+  // `--no-replace-objects` leaves grafts in force; a graft file that cannot exist turns them off.
+  const env = { ...process.env, GIT_GRAFT_FILE: path.join(os.devNull, "no-grafts") };
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), ["--no-replace-objects", ...args], {
-    cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "pipe"],
+    cwd: root, env, encoding: "utf8",timeout: 60_000, maxBuffer: 64 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
   try {
     git("fetch", "--no-tags", "origin", `+refs/heads/main:${PROTECTED_MAIN}`);

@@ -117,8 +117,8 @@ async function writeCheck(api, previous, sha, body) {
  * check instead of leaving none. Fixed text and checked identifiers only. A completed check for this
  * commit, whatever it says, or a check this controller did not write, is left as it is.
  */
-export async function publishScenarioRefusal({ api, prNumber, headSha, targetSha, detailsUrl = "", now = () => new Date() }) {
-  if (!positiveId(prNumber) || ![headSha, targetSha].every(value => typeof value === "string" && SHA.test(value))) {
+export async function publishScenarioRefusal({ api, prNumber, headSha, targetSha, snapshot, detailsUrl = "", now = () => new Date() }) {
+  if (typeof snapshot !== "function" || !positiveId(prNumber) || ![headSha, targetSha].every(value => typeof value === "string" && SHA.test(value))) {
     throw new Error("SCENARIO_COMPLETION_PUBLICATION_INVALID");
   }
   const previous = await destination(api, targetSha);
@@ -129,6 +129,8 @@ export async function publishScenarioRefusal({ api, prNumber, headSha, targetSha
     output: { title: TITLES.failure,
       summary: `Scenario evidence could not be bound to this pull request. Code: ${REFUSAL_CODE}.`,
       text: `PR ${prNumber}; head ${headSha}; checked commit ${targetSha}.` } };
+  // Read again directly before the write: a superseded commit gets nothing.
+  if (await snapshot() !== true) throw new Error("SCENARIO_COMPLETION_SNAPSHOT_STALE");
   await writeCheck(api, previous, targetSha, body);
   return { outcome: "written" };
 }

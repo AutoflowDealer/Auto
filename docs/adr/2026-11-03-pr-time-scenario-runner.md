@@ -162,11 +162,20 @@ request's own. The browser receipt no longer compares `pull.base.sha`; it still 
 therefore checks that base against the `main` it has just fetched, not against its workflow commit. The checkout it
 runs from must still be the workflow commit, and the base is only read as data.
 
-**When verification fails before the first write:** the completion publishes a failed `pr-scenario-runner` with the
-code `SCENARIO_CONTEXT_UNAVAILABLE`, on the merge of the current head, or on the head when there is no merge. It
-replaces no completed check, whatever it says, and no check it did not write. GitHub reports the pending placeholder as
-completed too, so that one also stays. After a write whose outcome is unknown nothing more is written. The check stays
-advisory: only requiring it would catch a run that never happened, and that is a separate owner decision.
+**When verification fails before it sends its first write:** the completion publishes a failed `pr-scenario-runner`
+with the code `SCENARIO_CONTEXT_UNAVAILABLE`, on the merge of the current head. It goes on the head only when GitHub
+says there is no merge for that head: no merge ref, or a merge of another head. It reads the target again directly
+before writing, and on any other failed read, or a changed target, it writes nothing and the job fails. It replaces no
+completed check, whatever it says, and no check it did not write. GitHub reports the pending placeholder as completed
+too, so that one also stays. Once a write has been sent, no refusal follows it, whatever fails afterwards. The check
+stays advisory: only requiring it would catch a run that never happened, and that is a separate owner decision.
+
+**Grafts:** the ancestry reads turn off replace refs and graft files, so neither can change what a parent is.
+
+**Accepted limit:** a run that tested an earlier merge can be credited to the current one if its report claims the
+current one. The report comes from the pull request's own code; an author who forges that label can forge the results
+too, with or without this rule. An honest producer reports the merge it tested, and the completion refuses it
+(`scenarioCompletionCli.test.ts`, "refuses the evidence an honest producer recorded for an earlier merge").
 
 **Observed, not guaranteed:** in five open pull requests (1072, 1078, 1079, 1080, 1081) the producer run's
 `pull_requests[].base.sha` equalled the pull request API's `base.sha`, four of them with a merge built on a newer
