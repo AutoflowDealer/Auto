@@ -528,7 +528,7 @@ export type DealCockpitViewProps = Readonly<{
   canRegisterPayment?: boolean;
   /** SCRUM-447: the finance-company cheque actions (MANAGE_FINANCE gates them via `canCorrectAdvice`). */
   fcCheque?: {
-    onAttest: (faceAmount: string, note: string) => Promise<void>;
+    onAttest: (chequeId: string, faceAmount: string, note: string) => Promise<void>;
     onCorrect: (reason: string) => Promise<void>;
   };
   /**
