@@ -29,7 +29,7 @@ export const SIGNED_IN_ROLES = [
 export type SignedInRole = (typeof SIGNED_IN_ROLES)[number];
 
 export function isSignedInRole(value: unknown): value is SignedInRole {
-  return SIGNED_IN_ROLES.some((role) => role === value);
+  return (SIGNED_IN_ROLES as readonly unknown[]).includes(value);
 }
 
 /**
@@ -249,7 +249,7 @@ export function expectsNetProfitFigure(role: SignedInRole): boolean {
 /** The audited route a pathname of organisation `orgId` belongs to, or null. */
 export function routeOf(pathname: string, orgId: string): string | null {
   const parts = pathname.split(/[?#]/)[0]?.split("/").filter((s) => s !== "");
-  if (!parts || parts[0] !== orgId || parts.length < 2) return null;
+  if (parts?.[0] !== orgId || parts.length < 2) return null;
   const rest = parts.slice(1).join("/");
   let best: string | null = null;
   for (const route of SCREEN_AUDIT_ROUTES) {
@@ -292,16 +292,18 @@ export function pathGuardedAgainst(
 }
 
 /** The heading components/ui/access-denied.tsx renders (lib/i18n AccessNotAllowedTitle). */
-const DENIED_HEADINGS = ["Access Not Allowed", "الوصول غير مسموح"];
+const DENIED_HEADINGS: ReadonlySet<string> = new Set([
+  "Access Not Allowed",
+  "الوصول غير مسموح",
+]);
 
 export function isDeniedHeading(text: string): boolean {
-  return DENIED_HEADINGS.includes(text.replaceAll(/\s+/g, " ").trim());
+  return DENIED_HEADINGS.has(text.replaceAll(/\s+/g, " ").trim());
 }
 
 interface TextQuery {
-  querySelectorAll(selector: string): {
+  querySelectorAll(selector: string): Iterable<{ textContent: string | null }> & {
     length: number;
-    [index: number]: { textContent: string | null } | undefined;
   };
 }
 
@@ -319,8 +321,8 @@ export type DeniedFacts = {
 export function readDeniedFacts(document: TextQuery): DeniedFacts {
   const headings = document.querySelectorAll("main h1, main h2, main h3");
   let denied = false;
-  for (let i = 0; i < headings.length; i++) {
-    if (isDeniedHeading(headings[i]?.textContent ?? "")) denied = true;
+  for (const heading of headings) {
+    if (isDeniedHeading(heading.textContent ?? "")) denied = true;
   }
   return {
     denied,
@@ -340,8 +342,7 @@ export function guardedScreenHoldsNoContent(facts: DeniedFacts): boolean {
 export function isDealWorkspacePath(pathname: string, orgId: string): boolean {
   const parts = pathname.split(/[?#]/)[0]?.split("/").filter((s) => s !== "");
   return (
-    parts !== undefined &&
-    parts.length === 4 &&
+    parts?.length === 4 &&
     parts[0] === orgId &&
     (parts[1] === "sales" || parts[1] === "applications") &&
     parts[3] === "deal"

@@ -180,3 +180,131 @@ describe("leavesSignedInSafeArea", () => {
     expect(leavesSignedInSafeArea(null, "Search", origin)).toBe(false);
   });
 });
+
+// The dangerous-label patterns are a safety boundary. Every branch of every
+// alternative is spelled out here, so splitting or editing a pattern cannot drop
+// one unnoticed, and the near misses show that none became broader.
+describe("the dangerous label patterns", () => {
+  const origin = "http://localhost:3000";
+  const refused = (label: string) => leavesSignedInSafeArea(null, label, origin);
+  const combine = (...parts: readonly (readonly string[])[]): string[] =>
+    parts.reduce<string[]>(
+      (heads, tails) => heads.flatMap((head) => tails.map((tail) => head + tail)),
+      [""],
+    );
+  const separators = ["", " ", "-"];
+  const organisations = ["organization", "organisation"];
+
+  const english = [
+    ...combine(["sign", "log", "check"], separators, ["out"]),
+    ...combine(["user "], ["menu", "button", "profile"]),
+    "account settings",
+    ...combine(organisations, [" profile"]),
+    ...combine(
+      ["add ", "manage ", "switch "],
+      ["", "my ", "a ", "an ", "another "],
+      ["account", ...organisations],
+      ["", "s"],
+    ),
+    ...combine(
+      ["delete ", "remove ", "close ", "leave "],
+      ["", "my ", "the "],
+      ["account", ...organisations, "dealership"],
+    ),
+    "billing",
+    "subscribe",
+    "subscription",
+    "upgrade",
+    "payment method",
+  ];
+
+  const articles = ["", "ال"];
+  const gaps = ["", " ", "  "];
+  const arabic = [
+    ...combine(["تسجيل"], gaps, articles, ["خروج"]),
+    ...combine(["حذف"], gaps, articles, ["حساب", "منظمة", "مؤسسة", "وكالة", "معرض"]),
+    ...combine(["إدارة"], gaps, articles, ["حساب", "منظمة", "مؤسسة"]),
+    ...combine(["إضافة", "اضافة"], gaps, ["حساب"]),
+    ...combine(["تبديل"], gaps, articles, ["حساب"]),
+    ...combine(["قائمة"], gaps, articles, ["مستخدم"]),
+    "الفوترة",
+    "الاشتراك",
+    "الترقية",
+  ];
+
+  it("refuses every English alternative, in any case and inside a longer label", () => {
+    for (const label of english) {
+      expect(refused(label), label).toBe(true);
+      expect(refused(label.toUpperCase()), label.toUpperCase()).toBe(true);
+      expect(refused(`Open (${label}) now`), label).toBe(true);
+    }
+  });
+
+  it("refuses every Arabic alternative, also with no word boundary around it", () => {
+    for (const label of arabic) {
+      expect(refused(label), label).toBe(true);
+      expect(refused(`زر${label}الآن`), label).toBe(true);
+    }
+  });
+
+  it("allows near misses in both languages", () => {
+    for (const label of [
+      // word boundaries
+      "design output",
+      "catalog outline",
+      "checkouts",
+      "signouts",
+      "user menus",
+      "superuser menu",
+      "account settingsx",
+      "xorganization profile",
+      "padd account",
+      "add accounting",
+      "disclose account",
+      "delete accounts",
+      "rebilling",
+      "billings",
+      "subscribed",
+      "subscriptions",
+      "upgraded",
+      "payment methods",
+      // separators, words and order
+      "sign_out",
+      "sign  out",
+      "sig nout",
+      "user settings",
+      "account profile",
+      "profile organization",
+      "add the account",
+      "add new account",
+      "addaccount",
+      "delete a account",
+      "delete organizations",
+      "remove dealerships",
+      "delete customer",
+      "leave request",
+      "switch language",
+      "payment",
+      "method of payment",
+      // Arabic
+      "تسجيل",
+      "خروج",
+      "تسجيل-الخروج",
+      "حذف",
+      "حذف السيارة",
+      "إدارة المخزون",
+      "إدارة وكالة",
+      "إضافة عميل",
+      "إضافة الحساب",
+      "أضافة حساب",
+      "تبديل السيارة",
+      "قائمة العملاء",
+      "مستخدم",
+      "فوترة",
+      "اشتراك",
+      "ترقية",
+    ]) {
+      expect(refused(label), label).toBe(false);
+    }
+  });
+});

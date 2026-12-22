@@ -59,7 +59,7 @@ export function parseStorageState(text) {
     throw new Error("the storage state file is not valid JSON");
   }
   if (!Array.isArray(state?.cookies) || !Array.isArray(state?.origins)) {
-    throw new Error("the storage state file has no cookies and origins lists");
+    throw new TypeError("the storage state file has no cookies and origins lists");
   }
   if (state.cookies.length === 0) {
     throw new Error("the storage state file holds no cookies: nobody is signed in");

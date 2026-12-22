@@ -345,6 +345,69 @@ function exploreSignedInEntry(deps, ctx, entry, seconds, trace) {
   return result;
 }
 
+/** The explicit --bombadil-bin, else the packaged binary of this platform, else "". */
+function bombadilBinary(opts, root, platform, arch) {
+  if (opts.bin !== undefined) return opts.bin;
+  const binName = BINARIES[`${platform}-${arch}`];
+  return binName
+    ? path.join(root, "node_modules/@antithesishq/bombadil/binaries", binName)
+    : "";
+}
+
+/** The attested approver seat of this run, or { error } when either file is unusable. */
+function readSeat(deps, opts) {
+  const seat = parseAttestation(deps.read(opts.attestation) ?? "", opts.role);
+  if (seat.error) return { error: seat.error };
+  // The seeded seats share one organisation, so the org id alone cannot tell the
+  // approver seat from the primary one: the Clerk user id must match too.
+  const seatId = parseSeatClerkId(
+    opts.seatClerkId ? (deps.read(opts.seatClerkId) ?? "") : "",
+  );
+  if (seatId.error) return { error: seatId.error };
+  return { seat, seatId };
+}
+
+/** Why the started browser is not the attested seat's session, or undefined. */
+function sessionRefusal(ready, debuggerUrl, seat, seatId) {
+  if (ready?.debuggerUrl !== debuggerUrl) {
+    return "the signed-in browser reported an unexpected debugger address";
+  }
+  if (ready.orgId !== seat.orgId) {
+    return "the signed-in session is in another organisation than the attested seat";
+  }
+  if (ready.clerkUserId !== seatId.approverClerkUserId) {
+    return "the signed-in session is not the attested approver seat (Clerk user id differs or was not reported)";
+  }
+  return undefined;
+}
+
+/** Opens each entry point and explores it; a page that cannot be opened is recorded, not skipped. */
+async function exploreEntries(deps, ctx, entryPoints, seconds) {
+  const { opts, debuggerUrl } = ctx;
+  const entries = [];
+  for (const entry of entryPoints) {
+    const trace = path.join(opts.outDir, `trace-${entry.slug}.bin`);
+    try {
+      await deps.navigate(debuggerUrl, new URL(entry.path, opts.baseUrl).href);
+    } catch (error) {
+      entries.push({
+        slug: entry.slug,
+        path: entry.path,
+        probe: entry.probe,
+        spawnError: `could not open the entry page: ${error.message}`,
+        states: 0,
+        offOriginStates: 0,
+        paths: [],
+        violations: [],
+        dealWorkspaceStates: 0,
+      });
+      continue;
+    }
+    entries.push(exploreSignedInEntry(deps, ctx, entry, seconds, trace));
+  }
+  return entries;
+}
+
 /**
  * The whole run for one role. `input` is { argv, env, platform, arch, root }.
  * @returns {Promise<{ result: object, exitCode: number }>}
@@ -367,12 +430,7 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
   const portRefusal = debuggerRefusal(debuggerUrl);
   if (portRefusal) return refuse(portRefusal);
 
-  const binName = BINARIES[`${platform}-${arch}`];
-  const bin =
-    opts.bin ??
-    (binName
-      ? path.join(root, "node_modules/@antithesishq/bombadil/binaries", binName)
-      : "");
+  const bin = bombadilBinary(opts, root, platform, arch);
   const facts = {
     platform,
     arch,
@@ -387,14 +445,9 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
   if (!deps.exists(bin)) return refuse(`missing binary ${bin}`);
   if (Number.isNaN(total)) return refuse(`bad time limit ${opts.timeLimit}`);
 
-  const seat = parseAttestation(deps.read(opts.attestation) ?? "", opts.role);
-  if (seat.error) return refuse(seat.error);
-  // The seeded seats share one organisation, so the org id alone cannot tell the
-  // approver seat from the primary one: the Clerk user id must match too.
-  const seatId = parseSeatClerkId(
-    opts.seatClerkId ? (deps.read(opts.seatClerkId) ?? "") : "",
-  );
-  if (seatId.error) return refuse(seatId.error);
+  const attested = readSeat(deps, opts);
+  if (attested.error) return refuse(attested.error);
+  const { seat, seatId } = attested;
   const entryPoints = entryPointsFor(opts.role, seat.orgId);
   if (entryPoints.length === 0) return refuse(`no entry point for role ${opts.role}`);
 
@@ -429,17 +482,8 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
   });
   if (started.failure) return refuse(started.failure);
   try {
-    if (started.ready?.debuggerUrl !== debuggerUrl) {
-      return refuse("the signed-in browser reported an unexpected debugger address");
-    }
-    if (started.ready.orgId !== seat.orgId) {
-      return refuse("the signed-in session is in another organisation than the attested seat");
-    }
-    if (started.ready.clerkUserId !== seatId.approverClerkUserId) {
-      return refuse(
-        "the signed-in session is not the attested approver seat (Clerk user id differs or was not reported)",
-      );
-    }
+    const notTheSeat = sessionRefusal(started.ready, debuggerUrl, seat, seatId);
+    if (notTheSeat) return refuse(notTheSeat);
     const seconds = perEntrySeconds(total, entryPoints.length);
     deps.log(`bombadil ${opts.role}: ${entryPoints.length} entry points, ${seconds}s each`);
     const ctx = {
@@ -451,27 +495,7 @@ export async function runSignedIn(input, deps = realSignedInDeps) {
       specPath: path.join(specDir, "spec.ts"),
       orgId: seat.orgId,
     };
-    const entries = [];
-    for (const entry of entryPoints) {
-      const trace = path.join(opts.outDir, `trace-${entry.slug}.bin`);
-      try {
-        await deps.navigate(debuggerUrl, new URL(entry.path, opts.baseUrl).href);
-      } catch (error) {
-        entries.push({
-          slug: entry.slug,
-          path: entry.path,
-          probe: entry.probe,
-          spawnError: `could not open the entry page: ${error.message}`,
-          states: 0,
-          offOriginStates: 0,
-          paths: [],
-          violations: [],
-          dealWorkspaceStates: 0,
-        });
-        continue;
-      }
-      entries.push(exploreSignedInEntry(deps, ctx, entry, seconds, trace));
-    }
+    const entries = await exploreEntries(deps, ctx, entryPoints, seconds);
     const verdict = decideSignedInVerdict({
       ...facts,
       role: opts.role,

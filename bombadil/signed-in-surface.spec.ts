@@ -18,7 +18,6 @@ import {
   registerCustomAction,
 } from "@antithesishq/bombadil/browser";
 import {
-  back,
   clicks,
   forward,
   inputs,
@@ -168,7 +167,7 @@ export const exploreForward = forward.when(offAuth);
 export const exploreReload = reload.when(offAuth);
 export const exploreNavigation = navigation.when(offAuth);
 export const exploreWait = waitOnce.when(offAuth);
-export const exploreBack = back;
+export { back as exploreBack } from "@antithesishq/bombadil/browser/defaults/actions";
 
 // Leaves a Clerk page by loading the app's own landing route, which the
 // dashboard redirect resolves per role.

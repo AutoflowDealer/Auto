@@ -59,13 +59,12 @@ export function offOriginStates(jsonLines, origin) {
  * run uses it to see whether the session was alive when exploration began.
  */
 export function firstPage(jsonLines) {
-  for (const state of parseStates(jsonLines)) {
-    const url = webUrl(state);
-    return url === undefined
-      ? undefined
-      : { origin: url.origin, pathname: url.pathname };
-  }
-  return undefined;
+  const [state] = parseStates(jsonLines);
+  if (state === undefined) return undefined;
+  const url = webUrl(state);
+  return url === undefined
+    ? undefined
+    : { origin: url.origin, pathname: url.pathname };
 }
 
 /** Parsed on-origin states whose pathname satisfies `predicate`. */

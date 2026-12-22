@@ -53,11 +53,23 @@ export function staysOnAppOrigin(
 
 // --- safe actions ---------------------------------------------------------------
 
-const DANGEROUS_LABEL_EN =
-  /\b(sign[ -]?out|log[ -]?out|user (menu|button)|(add|manage|switch) (my |an? |another )?(account|organi[sz]ation)s?|account settings|user profile|organi[sz]ation profile|(delete|remove|close|leave) (my |the )?(account|organi[sz]ation|dealership)|billing|check[ -]?out|subscribe|subscription|upgrade|payment method)\b/i;
-// \b does not work for Arabic letters, so these have no boundaries.
-const DANGEROUS_LABEL_AR =
-  /تسجيل\s*(ال)?خروج|حذف\s*(ال)?(حساب|منظمة|مؤسسة|وكالة|معرض)|إدارة\s*(ال)?(حساب|منظمة|مؤسسة)|[إا]ضافة\s*حساب|تبديل\s*(ال)?حساب|قائمة\s*(ال)?مستخدم|الفوترة|الاشتراك|الترقية/;
+// A label is dangerous when ANY of these matches. One small pattern per family
+// keeps each readable (SonarSource S5843); signedInSafety.test.ts spells out
+// every branch.
+const DANGEROUS_LABELS: readonly RegExp[] = [
+  // English, matched as whole words.
+  /\b(sign[ -]?out|log[ -]?out|check[ -]?out)\b/i,
+  /\b(user (menu|button|profile)|account settings|organi[sz]ation profile)\b/i,
+  /\b(add|manage|switch) (my |an? |another )?(account|organi[sz]ation)s?\b/i,
+  /\b(delete|remove|close|leave) (my |the )?(account|organi[sz]ation|dealership)\b/i,
+  /\b(billing|subscribe|subscription|upgrade|payment method)\b/i,
+  // Arabic. \b does not work for Arabic letters, so these have no boundaries.
+  /تسجيل\s*(ال)?خروج|تبديل\s*(ال)?حساب|قائمة\s*(ال)?مستخدم/,
+  /حذف\s*(ال)?(حساب|منظمة|مؤسسة|وكالة|معرض)/,
+  /إدارة\s*(ال)?(حساب|منظمة|مؤسسة)/,
+  /[إا]ضافة\s*حساب/,
+  /الفوترة|الاشتراك|الترقية/,
+];
 const DANGEROUS_PATH =
   /(^|\/)(billing|checkout|subscription|organization-profile|user-profile|user)(\/|\?|#|$)/i;
 
@@ -119,9 +131,7 @@ export function leavesSignedInSafeArea(
   origin: string,
 ): boolean {
   if (leavesSafeArea(href, label, origin)) return true;
-  if (DANGEROUS_LABEL_EN.test(label) || DANGEROUS_LABEL_AR.test(label)) {
-    return true;
-  }
+  if (DANGEROUS_LABELS.some((pattern) => pattern.test(label))) return true;
   if (href === null) return false;
   const path = href
     .replaceAll(/[\t\n\r]/g, "")

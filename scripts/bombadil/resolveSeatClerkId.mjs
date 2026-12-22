@@ -22,11 +22,10 @@ export async function approverSeatClerkIdJson(env, resolve = resolveClerkUserId)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  approverSeatClerkIdJson(process.env).then(
-    (text) => process.stdout.write(`${text}\n`),
-    (error) => {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exit(1);
-    },
-  );
+  try {
+    process.stdout.write(`${await approverSeatClerkIdJson(process.env)}\n`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 }
