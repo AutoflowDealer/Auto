@@ -62,9 +62,9 @@ function CarCell({ cell, past, captioned, orgId, timeZone, wording }: {
   const waitingFor = cell.kind === "waiting" ? t(cell.deal.handedOver ? "ShowToClose" : "ShowWaiting") : null;
   const status = waitingFor ?? (pending ? t("ShowFinancePending") : date);
   const tone = cell.kind === "waiting" ? "waiting" : past ? (captioned ? "past" : "pastStrong") : "sold";
-  const full = [carName(vehicle, t, "full"), date, cell.kind === "waiting" || pending ? status : null]
-    .filter(Boolean)
-    .join(" · ");
+  const name = carName(vehicle, t, "full");
+  const sentence = (car: string) =>
+    [car, date, cell.kind === "waiting" || pending ? status : null].filter(Boolean).join(" · ");
   return (
     <Link
       prefetch={false}
@@ -75,8 +75,9 @@ function CarCell({ cell, past, captioned, orgId, timeZone, wording }: {
             ? showroomLinks.closing(orgId, cell.deal)
             : showroomLinks.delivery(orgId, cell.deal)
       }
-      title={full}
-      aria-label={captioned ? undefined : full}
+      // A tooltip takes no markup, so the name is isolated with the characters that stand for <bdi>.
+      title={sentence(`\u2068${name}\u2069`)}
+      aria-label={captioned ? undefined : sentence(name)}
       className={cn(
         "group/car block rounded-xl text-center text-sm leading-[1.45] outline-offset-4 focus-visible:outline-2 focus-visible:outline-(--show-accent-text)",
         !captioned && "relative flex min-h-11 items-center",
