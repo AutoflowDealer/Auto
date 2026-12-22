@@ -72,7 +72,7 @@ export async function resolveLinkedChequesForCancellation(
   reason: string,
   now: number,
 ): Promise<void> {
-  const rows = await chequesForApplication(ctx, app._id);
+  const rows = await chequesForApplication(ctx, app.orgId, app._id);
   const deposited = rows.find((row) => row.status === "DEPOSITED");
   if (deposited) {
     throw new ConvexError(

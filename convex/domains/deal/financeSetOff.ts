@@ -95,7 +95,7 @@ export async function assertSetOffEligible(ctx: QueryCtx, app: Doc<"financeAppli
 
   // The company will pay G - F. A cheque on file for any other face would clear into a refused receipt.
   if (app.expectedPaymentMethod === "CHEQUE") {
-    const live = (await chequesForApplication(ctx, app._id)).filter(isLiveFcCheque);
+    const live = (await chequesForApplication(ctx, app.orgId, app._id)).filter(isLiveFcCheque);
     if (live.length !== 1 || live[0].amountMinor !== recognisedMinor - forwardDueMinor || live[0].currency !== receivable.currency) {
       refuseSetOff("FORWARD_SET_OFF_CHEQUE_FACE");
     }

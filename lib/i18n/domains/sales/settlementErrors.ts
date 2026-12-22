@@ -181,6 +181,10 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This sale's invoice can no longer cover the cheque, so it cannot be deposited. Return it to the customer. Nothing has been changed.",
     "لم تعد فاتورة هذه الصفقة تغطي الشيك، لذلك لا يمكن إيداعه. أعده إلى العميل. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_CHANGED_SINCE_REVIEW: [
+    "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
+    "تغيّر هذا الشيك بعد أن راجعته. لم يتغيّر شيء. راجعه من جديد قبل المحاولة.",
+  ],
   ServerError_CHEQUE_NOT_FOUND: [
     "Cheque not found. Nothing has been changed.",
     "لم يتم العثور على الشيك. لم يتم تغيير أي شيء.",
@@ -214,8 +218,8 @@ export const settlementErrorMessages = defineBilingualMessages({
     "لم يتم العثور على سجل الشيك المتوقع لهذا الطلب. لم يتم تغيير أي شيء.",
   ],
   ServerError_FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES: [
-    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming disbursement. Nothing has been changed.",
-    "لهذه الصفقة أكثر من شيك واحد فعّال لشركة التمويل. عالج التكرار قبل تأكيد الصرف. لم يتم تغيير أي شيء.",
+    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming the disbursement or correcting the payment. Nothing has been changed.",
+    "لهذه الصفقة أكثر من شيك واحد فعّال لشركة التمويل. عالج التكرار قبل تأكيد الصرف أو تصحيح الدفعة. لم يتم تغيير أي شيء.",
   ],
   ServerError_FINANCE_CONFIRM_CHEQUE_FACE_UNRECORDED: [
     "This cheque's face amount was never recorded in minor units. Have a finance manager attest the face from the deal before confirming disbursement. Nothing has been changed.",

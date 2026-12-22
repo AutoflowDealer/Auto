@@ -70,7 +70,7 @@ export async function returnClearedChequeHandler(
     },
     async () => {
       const cheque = await ctx.db.get(args.chequeId);
-      if (!cheque || cheque.orgId !== args.orgId) {
+      if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) {
         throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
       }
       if (cheque.status !== "CLEARED") {

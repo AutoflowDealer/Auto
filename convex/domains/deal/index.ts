@@ -21,7 +21,7 @@ export { prepareFinancedClosing } from "./finalizeDeal";
 export { executeFinalizeDeal } from "./finalizeDeal";
 export { executeListDisbursementBankOptions } from "./applicationReads";
 export { readDisbursementVersion } from "./financeReceipt";
-export { executeConfirmDisbursement } from "./financeReceipt";
+export { executeConfirmDisbursement, confirmDisbursementReplayKey } from "./financeReceipt";
 export { refuseFinanceReturn } from "./financeReturn";
 export { validateFinanceReturn } from "./financeReturn";
 export { executeReturnFinanceDisbursementCheque } from "./financeReturn";
