@@ -28,7 +28,8 @@ export function baseDependencyEntries({ repoRoot, base, controller }) {
   const found = {};
   for (const entry of listed.split("\0")) {
     const [, id, name] = REGULAR_ENTRY.exec(entry) ?? [];
-    if (id && DEPENDENCY_SURFACE.includes(name)) found[name] = id;
+    // ls-tree lists only the paths asked for (a folder as one tree entry, which is not a match).
+    if (id) found[name] = id;
   }
   return found;
 }

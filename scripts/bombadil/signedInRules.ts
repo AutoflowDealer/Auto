@@ -10,6 +10,7 @@ import {
   ROLE_ROUTE_ANY_GUARDS,
   ROLE_ROUTE_GUARDS,
   SCREEN_AUDIT_ROUTES,
+  isOwnerOnlyAuditRoute,
   auditDestination,
   type ScreenAuditRoute,
 } from "../../playwright/fixtures/screenAuditRoutes.ts";
@@ -288,14 +289,14 @@ function isAuditRoute(route: string): route is ScreenAuditRoute {
 
 /**
  * Whether `role` may open `route`, by the source-enumerated guards the role audit
- * uses (playwright/fixtures/screenAuditRoutes.ts): redirects first, every /settings/*
- * page owner-only, then the permission guards. That file has no imports, so the
+ * uses (playwright/fixtures/screenAuditRoutes.ts): redirects first, Settings and every
+ * /settings/* page owner-only, then the permission guards. That file has no imports, so the
  * spec imports it directly and the guard table cannot drift.
  */
 export function roleMayOpen(role: SignedInRole, route: string): boolean {
   if (!isAuditRoute(route)) return true;
   const destination = auditDestination(route, role);
-  if (destination.startsWith("settings/")) return role === "OWNER";
+  if (isOwnerOnlyAuditRoute(destination)) return role === "OWNER";
   const all = ROLE_ROUTE_GUARDS[destination] ?? [];
   const any = ROLE_ROUTE_ANY_GUARDS[destination];
   return (

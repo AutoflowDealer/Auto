@@ -1,4 +1,5 @@
 import { commonEn, commonAr } from "./domains/common";
+import { shellMessages } from "./domains/shell";
 import { dashboardEn, dashboardAr } from "./domains/dashboard";
 import { vehiclesEn, vehiclesAr } from "./domains/vehicles";
 import { customersEn, customersAr } from "./domains/customers";
@@ -42,10 +43,7 @@ export type Locale = "en" | "ar";
 
 const en = {
   ...commonEn,
-  NavWorkspaces: "Workspaces",
-  NavFindPage: "Find a page",
-  NavMatches: "Matching pages",
-  NavShortcuts: "Quick access",
+  ...shellMessages.en,
   ...dashboardEn,
   ...vehiclesEn,
   ...customersEn,
@@ -108,10 +106,7 @@ const en = {
  */
 const ar: Record<keyof typeof en, string> = {
   ...commonAr,
-  NavWorkspaces: "مساحات العمل",
-  NavFindPage: "ابحث عن صفحة",
-  NavMatches: "الصفحات المطابقة",
-  NavShortcuts: "وصول سريع",
+  ...shellMessages.ar,
   ...dashboardAr,
   ...vehiclesAr,
   ...customersAr,
