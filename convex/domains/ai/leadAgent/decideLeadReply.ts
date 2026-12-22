@@ -78,7 +78,7 @@ const ARABIC_NAMES = ["دينار", "دنانير", "ريال", "درهم", "د�
 const YEN = "(?:ينا|(?:[بوفك]?ال|لل)?ين)";
 // "8,500": no model, address or opening time is written that way, whatever follows it.
 const DIGIT = "[0-9\\u0660-\\u0669]";
-const GROUPED_NUMBER = `(?<!${DIGIT})${DIGIT}{1,3}(?:[,،]${DIGIT}{3})+(?!${DIGIT})`;
+const GROUPED_NUMBER = `(?<!${DIGIT})${DIGIT}{1,3}(?:[,،.'’]${DIGIT}{3})+(?!${DIGIT})`;
 const ARABIC_WHOLE_WORDS = [YEN, "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م"];
 const MONEY = new RegExp(
   [

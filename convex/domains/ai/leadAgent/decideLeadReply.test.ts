@@ -207,13 +207,13 @@ describe("missing and money values are never stated", () => {
     ["ar", { color: "غير معروف" }, "مواصفاتها: الممشى 45,200 كم، الجير Automatic، ومفحوصة."],
     ["ar", { color: "أبيض 8500 دينار" }, "مواصفاتها: الممشى 45,200 كم، الجير Automatic، ومفحوصة."],
     ["ar", { transmission: "Automatic 8500 د.أ" }, "مواصفاتها: الممشى 45,200 كم، اللون White، ومفحوصة."],
-    ["en", { color: "White €8,500" }, "Its details: 45,200 km, Automatic transmission, and it has passed inspection."],
+    ["en", { color: "White €8500" }, "Its details: 45,200 km, Automatic transmission, and it has passed inspection."],
   ] as const)("specs in %s treats %o as missing", (locale, change, expected) => {
     expect(decide(["specs"], { locale, vehicle: { ...CAR, ...change } }).text.split("\n")[0]).toBe(expected);
   });
 
   test("a model carrying an amount is not named: the reply only hands over", () => {
-    const decision = decide(["availability", "price"], { vehicle: { ...CAR, model: "Niro — 8,500 JOD" } });
+    const decision = decide(["availability", "price"], { vehicle: { ...CAR, model: "Niro — 8500 JOD" } });
     expect(decision.text).toBe(REPLY_SENTENCES.handover.en);
   });
 
@@ -239,7 +239,7 @@ describe("no currency the app supports is stated", () => {
   const namedModel = (model: string) => decide(["availability", "price"], { vehicle: { ...CAR, model } }).text;
 
   test.each(SUPPORTED_CURRENCIES)("an amount in %s, spaced or glued, drops the model", (code) => {
-    expect(namedModel(`Niro — 8,500 ${code}`)).toBe(REPLY_SENTENCES.handover.en);
+    expect(namedModel(`Niro — 8500 ${code}`)).toBe(REPLY_SENTENCES.handover.en);
     expect(namedModel(`Niro 8500${code}`)).toBe(REPLY_SENTENCES.handover.en);
   });
 
@@ -247,14 +247,14 @@ describe("no currency the app supports is stated", () => {
     "JD", "JDs", "dinar", "dinars", "riyal", "riyals", "rial", "rials", "dirham", "dirhams",
     "pound", "pounds", "dollar", "dollars", "euro", "euros", "yen", "lira", "liras",
   ])("an amount in %s drops the model", (word) => {
-    expect(namedModel(`Niro — 8,500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
+    expect(namedModel(`Niro — 8500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
   });
 
   test.each([
     "دينار", "دنانير", "ريال", "ريالات", "درهم", "دراهم", "جنيه", "جنيهات", "دولار", "يورو", "ين", "ليرة", "ليرات", "الين", "اليِنّ", "بالين", "للين", "باوند",
     "د.أ", "د.ا", "د.إ", "د.ك", "د.ب", "ر.س", "ر.ق", "ر.ع", "ج.م",
   ])("an amount in %s drops the model", (word) => {
-    expect(namedModel(`Niro — 8,500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
+    expect(namedModel(`Niro — 8500 ${word}`)).toBe(REPLY_SENTENCES.handover.en);
   });
 
   test("an amount in the opening hours drops the hours", () => {
@@ -269,11 +269,11 @@ describe("no currency the app supports is stated", () => {
     ["a zero-width space", "S\u200BAR"],
     ["the riyal sign", "\uFDFC"],
   ])("an amount written with %s drops the model", (_how, currency) => {
-    expect(namedModel(`Niro — 8,500 ${currency}`)).toBe(REPLY_SENTENCES.handover.en);
+    expect(namedModel(`Niro — 8500 ${currency}`)).toBe(REPLY_SENTENCES.handover.en);
   });
 
   test("a fullwidth amount in the dealership name counts as unnamed", () => {
-    const dealership = { ...DEALER, name: "Test Motors — 8,500 \uFF33\uFF21\uFF32" };
+    const dealership = { ...DEALER, name: "Test Motors — 8500 \uFF33\uFF21\uFF32" };
     expect(decide(["availability"], { isFirstReply: true, dealership }).text).toBe("");
   });
 
@@ -282,7 +282,7 @@ describe("no currency the app supports is stated", () => {
   });
 
   test("a dealership name carrying an amount counts as unnamed", () => {
-    const dealership = { ...DEALER, name: "Test Motors — 8,500 JOD" };
+    const dealership = { ...DEALER, name: "Test Motors — 8500 JOD" };
     expect(decide(["availability"], { isFirstReply: true, dealership })).toEqual({
       keys: [],
       text: "",
@@ -317,11 +317,11 @@ describe("only plain stored text is used", () => {
   const HOURS_ONLY = "Our showroom is open 9 to 6. You're welcome any time.";
 
   test.each([
-    ["hidden fullwidth code", "Niro\u200B\uFF33\uFF21\uFF32 8,500"],
-    ["new riyal sign", "Niro — 8,500 \u20C1"],
-    ["spaced dinar abbreviation", "Niro — 8,500 د. أ"],
-    ["spaced riyal abbreviation", "Niro — 8,500 ر. س"],
-    ["misspelled pound", "Niro — 8,500 جنية"],
+    ["hidden fullwidth code", "Niro\u200B\uFF33\uFF21\uFF32 8500"],
+    ["new riyal sign", "Niro — 8500 \u20C1"],
+    ["spaced dinar abbreviation", "Niro — 8500 د. أ"],
+    ["spaced riyal abbreviation", "Niro — 8500 ر. س"],
+    ["misspelled pound", "Niro — 8500 جنية"],
   ])("a model with a %s is not named", (_what, model) => {
     expect(namedModel(model)).toBe(REPLY_SENTENCES.handover.en);
   });
@@ -344,7 +344,7 @@ describe("only plain stored text is used", () => {
     expect(decide(["location"], { dealership }).text).toContain("٩:٠٠ - ١٨:٠٠");
   });
 
-  test.each(["Niro 8,500 ينًا", "Niro 8500 ينًا", "Niro 8,500", "Niro ٨،٥٠٠", "Niro 12,500,000"])("the model %s is not named", (model) => {
+  test.each(["Niro 8500 ينًا", "Niro 8,500", "Niro ٨،٥٠٠", "Niro 12,500,000", "Niro 8.500", "Niro 8'500", "Niro 8’500"])("the model %s is not named", (model) => {
     expect(namedModel(model)).toBe(REPLY_SENTENCES.handover.en);
   });
 
@@ -357,6 +357,9 @@ describe("only plain stored text is used", () => {
     const dealership = { ...DEALER, hours: "9,10,11" };
     expect(decide(["location"], { dealership }).text).toContain("9,10,11");
     for (const address of ["Street 12, 345 Building", "Building 1,20"]) expect(addressReply(address)).toContain(address);
+    const dotted = { ...DEALER, hours: "9.30 - 18.00" };
+    expect(decide(["location"], { dealership: dotted }).text).toContain("9.30 - 18.00");
+    expect(decide(["availability"], { vehicle: { ...CAR, model: "Mazda 3 2.0" } }).text).toContain("Mazda 3 2.0");
   });
 });
 
