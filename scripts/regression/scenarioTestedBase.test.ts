@@ -109,6 +109,16 @@ describe("the base of a tested merge", () => {
     expect(read("tested")).toBe(commits.newerMain);
   });
 
+  it("ignores a graft that would put an off-main parent on main", () => {
+    const grafts = path.join(checkout, ".git", "info", "grafts");
+    writeFileSync(grafts, `${commits.newerMain} ${commits.eventBase} ${commits.offMain}\n`);
+    try {
+      expect(() => read("baseOffMain")).toThrow("SCENARIO_TESTED_BASE_INVALID");
+    } finally {
+      rmSync(grafts);
+    }
+  });
+
   it("refuses a shallow history, even one that holds every commit it needs", () => {
     const shallow = directory("tested-base-shallow-");
     gitIn(shallow, "clone", "--quiet", "--no-checkout", pathToFileURL(upstream).href, ".");

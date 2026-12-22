@@ -14,6 +14,15 @@ function harness() {
 }
 
 describe("scenario completion GitHub executable boundary", () => {
+  const failing = (stderr: string) => createScenarioCompletionApi({ repository, token },
+    () => { throw Object.assign(new Error("Command failed"), { stderr }); });
+
+  it("names a missing resource, and nothing else, as not found", () => {
+    expect(() => failing("gh: Not Found (HTTP 404)\n").api("/git/ref/pull/825/merge")).toThrow("SCENARIO_COMPLETION_NOT_FOUND");
+    expect(() => failing("gh: Bad Gateway (HTTP 502)\n").api("/git/ref/pull/825/merge")).toThrow("Command failed");
+    expect(() => failing("gh: Not Found (HTTP 404)\n").request("POST", "/check-runs", check)).toThrow("Command failed");
+  });
+
   it.each([
     "/pulls/825", "/pulls?state=open&per_page=100&page=3", "/actions/runs/300",
     "/actions/workflows/scenario-runner.yml", "/actions/workflows/browser-attack-swarm.yml",
