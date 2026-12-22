@@ -171,7 +171,7 @@ async function peopleOf(d: Deal) {
 }
 
 const offered = (answer: NonNullable<Awaited<ReturnType<typeof decide>>>) =>
-  (answer.now.kind === "DO" && answer.now.action === "COMPLETE_PAPERS") || answer.also.includes("COMPLETE_PAPERS");
+  (answer.now.kind === "DO" && answer.now.action === "COMPLETE_PAPERS") || answer.also.some((action) => action === "COMPLETE_PAPERS");
 
 /** `decide`, failing if anything was logged: an unexplained `UNKNOWN` must not pass. */
 async function quietly(d: Deal, as: Actor) {
