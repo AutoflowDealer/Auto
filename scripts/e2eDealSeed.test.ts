@@ -1,7 +1,9 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { main } from "./e2eDealSeed.mjs";
 
@@ -31,6 +33,7 @@ function harness({ orgsFor = () => [{ _id: "org-1" }], assertion = '{"orgId":"or
   const steps: string[] = [];
   const written: Array<[string, string]> = [];
   const logged: string[] = [];
+  const removed: string[] = [];
   const sleeps: number[] = [];
   const refusals = [...limited];
   const deps = {
@@ -64,9 +67,10 @@ function harness({ orgsFor = () => [{ _id: "org-1" }], assertion = '{"orgId":"or
       return { orgId };
     },
     writeFile: (file: string, text: string) => { written.push([file, text]); },
+    removeFile: (file: string) => { removed.push(file); },
     log: (line: string) => { logged.push(line); },
   };
-  return { steps, written, logged, sleeps, deps };
+  return { steps, written, logged, removed, sleeps, deps };
 }
 
 test("asserts the deployment before minting, checks both seats, then writes the result without any secret", async () => {
@@ -138,19 +142,52 @@ test("a failure part-way writes no output file", async () => {
   expect(run.logged).toEqual([]);
 });
 
-/** A consumer must go by the exit code: a failed run neither rewrites nor removes a file it did not write. */
-test("a failed run leaves an earlier run's output file exactly as it was", async () => {
+/** A failed run leaves no output file, so a consumer cannot read an earlier run's ids. */
+async function inTemporaryDirectory(body: (directory: string) => Promise<void>) {
   const directory = mkdtempSync(path.join(tmpdir(), "e2e-deal-seed-"));
   try {
-    const file = path.join(directory, "seed.json");
-    writeFileSync(file, "stale");
-    const run = harness({ seedFails: true, argv: ["--out", file] });
-    await expect(main(ENV, { ...run.deps, writeFile: undefined })).rejects.toThrow("boom");
-    expect(readFileSync(file, "utf8")).toBe("stale");
+    await body(directory);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+test("an earlier run's output file is gone when the marker check fails", async () => {
+  await inTemporaryDirectory(async (directory) => {
+    const file = path.join(directory, "seed.json");
+    writeFileSync(file, "stale");
+    const run = harness({ cli: { status: 1 }, argv: ["--out", file] });
+    await expect(main(ENV, { ...run.deps, removeFile: undefined })).rejects.toThrow("failed with exit code 1");
+    expect(existsSync(file)).toBe(false);
+    expect(run.steps.filter((step) => step === "mint" || step.startsWith("call"))).toEqual([]);
+    expect(run.written).toEqual([]);
+  });
 });
+
+test("an output path that cannot be removed fails the run before any lookup", async () => {
+  await inTemporaryDirectory(async (directory) => {
+    // A directory at the output path: removing it without `recursive` throws.
+    const run = harness({ argv: ["--out", directory] });
+    await expect(main(ENV, { ...run.deps, removeFile: undefined })).rejects.toThrow(/EISDIR|EPERM|Path is a directory/);
+    expect(run.steps).toEqual([]);
+    expect(existsSync(directory)).toBe(true);
+  });
+});
+
+/** The real entry point. Both cases stop at the first two guards, before any import can spawn or connect. */
+test.each<[string, Record<string, string>, string]>([
+  ["outside GitHub Actions", {}, "only inside GitHub Actions"],
+  ["without --out", { GITHUB_ACTIONS: "true" }, "--out <path>"],
+])("the real process exits non-zero %s", (_label, env, message) => {
+  // Only what Node needs to start: no target, key or secret is inherited.
+  const inherited = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./e2eDealSeed.mjs", import.meta.url))], {
+    env: { ...inherited, ...env, NODE_ENV: "test" }, encoding: "utf8", timeout: 60_000,
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("E2E deal seed failed: ");
+  expect(result.stderr).toContain(message);
+}, 90_000);
 
 test("retries the product's rate-limit refusal and no other error", async () => {
   const limited = harness({ limited: ["Rate limit exceeded. Try again in 1s"] });

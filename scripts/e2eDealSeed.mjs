@@ -6,7 +6,7 @@
  * Success is reported only after the public accounting and deal queries return the literal figures below.
  */
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import {
@@ -386,17 +386,20 @@ async function assertSoleOrganization(/** @type {Caller[]} */ people, /** @type 
  *   resolveId?: typeof resolveIdentity, runFunction?: typeof runPreviewFunction,
  *   spawnCli?: (command: string, args: string[], options: object) => {status: number | null, error?: Error, stdout?: string | Uint8Array | null},
  *   mintToken?: typeof mintConvexToken, seed?: (input: Parameters<typeof seedE2EDeals>[0]) => Promise<unknown>,
- *   writeFile?: (file: string, text: string) => void, now?: () => number, log?: (line: string) => void,
+ *   writeFile?: (file: string, text: string) => void, removeFile?: (file: string) => void,
+ *   now?: () => number, log?: (line: string) => void,
  * }} [deps]
  */
 export async function main(env = process.env, {
   argv = process.argv.slice(2), fetchImpl = fetch, sleepImpl, resolveId = resolveIdentity,
   runFunction = runPreviewFunction, spawnCli = spawnSync, mintToken = mintConvexToken, seed = seedE2EDeals,
-  writeFile = writeFileSync, now = Date.now, log = console.log,
+  writeFile = writeFileSync, removeFile = (file) => rmSync(file, { force: true }), now = Date.now, log = console.log,
 } = {}) {
   // Stops an accidental local run. The deployment assertion below is the real protection.
   if (env.GITHUB_ACTIONS !== "true") throw new SeedError("The E2E deal seed runs only inside GitHub Actions.");
   const file = outputPath(argv);
+  // A failed run must leave no output, not even an earlier run's ids. Only a missing file is ignored.
+  removeFile(file);
   const config = assertRehearsalEnv(env);
   if (config.mode !== "local") throw new SeedError("The E2E deal seed runs only against the runner-local backend.");
 
