@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { PageFinder } from "./PageFinder";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -169,6 +169,11 @@ function NavSection({
   const areaRef = useRef<HTMLDetailsElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const beside = density === "short";
+  useLayoutEffect(() => {
+    // Whatever closed the area, focus on one of its links goes to its row.
+    if (!expanded && listRef.current?.contains(document.activeElement))
+      areaRef.current?.querySelector("summary")?.focus();
+  }, [expanded]);
   useEffect(() => {
     // Only the drawer moves; the desktop bar always fits.
     if (!expanded || density !== "drawer") return;
@@ -264,7 +269,9 @@ function NavSection({
         <Icon className={ICON} aria-hidden />
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           {caption}
-          {active && !expanded && (
+          {/* Beside the bar this line stays when the area opens: a press closes the area, and
+              a row that changed height would move the rows below before the release. */}
+          {active && (beside || !expanded) && (
             <span className="block text-xs font-bold text-primary">
               {t(navLabelKey(active))}
             </span>

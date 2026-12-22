@@ -30,6 +30,7 @@ import {
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { SIDE_BAR_SHOWS, useMediaQuery } from "@/hooks/useMediaQuery";
 import {
   mainNavigation,
   navLabelKey,
@@ -53,6 +54,9 @@ export function TopNav() {
   const pathname = usePathname();
   const drawerTitle = useRef<HTMLHeadingElement>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  // The side bar takes over from the drawer when the window grows.
+  const sideBarShows = useMediaQuery(SIDE_BAR_SHOWS) === true;
+  if (sideBarShows && isMobileMenuOpen) setIsMobileMenuOpen(false);
   const [searchOpen, setSearchOpen] = useState(false);
   // Panels opened from the drawer return focus here: the drawer row is gone by then.
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -115,6 +119,15 @@ export function TopNav() {
                   event.preventDefault();
                   drawerTitle.current.focus();
                 }
+              }}
+              onCloseAutoFocus={(event) => {
+                if (!sideBarShows) return;
+                // The menu button is hidden now; the bar is where the drawer's links went.
+                event.preventDefault();
+                (
+                  document.querySelector<HTMLElement>("aside :is(a, input, summary)") ??
+                  document.getElementById(MESSENGER_TRIGGER_ID)
+                )?.focus();
               }}
               onEscapeKeyDown={(event) => {
                 const field = event.target;

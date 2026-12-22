@@ -163,11 +163,8 @@ describe("active route", () => {
   test("matches on a path-segment boundary", () => {
     state.pathname = "/org-a/sales-reports";
     mount(ownerNav());
-    expect(
-      screen
-        .getAllByRole("link")
-        .filter((link) => link.getAttribute("aria-current") === "page"),
-    ).toEqual([]);
+    expect(document.querySelector('a[href="/org-a/sales"]')).not.toBeNull();
+    expect(document.querySelectorAll("[aria-current]")).toHaveLength(0);
   });
 });
 
@@ -328,8 +325,10 @@ describe("short window: an open area shows its links beside the bar", () => {
   });
   test("closes when its link is chosen, also the link of the current page", () => {
     open();
+    link()!.focus();
     fireEvent.click(link()!);
     expect(link()).toBeNull();
+    expect(document.activeElement).toBe(summary());
   });
 });
 

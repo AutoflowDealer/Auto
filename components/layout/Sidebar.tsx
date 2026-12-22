@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { SIDE_BAR_SHOWS, useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { visibleNavGroups } from "@/lib/navigation";
 import Link from "next/link";
@@ -13,21 +13,15 @@ import {
   PlanCard,
 } from "@/components/layout/NavSections";
 
-/** Too low for the longest area to open inside the bar. In rem, like the rows, so larger text counts too. */
-const shortWindow = () => window.matchMedia?.("(height < 40rem)");
-function onHeightChange(changed: () => void) {
-  const query = shortWindow();
-  query?.addEventListener("change", changed);
-  return () => query?.removeEventListener("change", changed);
+export function Sidebar() {
+  // Gone, not only hidden, so no open area or listener outlives the bar.
+  return useMediaQuery(SIDE_BAR_SHOWS) === false ? null : <Bar />;
 }
 
-export function Sidebar() {
+function Bar() {
   const { activeOrgId } = useOrg();
-  const short = useSyncExternalStore(
-    onHeightChange,
-    () => shortWindow()?.matches === true,
-    () => false,
-  );
+  // Too low for the longest area to open inside the bar. In rem, like the rows, so larger text counts too.
+  const short = useMediaQuery("(height < 40rem)") === true;
   const density = short ? "short" : "desktop";
 
   const myMembership = useQuery(

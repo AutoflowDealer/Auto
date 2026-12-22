@@ -52,6 +52,22 @@ const OLD_OWNER_LINKS = [
   "/settings/billing",
 ];
 
+/** Typed out, so a name on another door's address fails. */
+const DOOR_NAMES: Record<string, { en: string; ar: string }> = {
+  "/settings/general": { en: "Dealership details", ar: "معلومات المعرض" },
+  "/settings/branches": { en: "Branches", ar: "الفروع" },
+  "/settings/finance": { en: "Finance companies", ar: "شركات التمويل" },
+  "/settings/commission": { en: "Sales commission", ar: "عمولة البائعين" },
+  "/settings/pipeline": { en: "Lead stages", ar: "مراحل المهتمين" },
+  "/settings/lead-sources": { en: "Lead sources", ar: "من وين بيجوا المهتمين" },
+  "/settings/custom-fields": { en: "Extra fields", ar: "خانات إضافية" },
+  "/settings/integrations": { en: "Instagram and Facebook", ar: "إنستغرام وفيسبوك" },
+  "/settings/website": { en: "Your website", ar: "موقعك على الإنترنت" },
+  "/settings/marketplace": { en: "AutoFlow dealer network", ar: "شبكة معارض أوتوفلو" },
+  "/settings/billing": { en: "Plan and billing", ar: "الخطة والفواتير" },
+  "/settings/feedback": { en: "What you told us", ar: "ملاحظاتك إلنا" },
+};
+
 const template = (name: string) => [...DEFAULT_ROLE_TEMPLATES.find((role) => role.name === name)!.permissions];
 
 const ROLES: ReadonlyArray<readonly [label: string, permissions: string[], isOwner: boolean]> = [
@@ -118,8 +134,10 @@ describe("the Settings page keeps who can reach what", () => {
         </LanguageProvider>
       </OrgProvider>,
     );
-    const doors = screen.getAllByRole("link").map((door) => Array.from(door.children, (line) => line.textContent));
-    expect(doors).toHaveLength(OLD_OWNER_LINKS.length);
+    const links = screen.getAllByRole("link");
+    const doors = links.map((door) => Array.from(door.children, (line) => line.textContent));
+    const names = Object.fromEntries(links.map((door, i) => [door.getAttribute("href")!.replace("/org-a", ""), doors[i][0]]));
+    expect(names).toEqual(Object.fromEntries(Object.entries(DOOR_NAMES).map(([href, name]) => [href, name[locale]])));
     const words = Object.values(dictionaries[locale]) as string[];
     for (const door of doors) {
       expect(door).toHaveLength(2);

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
 import { BranchesClient } from "@/app/(dashboard)/[orgId]/settings/branches/client";
@@ -41,13 +41,35 @@ test.each([
 });
 
 test.each([[false, true], [true, false]])("the side bar has no scroller; on a short window (%s) its areas start closed", (short, open) => {
-  vi.stubGlobal("matchMedia", () => ({ matches: short, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: short || !query.includes("height <"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   state.membership = { isSystemOwnerRole: true, permissions: ["view:finance", "view:reports"] };
   const { container } = render(<OrgProvider><LanguageProvider><Sidebar /></LanguageProvider></OrgProvider>);
   const classes = Array.from(container.querySelectorAll("aside, aside *"), (part) => part.getAttribute("class") ?? "");
   expect(classes.length).toBeGreaterThan(10);
   expect(classes.filter((names) => /overflow-(?!wrap)|scrollbar/.test(names))).toEqual([]);
   expect(container.querySelector("aside details[open]") !== null).toBe(open);
+});
+
+test("the drawer gives way to the side bar when the window grows, and stays closed after", async () => {
+  let grown = false;
+  const changed = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() { return grown && !query.includes("height <"); },
+    addEventListener: (_: string, listener: () => void) => changed.add(listener),
+    removeEventListener: (_: string, listener: () => void) => changed.delete(listener),
+  }));
+  const resize = (to: boolean) => act(() => { grown = to; changed.forEach((listener) => listener()); });
+  state.membership = { isSystemOwnerRole: true, permissions: ["view:finance", "view:reports"] };
+  render(<OrgProvider><LanguageProvider><MessengerProvider><Sidebar /><TopNav /></MessengerProvider></LanguageProvider></OrgProvider>);
+  expect(document.querySelector("aside")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
+  expect(screen.queryByRole("dialog")).not.toBeNull();
+  resize(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(document.querySelector("aside")!.contains(document.activeElement)).toBe(true));
+  resize(false);
+  expect(document.querySelector("aside")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("someone with two dealerships sees which one is open, in the bar and in the menu", () => {
