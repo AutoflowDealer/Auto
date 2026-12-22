@@ -1,0 +1,434 @@
+/**
+ * SCRUM-1178: seeds one CASH and one FINANCED deal on the disposable runner-local E2E backend.
+ * Design: docs/adr/2026-12-22-scrum1178-e2e-deal-seed.md.
+ *
+ * Every economic row is written by a public product command run as one of the two seeded people.
+ * Success is reported only after the public accounting and deal queries return the literal figures below.
+ */
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
+import {
+  assertRehearsalEnv, mintConvexToken, mustCall, resolveIdentity, runPreviewFunction,
+} from "./accountingPreviewRehearsal.mjs";
+import { createVehicleForRehearsal } from "./accountingRehearsalCases.mjs";
+
+/**
+ * One public Convex call made as a fixed authenticated person. It returns the value or throws.
+ * @typedef {(kind: "query" | "mutation", path: string, args: Record<string, unknown>) => Promise<any>} Caller
+ */
+
+export class SeedError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = "SeedError";
+  }
+}
+
+/** JOD minor units (three decimals) for the figures in the ADR. */
+const CASH = { priceMinor: 12_500_000, costMinor: 10_000_000, commissionMinor: 100_000, netProfitMinor: 2_400_000 };
+const FINANCED = { priceMinor: 15_000_000, costMinor: 11_000_000, commissionMinor: 250_000, netProfitMinor: 3_750_000 };
+
+/** Account system key -> [debit, credit] after both deals, from an empty ledger. */
+const TRIAL_BALANCE = {
+  CASH_ON_HAND: [12_500_000, 21_000_000],
+  ACCOUNTS_RECEIVABLE_CUSTOMERS: [12_500_000, 12_500_000],
+  ACCOUNTS_RECEIVABLE_FINANCE_COMPANIES: [15_000_000, 0],
+  VEHICLE_INVENTORY: [21_000_000, 21_000_000],
+  CUSTOMER_DEPOSITS_LIABILITY: [12_500_000, 12_500_000],
+  SALES_REVENUE: [0, 27_500_000],
+  COST_OF_VEHICLES_SOLD: [21_000_000, 0],
+  COMMISSION_EXPENSE: [350_000, 0],
+  COMMISSION_PAYABLE: [0, 350_000],
+};
+
+/**
+ * @param {unknown} actual
+ * @param {unknown} expected
+ * @param {string} what
+ */
+function expectEqual(actual, expected, what) {
+  const shown = (/** @type {unknown} */ value) => JSON.stringify(value) ?? "undefined";
+  if (shown(actual) !== shown(expected)) {
+    throw new SeedError(`${what}: expected ${shown(expected)}, got ${shown(actual)}`);
+  }
+}
+
+/** A stable order for set comparisons. @param {string[]} values */
+const sorted = (values) => [...values].sort((a, b) => a.localeCompare(b));
+
+/** @param {number} at */
+function utcMonth(at) {
+  const date = new Date(at);
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  return { year, month, start: Date.UTC(year, month, 1), end: Date.UTC(year, month + 1, 0, 23, 59, 59, 999) };
+}
+
+/** @param {Caller} owner @param {string} orgId */
+async function assertEmptyOrganization(owner, orgId) {
+  const paginationOpts = { numItems: 1, cursor: null };
+  for (const path of ["vehicles:list", "sales:list", "applications:list", "accountingLedger:listJournalEntries"]) {
+    const result = await owner("query", path, { orgId, paginationOpts });
+    if (result?.page?.length !== 0 || result.isDone !== true) {
+      throw new SeedError(`The organization is not empty (${path}). The seed runs once, on a fresh backend.`);
+    }
+  }
+}
+
+/** @param {Caller} owner @param {string} orgId @param {number} now */
+async function openPeriodForNow(owner, orgId, now) {
+  if (await owner("query", "accountingPeriods:currentOpenPeriod", { orgId })) return;
+  const { year, month, start, end } = utcMonth(now);
+  await owner("mutation", "accountingPeriods:create", {
+    orgId, fiscalYear: year, periodNumber: month + 1, startDate: start, endDate: end, openImmediately: true,
+  });
+}
+
+/** @param {Caller} owner @param {string} orgId @param {string} tag @param {number} purchasePrice @param {number} sellingPrice */
+async function createCustomerAndVehicle(owner, orgId, tag, purchasePrice, sellingPrice) {
+  const customerId = await owner("mutation", "customers:create", { orgId, firstName: "E2E Seed", lastName: tag });
+  const vehicleId = await createVehicleForRehearsal(owner, {
+    orgId, vin: `E2ESEED${tag === "Cash" ? "CASH000001" : "FNCE000002"}`, make: "Toyota", model: `Camry ${tag}`,
+    year: 2022, mileage: 800, color: "Blue", fuelType: "Gasoline", transmission: "Automatic",
+    sellingPrice, sourceType: "STOCK", status: "AVAILABLE", purchasePrice, purchasePaymentMethod: "CASH",
+    idempotencyKey: `e2e-deal-seed-${tag}-vehicle`,
+  });
+  return { customerId, vehicleId };
+}
+
+/** SCRUM-802: the full price is held as a deposit before the cash sale is completed. */
+async function seedCashDeal(/** @type {Caller} */ owner, /** @type {string} */ orgId, /** @type {number} */ now) {
+  const { customerId, vehicleId } = await createCustomerAndVehicle(owner, orgId, "Cash", 10_000, 12_500);
+  const quoteId = await owner("mutation", "quotes:saveQuote", {
+    orgId, customerId, vehicleId, mode: "CASH", vehiclePrice: 12_500, downPayment: 0, termMonths: 0,
+  });
+  const depositId = await owner("mutation", "deposits:create", {
+    orgId, quoteId, amount: 12_500, method: "CASH", idempotencyKey: "e2e-deal-seed-cash-deposit",
+  });
+  const me = await owner("query", "users:getMe", {});
+  if (!me?._id) throw new SeedError("The primary seat has no user id.");
+  const saleId = await owner("mutation", "sales:create", {
+    orgId, quoteId, vehicleId, customerId, salespersonId: me._id, salePrice: 12_500, saleDate: now,
+    status: "COMPLETED", idempotencyKey: "e2e-deal-seed-cash-sale",
+  });
+  return { customerId, vehicleId, depositId, saleId };
+}
+
+/** The owner prepares the deal; the approver gives the two financed approvals. */
+async function seedFinancedDeal(
+  /** @type {Caller} */ owner, /** @type {Caller} */ approver, /** @type {string} */ orgId, /** @type {number} */ now,
+) {
+  const { customerId, vehicleId } = await createCustomerAndVehicle(owner, orgId, "Financed", 11_000, 15_000);
+  await owner("mutation", "orgCustomerStatuses:seed", { orgId });
+  const statuses = await owner("query", "orgCustomerStatuses:list", { orgId });
+  const customerStatusId = statuses?.find((/** @type {{isActive?: boolean}} */ status) => status.isActive)?._id;
+  if (!customerStatusId) throw new SeedError("No active customer eligibility status exists.");
+  const companyId = await owner("mutation", "finance:createCompany", {
+    orgId, name: "E2E Seed Finance", profitRate: 5, maxTermMonths: 60, gracePeriodMonths: 0,
+    defaultLtvPercent: 100, adminFees: 0, acceptedStatuses: [customerStatusId], isActive: true,
+  });
+  const quoteId = await owner("mutation", "quotes:saveQuote", {
+    orgId, customerId, vehicleId, vehiclePrice: 15_000, downPayment: 0, termMonths: 48,
+    mode: "CONFIGURED_FINANCE_COMPANY", companyId, customerEligibilityStatusIds: [customerStatusId],
+    totalFinancedAmount: 15_000,
+  });
+  const applicationId = await owner("mutation", "applications:createFromQuote", { orgId, quoteId });
+  await owner("mutation", "applications:updateStatus", { orgId, applicationId, status: "UNDER_REVIEW" });
+  await approver("mutation", "applications:updateStatus", { orgId, applicationId, status: "APPROVED" });
+  await owner("mutation", "financingEconomics:recordSubmittedQuotation", {
+    orgId, applicationId, submittedQuotationMinor: FINANCED.priceMinor, source: "MANUAL_ENTRY",
+  });
+  await approver("mutation", "financingEconomics:approveDealerPurchaseAmount", {
+    orgId, applicationId, approvedAmountMinor: FINANCED.priceMinor,
+    approvedFinancingAmountMinor: FINANCED.priceMinor, basis: "MANUAL", notes: "E2E seed approval.",
+  });
+  const economicsStamp = await owner("query", "applications:handoverStamp", { orgId, applicationId });
+  await owner("mutation", "applications:registerVehicleHandover", { orgId, applicationId, economicsStamp });
+  await owner("mutation", "applications:registerExpectedPayment", {
+    orgId, applicationId, method: "BANK_TRANSFER", expectedDate: now,
+  });
+  await owner("mutation", "financeDealCosts:recordLegalInvoice", {
+    orgId, applicationId, legalInvoiceAmountMinor: FINANCED.priceMinor,
+    legalInvoiceNumber: "E2E-SEED-1", legalInvoiceDate: now, issuedTo: "FINANCE_COMPANY",
+  });
+  const feeId = await owner("mutation", "financeDealCosts:recordDealFee", {
+    orgId, applicationId, expectedCurrency: "JOD", idempotencyKey: "e2e-deal-seed-zero-fee",
+    feeType: "OTHER_CLOSING_EXPENSE", paidBy: "DEALER", paidTo: "OTHER",
+    accountingTreatment: "SELLING_EXPENSE", deductedFromSettlement: false, actualAmountMinor: 0,
+    description: "No closing costs.",
+  });
+  const costs = await owner("query", "financeDealCosts:listDealCosts", { orgId, applicationId });
+  const fee = costs?.fees?.find((/** @type {{_id: string}} */ row) => row._id === feeId);
+  if (!fee) throw new SeedError("The recorded zero fee was not read back.");
+  await owner("mutation", "financeDealCosts:reconcileDealFee", {
+    orgId, feeId, notes: "No fee to settle.", expectedActualAmountMinor: 0,
+    expectedActualEvidenceRevision: fee.actualEvidenceRevision,
+  });
+  const saleId = await owner("mutation", "applications:finalizeDeal", {
+    orgId, applicationId, idempotencyKey: "e2e-deal-seed-finalize",
+  });
+  return { customerId, vehicleId, companyId, applicationId, saleId };
+}
+
+/**
+ * The exact set of accounting events and journal entries, each with its exact lines.
+ * @param {Caller} owner
+ * @param {string} orgId
+ * @param {Map<string, string>} keyOf account id -> system key
+ * @param {Array<{eventType: string, sourceId: string, lines: Array<[string, number, number]>}>} expected
+ */
+async function assertLedger(owner, orgId, keyOf, expected) {
+  const events = await owner("query", "accountingLedger:listAccountingEvents", { orgId, limit: 200 });
+  const label = (/** @type {{eventType: string, sourceId: string}} */ row) => `${row.eventType} ${row.sourceId}`;
+  expectEqual(sorted(events.map(label)), sorted(expected.map(label)), "accounting events");
+  const journalIds = [];
+  for (const want of expected) {
+    const event = events.find((/** @type {any} */ row) => label(row) === label(want));
+    expectEqual(event.status, "POSTED", `${want.eventType} status`);
+    const detail = await owner("query", "accountingLedger:getJournalEntry", { orgId, journalEntryId: event.journalEntryId });
+    const lines = detail?.lines ?? [];
+    expectEqual(
+      sorted(lines.map((/** @type {any} */ line) =>
+        `${keyOf.get(line.accountId)} ${line.debitMinor} ${line.creditMinor} ${line.currency} ${line.scale}`)),
+      sorted(want.lines.map(([key, debit, credit]) => `${key} ${debit} ${credit} JOD 3`)),
+      `${want.eventType} journal lines`,
+    );
+    journalIds.push(event.journalEntryId);
+  }
+  const entries = await owner("query", "accountingLedger:listJournalEntries", {
+    orgId, paginationOpts: { numItems: 100, cursor: null },
+  });
+  expectEqual(entries.isDone, true, "journal entry listing is complete");
+  expectEqual(sorted(entries.page.map((/** @type {{_id: string}} */ row) => row._id)), sorted(journalIds), "journal entries");
+}
+
+/** @param {Caller} owner @param {string} orgId @param {Map<string, string>} keyOf @param {number} toDate */
+async function assertTrialBalance(owner, orgId, keyOf, toDate) {
+  const report = await owner("query", "accountingReports:trialBalance", { orgId, toDate });
+  expectEqual(report.isBalanced, true, "trial balance is balanced");
+  expectEqual(report.totalDebits, 94_850_000, "trial balance total debits");
+  expectEqual(report.totalCredits, 94_850_000, "trial balance total credits");
+  expectEqual(
+    sorted(report.rows.map((/** @type {any} */ row) =>
+      `${keyOf.get(row.accountId)} ${row.currency} ${row.debitMinor} ${row.creditMinor}`)),
+    sorted(Object.entries(TRIAL_BALANCE).map(([key, [debit, credit]]) => `${key} JOD ${debit} ${credit}`)),
+    "trial balance rows",
+  );
+}
+
+/**
+ * Exactly three receivable documents: the paid cash invoice, the open finance-company invoice and
+ * the zero customer document the financed sale records.
+ * @param {Caller} owner
+ * @param {string} orgId
+ * @param {{saleId: string}} cash
+ * @param {{saleId: string, applicationId: string}} financed
+ */
+async function assertInvoices(owner, orgId, cash, financed) {
+  const documents = await owner("query", "subledger:listReceivables", { orgId, limit: 200 });
+  const found = [];
+  for (const document of documents) {
+    const balance = await owner("query", "subledger:getReceivableBalance", { orgId, receivableDocumentId: document._id });
+    found.push(`${document.sourceType} ${document.sourceId} ${document.payerType} ${document.status} ` +
+      `${document.originalAmountMinor} ${balance?.outstandingMinor}`);
+  }
+  expectEqual(sorted(found), sorted([
+    `sales ${cash.saleId} CUSTOMER PAID 12500000 0`,
+    `sales ${financed.saleId} CUSTOMER PAID 0 0`,
+    `finance_application ${financed.applicationId} FINANCE_COMPANY OPEN 15000000 15000000`,
+  ]), "receivable documents");
+}
+
+/** The profit each deal page shows. A withheld or missing figure is a failure, never zero. */
+async function assertDealPages(
+  /** @type {Caller} */ owner, /** @type {string} */ orgId,
+  /** @type {{saleId: string}} */ cash, /** @type {{saleId: string, applicationId: string}} */ financed,
+) {
+  const application = await owner("query", "applications:get", { orgId, applicationId: financed.applicationId });
+  expectEqual(application?.status, "CLOSED", "financed application status");
+  expectEqual(application?.finalizedSaleId, financed.saleId, "financed application sale");
+  const cashPage = await owner("query", "sales:dealCockpit", { orgId, saleId: cash.saleId });
+  const cashProfit = cashPage?.money?.managementNetProfit;
+  expectEqual(
+    [cashProfit?.available, cashProfit?.amountMinor, cashProfit?.reason],
+    [true, CASH.netProfitMinor, undefined],
+    "cash deal page net profit [available, amountMinor, reason]",
+  );
+  const overview = await owner("query", "dealOverview:financedDealOverview", { orgId, applicationId: financed.applicationId });
+  const financedProfit = overview?.financialSummary?.profit;
+  expectEqual(
+    [financedProfit?.available, financedProfit?.amountMinor, financedProfit?.reason],
+    [true, FINANCED.netProfitMinor, undefined],
+    "financed deal page net profit [available, amountMinor, reason]",
+  );
+  return { cashNetProfitMinor: cashProfit.amountMinor, financedNetProfitMinor: financedProfit.amountMinor };
+}
+
+/**
+ * Creates both deals through public commands and reads them back.
+ * @param {{primary: Caller, approver: Caller, orgId: string, now: () => number}} input
+ */
+export async function seedE2EDeals({ primary, approver, orgId, now }) {
+  const startedAt = now();
+  const settings = await primary("query", "orgSettings:get", { orgId });
+  expectEqual(settings?.currency, "JOD", "organization currency");
+  await assertEmptyOrganization(primary, orgId);
+  await openPeriodForNow(primary, orgId, startedAt);
+
+  const cash = await seedCashDeal(primary, orgId, startedAt);
+  const financed = await seedFinancedDeal(primary, approver, orgId, now());
+  // Without a recorded commission the manual-mode sale has its net profit withheld (CommissionsPending).
+  for (const [saleId, figures] of /** @type {const} */ ([[cash.saleId, CASH], [financed.saleId, FINANCED]])) {
+    await primary("mutation", "sales:setCommissionAmount", {
+      orgId, saleId, commissionAmount: figures.commissionMinor / 1000,
+    });
+  }
+
+  const profits = await assertDealPages(primary, orgId, cash, financed);
+  const chart = await primary("query", "chartOfAccounts:list", { orgId });
+  /** @type {Map<string, string>} */
+  const keyOf = new Map(chart.map((/** @type {any} */ account) => [account._id, account.systemKey]));
+  await assertLedger(primary, orgId, keyOf, [
+    { eventType: "VEHICLE_ACQUIRED", sourceId: cash.vehicleId,
+      lines: [["VEHICLE_INVENTORY", CASH.costMinor, 0], ["CASH_ON_HAND", 0, CASH.costMinor]] },
+    { eventType: "DEPOSIT_RECEIVED", sourceId: cash.depositId,
+      lines: [["CASH_ON_HAND", CASH.priceMinor, 0], ["CUSTOMER_DEPOSITS_LIABILITY", 0, CASH.priceMinor]] },
+    { eventType: "SALE_COMPLETED", sourceId: cash.saleId, lines: [
+      ["ACCOUNTS_RECEIVABLE_CUSTOMERS", CASH.priceMinor, 0], ["SALES_REVENUE", 0, CASH.priceMinor],
+      ["COST_OF_VEHICLES_SOLD", CASH.costMinor, 0], ["VEHICLE_INVENTORY", 0, CASH.costMinor],
+    ] },
+    { eventType: "DEPOSIT_APPLIED", sourceId: `${cash.depositId}:${cash.vehicleId}`, lines: [
+      ["CUSTOMER_DEPOSITS_LIABILITY", CASH.priceMinor, 0], ["ACCOUNTS_RECEIVABLE_CUSTOMERS", 0, CASH.priceMinor],
+    ] },
+    { eventType: "VEHICLE_ACQUIRED", sourceId: financed.vehicleId,
+      lines: [["VEHICLE_INVENTORY", FINANCED.costMinor, 0], ["CASH_ON_HAND", 0, FINANCED.costMinor]] },
+    { eventType: "SALE_COMPLETED", sourceId: financed.saleId, lines: [
+      ["ACCOUNTS_RECEIVABLE_FINANCE_COMPANIES", FINANCED.priceMinor, 0], ["SALES_REVENUE", 0, FINANCED.priceMinor],
+      ["COST_OF_VEHICLES_SOLD", FINANCED.costMinor, 0], ["VEHICLE_INVENTORY", 0, FINANCED.costMinor],
+    ] },
+    ...[[cash, CASH], [financed, FINANCED]].map(([deal, figures]) => ({
+      eventType: "COMMISSION_ACCRUED", sourceId: `commission_${deal.saleId}`,
+      lines: /** @type {Array<[string, number, number]>} */ ([
+        ["COMMISSION_EXPENSE", figures.commissionMinor, 0], ["COMMISSION_PAYABLE", 0, figures.commissionMinor],
+      ]),
+    })),
+  ]);
+  await assertTrialBalance(primary, orgId, keyOf, utcMonth(startedAt).end);
+  await assertInvoices(primary, orgId, cash, financed);
+
+  const started = utcMonth(startedAt);
+  expectEqual(utcMonth(now()).start, started.start, "UTC accounting month changed during the run");
+  return {
+    orgId,
+    cash: { saleId: cash.saleId, path: `/${orgId}/sales/${cash.saleId}/deal` },
+    financed: {
+      applicationId: financed.applicationId, saleId: financed.saleId,
+      path: `/${orgId}/applications/${financed.applicationId}/deal`,
+    },
+    confirmed: {
+      currency: "JOD",
+      cash: { salePriceMinor: CASH.priceMinor, netProfitMinor: profits.cashNetProfitMinor, customerOutstandingMinor: 0 },
+      financed: {
+        salePriceMinor: FINANCED.priceMinor, netProfitMinor: profits.financedNetProfitMinor,
+        financeCompanyOutstandingMinor: FINANCED.priceMinor,
+      },
+    },
+  };
+}
+
+/**
+ * `convex run` prints the assertion's return value on stdout; this keeps the organization id from it.
+ * @param {string | Uint8Array | null | undefined} stdout
+ */
+function assertedOrgId(stdout) {
+  let orgId;
+  try {
+    orgId = JSON.parse(stripVTControlCharacters(String(stdout ?? ""))).orgId;
+  } catch {
+    orgId = undefined;
+  }
+  if (typeof orgId !== "string" || !orgId) throw new SeedError("The E2E bootstrap assertion returned no organization id.");
+  return orgId;
+}
+
+/** @param {string[]} argv */
+function outputPath(argv) {
+  const at = argv.indexOf("--out");
+  const file = at < 0 ? undefined : argv[at + 1];
+  if (!file || file.startsWith("-")) throw new SeedError("Usage: e2eDealSeed.mjs --out <path>");
+  return file;
+}
+
+/** Both people must belong to exactly the organization the assertion vouched for. */
+async function assertSoleOrganization(/** @type {Caller[]} */ people, /** @type {string} */ orgId) {
+  for (const person of people) {
+    const orgs = await person("query", "organizations:listMine", {});
+    expectEqual(orgs?.map((/** @type {{_id?: string} | null} */ org) => org?._id), [orgId], "organizations of an E2E seat");
+  }
+}
+
+/**
+ * Refuses anything but the runner-local backend in GitHub Actions, then seeds and writes the ids.
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{
+ *   argv?: string[], fetchImpl?: typeof fetch, sleepImpl?: (ms: number) => Promise<unknown>,
+ *   resolveId?: typeof resolveIdentity, runFunction?: typeof runPreviewFunction,
+ *   spawnCli?: (command: string, args: string[], options: object) => {status: number | null, error?: Error, stdout?: string | Uint8Array | null},
+ *   mintToken?: typeof mintConvexToken, seed?: (input: Parameters<typeof seedE2EDeals>[0]) => Promise<unknown>,
+ *   writeFile?: (file: string, text: string) => void, now?: () => number, log?: (line: string) => void,
+ * }} [deps]
+ */
+export async function main(env = process.env, {
+  argv = process.argv.slice(2), fetchImpl = fetch, sleepImpl, resolveId = resolveIdentity,
+  runFunction = runPreviewFunction, spawnCli = spawnSync, mintToken = mintConvexToken, seed = seedE2EDeals,
+  writeFile = writeFileSync, now = Date.now, log = console.log,
+} = {}) {
+  // Stops an accidental local run. The deployment assertion below is the real protection.
+  if (env.GITHUB_ACTIONS !== "true") throw new SeedError("The E2E deal seed runs only inside GitHub Actions.");
+  const file = outputPath(argv);
+  const config = assertRehearsalEnv(env);
+  if (config.mode !== "local") throw new SeedError("The E2E deal seed runs only against the runner-local backend.");
+
+  const primaryClerkUserId = await resolveId(config.salesEmail, config.clerkSecret);
+  const approverClerkUserId = await resolveId(config.approverEmail, config.clerkSecret);
+
+  // Marker, deployment class, recorded URL and both seats, BEFORE any token or write.
+  /** @type {string | Uint8Array | null | undefined} */
+  let stdout;
+  await runFunction({
+    functionName: "e2eBootstrap:assertE2EBootstrap",
+    args: { primaryClerkUserId, approverClerkUserId, expectedCloudUrl: config.convexUrl },
+    local: config.local,
+    env,
+    spawnCli: (command, commandArgs, options) => {
+      const result = spawnCli(command, commandArgs, options);
+      stdout = result.stdout;
+      return result;
+    },
+  });
+  const orgId = assertedOrgId(stdout);
+
+  /** @param {string} userId @returns {Promise<Caller>} */
+  const callerFor = async (userId) => {
+    const { jwt } = await mintToken({ userId, secretKey: config.clerkSecret }, fetchImpl);
+    return (kind, path, args) =>
+      mustCall({ convexUrl: config.convexUrl, token: jwt, kind, path, args }, fetchImpl, sleepImpl);
+  };
+  const primary = await callerFor(primaryClerkUserId);
+  const approver = await callerFor(approverClerkUserId);
+  await assertSoleOrganization([primary, approver], orgId);
+
+  const seeded = await seed({ primary, approver, orgId, now });
+  writeFile(file, `${JSON.stringify(seeded, null, 2)}\n`);
+  log(`E2E deal seed written to ${file}`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(`E2E deal seed failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    process.exit(1);
+  });
+}
