@@ -86,7 +86,7 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 
 Merges only after PR B and PR B2 are deployed and checked against the function spec.
 
-- **What a screen sends** (`components/applications/reviewedCheque.ts`). The deal dialogs capture `fcCheque.live` when they open. One cheque: its id (confirm and correct), status, and face unless it is `"NOT_SHOWN"`. No cheque: `expectedChequeId: null`. Two or more, or hidden: nothing, so the server's own refusal speaks. Attestation sends the status and face only when the live cheque is the one being attested.
+- **What a screen sends** (`lib/reviewedCheque.ts`). The deal dialogs capture `fcCheque.live` when they open. One cheque: its id (confirm and correct), status, and face unless it is `"NOT_SHOWN"`. No cheque: `expectedChequeId: null`. Two or more, or hidden: nothing, so the server's own refusal speaks. Attestation sends the status and face only when the live cheque is the one being attested.
 - **List rows** (Collections and the invoice receipts panel) are read only with `VIEW_FINANCE`, so they send the status and face of the row that was pressed.
 - **Retries.** A clearance keeps the reviewed state with its bank and key. A confirmation key is bound to the bank and the reviewed state: a different review is a new command.
 - **On `CHEQUE_CHANGED_SINCE_REVIEW`** the dialog closes and says why; the fresh deal or row is already on screen.
