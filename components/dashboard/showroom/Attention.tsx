@@ -90,7 +90,7 @@ function QuietLeadsRow({ data, orgId, canAssign, wording }: {
       detail={
         complete &&
         longestQuietDays !== null &&
-        interpolate(t("ShowQuietSince"), { days: counted(wording, "ShowDays", longestQuietDays) })
+        counted(wording, "ShowQuietSince", quiet, { days: counted(wording, "ShowDays", longestQuietDays) })
       }
       unchecked={complete ? undefined : t("ShowPartial")}
       picture={

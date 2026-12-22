@@ -90,18 +90,21 @@ test.each([
 });
 
 test("the line under a car says the same as its row", () => {
-  expect(wording("ar").t("ShowFinancePending")).toBe("تمويل مش مؤكّد");
+  expect(wording("ar").t("ShowFinancePending")).toBe("دفعة التمويل مش مؤكّدة");
   expect(wording("en").t("ShowFinancePending")).toBe("Payout not confirmed");
 });
 
-// The rule is no change to the lead for a week (lib/leads/staleLead.ts). Past the reading limit the title stands alone.
+// The rule reads when the lead's record was last updated (lib/leads/staleLead.ts), and linking a car from the social
+// inbox does not update it: so the words speak of the record. Past the reading limit the title stands alone.
 test("Arabic says why the leads are on the list", () => {
-  expect(wording("ar").t("ShowQuietSince")).toBe("بدون أي حركة من أسبوع أو أكثر، والأقدم من {days}");
+  const since = (count: number) => counted(wording("ar"), "ShowQuietSince", count, { days: "67 يوم" });
+  expect(since(1)).toBe("ما تحدّثت بياناته من 67 يوم");
+  for (const count of [2, 5, 16]) expect(since(count)).toBe("ما تحدّثت بياناتهم من أسبوع أو أكثر، والأقدم من 67 يوم");
   expect([1, 2, 5, 16].map((count) => counted(wording("ar"), "ShowQuietAtLeast", count))).toEqual([
-    "مهتم واحد على الأقل بدون أي حركة من أسبوع أو أكثر",
-    "مهتمين اثنين على الأقل بدون أي حركة من أسبوع أو أكثر",
-    "5 مهتمين على الأقل بدون أي حركة من أسبوع أو أكثر",
-    "16 مهتم على الأقل بدون أي حركة من أسبوع أو أكثر",
+    "مهتم واحد على الأقل ما تحدّثت بياناته من أسبوع أو أكثر",
+    "مهتمين اثنين على الأقل ما تحدّثت بياناتهم من أسبوع أو أكثر",
+    "5 مهتمين على الأقل ما تحدّثت بياناتهم من أسبوع أو أكثر",
+    "16 مهتم على الأقل ما تحدّثت بياناتهم من أسبوع أو أكثر",
   ]);
 });
 
