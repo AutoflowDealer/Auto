@@ -84,7 +84,7 @@ test("approval screen renders authorized queue or explicit role refusal", async 
       const others = page.getByTestId(/^(approval-card|cash-balance-approval-row|refund-approval-row|no-cost-row)$/);
       // A first page can be empty with more to load: the screen then offers this instead of the heading.
       const more = page.getByRole("button", { name: /^(Load More|تحميل المزيد) · (Credit refund|ردّ رصيد|Unpaid balance|رصيد متبقٍ|No-cost confirmation|تأكيد عدم وجود مصاريف)$/ });
-      await expect(empty.or(others.first()).or(more.first())).toBeVisible();
+      await expect(empty.or(others).or(more).first()).toBeVisible();
     } else if (pending.length === 0) await expect(page.getByTestId("pending-deposit-empty")).toBeVisible();
   }
   expect(errors).toEqual([]);
