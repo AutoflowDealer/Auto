@@ -89,22 +89,6 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // SCRUM-1131 (owner-approved): the four trusted Clerk JWT resolver steps gain CLERK_SECRET_KEY and
     // E2E_LOGIN_USER in their own env (never job env or GITHUB_ENV) so a key rotation can be resolved.
     "14371fc2fc232ab9870593ed21d082310fc445c60fc4fd8c915955dc2593ea57",
-  "contract-skew.yml":
-    // SCRUM-866: reviewed native-render step executes checked-out main before
-    // the secret-bearing comparison, without a credential env. Triggers,
-    // environment policy, checkout and credential-through-env remain unchanged.
-    // Both comparison branches pass --current only when the complete render
-    // exists; failed/timed-out output is deleted. Artifact also retains it.
-    // Advisory Standards review inspected this boundary; no seat is claimed.
-    // SCRUM-866 Sonar remediation removes only --experimental-vm-modules
-    // from the credential-free render step's NODE_OPTIONS. Each runtime world
-    // now imports emitted ESM in a child process with an empty environment and
-    // a fixed 256 MiB heap. The parent retains its 6144 MiB cap. No trigger,
-    // grant, checkout, credential step, timeout or output path changed.
-    // SCRUM-873 baseline shards: only two message strings change (the exit-10
-    // annotation and the failure-issue body now name the baseline shards).
-    // No trigger, grant, checkout, credential step, timeout or output path changed.
-    "a85c50d0de39a660a9e5ffb69b2a6669b13afcd410b13e3a59cde71f0461243b",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales
@@ -159,7 +143,14 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // refuse mixed configuration.
   // Round-0 pin e55bc28523678c67a3be2d240b19cd59209df258cacfdb6ae1a1aaf3d700da8b.
   "deploy-production.yml":
-    "af2a043a4ec175b71910507a3914e773bae0f5e63302110b77e97d00e9790c1f",
+    // SCRUM-1070: three steps after the rollout. `capture` reads the function spec
+    // back from the live self-hosted backend with the same admin key the steps above
+    // hold; `publish` uploads that one file (no key, no data); `flag` annotates a
+    // failure. The two that can fail are continue-on-error. No gate, deploy or
+    // rollout step changed. contract-skew.yml left this list because it no longer
+    // holds any Convex credential.
+    // Previous pin af2a043a4ec175b71910507a3914e773bae0f5e63302110b77e97d00e9790c1f.
+    "293fe983e8916e701a4333d304b8f82cd9f168c132847c65855bed8cc507fe2f",
   // SCRUM-883: PR-only trusted Git path gate before provisioning, neutral
   // NOT_APPLICABLE check and gate evidence. Credential commands, provenance,
   // staged deployment and exact-SHA release verdict remain unchanged.

@@ -16,6 +16,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseSelfHostedUrl } from "../releaseTarget.ts";
+import { specProblems } from "./specIndex.mjs";
 
 /**
  * Strip anything credential-shaped before it reaches a log.
@@ -103,12 +105,6 @@ export function readSpecFile(specFile) {
 /** Ladder rungs, most-preferred first. Each names WHY it is where it is. */
 export const RUNGS = [
   {
-    name: "REPO_READ_KEY",
-    env: "CONVEX_PROD_READ_KEY",
-    unattended: true,
-    note: "environment secret in `contract-skew-prod-read` (main-only, read-only scope) — the only rung a scheduled run can reach",
-  },
-  {
     name: "ENV_OPERATOR_KEY",
     env: "CONVEX_PROD_OPERATOR_KEY",
     unattended: false,
@@ -126,7 +122,7 @@ export const RUNGS = [
 const IS_WINDOWS = process.platform === "win32";
 const PNPM = IS_WINDOWS ? "pnpm.cmd" : "pnpm";
 
-function runConvex(args, env) {
+export function runConvex(args, env) {
   return execFileSync(PNPM, ["exec", "convex", ...args], {
     shell: IS_WINDOWS,
     env: { ...process.env, ...env },
@@ -137,13 +133,54 @@ function runConvex(args, env) {
 }
 
 /**
- * @param {{ specFile?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
+ * SCRUM-1070: is this document the release's read-back of the expected
+ * self-hosted instance at the expected commit? Anything else is no evidence.
+ *
+ * @param {any} doc
+ * @param {{ instance: string|undefined, commit: string|undefined }} expected
+ * @returns {{ ok: true, spec: any } | { ok: false, reason: string }}
+ */
+export function checkEvidence(doc, { instance, commit }) {
+  const no = (/** @type {string} */ reason) => /** @type {{ok: false, reason: string}} */ ({ ok: false, reason });
+  if (typeof doc?.unavailable === "string") return no(doc.unavailable);
+  if (doc?.schema !== 1) return no("not a live-spec evidence document (unknown schema)");
+  if (!instance || doc.instance !== instance) {
+    return no(`the evidence is from instance ${JSON.stringify(doc.instance)}, not the expected ${JSON.stringify(instance)}`);
+  }
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "") || doc.commit !== commit) {
+    return no(`the evidence commit ${JSON.stringify(doc.commit)} is not the deployed commit ${JSON.stringify(commit)}`);
+  }
+  if (!/^\d{4}-\d\d-\d\dT/.test(doc.capturedAt) || !Number.isFinite(Date.parse(doc.capturedAt))) {
+    return no("the evidence has no readable capture timestamp");
+  }
+  if (!parseSelfHostedUrl(String(doc.spec?.url ?? "")).ok) return no("the spec's URL is not a self-hosted https origin");
+  if (!Array.isArray(doc.spec.functions) || doc.spec.functions.length === 0) return no("the spec lists no functions");
+  const problems = specProblems(doc.spec);
+  if (problems.length) return no(`the spec is not in the shape this control understands: ${problems.slice(0, 3).join("; ")}`);
+  return { ok: true, spec: doc.spec };
+}
+
+/**
+ * @param {{ specFile?: string, evidenceFile?: string, deployedSha?: string, expectedDeployment?: string, allowWorkstation?: boolean }} options
  * @returns {{ ok: true, spec: object, url: string, rung: string }
  *          | { ok: false, unavailable: true, reason: string, tried: string[] }}
  */
 export function fetchDeployedSpec(options = {}) {
   const { specFile, expectedDeployment, allowWorkstation = false } = options;
   const tried = [];
+
+  // The monitor's source. It returns or refuses here: it never reaches a
+  // credential rung, so there is nothing for it to fall back to.
+  if (options.evidenceFile) {
+    let checked;
+    try {
+      checked = checkEvidence(readSpecFile(options.evidenceFile), { instance: expectedDeployment, commit: options.deployedSha });
+    } catch (error) {
+      checked = { ok: /** @type {const} */ (false), reason: `no readable live-spec evidence: ${/** @type {Error} */ (error).message}` };
+    }
+    if (!checked.ok) return { ok: false, unavailable: true, reason: checked.reason, tried };
+    return { ok: true, spec: checked.spec, url: checked.spec.url, rung: "DEPLOY_EVIDENCE" };
+  }
 
   // An explicitly supplied spec file is not a credential rung — it is evidence
   // handed in by the caller, and it is still identity-checked below.

@@ -187,7 +187,7 @@ describe("workflow: both targets, same gates, same order", () => {
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(deploy.permissions).toEqual({ actions: "read", checks: "read", contents: "read", statuses: "read" });
     const actions = deploy.steps.filter((s) => s.uses).map((s) => (s.uses ?? "").split("@")[0]);
-    expect(actions).toEqual(["actions/checkout", "pnpm/action-setup", "actions/setup-node"]);
+    expect(actions).toEqual(["actions/checkout", "pnpm/action-setup", "actions/setup-node", "actions/upload-artifact"]);
   });
 });
 

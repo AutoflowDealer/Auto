@@ -429,3 +429,42 @@ jobs:
           RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
           ROLLOUT_TIMEOUT_MINUTES: '45'
         run: node scripts/rolloutRelease.mjs
+
+      # ── SCRUM-1070: live-spec evidence for the contract-skew monitor ───────
+      #
+      # Read back from the LIVE backend (never from source) with the key this job
+      # already holds, and published as an artifact. It holds argument contracts
+      # only: no data and no environment variables.
+      #
+      # ⚠️ NONE OF THESE MAY FAIL THE JOB. The deploy and rollout are complete;
+      # a red run here would invite a repeat deploy. A failure is annotated, and
+      # the monitor then reports UNAVAILABLE.
+      - name: Read back the live function spec (self-hosted)
+        id: live_spec
+        if: ${{ steps.target.outputs.target == 'self-hosted' }}
+        continue-on-error: true
+        env:
+          CONVEX_SELF_HOSTED_URL: ${{ vars.CONVEX_PROD_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ secrets.CONVEX_PROD_SELF_HOSTED_ADMIN_KEY }}
+          CONVEX_PROD_DEPLOYMENT: ${{ vars.CONVEX_PROD_DEPLOYMENT }}
+          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+        run: node scripts/contractSkew/liveEvidence.mjs capture live-function-spec.json
+
+      - name: Publish the live function spec
+        id: publish_spec
+        if: ${{ steps.live_spec.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: production-function-spec
+          path: live-function-spec.json
+          # The maximum for a public repository. A longer gap between releases
+          # makes the monitor UNAVAILABLE until the next one.
+          retention-days: 90
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Flag missing live evidence
+        if: ${{ steps.target.outputs.target == 'self-hosted' && (steps.live_spec.outcome != 'success' || steps.publish_spec.outcome != 'success') }}
+        run: |
+          echo "::error::The deploy and rollout SUCCEEDED, but the live function spec was not published. Do not redeploy or roll back for this. The contract-skew monitor will report UNAVAILABLE until a release publishes it."
