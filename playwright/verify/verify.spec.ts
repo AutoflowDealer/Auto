@@ -8,11 +8,10 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import type { Cell } from "../../scripts/verify/plan.mjs";
-import { cellTitle, syncWatch } from "../../scripts/verify/results.mjs";
+import { cellFolder, cellTitle, LOCAL_BACKEND, syncSockets } from "../../scripts/verify/results.mjs";
 import { requireReadyScreen } from "../role-audit/readiness";
 import { openHuntPage } from "../role-audit/runtime";
-import { authenticatedConvexClient, resolveOrgId } from "../utils";
-
+import { authenticatedConvexClient } from "../utils";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -22,20 +21,21 @@ function required(name: string): string {
 
 const role = required("VERIFY_ROLE");
 const out = required("VERIFY_OUT");
+/** The seeded organization and membership, attested by the backend before this run. Never read off a page. */
+const seat = JSON.parse(required("VERIFY_SEAT")) as { orgId: string; membershipId: string; roleId: string; roleName: string };
 const plan = JSON.parse(readFileSync(required("VERIFY_PLAN"), "utf8")) as { cells: Cell[] };
 const cells = plan.cells.filter((cell) => cell.role === role);
 
 /** What happened on the screen, without message text: these files may be published. */
 function observe(page: Page, appOrigin: string) {
-  const sync = syncWatch();
+  const sync = syncSockets(LOCAL_BACKEND);
   const pageErrors: string[] = [];
   const convexErrors: string[] = [];
   const consoleErrors = { count: 0 };
   const responses: { path: string; status: number }[] = [];
   page.on("websocket", (socket) => {
-    if (/\/api\/[^/]+\/sync$/.test(new URL(socket.url()).pathname)) {
-      socket.on("framereceived", ({ payload }) => sync.frame(payload));
-    }
+    const watch = sync.open(socket.url());
+    if (watch) socket.on("framereceived", ({ payload }) => watch.frame(payload));
   });
   page.on("pageerror", (error) => pageErrors.push(error.name));
   page.on("console", (message) => {
@@ -61,7 +61,7 @@ async function keepEvidence(page: Page, folder: string, seen: ReturnType<typeof 
   const { pageErrors, convexErrors, consoleErrors, responses, sync } = seen;
   writeFileSync(
     path.join(folder, "console.json"),
-    JSON.stringify({ pageErrors, convexErrors, consoleErrors: consoleErrors.count, sync: sync.seen }, null, 2),
+    JSON.stringify({ pageErrors, convexErrors, consoleErrors: consoleErrors.count, sync: sync.seen() }, null, 2),
   );
   writeFileSync(path.join(folder, "network.json"), JSON.stringify(responses, null, 2));
   if (!new URL(page.url()).pathname.startsWith("/sign-in")) {
@@ -73,18 +73,17 @@ for (const cell of cells) {
   test(cellTitle(cell), async ({ page, baseURL }) => {
     await page.setViewportSize(cell.size);
     await page.addInitScript((language) => localStorage.setItem("autoflow-locale", language), cell.language);
-    const orgId = await resolveOrgId(page);
-    const route = cell.route.replace("[orgId]", orgId);
+    const route = cell.route.replace("[orgId]", seat.orgId);
     const seen = observe(page, new URL(baseURL ?? "").origin);
     try {
       await openHuntPage(page, baseURL, route);
       await expect(page.locator("html")).toHaveAttribute("lang", cell.language);
       await expect(page.locator("html")).toHaveAttribute("dir", cell.language === "ar" ? "rtl" : "ltr");
 
-      // Positive control: the screen is judged for the role the cell names, not for whoever is signed in.
+      // Positive control: the screen is judged for the attested membership, not for whoever is signed in.
       const client = await authenticatedConvexClient(page);
-      const membership = await client.query(api.memberships.getMyMembership, { orgId: orgId as Id<"organizations"> });
-      expect(membership.roleName).toBe(cell.role);
+      const membership = await client.query(api.memberships.getMyMembership, { orgId: seat.orgId as Id<"organizations"> });
+      expect(membership).toMatchObject({ _id: seat.membershipId, roleId: seat.roleId, roleName: cell.role });
 
       const denied = page.getByRole("heading", {
         name: cell.language === "ar" ? "الوصول غير مسموح" : "Access Not Allowed",
@@ -98,13 +97,14 @@ for (const cell of cells) {
         await expect(page).toHaveURL((url) => url.pathname === route);
       }
 
-      await expect.poll(() => seen.sync.seen.transitions).toBeGreaterThan(0);
-      expect(seen.sync.seen).toMatchObject({ failures: 0, unreadable: 0 });
+      await expect.poll(() => seen.sync.seen().transitions).toBeGreaterThan(0);
+      await expect.poll(() => seen.sync.seen().pending).toBe(0);
+      expect(seen.sync.seen()).toMatchObject({ failures: 0, unreadable: 0, foreign: 0 });
       expect(seen.pageErrors).toEqual([]);
       expect(seen.convexErrors).toEqual([]);
       expect(seen.responses.filter((response) => response.status >= 500)).toEqual([]);
     } finally {
-      await keepEvidence(page, path.join(out, "cells", cellTitle(cell).replaceAll(" ", "-")), seen);
+      await keepEvidence(page, path.join(out, "cells", cellFolder(cell)), seen);
     }
   });
 }

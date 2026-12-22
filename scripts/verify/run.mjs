@@ -2,16 +2,19 @@
  * SCRUM-1151 step 3, part 4: drives the planned cells on the runner-local backend and judges them.
  * One Playwright invocation per role, with the approver seat moved to that role in between.
  *
- * `private/` in the output folder holds raw reports. It is never for publication.
+ * `private/` in the output folder holds raw reports and Playwright's output. It is never for publication.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { browserEgressLaunchOptions } from "../intelligence/browserEgressLaunch.mjs";
 import { judge } from "./judge.mjs";
-import { recordFrom } from "./results.mjs";
+import { LOCAL_BACKEND, recordFrom } from "./results.mjs";
 
-const LOCAL_BACKEND = "127.0.0.1:3210";
+/** A plan field that becomes part of a file name. */
+const SIMPLE_NAME = /^[A-Za-z0-9_-]+$/;
+const NAMED_FIELDS = ["feature", "role", "language", "viewport", "expect"];
 
 export function mapDigestOf(mapText) {
   return createHash("sha256").update(mapText.replaceAll("\r\n", "\n")).digest("hex");
@@ -29,37 +32,81 @@ function readReport(file) {
   }
 }
 
-/** The Playwright report of one role, or null when the role could not be driven. */
+/** Why nothing may be driven here, or null. */
+function refusal(cells, env) {
+  if (!["true", "1"].includes(env.CI ?? "") || !isLocalBackend(env)) return `runs only in CI against ${LOCAL_BACKEND}`;
+  let egress;
+  try {
+    egress = env.BROWSER_EGRESS_REQUIRED === "1" && browserEgressLaunchOptions(env);
+  } catch {
+    egress = false;
+  }
+  if (!egress) return "runs only with browser egress containment";
+  const simple = (cell) => NAMED_FIELDS.every((field) => SIMPLE_NAME.test(cell?.[field] ?? ""));
+  return cells.every(simple) ? null : "the plan names a cell with more than a simple name";
+}
+
+/** The approver seat as the role audit's backend check attests it for this role, or null. */
+function seatFrom(text, role) {
+  try {
+    const { orgId, approver } = JSON.parse(text);
+    const { membershipId, roleId, roleName } = approver;
+    const complete = [orgId, membershipId, roleId].every((value) => typeof value === "string" && value !== "");
+    return complete && roleName === role ? { orgId, membershipId, roleId, roleName } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** No variable of the caller's may move the report out of private/. */
+const childEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("PLAYWRIGHT_JSON_OUTPUT_")));
+
+/** The Playwright report and exit status of one role, or null when the role could not be driven. */
 function driveRole(role, { root, out, env, exec }) {
-  const node = (args, extra = {}) =>
-    exec(process.execPath, args, { cwd: root, env: { ...env, ...extra }, stdio: "inherit" }).status;
-  if (node([path.join(root, "scripts/e2ePreviewBootstrap.mjs"), "--set-role", "approver", role]) !== 0) return null;
-  const report = path.join(out, "private", `${role}.json`);
-  rmSync(report, { force: true });
-  // The exit status is not read: the report says what happened to each cell.
-  node([path.join(root, "node_modules/@playwright/test/cli.js"), "test", "-c", "playwright.verify.config.ts", "--fail-on-flaky-tests"], {
-    VERIFY_PLAN: path.join(out, "plan.json"),
-    VERIFY_ROLE: role,
-    VERIFY_OUT: out,
-    VERIFY_REPORT: report,
-    // Seating needs these; driving a candidate page does not.
-    CLERK_SECRET_KEY: "",
-    CONVEX_SELF_HOSTED_ADMIN_KEY: "",
-  });
-  return readReport(report);
+  // Failure messages can quote a candidate page: they go to private/, never to the public job log.
+  const log = openSync(path.join(out, "private", `${role}.log`), "w");
+  try {
+    const node = (args, extra = {}, stdio = "inherit") =>
+      exec(process.execPath, args, { cwd: root, env: { ...childEnv(env), ...extra }, stdio, encoding: "utf8" });
+    const bootstrap = path.join(root, "scripts/e2ePreviewBootstrap.mjs");
+    if (node([bootstrap, "--set-role", "approver", role]).status !== 0) return null;
+    const attested = node([bootstrap, "--assert-hunt", "OWNER", role], {}, ["ignore", "pipe", log]);
+    const seat = attested.status === 0 ? seatFrom(attested.stdout, role) : null;
+    if (!seat) return null;
+    const report = path.join(out, "private", `${role}.json`);
+    const driven = node(
+      [path.join(root, "node_modules/@playwright/test/cli.js"), "test", "-c", "playwright.verify.config.ts", "--fail-on-flaky-tests"],
+      {
+        VERIFY_PLAN: path.join(out, "plan.json"),
+        VERIFY_ROLE: role,
+        VERIFY_SEAT: JSON.stringify(seat),
+        VERIFY_OUT: out,
+        VERIFY_REPORT: report,
+        // Seating needs these; driving a candidate page does not.
+        CLERK_SECRET_KEY: "",
+        CONVEX_SELF_HOSTED_ADMIN_KEY: "",
+      },
+      ["ignore", log, log],
+    );
+    return { role, report: readReport(report), status: driven.status };
+  } finally {
+    closeSync(log);
+  }
 }
 
 /**
  * @param {{ plan: any, out: string, root: string, env: Record<string, string | undefined>,
- *   exec?: (command: string, args: string[], options: any) => { status: number | null } }} input
+ *   exec?: (command: string, args: string[], options: any) => { status: number | null, stdout?: any } }} input
  * @returns the verdict, also written to `<out>/verdict.json`
  */
 export function runVerify({ plan, out, root, env, exec = spawnSync }) {
+  // Nothing from an earlier run may be read back, or published with this one.
+  if (existsSync(out) && readdirSync(out).length) throw new Error("the output folder is not empty");
   mkdirSync(path.join(out, "private"), { recursive: true });
   writeFileSync(path.join(out, "plan.json"), JSON.stringify(plan, null, 2));
   const cells = Array.isArray(plan?.cells) ? plan.cells : [];
-  const allowed = Boolean(env.CI) && isLocalBackend(env);
-  const roles = allowed ? [...new Set(cells.map((cell) => cell.role))] : [];
+  const refused = refusal(cells, env);
+  const roles = refused ? [] : [...new Set(cells.map((cell) => cell.role))];
   const reports = roles.map((role) => driveRole(role, { root, out, env, exec })).filter(Boolean);
   const record = recordFrom({
     cells,
@@ -71,8 +118,8 @@ export function runVerify({ plan, out, root, env, exec = spawnSync }) {
   const judged = judge(plan, record);
   const verdict = {
     ...judged,
-    reasons: allowed ? judged.reasons : [`runs only in CI against ${LOCAL_BACKEND}`],
-    ...(allowed ? {} : { verdict: "CANNOT_RUN", exitCode: 2 }),
+    reasons: refused ? [refused] : judged.reasons,
+    ...(refused ? { verdict: "CANNOT_RUN", exitCode: 2 } : {}),
     testedSha: env.VERIFY_TESTED_SHA ?? null,
     controllerSha: env.GITHUB_SHA ?? null,
     executed: record.cells.filter((cell) => cell.status !== "skipped").length,
