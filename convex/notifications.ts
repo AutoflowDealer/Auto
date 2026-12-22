@@ -1,9 +1,10 @@
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { PERMISSIONS, isSystemOwnerRole, type Permission } from "./utils/permissions";
 import { paginationOptsValidator } from "convex/server";
 import { requireTenantAuth } from "./utils/tenancy";
 import { notificationDataForRole } from "./utils/roleLimitedFields";
@@ -91,6 +92,68 @@ export const unreadCount = query({
   },
 });
 
+/**
+ * The notifications that ask their reader for something, and the permission it takes to settle it
+ * (the one the settling mutation requires). See docs/adr/2026-12-22-scrum1207-notification-asks-for-action.md.
+ */
+const ASKS: Partial<Record<string, { table: AskedTable; permission: Permission; ownRequestExcluded?: true }>> = {
+  "approval.requested": { table: "profitApprovalRequests", permission: PERMISSIONS.APPROVE_REQUESTS },
+  "collection.approval_requested": {
+    table: "collectionApprovalRequests",
+    permission: PERMISSIONS.APPROVE_REQUESTS,
+    ownRequestExcluded: true,
+  },
+  "depositRequest.created": { table: "depositRequests", permission: PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT },
+  "vehicle.status_request_created": { table: "vehicleStatusRequests", permission: PERMISSIONS.EDIT_VEHICLES },
+  "vehicle.create_requested": { table: "vehicleEdits", permission: PERMISSIONS.EDIT_VEHICLES },
+  "vehicle.update_requested": { table: "vehicleEdits", permission: PERMISSIONS.EDIT_VEHICLES },
+  "task.assigned": { table: "tasks", permission: PERMISSIONS.VIEW_TASKS },
+  "task.due_soon": { table: "tasks", permission: PERMISSIONS.VIEW_TASKS },
+};
+
+type AskedTable =
+  | "profitApprovalRequests"
+  | "collectionApprovalRequests"
+  | "depositRequests"
+  | "vehicleStatusRequests"
+  | "vehicleEdits"
+  | "tasks";
+
+/** Is this record still waiting for `userId`? A record that is gone waits for nobody. */
+function stillWaiting(record: Doc<AskedTable> | null, userId: Id<"users">, ownRequestExcluded?: true): boolean {
+  if (!record || record.status !== "PENDING") return false;
+  if ("assignedTo" in record) return record.assignedTo === userId && !record.isDeleted;
+  return !(ownRequestExcluded && "requestedBy" in record && record.requestedBy === userId);
+}
+
+/**
+ * Adds `needsAction` to the rows that ask for something: one read per distinct record asked about.
+ * A row is left without the field when it asks nothing, when it predates the record reference, when
+ * the reader may not settle it, or when the record is another organization's.
+ */
+async function withNeedsAction(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  userId: Id<"users">,
+  role: Doc<"roles">,
+  rows: Doc<"notifications">[]
+): Promise<Array<Doc<"notifications"> & { needsAction?: boolean }>> {
+  const records = new Map<Id<AskedTable>, Promise<Doc<AskedTable> | null>>();
+  return await Promise.all(
+    rows.map(async (row) => {
+      const ask = ASKS[row.type ?? ""];
+      if (!ask || !(isSystemOwnerRole(role) || role.permissions.includes(ask.permission))) return row;
+      const id = ctx.db.normalizeId(ask.table, row.relatedRequestId ?? row.relatedTaskId ?? "");
+      if (!id) return row;
+      const pending = records.get(id) ?? ctx.db.get(id);
+      records.set(id, pending);
+      const record = await pending;
+      if (record && record.orgId !== orgId) return row;
+      return { ...row, needsAction: stillWaiting(record, userId, ask.ownRequestExcluded) };
+    })
+  );
+}
+
 /** Paginated history for the dedicated /notifications page, with optional category/archived filters. */
 export const listPage = query({
   args: {
@@ -130,9 +193,63 @@ export const listPage = query({
           );
 
     const result = await baseQuery.order("desc").paginate(args.paginationOpts);
-    return { ...result, page: result.page.map((n) => ({ ...n, data: notificationDataForRole(n.type, n.data, role) })) };
+    const page = await withNeedsAction(ctx, args.orgId, user._id, role, result.page);
+    return { ...result, page: page.map((n) => ({ ...n, data: notificationDataForRole(n.type, n.data, role) })) };
   },
 });
+
+/** Rows `archiveRead` looks through per transaction, unread ones included. */
+const ARCHIVE_PAGE = 500;
+
+const archiveReadResult = v.object({ archived: v.number(), hasMore: v.boolean() });
+
+/**
+ * "Clear away what I read": archives the caller's read notifications, one page per transaction, and
+ * carries on by itself past the first page. `hasMore` says that it is still going.
+ */
+export const archiveRead = mutation({
+  args: { orgId: v.id("organizations") },
+  returns: archiveReadResult,
+  handler: async (ctx, args): Promise<{ archived: number; hasMore: boolean }> => {
+    const { user } = await requireTenantAuth(ctx, args.orgId);
+    return await archiveReadPage(ctx, args.orgId, user._id, null);
+  },
+});
+
+/** Internal for the same reason as `continueMarkAllAsRead`: the caller already authenticated `userId`. */
+export const continueArchiveRead = internalMutation({
+  args: { orgId: v.id("organizations"), userId: v.id("users"), cursor: v.string() },
+  returns: archiveReadResult,
+  handler: async (ctx, args): Promise<{ archived: number; hasMore: boolean }> => {
+    return await archiveReadPage(ctx, args.orgId, args.userId, args.cursor);
+  },
+});
+
+async function archiveReadPage(
+  ctx: MutationCtx,
+  orgId: Id<"organizations">,
+  userId: Id<"users">,
+  cursor: string | null
+): Promise<{ archived: number; hasMore: boolean }> {
+  const result = await ctx.db
+    .query("notifications")
+    .withIndex("by_org_user_archived", (q) => q.eq("orgId", orgId).eq("userId", userId).eq("isArchived", undefined))
+    .paginate({ cursor, numItems: ARCHIVE_PAGE });
+
+  const read = result.page.filter((n) => n.isRead);
+  const archivedAt = Date.now();
+  for (const notification of read) {
+    await ctx.db.patch(notification._id, { isArchived: true, archivedAt });
+  }
+  if (!result.isDone) {
+    await ctx.scheduler.runAfter(0, internal.notifications.continueArchiveRead, {
+      orgId,
+      userId,
+      cursor: result.continueCursor,
+    });
+  }
+  return { archived: read.length, hasMore: !result.isDone };
+}
 
 export const markAsRead = mutation({
   args: {
