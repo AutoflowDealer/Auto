@@ -33,7 +33,7 @@ export default defineConfig({
     ...(trustedExplorerBrowserEnv ? { launchOptions: { ...base.use?.launchOptions, env: trustedExplorerBrowserEnv } } : {}),
     video: "on",
     screenshot: "on",
-    trace: "retain-on-failure",
+    trace: process.env.CI ? "off" : "retain-on-failure",
   },
   // In CI this run holds the preview deploy key or the local backend admin key,
   // only so the explorer can ask the backend whether it is the seeded preview.

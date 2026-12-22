@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 
 /** Sign-in must stay out of recorded evidence in every Playwright config. */
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -37,17 +38,25 @@ function runsSignIn(config: Config, project: Project): boolean {
 
 const configFiles = readdirSync(repoRoot).filter((name) => /^playwright.*\.config\.[cm]?[jt]s$/.test(name));
 
-const signInProjects = (
+// The configs decide what to record when they load, so they are loaded as CI loads them.
+const previousCi = process.env.CI;
+process.env.CI = "true";
+const allProjects = (
   await Promise.all(
     configFiles.map(async (file) => {
       const config: Config = (await import(pathToFileURL(path.join(repoRoot, file)).href)).default;
-      return (config.projects ?? [config])
-        .filter((project) => runsSignIn(config, project))
-        .map((project) => ({ file, project: project.name, use: { ...config.use, ...project.use } as Use }));
+      return (config.projects ?? [config]).map((project) => ({
+        file,
+        project: project.name,
+        signsIn: runsSignIn(config, project),
+        use: { ...config.use, ...project.use } as Use,
+      }));
     }),
   )
 ).flat();
-
+if (previousCi === undefined) delete process.env.CI;
+else process.env.CI = previousCi;
+const signInProjects = allProjects.filter((entry) => entry.signsIn);
 describe("sign-in evidence", () => {
   test("the configs that sign in are found", () => {
     expect(signInProjects.map((entry) => entry.file)).toEqual(
@@ -67,5 +76,47 @@ describe("sign-in evidence", () => {
     // The only typed value allowed here is the name of a dealership the setup creates.
     const typed = [...source.matchAll(/\b(\w+)\.(?:fill|type|pressSequentially|insertText|press|toHaveValue)\(/g)];
     expect(typed.map((match) => match[1]).filter((target) => target !== "dealershipNameField")).toEqual([]);
+  });
+});
+
+/**
+ * Every project, not only those that declare a saved session: a spec can open a signed-in context of
+ * its own, and that context is traced under its project's setting.
+ */
+describe("traces in CI", () => {
+  test.each(allProjects)("$file project $project records no trace", ({ use }) => {
+    expect(use.trace ?? "off").toBe("off");
+  });
+});
+
+/** The attack handlers write their own trace archives beside the evidence they upload. */
+describe("uploaded swarm evidence", () => {
+  const workflows = path.join(repoRoot, ".github/workflows");
+  type Step = { uses?: string; with?: { name?: string; path?: string } };
+  const uploads = readdirSync(workflows)
+    .flatMap((file) => {
+      const workflow = parse(readFileSync(path.join(workflows, file), "utf8")) as { jobs?: Record<string, { steps?: Step[] }> };
+      return Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
+    })
+    .filter((step) => step.uses?.startsWith("actions/upload-artifact@"))
+    .map((step) => ({ name: step.with?.name ?? "", entries: (step.with?.path ?? "").split("\n").map((line) => line.trim()).filter(Boolean) }));
+
+  const covers = (entry: string, file: string) => {
+    const pattern = entry.replace(/^\.\//, "").replace(/\/$/, "");
+    return pattern === "." || file.startsWith(`${pattern}/`) || path.matchesGlob(file, pattern) || path.matchesGlob(file, `${pattern}/**`);
+  };
+  const uploaded = (entries: string[], file: string) =>
+    entries.some((entry) => !entry.startsWith("!") && covers(entry, file)) &&
+    !entries.some((entry) => entry.startsWith("!") && covers(entry.slice(1), file));
+
+  const mission = "trusted/swarm/run-1/worker-1/mission";
+  const archives = [`${mission}/trace.zip`, `${mission}/approver/trace.zip`, `${mission}/another-name.zip`];
+
+  test("the swarm evidence upload is found", () => {
+    expect(uploads.filter((step) => uploaded(step.entries, `${mission}/backend-state.json`))).not.toEqual([]);
+  });
+
+  test.each(archives)("no upload includes %s", (archive) => {
+    expect(uploads.filter((step) => uploaded(step.entries, archive)).map((step) => step.name)).toEqual([]);
   });
 });

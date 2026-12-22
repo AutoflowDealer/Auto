@@ -55,7 +55,8 @@ export default defineConfig({
   },
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    // A trace keeps the signed-in session, and CI publishes its reports.
+    trace: process.env.CI ? "off" : "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
     ...(egress ? { launchOptions: egress, ...EGRESS_CONTEXT_OPTIONS } : {}),
