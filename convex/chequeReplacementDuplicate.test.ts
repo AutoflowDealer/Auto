@@ -3,10 +3,12 @@
  * made by registration or by replacement. A re-date of the same paper keeps its number.
  */
 import { describe, expect, test } from "vitest";
-import { registerHandover } from "../test-utils/convexTest";
+import { convexTestWithComponents, registerHandover } from "../test-utils/convexTest";
 import { approved, G, legacyFinancingMinor, SCALE, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
+import { hasActiveDuplicateCheque } from "./collections/chequeLifecycle";
 import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
 
 const MODULES = import.meta.glob("./**/*.ts");
 const PERMS = [
@@ -80,6 +82,33 @@ describe("SCRUM-1195 a replacement cheque cannot reuse another cheque's bank and
     await expect(s.replace(s.a, "B-1")).rejects.toMatchObject({ data: { code: "CHEQUE_DUPLICATE_BANK_NUMBER" } });
   });
 
+  // A link excuses only a REPLACED row (or the row being replaced), inside one organisation and customer.
+  test.each(["stale link on a HELD row", "self-link", "loop", "another customer's row", "another organisation's row"])(
+    "a number stays held through a %s", async (shape) => {
+      const s = await setupTwoCheques();
+      await s.t.run(async (ctx) => {
+        const b = (await ctx.db.get(s.b))!;
+        const { _id, _creationTime, ...copy } = b;
+        const replaced = { ...copy, status: "REPLACED" as const };
+        if (shape === "stale link on a HELD row") return ctx.db.patch(s.b, { replacementChequeId: s.a });
+        if (shape === "self-link") return ctx.db.patch(s.b, { status: "REPLACED", replacementChequeId: s.b });
+        if (shape === "loop") {
+          const other = await ctx.db.insert("postDatedCheques", { ...replaced, chequeNumber: "L-2", replacementChequeId: s.b });
+          return ctx.db.patch(s.b, { status: "REPLACED", replacementChequeId: other });
+        }
+        const foreign = shape === "another customer's row"
+          ? { customerId: await ctx.db.insert("customers", { orgId: b.orgId, firstName: "Other", lastName: "Buyer" }) }
+          : { orgId: await ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() }) };
+        const middle = await ctx.db.insert("postDatedCheques", {
+          ...replaced, ...foreign, chequeNumber: "M-1", replacementChequeId: s.a,
+        });
+        return ctx.db.patch(s.b, { status: "REPLACED", replacementChequeId: middle });
+      });
+      const before = await s.snapshot();
+      await expect(s.replace(s.a, "B-1")).rejects.toMatchObject({ data: { code: "CHEQUE_DUPLICATE_BANK_NUMBER" } });
+      expect(await s.snapshot()).toEqual(before);
+    });
+
   test.each([["cancelled", { status: "CANCELLED" as const }], ["deleted", { isDeleted: true }]])(
     "a %s cheque does not hold its number", async (_label, patch) => {
       const s = await setupTwoCheques();
@@ -96,6 +125,45 @@ describe("SCRUM-1195 a replacement cheque cannot reuse another cheque's bank and
       await ctx.db.insert("postDatedCheques", { ...copy, orgId: otherOrg, chequeNumber: "Z-9" });
     });
     await expect(s.replace(s.a, "Z-9")).resolves.toBeTruthy();
+  });
+});
+
+describe("SCRUM-1195 the chain walk reads each row once", () => {
+  /**
+   * `held` REPLACED rows numbered A-1 feed a `tail` of differently numbered REPLACED rows that ends at the row being
+   * replaced. With `tail` 0 they are one chain of re-dates that keeps its number.
+   */
+  async function walk(held: number, tail: number) {
+    const t = convexTestWithComponents(schema, MODULES, { transactionLimits: true });
+    return await t.run(async (ctx) => {
+      const orgId = await ctx.db.insert("organizations", { name: "Chain Dealer", createdAt: Date.now() });
+      const userId = await ctx.db.insert("users", { clerkId: "chain", email: "chain@example.com", name: "Chain" });
+      const customerId = await ctx.db.insert("customers", { orgId, firstName: "Long", lastName: "Chain" });
+      const add = (chequeNumber: string, next?: Id<"postDatedCheques">) =>
+        ctx.db.insert("postDatedCheques", {
+          orgId, customerId, bank: "Arab Bank", chequeNumber, chequeDate: 1, amount: 1,
+          status: next ? "REPLACED" : "HELD", replacementChequeId: next, createdBy: userId, createdAt: 1, updatedAt: 1,
+        });
+      const replacing = await add("A-1");
+      let end = replacing;
+      for (let i = 0; i < tail; i++) end = await add(`T-${i}`, end);
+      let previous = end;
+      for (let i = 0; i < held; i++) {
+        const row = await add("A-1", previous);
+        if (tail === 0) previous = row;
+      }
+      const start = (await ctx.meta.getTransactionMetrics()).documentsRead.used;
+      const duplicate = await hasActiveDuplicateCheque(ctx, { orgId, bank: "Arab Bank", chequeNumber: "A-1", replacing });
+      return { duplicate, reads: (await ctx.meta.getTransactionMetrics()).documentsRead.used - start };
+    });
+  }
+
+  test("a long chain costs one read per row", async () => {
+    expect(await walk(142, 0)).toEqual({ duplicate: false, reads: 143 });
+  });
+
+  test("rows sharing a tail do not walk it again", async () => {
+    expect(await walk(40, 40)).toEqual({ duplicate: false, reads: 81 });
   });
 });
 

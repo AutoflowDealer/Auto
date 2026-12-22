@@ -19,6 +19,44 @@ import { ConvexError } from "convex/values";
 
 export const DUPLICATE_CHEQUE_MESSAGE = "A cheque with this bank and number already exists.";
 
+type ChequeRow = Doc<"postDatedCheques"> | null;
+
+/**
+ * Whether `start` is `replaced` or a predecessor of it: a chain of REPLACED rows of the same organisation and customer
+ * that ends there. A live row is never excused. `read` and `decided` are shared by the calls of one check, so each row
+ * is read and walked once; a loop or a broken link is not a predecessor.
+ */
+async function leadsToReplaced(
+  ctx: MutationCtx,
+  start: Doc<"postDatedCheques">,
+  replaced: Doc<"postDatedCheques">,
+  read: Map<Id<"postDatedCheques">, ChequeRow>,
+  decided: Map<Id<"postDatedCheques">, boolean>,
+): Promise<boolean> {
+  const path: Array<Id<"postDatedCheques">> = [];
+  let link: ChequeRow = start;
+  let leads = false;
+  while (link) {
+    const known = link._id === replaced._id ? true : decided.get(link._id);
+    if (known !== undefined) {
+      leads = known;
+      break;
+    }
+    const next: Id<"postDatedCheques"> | undefined = link.replacementChequeId;
+    if (!next || link.status !== "REPLACED" || link.orgId !== replaced.orgId || link.customerId !== replaced.customerId) break;
+    decided.set(link._id, false); // meeting it again means a loop
+    path.push(link._id);
+    let row = read.get(next);
+    if (row === undefined) {
+      row = await ctx.db.get(next);
+      read.set(next, row);
+    }
+    link = row;
+  }
+  for (const id of path) decided.set(id, leads);
+  return leads;
+}
+
 /**
  * SCRUM-1195: whether a row that is neither deleted nor cancelled already holds this bank and number. A replacement
  * passes the row it replaces: that row and its predecessors (all REPLACED after this write) do not count.
@@ -33,13 +71,15 @@ export async function hasActiveDuplicateCheque(
       q.eq("orgId", args.orgId).eq("bank", args.bank.trim()).eq("chequeNumber", args.chequeNumber.trim())
     )
     .collect();
-  for (const row of rows) {
-    if (row.isDeleted || row.status === "CANCELLED") continue;
-    let link: Doc<"postDatedCheques"> | null = row;
-    while (link && link._id !== args.replacing) {
-      link = args.replacing && link.replacementChequeId ? await ctx.db.get(link.replacementChequeId) : null;
-    }
-    if (!link) return true;
+  const holders = rows.filter((row) => !row.isDeleted && row.status !== "CANCELLED");
+  if (!args.replacing || holders.length === 0) return holders.length > 0;
+  const read = new Map<Id<"postDatedCheques">, ChequeRow>(rows.map((row) => [row._id, row]));
+  const replaced = read.get(args.replacing) ?? (await ctx.db.get(args.replacing));
+  if (!replaced) return true;
+  read.set(replaced._id, replaced);
+  const decided = new Map<Id<"postDatedCheques">, boolean>();
+  for (const row of holders) {
+    if (!(await leadsToReplaced(ctx, row, replaced, read, decided))) return true;
   }
   return false;
 }
