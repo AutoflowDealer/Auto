@@ -16,8 +16,10 @@ import {
   actions,
   extract,
   registerCustomAction,
+  weighted,
 } from "@antithesishq/bombadil/browser";
 import {
+  back,
   clicks,
   forward,
   inputs,
@@ -42,6 +44,11 @@ import {
   readSignedInConfig,
   sessionIsLost,
 } from "../scripts/bombadil/signedInRules.ts";
+import {
+  actionMix,
+  explorationPhase,
+  readPageSettled,
+} from "../scripts/bombadil/signedInExploration.ts";
 import {
   allowsSignedInClick,
   leavesAttestedOrganisation,
@@ -78,6 +85,11 @@ const deniedFacts = extract((state) => readDeniedFacts(state.document));
 // Positive control for the money rule: the runner counts states where the deal
 // workspace really rendered (and showed a net profit figure), not just deal URLs.
 const dealFacts = extract((state) => readDealFacts(state.document));
+// Whether this page has had the time to render (see readPageSettled). The runner
+// counts a screen as explored only from states where it had.
+const pageSettled = extract((state) =>
+  readPageSettled(state.window, state.document),
+);
 // A Clerk popover or modal is open: clicks there could edit the shared Clerk user.
 const clerkUiOpen = extract((state) => readClerkUiOpen(state.document));
 // The organisation menu or dialog is open (create, rename or switch).
@@ -170,16 +182,50 @@ const offAuth = () =>
   !inForeignOrg() &&
   !onAccessAdmin();
 
-// On a Clerk page only `back` and the escape are allowed; everywhere else the
-// safe defaults. A lost session is reported by sessionNeverLost.
-export const exploreClicks = safeClicks.when(offAuth);
-export const exploreInputs = inputs.when(offAuth);
-export const exploreScroll = scroll.when(offAuth);
-export const exploreForward = forward.when(offAuth);
-export const exploreReload = reload.when(offAuth);
-export const exploreNavigation = navigation.when(offAuth);
-export const exploreWait = waitOnce.when(offAuth);
-export { back as exploreBack } from "@antithesishq/bombadil/browser/defaults/actions";
+// On a Clerk page or another origin only `back` and the escape are allowed, at
+// once. Elsewhere a page is first left alone until it has had the time to render,
+// then explored with the safe defaults. A lost session is reported by
+// sessionNeverLost.
+const phase = () =>
+  explorationPhase({
+    origin: origin.current ?? "",
+    appOrigin: config?.origin ?? null,
+    offLimits: !offAuth(),
+    settled: pageSettled.current,
+  });
+
+// Holding still: one action of this length, so a hold does not flood the trace.
+// The handler runs inside the page, so the length is an argument.
+const SETTLE_STEP_MS = 250;
+const settle = registerCustomAction(
+  "settle",
+  (_document, window, ms: number) =>
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, ms);
+    }),
+);
+const hold = actions(() => [settle(SETTLE_STEP_MS)]);
+
+// Leaving the page is about one action in ten, so the run works on a page before
+// it moves on. Bombadil weighs every export equally, hence one generator per
+// phase; the weights are in actionMix.
+const interact = weighted([
+  [1, safeClicks],
+  [1, inputs],
+  [1, scroll],
+  [1, waitOnce],
+]);
+const leave = weighted([
+  [1, back],
+  [1, forward],
+  [1, reload],
+  [1, navigation],
+]);
+const mix = actionMix({ interact, leave, hold });
+export const settlePage = weighted(mix.settle).when(() => phase() === "settle");
+export const explore = weighted(mix.explore).when(() => phase() === "explore");
+
+export const escapeBack = back.when(() => phase() === "escape");
 
 // Leaves a Clerk page by loading the app's own landing route, which the
 // dashboard redirect resolves per role.
@@ -194,4 +240,4 @@ const goToLanding = registerCustomAction(
 );
 export const leaveAuthPage = actions(() => [
   goToLanding(config === null ? "/" : `/${config.orgId}/dashboard`),
-]).when(() => !offAuth());
+]).when(() => phase() === "escape");

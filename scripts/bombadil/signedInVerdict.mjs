@@ -167,7 +167,7 @@ export function redactSensitive(text) {
 }
 
 // Fields that hold a page address: a query or a hash can carry a session.
-const PATH_FIELDS = new Set(["path", "paths", "firstPath", "deniedPaths"]);
+const PATH_FIELDS = new Set(["path", "paths", "settledPaths", "firstPath", "deniedPaths"]);
 
 /**
  * The verdict as it may be published (the repository is public): every string
@@ -254,13 +254,19 @@ function unobservedDenials(role, orgId, entries) {
     .map((route) => `roleRespectsRouteGuards on ${route}: its denial was never observed`);
 }
 
+/** Tells a figure that was still loading from one that really was not shown. */
+function loadedStates(loaded, loading = 0) {
+  return `${loaded - loading} loaded states ready, ${loading} still loading`;
+}
+
 /** Why one seeded deal was not really looked at, or nothing. */
 function dealProblem(role, entries, kind) {
   const slug = `deal-${kind}`;
   const entry = entries.find((e) => e.slug === slug);
   if ((entry?.ownLoadedStates ?? 0) === 0) return [`${slug}: its deal page was never seen loaded`];
   if (expectsNetProfitFigure(role) && (entry.ownNetProfitStates ?? 0) === 0) {
-    return [`${slug}: its deal page never showed a net profit figure`];
+    const states = loadedStates(entry.ownLoadedStates, entry.ownLoadingStates);
+    return [`${slug}: its deal page never showed a net profit figure (${states})`];
   }
   return [];
 }
@@ -278,7 +284,7 @@ function moneyProblems(role, entries, totals) {
     );
   } else if (expectsNetProfitFigure(role) && totals.netProfitFigureStates === 0) {
     problems.push(
-      "money properties never evaluated: the loaded deal workspace never showed a net profit figure",
+      `money properties never evaluated: the loaded deal workspace never showed a net profit figure (${loadedStates(totals.dealLoadedStates, totals.dealLoadingStates)})`,
     );
   }
   return [...problems, ...DEAL_KINDS.flatMap((kind) => dealProblem(role, entries, kind))];
@@ -340,7 +346,8 @@ export function decideSignedInVerdict(input) {
     });
   }
 
-  const paths = entries.flatMap((e) => e.paths ?? []);
+  // Only a screen that had time to render counts as reached.
+  const paths = entries.flatMap((e) => e.settledPaths ?? []);
   const reachedRoutes = [
     ...new Set(paths.map((p) => routeOf(p, orgId)).filter((r) => r !== null)),
   ].sort((a, b) => a.localeCompare(b));
@@ -351,6 +358,7 @@ export function decideSignedInVerdict(input) {
   const dealWorkspaceStates = total("dealWorkspaceStates");
   const dealLoadedStates = total("dealLoadedStates");
   const netProfitFigureStates = total("netProfitFigureStates");
+  const dealLoadingStates = total("dealLoadingStates");
   const notExercised = [
     ...notExercisedProperties(role, orgId, dealLoadedStates),
     ...unobservedDenials(role, orgId, entries),
@@ -361,6 +369,7 @@ export function decideSignedInVerdict(input) {
     dealWorkspaceStates,
     dealLoadedStates,
     netProfitFigureStates,
+    dealLoadingStates,
     notExercised,
   };
 
@@ -369,14 +378,14 @@ export function decideSignedInVerdict(input) {
   const coverage = coverageProblems(
     role,
     orgId,
-    entries.filter((e) => !e.deal).flatMap((e) => e.paths ?? []),
+    entries.filter((e) => !e.deal).flatMap((e) => e.settledPaths ?? []),
   );
   // A denied-route probe that never stayed on its route proves nothing about the guard.
   const probeProblems = entries
     .filter((e) => e.probe)
     .filter(
       (e) =>
-        !(e.paths ?? []).some(
+        !(e.settledPaths ?? []).some(
           (p) => exactRouteOf(p, orgId) === routeOf(e.path, orgId),
         ),
     )
@@ -385,8 +394,12 @@ export function decideSignedInVerdict(input) {
   const unseenDenials = entries
     .filter((e) => e.probe && (e.deniedStates ?? 0) === 0)
     .map((e) => `${e.slug}: the denial heading was never seen`);
+  const unsettled = entries
+    .filter((e) => (e.settledStates ?? 0) === 0)
+    .map((e) => `${e.slug}: no settled state, so no screen had time to render`);
   const extraProblems = [
     ...signedOut,
+    ...unsettled,
     ...coverage,
     ...probeProblems,
     ...unseenDenials,
