@@ -78,6 +78,7 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 **What PR D will require from this role.** `expectedChequeId` and `expectedStatus`, never `expectedFace`. A face is required only from a caller who holds `VIEW_FINANCE`.
 
 **Where the new refusal can be seen.** Only when finance access is removed while a dialog holding a face is open; it has English and Arabic text. The `VALIDATION_FAILED` refusal for a status or face sent with no named cheque is not reachable from a screen (screens send all of them or none), so it keeps its English text; a dictionary entry for that shared code would replace the messages of every other use of it.
+
 ## Rollout
 
 The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.
