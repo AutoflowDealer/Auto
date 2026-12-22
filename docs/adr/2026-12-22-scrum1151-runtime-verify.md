@@ -86,7 +86,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 4. Generic spec and config.
 5. Advisory workflow job. Gate change.
 6. Evidence publication and `report`.
-7. Fill the map; derive `screenAuditRoutes.ts` from it.
+7. Fill the map; derive `screenAuditRoutes.ts` from it. A mapped screen's `sources` must also include the backend modules its queries come from, checked by the census and not by hand (today a change to `convex/sales.ts` selects no Deals cell, though the Deals list reads `api.sales.list`).
 
 ## The feature map
 
@@ -97,3 +97,14 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 - **A proof names a test file and a test.** A missing test is stated as a `gap`, and a money screen needs a proof entry.
 
 `scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, that the role lists equal what the templates derive, and that navigation names the same permission.
+
+## The plan command
+
+`plan` is a pure function of the change list and the feature map, so it needs no secret and gives the same answer anywhere.
+
+- **Change list:** `git diff --raw --no-renames` from base to head, so both sides of a rename count.
+- **Not applicable:** the unit tests' own documentation-only rule (`classifyChange`), not a second rule.
+- **Selection:** a file selects the screens whose `sources` match it. A shared file (layout, providers, `components/ui`, schema, `convex/utils`) or a file no screen lists adds every other mapped screen, in English desktop and Arabic phone. A screen with a changed source keeps all four combinations. Adding a file to a change never removes a required cell.
+- **Any doubt is wide or refused:** an empty change list, a map that leaves a role undecided, or a code change that needs no cell exits 2.
+- **What it cannot select:** pending pages have no access rule, so they cannot be driven. A changed pending page is named in `notExercised`; the judge (part 3) ends such a run as `NOT_PROVEN`, never verified, for every pending page and not only money screens (decided 2026-12-22).
+- **Map in use:** the one in the checkout that runs the command, identified by `mapDigest`. Letting a candidate's map add cells belongs to the workflow job (part 5).
