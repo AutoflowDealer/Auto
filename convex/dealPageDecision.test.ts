@@ -403,4 +403,23 @@ describe("mode, journey and failures", () => {
     logged.mockRestore();
     expect(await commandOutcome(d, d.owner)).not.toBe("ACCEPTED");
   });
+
+  test("a cost line in another currency is UNKNOWN, not a capacity blocker", async () => {
+    const d = await approvedDeal("usdcost", { firstPaymentMinor: H, directToSupplier: true });
+    await d.t.run(async (ctx) => {
+      const app = (await ctx.db.get(d.applicationId))!;
+      await ctx.db.insert("financeDealFees", {
+        orgId: d.orgId, applicationId: d.applicationId, feeType: "LICENSING", currency: "USD", paidBy: "DEALER",
+        paidTo: "GOVERNMENT", accountingTreatment: "OWNERSHIP_TRANSFER_EXPENSE", includedInQuotation: false,
+        deductedFromSettlement: false, refundable: false, source: "MANUAL", createdBy: app.salespersonId,
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = (await decide(d))!;
+    expect(answer.now).toEqual({ kind: "UNKNOWN", action: "HAND_OVER", reason: null, waitingOn: null, since: null });
+    expect(answer.blockers).toEqual([]);
+    logged.mockRestore();
+    expect(await commandOutcome(d, d.owner)).toEqual(expect.stringContaining("recorded in USD"));
+  });
 });
