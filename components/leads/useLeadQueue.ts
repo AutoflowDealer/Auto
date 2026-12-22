@@ -16,6 +16,7 @@ import { useStoredViewPreference } from "@/hooks/useStoredViewPreference";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { LEAD_STAGES } from "@/convex/constants";
+import { daysSinceLeadActivity, isStaleLead as isQuietLead } from "@/lib/leads/staleLead";
 import { getCodedErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { translateLeadStage } from "@/lib/i18n/statusLabels";
@@ -138,18 +139,9 @@ export function useLeadQueue() {
     );
 
   const getDaysSinceActivity = (lead: LeadListItem) =>
-    Math.max(
-      0,
-      Math.floor(
-        (currentTime - (lead.updatedAt ?? lead._creationTime)) /
-          (24 * 60 * 60 * 1000),
-      ),
-    );
+    daysSinceLeadActivity(lead, currentTime);
 
-  const isStaleLead = (lead: LeadListItem) =>
-    lead.stage !== "WON" &&
-    lead.stage !== "LOST" &&
-    getDaysSinceActivity(lead) >= 7;
+  const isStaleLead = (lead: LeadListItem) => isQuietLead(lead, currentTime);
 
   const [owner, setOwner] = useState("ALL");
   const active = (lead: LeadListItem) =>
