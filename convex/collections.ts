@@ -1,4 +1,5 @@
 import { paginationOptsValidator } from "convex/server";
+import { reviewedStateArgs } from "./utils/fcCheque";
 import { v } from "convex/values";
 import { internalQuery, query } from "./_generated/server";
 import { listApprovalsHandler, requestApprovalHandler, respondToApprovalHandler } from "./collections/approvals";
@@ -376,6 +377,7 @@ export const depositCheque = mutation({
     orgId: v.id("organizations"),
     chequeId: v.id("postDatedCheques"),
     depositedDate: v.optional(v.number()),
+    ...reviewedStateArgs,
   },
   handler: (ctx, args) => depositChequeHandler(ctx, args),
 });
@@ -387,6 +389,7 @@ export const clearCheque = mutation({
     bankAccountId: v.optional(v.id("bankAccounts")),
     clearedAt: v.optional(v.number()),
     idempotencyKey: v.string(),
+    ...reviewedStateArgs,
   },
   handler: (ctx, args) => clearChequeHandler(ctx, args),
 });
@@ -397,6 +400,7 @@ export const returnCheque = mutation({
     chequeId: v.id("postDatedCheques"),
     returnedAt: v.optional(v.number()),
     returnReason: v.optional(v.string()),
+    ...reviewedStateArgs,
   },
   handler: (ctx, args) => returnChequeHandler(ctx, args),
 });
@@ -413,6 +417,7 @@ export const replaceCheque = mutation({
     /** SCRUM-447 D1: a finance-company cheque's face, as a decimal string. */
     faceAmount: v.optional(v.string()),
     notes: v.optional(v.string()),
+    ...reviewedStateArgs,
   },
   handler: (ctx, args) => replaceChequeHandler(ctx, args),
 });

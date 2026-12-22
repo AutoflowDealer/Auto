@@ -115,11 +115,6 @@ function allocationConfirmationLine(row: OpeningAllocationDraft, currency: strin
 type PostedReadback = NonNullable<FunctionReturnType<typeof api.accountingCutover.postedOpeningAllocationReadback>>;
 type PostedReadbackRow = Extract<PostedReadback["rows"][number], { restricted: false }>;
 
-function PostedAllocationSource({ row }: Readonly<{ row: PostedReadbackRow }>) {
-  const { t } = useLanguage();
-  if (row.kind === "PREPAID_EXPENSE") return <> · {t("OpeningPrepaidSource")}</>;
-  return row.partyId ? <> · <bdi className="break-all text-xs text-muted-foreground">{row.partyId}</bdi></> : null;
-}
 
 function postedAllocationStatusKey(status: PostedReadbackRow["allocationStatus"]): string {
   if (status === "UNALLOCATED") return "OpeningAllocationRecordUnallocated";
@@ -134,7 +129,7 @@ function PostedAllocationRow({ row, currency }: Readonly<{ row: PostedReadbackRo
       <p className="font-medium text-foreground"><bdi>{row.accountCode ?? row.accountId}</bdi> · <bdi>{locale === "ar" ? row.accountNameAr || row.accountName : row.accountName}</bdi></p>
       <p><bdi>{row.partyName || (row.allocationStatus === "UNALLOCATED"
         ? t("OpeningAllocationRecordUnallocated") : t("OpeningAllocationPartyUnavailable"))}</bdi>
-        <PostedAllocationSource row={row} />
+        {row.kind === "PREPAID_EXPENSE" && <> · {t("OpeningPrepaidSource")}</>}
       </p>
       <p className="text-xs text-muted-foreground">{t(`OpeningAllocationKind_${row.kind}`)}</p>
       {row.purpose && <p className="text-xs text-muted-foreground">{t("OpeningAllocationPurpose")}: {t(`OpeningAllocationPurpose_${row.purpose}`)}</p>}
@@ -145,8 +140,6 @@ function PostedAllocationRow({ row, currency }: Readonly<{ row: PostedReadbackRo
       <p className={row.allocationStatus === "AVAILABLE" ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}>
         {t(postedAllocationStatusKey(row.allocationStatus))}
       </p>
-      {row.documentId && row.kind !== "PREPAID_EXPENSE" &&
-        <p className="break-all text-xs text-muted-foreground"><bdi>{row.documentId}</bdi></p>}
     </div>
   );
 }

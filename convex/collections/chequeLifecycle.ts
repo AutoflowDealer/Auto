@@ -6,6 +6,7 @@ import { getReceivableOutstandingMinor } from "../utils/subledgerAllocations";
 import { assertNoOpenSaleInvoiceForUnlinkedReceipt } from "../utils/cashSalePilotGate";
 import { AppErrorCode, throwAppError } from "../utils/errors";
 import { FC_RETURN_MESSAGES, isFcLineage } from "../utils/fcCheque";
+import { assertChequeAsReviewed, type ReviewedState } from "../utils/fcCheque";
 import { toMinorUnits } from "../utils/money";
 import { getActorName, notifyManagers } from "../utils/notifications";
 import { PERMISSIONS } from "../utils/permissions";
@@ -313,11 +314,12 @@ export async function depositChequeHandler(
     orgId: Id<"organizations">;
     chequeId: Id<"postDatedCheques">;
     depositedDate?: number;
-  },
+  } & ReviewedState,
 ) {
   await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const cheque = await ctx.db.get(args.chequeId);
   if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) throw new ConvexError("Cheque not found.");
+  assertChequeAsReviewed(cheque, args);
   if (cheque.status !== "HELD") throw new ConvexError("Only held cheques can be deposited.");
   await assertChequeInvoiceIntentLive(ctx, cheque);
   // SCRUM-571 R4 (D-20): a sale-linked customer cheque cannot advance toward a
@@ -379,13 +381,14 @@ export async function returnChequeHandler(
     chequeId: Id<"postDatedCheques">;
     returnedAt?: number;
     returnReason?: string;
-  },
+  } & ReviewedState,
 ) {
   await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const cheque = await ctx.db.get(args.chequeId);
-  if (!cheque || cheque.orgId !== args.orgId) {
+  if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) {
     throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
   }
+  assertChequeAsReviewed(cheque, args);
   // SCRUM-239: RETURNED is terminal for returning, whichever door recorded it
   // (this one, or the deal's "Cheque returned by bank"). A second return would
   // overwrite returnedAt/returnReason, re-notify managers and - for a customer

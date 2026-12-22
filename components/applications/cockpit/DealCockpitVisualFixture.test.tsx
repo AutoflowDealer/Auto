@@ -264,7 +264,7 @@ function financedDeal(): FinancedDealCockpitData {
     expectedPaymentReRegistrable: false,
     chequeNeedsCorrection: false,
     chequeNeedsAccountingReview: false,
-    chequeFaceAttested: false,
+    chequeFaceAttested: false, fcCheque: { live: { kind: "NONE" } },
     supplierSettlementRouteRequired: false,
     economicsRecorded: true,
     economicsStamp: "fixture-economics-stamp",

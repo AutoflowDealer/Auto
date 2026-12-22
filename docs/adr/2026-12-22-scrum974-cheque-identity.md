@@ -50,6 +50,17 @@ An action on a cheque applies only to the exact cheque, in the exact state, that
 
 Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceCheque` have no key: a retry after a lost response is refused and never acts twice. Mobile calls no cheque door; there is no direct cancel or delete door.
 
+## PR B as built (backend)
+
+- **Face proof.** A type-checker enumeration of every `db.patch`/`db.replace` call found one post-insert writer of `amountMinor`/`currency` (`executeAttestChequeFace`, which refuses when a face exists), and no writer that clears it or returns a row to `HELD`. The admin raw editor excludes the table. No revision counter.
+- One helper in `utils/fcCheque.ts`. Deposit, return, replace and attest compare straight after the row, organisation and deleted checks; clear compares inside its idempotent body; confirm compares after the already-confirmed refusal, so a swapped cheque is reported as a change.
+- On confirm and correct, status and face are compared only for a named cheque: sent without `expectedChequeId`, or with `null`, the call is refused as invalid (`VALIDATION_FAILED`).
+- Replace runs the reviewed-state check first, before the SCRUM-1195 duplicate check: a stale screen is reported as stale whatever the new bank and number are.
+- Read side for PR C: the deal cockpit serves `fcCheque.live` as `NONE`, `ONE` (id, status, face), `MANY`, or `HIDDEN` for a viewer without finance access, from the same live-row rule the commands compare against and the cheques the cockpit already reads. `listSaleCustomerCheques` rows carry `face`.
+- The cheques of an application are the rows of its own organization (`chequesForApplication`), so the screen and every command read the same set; the lineage audit reads by index itself and is unchanged.
+- `expectedPaymentCorrectable` is false while two cheques are held, by the same predicate the command refuses on. Returning one in Collections brings the action back.
+- `returnClearedCheque` takes no reviewed state: it acts only on a `CLEARED` row and keeps its own chain checks.
+- Correct refuses two live `HELD` rows with `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, for every caller.
 ## Rollout
 
 The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.

@@ -1,4 +1,6 @@
-import { ConvexError } from "convex/values";
+import { ConvexError, v } from "convex/values";
+import { chequeStatusValidator } from "../collections/validators";
+import { AppErrorCode, throwAppError } from "./errors";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { assertSupportedDenomination, scaleForCurrency } from "./money";
@@ -42,16 +44,20 @@ export function isLiveFcCheque(
   );
 }
 
-/** Every non-deleted cheque linked to the application, any status. */
+/**
+ * Every non-deleted cheque of the application's own organization linked to it, any status. A row of another
+ * organization is not a cheque of this deal: no screen is shown it and no command reads or patches it.
+ */
 export async function chequesForApplication(
   ctx: QueryCtx,
+  orgId: Id<"organizations">,
   applicationId: Id<"financeApplications">
 ): Promise<Array<Doc<"postDatedCheques">>> {
   const rows = await ctx.db
     .query("postDatedCheques")
     .withIndex("by_application", (q) => q.eq("applicationId", applicationId))
     .collect();
-  return rows.filter((row) => row.isDeleted !== true);
+  return rows.filter((row) => row.orgId === orgId && row.isDeleted !== true);
 }
 
 /**
@@ -102,9 +108,10 @@ export function latestReturnedAfterClearing(
 /** The application's LIVE finance-company cheques. Never `.unique()`. */
 export async function liveChequesForApplication(
   ctx: QueryCtx,
+  orgId: Id<"organizations">,
   applicationId: Id<"financeApplications">
 ): Promise<Array<Doc<"postDatedCheques">>> {
-  return (await chequesForApplication(ctx, applicationId)).filter(isLiveFcCheque);
+  return (await chequesForApplication(ctx, orgId, applicationId)).filter(isLiveFcCheque);
 }
 
 /** SCRUM-239: the longest return reason kept on the cheque and in the audit log. */
@@ -147,6 +154,8 @@ export const FC_RETURN_MESSAGES = {
     "This cheque can no longer be returned. Nothing has been changed.",
   CHEQUE_NOT_FOUND:
     "Cheque not found. Nothing has been changed.",
+  CHEQUE_CHANGED_SINCE_REVIEW:
+    "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
   CHEQUE_NOT_CLEARED:
     "Only cleared cheques can be returned after clearing. Nothing has been changed.",
   FINANCE_RETURN_KEY_INVALID:
@@ -164,7 +173,7 @@ export const FC_RETURN_MESSAGES = {
   FINANCE_CONFIRM_CHEQUE_NOT_FOUND:
     "Expected cheque record not found for this application. Nothing has been changed.",
   FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES:
-    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming disbursement. Nothing has been changed.",
+    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming the disbursement or correcting the payment. Nothing has been changed.",
   FINANCE_CONFIRM_CHEQUE_FACE_UNRECORDED:
     "This cheque's face amount was never recorded in minor units. Have a finance manager attest the face from the deal before confirming disbursement. Nothing has been changed.",
   FINANCE_CONFIRM_CHEQUE_FACE_MISMATCH:
@@ -247,4 +256,97 @@ export async function dealChequeCurrency(
   }
   assertSupportedDenomination(currency, "recording a cheque face");
   return currency;
+}
+
+/**
+ * SCRUM-974: the state of a cheque as the operator reviewed it. A field a caller does not send is not compared
+ * (screens send them from the next change on). `expectedFace: null` means "no face was recorded".
+ */
+export const reviewedStateArgs = {
+  expectedStatus: v.optional(chequeStatusValidator),
+  expectedFace: v.optional(v.union(v.object({ amountMinor: v.number(), currency: v.string() }), v.null())),
+};
+/** The same, for the two deal commands that name no cheque. `null` means "I saw no live cheque". */
+export const reviewedChequeArgs = {
+  expectedChequeId: v.optional(v.union(v.id("postDatedCheques"), v.null())),
+  ...reviewedStateArgs,
+};
+
+export type ReviewedState = {
+  expectedStatus?: Doc<"postDatedCheques">["status"];
+  expectedFace?: { amountMinor: number; currency: string } | null;
+};
+export type ReviewedCheque = ReviewedState & { expectedChequeId?: Id<"postDatedCheques"> | null };
+
+function refuseChangedSinceReview(): never {
+  throwAppError(AppErrorCode.CHEQUE_CHANGED_SINCE_REVIEW, FC_RETURN_MESSAGES.CHEQUE_CHANGED_SINCE_REVIEW);
+}
+
+/** Refuse before any write when the row is not in the reviewed state. */
+export function assertChequeAsReviewed(cheque: Doc<"postDatedCheques">, reviewed: ReviewedState): void {
+  const { expectedStatus, expectedFace } = reviewed;
+  if (expectedStatus !== undefined && expectedStatus !== cheque.status) refuseChangedSinceReview();
+  if (expectedFace === undefined) return;
+  const same =
+    expectedFace === null
+      ? cheque.amountMinor === undefined
+      : expectedFace.amountMinor === cheque.amountMinor && expectedFace.currency === (cheque.currency ?? "");
+  if (!same) refuseChangedSinceReview();
+}
+
+/** Correcting the expected payment cancels every held row, so it is refused (and not offered) while there are two. */
+export function hasSecondHeldCheque(rows: ReadonlyArray<Pick<Doc<"postDatedCheques">, "status">>): boolean {
+  return rows.filter((row) => row.status === "HELD").length > 1;
+}
+
+/** A recorded face in the shape a caller sends back as `expectedFace`; `null` when none is recorded. */
+export function chequeFace(cheque: Pick<Doc<"postDatedCheques">, "amountMinor" | "currency">) {
+  return cheque.amountMinor === undefined ? null : { amountMinor: cheque.amountMinor, currency: cheque.currency ?? "" };
+}
+
+/** What a screen shows for review. HIDDEN is for a viewer who may not see it, and is never the same as NONE. */
+export type LiveChequeView =
+  | { kind: "HIDDEN" | "NONE" | "MANY" }
+  | { kind: "ONE"; id: Id<"postDatedCheques">; status: Doc<"postDatedCheques">["status"]; face: ReturnType<typeof chequeFace> };
+
+export function liveChequeView(
+  rows: ReadonlyArray<Doc<"postDatedCheques">>,
+  mayView: boolean,
+): LiveChequeView {
+  if (!mayView) return { kind: "HIDDEN" };
+  const [first, ...rest] = rows.filter(isLiveFcCheque);
+  if (!first) return { kind: "NONE" };
+  if (rest.length > 0) return { kind: "MANY" };
+  return { kind: "ONE", id: first._id, status: first.status, face: chequeFace(first) };
+}
+
+/** The same for a command that names no cheque: compare what the operator saw with the deal's live rows. */
+export function assertLiveChequeAsReviewed(
+  rows: ReadonlyArray<Doc<"postDatedCheques">>,
+  reviewed: ReviewedCheque,
+): void {
+  const { expectedChequeId, expectedStatus, expectedFace } = reviewed;
+  // A state with no cheque to compare it with would be dropped in silence: the caller asked for a check it cannot get.
+  if (!expectedChequeId && (expectedStatus !== undefined || expectedFace !== undefined)) {
+    throwAppError(AppErrorCode.VALIDATION_FAILED, "A reviewed status or face needs the cheque it was read from.");
+  }
+  if (expectedChequeId === undefined) return;
+  if (expectedChequeId === null) {
+    if (rows.some(isLiveFcCheque)) refuseChangedSinceReview();
+    return;
+  }
+  const seen = rows.filter(isLiveFcCheque).find((row) => row._id === expectedChequeId);
+  if (!seen) refuseChangedSinceReview();
+  assertChequeAsReviewed(seen, reviewed);
+}
+
+/** Only what was sent joins an idempotency fingerprint, so keys minted before these fields still replay. */
+export function reviewedFingerprint({ expectedChequeId, expectedStatus, expectedFace }: ReviewedCheque) {
+  return {
+    ...(expectedChequeId !== undefined ? { expectedChequeId } : {}),
+    ...(expectedStatus !== undefined ? { expectedStatus } : {}),
+    ...(expectedFace !== undefined
+      ? { expectedFace: expectedFace && { amountMinor: expectedFace.amountMinor, currency: expectedFace.currency } }
+      : {}),
+  };
 }

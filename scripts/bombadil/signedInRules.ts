@@ -310,8 +310,20 @@ export function pathGuardedAgainst(
   pathname: string,
   orgId: string,
 ): boolean {
+  return addressKind(role, pathname, orgId) === "guarded";
+}
+
+/** "other": not a screen of this organisation, so the route rules say nothing of it. */
+export type AddressKind = "permitted" | "guarded" | "other";
+
+export function addressKind(
+  role: SignedInRole,
+  pathname: string,
+  orgId: string,
+): AddressKind {
   const route = routeOf(pathname, orgId);
-  return route !== null && !roleMayOpen(role, route);
+  if (route === null) return "other";
+  return roleMayOpen(role, route) ? "permitted" : "guarded";
 }
 
 /** The heading components/ui/access-denied.tsx renders (lib/i18n AccessNotAllowedTitle). */
@@ -325,19 +337,27 @@ export function isDeniedHeading(text: string): boolean {
 }
 
 interface TextQuery {
-  querySelectorAll(selector: string): Iterable<{ textContent: string | null }> & {
-    length: number;
-  };
+  querySelectorAll(selector: string): Iterable<{
+    textContent: string | null;
+    getAttribute?(name: string): string | null;
+  }> & { length: number };
 }
 
 /** Everything a denied screen must not hold: tables, forms, inputs, test-id'd content. */
-const STRAY_CONTENT =
+export const STRAY_CONTENT =
   "main table, main form, main input, main textarea, main select, main [data-testid]";
+/** A test id written in the source, not one built from a record. */
+const STATIC_TEST_ID = /^[a-z]+(?:-[a-z]+)*$/;
 
 // A type alias, not an interface: Bombadil's extract() needs a JSON-shaped value.
 export type DeniedFacts = {
   denied: boolean;
   strayContent: number;
+  /** How many of them are leftovers of a permitted page (signedInCarryOver.ts). */
+  carriedContent?: number;
+  /** For the published detail only (violationDetail.mjs); no rule reads these. */
+  strayBySelector?: Record<string, number>;
+  strayTestIds?: string[];
 };
 
 /** Whether `main` shows the denial heading, and how much other screen content it holds. */
@@ -347,18 +367,31 @@ export function readDeniedFacts(document: TextQuery): DeniedFacts {
   for (const heading of headings) {
     if (isDeniedHeading(heading.textContent ?? "")) denied = true;
   }
+  const strayBySelector: Record<string, number> = {};
+  for (const selector of STRAY_CONTENT.split(", ")) {
+    const { length } = document.querySelectorAll(selector);
+    if (length > 0) strayBySelector[selector] = length;
+  }
+  const testIds = new Set<string>();
+  for (const element of document.querySelectorAll("main [data-testid]")) {
+    const id = element.getAttribute?.("data-testid") ?? "";
+    if (STATIC_TEST_ID.test(id)) testIds.add(id);
+  }
   return {
     denied,
     strayContent: document.querySelectorAll(STRAY_CONTENT).length,
+    strayBySelector,
+    strayTestIds: [...testIds].slice(0, 10),
   };
 }
 
 /**
  * A screen guarded against the role holds none of its content in ANY state,
- * the loading frame before the membership resolves included.
+ * the loading frame before the membership resolves included. Leftovers of the
+ * permitted page before it are not its content.
  */
 export function guardedScreenHoldsNoContent(facts: DeniedFacts): boolean {
-  return facts.strayContent === 0;
+  return facts.strayContent === (facts.carriedContent ?? 0);
 }
 
 /** The deal workspace: /{org}/(sales|applications)/{id}/deal. */

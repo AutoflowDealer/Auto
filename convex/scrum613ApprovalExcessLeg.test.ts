@@ -15,6 +15,7 @@ import {
 import { seedBank } from "../test-utils/bankFixture";
 import { registerHandover } from "../test-utils/convexTest";
 import { api } from "./_generated/api";
+import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 
 vi.mock("./rateLimit", () => ({
@@ -390,12 +391,24 @@ describe("SCRUM-1202 handover refuses an approval excess the close cannot post",
   const handOver = (s: Seeded, applicationId: Id<"financeApplications">, as = s.owner.as) =>
     registerHandover(as, api, s.orgId, applicationId);
 
+  /** Every row of every table, so "nothing was written" covers more than the deal. */
+  const allRows = (s: Seeded) =>
+    s.t.run(async (ctx) => {
+      const rows = [];
+      for (const table of Object.keys(schema.tables) as (keyof typeof schema.tables)[]) {
+        rows.push([table, await ctx.db.query(table).collect()]);
+      }
+      return rows;
+    });
+
   async function expectRefusedAndUnchanged(s: Seeded, applicationId: Id<"financeApplications">, as = s.owner.as) {
     const before = await appOf(s, applicationId);
+    const rowsBefore = await allRows(s);
     expect(await refusalDataOf(handOver(s, applicationId, as))).toEqual(refusal);
     const after = await appOf(s, applicationId);
     expect(after?.vehicleHandoverAt).toBeUndefined();
     expect(after).toEqual(before);
+    expect(await allRows(s)).toEqual(rowsBefore);
   }
 
   test("a consigned (SOURCED) deal with an excess is refused at handover and the car is not handed over", async () => {

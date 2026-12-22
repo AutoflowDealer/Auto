@@ -112,6 +112,8 @@ const BALANCE_SWITCH_SUITES: readonly string[] = [
   "convex/scrum968PromisedDayZone.test.ts",
   "convex/scrum968ReceiptVoidTwoSales.test.ts",
   "convex/scrum968TermsLockBound.test.ts",
+  // SCRUM-1206: who an unpaid balance waits on once approvals are available.
+  "convex/dealPageDecision.cashApproval.test.ts",
 ];
 const BALANCE_ADAPTER = /saleDebtSwitchModule\(\s*await importOriginal\(\)\s*,\s*\w+\s*\)/;
 function flipsOnlyTheBalanceSwitch(src: string): boolean {

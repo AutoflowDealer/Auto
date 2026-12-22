@@ -91,21 +91,35 @@ export function useShowroomReads(
     };
   }, []);
 
+  // Every request is written out in the returned object: the contract-skew check reads
+  // it there and cannot follow one assigned onto a map or built by a helper (SCRUM-711).
+  // While no new key is settling, a settled entry and its refresh twin share one id.
   const queries = useMemo((): RequestForQueries => {
-    const requests: RequestForQueries = {};
-    const ask = (may: boolean, name: ReadName, key: number, request: RequestForQueries[string]) => {
+    /** The request's id if it may be asked now: permitted, and not waiting to be asked again. */
+    const askable = (may: boolean, name: ReadName, key: number) => {
       const id = requestId(orgId, name, key);
-      if (may && typeof attempts[id]?.wait !== "number") requests[id] = request;
+      return may && typeof attempts[id]?.wait !== "number" ? id : null;
     };
-    ask(sales, "waiting", refreshKey, { query: api.dashboardShowroom.waitingDeals, args: { orgId } });
-    ask(finance, "payments", askedKey, { query: api.dashboard.todayForRole, args: { orgId } });
-    for (const key of new Set([settledKey, refreshKey])) {
-      const args = { orgId, refreshKey: key };
-      ask(sales, "sold", key, { query: api.dashboardShowroom.soldCars, args });
-      ask(leads, "leads", key, { query: api.dashboardShowroom.quietLeads, args });
-      ask(vehicles, "stock", key, { query: api.dashboardShowroom.agingStock, args });
-    }
-    return requests;
+    const waiting = askable(sales, "waiting", refreshKey);
+    const payments = askable(finance, "payments", askedKey);
+    const settledSold = askable(sales, "sold", settledKey);
+    const settledLeads = askable(leads, "leads", settledKey);
+    const settledStock = askable(vehicles, "stock", settledKey);
+    const sold = askable(sales, "sold", refreshKey);
+    const quiet = askable(leads, "leads", refreshKey);
+    const stock = askable(vehicles, "stock", refreshKey);
+    const settledArgs = { orgId, refreshKey: settledKey };
+    const args = { orgId, refreshKey };
+    return {
+      ...(waiting ? { [waiting]: { query: api.dashboardShowroom.waitingDeals, args: { orgId } } } : {}),
+      ...(payments ? { [payments]: { query: api.dashboard.todayForRole, args: { orgId } } } : {}),
+      ...(settledSold ? { [settledSold]: { query: api.dashboardShowroom.soldCars, args: settledArgs } } : {}),
+      ...(settledLeads ? { [settledLeads]: { query: api.dashboardShowroom.quietLeads, args: settledArgs } } : {}),
+      ...(settledStock ? { [settledStock]: { query: api.dashboardShowroom.agingStock, args: settledArgs } } : {}),
+      ...(sold ? { [sold]: { query: api.dashboardShowroom.soldCars, args } } : {}),
+      ...(quiet ? { [quiet]: { query: api.dashboardShowroom.quietLeads, args } } : {}),
+      ...(stock ? { [stock]: { query: api.dashboardShowroom.agingStock, args } } : {}),
+    };
   }, [orgId, sales, leads, vehicles, finance, attempts, settledKey, refreshKey, askedKey]);
   const results = useQueries(queries);
 

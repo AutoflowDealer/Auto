@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import {
-  copyFileSync,
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   writeFileSync,
@@ -27,10 +30,13 @@ import { fileURLToPath } from "node:url";
  *   fails closed, and auditStagedBackendInputs.mjs refuses every read channel
  *   found so far (it models the CLI; unknown channels are tracked in SCRUM-745);
  * - every dependency, CLI-configuration, package-metadata and tsconfig file is
- *   TRUSTED's copy, and the candidate's must be byte-identical to it. A PR that
- *   changes dependencies cannot be deployed this way, because its lockfile
- *   would decide which code runs beside the key; and a tsconfig's `paths` can
- *   point the bundler anywhere, so no other tsconfig or jsconfig is staged;
+ *   TRUSTED's copy, and a PR that changes one is refused: its lockfile would
+ *   decide which code runs beside the key, and a tsconfig's `paths` can point
+ *   the bundler anywhere, so no other tsconfig or jsconfig is staged. The
+ *   candidate's copy must be byte-identical to TRUSTED's, or, when main has
+ *   moved the file since, be the blob the tested merge's base holds for it
+ *   (BASE_DEPENDENCIES, named by baseDependencyEntries.mjs only for a base that
+ *   TRUSTED already contains);
  * - symlinks, hard links and special files are refused (a link is how a file
  *   outside the stage gets read into the bundle), as are `.wasm` files (the
  *   Convex bundler loads them as raw bytes) and nested `package.json` files
@@ -54,8 +60,6 @@ export const DEPENDENCY_SURFACE = Object.freeze([
   "packages/shared/package.json",
   "packages/shared/tsconfig.json",
 ]);
-// Trusted copies the CLI and esbuild read from the stage.
-const TRUSTED_ROOT_FILES = DEPENDENCY_SURFACE;
 const RESOLUTION_CONFIG = /^(ts|js)config.*\.json$/i;
 
 export class StageRefusal extends Error {
@@ -69,32 +73,85 @@ function sha256(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot) {
+const BLOB_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * The blob ids of the tested merge's base, by path: empty when there is no value, null when the value is
+ * not exactly that shape.
+ */
+function parseBaseDependencies(text) {
+  let value;
+  try {
+    value = JSON.parse(text || "{}");
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value);
+  const valid = entries.every(([name, id]) => DEPENDENCY_SURFACE.includes(name) && typeof id === "string" && BLOB_ID.test(id));
+  return valid ? new Map(entries) : null;
+}
+
+/** The id git gives these bytes as a blob, in the object format the expected id is written in. */
+function blobId(bytes, expected) {
+  const algorithm = expected.length === 40 ? "sha1" : "sha256";
+  return createHash(algorithm).update("blob " + bytes.length + "\0").update(bytes).digest("hex");
+}
+
+/**
+ * The bytes of a regular file, opened once and checked on that handle: null when there is no such
+ * file, undefined when it is something else. A link is not followed where the platform can say so.
+ */
+function readRegularFile(file) {
+  let handle;
+  try {
+    handle = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    if (error.code === "ELOOP") return undefined;
+    throw error;
+  }
+  try {
+    return fstatSync(handle).isFile() ? readFileSync(handle) : undefined;
+  } finally {
+    closeSync(handle);
+  }
+}
+
+/** Trusted's copy of a dependency file, null when it has none. Anything but a regular file is refused. */
+function readTrusted(trustedRoot, name) {
+  const bytes = readRegularFile(path.join(trustedRoot, name));
+  if (bytes === undefined) throw new StageRefusal("Trusted " + name + " is not a regular file.");
+  return bytes;
+}
+
+/** Trusted's bytes by name, the ones compared here and the ones to stage. */
+function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base) {
+  const staged = new Map();
   for (const name of DEPENDENCY_SURFACE) {
-    const candidatePath = path.join(candidateRoot, name);
-    const trustedPath = path.join(trustedRoot, name);
-    const candidateExists = existsSync(candidatePath);
-    const trustedExists = existsSync(trustedPath);
-    if (candidateExists !== trustedExists) {
+    const candidate = readRegularFile(path.join(candidateRoot, name));
+    const trusted = readTrusted(trustedRoot, name);
+    if ((candidate === null) !== (trusted === null)) {
       throw new StageRefusal(
-        "Candidate " + (candidateExists ? "adds" : "removes") + " " + name +
+        "Candidate " + (candidate === null ? "removes" : "adds") + " " + name +
           "; the trusted lane deploys only with trusted dependencies.",
       );
     }
-    if (!candidateExists) continue;
-    const candidateStat = lstatSync(candidatePath);
-    if (!candidateStat.isFile()) {
+    if (candidate === null) continue;
+    if (candidate === undefined) {
       throw new StageRefusal("Candidate " + name + " is not a regular file.");
     }
-    if (!readFileSync(candidatePath).equals(readFileSync(trustedPath))) {
+    const keptFromBase = base.has(name) && blobId(candidate, base.get(name)) === base.get(name);
+    if (!trusted?.equals(candidate) && !keptFromBase) {
       throw new StageRefusal(
         "Candidate changes " + name +
           "; the trusted lane deploys only with trusted dependencies.",
       );
     }
+    staged.set(name, trusted);
   }
+  return staged;
 }
-
 function collectFiles(candidateRoot, relativeDir, files) {
   const absoluteDir = path.join(candidateRoot, relativeDir);
   const entries = readdirSync(absoluteDir, { withFileTypes: true }).sort((a, b) =>
@@ -140,10 +197,10 @@ function collectFiles(candidateRoot, relativeDir, files) {
 }
 
 /**
- * @param {{ candidateRoot: string, trustedRoot: string, stageRoot: string, testedSha?: string }} options
+ * @param {{ candidateRoot: string, trustedRoot: string, baseDependencies?: string, stageRoot: string, testedSha?: string }} options
  * @returns {{ version: 1, testedSha: string | null, files: Array<{ path: string, sha256: string, bytes: number }> }}
  */
-export function stageCandidateBackend({ candidateRoot, trustedRoot, stageRoot, testedSha }) {
+export function stageCandidateBackend({ candidateRoot, trustedRoot, baseDependencies, stageRoot, testedSha }) {
   for (const [label, value] of [
     ["CANDIDATE_ROOT", candidateRoot],
     ["TRUSTED_ROOT", trustedRoot],
@@ -157,7 +214,8 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, stageRoot, t
     throw new StageRefusal("STAGE_ROOT must be empty; refusing to mix stages.");
   }
 
-  assertDependencySurfaceUnchanged(candidateRoot, trustedRoot);
+  const base = parseBaseDependencies(baseDependencies) ?? new Map();
+  const dependencies = assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base);
 
   const files = [];
   for (const directory of STAGED_DIRECTORIES) {
@@ -186,11 +244,10 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, stageRoot, t
     writeFileSync(target, bytes, { flag: "wx" });
     manifest.push({ path: relative, sha256: sha256(bytes), bytes: bytes.length });
   }
-  for (const name of TRUSTED_ROOT_FILES) {
-    const trustedPath = path.join(trustedRoot, name);
-    if (!existsSync(trustedPath)) continue;
+  // Trusted copies the CLI and esbuild read from the stage.
+  for (const [name, bytes] of dependencies) {
     mkdirSync(path.dirname(path.join(stageRoot, name)), { recursive: true });
-    copyFileSync(trustedPath, path.join(stageRoot, name));
+    writeFileSync(path.join(stageRoot, name), bytes, { flag: "wx" });
   }
   // The mount point for the trusted node_modules. Created here so docker never
   // has to create it inside a read-only bind.
@@ -208,10 +265,15 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, stageRoot, t
  * @returns {number}
  */
 export function runStageCli(env, stdout, stderr) {
+  // Never the value: it reaches public logs.
+  if (parseBaseDependencies(env.BASE_DEPENDENCIES) === null) {
+    stdout.write("BASE_DEPENDENCIES was not readable and is ignored; the dependency comparison stays strict.\n");
+  }
   try {
     const manifest = stageCandidateBackend({
       candidateRoot: env.CANDIDATE_ROOT ?? "",
       trustedRoot: env.TRUSTED_ROOT ?? "",
+      baseDependencies: env.BASE_DEPENDENCIES,
       stageRoot: env.STAGE_ROOT ?? "",
       testedSha: env.TESTED_SHA,
     });

@@ -50,7 +50,7 @@ No `package.json` script (it would trip refusal 1 on its own PR).
 
 Inputs: changed files; all six roles; `en`, `ar`; 1440x900, 375x812. Routes come from each map entry's `sources` globs. Shared paths (layout, providers, `components/ui`, schema, `convex/utils`) and any unmapped code file select all routes. Such wide plans run English desktop and Arabic phone only, and the verdict names what was left out; nightly runs the full matrix. Docs-only is `NOT_APPLICABLE`, by the gate's existing scope rule.
 
-Exit: 0 PASS or NOT_APPLICABLE; 1 product FAIL; 2 CANNOT_RUN; 3 bad arguments. Folder `verify/<head>/`: `plan.json`, `verdict.json` (verdict, reason, head, tested and controller SHA, map digest, required, executed, cells, notExercised), and per cell `screen.png`, `console.json`, `network.json`; trace on failure. The judge requires required set = executed set.
+Exit: 0 PASS or NOT_APPLICABLE; 1 FAIL; 2 CANNOT_RUN; 3 bad arguments; 4 NOT_PROVEN (see The judge). Folder `verify/<head>/`: `plan.json`, `verdict.json` (verdict, reason, head, tested and controller SHA, map digest, required, executed, cells, notExercised), and per cell `screen.png`, `console.json`, `network.json`; trace on failure. The judge requires required set = executed set.
 
 ## Determinism
 
@@ -86,7 +86,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 4. Generic spec and config.
 5. Advisory workflow job. Gate change.
 6. Evidence publication and `report`.
-7. Fill the map; derive `screenAuditRoutes.ts` from it.
+7. Fill the map; derive `screenAuditRoutes.ts` from it. A mapped screen's `sources` must also include the backend modules its queries come from, checked by the census and not by hand (today a change to `convex/sales.ts` selects no Deals cell, though the Deals list reads `api.sales.list`).
 
 ## The feature map
 
@@ -97,3 +97,34 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 - **A proof names a test file and a test.** A missing test is stated as a `gap`, and a money screen needs a proof entry.
 
 `scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, that the role lists equal what the templates derive, and that navigation names the same permission.
+
+## The plan command
+
+`plan` is a pure function of the change list and the feature map, so it needs no secret and gives the same answer anywhere.
+
+- **Change list:** `git diff --raw --no-renames` from base to head, so both sides of a rename count.
+- **Not applicable:** the unit tests' own documentation-only rule (`classifyChange`), not a second rule.
+- **Selection:** a file selects the screens whose `sources` match it. A shared file (layout, providers, `components/ui`, schema, `convex/utils`) or a file no screen lists adds every other mapped screen, in English desktop and Arabic phone. A screen with a changed source keeps all four combinations. Adding a file to a change never removes a required cell.
+- **Any doubt is wide or refused:** an empty change list, a map that leaves a role undecided, or a code change that needs no cell exits 2.
+- **What it cannot select:** pending pages have no access rule, so they cannot be driven. A changed pending page is named in `notExercised`; the judge (part 3) ends such a run as `NOT_PROVEN`, never verified, for every pending page and not only money screens (decided 2026-12-22).
+- **Map in use:** the one in the checkout that runs the command, identified by `mapDigest`. Letting a candidate's map add cells belongs to the workflow job (part 5).
+
+## The judge
+
+A pure function of the plan and the recorded results. It returns one verdict.
+
+| Verdict | Exit | When |
+|---|---|---|
+| `PASS` | 0 | Every required cell passed at its first attempt, and no changed page is only pending |
+| `NOT_APPLICABLE` | 0 | The plan says so, and there is no result |
+| `FAIL` | 1 | A required cell failed, or passed only after a retry (as `--fail-on-flaky-tests` does) |
+| `CANNOT_RUN` | 2 | The plan or the record cannot be read; the record is for another commit or map digest, or holds a cell that was not required or appears twice; a required cell has no result or was skipped |
+| `NOT_PROVEN` | 4 | Every required cell passed, but a changed page is only `pending` |
+
+Order when several apply: a record that cannot be trusted (`CANNOT_RUN`), then `FAIL`, then a missing or skipped cell (`CANNOT_RUN`), then `NOT_PROVEN`. A real failure is not hidden by a cell that did not run.
+
+**Pending pages (decided 2026-12-22):** a changed page that is only pending cannot be driven, so the change is never called verified: `NOT_PROVEN`, with the page named. This holds for every pending page, not only money screens, because the map does not say which pending pages hold money and guessing is not safe. While the job is advisory this blocks nothing; whether it blocks later is a separate decision. Mapping the page is the way out.
+
+A cell is its feature, route, role, language, viewport and expected access; all six must match. A plan that requires the same feature, route, role, language and viewport twice, with any expected access, cannot be judged. Plan and record are judged as a file would hold them.
+
+**What the judge trusts:** that the plan is what main's plan command printed in the same job. It does not detect a plan from which a pending page or a cell was removed, because it has nothing to compare it with; the job makes the plan and judges it with main's code.
