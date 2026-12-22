@@ -752,7 +752,7 @@ export const setConversationVehicle = socialBulkMutation({
     conversationPostId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
+    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
     await requireFeature(ctx, args.orgId, "socialInbox");
 
     // The vehicle id comes straight from the caller and gets stamped onto
@@ -817,7 +817,7 @@ export const setConversationVehicle = socialBulkMutation({
       Array.from(allLeadIds).map(async (leadId) => {
         const lead = await ctx.db.get(leadId);
         if (lead && !lead.vehicleId) {
-          await ctx.db.patch(leadId, { vehicleId: args.vehicleId });
+          await ctx.db.patch(leadId, { vehicleId: args.vehicleId, updatedAt: Date.now(), updatedBy: user._id });
           await recordLeadActivity(ctx, {
             orgId: lead.orgId,
             leadId,
