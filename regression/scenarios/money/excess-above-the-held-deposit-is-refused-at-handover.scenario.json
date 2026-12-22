@@ -1,6 +1,6 @@
 {
   "id": "excess-above-the-held-deposit-is-refused-at-handover",
-  "fingerprint": "85c47e90f8ca5fc11e133a90af288cda28ebb9b9c8fa8659a98f8a98cc574356",
+  "fingerprint": "94cf44a8a92e117f5b2a64a767eaf0d000f55c3aa39f064302412f5e7a407527",
   "domain": "money",
   "level": "backend",
   "status": "active",
@@ -15,7 +15,7 @@
         "role": "owner",
         "org": "A"
       },
-      "action": "applications.approveDealerPurchaseAmount",
+      "action": "financingEconomics.approveDealerPurchaseAmount",
       "input": {
         "approvedMinor": 12500000,
         "approvedFinancingMinor": 11000000,

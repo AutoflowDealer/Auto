@@ -200,13 +200,56 @@ rules in `signedInRules.ts` and `surfaceRules.ts`, all unit-tested):
 
 What is published. The repository is public, so the artifact and the job log are too. Only `verdict.json` is uploaded;
 every string in it is redacted and page paths carry no query or hash. Run logs, `browser.log`, the raw traces and the
-sign-in, seeding and app logs stay on the runner and go with it, so the job log shows exit codes and counts only; no
-redacted trace copy is written. `redactSensitive` is a deny list (session parameters with their Clerk suffixes, bearer
+sign-in, seeding and app logs stay on the runner and go with it, so the job log shows exit codes, counts and the
+violation details below only; no redacted trace copy is written. `redactSensitive` is a deny list (session parameters with their Clerk suffixes, bearer
 tokens, JWTs, `dvb_` values, email addresses): defence in depth, not a licence to publish raw text.
 
 Two copies exist because a spec runs in a restricted runtime: `ROLE_PERMISSIONS` copies `DEFAULT_ROLE_TEMPLATES`
 (`signedInRules.test.ts` fails on drift) and `MONEY_RULES` ids are checked against the component sources. The route
 guard table is imported, not copied, because that file has no imports.
+
+### Violation details
+
+Each entry has `violationDetails`, and the job log repeats them one per line. They are for telling a real defect from an
+explorer artefact, and no verdict reads them. Everything in them comes from a fixed list (`violationDetail.mjs`): the
+property, the state number, milliseconds since the entry started, the route with ids replaced (`/:org/leads/:id`), the
+route of the state before, the kind of the last action (never its target or text), and whether the page had settled. A
+missing value reads `unknown`. States that differ only in time are counted once (`occurrences`); each property keeps five
+different details per entry and `violationDetailsOmitted` counts the rest.
+
+- `roleRespectsRouteGuards` adds which half failed (`content-on-screen`, or `no-denial-within-10s`), the denial heading
+  and stray content on this state and the one before, the count per selector, and `data-testid` values that are only
+  lowercase words and dashes. A test id built from lowercase words in the data would pass that filter, even several of
+  them (`ahmad-haddad`). `no-denial-within-10s` can appear beside `denied: true`, because Bombadil checks the deadline
+  before it evaluates the state.
+- `noConsoleErrors` adds how many messages there were and, for each, a kind and a short hash. A message that starts
+  with a label our own code gives `console.error` reads `app <file> "<label>"`: the labels are read from `app`,
+  `components`, `lib` and `hooks` when the run happens (`consoleLabels.mjs`; literal text of 8 characters or more, up to
+  three files per label, longest label first), and both the files and the label come from the source, never from the
+  message. `console.error(error)` has no label, and a library that happened to start a message with one of ours would be
+  put under our file. The other kinds are React error number, hydration, failed resource, Convex function and error
+  class (the function is named only when its module is a file under `convex/`; also when the error object itself was
+  printed, `Error: [CONVEX ...` or `ConvexError: [CONVEX ...`), uncaught error class, or
+  `unclassified`; their hash covers only whole common error words of three letters or more, so no part of an id reaches
+  it and it cannot confirm a guessed name or number. **The rest of the message is lost**: two different errors built from the same common words
+  share a hash, an `unclassified` one says only that it happened, and Bombadil itself keeps only the first line of each
+  message, so a Convex error's class on the second line is usually gone.
+- If the trace is not shaped as expected, the entry's detail is `{"property":"unavailable"}`. The verdict does not
+  change.
+
+**Content left over from the page before.** The browser changes the address before the Next App Router renders, so after
+Back the previous, permitted page can still be on screen under a guarded address while the router fetches the new one.
+The route-guard rule does not blame the guarded route for it (`signedInCarryOver.ts`). An element is excused only when
+all of this holds: it is the same DOM node that was on screen under an address this role may open, in this document; its
+markup and the values of its controls are unchanged; it never appeared or changed under a guarded address; and the address
+has been guarded for less than 5 seconds. Everything else is a violation at once, and the denial is still required within
+10 seconds. The page watches its own DOM (a `MutationObserver` that only reads) so that content rendered between two
+captured states is known too; a new document starts with nothing remembered. Each entry counts the states that excused
+something (`carriedOverStates`) and a guard detail says how many elements (`guard.carriedContent`).
+
+A live update on the old page during that moment (a new row, a changed figure) still reads `content-on-screen`: the first
+detail then shows `lastAction: "Back"`, a different `previousRoute` and `settled: false`. What the rule compares is markup
+and control values, so a change that is only painted (a canvas, a style sheet) is not seen.
 
 ### Read a per-role verdict
 

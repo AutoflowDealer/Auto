@@ -2,6 +2,34 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 handover refusals module comment
+
+Comment only in `handoverRefusals.ts`: it now says which unreadable first-payment balances are listed as `FIRST_PAYMENT_CAPACITY` and that every other unreadable check is thrown. Previous postimage: 10103 bytes, sha256 21839ebef16caff436c7ce8c8b03f807697ecd72bf4a52c028ebff2ad3de08ad. Renewed: 10396 bytes, sha256 5419826e434d3784f51f99917203976849822c95d3a2ffa4ea16086ed7883d49, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 deal page query merged with main
+
+`convex/domains/deal/index.ts` carries both the deal page query exports and main's cheque changes. Previous postimages: 2620 bytes, sha256 2076427a587b204448ea715f67ac4989ae2829f7bf02de0c05a7a07b5aec4283 (query branch); 2482 bytes, sha256 8ad6162806189880a4d2d7e00413a78275dcf1f7826e417c2a58912c658cbd32 (main). Renewed: 2650 bytes, sha256 22ec11ccddb9ca50758987e26678677d3696a7b8214340f5496ba9a1ca36f231, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 deal page query
+
+`convex/domains/deal/index.ts` additionally exports `readCockpitWorkflow` and the two handover refusal generators for the read-only `dealPage.decision` query. No existing export changes. Previous postimage: 2452 bytes, sha256 a5a3fde3de693253d4440490b768a7f50208522be8e9c183c89d5eebc2370045. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 handover refusals moved out of the handover command
+
+The refusals `executeRegisterVehicleHandover` makes moved from `handover.ts` into two ordered generators in `convex/domains/deal/handoverRefusals.ts`, which is pinned so the moved decisions stay covered. Order, error values and reads are unchanged; the economics stamp check stays in `handover.ts`. Previous postimage: handover.ts 14836 bytes, sha256 1fc8ac74260cf29e7365708d0e5de8fa6e59b30c683deeb50b290e35d5b5977f. Both pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 first-payment capacity entry yields only its refusal
+
+`handoverRefusals.ts` changes in one entry: the deposit-history read and the capacity check run as one check, `FIRST_PAYMENT_CAPACITY` is yielded only for the `DEPOSIT_HANDOVER_BALANCE` refusal, and anything else is thrown unchanged. The command throws the same error at the same point. Previous postimage: 8568 bytes, sha256 fff4b5ae844be5fc6c22f0b63d0743742032d0292948823f869e92c8182afd80. Renewed: 9114 bytes, sha256 8dce668cce771f1d99a480115e48b4ec0e368c16d81436e3b753ced3896ec041, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 Sonar findings on the shared handover refusals
+
+No behaviour change. `throwFirstRefusal` in `handover.ts` takes the first entry with `next()` instead of a loop that runs once, and `handoverMoneyRefusals` splits its first-payment and cash-balance refusals into two private functions with the same order, reads and error values. Previous postimages: handover.ts 10216 bytes, sha256 8e7bd4efb79de666622324f4edff473021e2871617e244a553a79833c5872879; handoverRefusals.ts 9114 bytes, sha256 8dce668cce771f1d99a480115e48b4ec0e368c16d81436e3b753ced3896ec041. Renewed: 10244 bytes, sha256 f9409d7ce8b344498ad15be42371123433fa8b899715479b85a839f36ac1cd5a; 10071 bytes, sha256 a2f0735314f60a73f611d07482102b84359e1213d0919c738dbfc166a6b7e4a4, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the cash gate keeps its strict condition
+
+The split in `handoverRefusals.ts` had turned `balanceMinor > 0` into an early return on `balanceMinor <= 0`, which differs for a balance that is not a number. The condition is `> 0` again. Previous postimage: 10071 bytes, sha256 a2f0735314f60a73f611d07482102b84359e1213d0919c738dbfc166a6b7e4a4. Renewed: 10103 bytes, sha256 21839ebef16caff436c7ce8c8b03f807697ecd72bf4a52c028ebff2ad3de08ad, computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1191 financier display moved out of the applications list
 
 `applicationReads.ts` changes in one place: the derivation of `companyName` and `companyLabelKey` moved, unchanged, to `convex/utils/financierDisplay.ts`, so that `applications.list` and the showroom dashboard read one rule. The list serves the same fields; no permission, projection or money path changes. Previous postimage: 13798 bytes, sha256 fac1c6b1edb802db510c8226ec828737bda7e479343c8421a4f34b74860b947b. Renewed: 11092 bytes, sha256 2df58696cc5318afa4a1d7e674476e3ebc5ceb515b7082c2298caa6064ecd968, recomputed from the LF-normalized source. Independent certification is required on the exact renewed revision.

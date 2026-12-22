@@ -37,6 +37,7 @@ import {
   forbiddenMoney,
   guardedScreenHoldsNoContent,
   expectsNetProfitFigure,
+  addressKind,
   pathGuardedAgainst,
   readDealFacts,
   readDeniedFacts,
@@ -44,6 +45,7 @@ import {
   readSignedInConfig,
   sessionIsLost,
 } from "../scripts/bombadil/signedInRules.ts";
+import { readCarriedContent } from "../scripts/bombadil/signedInCarryOver.ts";
 import {
   actionMix,
   explorationPhase,
@@ -81,7 +83,17 @@ const html = extract((state) => ({
 const pathname = extract((state) => state.window.location.pathname);
 const origin = extract((state) => state.window.location.origin);
 const moneyFacts = extract((state) => readMoneyFacts(state.document));
-const deniedFacts = extract((state) => readDeniedFacts(state.document));
+// Leftover content is read in the same call as the facts, from the same DOM.
+const deniedFacts = extract((state) => ({
+  ...readDeniedFacts(state.document),
+  carriedContent:
+    config === null
+      ? 0
+      : // Bombadil types it as a bare Window; it is the page's global object.
+        readCarriedContent(state.window as Window & typeof globalThis, (path) =>
+          addressKind(config.role, path, config.orgId),
+        ),
+}));
 // Positive control for the money rule: the runner counts states where the deal
 // workspace really rendered (and showed a net profit figure), not just deal URLs.
 const dealFacts = extract((state) => readDealFacts(state.document));
@@ -143,7 +155,9 @@ export const netProfitFigureOnlyForPermittedRoles = always(
     expectsNetProfitFigure(config.role),
 );
 // Protects: route guards. A screen the role may not open holds none of its
-// content in any state, and shows "Access Not Allowed" within 10 seconds (the
+// content in any state (content left over from the permitted page before it is
+// not its own, for a few seconds: signedInCarryOver.ts), and shows "Access Not
+// Allowed" within 10 seconds (the
 // loading frame before the membership resolves) unless the run has left that
 // screen by then. Leaving counts as satisfied, so a guard that never shows the
 // denial is only caught while the run stays on the screen; the per-role probe
