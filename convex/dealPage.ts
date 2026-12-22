@@ -14,6 +14,7 @@ import {
   readCockpitWorkflow,
   type HandoverRefusalCode,
 } from "./domains/deal";
+import { applicationCashTerms } from "./utils/cashBalanceApproval";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
@@ -72,7 +73,9 @@ function groupState(stages: DealStage[], keys: readonly DealStageKey[]): StepSta
 function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, stopped: boolean) {
   const closed = app.status === "CLOSED" || app.finalizedSaleId !== undefined;
   const approval = groupState(stages, STEP_STAGES.APPROVAL);
-  const delivery = groupState(stages, STEP_STAGES.DELIVERY);
+  // A car that was handed over was delivered, whatever paperwork a later cancellation leaves unneeded on the rail.
+  const delivery: StepState =
+    app.vehicleHandoverAt === undefined ? groupState(stages, STEP_STAGES.DELIVERY) : "COMPLETE";
   const collection = groupState(stages, STEP_STAGES.COLLECTION);
   const readyToClose = approval === "COMPLETE" && delivery === "COMPLETE";
   const closing: StepState = closed ? "COMPLETE" : stopped ? "STOPPED" : readyToClose ? "CURRENT" : "PENDING";
@@ -131,6 +134,11 @@ async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, ro
   }
   try {
     const blockers = await handoverRefusalCodes(ctx, app.orgId, app);
+    // The command lets cash terms nobody can work out pass; remove this when its generator covers them (SCRUM-1214).
+    if (blockers.length === 0 && (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE") {
+      const now: Now = { ...step, kind: "UNKNOWN", waitingOn: null };
+      return { now, blockers };
+    }
     const now: Now = blockers.length > 0
       ? { ...step, kind: "WAIT", waitingOn: await waitingFor(ctx, app, blockers[0]) }
       : { ...step, kind: "DO", waitingOn: null };

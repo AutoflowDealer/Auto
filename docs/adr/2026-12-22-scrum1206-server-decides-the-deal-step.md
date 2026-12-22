@@ -78,6 +78,16 @@ judgement. Recorded times are returned, not "days ago".
 Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is read only for the step the deal has reached.
 `UNKNOWN` is shown only to a person who may perform the step's command; for handover, a person who may hand over.
 
+## Limits of the query today
+
+- The day the page passes must be the organisation's day, with a refresh just after its midnight. Settle this before
+  delivery step 6.
+- A failure to read the stages themselves fails the query, as `dealCockpit` does. The page's error boundary handles it.
+- Paperwork required after approval keeps the deal on the document step, so the query answers `NOT_COVERED` although the
+  handover command would accept.
+- When the cash terms of a deal cannot be worked out, the handover command still accepts it. The query answers `UNKNOWN`,
+  which is stricter than the command, until the command's check covers it (SCRUM-1214).
+
 ## Delivery, one PR each
 
 1. Handover generator, no change in behaviour.

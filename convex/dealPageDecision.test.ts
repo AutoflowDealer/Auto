@@ -8,13 +8,20 @@ import { describe, expect, test, vi } from "vitest";
 import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import {
-  finalizeAsOwner, G, H, insertReceiptBank, newApplication, readyDeal, seedFinancedDealership,
+  finalizeAsOwner, finalizeThenTakeForwardBack, G, H, insertReceiptBank, newApplication, readyDeal,
+  seedFinancedDealership,
 } from "../test-utils/financedDealFixture";
 import { legacyFinancingMinor } from "../test-utils/legacyFinancing";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { economicsStamp } from "./domains/deal/handover";
 import { handoverFitnessRefusals, handoverMoneyRefusals } from "./domains/deal/handoverRefusals";
+
+// Cancelling from the sale side is rate limited, and the limiter is a component this harness does not register.
+vi.mock("./rateLimit", () => ({
+  rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }), check: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }) },
+  checkTenantWriteLimit: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }),
+}));
 
 const MODULES = import.meta.glob("./**/*.ts");
 const PERMS = [
@@ -165,7 +172,41 @@ interface Fixture {
   build: (tag: string) => Promise<Deal>;
   /** The blockers a permitted person is told, or `null` when the handover is not the step the page answers. */
   blockers: string[] | null;
+  /**
+   * The one documented case where the query is stricter than the command (ADR): the command accepts although it cannot
+   * work out whether cash is owed, and the page says it cannot check. SCRUM-1214 closes the command's side.
+   */
+  cashUndecidable?: true;
 }
+
+/** A cash deal owing its whole price, then made impossible to work out. */
+const undecidableCash = (break_: (d: Deal, app: Awaited<ReturnType<typeof appOf>>) => Promise<unknown>) =>
+  async (tag: string) => {
+    const d = await cashDeal(tag);
+    await break_(d, await appOf(d));
+    return d;
+  };
+/** No public command leaves these states today, so each is written directly. */
+const UNDECIDABLE: Fixture[] = [
+  {
+    name: "cash terms unreadable without the quote",
+    build: undecidableCash((d, app) => d.t.run((ctx) => ctx.db.delete(app.quoteId))),
+  },
+  {
+    name: "cash terms unreadable without the vehicle",
+    build: undecidableCash((d, app) => d.t.run((ctx) => ctx.db.delete(app.vehicleId))),
+  },
+  {
+    name: "a deposit larger than the bill",
+    build: async (tag: string) => {
+      const d = await cashDeal(tag, 5_000);
+      const app = await appOf(d);
+      // The deposit command refuses more than the price, so the price is lowered under the deposit instead.
+      await d.t.run((ctx) => ctx.db.patch(app.quoteId, { vehiclePrice: 1_000 }));
+      return d;
+    },
+  },
+].map((fixture) => ({ ...fixture, blockers: [], cashUndecidable: true as const }));
 
 const FIXTURES: Fixture[] = [
   { name: "clear financed", build: (tag) => approvedDeal(tag), blockers: [] },
@@ -187,6 +228,19 @@ const FIXTURES: Fixture[] = [
     build: async (tag) => { const d = await cashDeal(tag); await addDepositRequest(d); return d; },
     blockers: ["DEPOSIT_REQUEST_WAITING", "CASH_HANDOVER_BALANCE_UNAPPROVED"],
   },
+  {
+    name: "a fault in each group",
+    build: async (tag) => {
+      const d = await approvedDeal(tag);
+      await addDepositRequest(d);
+      await patch(d, {
+        financeCompanyFundedPortionMinor: undefined, approvedPurchaseBasis: "APPRAISAL", appraisalStatus: "COMPLETED",
+      });
+      return d;
+    },
+    blockers: ["DEALER_ECONOMICS_NOT_READY"],
+  },
+  ...UNDECIDABLE,
   {
     name: "awaiting the credit decision",
     build: async (tag) => {
@@ -233,12 +287,20 @@ const ACTORS = [
 ];
 
 describe("the handover is offered exactly when the command accepts it", () => {
-  describe.each(FIXTURES)("$name", ({ name, build, blockers }) => {
+  describe.each(FIXTURES)("$name", ({ name, build, blockers, cashUndecidable }) => {
     test.each(ACTORS)("$actor", async ({ actor, permissions, own, permitted }) => {
       const d = await build(`${name} ${actor}`.replace(/[^a-z]/gi, ""));
       const person = await addActor(d.t, d.orgId, permissions);
       if (own) await patch(d, { salespersonId: person.userId });
       const answer = (await decide(d, person.as))!;
+      if (cashUndecidable) {
+        const unchecked = { kind: "UNKNOWN", action: "HAND_OVER", reason: null, waitingOn: null, since: null };
+        expect(answer.now).toEqual(permitted ? unchecked : GENERIC_WAIT);
+        expect(answer.blockers).toEqual([]);
+        const accepted = (await commandOutcome(d, person.as)) === "ACCEPTED";
+        expect(accepted).toBe(permitted);
+        return;
+      }
       expect(answer.now.kind).not.toBe("UNKNOWN");
       const expectedData = blockers?.length ? await firstRefusalData(d) : null;
 
@@ -391,6 +453,35 @@ describe("mode, journey and failures", () => {
       });
     expect((await decide(d))!).toMatchObject({ mode: "STOPPED", now: { kind: "NOT_COVERED" } });
     expect(await states(d)).toContain("DELIVERY:STOPPED");
+  });
+
+  const stoppedButDelivered = async (d: Deal) => {
+    expect((await decide(d))!).toMatchObject({ mode: "STOPPED", now: { kind: "NOT_COVERED" } });
+    expect(await states(d)).toContain("DELIVERY:COMPLETE");
+    expect(await commandOutcome(d, d.owner)).not.toBe("ACCEPTED");
+  };
+
+  test("a car that was handed over stays delivered when the deal is then cancelled", async () => {
+    const { s, deal } = await handedOverDeal("canceldeal");
+    // Closed, with the payment to the finance company taken back: a cancel is refused while it is on the books.
+    await finalizeThenTakeForwardBack(s, deal.applicationId);
+    await s.owner.as.mutation(api.applications.cancelApplication, {
+      orgId: s.orgId, applicationId: deal.applicationId, idempotencyKey: "s1206q-closed-cancel",
+    });
+    await stoppedButDelivered(deal);
+  });
+
+  test("a sale cancelled on the sales side stops the deal, and the car stays delivered", async () => {
+    const { s, deal } = await handedOverDeal("cancelsale");
+    await finalizeThenTakeForwardBack(s, deal.applicationId);
+    const saleId = (await appOf(deal)).finalizedSaleId!;
+    const other = await addActor(deal.t, deal.orgId, PERMS);
+    // The sales screen refuses a financed deal's sale today, so the cancelled row older records hold is written directly.
+    await expect(
+      other.as.mutation(api.sales.update, { orgId: deal.orgId, saleId, status: "CANCELLED" }),
+    ).rejects.toThrow(/cancel this deal from the deal screen/);
+    await deal.t.run((ctx) => ctx.db.patch(saleId, { status: "CANCELLED" }));
+    await stoppedButDelivered(deal);
   });
 
   test("evidence that cannot be read is UNKNOWN, never ready, and is logged", async () => {
