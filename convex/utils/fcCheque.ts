@@ -44,16 +44,20 @@ export function isLiveFcCheque(
   );
 }
 
-/** Every non-deleted cheque linked to the application, any status. */
+/**
+ * Every non-deleted cheque of the application's own organization linked to it, any status. A row of another
+ * organization is not a cheque of this deal: no screen is shown it and no command reads or patches it.
+ */
 export async function chequesForApplication(
   ctx: QueryCtx,
+  orgId: Id<"organizations">,
   applicationId: Id<"financeApplications">
 ): Promise<Array<Doc<"postDatedCheques">>> {
   const rows = await ctx.db
     .query("postDatedCheques")
     .withIndex("by_application", (q) => q.eq("applicationId", applicationId))
     .collect();
-  return rows.filter((row) => row.isDeleted !== true);
+  return rows.filter((row) => row.orgId === orgId && row.isDeleted !== true);
 }
 
 /**
@@ -104,9 +108,10 @@ export function latestReturnedAfterClearing(
 /** The application's LIVE finance-company cheques. Never `.unique()`. */
 export async function liveChequesForApplication(
   ctx: QueryCtx,
+  orgId: Id<"organizations">,
   applicationId: Id<"financeApplications">
 ): Promise<Array<Doc<"postDatedCheques">>> {
-  return (await chequesForApplication(ctx, applicationId)).filter(isLiveFcCheque);
+  return (await chequesForApplication(ctx, orgId, applicationId)).filter(isLiveFcCheque);
 }
 
 /** SCRUM-239: the longest return reason kept on the cheque and in the audit log. */
@@ -289,14 +294,14 @@ export function assertChequeAsReviewed(cheque: Doc<"postDatedCheques">, reviewed
   if (!same) refuseChangedSinceReview();
 }
 
+/** Correcting the expected payment cancels every held row, so it is refused (and not offered) while there are two. */
+export function hasSecondHeldCheque(rows: ReadonlyArray<Pick<Doc<"postDatedCheques">, "status">>): boolean {
+  return rows.filter((row) => row.status === "HELD").length > 1;
+}
+
 /** A recorded face in the shape a caller sends back as `expectedFace`; `null` when none is recorded. */
 export function chequeFace(cheque: Pick<Doc<"postDatedCheques">, "amountMinor" | "currency">) {
   return cheque.amountMinor === undefined ? null : { amountMinor: cheque.amountMinor, currency: cheque.currency ?? "" };
-}
-
-/** The rows a deal command is reviewed against: this organization's live finance-company cheques. */
-function liveReviewRows(rows: ReadonlyArray<Doc<"postDatedCheques">>, orgId: Id<"organizations">) {
-  return rows.filter((row) => row.orgId === orgId && isLiveFcCheque(row));
 }
 
 /** What a screen shows for review. HIDDEN is for a viewer who may not see it, and is never the same as NONE. */
@@ -306,11 +311,10 @@ export type LiveChequeView =
 
 export function liveChequeView(
   rows: ReadonlyArray<Doc<"postDatedCheques">>,
-  orgId: Id<"organizations">,
   mayView: boolean,
 ): LiveChequeView {
   if (!mayView) return { kind: "HIDDEN" };
-  const [first, ...rest] = liveReviewRows(rows, orgId);
+  const [first, ...rest] = rows.filter(isLiveFcCheque);
   if (!first) return { kind: "NONE" };
   if (rest.length > 0) return { kind: "MANY" };
   return { kind: "ONE", id: first._id, status: first.status, face: chequeFace(first) };
@@ -319,7 +323,6 @@ export function liveChequeView(
 /** The same for a command that names no cheque: compare what the operator saw with the deal's live rows. */
 export function assertLiveChequeAsReviewed(
   rows: ReadonlyArray<Doc<"postDatedCheques">>,
-  orgId: Id<"organizations">,
   reviewed: ReviewedCheque,
 ): void {
   const { expectedChequeId, expectedStatus, expectedFace } = reviewed;
@@ -329,11 +332,10 @@ export function assertLiveChequeAsReviewed(
   }
   if (expectedChequeId === undefined) return;
   if (expectedChequeId === null) {
-    if (liveReviewRows(rows, orgId).length > 0) refuseChangedSinceReview();
+    if (rows.some(isLiveFcCheque)) refuseChangedSinceReview();
     return;
   }
-  const liveRows = liveReviewRows(rows, orgId);
-  const seen = liveRows.find((row) => row._id === expectedChequeId);
+  const seen = rows.filter(isLiveFcCheque).find((row) => row._id === expectedChequeId);
   if (!seen) refuseChangedSinceReview();
   assertChequeAsReviewed(seen, reviewed);
 }

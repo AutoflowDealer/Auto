@@ -76,20 +76,6 @@ type ConfirmDisbursementInput = {
   bankAccountId?: Id<"bankAccounts">;
 } & ReviewedCheque;
 
-/**
- * Records actual receipt of disbursement funds from the finance company.
- * Only valid after finalizeDeal has been called and only once per application.
- */
-// SCRUM-239 round 3: the disbursement version the confirmer OBSERVED. The
-// server refuses a mismatch before the idempotency probe and any write.
-// SCRUM-54: the physical bank a BANK_TRANSFER / CHEQUE receipt reached.
-// Required for those methods, refused for CASH; never defaulted.
-// The expected-amount comparison further down is skipped whenever the quote
-// carries no totalFinancedAmount — a schema-legal state — so it cannot be
-// relied on to reject NaN. Validate the input unconditionally.
-// Only when named, so a historical (bank-less) fingerprint is unchanged.
-// Only a later version can be stale; a version-1 conflict is a plain
-// key reuse with different content and keeps the default refusal.
 /** What makes a confirm the same request again. Each optional part joins only when sent, so older keys still replay. */
 export function confirmDisbursementReplayKey(args: ConfirmDisbursementInput, version: number) {
   return {
@@ -106,6 +92,20 @@ export function confirmDisbursementReplayKey(args: ConfirmDisbursementInput, ver
   };
 }
 
+/**
+ * Records actual receipt of disbursement funds from the finance company.
+ * Only valid after finalizeDeal has been called and only once per application.
+ */
+// SCRUM-239 round 3: the disbursement version the confirmer OBSERVED. The
+// server refuses a mismatch before the idempotency probe and any write.
+// SCRUM-54: the physical bank a BANK_TRANSFER / CHEQUE receipt reached.
+// Required for those methods, refused for CASH; never defaulted.
+// The expected-amount comparison further down is skipped whenever the quote
+// carries no totalFinancedAmount — a schema-legal state — so it cannot be
+// relied on to reject NaN. Validate the input unconditionally.
+// Only when named, so a historical (bank-less) fingerprint is unchanged.
+// Only a later version can be stale; a version-1 conflict is a plain
+// key reuse with different content and keeps the default refusal.
 export async function executeConfirmDisbursement(
   ctx: MutationCtx,
   args: ConfirmDisbursementInput,
@@ -146,7 +146,7 @@ export async function executeConfirmDisbursement(
     );
   if (app.disbursedAt) refuseFinanceReturn("FINANCE_CONFIRM_ALREADY_CONFIRMED");
   // SCRUM-974 (520): before any other cheque refusal, so a swapped cheque is named as a change.
-  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.applicationId), args.orgId, args);
+  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.orgId, args.applicationId), args);
   if (!app.companyId && manualPayerOf(app) === null) {
     // Same resolver as the cockpit, so the screen and this guard cannot
     // disagree about whether a finance company pays on this deal.
@@ -195,7 +195,7 @@ export async function executeConfirmDisbursement(
   }
   if (app.expectedPaymentMethod !== "CHEQUE") {
     const stillLive = (
-      await chequesForApplication(ctx, args.applicationId)
+      await chequesForApplication(ctx, args.orgId, args.applicationId)
     ).some(isLiveFcCheque);
     if (stillLive) {
       throw new ConvexError(
@@ -271,7 +271,7 @@ export async function executeConfirmDisbursement(
     // SCRUM-447 D0/D1: the LIVE finance-company cheque, never `.unique()`
     // (lineage is permanent, so retired rows stay linked and would make
     // a unique read throw). Exactly one live row must exist.
-    const allRows = await chequesForApplication(ctx, args.applicationId);
+    const allRows = await chequesForApplication(ctx, args.orgId, args.applicationId);
     // N1-B: a CLEARED linked row is an accounting review whatever sits
     // beside it (live HELD, RETURNED), so it is named FIRST, before any
     // write and before the correct-the-payment refusal.

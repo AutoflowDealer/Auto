@@ -11,6 +11,7 @@ import { fromMinorUnits } from "../../utils/money";
 import { auditLog } from "../../utils/financialAuditWriter";
 import {
   chequesForApplication,
+  hasSecondHeldCheque,
   liveChequesForApplication,
   parseFaceAmountMinor,
   dealChequeCurrency,
@@ -100,7 +101,7 @@ export async function executeRegisterExpectedPayment(
   if (app.expectedPaymentRegisteredAt || app.expectedPaymentMethod) {
     throw new ConvexError("Expected payment has already been registered.");
   }
-  if ((await liveChequesForApplication(ctx, args.applicationId)).length > 0) {
+  if ((await liveChequesForApplication(ctx, args.orgId, args.applicationId)).length > 0) {
     throw new ConvexError(
       "This deal already has a live finance-company cheque. Correct the expected payment first.",
     );
@@ -250,8 +251,8 @@ export async function executeCorrectExpectedPayment(
     await assertNoActiveAllocations(ctx, financeReceivable._id);
   }
 
-  const rows = await chequesForApplication(ctx, args.applicationId);
-  assertLiveChequeAsReviewed(rows, args.orgId, args);
+  const rows = await chequesForApplication(ctx, args.orgId, args.applicationId);
+  assertLiveChequeAsReviewed(rows, args);
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
@@ -264,7 +265,7 @@ export async function executeCorrectExpectedPayment(
   }
   const heldRows = rows.filter((row) => row.status === "HELD");
   // SCRUM-974: the operator reviewed one cheque; a second live one would be cancelled unseen.
-  if (heldRows.length > 1) refuseFinanceReturn("FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
+  if (hasSecondHeldCheque(rows)) refuseFinanceReturn("FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
   const now = Date.now();
   for (const row of heldRows) {
     await ctx.db.patch(row._id, {

@@ -10,6 +10,7 @@ import {
   hasClearedLinkedCheque,
   latestReturnedAfterClearing,
   liveChequeView,
+  hasSecondHeldCheque,
 } from "../../utils/fcCheque";
 import { projectDealVehicleProfile } from "../../utils/dealVehicleProfile";
 import { manualPayerLabel } from "../../utils/manualFinancePayer";
@@ -178,7 +179,7 @@ export async function projectApplicationCockpit(
     ...(app.dealNumber === undefined ? {} : { dealNumber: app.dealNumber }),
     applicationId: app._id,
     /** SCRUM-974: the cheque a confirm or correct would act on, as the screen must send it back. */
-    fcCheque: { live: liveChequeView(linkedCheques, app.orgId, canSeeMoney) },
+    fcCheque: { live: liveChequeView(linkedCheques, canSeeMoney) },
     /** The sale this became, once it has one. Absent before finalization. */
     saleId: app.finalizedSaleId ?? null,
     /**
@@ -293,7 +294,8 @@ export async function projectApplicationCockpit(
       app.disbursedAt === undefined &&
       (!isRt11DoorDisabled("EXPECTED_PAYMENT_PAID_PILOT_DISABLED") ||
         app.supplierDisbursementConfirmedAt === undefined) &&
-      Boolean(app.expectedPaymentMethod),
+      Boolean(app.expectedPaymentMethod) &&
+      !hasSecondHeldCheque(linkedCheques),
     /**
      * That `finalizeDeal` will refuse until the settlement route is recorded.
      *

@@ -367,3 +367,38 @@ describe("what the screens read before acting", () => {
       expect(listed.page.map((row) => row.face)).toEqual(["amountMinor" in face ? face : null]);
     });
 });
+
+describe("a row of another organization is not a cheque of this deal", () => {
+  test.each([
+    ["correct", "HELD"], ["correct", "DEPOSITED"], ["correct", "CLEARED"], ["confirm", "HELD"], ["confirm", "CLEARED"],
+  ] as const)("%s acts on what the cockpit served beside a foreign %s row, and never touches it", async (door, status) => {
+    const d = await dealCheque(`foreign-${door}-${status}`, door === "confirm");
+    const foreignId = await d.t.run(async (ctx) => {
+      const orgId = await ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() });
+      const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
+      return await ctx.db.insert("postDatedCheques", { ...copy, orgId, chequeNumber: "foreign", status });
+    });
+    const foreign = await d.cheque(foreignId);
+    const seen = (await d.owner.as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque.live;
+    if (seen.kind !== "ONE") throw new Error(seen.kind);
+    const reviewed = { expectedChequeId: seen.id, expectedStatus: seen.status, expectedFace: seen.face };
+    await (door === "confirm" ? d.confirm(key(), reviewed) : d.correct(reviewed));
+    expect((await d.cheque(d.first._id))!.status).toBe(door === "confirm" ? "CLEARED" : "CANCELLED");
+    expect(await d.cheque(foreignId)).toEqual(foreign);
+  });
+});
+
+test("correct is not offered while two cheques are held, and is offered again once one is returned", async () => {
+  const d = await dealCheque("offer-two", false);
+  const offered = async () =>
+    (await d.owner.as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!
+      .expectedPaymentCorrectable;
+  expect(await offered()).toBe(true);
+  const secondId = await d.t.run(async (ctx) => {
+    const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
+    return await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "offer-two-9" });
+  });
+  expect(await offered()).toBe(false);
+  await d.owner.as.mutation(api.collections.returnCheque, { orgId: d.orgId, chequeId: secondId });
+  expect(await offered()).toBe(true);
+});

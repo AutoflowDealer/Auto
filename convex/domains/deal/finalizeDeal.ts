@@ -144,10 +144,7 @@ export async function executeFinalizeDeal(
   // finance-company cheque behind it — a retired (returned / cancelled /
   // replaced) row does not count, and two live rows are ambiguous.
   if (app.expectedPaymentMethod === "CHEQUE") {
-    const liveCheques = await liveChequesForApplication(
-      ctx,
-      args.applicationId,
-    );
+    const liveCheques = await liveChequesForApplication(ctx, args.orgId, args.applicationId);
     if (liveCheques.length !== 1) {
       throw new ConvexError(
         liveCheques.length === 0
