@@ -157,7 +157,12 @@ describe("captureLiveEvidence (runs in the release, against the live backend)", 
     ["anything else throws", {}, { ...deps(), now: () => { throw new Error("LEAK-clock"); } }, "unexpected (step exit 1)"],
   ])("when %s only a fixed category and exit code are printed", async (_label, over, d, expected) => {
     const lines: string[] = [];
-    const code = await runCapture(path.join(tmpdir(), "never-written.json"), env(over), d, (line: string) => lines.push(line));
+    const files = {
+      writeFileSync: () => {
+        throw new Error("a failed capture must not write");
+      },
+    };
+    const code = await runCapture("never-written.json", env(over), { ...d, files }, (line: string) => lines.push(line));
     expect(code).toBe(1);
     expect(lines).toEqual([`::error::Live spec capture failed: ${expected}`]);
   });
@@ -228,6 +233,28 @@ describe("locateLiveEvidence (runs in the monitor)", () => {
     ["a deploy in progress", { runs: [newer, run(100)], steps: step(null, "in_progress") }, /101/],
   ])("refuses %s", async (_label, options, pattern) => {
     const r = await locateLiveEvidence(world(options));
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.reason).toMatch(pattern);
+  });
+  // The deploy record changes while the artifact is being looked up.
+  const during = (after: Run[]) => {
+    const base = world({ steps: step(null, "in_progress") });
+    let changed = false;
+    return {
+      ...base,
+      api: async (route: string) => {
+        if (route.includes("/artifacts")) changed = true;
+        if (route.includes("/workflows/")) return { workflow_runs: changed ? after : [run(100)] };
+        return base.api(route);
+      },
+    };
+  };
+  test.each<[string, Run[], RegExp]>([
+    ["a deploy starting", [run(101, { head_sha: OTHER_SHA, conclusion: null }), run(100)], /101/],
+    ["a newer success", [run(101, { head_sha: OTHER_SHA }), run(100)], /changed while/],
+    ["a re-run of the chosen run", [run(100, { conclusion: null, run_attempt: 3 })], /changed while/],
+  ])("sees %s during the artifact lookup", async (_label, after, pattern) => {
+    const r = await locateLiveEvidence(during(after));
     expect(r.ok).toBe(false);
     expect(r.ok ? "" : r.reason).toMatch(pattern);
   });
@@ -412,11 +439,11 @@ describe("deploy-production publishes the evidence without being able to fail th
     expect(publish().if).toBe("${{ steps.live_spec.outcome == 'success' }}");
     expect(publish()["continue-on-error"]).toBe(true);
   });
-  test("both are time-boxed, and the job window grew by exactly that much", () => {
+  test("both are time-boxed, and the job window keeps a margin over them for cancellation grace", () => {
     expect(capture()["timeout-minutes"]).toBe(3);
     expect(publish()["timeout-minutes"]).toBe(3);
     const job = (parseYaml(read("deploy-production.yml")) as Workflow).jobs.deploy;
-    expect(job["timeout-minutes"]).toBe(90 + 3 + 3);
+    expect(job["timeout-minutes"]).toBe(100);
   });
   test("the capture reads the backend with the release's own key and nothing else", () => {
     expect(capture().id).toBe("live_spec");
@@ -495,7 +522,8 @@ describe("the comparison step's real shell", { timeout: 60_000 }, () => {
       path.join(dir, "step.sh"),
       [
         // `node` is the only program the step starts: the CLI, then the recheck.
-        `node() { case "$2" in recheck) echo recheck >> calls; return ${options.recheck ?? 0} ;; *) return ${options.cli ?? 0} ;; esac; }`,
+        `comparator() { echo '{"verdict":"SKEW"}' > skew-report.json; echo COMPARATOR-SKEW; echo "::error::COMPARATOR-ANNOTATION" >&2; return ${options.cli ?? 0}; }`,
+        `node() { case "$2" in recheck) echo recheck >> calls; return ${options.recheck ?? 0} ;; *) comparator ;; esac; }`,
         script,
       ].join("\n")
     );
@@ -517,17 +545,27 @@ describe("the comparison step's real shell", { timeout: 60_000 }, () => {
       output: readFileSync(path.join(dir, "output"), "utf8"),
       kept: existsSync(path.join(dir, "live-evidence", "live-function-spec.json")),
       rechecked: existsSync(path.join(dir, "calls")),
+      verdict: JSON.parse(readFileSync(path.join(dir, "skew-report.json"), "utf8")).verdict as string,
+      log: r.stdout + r.stderr,
     };
   };
 
   test("control: a downloaded file is compared and the unchanged answer keeps the verdict", () => {
-    expect(run({ cli: 7 })).toEqual({ status: 7, output: "code=7\n", kept: true, rechecked: true });
+    const r = run({ cli: 7 });
+    expect(r).toMatchObject({ status: 7, output: "code=7\n", kept: true, rechecked: true, verdict: "SKEW" });
+    expect(r.log).toContain("COMPARATOR-SKEW");
+    expect(r.log).toContain("COMPARATOR-ANNOTATION");
+  });
+  test.each([0, 7])("a withdrawn exit %i leaves no old verdict in the report or the log", (cli) => {
+    const r = run({ cli, recheck: 3 });
+    expect([r.status, r.verdict]).toEqual([3, "UNAVAILABLE"]);
+    expect(r.log).not.toMatch(/COMPARATOR|PRODUCTION SKEW|Exit 0 -/);
   });
   test.each(["failure", "cancelled", "skipped", ""])("a download that ended %j leaves no evidence to compare", (outcome) => {
     expect(run({ outcome, cli: 3 }).kept).toBe(false);
   });
   test("the locator's recorded refusal survives the skipped download", () => {
-    expect(run({ outcome: "skipped", attempt: "", cli: 3 })).toEqual({ status: 3, output: "code=3\n", kept: true, rechecked: false });
+    expect(run({ outcome: "skipped", attempt: "", cli: 3 })).toMatchObject({ status: 3, output: "code=3\n", kept: true, rechecked: false });
   });
   test.each([0, 7])("a changed answer after comparison exit %i is UNAVAILABLE", (cli) => {
     expect(run({ cli, recheck: 3 })).toMatchObject({ status: 3, output: "code=3\n" });

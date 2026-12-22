@@ -150,8 +150,9 @@ jobs:
     # The binding control. Secrets below are unreachable until a human approves
     # this specific run against this specific commit.
     environment: production
-    # 90 for the release, plus 3 + 3 for the live-spec evidence steps below.
-    timeout-minutes: 96
+    # 90 for the release, 3 + 3 for the live-spec evidence steps below, and a
+    # margin so their cancellation grace cannot cross the job limit.
+    timeout-minutes: 100
     # Read-only, and enough to re-derive the CI verdict after approval.
     permissions:
       actions: read

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * SCRUM-1070: `cli.mjs --live-evidence`, imported in process (spawned runs are
  * not measured). `process.exit` is turned into a throw carrying the code.

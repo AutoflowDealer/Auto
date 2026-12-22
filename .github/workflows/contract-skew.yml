@@ -147,11 +147,15 @@ jobs:
           if [ -n "$DEPLOYED_SHA" ]; then
             args+=(--deployed-sha "$DEPLOYED_SHA")
           fi
-          node scripts/contractSkew/cli.mjs "${args[@]}"
+          # Held back until the recheck: a withdrawn verdict must not be printed.
+          node scripts/contractSkew/cli.mjs "${args[@]}" > comparator.log 2>&1
           code=$?
           # A deploy may have started while the comparison ran.
           if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
             code=3
+            echo '{"verdict":"UNAVAILABLE","reason":"The production deploy record changed during the comparison, so its verdict was withdrawn."}' > skew-report.json
+          else
+            cat comparator.log
           fi
           set -e
           echo "code=$code" >> "$GITHUB_OUTPUT"

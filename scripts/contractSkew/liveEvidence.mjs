@@ -123,6 +123,25 @@ export async function runCapture(file, env, deps, log = console.log) {
   return 1;
 }
 
+/** @param {(route: string) => Promise<any>} api @param {string|undefined} repository */
+async function deployRuns(api, repository) {
+  const listed = await api("actions/workflows/deploy-production.yml/runs?branch=main&per_page=50");
+  // Only our own dispatch of `main`'s workflow file proves anything. A branch runs
+  // its own copy, and a fork's pull request from ITS `main` is listed here too.
+  return listed.workflow_runs.filter(
+    (/** @type {any} */ run) =>
+      run.head_branch === "main" &&
+      run.event === "workflow_dispatch" &&
+      Boolean(repository) &&
+      run.head_repository?.full_name === repository
+  );
+}
+
+const latestSuccess = (/** @type {any[]} */ runs) =>
+  runs
+    .filter((run) => run.conclusion === "success")
+    .sort((a, b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at))[0];
+
 /**
  * The latest successful production deploy on `main`, provided nothing newer
  * touched the backend and it still holds the artifact.
@@ -131,21 +150,30 @@ export async function runCapture(file, env, deps, log = console.log) {
  */
 export async function locateLiveEvidence({ api, repository }) {
   try {
-    const listed = await api("actions/workflows/deploy-production.yml/runs?branch=main&per_page=50");
-    // Only our own dispatch of `main`'s workflow file proves anything. A branch runs
-    // its own copy, and a fork's pull request from ITS `main` is listed here too.
-    const runs = listed.workflow_runs.filter(
-      (/** @type {any} */ run) =>
-        run.head_branch === "main" &&
-        run.event === "workflow_dispatch" &&
-        Boolean(repository) &&
-        run.head_repository?.full_name === repository
-    );
-    const latest = runs
-      .filter((/** @type {any} */ run) => run.conclusion === "success")
-      .sort((/** @type {any} */ a, /** @type {any} */ b) => Date.parse(b.run_started_at) - Date.parse(a.run_started_at))[0];
-    if (!latest) return refuse("no successful production deploy run on main was found");
+    const chosen = latestSuccess(await deployRuns(api, repository));
+    if (!chosen) return refuse("no successful production deploy run on main was found");
 
+    // The name binds the artifact to the attempt: an earlier attempt's cannot stand in.
+    const name = `${EVIDENCE_ARTIFACT}-${chosen.id}-${chosen.run_attempt}`;
+    const { artifacts } = await api(`actions/runs/${chosen.id}/artifacts?name=${name}`);
+    const artifact = artifacts.find((/** @type {any} */ a) => a.name === name);
+    if (!artifact) {
+      return refuse(
+        `the latest successful deploy run ${chosen.id} attempt ${chosen.run_attempt} published no ${EVIDENCE_ARTIFACT} artifact ` +
+          `(it predates SCRUM-1070, targeted Convex Cloud, or its read-back failed). The next self-hosted release publishes one.`
+      );
+    }
+    if (artifact.expired) {
+      return refuse(`the ${EVIDENCE_ARTIFACT} artifact of deploy run ${chosen.id} has expired (90 days at most). Release again to renew it.`);
+    }
+
+    // Has anything newer touched the backend? Read LAST, so a deploy that started
+    // during the reads above is seen.
+    const runs = await deployRuns(api, repository);
+    const latest = latestSuccess(runs);
+    if (latest?.id !== chosen.id || latest.run_attempt !== chosen.run_attempt) {
+      return refuse("the production deploy record changed while it was being read");
+    }
     // A failed, cancelled or running deploy may already have pushed a backend.
     for (const run of runs) {
       if (run.conclusion === "success" || Date.parse(run.updated_at) < Date.parse(latest.run_started_at)) continue;
@@ -165,19 +193,6 @@ export async function locateLiveEvidence({ api, repository }) {
       }
     }
 
-    // The name binds the artifact to the attempt: an earlier attempt's cannot stand in.
-    const name = `${EVIDENCE_ARTIFACT}-${latest.id}-${latest.run_attempt}`;
-    const { artifacts } = await api(`actions/runs/${latest.id}/artifacts?name=${name}`);
-    const artifact = artifacts.find((/** @type {any} */ a) => a.name === name);
-    if (!artifact) {
-      return refuse(
-        `the latest successful deploy run ${latest.id} attempt ${latest.run_attempt} published no ${EVIDENCE_ARTIFACT} artifact ` +
-          `(it predates SCRUM-1070, targeted Convex Cloud, or its read-back failed). The next self-hosted release publishes one.`
-      );
-    }
-    if (artifact.expired) {
-      return refuse(`the ${EVIDENCE_ARTIFACT} artifact of deploy run ${latest.id} has expired (90 days at most). Release again to renew it.`);
-    }
     return {
       ok: /** @type {const} */ (true),
       commit: String(latest.head_sha),
