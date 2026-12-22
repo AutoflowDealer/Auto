@@ -21,7 +21,28 @@
       "sources": [
         "app/(dashboard)/[orgId]/sales/page.tsx",
         "components/sales/**",
-        "convex/sales.ts"
+        "convex/applications.ts",
+        "convex/approvals.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/depositRequests.ts",
+        "convex/deposits.ts",
+        "convex/documents.ts",
+        "convex/expenses.ts",
+        "convex/finance.ts",
+        "convex/financingEconomics.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomerStatuses.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/paymentVouchers.ts",
+        "convex/quotes.ts",
+        "convex/sales.ts",
+        "convex/suppliers.ts",
+        "convex/users.ts",
+        "convex/vehicleAvailability.ts",
+        "convex/vehicles.ts",
+        "convex/wizardDrafts.ts"
       ],
       "entryPoints": [
         {
@@ -86,7 +107,13 @@
       "pageFile": "app/(dashboard)/[orgId]/deals/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/deals/**",
-        "components/deals/**"
+        "components/deals/**",
+        "convex/applications.ts",
+        "convex/dealListRow.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/sales.ts"
       ],
       "entryPoints": [
         {
@@ -137,6 +164,11 @@
           "covers": "render",
           "file": "playwright/tests/audit-role-access.spec.ts",
           "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no interaction scenario tests this list; a setup helper (startApplication) searches it on the way to a new deal"
         }
       ]
     },
@@ -147,7 +179,41 @@
       "sources": [
         "app/(dashboard)/[orgId]/accounting/**",
         "components/accounting/**",
-        "convex/accounting*.ts"
+        "convex/accounting*.ts",
+        "convex/bankAccounts.ts",
+        "convex/bankReconciliation.ts",
+        "convex/bankTransfers.ts",
+        "convex/cashDrawer.ts",
+        "convex/chartOfAccounts.ts",
+        "convex/claims.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/financialAudit.ts",
+        "convex/fixedAssets.ts",
+        "convex/manualJournalCurrency.ts",
+        "convex/manualJournalReversal.ts",
+        "convex/memberships.ts",
+        "convex/openingBalanceMaintenance.ts",
+        "convex/openingDepositRefunds.ts",
+        "convex/openingExpenseToPrepaid.ts",
+        "convex/openingManagementSettlement.ts",
+        "convex/openingPreSystemRecognition.ts",
+        "convex/openingPreSystemUndo.ts",
+        "convex/openingPrepaidReclassification.ts",
+        "convex/openingRefundCustody.ts",
+        "convex/openingRefundReturns.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/partnerEquity.ts",
+        "convex/paymentIntents.ts",
+        "convex/prepaidExpenses.ts",
+        "convex/retainedCreditRefunds.ts",
+        "convex/suppliers.ts",
+        "convex/transactions.ts",
+        "convex/users.ts",
+        "convex/vatReport.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
@@ -209,7 +275,15 @@
         "app/(dashboard)/[orgId]/approvals/**",
         "components/approvals/**",
         "convex/approvals.ts",
-        "convex/depositRequests.ts"
+        "convex/cashBalanceViews.ts",
+        "convex/cashDealCloseout.ts",
+        "convex/cashSaleBalanceApprovals.ts",
+        "convex/depositRequests.ts",
+        "convex/deposits.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/retainedCreditRefunds.ts"
       ],
       "entryPoints": [
         {
@@ -272,7 +346,9 @@
         "app/(dashboard)/[orgId]/settings/page.tsx",
         "app/(dashboard)/[orgId]/settings/layout.tsx",
         "components/settings/SettingsDoors.tsx",
-        "components/settings/BackToSettings.tsx"
+        "components/settings/BackToSettings.tsx",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
       ],
       "entryPoints": [
         {
@@ -331,7 +407,11 @@
       "pageFile": "app/(dashboard)/[orgId]/settings/finance/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/settings/finance/**",
-        "app/(dashboard)/[orgId]/settings/layout.tsx"
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "convex/documents.ts",
+        "convex/finance.ts",
+        "convex/orgCustomerStatuses.ts",
+        "convex/organizations.ts"
       ],
       "entryPoints": [
         {
@@ -365,7 +445,12 @@
           "covers": "render",
           "file": "playwright/role-audit/roles.spec.ts",
           "testName": null,
-          "gap": "nightly role matrix only; no per-PR or interaction proof"
+          "gap": "the render check is in the nightly role matrix only"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no interaction scenario tests this screen; setup helpers (ensureFinanceCompany, ensureCompany) add or edit a company through it"
         }
       ]
     }

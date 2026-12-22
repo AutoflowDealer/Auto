@@ -7,9 +7,10 @@
  * from it: a dealership can define its own roles, so verification decides by permission, never by name.
  */
 import ts from "typescript";
+import { backendReads } from "./backendReads.mjs";
 
 const TEST_ROOTS = new Set(["test", "it", "setup"]);
-/** Modifiers that still declare a test which runs (`describe` only groups). */
+/** Modifiers that still declare a test which runs. */
 const TEST_MODIFIERS = new Set(["only", "each", "fail", "concurrent", "sequential"]);
 /** A call named with one of these, and everything inside it, is not proof. */
 const NOT_RUN = new Set(["skip", "fixme", "todo", "skipIf", "runIf"]);
@@ -23,6 +24,31 @@ function calleeNames(node) {
   return [];
 }
 
+/** `describe` groups tests; a group that is switched off runs none of them. */
+const GROUPS = new Set(["describe", "suite"]);
+
+/** An option that cannot switch a test off: anything but `skip` or `todo`, or one of those set to `false`. */
+function leavesOn(property) {
+  const { name } = property;
+  // A spread or a computed name could hold anything.
+  if (!name || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name))) return false;
+  if (name.text !== "skip" && name.text !== "todo") return true;
+  return ts.isPropertyAssignment(property) && property.initializer.kind === ts.SyntaxKind.FalseKeyword;
+}
+
+/**
+ * Whether the arguments of a declaration let it run. Vitest takes options second, `(name, options, body)`;
+ * options third are refused by Vitest 4, and a name without a body is a todo. Options that cannot be
+ * read from the syntax count as switched off.
+ */
+function switchedOn([, second, third]) {
+  if (!second) return false;
+  if (ts.isObjectLiteralExpression(second)) return third !== undefined && second.properties.every(leavesOn);
+  // A name or a call here could be options, so only a body written in place shows there are none.
+  const inPlace = ts.isArrowFunction(second) || ts.isFunctionExpression(second);
+  return inPlace && !(third && ts.isObjectLiteralExpression(third));
+}
+
 /**
  * The literal titles of the tests a file declares. Read from the syntax only: a test skipped while it
  * runs (`test.skip(condition)`), one declared through another name, and a computed title are not seen.
@@ -34,8 +60,12 @@ export function testTitles(file, source) {
       const [root, ...modifiers] = calleeNames(node.expression);
       if (modifiers.some((m) => NOT_RUN.has(m))) return;
       const [title] = node.arguments;
-      if (TEST_ROOTS.has(root) && modifiers.every((m) => TEST_MODIFIERS.has(m)) && title && ts.isStringLiteralLike(title)) {
-        titles.add(title.text);
+      const declares =
+        (TEST_ROOTS.has(root) || GROUPS.has(root)) && modifiers.every((m) => TEST_MODIFIERS.has(m) || GROUPS.has(m));
+      if (declares && title) {
+        if (!switchedOn(node.arguments)) return;
+        const isTest = TEST_ROOTS.has(root) && !modifiers.some((m) => GROUPS.has(m));
+        if (isTest && ts.isStringLiteralLike(title)) titles.add(title.text);
       }
     }
     ts.forEachChild(node, visit);
@@ -53,6 +83,8 @@ export function routeForPage(pageFile) {
 /** `dir/**` is a prefix, `*` stays inside one segment, anything else is a literal path. Brackets are literal. */
 export function sourceMatches(source, file) {
   if (source.endsWith("/**")) return file.startsWith(source.slice(0, -2));
+  // Most sources are literal, and the census asks this of every source and every file.
+  if (!source.includes("*")) return source === file;
   const escaped = source.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
   return new RegExp(`^${escaped.join("[^/]*")}$`).test(file);
 }
@@ -93,19 +125,40 @@ function navProblems({ id, route, access }, navItems) {
   return agrees ? [] : [`${id}: access differs from lib/navigation.ts`];
 }
 
+/** A permission that decides about money or other people's requests, such as `approve:requests`. */
+const DECIDES = /(^|[.:])(approve|confirm|manage)([.:]|$)/;
+
 /** `read(file)` returns the file's text, or null when it does not exist. */
-function proofProblems({ id, money, proof }, read) {
-  const problems = money && !proof.length ? [`${id}: a money screen needs a proof`] : [];
+function proofProblems({ id, money, access, proof }, read) {
+  const problems = [];
+  const decides = money || [...(access.all ?? []), ...(access.any ?? [])].some((p) => DECIDES.test(p));
+  const answered = proof.some((p) => p.covers === "interaction" && (p.testName !== null || p.gap));
+  if (decides && !answered) problems.push(`${id}: needs an interaction proof or a stated interaction gap`);
   for (const { file, testName, gap } of proof) {
+    if (testName === null && !gap) problems.push(`${id}: a proof without a test name must state its gap`);
+    // A stated gap may have no file: there is no test to point at.
+    if (testName === null && file === undefined) continue;
     const source = read(file);
     if (source === null) problems.push(`${id}: proof file ${file} does not exist`);
-    else if (testName === null) {
-      if (!gap) problems.push(`${id}: a proof without a test name must state its gap`);
-    } else if (!testTitles(file, source).has(testName)) {
+    else if (testName !== null && !testTitles(file, source).has(testName)) {
       problems.push(`${id}: no test named "${testName}" in ${file}`);
     }
   }
   return problems;
+}
+
+/** Every backend module the screen's imports reach must be among its sources, or a change skips the screen. */
+function backendProblems({ id, pageFile, sources }, { files, read }) {
+  const known = new Set(files);
+  const { modules, unread } = backendReads(pageFile, read);
+  const uncovered = new Set();
+  const problems = unread.map(({ text, file }) => `${id}: cannot read the backend reference \`${text}\` in ${file}`);
+  for (const { name, text, file } of modules) {
+    const target = [".ts", ".tsx", ".js"].map((extension) => `convex/${name}${extension}`).find((f) => known.has(f));
+    if (!target) problems.push(`${id}: cannot read the backend reference \`${text}\` in ${file}`);
+    else if (!sources.some((s) => sourceMatches(s, target))) uncovered.add(target);
+  }
+  return [...problems, ...[...uncovered].sort().map((target) => `${id}: reads ${target}, which no source covers`)];
 }
 
 /** What one mapped screen says about the repository, checked against it. */
@@ -140,7 +193,7 @@ export function featureMapProblems(map, { files, templates, navItems, read }) {
   ];
   if (String(map.roles) !== String(templates.map((t) => t.name))) problems.push("roles differ from the default templates");
   for (const feature of map.features) {
-    problems.push(...screenProblems(feature, map.languages, { files, read }));
+    problems.push(...screenProblems(feature, map.languages, { files, read }), ...backendProblems(feature, { files, read }));
     problems.push(...accessProblems(feature, templates), ...navProblems(feature, navItems), ...proofProblems(feature, read));
   }
   return problems;

@@ -86,7 +86,7 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 4. Generic spec and config.
 5. Advisory workflow job. Gate change.
 6. Evidence publication and `report`.
-7. Fill the map; derive `screenAuditRoutes.ts` from it. A mapped screen's `sources` must also include the backend modules its queries come from, checked by the census and not by hand (today a change to `convex/sales.ts` selects no Deals cell, though the Deals list reads `api.sales.list`).
+7. Fill the map; derive `screenAuditRoutes.ts` from it. The census part of this comes before any new mapping: a mapped screen's `sources` cover the backend modules it names, and the census refuses proof that is switched off or missing (see The feature map).
 
 ## The feature map
 
@@ -94,9 +94,13 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 
 - **Permission is the source of truth for access.** A dealership can define its own roles. `allowed` and `denied` are only what `DEFAULT_ROLE_TEMPLATES` derives from the rule, kept so that verification knows which default seats to drive.
 - **The pending list only shrinks.** A new page is mapped when it is added.
-- **A proof names a test file and a test.** A missing test is stated as a `gap`, and a money screen needs a proof entry.
+- **A proof names a test file and a test.** A missing test is stated as a `gap`. A money screen, or one whose access rule names an approve, confirm or manage permission, needs a `covers: "interaction"` entry with a test name or with a `gap` that says no interaction scenario exists.
+- **Switched-off tests prove nothing.** Besides `.skip`, `.todo` and `.fixme`, [Vitest takes options as the second argument](https://vitest.dev/api/test) of a test or a `describe`. `skip` or `todo` counts as switched off unless it is the literal `false`, and so do options that cannot be read from the syntax. Options as the third argument are refused by Vitest 4, so they do not count either.
+- **Sources cover the backend the screen names.** The census reads the page file and every local file it imports (static, re-exported and `import()`, through `@/` too), collects each `api.<module>.<function>`, and requires a source to match `convex/<module>.ts`. `internal` and type positions are ignored. A reference it cannot read (a computed key, the `api` object handed on or re-exported, `anyApi`) is a problem.
 
-`scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, that the role lists equal what the templates derive, and that navigation names the same permission.
+**The boundary is the whole import closure.** It does not make every screen depend on everything: the shared shell adds only `memberships`, `organizations` and `orgSettings`, and the screens do read them. **It misses:** what a layout reads, because a page does not import its layout; what a backend module imports, calls or schedules; and a mutation elsewhere that changes the tables a screen reads. For this reason `plan` now treats every file under `convex/` as shared: the screens that list it run all four combinations, and every other mapped screen runs two. This costs more cells than a narrow plan. Front-end files keep the old rule, so a component that one screen lists and another imports still selects only the first.
+
+`scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, the three rules above, that the role lists equal what the templates derive, and that navigation names the same permission.
 
 ## The plan command
 
