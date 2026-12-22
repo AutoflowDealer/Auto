@@ -62,10 +62,21 @@ export function fillSlots(template: string, values: Readonly<Record<string, stri
   });
 }
 
+// What import and staff write for "not filled in".
+const PLACEHOLDER = /^(?:unknown|n\/a|غير معروف)$/i;
+// Latin words match beside digits, not inside a longer word; "د.أحمد" is a name, not dinars.
+const MONEY = /\p{Sc}|(?<!\p{Script=Latin})(?:JODs?|JDs?|USD|dinars?|dollars?)(?!\p{Script=Latin})|دينار|دنانير|دولار|(?<!\p{L})د\.[أا](?!\p{L})/iu;
+
 /** A stored value fit for a slot, or null. A brace would look like an unfilled slot to the customer. */
 function slotValue(value: string | null): string | null {
   const trimmed = value?.trim();
-  return trimmed && !/[{}]/.test(trimmed) ? trimmed : null;
+  return trimmed && !/[{}]/.test(trimmed) && !PLACEHOLDER.test(trimmed) ? trimmed : null;
+}
+
+/** A slot value that also states no money. Not for the dealership's legal name. */
+function factValue(value: string | null): string | null {
+  const usable = slotValue(value);
+  return usable && !MONEY.test(usable) ? usable : null;
 }
 
 function line(key: ReplyKey, locale: DraftLocale, values: Readonly<Record<string, string>> = {}): Line {
@@ -74,8 +85,8 @@ function line(key: ReplyKey, locale: DraftLocale, values: Readonly<Record<string
 
 /** `available` or `notAvailable`; null when the car cannot be named. */
 function carLine(key: "available" | "notAvailable", vehicle: LeadVehicleFacts, locale: DraftLocale): Line | null {
-  const make = slotValue(vehicle.make);
-  const model = slotValue(vehicle.model);
+  const make = factValue(vehicle.make);
+  const model = factValue(vehicle.model);
   if (!make || !model || !Number.isInteger(vehicle.year) || vehicle.year <= 0) return null;
   return line(key, locale, { make, model, year: String(vehicle.year) });
 }
@@ -83,10 +94,12 @@ function carLine(key: "available" | "notAvailable", vehicle: LeadVehicleFacts, l
 /** The specs sentence without the clauses that have no value; null when none has one. */
 function specsLine(vehicle: LeadVehicleFacts, locale: DraftLocale): Line | null {
   const values: Record<string, string> = {};
-  if (Number.isFinite(vehicle.mileage) && vehicle.mileage >= 0) values.mileage = vehicle.mileage.toLocaleString("en-US");
-  const colour = slotValue(vehicle.color);
+  // Import stores 0 when no mileage was given.
+  const kilometres = Math.round(vehicle.mileage);
+  if (Number.isFinite(kilometres) && kilometres > 0) values.mileage = kilometres.toLocaleString("en-US");
+  const colour = factValue(vehicle.color);
   if (colour) values.colour = colour;
-  const transmission = slotValue(vehicle.transmission);
+  const transmission = factValue(vehicle.transmission);
   if (transmission) values.transmission = transmission;
   if (Object.keys(values).length === 0) return null;
   values.inspectionClause = vehicle.inspectionPassed ? REPLY_SENTENCES.inspectionClause[locale] : "";
@@ -103,8 +116,8 @@ function specsLine(vehicle: LeadVehicleFacts, locale: DraftLocale): Line | null 
 
 /** The location sentence without the missing clause; null when both are missing. */
 function locationLine(dealership: LeadReplyInput["dealership"], locale: DraftLocale): Line | null {
-  const address = slotValue(dealership.address);
-  const hours = slotValue(dealership.hours);
+  const address = factValue(dealership.address);
+  const hours = factValue(dealership.hours);
   const template: string = REPLY_SENTENCES.location[locale];
   if (address && hours) return line("location", locale, { address, hours });
   if (address) {
@@ -139,12 +152,13 @@ function visitClosing(
     const answeredCar = facts.some((fact) => fact.key === "available" || fact.key === "specs");
     return answeredCar ? line("inviteVisit", locale) : null;
   }
+  // One question per reply: nothing is asked beside whichCar.
+  const askedWhichCar = facts.some((fact) => fact.key === "whichCar");
   if (!visit) {
-    // A reply that asks which car does not ask twice, and never invites to see an unknown one.
-    if (facts.some((fact) => fact.key === "whichCar")) return null;
-    return line(vehicle ? "inviteVisit" : "whichCar", locale);
+    // Never invite anyone to see an unknown car.
+    return askedWhichCar ? null : line(vehicle ? "inviteVisit" : "whichCar", locale);
   }
-  if (!reading.phone) return line("askPhone", locale);
+  if (!reading.phone) return askedWhichCar ? null : line("askPhone", locale);
   const key = withinHours ? "visitRequested" : "visitRequestedAfterHours";
   return line(key, locale, { day: formatDay(visit.date, locale), time: visit.time });
 }

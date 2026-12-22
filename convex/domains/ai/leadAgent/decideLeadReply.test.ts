@@ -2,6 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { decideLeadReply, fillSlots, type LeadReplyInput, type LeadVehicleFacts } from "./decideLeadReply";
 import { LEAD_INTENTS, type LeadIntent, type LeadReading } from "./leadReading";
+import { REPLY_SENTENCES } from "./replySentences";
 
 const CAR: LeadVehicleFacts = {
   make: "Kia",
@@ -185,6 +186,74 @@ describe("visit", () => {
       keys: ["inviteVisit"],
       visitRequest: null,
     });
+  });
+});
+
+describe("missing and money values are never stated", () => {
+  const NO_MILEAGE = "Its details: White, Automatic transmission, and it has passed inspection.";
+
+  test.each([
+    [0, NO_MILEAGE],
+    [0.4, NO_MILEAGE],
+    [45200.1234, "Its details: 45,200 km, White, Automatic transmission, and it has passed inspection."],
+  ])("mileage %d is shown in whole kilometres or not at all", (mileage, expected) => {
+    expect(decide(["specs"], { vehicle: { ...CAR, mileage } }).text.split("\n")[0]).toBe(expected);
+  });
+
+  test.each([
+    ["en", { color: "Unknown" }, "Its details: 45,200 km, Automatic transmission, and it has passed inspection."],
+    ["en", { transmission: " N/A " }, "Its details: 45,200 km, White, and it has passed inspection."],
+    ["ar", { color: "غير معروف" }, "مواصفاتها: الممشى 45,200 كم، الجير Automatic، ومفحوصة."],
+    ["ar", { color: "أبيض 8500 دينار" }, "مواصفاتها: الممشى 45,200 كم، الجير Automatic، ومفحوصة."],
+    ["ar", { transmission: "Automatic 8500 د.أ" }, "مواصفاتها: الممشى 45,200 كم، اللون White، ومفحوصة."],
+    ["en", { color: "White €8,500" }, "Its details: 45,200 km, Automatic transmission, and it has passed inspection."],
+  ] as const)("specs in %s treats %o as missing", (locale, change, expected) => {
+    expect(decide(["specs"], { locale, vehicle: { ...CAR, ...change } }).text.split("\n")[0]).toBe(expected);
+  });
+
+  test("a model carrying an amount is not named: the reply only hands over", () => {
+    const decision = decide(["availability", "price"], { vehicle: { ...CAR, model: "Niro — 8,500 JOD" } });
+    expect(decision.text).toBe(REPLY_SENTENCES.handover.en);
+  });
+
+  test("an amount glued to its currency drops the address", () => {
+    const dealership = { ...DEALER, address: "Example Street 8500JD" };
+    expect(decide(["location"], { dealership }).text).toBe("Our showroom is open 9 to 6. You're welcome any time.");
+  });
+
+  test("numbers and look-alike words without a currency still pass, and the legal name is kept", () => {
+    const decision = decide(["availability", "location"], {
+      isFirstReply: true,
+      vehicle: { ...CAR, make: "Dodge", model: "RAM 1500" },
+      dealership: { name: "Dinar Motors", address: "JDM Street, شارع د.أحمد", hours: "9:00 - 18:00" },
+    });
+    expect(decision.keys).toEqual(["firstContact", "available", "location", "inviteVisit"]);
+    expect(decision.text).toContain("Dinar Motors");
+    expect(decision.text).toContain("Dodge RAM 1500");
+    expect(decision.text).toContain("JDM Street, شارع د.أحمد, open 9:00 - 18:00.");
+  });
+});
+
+describe("one question per reply", () => {
+  const asked = (reading: Partial<LeadReading>) => decide(["availability", "book_visit"], { vehicle: null, reading });
+
+  test("which car is asked alone, and the day and time are still kept", () => {
+    expect(asked(VISIT)).toMatchObject({ keys: ["whichCar"], visitRequest: { date: "2026-12-28", time: "14:30" } });
+  });
+
+  test("with a phone the request is still noted", () => {
+    expect(asked({ ...VISIT, phone: PHONE }).keys).toEqual(["whichCar", "visitRequested"]);
+  });
+});
+
+describe("a handover says the approved sentence and nothing else", () => {
+  test.each(["price", "financing", "discount", "trade_in", "complaint", "other", "wants_person"] as const)("%s", (intent) => {
+    for (const locale of ["en", "ar"] as const) {
+      const key = intent === "wants_person" ? "handoverRequested" : "handover";
+      const afterHoursKey = intent === "wants_person" ? "handoverRequested" : "handoverAfterHours";
+      expect(decide([intent], { locale }).text).toBe(REPLY_SENTENCES[key][locale]);
+      expect(decide([intent], { locale, withinHours: false }).text).toBe(REPLY_SENTENCES[afterHoursKey][locale]);
+    }
   });
 });
 
