@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
+import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -42,11 +43,19 @@ type FirstPaymentEvidenceCardProps = Readonly<{
 export function FirstPaymentEvidenceCard(props: FirstPaymentEvidenceCardProps) {
   const commandId = useCommandIdentity();
   const dealKey = `${props.orgId}:${props.applicationId}`;
+  // SCRUM-1199: each card reads on its own, so each fails on its own.
+  const failed = (key: string) => <p role="alert" className="text-sm text-destructive">{props.t(key)}</p>;
   return (
     <>
-      <FirstPaymentEvidenceDetails key={dealKey} {...props} commandId={commandId} />
-      <DeliveredLenderCorrectionCard key={`lender:${dealKey}`} orgId={props.orgId} applicationId={props.applicationId} t={props.t} />
-      <DeliveredDealIdentityCorrectionCard key={`identity:${dealKey}`} orgId={props.orgId} applicationId={props.applicationId} money={props.money} t={props.t} />
+      <MoneySurfaceErrorBoundary key={dealKey} fallback={failed("DealFirstPaymentLoadFailed")}>
+        <FirstPaymentEvidenceDetails {...props} commandId={commandId} />
+      </MoneySurfaceErrorBoundary>
+      <MoneySurfaceErrorBoundary key={`lender:${dealKey}`} fallback={failed("DealLenderCorrectionLoadFailed")}>
+        <DeliveredLenderCorrectionCard orgId={props.orgId} applicationId={props.applicationId} t={props.t} />
+      </MoneySurfaceErrorBoundary>
+      <MoneySurfaceErrorBoundary key={`identity:${dealKey}`} fallback={failed("DealIdentityCorrectionLoadFailed")}>
+        <DeliveredDealIdentityCorrectionCard orgId={props.orgId} applicationId={props.applicationId} money={props.money} t={props.t} />
+      </MoneySurfaceErrorBoundary>
     </>
   );
 }

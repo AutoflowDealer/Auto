@@ -130,6 +130,18 @@ export const handoverCostMessages = defineBilingualMessages({
   ExecutionFeeRecorded: ["Execution fee recorded", "سُجِّلت رسوم التنفيذ"],
   ExecutionFeeLinked: ["Execution fee linked", "رُبطت رسوم التنفيذ"],
   ExecutionFeeUnlinked: ["Execution fee unlinked", "فُكّ ربط رسوم التنفيذ"],
+  CostsExpectedNoCompanyList: [
+    "No company fee list. See the execution fee below.",
+    "لا توجد قائمة رسوم من شركة التمويل. انظر رسوم التنفيذ أدناه.",
+  ],
+  CostsExpectedExcludesExecutionFee: [
+    "Company fee list only. The execution fee is shown separately below.",
+    "قائمة رسوم شركة التمويل فقط. رسوم التنفيذ معروضة على حدة أدناه.",
+  ],
+  CostsDifferenceExecutionFeeNote: [
+    "A comparison only. The actual total includes the execution fee; the expected total does not.",
+    "للمقارنة فقط. إجمالي الفعلي يشمل رسوم التنفيذ، وإجمالي المتوقّع لا يشملها.",
+  ],
   CostsDifference:["Expected − actual", "المتوقّع − الفعلي"],
   CostsDifferenceNote: [
     "A comparison only — not an amount still owed.",

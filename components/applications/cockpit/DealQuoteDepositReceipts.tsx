@@ -2,6 +2,7 @@
 
 import { useQuery } from "convex/react";
 import { HandCoins } from "lucide-react";
+import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { DepositReceiptVouchers } from "@/components/deposits/DepositReceiptVouchers";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { RecordDepositDialog } from "@/components/sales/wizard/components/RecordDepositDialog";
@@ -22,12 +23,24 @@ export type DealQuoteDepositReceiptsProps = Readonly<{
  * section's button and the first-payment "paid at the showroom" choice open the
  * SAME dialog, so the two entry points cannot drift apart.
  */
-export function DealQuoteDepositReceipts({
-  orgId, quoteId, receiptQuoteId, canRecord, hasPendingRequest, dialogQuoteId, onDialogQuoteIdChange: setDialogQuoteId,
-}: DealQuoteDepositReceiptsProps & Readonly<{
+export function DealQuoteDepositReceipts(props: SectionProps) {
+  const { t } = useLanguage();
+  return (
+    <MoneySurfaceErrorBoundary key={`${props.orgId}:${props.quoteId}`}
+      fallback={<p role="alert" className="text-sm text-destructive">{t("DealDepositReceiptsLoadFailed")}</p>}>
+      <DepositReceiptsRead {...props} />
+    </MoneySurfaceErrorBoundary>
+  );
+}
+
+type SectionProps = DealQuoteDepositReceiptsProps & Readonly<{
   dialogQuoteId: Id<"quotes"> | undefined;
   onDialogQuoteIdChange: (quoteId: Id<"quotes"> | undefined) => void;
-}>) {
+}>;
+
+function DepositReceiptsRead({
+  orgId, quoteId, receiptQuoteId, canRecord, hasPendingRequest, dialogQuoteId, onDialogQuoteIdChange: setDialogQuoteId,
+}: SectionProps) {
   const { t } = useLanguage();
   const history = useQuery(api.paymentVouchers.listQuoteReceipts, { orgId, quoteId });
   const deposits = history?.receipts ?? [];

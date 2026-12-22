@@ -10,6 +10,22 @@ export const customerMoneyMountMessages = defineBilingualMessages({
     "Customer money for this sale could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
     "تعذّر تحميل أموال العميل لهذه الصفقة. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
   ],
+  DealDepositReceiptsLoadFailed: [
+    "Deposit receipts could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
+    "تعذّر تحميل وصولات العربون. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
+  ],
+  DealFirstPaymentLoadFailed: [
+    "The first payment could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
+    "تعذّر تحميل الدفعة الأولى. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
+  ],
+  DealLenderCorrectionLoadFailed: [
+    "The finance company correction could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
+    "تعذّر تحميل تصحيح شركة التمويل. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
+  ],
+  DealIdentityCorrectionLoadFailed: [
+    "The customer or vehicle correction could not be loaded. The rest of the deal is unaffected. Reload the page to try again.",
+    "تعذّر تحميل تصحيح العميل أو المركبة. باقي الصفقة لم يتأثر. أعد تحميل الصفحة للمحاولة مجدداً.",
+  ],
   RetainedCreditRefundsLoadFailed: [
     "Customer credit refunds could not be loaded. Reload the page to try again.",
     "تعذّر تحميل طلبات ردّ رصيد العملاء. أعد تحميل الصفحة للمحاولة مجدداً.",
