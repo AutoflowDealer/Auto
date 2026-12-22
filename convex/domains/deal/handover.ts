@@ -3,7 +3,8 @@ import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
 import { projectFinanceApplication } from "../../utils/financeApplicationProjection";
 import { denominationOf } from "../../utils/money";
-import { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusal } from "./handoverRefusals";
+import { handoverFitnessRefusals, handoverMoneyRefusals } from "./handoverRefusals";
+import { throwFirstRefusal } from "./refusals";
 
 export type FinancedHandoverEvidence = {
   approvedPurchaseAmountMinor: number | null;
@@ -121,12 +122,6 @@ export async function handoverEvidenceFor(
     ),
     currency: denominationOf(app.economicsCurrency),
   };
-}
-
-/** Stops at the first entry, so nothing after the refusing check is read. */
-async function throwFirstRefusal(refusals: AsyncGenerator<HandoverRefusal>) {
-  const first = await refusals.next();
-  if (!first.done) throw first.value.error;
 }
 
 type RegisterVehicleHandoverInput = {
