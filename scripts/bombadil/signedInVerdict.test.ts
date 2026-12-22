@@ -2,7 +2,10 @@
 // (signedInVerdict.mjs), without any process, browser or file. Its parsers are in
 // signedInParsers.test.ts.
 import { describe, expect, it } from "vitest";
-import { decideSignedInVerdict as decideUntyped } from "./signedInVerdict.mjs";
+import {
+  decideSignedInVerdict as decideUntyped,
+  publishableVerdict,
+} from "./signedInVerdict.mjs";
 
 const ORG = "k17abc";
 
@@ -350,6 +353,16 @@ describe("denied routes that were never seen", () => {
 });
 
 // SCRUM-1178: each seeded deal must have been seen on its own page.
+describe("publishableVerdict", () => {
+  it.each(["path", "paths", "settledPaths", "deniedPaths", "firstPath"])(
+    "cuts the query and hash off %s",
+    (field) => {
+      const value = `/${ORG}/sales?tab=private#frag`;
+      expect(publishableVerdict({ [field]: [value] })).toEqual({ [field]: [`/${ORG}/sales`] });
+    },
+  );
+});
+
 describe("the seeded deal entries", () => {
   it("is CANNOT_RUN, naming the entry, when no state of an entry was settled", () => {
     const input = healthy("SALES", ["sales", "leads"]);

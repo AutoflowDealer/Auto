@@ -137,8 +137,13 @@ Time to render (SCRUM-1178). Bombadil acts every few tens of milliseconds, which
 answer. So a page is first only held (a 250 ms `settle` action) until it is 3 seconds old, counted again after a
 client-side route change. A deal page is also held until its header is rendered and its money overview is no longer
 loading, at most 20 seconds, so a page that hangs is still explored. After that the run clicks and types, and leaving
-(back, forward, reload, navigation) is about one action in ten. Escaping a page that is off limits never waits, and the
-properties are checked on every state, loading ones included.
+(back, forward, reload, navigation) is about one action in ten. Holding stays on offer then, rarely, so a page with no
+control and no history still has an action. Escaping a page that is off limits never waits, and the properties are
+checked on every state, loading ones included.
+
+Another origin, the Clerk handshake host included, counts as off limits. Bombadil keeps only `back` there, so a foreign
+page with no history ends the entry with `no actions available`; the recorded `staysOnAppOrigin` violation still makes it
+a FAIL (the Clerk host is allowed by that property, so there it would be CANNOT_RUN).
 
 The tab history is cleared after the session is set up and after each entry page is opened (CDP
 `Page.resetNavigationHistory`), so `back` cannot reach the session probe (`/api/health`) or an earlier entry's pages.

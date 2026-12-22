@@ -37,15 +37,18 @@ import {
   forbiddenMoney,
   guardedScreenHoldsNoContent,
   expectsNetProfitFigure,
-  explorationPhase,
   pathGuardedAgainst,
   readDealFacts,
   readDeniedFacts,
   readMoneyFacts,
-  readPageSettled,
   readSignedInConfig,
   sessionIsLost,
 } from "../scripts/bombadil/signedInRules.ts";
+import {
+  actionMix,
+  explorationPhase,
+  readPageSettled,
+} from "../scripts/bombadil/signedInExploration.ts";
 import {
   allowsSignedInClick,
   leavesAttestedOrganisation,
@@ -179,10 +182,17 @@ const offAuth = () =>
   !inForeignOrg() &&
   !onAccessAdmin();
 
-// On a Clerk page only `back` and the escape are allowed, at once. Elsewhere a
-// page is first left alone until it has had the time to render, then explored
-// with the safe defaults. A lost session is reported by sessionNeverLost.
-const phase = () => explorationPhase(offAuth(), pageSettled.current);
+// On a Clerk page or another origin only `back` and the escape are allowed, at
+// once. Elsewhere a page is first left alone until it has had the time to render,
+// then explored with the safe defaults. A lost session is reported by
+// sessionNeverLost.
+const phase = () =>
+  explorationPhase({
+    origin: origin.current ?? "",
+    appOrigin: config?.origin ?? null,
+    offLimits: !offAuth(),
+    settled: pageSettled.current,
+  });
 
 // Holding still: one action of this length, so a hold does not flood the trace.
 // The handler runs inside the page, so the length is an argument.
@@ -194,12 +204,11 @@ const settle = registerCustomAction(
       window.setTimeout(resolve, ms);
     }),
 );
-export const settlePage = actions(() => [settle(SETTLE_STEP_MS)]).when(
-  () => phase() === "settle",
-);
+const hold = actions(() => [settle(SETTLE_STEP_MS)]);
 
 // Leaving the page is about one action in ten, so the run works on a page before
-// it moves on. Bombadil weighs every export equally, hence the single generator.
+// it moves on. Bombadil weighs every export equally, hence one generator per
+// phase; the weights are in actionMix.
 const interact = weighted([
   [1, safeClicks],
   [1, inputs],
@@ -212,10 +221,9 @@ const leave = weighted([
   [1, reload],
   [1, navigation],
 ]);
-export const explore = weighted([
-  [9, interact],
-  [1, leave],
-]).when(() => phase() === "explore");
+const mix = actionMix({ interact, leave, hold });
+export const settlePage = weighted(mix.settle).when(() => phase() === "settle");
+export const explore = weighted(mix.explore).when(() => phase() === "explore");
 
 export const escapeBack = back.when(() => phase() === "escape");
 
