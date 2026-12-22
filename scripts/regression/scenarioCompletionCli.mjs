@@ -5,8 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { resolveScenarioCompletionContext } from "./scenarioCompletionContext.mjs";
-import { readScenarioCompletionCandidate, readScenarioCompletionState } from "./scenarioCompletionState.mjs";
+import { readScenarioCompletionCandidate, readScenarioCompletionState, readScenarioRefusalTarget } from "./scenarioCompletionState.mjs";
 import { createScenarioCompletionApi } from "./scenarioCompletionTransport.mjs";
+import { readTestedBase } from "./scenarioTestedBase.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const POSITIVE_ID = /^[1-9][0-9]{0,14}$/u;
@@ -24,12 +25,38 @@ function environment(env) {
   return { repository, repositoryId };
 }
 
+/** The tested merge's base from Git, read once per merge: main only moves forward. */
+function testedBaseReader(root, prNumber) {
+  const known = new Map();
+  return identity => {
+    const key = JSON.stringify(identity);
+    if (!known.has(key)) {
+      execFileSync(resolveTrustedGitExecutable(), ["fetch", "--no-tags", "origin", `+refs/pull/${prNumber}/merge:refs/autoflow/scenario-merge`], {
+        cwd: root, timeout: 60_000, stdio: "pipe",
+      });
+      known.set(key, readTestedBase(root, identity));
+    }
+    return known.get(key);
+  };
+}
+
+/** A pull request whose evidence cannot be bound gets a failed check, not silence. */
+async function publishRefusal({ connection, repositoryId, prNumber, detailsUrl }) {
+  try {
+    const target = readScenarioRefusalTarget({ api: connection.api, repositoryId, prNumber });
+    const { publishScenarioRefusal } = await import("./scenarioCompletionCheck.mjs");
+    await publishScenarioRefusal({ api: connection.request, prNumber, detailsUrl, ...target });
+  } catch {
+    // The command still fails with the first reason.
+  }
+}
+
 /** The worktree is the protected base; candidate files remain unexecuted Git objects. */
 async function withBaseCheckout(root, candidate, workflowSha, operation) {
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), args, {
     cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
-  git("fetch", "--no-tags", "origin", `refs/pull/${candidate.prNumber}/merge:refs/autoflow/scenario-merge`);
+  git("fetch", "--no-tags", "origin", `+refs/pull/${candidate.prNumber}/merge:refs/autoflow/scenario-merge`);
   if (git("rev-parse", "HEAD") !== workflowSha || git("rev-parse", "refs/autoflow/scenario-merge") !== candidate.testedSha) {
     throw new Error("SCENARIO_COMPLETION_CONTEXT_CHANGED");
   }
@@ -67,8 +94,16 @@ export async function runScenarioCompletionCommand({ root, args, env, transport,
     return result;
   }
   if (args[0] !== "verify" || !POSITIVE_ID.test(env.SCENARIO_PR_NUMBER ?? "")) throw new Error("SCENARIO_COMPLETION_MODE_INVALID");
-  const stateArgs = { api: connection.api, repositoryId, prNumber: Number(env.SCENARIO_PR_NUMBER) };
-  const { candidate } = readScenarioCompletionCandidate(stateArgs);
+  const prNumber = Number(env.SCENARIO_PR_NUMBER);
+  const stateArgs = { api: connection.api, repositoryId, prNumber, resolveBase: testedBaseReader(root, prNumber) };
+  const detailsUrl = `https://github.com/${repository}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
+  let candidate;
+  try {
+    ({ candidate } = readScenarioCompletionCandidate(stateArgs));
+  } catch (failure) {
+    await publishRefusal({ connection, repositoryId, prNumber, detailsUrl });
+    throw failure;
+  }
   const assertSameMerge = current => {
     if (["baseSha", "headSha", "testedSha"].some(key => current[key] !== candidate[key])) {
       throw new Error("SCENARIO_COMPLETION_CONTEXT_CHANGED");
@@ -76,7 +111,6 @@ export async function runScenarioCompletionCommand({ root, args, env, transport,
   };
   const verdict = await withBaseCheckout(root, candidate, env.GITHUB_WORKFLOW_SHA, async checkout => {
     const { publishScenarioCompletion } = await import("./scenarioCompletionCheck.mjs");
-    const detailsUrl = `https://github.com/${repository}/actions/runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`;
     // Revoke any earlier success before a producer lookup can fail.
     await publishScenarioCompletion({
       candidate, api: connection.request, detailsUrl,

@@ -37,7 +37,7 @@ function fixture() {
   root = mkdtempSync(path.join(parent, "autoflow-scenario-git-"));
   scratch = mkdtempSync(path.join(parent, "autoflow-scenario-evidence-"));
   writeFileSync(path.join(scratch, "empty.gitconfig"), "");
-  git("init", "-q", "--template=");
+  git("init", "-q", "--template=", "--initial-branch=main");
   git("config", "user.name", "Scenario fixture");
   git("config", "user.email", "fixture@example.test");
   mkdirSync(path.join(root, "regression/scenarios"), { recursive: true });
@@ -45,6 +45,8 @@ function fixture() {
   writeFileSync(path.join(root, "regression/rulings.json"), "[]");
   git("add", "regression");
   git("commit", "-qm", "base fixture");
+  // The producer asks its remote for main; here the checkout is its own remote.
+  git("remote", "add", "origin", root);
   return { checkout: root, evidenceDirectory: scratch, baseSha: git("rev-parse", "HEAD") };
 }
 

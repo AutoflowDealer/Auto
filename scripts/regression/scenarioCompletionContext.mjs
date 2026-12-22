@@ -133,7 +133,7 @@ export async function resolveScenarioCompletionContext({ eventName, event, repos
 }
 
 /** The local producer's event identity and live Git parents bind its evidence. */
-export function resolveLocalScenarioCandidate({ pull, run, mergeRef, merge, repositoryId, workflowId }) {
+export function resolveLocalScenarioCandidate({ pull, run, mergeRef, merge, repositoryId, workflowId, baseSha }) {
   const associated = run?.pull_requests;
   const testedSha = mergeRef?.object?.sha;
   if (!positiveId(repositoryId) || !currentPull(pull, repositoryId) ||
@@ -143,9 +143,9 @@ export function resolveLocalScenarioCandidate({ pull, run, mergeRef, merge, repo
       !sameRepository(associated[0].head?.repo, repositoryId) || !sameRepository(associated[0].base?.repo, repositoryId) ||
       mergeRef?.ref !== `refs/pull/${pull.number}/merge` || mergeRef.object?.type !== "commit" || !SHA.test(testedSha ?? "") ||
       merge?.sha !== testedSha || !Array.isArray(merge.parents) || merge.parents.length !== 2 ||
-      merge.parents[0]?.sha !== pull.base.sha || merge.parents[1]?.sha !== pull.head.sha) {
+      merge.parents[0]?.sha !== baseSha || merge.parents[1]?.sha !== pull.head.sha) {
     throw new Error("SCENARIO_COMPLETION_CANDIDATE_INVALID");
   }
-  return { repositoryId, prNumber: pull.number, baseSha: pull.base.sha, headSha: pull.head.sha, testedSha,
+  return { repositoryId, prNumber: pull.number, baseSha, headSha: pull.head.sha, testedSha,
     workflowRunId: run.id, workflowAttempt: run.run_attempt };
 }

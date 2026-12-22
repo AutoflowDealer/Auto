@@ -142,3 +142,25 @@ uses Playwright's multiple-config and `PLAYWRIGHT_JSON_OUTPUT_NAME` JSON reporte
   unchanged.
 - Tests cover a passing report, an absent report, a report missing the bound test, a failing test, and the
   fail-closed required-report rule, plus the workflow pins.
+
+## Addendum 2026-12-22 (SCRUM-1215): which base a tested merge has
+
+An event's `base.sha` stays where it was when `main` moves on, while GitHub builds the merge ref on the newer `main`.
+The local producer and the completion compared the two and refused, so the bound scenarios got no verdict.
+
+**Accepted:** the base is the first parent of the tested merge, when all of these hold: the merge has exactly two
+parents and the second is the pull request head; the first is an ancestor of `main`, fetched at that moment; the
+event's `base.sha` is an ancestor of the first parent. A Git error, a shallow history or a missing commit refuses.
+`scripts/regression/scenarioTestedBase.mjs` is the one place that decides this. The producer records the base in its
+evidence, and the completion derives it again and refuses on a difference.
+
+**Why this is safe:** the tree is this head merged into a later state of the same protected branch. Scenario records,
+rulings and the changed-file list are read at that base, so changes already on `main` are not counted as the pull
+request's own. The browser receipt no longer compares `pull.base.sha`; it still requires the merge's parents.
+
+**When nothing can be bound:** the completion publishes a failed `pr-scenario-runner` with the code
+`SCENARIO_CONTEXT_UNAVAILABLE`, on the merge of the current head, or on the head when there is no merge. It replaces
+neither a success for that commit nor a check it did not write. The check stays advisory: only requiring it would
+catch a run that never happened, and that is a separate owner decision.
+
+The older-base bootstrap jobs still use the event's base; they do not run once the base has the completion controller.

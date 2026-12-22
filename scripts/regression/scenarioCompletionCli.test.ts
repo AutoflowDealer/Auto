@@ -17,7 +17,7 @@ const browser = { id: "supplier-p7-browser-ar", level: "browser", domain: "scree
   fingerprint: "e".repeat(64), sourceGlobs: ["screen.ts"],
   impl: { file: "playwright/tests/supplier-identity.spec.ts", testName: "supplier in Arabic" } };
 
-function fixture(adopted = true, protectedReplay = false) {
+function fixture(adopted = true, protectedReplay = false, mainMoved = false) {
   const root = mkdtempSync(path.join(tmpdir(), "autoflow-completion-cli-"));
   const scratch = mkdtempSync(path.join(tmpdir(), "autoflow-completion-cli-"));
   directories.push(root, scratch);
@@ -27,7 +27,7 @@ function fixture(adopted = true, protectedReplay = false) {
   const git = (...args: string[]) => execFileSync(resolveTrustedGitExecutable(), args, {
     cwd: root, env: gitEnv, encoding: "utf8", timeout: 5_000, stdio: "pipe",
   }).trim();
-  git("init", "-q", "--template=");
+  git("init", "-q", "--template=", "--initial-branch=main");
   git("config", "user.name", "Completion fixture");
   git("config", "user.email", "fixture@example.test");
   mkdirSync(path.join(root, "regression/scenarios"), { recursive: true });
@@ -45,7 +45,7 @@ function fixture(adopted = true, protectedReplay = false) {
   }
   git("add", ".");
   git("commit", "-qm", "protected base");
-  const baseSha = git("rev-parse", "HEAD");
+  const eventBaseSha = git("rev-parse", "HEAD");
   git("checkout", "-qb", "candidate");
   writeFileSync(path.join(root, "screen.ts"), "candidate\n");
   // Candidate source must remain a Git object, even when it offers an executable.
@@ -55,6 +55,14 @@ function fixture(adopted = true, protectedReplay = false) {
   git("add", ".");
   git("commit", "-qm", "candidate change");
   const headSha = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  // Optionally main moves after the pull request opened: its event keeps naming the older base.
+  if (mainMoved) {
+    writeFileSync(path.join(root, "elsewhere.txt"), "merged by another pull request\n");
+    git("add", ".");
+    git("commit", "-qm", "main moves");
+  }
+  const baseSha = git("rev-parse", "HEAD");
   git("checkout", "-q", "--detach", baseSha);
   git("merge", "-q", "--no-ff", "--no-edit", headSha);
   const testedSha = git("rev-parse", "HEAD");
@@ -63,7 +71,7 @@ function fixture(adopted = true, protectedReplay = false) {
   git("remote", "add", "origin", root);
   const candidate = { repositoryId: 42, prNumber: 12, baseSha, headSha, testedSha, workflowRunId: 200, workflowAttempt: 2 };
   const pull = { number: 12, state: "open", draft: false,
-    base: { ref: "main", sha: baseSha, repo: { id: 42 } }, head: { sha: headSha, repo: { id: 42 } } };
+    base: { ref: "main", sha: eventBaseSha, repo: { id: 42 } }, head: { sha: headSha, repo: { id: 42 } } };
   const localRun = { id: 200, run_attempt: 2, workflow_id: 77, path: ".github/workflows/scenario-runner.yml",
     event: "pull_request", head_sha: headSha, head_repository: { id: 42 }, repository: { id: 42 },
     pull_requests: [{ number: 12, base: pull.base, head: pull.head }], status: "in_progress", conclusion: null as string | null };
@@ -161,7 +169,7 @@ function fixture(adopted = true, protectedReplay = false) {
     GITHUB_EVENT_PATH: path.join(scratch, "event.json"), GITHUB_OUTPUT: path.join(scratch, "output") };
   const transport = { api, request, receipts: { api, downloadZip } };
   const log = vi.fn();
-  return { input: { root, args: ["verify"], env, transport, log }, candidate, pull, localRun, responses,
+  return { input: { root, args: ["verify"], env, transport, log }, candidate, eventBaseSha, scratchArchive: archiveDirectory, pull, localRun, responses,
     checks, request, downloadZip, git, scratch, log, check, publicationRoute };
 }
 
@@ -291,4 +299,102 @@ it.each([
   const { input, request } = fixture();
   await expect(runScenarioCompletionCommand({ ...input, env: { ...input.env, [key]: value } })).rejects.toThrow("SCENARIO_COMPLETION_ENVIRONMENT_INVALID");
   expect(request).not.toHaveBeenCalled();
+});
+
+it("certifies a merge built on a newer main than the event's base, and names that base", async () => {
+  const { input, localRun, checks, candidate, eventBaseSha } = fixture(true, false, true);
+  Object.assign(localRun, { status: "completed", conclusion: "success" });
+  expect(candidate.baseSha).not.toBe(eventBaseSha);
+  await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success" });
+  expect(checks).toHaveLength(1);
+  expect(checks[0]).toMatchObject({ conclusion: "success", output: { text: expect.stringContaining(`Base ${candidate.baseSha};`) } });
+});
+
+/** Replace the producer's published archive with one holding `raw`, correctly digested. */
+function republish(value: ReturnType<typeof fixture>, raw: string) {
+  writeFileSync(path.join(value.scratchArchive, "scenario-evidence-1.json"), raw);
+  const filename = path.join(value.scratch, "republished.zip");
+  const zip = process.platform === "win32" ? "C:/Windows/System32/tar.exe" : "/usr/bin/zip";
+  execFileSync(zip, [process.platform === "win32" ? "-acf" : "-q", filename, "scenario-evidence-1.json"],
+    { cwd: value.scratchArchive, timeout: 5_000 });
+  const bytes = readFileSync(filename);
+  const artifact = value.responses.get("/actions/artifacts/99") as { digest: string; size_in_bytes: number };
+  artifact.digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  artifact.size_in_bytes = bytes.length;
+  value.downloadZip.mockImplementation(() => bytes);
+}
+
+it("refuses evidence whose producer recorded another base than the one derived from the merge", async () => {
+  const value = fixture(true, false, true);
+  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
+  // The same tested merge, recorded with the stale base of the event.
+  const stale = createLocalScenarioEvidence({ ...value.candidate, baseSha: value.eventBaseSha }, {
+    selection: selectForPr([record], ["package.json", "screen.ts"]), issues: [],
+    verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: [],
+  });
+  republish(value, stale);
+  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "failure", code: "SCENARIO_EVIDENCE_INVALID" });
+  expect(value.checks[0].conclusion).toBe("failure");
+});
+
+const REFUSED = { name: "pr-scenario-runner", conclusion: "failure",
+  output: { summary: "Scenario evidence could not be bound to this pull request. Code: SCENARIO_CONTEXT_UNAVAILABLE." } };
+
+/** The merge ref now holds a merge whose first parent never reached main. */
+function offMain(value: ReturnType<typeof fixture>) {
+  const { git, candidate } = value;
+  const tree = git("rev-parse", `${candidate.baseSha}^{tree}`);
+  const stray = git("commit-tree", tree, "-p", candidate.baseSha, "-m", "never on main");
+  const tested = git("commit-tree", tree, "-p", stray, "-p", candidate.headSha, "-m", "tested on a stray base");
+  git("update-ref", "refs/pull/12/merge", tested);
+  value.responses.set("/git/ref/pull/12/merge", { ref: "refs/pull/12/merge", object: { type: "commit", sha: tested } });
+  value.responses.set(`/git/commits/${tested}`, { sha: tested, parents: [{ sha: stray }, { sha: candidate.headSha }] });
+  return tested;
+}
+
+/** Serve check runs for one more commit, as GitHub would. */
+function checksFor(value: ReturnType<typeof fixture>, sha: string, existing: Record<string, unknown>[] = []) {
+  const written: Record<string, unknown>[] = [...existing];
+  const served = value.request.getMockImplementation()!;
+  value.request.mockImplementation((method, route, body) => {
+    if (method === "GET" && route === `/commits/${sha}/check-runs?check_name=pr-scenario-runner&filter=all&per_page=100`) {
+      return structuredClone({ total_count: written.length, check_runs: written });
+    }
+    if (method === "POST" && route === "/check-runs" && body?.head_sha === sha) {
+      written.push({ ...body, id: 700, app: { slug: "github-actions" } });
+      return structuredClone(written.at(-1));
+    }
+    return served(method, route, body);
+  });
+  return written;
+}
+
+it("publishes a failed check on the tested merge when its base cannot be accepted", async () => {
+  const value = fixture();
+  const tested = offMain(value);
+  const written = checksFor(value, tested);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
+  expect(written).toEqual([expect.objectContaining({ ...REFUSED, output: expect.objectContaining(REFUSED.output),
+    head_sha: tested, external_id: `scenario:12:${tested}` })]);
+});
+
+it.each([
+  ["a success already published for that merge", (tested: string) => ({ external_id: `scenario:12:${tested}`, conclusion: "success" })],
+  ["a check this controller did not write", () => ({ external_id: "a-job", conclusion: "failure" })],
+])("leaves %s as it is", async (_name, existing) => {
+  const value = fixture();
+  const tested = offMain(value);
+  const before = { id: 700, name: "pr-scenario-runner", head_sha: tested, app: { slug: "github-actions" }, ...existing(tested) };
+  const written = checksFor(value, tested, [before]);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
+  expect(written).toEqual([before]);
+  expect(value.request.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
+});
+
+it("publishes the failed check on the head when there is no merge", async () => {
+  const value = fixture();
+  value.responses.delete("/git/ref/pull/12/merge");
+  const written = checksFor(value, value.candidate.headSha);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("Unexpected fixture API route");
+  expect(written).toEqual([expect.objectContaining({ head_sha: value.candidate.headSha, conclusion: "failure" })]);
 });

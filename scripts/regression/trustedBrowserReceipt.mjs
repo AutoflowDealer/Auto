@@ -42,7 +42,8 @@ function matchesPublication(check, expected) {
 
 function isCurrentPull(pull, mergeRef, expected) {
   return pull?.number === expected.prNumber && pull.state === "open" && pull.draft === false &&
-    pull.base?.ref === "main" && pull.base.sha === expected.baseSha && pull.base.repo?.id === expected.repositoryId &&
+    // Not pull.base.sha: it stays behind when main moves. matchesCandidate binds the base to the merge itself.
+    pull.base?.ref === "main" && pull.base.repo?.id === expected.repositoryId &&
     pull.head?.sha === expected.headSha && pull.head.repo?.id === expected.repositoryId &&
     mergeRef?.ref === `refs/pull/${expected.prNumber}/merge` &&
     mergeRef.object?.type === "commit" && mergeRef.object.sha === expected.testedSha;
