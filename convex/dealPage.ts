@@ -17,11 +17,12 @@ import {
   type HandoverRefusalCode,
   type StatusViewer,
 } from "./domains/deal";
-import { applicationCashTerms } from "./utils/cashBalanceApproval";
+import { applicationCashTerms, approvalVerdict } from "./utils/cashBalanceApproval";
 import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
 import { pendingDepositRequestsForQuote } from "./utils/depositRequestGuards";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
+import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { isCashBalanceApprovalDisabled } from "./utils/saleDebtContainment";
 import { requireTenantAuth } from "./utils/tenancy";
@@ -43,7 +44,7 @@ const blocker = v.union(
   v.literal("CASH_HANDOVER_BALANCE_UNAPPROVED"), v.literal("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"),
   v.literal("CLOSED_BY_FINALIZING_ONLY"), v.literal("TRANSITION_NOT_ALLOWED"), v.literal("LEFT_THE_PIPELINE"),
   v.literal("CASH_DEAL_CANNOT_BE_REJECTED"), v.literal("OWN_APPLICATION"), v.literal("VEHICLE_MISSING_OR_DELETED"),
-  v.literal("REQUIRED_DOCUMENTS_INCOMPLETE"),
+  v.literal("REQUIRED_DOCUMENTS_INCOMPLETE"), v.literal("VEHICLE_COMMITMENT_AMBIGUOUS"),
 );
 const action = v.union(v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"));
 /** One shape per kind, so that an impossible combination does not type-check. */
@@ -75,12 +76,13 @@ const STEP_STAGES: Record<"APPROVAL" | "DELIVERY" | "COLLECTION", readonly DealS
 };
 
 const isDone = (stage: DealStage) => stage.state === "COMPLETE" || stage.state === "NOT_APPLICABLE";
+const isCurrent = (stage: DealStage) => stage.state === "CURRENT" || stage.state === "BLOCKED";
 
 function groupState(stages: DealStage[], keys: readonly DealStageKey[]): StepState {
   const group = stages.filter((stage) => keys.includes(stage.key));
   if (group.every(isDone)) return "COMPLETE";
   if (group.some((stage) => stage.state === "STOPPED")) return "STOPPED";
-  return group.some((stage) => stage.state === "CURRENT" || stage.state === "BLOCKED") ? "CURRENT" : "PENDING";
+  return group.some(isCurrent) ? "CURRENT" : "PENDING";
 }
 
 function journeyOf(stages: DealStage[], app: Doc<"financeApplications">, dealMode: typeof mode.type, stopped: boolean) {
@@ -142,6 +144,17 @@ async function depositRequestedAt(ctx: QueryCtx, app: Doc<"financeApplications">
   return times.length > 0 ? Math.min(...times) : null;
 }
 
+/** Whether a request still waiting could be approved now, judged as `decideBalanceApproval` judges it. */
+async function canStillBeApproved(
+  ctx: QueryCtx,
+  app: Doc<"financeApplications">,
+  request: Doc<"cashSaleBalanceApprovals">,
+) {
+  const terms = await applicationCashTerms(ctx, app);
+  const timeZone = await getOrgTimeZone(ctx, app.orgId);
+  return approvalVerdict({ ...request, status: "APPROVED" }, app, terms, Date.now(), timeZone).valid;
+}
+
 /** Whom the first blocker waits on, and since when. */
 async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: HandoverRefusalCode) {
   // A balance already sent for approval waits on the approver, where approvals are available at all.
@@ -151,7 +164,9 @@ async function waitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: 
       .withIndex("by_org_application_status", (q) =>
         q.eq("orgId", app.orgId).eq("applicationId", app._id).eq("status", "PENDING"))
       .first();
-    if (pending) return { waitingOn: "APPROVER" as const, since: pending.requestedAt };
+    if (pending && (await canStillBeApproved(ctx, app, pending))) {
+      return { waitingOn: "APPROVER" as const, since: pending.requestedAt };
+    }
   }
   const since = code === "DEPOSIT_REQUEST_WAITING" ? await depositRequestedAt(ctx, app) : null;
   return { waitingOn: WAITING_ON[code], since };
@@ -194,7 +209,7 @@ async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, ro
 }
 
 const isLive = (stages: DealStage[], keys: readonly DealStageKey[]) =>
-  stages.some((stage) => keys.includes(stage.key) && (stage.state === "CURRENT" || stage.state === "BLOCKED"));
+  stages.some((stage) => keys.includes(stage.key) && isCurrent(stage));
 
 /** The step of an active deal, from whichever of its parts is answered so far. */
 async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]) {

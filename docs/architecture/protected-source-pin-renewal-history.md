@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 an unclear commitment refuses a rejection with the other rejection refusals
+
+`statusRefusals.ts`: `rejectionRefusals` gains a last entry, `VEHICLE_COMMITMENT_AMBIGUOUS`, when a car of the deal's quote has more than one OPEN commitment root, with the message the release already threw after the writes. The release keeps its own check. Previous postimage: 10233 bytes, sha256 080d9f46d13af24a0b590b3314ea4315c76aa3333be18a990f74c8bb2f9a9e47. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 the deal page's status step
 
 `convex/domains/deal/index.ts` additionally exports `isBeforeApproval`, `statusStepAnswer` and the `StatusViewer` type for the read-only `dealPage.decision` query. No existing export changes. Previous postimage: 2650 bytes, sha256 22ec11ccddb9ca50758987e26678677d3696a7b8214340f5496ba9a1ca36f231. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

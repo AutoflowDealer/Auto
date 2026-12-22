@@ -67,7 +67,11 @@ the recorded deal, not only on a permission.
 - `also`: other actions this person can take now. Today only `REJECT`. A refused one is left out without a reason, and so
   is one whose evidence cannot be read, because the step beside it was read and stands.
 
-`DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `NOT_COVERED` means the current page still answers for this situation. It is never shown as finished.
+`DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `NOT_COVERED`
+means the current page still answers for this situation. It is never shown as finished.
+
+The rejection list includes a car whose commitment is unclear (more than one open commitment root).
+A pending cash balance approval counts as waiting only while it can still be approved.
 
 The query returns no amount, name, reference or free text.
 

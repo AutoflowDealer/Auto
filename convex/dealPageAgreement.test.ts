@@ -5,7 +5,7 @@
  * Evidence boundary: convex-test only, not the Convex runtime and not production data.
  */
 import { describe, expect, test, vi } from "vitest";
-import { addActor, addDepositRequest, appOf, dealBuilders, decide, patch, type Actor, type Deal } from "../test-utils/dealPageDecisionFixture";
+import { addActor, addDepositRequest, addQuoteVehicle, appOf, dealBuilders, decide, patch, setOpenRoots, type Actor, type Deal } from "../test-utils/dealPageDecisionFixture";
 import { newApplication } from "../test-utils/financedDealFixture";
 import { registerConvexModules, seedDealership, unapprovedManualApplication } from "../test-utils/manualFinanceHarness";
 import { api } from "./_generated/api";
@@ -261,6 +261,17 @@ describe("the rejection beside the step", () => {
     await addDepositRequest(d);
     expect(before.also).toEqual(["REJECT"]);
     expect(await step(d, EVERY_STEP)).toEqual({ ...before, also: [] });
+  });
+
+  test.each(["first", "second"] as const)("an unclear commitment on the %s car leaves it out", async (car) => {
+    const d = await dealIn("configured", "UNDER_REVIEW", `unclear${car}`);
+    await addQuoteVehicle(d);
+    const before = await step(d, EVERY_STEP);
+    await setOpenRoots(d, car, 2);
+    expect(before.also).toEqual(["REJECT"]);
+    expect(await step(d, EVERY_STEP)).toEqual({ ...before, also: [] });
+    expect(await accepts(d, await person(EVERY_STEP)(d), "REJECTED")).toEqual(
+      expect.stringContaining("conflicting commitment records"));
   });
 
   test("evidence that cannot be read leaves it out, logs, and does not change the step", async () => {

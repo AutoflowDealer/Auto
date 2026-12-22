@@ -58,6 +58,37 @@ export const addDepositRequest = (d: Deal) =>
     });
   });
 
+type CarsOf = Pick<Deal, "t" | "orgId" | "applicationId">;
+
+/** The deal's quote made to cover a second car of the same organisation. */
+export const addQuoteVehicle = (d: CarsOf) =>
+  d.t.run(async (ctx) => {
+    const app = (await ctx.db.get(d.applicationId))!;
+    const { _id, _creationTime, ...first } = (await ctx.db.get(app.vehicleId))!;
+    const second = await ctx.db.insert("vehicles", { ...first, vin: `${first.vin}-2` });
+    await ctx.db.patch(app.quoteId, {
+      vehicleItems: [{ vehicleId: app.vehicleId, unitPrice: 1 }, { vehicleId: second, unitPrice: 1 }],
+    });
+    return second;
+  });
+
+/** Leaves the car with exactly `count` OPEN commitment roots. Two or more is corrupt: nobody can say who holds it. */
+export const setOpenRoots = (d: CarsOf, vehicle: "first" | "second", count: number) =>
+  d.t.run(async (ctx) => {
+    const app = (await ctx.db.get(d.applicationId))!;
+    const items = (await ctx.db.get(app.quoteId))!.vehicleItems;
+    const vehicleId = vehicle === "first" ? app.vehicleId : items![1].vehicleId;
+    for (const root of await ctx.db.query("commitmentRoots").collect()) {
+      if (root.vehicleId === vehicleId) await ctx.db.delete(root._id);
+    }
+    for (let i = 0; i < count; i += 1) {
+      await ctx.db.insert("commitmentRoots", {
+        orgId: d.orgId, vehicleId, customerId: app.customerId, status: "OPEN", headQuoteId: app.quoteId,
+        openedAt: Date.now(), openedBy: app.salespersonId,
+      });
+    }
+  });
+
 export const decide = (d: Deal, as: Actor = d.owner) =>
   as.query(api.dealPage.decision, { orgId: d.orgId, applicationId: d.applicationId, asOfDay: "2026-12-22" });
 

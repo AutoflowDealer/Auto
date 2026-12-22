@@ -109,8 +109,8 @@ export const PINS = [
   },
   {
     file: "convex/domains/deal/statusRefusals.ts",
-    bytes: 10233,
-    sha256: "080d9f46d13af24a0b590b3314ea4315c76aa3333be18a990f74c8bb2f9a9e47",
+    bytes: 11229,
+    sha256: "30b6665394cad29338397c9f9500fccb269180e7709ff4247f4d9b5349de6bb7",
   },
   {
     file: "convex/domains/deal/index.ts",

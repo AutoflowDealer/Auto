@@ -37,6 +37,62 @@ test("an unpaid balance waits on the customer until approval is requested, then 
     { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER", since: request!.requestedAt });
 }, 30_000); // The first call imports the whole backend, which can pass the 5 second default on a slow machine.
 
+/** A balance sent for approval and not yet decided. */
+async function requestedBalance(tag: string) {
+  const s = await seedCashApplicationDeal(tag, MODULES);
+  const ids = { orgId: s.orgId, applicationId: s.applicationId };
+  const promised = Date.now() + 14 * DAY;
+  await s.t.run((ctx) => ctx.db.patch(s.applicationId, { expectedPaymentDate: promised }));
+  const request = (key: string) =>
+    s.salesperson.as.mutation(api.cashSaleBalanceApprovals.requestBalanceApproval, {
+      ...ids, reason: "Pays on delivery", idempotencyKey: `${tag}-${key}`,
+    });
+  const approvalId = await request("request");
+  const now = async () =>
+    (await s.salesperson.as.query(api.dealPage.decision, { ...ids, asOfDay: "2026-12-22" }))!.now;
+  const approve = (id = approvalId) =>
+    s.approver.as.mutation(api.cashSaleBalanceApprovals.decideBalanceApproval, {
+      orgId: s.orgId, approvalId: id, status: "APPROVED", idempotencyKey: `${tag}-decide`,
+    });
+  const requestedAt = async (id = approvalId) => (await s.t.run((ctx) => ctx.db.get(id)))!.requestedAt;
+  const promisedDayEnds = endOfPromisedDayMs(promised, await s.t.run((ctx) => getOrgTimeZone(ctx, s.orgId)));
+  return { s, promised, request, now, approve, requestedAt, promisedDayEnds };
+}
+
+const ON_APPROVER = { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER" };
+const ON_CUSTOMER = { kind: "WAIT", action: "HAND_OVER", waitingOn: "CUSTOMER", since: null };
+
+test("a request waits on the approver until the promised day ends, and on the customer after it", async () => {
+  const d = await requestedBalance("s1206pendingday");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(d.promisedDayEnds);
+    expect(await d.now()).toEqual({ ...ON_APPROVER, since: await d.requestedAt() });
+    vi.setSystemTime(d.promisedDayEnds + 1);
+    expect(await d.now()).toEqual(ON_CUSTOMER);
+    expect(await refusalDataOf(d.approve())).toMatchObject({ code: "CASH_BALANCE_APPROVAL_INVALID_DATE" });
+  } finally {
+    vi.useRealTimers();
+  }
+}, 30_000);
+
+test("a request whose terms changed waits on the customer, and a new one on the approver again", async () => {
+  const d = await requestedBalance("s1206pendingterms");
+  await d.s.t.run((ctx) => ctx.db.patch(d.s.applicationId, { expectedPaymentDate: d.promised + DAY }));
+  expect(await d.now()).toEqual(ON_CUSTOMER);
+  expect(await refusalDataOf(d.approve())).toMatchObject({ code: "CASH_BALANCE_APPROVAL_TERMS_CHANGED" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(Date.now() + 60_000);
+    const replacement = await d.request("again");
+    expect(await d.now()).toEqual({ ...ON_APPROVER, since: await d.requestedAt(replacement) });
+    expect(await d.requestedAt(replacement)).toBeGreaterThan(await d.requestedAt());
+    await expect(d.approve(replacement)).resolves.toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+}, 30_000);
+
 async function approvedBalance(tag: string) {
   const s = await seedCashApplicationDeal(tag, MODULES);
   const ids = { orgId: s.orgId, applicationId: s.applicationId };

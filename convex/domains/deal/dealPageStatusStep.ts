@@ -46,6 +46,7 @@ const BLOCKED_ON: Record<StatusRefusalCode, StatusWaitingOn> = {
   LEFT_THE_PIPELINE: "ACCOUNTING",
   CASH_DEAL_CANNOT_BE_REJECTED: "ACCOUNTING",
   DEPOSIT_REQUEST_WAITING: "APPROVER",
+  VEHICLE_COMMITMENT_AMBIGUOUS: "ACCOUNTING",
   OWN_APPLICATION: "APPROVER",
   VEHICLE_MISSING_OR_DELETED: "SALES",
   REQUIRED_DOCUMENTS_INCOMPLETE: "CUSTOMER",
@@ -62,7 +63,7 @@ const may = (role: Doc<"roles">, needs: readonly Permission[]) =>
   isSystemOwnerRole(role) ||
   [PERMISSIONS.VIEW_FINANCE_APPLICATIONS, ...needs].every((permission) => role.permissions.includes(permission));
 
-async function* stepRefusals(
+async function* stepCommandRefusals(
   ctx: QueryCtx,
   viewer: StatusViewer,
   target: (typeof STEPS)[BeforeApproval]["target"],
@@ -82,7 +83,7 @@ async function stepAnswer(ctx: QueryCtx, viewer: StatusViewer, status: BeforeApp
   }
   try {
     const blockers: StatusRefusalCode[] = [];
-    for await (const { code } of stepRefusals(ctx, viewer, target)) blockers.push(code);
+    for await (const { code } of stepCommandRefusals(ctx, viewer, target)) blockers.push(code);
     if (blockers.length > 0) {
       return { now: { kind: "WAIT", action, waitingOn: BLOCKED_ON[blockers[0]], since: null }, blockers };
     }
@@ -94,7 +95,7 @@ async function stepAnswer(ctx: QueryCtx, viewer: StatusViewer, status: BeforeApp
   }
 }
 
-async function* rejectionSteps(ctx: QueryCtx, app: Doc<"financeApplications">): AsyncGenerator<StatusRefusal> {
+async function* rejectCommandRefusals(ctx: QueryCtx, app: Doc<"financeApplications">): AsyncGenerator<StatusRefusal> {
   yield* transitionRefusals(app, "REJECTED");
   yield* rejectionRefusals(ctx, app);
 }
@@ -107,7 +108,7 @@ async function otherActions(ctx: QueryCtx, { app, actor }: StatusViewer): Promis
   if (app.status !== "PENDING_DOCS" && app.status !== "UNDER_REVIEW") return [];
   if (!may(actor.role, [PERMISSIONS.REVIEW_FINANCE_APPLICATION])) return [];
   try {
-    const first = await rejectionSteps(ctx, app).next();
+    const first = await rejectCommandRefusals(ctx, app).next();
     return first.done ? ["REJECT"] : [];
   } catch (error) {
     console.error(error);

@@ -10,6 +10,8 @@ import { type QueryCtx } from "../../_generated/server";
 import { type Doc } from "../../_generated/dataModel";
 import { readActiveApplicationDocuments } from "../../utils/activeApplicationDocuments";
 import { assertCashDealIsNotRejected, documentRuleAppliesToDeal, isCashDealApplication } from "../../utils/cashDealApplication";
+import { COMMITMENT_MESSAGES } from "../../utils/commitments/messages";
+import { resolveOwnership } from "../../utils/commitments/ownership";
 import { assertNoPendingDepositRequest } from "../../utils/depositRequestGuards";
 import { IN_FLIGHT_FINANCE_STATUSES } from "../../utils/financeStatuses";
 import { dealModeOf } from "../../utils/financedSaleRecognition";
@@ -50,6 +52,7 @@ export type StatusRefusalCode =
   | "LEFT_THE_PIPELINE"
   | "CASH_DEAL_CANNOT_BE_REJECTED"
   | "DEPOSIT_REQUEST_WAITING"
+  | "VEHICLE_COMMITMENT_AMBIGUOUS"
   | "OWN_APPLICATION"
   | "VEHICLE_MISSING_OR_DELETED"
   | "REQUIRED_DOCUMENTS_INCOMPLETE";
@@ -169,6 +172,19 @@ export async function* transitionRefusals(
   }
 }
 
+/**
+ * Whether any car of the deal's quote has more than one OPEN commitment root. Rejecting releases each car's root, and
+ * that refuses when nobody can say who holds it. The same cars as the release, `releaseRootsForApplicationQuote`.
+ */
+async function hasUnclearCommitment(ctx: QueryCtx, app: Doc<"financeApplications">): Promise<boolean> {
+  const quote = await ctx.db.get(app.quoteId);
+  if (!quote || quote.orgId !== app.orgId) return false;
+  for (const item of quote.vehicleItems ?? [{ vehicleId: quote.vehicleId }]) {
+    if ((await resolveOwnership(ctx, app.orgId, item.vehicleId)).kind === "AMBIGUOUS") return true;
+  }
+  return false;
+}
+
 /** Whether the deal may be rejected. */
 export async function* rejectionRefusals(
   ctx: QueryCtx,
@@ -183,6 +199,10 @@ export async function* rejectionRefusals(
     assertNoPendingDepositRequest(ctx, { orgId: app.orgId, quoteId: app.quoteId, action: "reject this application" }),
   );
   if (depositRefusal) yield { code: "DEPOSIT_REQUEST_WAITING", error: depositRefusal };
+
+  if (await hasUnclearCommitment(ctx, app)) {
+    yield { code: "VEHICLE_COMMITMENT_AMBIGUOUS", error: new ConvexError(COMMITMENT_MESSAGES.ambiguousOwnership) };
+  }
 }
 
 type Approval = { app: Doc<"financeApplications">; actor: TenantAuthContext };
