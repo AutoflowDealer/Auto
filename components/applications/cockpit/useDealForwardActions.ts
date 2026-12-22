@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
@@ -20,6 +20,7 @@ export function useDealForwardActions({
   commandId,
   deal,
   preFinalizeForward,
+  preFinalizeForwardSkipped,
   costCurrency,
   economicsCurrencyCode,
   canConfirmFinanceDisbursement,
@@ -35,11 +36,14 @@ export function useDealForwardActions({
     | FunctionReturnType<typeof api.dealWorkspace.financedDealCockpit>
     | undefined;
   preFinalizeForward: PreFinalizeForward | undefined;
+  /** The status query is not asked, so `undefined` above is not a load in progress. */
+  preFinalizeForwardSkipped: boolean;
   costCurrency?: string;
   economicsCurrencyCode: string;
   canConfirmFinanceDisbursement: boolean;
   canViewFinance: boolean;
-  unwindBars: boolean;
+  /** `undefined` while the unwind status is being read. */
+  unwindBars: boolean | undefined;
   formatEconomics: (minor: number) => string;
   t: (key: string) => string;
 }>) {
@@ -55,10 +59,18 @@ export function useDealForwardActions({
 
   const [recordingForward, setRecordingForward] = useState(false);
   const [forwardSubmitting, setForwardSubmitting] = useState(false);
-  const [forwardCorrection, setForwardCorrection] =
-    useState<ForwardCorrectionKind | null>(null);
-  const [forwardCorrectionSubmitting, setForwardCorrectionSubmitting] =
-    useState(false);
+  // SCRUM-974: the correction acts on the payment captured when the dialog OPENED, never on the one on screen at submit.
+  const [correctionTarget, setCorrectionTarget] = useState<{
+    applicationId: Id<"financeApplications">;
+    kind: ForwardCorrectionKind;
+    forwardId: Id<"financeCompanyForwards">;
+  } | null>(null);
+  // Another deal drops the capture, so coming back never reopens it.
+  if (correctionTarget && correctionTarget.applicationId !== applicationId) setCorrectionTarget(null);
+  // The capture whose request is in flight. A deal switch drops it, and only its own answer clears it.
+  const [correctionInFlight, setCorrectionInFlight] = useState<typeof correctionTarget>(null);
+  if (correctionInFlight && correctionInFlight.applicationId !== applicationId) setCorrectionInFlight(null);
+  const forwardCorrectionSubmitting = correctionInFlight !== null;
 
   const forwardBlocksTransfer =
     deal?.forward?.applies === true &&
@@ -103,21 +115,45 @@ export function useDealForwardActions({
       ? deal.forward.mayRecord === true
       : preFinalizeForward?.mayRecord === true;
 
-  async function correctForward(
-    forwardId: Id<"financeCompanyForwards"> | null,
-    transferConfirmed: boolean | undefined,
-    reason: string,
-  ): Promise<void> {
-    const kind = forwardCorrection;
-    if (!forwardId || !kind) return;
-    // A VOID dialog opened before the transfer was confirmed must not submit after it. A set-off is left to the
-    // server's own refusal: this notice would tell the operator to report it returned, which a set-off never is.
-    if (kind === "VOID" && transferConfirmed === true && !onBooksIsSetOff) {
-      toast.error(t("ForwardVoidAfterTransfer"));
-      setForwardCorrection(null);
-      return;
-    }
-    setForwardCorrectionSubmitting(true);
+  const correctionAvailable =
+    mayCorrectForward &&
+    !!forwardCorrectionTargetId &&
+    unwindBars === false &&
+    // A set-off after the transfer can neither be voided (the receipt is confirmed) nor reported returned.
+    !(onBooksIsSetOff && deal?.forward?.transferConfirmed === true);
+  // A VOID opened before the transfer was confirmed must not stay after it. A confirmed set-off is not
+  // `correctionAvailable`, so it takes the general notice: it is never "reported returned".
+  const voidOvertaken = correctionTarget?.kind === "VOID" && deal?.forward?.transferConfirmed === true;
+  // A frozen plan answers from the cockpit; before the close the pre-finalize status does. Loading is not a change;
+  // a skipped status is read, and says nothing is correctable.
+  const preFinalizeRead = preFinalizeForward !== undefined || preFinalizeForwardSkipped;
+  const correctionInputsRead = !!deal && unwindBars !== undefined && (deal.forward?.planV2 === true || preFinalizeRead);
+
+  // SCRUM-974: the payment under an open correction dialog moved. Close and say so; the operator reopens and reviews.
+  useEffect(() => {
+    if (correctionTarget?.applicationId !== applicationId || forwardCorrectionSubmitting) return;
+    if (!correctionInputsRead) return;
+    const sameTarget = correctionAvailable && forwardCorrectionTargetId === correctionTarget.forwardId;
+    if (sameTarget && !voidOvertaken) return;
+    setCorrectionTarget(null);
+    toast.error(t(sameTarget ? "ForwardVoidAfterTransfer" : "DealDialogTargetChanged"));
+  }, [
+    applicationId,
+    correctionAvailable,
+    correctionInputsRead,
+    correctionTarget,
+    forwardCorrectionSubmitting,
+    forwardCorrectionTargetId,
+    t,
+    voidOvertaken,
+  ]);
+
+  async function correctForward(reason: string): Promise<void> {
+    if (!correctionTarget) return;
+    const { kind, forwardId } = correctionTarget;
+    const closeThis = () =>
+      setCorrectionTarget((current) => (current === correctionTarget ? null : current));
+    setCorrectionInFlight(correctionTarget);
     const intent = `forward-correction:${kind}:${applicationId}:${forwardId}:${reason}`;
     try {
       if (kind === "VOID") {
@@ -139,12 +175,12 @@ export function useDealForwardActions({
       }
       commandId.retire(intent);
       toast.success(t("ForwardCorrectionSuccess"));
-      setForwardCorrection(null);
+      closeThis();
     } catch (error) {
       if (isConvexError(error)) commandId.retire(intent);
       toast.error(getLocalizedErrorMessage(error, t));
     } finally {
-      setForwardCorrectionSubmitting(false);
+      setCorrectionInFlight((current) => (current === correctionTarget ? null : current));
     }
   }
 
@@ -212,26 +248,22 @@ export function useDealForwardActions({
           bankOptions: forwardBankOptions,
         }
       : undefined,
-    correction:
-      mayCorrectForward &&
-      forwardCorrectionTargetId &&
-      !unwindBars &&
-      // A set-off after the transfer can neither be voided (the receipt is confirmed) nor reported returned.
-      !(onBooksIsSetOff && deal?.forward?.transferConfirmed === true)
-        ? {
-            canVoid: deal?.forward?.transferConfirmed !== true,
-            setOff: onBooksIsSetOff,
-            open: forwardCorrection,
-            submitting: forwardCorrectionSubmitting,
-            onOpen: setForwardCorrection,
-            onClose: () => setForwardCorrection(null),
-            onConfirm: (reason: string) =>
-              correctForward(
-                forwardCorrectionTargetId,
-                deal?.forward?.transferConfirmed,
-                reason,
-              ),
-          }
-        : undefined,
+    // An open dialog stays mounted while its inputs reload, so the typed reason survives.
+    correction: correctionAvailable || correctionTarget?.applicationId === applicationId
+      ? {
+          canVoid: deal?.forward?.transferConfirmed !== true,
+          setOff: onBooksIsSetOff,
+          open: correctionTarget?.applicationId === applicationId ? correctionTarget.kind : null,
+          submitting: forwardCorrectionSubmitting,
+          onOpen: (kind: ForwardCorrectionKind) => {
+            if (!forwardCorrectionTargetId) return;
+            setCorrectionTarget({ applicationId, kind, forwardId: forwardCorrectionTargetId });
+          },
+          onClose: () => {
+            if (!forwardCorrectionSubmitting) setCorrectionTarget(null);
+          },
+          onConfirm: correctForward,
+        }
+      : undefined,
   };
 }

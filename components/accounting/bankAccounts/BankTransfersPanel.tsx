@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -20,6 +20,7 @@ import type { BankAccountSummary } from "./types";
 type Transfer = NonNullable<FunctionReturnType<typeof api.bankTransfers.recent>>["transfers"][number];
 type Account = Pick<BankAccountSummary, "_id" | "name" | "currency" | "isActive">;
 
+const SECTION_ID = "bank-transfers";
 const CASH = "cash";
 const selectClass = "h-10 w-full rounded-md border bg-background px-3 text-sm";
 
@@ -205,13 +206,19 @@ export function BankTransfersPanel({ orgId, accounts, canManageFinance }: {
   const [cursors, setCursors] = useState<string[]>([]);
   const history = useQuery(api.bankTransfers.recent, { orgId, cursor: cursors.at(-1) });
   const [reversing, setReversing] = useState<Transfer | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  // A link to #bank-transfers arrives before the bank accounts load and this
+  // section exists, so the browser finds nothing to scroll to. Do it on arrival.
+  useEffect(() => {
+    if (window.location.hash === `#${SECTION_ID}`) panel.current?.scrollIntoView?.({ block: "start" });
+  }, []);
   const cash = t("DashboardCashOnHand");
   const nextCursor = history?.nextCursor;
   const ledgerDate = new Intl.DateTimeFormat(locale === "ar" ? "ar-u-nu-latn" : "en-GB", {
     timeZone: "UTC", day: "numeric", month: "short", year: "numeric",
   });
   return (
-    <section id="bank-transfers" className="space-y-3 rounded-md border p-4">
+    <section ref={panel} id={SECTION_ID} className="scroll-mt-4 space-y-3 rounded-md border p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-base font-semibold">{t("BankTransfers")}</h3>
         {canManageFinance && <RecordTransferDialog orgId={orgId} accounts={accounts.filter(account => account.isActive)} />}

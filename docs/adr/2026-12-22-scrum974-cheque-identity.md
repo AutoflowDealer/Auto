@@ -1,0 +1,78 @@
+# SCRUM-974 (+520, 518, 823): a cheque action applies only to what the operator reviewed
+
+Status: accepted after a design attack. PR A (screens) built; B to D pending. Risk: CRITICAL (reverses a receipt).
+
+## Invariant
+
+An action on a cheque applies only to the exact cheque, in the exact state, that the operator reviewed. If either changed it is refused with a clear message and nothing is recorded. A deleted cheque accepts no action. An exact retry (same key, same arguments) returns the first success and never acts twice.
+
+## Findings (reproduced in convex-test / jsdom on 6c6df0f9c; backend failing tests are kept for PR B on claude/scrum974-cheque-identity)
+
+- Screen reads the target at submit, not at open: cheque return (`useDealDisbursementActions.ts`, 974), face attestation (`useExpectedPaymentActions.ts`), forward void / report-returned (`useDealForwardActions.ts`).
+- `confirmDisbursement` names no cheque (520). `correctExpectedPayment` has the same shape.
+- No `isDeleted` refusal: `returnCheque` (518), `replaceCheque` (823), `returnClearedCheque` (no ticket).
+- No production writer soft-deletes a cheque today (searched `isDeleted: true` under `convex/`), so the deleted cases guard data repairs and future writers.
+
+## Impact map
+
+| Area | Answer |
+|---|---|
+| Writers of `postDatedCheques` | register, deposit, clear (two callers), return, replace, cleared return, finance return, face attest, correct expected payment, cancellation teardown, confirm version stamp. None moves an existing row back to HELD. |
+| Readers | collections list, sale-invoice cheque list, cockpit projection, reminders, upcoming report, lineage audit, receivable-cancel guard. |
+| Old rows | No schema change, no migration. Absent `isDeleted` means live. |
+| State transitions | Unchanged; only new refusals. |
+| Reversal | Finance return and cleared return keep their chain checks; no new reversal. |
+| Idempotency | Comparison runs inside the idempotent body, so a replay returns before it. Expected fields join the fingerprint only when sent, so old keys still match. |
+| Permissions / tenancy | Unchanged. The comparison follows the existing org-ownership check, so foreign ids disclose nothing. |
+| Ledger | No new posting. Refusals precede the first write. |
+| Audit trail | A refusal records nothing. |
+| UI EN/AR | One new coded error `CHEQUE_CHANGED_SINCE_REVIEW`; deleted rows reuse `CHEQUE_NOT_FOUND`. Dialogs close with that message when the target moves. |
+| Reports | No change. |
+| Release | Backend first (below). |
+| E2E | Failing tests listed above; concurrency itself is not testable in convex-test. |
+
+**Receivable cancel stays as it is.** The guard in `collections/approvals.ts` keeps counting a deleted HELD/DEPOSITED cheque: an unresolved instrument blocks a write-off. After PR B such a row has no door, so it needs an audited repair. No writer can create one today.
+
+## Options
+
+**A. Compare the reviewed state: id, status, and the attested face (amount and currency, or "not attested") (chosen).** Status alone is not enough: attestation writes the face while the cheque stays HELD or DEPOSITED. Precedents: `expectedDisbursementVersion` (SCRUM-239), `expectedSettlementAmountMinor` (sourcingPayables), `forwardId` on forward doors. No revision counter is needed because the compared fields cannot change and change back: bank, number and date are written only at insert; no writer returns a row to HELD; the face has one post-insert writer (`domains/deal/expectedPayment.ts` `executeAttestChequeFace`), which refuses when `amountMinor` exists, and no writer clears it. A new editable field breaks this and needs a counter.
+
+**B. Revision counter on the cheque.** Covers any future edit. Every writer must bump it; a missed one passes silently. Old rows need "absent = 0". More surface for no present gain.
+
+**C. `updatedAt` as the token.** No schema change, but the confirm's version stamp does not touch it and a timestamp is a weak validator. Rejected.
+
+## Design and order
+
+- **PR A, screens only (no new backend arguments).** The cheque return, face attestation and forward void / report-returned dialogs capture their target at open, submit exactly that, and keep it with the retry key. A dialog closes itself only when loaded data shows its record moved (an unread deal, version, pre-finalize or unwind status is not a change), never while its request is in flight (Escape, outside click and Cancel do nothing then), and a deal switch drops the capture. One EN/AR notice, true whatever happened to earlier sends: the record changed, check the deal history before trying again. A server refusal inside a closing attest dialog is also shown as a toast. A request that never settles keeps its dialog until the page is reloaded: closing it would let the operator reopen under an outstanding command and read its success as someone else's change. The return target is the cheque id and disbursement version; the forward target is the payment id (a confirmed transfer also closes a void).
+- **PR B, backend.** Optional `expectedStatus` and expected face on deposit, clear, return, replace, attest; optional `expectedChequeId: id | null` plus state on confirm and correct (`null` = "I saw no cheque"). Correct cancels every HELD row, so it refuses when more than one live HELD cheque exists. Deleted refusals in return, replace and cleared return; coded `CHEQUE_CHANGED_SINCE_REVIEW`. Comparisons run inside the idempotent body so a replay returns first; new fields join the fingerprint only when sent. Tests assert the refusal code, a matching guarded success, and unchanged cheque, application, receivable, receipt, allocation, accounting-event, journal, idempotency and notification rows.
+- **PR C, screens send the fields**, frozen with the retry key (the clear dialog's frozen attempt holds them with the bank).
+- **PR D, the server requires them** for fresh calls, once the screens have been live long enough. Exact replays of older keys still succeed.
+
+Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceCheque` have no key: a retry after a lost response is refused and never acts twice. Mobile calls no cheque door; there is no direct cancel or delete door.
+
+## Rollout
+
+The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.
+
+## Follow-ups (not in this work; each read in the code at 6c6df0f9c)
+
+- Gates that refuse before the replay lookup: `collections/chequeClearing.ts:37-47`, `domains/deal/financeReceipt.ts:55-61` (deliberate, SCRUM-239), `collections/chequeClearedReturns.ts:33-35` (pilot, SCRUM-760).
+- Indirect commands pick the cheque at execution time: `domains/deal/cancellation.ts:165`, `dealUnwind.ts:716`; set-off approval compares only face and amount, `domains/deal/financeSetOff.ts:97-101,128`.
+- `collections/chequeReplacement.ts:136` inserts without the bank-and-number duplicate check of `collections/chequeLifecycle.ts:128-136`. Reachable today from the Replace dialog. **Next after this work.**
+- Linked rows without an org check: `collections/chequeLifecycle.ts:351-353`, `utils/fcCheque.ts:46-54`.
+- `collections/reminders.ts:362-366` does not recheck HELD at send; `collections/collectionReads.ts:419` counts deleted cheques.
+
+## Five ways this could still be wrong
+
+1. A screen sends the live status on retry, turning a replay into a key conflict.
+2. A caller omits the optional field and is silently unprotected.
+3. A dialog captures on render or on submit instead of on open, or reports its own success or a reload as a change.
+4. A later door or editable field skips the comparison; nothing enumerates cheque doors.
+5. The race between two commands rests on Convex serializability, which no local test exercises.
+
+## Practice followed
+
+- Check the reviewed state inside the write transaction (HTTP `If-Match`, RFC 9110 section 13.1.1; section cited, text not re-read this session).
+- Same key and same parameters replays the result; different parameters errors (https://docs.stripe.com/api/idempotent_requests).
+- A handler sees the render it came from; capture the target at open (https://react.dev/learn/state-as-a-snapshot).
+- Convex mutations are serializable, so compare-then-write in one mutation is atomic (https://docs.convex.dev/database/advanced/occ).

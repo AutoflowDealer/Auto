@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
+import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { getCodedErrorMessage, isConvexError } from "@/lib/errors";
 import { Input } from "@/components/ui/input";
@@ -51,7 +52,7 @@ export type FcChequePanelProps = {
   /** The deal is CLOSED, not disbursed, and no expected payment is on file. */
   needsReRegistration: boolean;
   t: (key: string) => string;
-  onAttest: (faceAmount: string, note: string) => Promise<void>;
+  onAttest: (chequeId: string, faceAmount: string, note: string) => Promise<void>;
   onCorrect: (reason: string) => Promise<void>;
   onRegister: () => void;
 };
@@ -99,6 +100,8 @@ export function FcChequePanel({
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // SCRUM-974: the face is typed for the cheque the dialog OPENED on, and is recorded on that one only.
+  const [attestTarget, setAttestTarget] = useState<string | null>(null);
 
   const canAttest =
     canManage &&
@@ -114,6 +117,17 @@ export function FcChequePanel({
     (canManage || canRegisterPayment) &&
     !needsAccountingReview &&
     needsReRegistration;
+  useEffect(() => {
+    if (dialog !== "attest" || submitting) return;
+    if (canAttest && unattestedChequeId === attestTarget) return;
+    // A server refusal shown inside the closing dialog must still reach the operator.
+    if (error) toast.error(error);
+    toast.error(t("DealDialogTargetChanged"));
+    setDialog(null);
+    setFace("");
+    setNote("");
+    setError(null);
+  }, [attestTarget, canAttest, dialog, error, submitting, t, unattestedChequeId]);
   const showNotice =
     needsAccountingReview ||
     chequeFaceUnrecorded ||
@@ -142,8 +156,8 @@ export function FcChequePanel({
     setSubmitting(true);
     setError(null);
     try {
-      if (dialog === "attest") await onAttest(face.trim(), note.trim());
-      else await onCorrect(reason.trim());
+      if (dialog !== "attest") await onCorrect(reason.trim());
+      else if (attestTarget) await onAttest(attestTarget, face.trim(), note.trim());
       close();
     } catch (caught) {
       setError(getCodedErrorMessage(caught, t) ?? refusalMessage(caught) ?? t("UnexpectedError"));
@@ -196,7 +210,10 @@ export function FcChequePanel({
           <Button
             size="sm"
             className={ACTION_SIZE}
-            onClick={() => setDialog("attest")}
+            onClick={() => {
+              setAttestTarget(unattestedChequeId);
+              setDialog("attest");
+            }}
           >
             {t("FcAttestChequeFace")}
           </Button>
@@ -218,7 +235,7 @@ export function FcChequePanel({
         )}
       </div>
 
-      <Dialog open={dialog !== null} onOpenChange={(open) => !open && close()}>
+      <Dialog open={dialog !== null} onOpenChange={(open) => !open && !submitting && close()}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -286,6 +303,7 @@ export function FcChequePanel({
               type="button"
               variant="outline"
               className="h-11 sm:h-9"
+              disabled={submitting}
               onClick={close}
             >
               {t("Cancel")}

@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Id } from "@/convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
+import { useNewSaleLink } from "@/components/sales/useNewSaleLink";
 import { SaleTrailDialog } from "@/components/sales/SaleTrailDialog";
 import { buildInitialDraftFromApproval } from "@/components/sales/wizard/approvalResume";
 
@@ -122,6 +123,7 @@ function SalesHomeContent() {
     const [wizardInitialDraft, setWizardInitialDraft] = useState<Partial<WizardData> | undefined>();
     const [wizardResumeDraft, setWizardResumeDraft] = useState<WizardDraft | undefined>();
     const [trailSaleId, setTrailSaleId] = useState<Id<"sales"> | null>(null);
+    const [openedFromLink, setOpenedFromLink] = useState(false);
 
     // Pre-fill from a lead's "Create Quote" action (see LeadDialog)
     const searchParams = useSearchParams();
@@ -210,7 +212,7 @@ function SalesHomeContent() {
         }
     }
 
-    function openFreshWizard(type: PaymentType) {
+    function openFreshWizard(type: PaymentType, fromLink = false) {
         setWizardInitialDraft(buildFreshWizardPrefill({
             hasPrefill,
             vehicleId: prefillVehicleId,
@@ -218,8 +220,21 @@ function SalesHomeContent() {
             sourceLikeVehicle,
         }));
         setWizardResumeDraft(undefined);
+        setOpenedFromLink(fromLink);
         setActiveWizard(type);
     }
+
+    // A switched-off type, or an unfinished sale of the other type that a new one
+    // would replace, leaves the person on this page to choose.
+    useNewSaleLink({
+        orgId: activeOrgId,
+        ready: orgSettings !== undefined && myWizardDraft !== undefined && !sourceLikeVehicleLoading
+            && (!prefillCustomerId || prefillCustomer !== undefined),
+        open: (type) => {
+            const unfinishedOther = !!myWizardDraft && myWizardDraft.currentStep > 1 && myWizardDraft.paymentType !== type;
+            if (enabledPaymentTypes.includes(type) && !unfinishedOther) openFreshWizard(type, true);
+        },
+    });
 
     function resumeFromApproval(approval: NonNullable<typeof myPendingApprovals>[0]) {
         if (!approval.wizardSnapshot) return;
@@ -246,10 +261,11 @@ function SalesHomeContent() {
         return (
                 <SalesWizard
                     paymentType={activeWizard}
-                    onClose={() => { setActiveWizard(null); setWizardInitialDraft(undefined); setWizardResumeDraft(undefined); }}
+                    onClose={() => { setActiveWizard(null); setOpenedFromLink(false); setWizardInitialDraft(undefined); setWizardResumeDraft(undefined); }}
                     initialDraft={wizardInitialDraft}
                     resumeDraft={wizardResumeDraft}
                     initialCustomer={wizardInitialDraft ? prefillCustomer : undefined}
+                    saveOnOpen={!openedFromLink}
                 />
         );
     }

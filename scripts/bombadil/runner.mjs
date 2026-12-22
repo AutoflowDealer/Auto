@@ -100,7 +100,7 @@ export const realDeps = {
 const DEFAULT_OUT_DIR = "test-results/bombadil";
 
 /** A CANNOT_RUN result whose only problem is `reason`. */
-function cannotRun(reason) {
+export function cannotRun(reason) {
   return {
     verdict: "CANNOT_RUN",
     reason,
@@ -181,7 +181,7 @@ function exploreEntry(deps, ctx, entry, seconds) {
 }
 
 /** Writes verdict.json and prints it; the exit code is 0 only for PASS. */
-function finish(deps, outDir, result) {
+export function finish(deps, outDir, result) {
   deps.mkdir(outDir);
   deps.write(
     path.join(outDir, "verdict.json"),
