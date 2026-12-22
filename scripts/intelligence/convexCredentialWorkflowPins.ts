@@ -89,9 +89,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // SCRUM-1131 (owner-approved): the four trusted Clerk JWT resolver steps gain CLERK_SECRET_KEY and
     // E2E_LOGIN_USER in their own env (never job env or GITHUB_ENV) so a key rotation can be resolved.
     // SCRUM-1197: the swarm evidence upload excludes zip archives under its own folder. Nothing else changed.
-    // SCRUM-1151: each staging job checks out the tested merge's base, when the controller contains it,
-    // for the dependency comparison only. No trigger, grant or credential step changed.
-    "4389116231d9a13a0e78772659b7aed0a142e65dde7d79c5b135414f4bef7752",
+    // SCRUM-1151: the plan job reads the dependency blob ids of an already contained merge base with a
+    // trusted script and the staging steps receive them as a value. No trigger, grant or credential step changed.
+    "12fb066894f235c22ed318ca79f5a544444212ee07d5084abc6f4d9450e2d822",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales

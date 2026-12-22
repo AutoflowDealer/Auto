@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   writeFileSync,
@@ -30,9 +34,10 @@ import { fileURLToPath } from "node:url";
  *   TRUSTED's copy, and a PR that changes one is refused: its lockfile would
  *   decide which code runs beside the key, and a tsconfig's `paths` can point
  *   the bundler anywhere, so no other tsconfig or jsconfig is staged. The
- *   candidate's copy must be byte-identical to TRUSTED's, or to that of BASE
- *   (the tested merge's base, already contained in TRUSTED) when main has moved
- *   the file since;
+ *   candidate's copy must be byte-identical to TRUSTED's, or, when main has
+ *   moved the file since, be the blob the tested merge's base holds for it
+ *   (BASE_DEPENDENCIES, named by baseDependencyEntries.mjs only for a base that
+ *   TRUSTED already contains);
  * - symlinks, hard links and special files are refused (a link is how a file
  *   outside the stage gets read into the bundle), as are `.wasm` files (the
  *   Convex bundler loads them as raw bytes) and nested `package.json` files
@@ -71,32 +76,63 @@ function sha256(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
-/** True when the candidate kept the file exactly as the tested merge's base has it. */
-function keptFromBase(candidateBytes, baseRoot, name) {
-  if (!baseRoot) return false;
-  const basePath = path.join(baseRoot, name);
-  return existsSync(basePath) && lstatSync(basePath).isFile() && candidateBytes.equals(readFileSync(basePath));
+const BLOB_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** The blob ids of the tested merge's base, by path. Anything not exactly that shape gives none. */
+function parseBaseDependencies(text) {
+  let value;
+  try {
+    value = JSON.parse(text || "{}");
+  } catch {
+    return new Map();
+  }
+  const entries = value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+  const valid = entries.every(([name, id]) => DEPENDENCY_SURFACE.includes(name) && typeof id === "string" && BLOB_ID.test(id));
+  return new Map(valid ? entries : []);
 }
 
-function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, baseRoot) {
+/** The id git gives these bytes as a blob, in the object format the expected id is written in. */
+function blobId(bytes, expected) {
+  const algorithm = expected.length === 40 ? "sha1" : "sha256";
+  return createHash(algorithm).update("blob " + bytes.length + "\0").update(bytes).digest("hex");
+}
+
+/**
+ * The bytes of a regular file, opened once and checked on that handle: null when there is no such
+ * file, undefined when it is something else. A link is not followed where the platform can say so.
+ */
+function readRegularFile(file) {
+  let handle;
+  try {
+    handle = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    if (error.code === "ELOOP") return undefined;
+    throw error;
+  }
+  try {
+    return fstatSync(handle).isFile() ? readFileSync(handle) : undefined;
+  } finally {
+    closeSync(handle);
+  }
+}
+
+function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, base) {
   for (const name of DEPENDENCY_SURFACE) {
-    const candidatePath = path.join(candidateRoot, name);
-    const trustedPath = path.join(trustedRoot, name);
-    const candidateExists = existsSync(candidatePath);
-    const trustedExists = existsSync(trustedPath);
-    if (candidateExists !== trustedExists) {
+    const candidate = readRegularFile(path.join(candidateRoot, name));
+    const trusted = readRegularFile(path.join(trustedRoot, name));
+    if ((candidate === null) !== (trusted === null)) {
       throw new StageRefusal(
-        "Candidate " + (candidateExists ? "adds" : "removes") + " " + name +
+        "Candidate " + (candidate === null ? "removes" : "adds") + " " + name +
           "; the trusted lane deploys only with trusted dependencies.",
       );
     }
-    if (!candidateExists) continue;
-    const candidateStat = lstatSync(candidatePath);
-    if (!candidateStat.isFile()) {
+    if (candidate === null) continue;
+    if (candidate === undefined) {
       throw new StageRefusal("Candidate " + name + " is not a regular file.");
     }
-    const bytes = readFileSync(candidatePath);
-    if (!bytes.equals(readFileSync(trustedPath)) && !keptFromBase(bytes, baseRoot, name)) {
+    const keptFromBase = base.has(name) && blobId(candidate, base.get(name)) === base.get(name);
+    if (!trusted?.equals(candidate) && !keptFromBase) {
       throw new StageRefusal(
         "Candidate changes " + name +
           "; the trusted lane deploys only with trusted dependencies.",
@@ -104,7 +140,6 @@ function assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, baseRoot) 
     }
   }
 }
-
 function collectFiles(candidateRoot, relativeDir, files) {
   const absoluteDir = path.join(candidateRoot, relativeDir);
   const entries = readdirSync(absoluteDir, { withFileTypes: true }).sort((a, b) =>
@@ -150,10 +185,10 @@ function collectFiles(candidateRoot, relativeDir, files) {
 }
 
 /**
- * @param {{ candidateRoot: string, trustedRoot: string, baseRoot?: string, stageRoot: string, testedSha?: string }} options
+ * @param {{ candidateRoot: string, trustedRoot: string, baseDependencies?: string, stageRoot: string, testedSha?: string }} options
  * @returns {{ version: 1, testedSha: string | null, files: Array<{ path: string, sha256: string, bytes: number }> }}
  */
-export function stageCandidateBackend({ candidateRoot, trustedRoot, baseRoot, stageRoot, testedSha }) {
+export function stageCandidateBackend({ candidateRoot, trustedRoot, baseDependencies, stageRoot, testedSha }) {
   for (const [label, value] of [
     ["CANDIDATE_ROOT", candidateRoot],
     ["TRUSTED_ROOT", trustedRoot],
@@ -163,14 +198,11 @@ export function stageCandidateBackend({ candidateRoot, trustedRoot, baseRoot, st
       throw new StageRefusal(label + " must be an absolute path.");
     }
   }
-  if (baseRoot && !path.isAbsolute(baseRoot)) {
-    throw new StageRefusal("BASE_ROOT must be an absolute path.");
-  }
   if (existsSync(stageRoot) && readdirSync(stageRoot).length > 0) {
     throw new StageRefusal("STAGE_ROOT must be empty; refusing to mix stages.");
   }
 
-  assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, baseRoot);
+  assertDependencySurfaceUnchanged(candidateRoot, trustedRoot, parseBaseDependencies(baseDependencies));
 
   const files = [];
   for (const directory of STAGED_DIRECTORIES) {
@@ -225,7 +257,7 @@ export function runStageCli(env, stdout, stderr) {
     const manifest = stageCandidateBackend({
       candidateRoot: env.CANDIDATE_ROOT ?? "",
       trustedRoot: env.TRUSTED_ROOT ?? "",
-      baseRoot: env.BASE_ROOT,
+      baseDependencies: env.BASE_DEPENDENCIES,
       stageRoot: env.STAGE_ROOT ?? "",
       testedSha: env.TESTED_SHA,
     });
