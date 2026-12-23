@@ -12,6 +12,7 @@ import {
   type FinancialSummaryData,
   type VehicleCostBasisData,
 } from "./DealFinancialOverview";
+import { Amount } from "./SectionRows";
 
 const tEn = (key: string) => (salesEn as Record<string, string>)[key] ?? key;
 const tAr = (key: string) => (salesAr as Record<string, string>)[key] ?? key;
@@ -242,7 +243,13 @@ describe("DealFinancialOverview", () => {
     expect(within(screen.getByTestId("overview-known-committed")).getByText("1,800 JOD")).toBeTruthy();
   });
 
-  test("renders in Arabic with LTR-isolated figures", () => {
+  test("a loss in an Arabic currency keeps its minus with its digits", () => {
+    const { container } = render(<div dir="rtl"><Amount>-1,500 د.أ</Amount></div>);
+    expect(container.textContent).toBe("-1,500 د.أ");
+    expect(screen.getByText("-1,500").getAttribute("dir")).toBe("ltr");
+  });
+
+  test("renders in Arabic with isolated figures", () => {
     render(
       <div dir="rtl">
         <DealFinancialOverview summary={summary} money={money} t={tAr} />
@@ -252,7 +259,6 @@ describe("DealFinancialOverview", () => {
     expect(screen.getByText(salesAr.OverviewDealerPaidTotal)).toBeTruthy();
     const figure = within(screen.getByTestId("overview-dealer-paid")).getByText("2,050 JOD");
     expect(figure.tagName).toBe("BDI");
-    expect(figure.getAttribute("dir")).toBe("ltr");
   });
 
   test("a null is its reason, never a zero", () => {

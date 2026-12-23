@@ -219,7 +219,7 @@ export function DealDocumentsPanel({
                     {/* Wraps rather than truncates: a document name is what the
                         operator matches against a physical paper, and its tail
                         is often the distinguishing part. */}
-                    <bdi className="block break-words">{doc.ruleName}</bdi>
+                    <span className="block break-words"><bdi>{doc.ruleName}</bdi></span>
                     <span className={rowNote}>{statusLabel(doc.status)}</span>
                   </div>
                   {/* Shrinkable and wrapping: a reset row can carry View,
@@ -286,7 +286,7 @@ export function DealDocumentsPanel({
                     <div className="min-w-0 flex-1">
                       {/* Muted, never italic: Arabic has no true italic, and a
                           synthetic slant breaks its joins. */}
-                      <bdi className="block break-words text-muted-foreground">{name}</bdi>
+                      <span className="block break-words text-muted-foreground"><bdi>{name}</bdi></span>
                       <span className={rowNote}>
                         {statusLabel(doc.status)}
                         {doc.uploadedLabel && (

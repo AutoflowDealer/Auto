@@ -17,14 +17,16 @@ export const groupHeading = "font-bold";
 /** Laid over the app's own <Button variant="outline">. */
 export const rowButton = cn(outlineButton, "h-auto w-fit whitespace-normal text-base shadow-none");
 
-/** "9,000 د.أ": the number, then its currency in the page's direction. Only the number is isolated, so a minus stays on its left. */
+/**
+ * "9,000 د.أ": the number, then its currency, in the direction the currency is written in. Beside an Arabic currency a
+ * minus would jump to the far side of its digits, so a signed number is isolated on its own.
+ */
 export function Amount({ children }: Readonly<{ children: string }>) {
-  const gap = children.lastIndexOf(" ");
+  const gap = /^\d/.test(children) ? -1 : children.lastIndexOf(" ");
   return (
-    <span className="whitespace-nowrap tabular-nums">
-      <bdi dir="ltr">{gap === -1 ? children : children.slice(0, gap)}</bdi>
-      {gap !== -1 && children.slice(gap)}
-    </span>
+    <bdi className="whitespace-nowrap tabular-nums">
+      {gap === -1 ? children : <><bdi dir="ltr">{children.slice(0, gap)}</bdi>{children.slice(gap)}</>}
+    </bdi>
   );
 }
 
