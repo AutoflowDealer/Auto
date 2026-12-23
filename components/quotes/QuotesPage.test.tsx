@@ -512,6 +512,16 @@ describe("what is over", () => {
     expect(screen.getByText("trail of s7")).toBeTruthy();
   });
 
+  test("a sale that is open closes when the person may no longer see cars", () => {
+    state.search = "highlightId=n1";
+    state.answers["sales:resolveSaleHighlight"] = "s7";
+    const page = render(<SalesHomePage />);
+    expect(screen.getByText("trail of s7")).toBeTruthy();
+    state.permissions = ["view:sales", "view:customers"];
+    page.rerender(<SalesHomePage />);
+    expect(screen.queryByText("trail of s7")).toBeNull();
+  });
+
   test("a notification does not open a sale for a person who may not see cars", () => {
     state.permissions = ["view:sales", "view:customers"];
     state.search = "highlightId=n1";

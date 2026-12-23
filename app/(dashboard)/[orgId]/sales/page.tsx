@@ -199,7 +199,7 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
       </PageFrame>
       {dialog && <QuoteDialogs dialog={dialog} orgId={orgId} context={context} onClose={() => setDialog(null)} />}
       {question && <SaleQuestionDialog question={question} orgId={orgId} t={t} onClose={() => setQuestion(null)} />}
-      <SaleTrailDialog saleId={trail} open={!!trail} onOpenChange={(open) => !open && setTrail(null)} />
+      {access.vehicles && <SaleTrailDialog saleId={trail} open={!!trail} onOpenChange={(open) => !open && setTrail(null)} />}
       {paper.paper}
     </>
   );
