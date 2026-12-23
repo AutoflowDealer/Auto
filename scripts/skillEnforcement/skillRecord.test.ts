@@ -76,11 +76,19 @@ describe("buildRecord", () => {
     expect(names(join(typedCommand("simplify", "the hook looks for "), agentCall("a1", "m1", "Reuse: no findings.")))).toEqual([]);
   });
   test("an agent that a later request started is not a /simplify agent", () => {
-    const request = JSON.stringify({ type: "user", message: { role: "user", content: "Now look at something else." } });
     const agent = agentCall("a1", "m1", "Something else.");
-    expect(names(join(typedCommand("simplify"), request, agent))).toEqual([]);
-    expect(names(join(simplifyCall("s1"), request, agent))).toEqual([]);
+    for (const content of ["Now look at something else.", "<task>Now look at something else.</task>"]) {
+      const request = JSON.stringify({ type: "user", message: { role: "user", content } });
+      expect(names(join(typedCommand("simplify"), request, agent))).toEqual([]);
+      expect(names(join(simplifyCall("s1"), request, agent))).toEqual([]);
+    }
     expect(names(join(typedCommand("simplify"), typedCommand("other"), agent))).toEqual([]);
+  });
+  test("a record that the harness wrote is not a later request", () => {
+    const agent = agentCall("a1", "m1", "Reuse: no findings.");
+    for (const own of [{ isCompactSummary: true, message: { content: "This session is being continued." } }, { message: { content: "<system-reminder>x</system-reminder>" } }]) {
+      expect(names(join(simplifyCall("s1"), JSON.stringify({ type: "user", ...own }), agent))).toEqual(["simplify"]);
+    }
   });
   test("a skill text with anything but the harness's arguments after it does not count", () => {
     expect(names(skillRun("tdd", "c1", undefined, { body: `${BODY("tdd")}\n\n\nARGUMENTS: the diff` }))).toEqual(["tdd"]);
@@ -110,12 +118,12 @@ describe("redact", () => {
   });
   test.each(["ghp_abcdefghijklmnopqrstuvwxyz012345", "sk_live_abcdefghijklmnop1234", "prod:happy-otter-1|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "-----BEGIN RSA PRIVATE KEY-----",
     "preview:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "project:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==",
-    "happy-otter-1|0123456789abcdef0123456789abcdef0123456789abcdef", "re_AbCd1234_EfGh5678IjKl9012MnOp3456"])(
+    "happy-otter-1|0123456789abcdef0123456789abcdef0123456789abcdef", `|INSTANCE_SECRET|${"0a".repeat(32)}|`,"re_AbCd1234_EfGh5678IjKl9012MnOp3456"])(
     "a key-like string is refused (%#)",
     (text) => expect(secretIn(`see ${text}`)).toBe(true),
   );
   test.each(["task-notification and sk_something short", "grep convex|scripts/skillEnforcement/prSkillEvidence2", "a|b union: Alpha|SomeVeryLongTypeNameWithoutAnyDigitAtAll",
-    `|commit|${"0a".repeat(20)}|`, `|sha256|${"0a".repeat(32)}|`])(
+    `|commit|${"0a".repeat(20)}|`])(
     "ordinary text is not a key (%#)",
     (text) => expect(secretIn(text)).toBe(false),
   );

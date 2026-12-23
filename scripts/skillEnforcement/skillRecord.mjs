@@ -34,8 +34,8 @@ const SECRETS = [
   /\bre_[A-Za-z0-9]{6,}_?[A-Za-z0-9]{16,}/,
   // Convex: a deploy key names its deployment or team and project; a self-hosted admin key is "name|token".
   /\b(?:prod|dev|preview|project):[\w.-]+(?::[\w.-]+)*\|[\w+/=-]{20,}/,
-  // No "/", at least one digit and not a commit id or SHA-256, so that a path, a name or a table cell is not taken for a token.
-  /\b[\w-]{3,}\|(?!(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w+=/-]))(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
+  // No "/", at least one digit and not a commit id, so that a path, a name or a table cell is not taken for a token.
+  /\b[\w-]{3,}\|(?![0-9a-f]{40}(?![\w+=/-]))(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
 
@@ -125,10 +125,11 @@ function agentReport(records, results, id) {
   return foregroundReport(text) || null;
 }
 
-/** Someone's next message or typed command. The harness's own user records are meta, tool results, or start with another tag. */
+/** Someone's next message or typed command, not a user record that the harness wrote itself. */
 const isNextRequest = (record) => {
-  const text = record.type === "user" && !record.isMeta ? textOf(record.message?.content).trim() : "";
-  return text !== "" && !/^<(?!command-)/.test(text);
+  if (record.type !== "user" || record.isMeta || record.isCompactSummary) return false;
+  const text = textOf(record.message?.content).trim();
+  return text !== "" && !/^<(?:task-notification|system-reminder|local-command-)/.test(text);
 };
 
 /** The reports of the agents started first after /simplify, before any other skill or request; null unless every one answered. */
