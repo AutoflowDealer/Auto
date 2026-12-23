@@ -9,7 +9,7 @@ import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import {
   hasClearedLinkedCheque,
   latestReturnedAfterClearing,
-  liveChequeView,
+  cockpitCheque,
   hasSecondHeldCheque,
 } from "../../utils/fcCheque";
 import { projectDealVehicleProfile } from "../../utils/dealVehicleProfile";
@@ -176,8 +176,6 @@ export async function projectApplicationCockpit(
     /** SCRUM-808: the shareable per-organization number, absent until the deploy backfill reaches an older deal. */
     ...(app.dealNumber === undefined ? {} : { dealNumber: app.dealNumber }),
     applicationId: app._id,
-    /** SCRUM-974: the cheque a confirm or correct would act on, as the screen must send it back. */
-    fcCheque: { live: liveChequeView(linkedCheques, role) },
     /** The sale this became, once it has one. Absent before finalization. */
     saleId: app.finalizedSaleId ?? null,
     /**
@@ -484,11 +482,22 @@ export async function projectApplicationCockpit(
       })),
   };
 
+  // SCRUM-974: the cheque a command would act on, as the screen must send it back. What is offered is what the panel
+  // offers: neither action while a cleared, unconfirmed cheque waits for accounting review.
+  const reviewable = !base.chequeNeedsAccountingReview;
+  const deal = {
+    ...base,
+    fcCheque: cockpitCheque(linkedCheques, role, {
+      attestChequeId: reviewable && base.chequeFaceUnrecorded ? base.unattestedChequeId : null,
+      correct: reviewable && base.expectedPaymentCorrectable && base.chequePaymentRegistered,
+    }),
+  };
+
   if (!canSeeMoney)
-    return { ...base, money: null, firstPaymentCorrection: null };
+    return { ...deal, money: null, firstPaymentCorrection: null };
 
   return {
-    ...base,
+    ...deal,
     ...(await projectCockpitMoney(
       ctx,
       app,

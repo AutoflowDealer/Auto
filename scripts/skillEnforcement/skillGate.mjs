@@ -1,7 +1,8 @@
 /**
  * Claude Code PreToolUse hook. Blocks git commit / git push / PR creation
  * (and the GitHub MCP write tools) unless the skills the README table requires
- * for the files involved were invoked earlier in this session.
+ * for the files involved were invoked earlier in this session. A `git push` of
+ * code also needs a passing preflight record (pushPreflight.mjs).
  *
  * Reads the hook JSON on stdin. Evidence is the session transcript: a `Skill`
  * tool call, or a typed /skill command. Deny = JSON permissionDecision on
@@ -18,6 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
+import { pushPreflightProblem, withoutComments } from "./pushPreflight.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 const UNKNOWN_BASE = { sensitive: ["(changed files unknown)"], gate: [], code: ["(unknown)"] };
@@ -98,11 +100,15 @@ function commandWord(segment) {
   return /^[a-z]+(?:\.exe)?$/i.test(word) ? word.replace(/\.exe$/i, "").toLowerCase() : "";
 }
 
-function isTextOnlySegment(text) {
+// The push rule reads more commands as text only: none of these runs a quoted argument.
+const PUSH_TEXT_COMMANDS = /^\s*(?:sed|gh|git\s+(?:log|show|grep))\s/;
+
+function isTextOnlySegment(text, alsoText) {
   // A leading VAR=value can redirect what the tool runs (EDITOR, GH_EDITOR, RIPGREP_CONFIG_PATH, GIT_SSH_COMMAND, ...).
   if (/^\s*\w+=/.test(text)) return false;
   const word = commandWord(text);
   const known =
+    alsoText?.test(text) ||
     TEXT_ONLY_COMMANDS.has(word) ||
     (word === "git" && /\bcommit\b/.test(text)) ||
     (word === "gh" && /^\s*gh\s+(?:pr|issue)\b/.test(text));
@@ -122,7 +128,7 @@ function isTextOnlySegment(text) {
  * executes (`"$(…)"`, backticks). `grep -rn "eval(" src`, `echo "git push"` and
  * `jira comment add "git push failed"` hold text; `pnpm exec sh -c '…'` holds code.
  */
-function blankQuotedText(command) {
+function blankQuotedText(command, alsoText) {
   const out = [...command];
   const spans = []; // [start, end) of each quote-aware segment
   let start = 0;
@@ -140,7 +146,7 @@ function blankQuotedText(command) {
   spans.push([start, command.length]);
   for (const [from, to] of spans) {
     const text = command.slice(from, to);
-    if (!isTextOnlySegment(text)) continue;
+    if (!isTextOnlySegment(text, alsoText)) continue;
     for (let i = from; i < to; i++) {
       const ch = command[i];
       if (ch !== '"' && ch !== "'") continue;
@@ -403,6 +409,8 @@ export function gitSteps(original) {
   const command = original.replace(/\\\r?\n/g, "");
   const steps = [];
   const scan = blankQuotedText(command);
+  // For the push rule only: braces would split `gh api repos/{owner}/{repo}` into segments.
+  const mentions = blankQuotedText(command.replace(/\{(\w+)\}/g, "_$1_"), PUSH_TEXT_COMMANDS);
   for (const found of scan.matchAll(GIT_STEP)) {
     if (isTextArgument(scan, found.index)) continue;
     // Options are read from the original text: a blanked `-C "my dir"` would lose its path.
@@ -420,6 +428,7 @@ export function gitSteps(original) {
       opaque: OPAQUE_REPO_OPTION.test(m[1]) || REPO_ENV.test(before) || cdAll.length > cdDirs.length,
       paths: args.paths,
       unknown: args.unknown,
+      ...(mentions[m.index] === " " && { mention: true }),
     });
   }
   if (/\bgh\s+pr\s+create\b/.test(command)) steps.push({ ...unknownStep("pr"), unknown: false });
@@ -511,9 +520,21 @@ export function stepsFor(input, exe = gitExecutable()) {
   return [];
 }
 
-export function decide(input, transcriptText, exe) {
+/** Why a `git push` in the command is refused, or null. A heredoc body is text, not a push. */
+function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
+  const command = String(ti.command ?? "");
+  const text = command.replace(HEREDOC, "$1");
+  // A comment's apostrophe would hide what follows it, and in a command with a comment nothing is taken for a mention.
+  const code = withoutComments(text);
+  const steps = gitSteps(code).map((s) => (code === text ? s : { ...s, mention: false }));
+  return pushPreflightProblem(command, steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
+}
+
+export function decide(input, transcriptText, exe = gitExecutable()) {
   const steps = stepsFor(input, exe);
-  if (steps.length === 0) return null;
+  // Only a shell command pushes local commits; the GitHub API tools do not.
+  const preflight = input.tool_name === "Bash" ? preflightProblem(input, exe) : null;
+  if (steps.length === 0) return preflight;
   const have = invokedSkills(transcriptText);
   const problems = [];
   for (const { step, files } of steps) {
@@ -522,12 +543,13 @@ export function decide(input, transcriptText, exe) {
       if (!have.has(skill)) problems.push(`  - ${skill} (${why}) before ${step}`);
     }
   }
-  if (problems.length === 0) return null;
+  if (problems.length === 0) return preflight;
   return [
     "Blocked by the skill gate (.claude/skills/README.md, scripts/skillEnforcement).",
     "Invoke these skills with the Skill tool in this session, apply them, then retry:",
     ...new Set(problems),
     "Money and permission fixes also need a red run of the new test before the fix. The PR check verifies the evidence section.",
+    ...(preflight ? ["", preflight] : []),
   ].join("\n");
 }
 

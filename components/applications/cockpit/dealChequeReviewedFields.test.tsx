@@ -7,7 +7,11 @@ import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useDealDisbursementActions } from "./useDealDisbursementActions";
 import { useExpectedPaymentActions } from "./useExpectedPaymentActions";
-import { FcChequePanel } from "./FcChequePanel";
+import { FcChequePanel, type FcChequePanelProps } from "./FcChequePanel";
+import { DealPreRailNotices } from "./DealPreRailNotices";
+import { settlementErrorMessages } from "@/lib/i18n/domains/sales/settlementErrors";
+import { FC_RETURN_MESSAGES } from "@/convex/utils/fcCheque";
+import { AppErrorCode } from "@/convex/utils/errors";
 import { DisbursementConfirmationDialog } from "../DisbursementConfirmationDialog";
 import type { LiveChequeView } from "@/convex/utils/fcCheque";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
@@ -185,6 +189,11 @@ describe("the confirmation dialog", () => {
     expect(shown()).toContain("DisbursementChequeFace DisbursementChequeFaceNotRecorded");
   });
 
+  test("shows the status of the cheque being confirmed", () => {
+    dialog(one({ status: "DEPOSITED" }));
+    expect(shown()).toContain("Status: CollectionLabel_DEPOSITED");
+  });
+
   test("shows no face line to a viewer who is not shown the face", () => {
     dialog(one({ face: "NOT_SHOWN" }));
     expect(shown()).not.toContain("DisbursementChequeFace");
@@ -211,7 +220,7 @@ describe("the confirmation dialog", () => {
 });
 
 describe("attest and correct from the cheque panel", () => {
-  function Harness({ live }: Readonly<{ live: LiveChequeView }>) {
+  function Harness({ live, attestTarget }: Readonly<{ live: LiveChequeView; attestTarget?: FcChequePanelProps["attestTarget"] }>) {
     const { cheque } = useExpectedPaymentActions({
       orgId: "org" as never, applicationId: "app" as never, chequeAllowed: true, trackRecorded: track, t,
     });
@@ -219,7 +228,7 @@ describe("attest and correct from the cheque panel", () => {
       <FcChequePanel
         canManage canRegisterPayment={false} needsCorrection={false} chequeFaceAttested={false}
         chequeFaceUnrecorded unattestedChequeId="cheque-A" expectedPaymentCorrectable chequePaymentRegistered
-        needsReRegistration={false} live={live} t={t}
+        needsReRegistration={false} live={live} attestTarget={attestTarget} t={t}
         onAttest={cheque.onAttest} onCorrect={cheque.onCorrect} onRegister={() => {}}
       />
     );
@@ -283,5 +292,94 @@ describe("attest and correct from the cheque panel", () => {
     await confirm();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(notices()).toEqual(["CHANGED_TEXT"]);
+  });
+
+  const target = (over: Partial<NonNullable<FcChequePanelProps["attestTarget"]>> = {}) => ({
+    id: "cheque-A" as never, status: "DEPOSITED" as const, bank: "Cairo Amman", chequeNumber: "000777",
+    face: null as NonNullable<FcChequePanelProps["attestTarget"]>["face"], ...over,
+  });
+  const shownCheque = () => screen.getByTestId("reviewed-cheque").textContent;
+  const attestSent = () => sentTo("applications:attestChequeFace").map(reviewedOf);
+
+  test("attest sends the target's own reviewed state, even while two cheques are live", async () => {
+    render(<Harness live={{ kind: "MANY" }} attestTarget={target()} />);
+    openAttest();
+    await confirm();
+    expect(attestSent()).toEqual([{ expectedStatus: "DEPOSITED", expectedFace: null }]);
+  });
+
+  test("attest sends no face for a target whose face was not shown", async () => {
+    render(<Harness live={{ kind: "MANY" }} attestTarget={target({ face: "NOT_SHOWN" })} />);
+    openAttest();
+    await confirm();
+    expect(attestSent()).toEqual([{ expectedStatus: "DEPOSITED" }]);
+  });
+
+  test("attest sends the target as it was when the window opened", async () => {
+    const view = render(<Harness live={{ kind: "MANY" }} attestTarget={target({ status: "HELD" })} />);
+    openAttest();
+    view.rerender(<Harness live={{ kind: "MANY" }} attestTarget={target({ status: "DEPOSITED" })} />);
+    expect(shownCheque()).toContain("CollectionLabel_HELD");
+    await confirm();
+    expect(attestSent()).toEqual([{ expectedStatus: "HELD", expectedFace: null }]);
+  });
+
+  test("the attest window shows the target's bank, number, status and face", () => {
+    render(<Harness live={{ kind: "MANY" }} attestTarget={target()} />);
+    openAttest();
+    for (const part of ["Cairo Amman", "000777", "CollectionLabel_DEPOSITED", "DisbursementChequeFaceNotRecorded"]) {
+      expect(shownCheque()).toContain(part);
+    }
+  });
+
+  test("the attest window of a server that serves no target shows the live cheque only when it is the one attested", () => {
+    const view = render(<Harness live={one({ face: null })} />);
+    openAttest();
+    expect(shownCheque()).toContain("004512");
+    view.unmount();
+    render(<Harness live={one({ id: "cheque-B" as never, face: null })} />);
+    openAttest();
+    expect(screen.queryByTestId("reviewed-cheque")).toBeNull();
+  });
+
+  test("the correct window shows the reviewed cheque, with no face line when the face is not shown", () => {
+    render(<Harness live={one({ face: "NOT_SHOWN" })} />);
+    openCorrect();
+    for (const part of ["Arab Bank", "004512", "CollectionLabel_HELD"]) expect(shownCheque()).toContain(part);
+    expect(shownCheque()).not.toContain("DisbursementChequeFace");
+  });
+
+  test("the correct window says there is no open cheque", () => {
+    render(<Harness live={{ kind: "NONE" }} />);
+    openCorrect();
+    expect(shownCheque()).toBe("NoOpenCheque");
+  });
+
+  test("the deal page hands the served target to the panel", async () => {
+    const deal = {
+      applicationId: "app", chequePaymentRegistered: true, chequeFaceUnrecorded: true, unattestedChequeId: "cheque-A",
+      expectedPaymentCorrectable: false, expectedPaymentReRegistrable: false,
+      fcCheque: { live: { kind: "MANY" }, attestTarget: target() },
+    };
+    const onAttest = vi.fn<FcChequePanelProps["onAttest"]>(async () => {});
+    render(
+      <DealPreRailNotices deal={deal as never} advice={undefined} orgId={"org" as never} canCorrectAdvice
+        canRegisterPayment={false} onRegisterCheque={() => {}} formatDepositAmount={String}
+        fcCheque={{ onAttest, onCorrect: async () => {} }} t={t} />,
+    );
+    openAttest();
+    await confirm();
+    expect(onAttest.mock.calls[0]?.[3]).toEqual({ expectedStatus: "DEPOSITED", expectedFace: null });
+  });
+});
+
+describe("the refusal of a command that reviewed nothing", () => {
+  test("has the server's English text and an Arabic one that says to reload and look again", () => {
+    expect(AppErrorCode.CHEQUE_REVIEW_REQUIRED).toBe("CHEQUE_REVIEW_REQUIRED");
+    const english = settlementErrorMessages.en.ServerError_CHEQUE_REVIEW_REQUIRED;
+    const arabic = settlementErrorMessages.ar.ServerError_CHEQUE_REVIEW_REQUIRED;
+    expect(english).toBe("This page is out of date. Nothing has been changed. Reload the page and review the cheque again.");
+    expect(english).toBe(FC_RETURN_MESSAGES.CHEQUE_REVIEW_REQUIRED);
+    expect(arabic).toBe("هذه الصفحة قديمة. لم يتغيّر شيء. أعد تحميل الصفحة وراجع الشيك من جديد.");
   });
 });
