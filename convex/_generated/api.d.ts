@@ -334,6 +334,7 @@ import type * as prepaidExpenses from "../prepaidExpenses.js";
 import type * as purgeTestRecords from "../purgeTestRecords.js";
 import type * as pushSend from "../pushSend.js";
 import type * as pushSubscriptions from "../pushSubscriptions.js";
+import type * as quoteBoard from "../quoteBoard.js";
 import type * as quotes from "../quotes.js";
 import type * as rateLimit from "../rateLimit.js";
 import type * as receiptEvidenceBackfill from "../receiptEvidenceBackfill.js";
@@ -673,6 +674,7 @@ import type * as utils_quoteDepositPosting from "../utils/quoteDepositPosting.js
 import type * as utils_quoteDepositSettledAway from "../utils/quoteDepositSettledAway.js";
 import type * as utils_quoteEconomicsAnchor from "../utils/quoteEconomicsAnchor.js";
 import type * as utils_quoteIntakeRefusals from "../utils/quoteIntakeRefusals.js";
+import type * as utils_quoteStep from "../utils/quoteStep.js";
 import type * as utils_quotedCommercialDeal from "../utils/quotedCommercialDeal.js";
 import type * as utils_receiptVoidEligibility from "../utils/receiptVoidEligibility.js";
 import type * as utils_receiptVoidMessages from "../utils/receiptVoidMessages.js";
@@ -1144,6 +1146,7 @@ declare const fullApi: ApiFromModules<{
   purgeTestRecords: typeof purgeTestRecords;
   pushSend: typeof pushSend;
   pushSubscriptions: typeof pushSubscriptions;
+  quoteBoard: typeof quoteBoard;
   quotes: typeof quotes;
   rateLimit: typeof rateLimit;
   receiptEvidenceBackfill: typeof receiptEvidenceBackfill;
@@ -1483,6 +1486,7 @@ declare const fullApi: ApiFromModules<{
   "utils/quoteDepositSettledAway": typeof utils_quoteDepositSettledAway;
   "utils/quoteEconomicsAnchor": typeof utils_quoteEconomicsAnchor;
   "utils/quoteIntakeRefusals": typeof utils_quoteIntakeRefusals;
+  "utils/quoteStep": typeof utils_quoteStep;
   "utils/quotedCommercialDeal": typeof utils_quotedCommercialDeal;
   "utils/receiptVoidEligibility": typeof utils_receiptVoidEligibility;
   "utils/receiptVoidMessages": typeof utils_receiptVoidMessages;

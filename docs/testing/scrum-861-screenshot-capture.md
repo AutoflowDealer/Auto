@@ -256,3 +256,13 @@ on the integrated PR head remain **UNAVAILABLE** until ordinary CI runs. Do not
 dispatch either Playwright workflow manually. This report does not close
 SCRUM-861's causal investigation, certify pilot readiness, or supply independent
 review seats. The coordinator owns Jira updates, final review, commit and PR.
+
+## 2026-12-23: two more static specs use the helper
+
+`opening-allocation.visual.spec.ts` and `refund-approval-queue.visual.spec.ts` now
+take their screenshot through `captureWithDiagnostics`. Both called
+`page.screenshot` directly and repeatedly failed CI with the exact empty-image
+error above, so neither had the bounded single recovery. Image paths, screenshot
+options and assertions are unchanged, and so are the helper and retry settings.
+Each capture writes its failure diagnostic to its own file, because the helper
+refuses to overwrite one.
