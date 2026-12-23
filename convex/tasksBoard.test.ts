@@ -320,3 +320,40 @@ describe("finished tasks", () => {
     expect([done.rows.length, done.capped]).toEqual([100, false]);
   });
 });
+
+test("both board reads say which time zone they used", async () => {
+  const s = await seed();
+  const read = async () => {
+    const args = { orgId: s.a.orgId, asOf: AS_OF };
+    const summary = await s.alice.query(api.tasks.dueSummary, args);
+    const done = await s.alice.query(api.tasks.finished, args);
+    return [summary.timeZone, done.timeZone];
+  };
+  expect(await read()).toEqual(["Asia/Amman", "Asia/Amman"]);
+  await s.t.run((ctx) =>
+    ctx.db.insert("orgSettings", {
+      orgId: s.a.orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: [], timezone: "America/New_York",
+    })
+  );
+  expect(await read()).toEqual(["America/New_York", "America/New_York"]);
+});
+
+test("update saves a new priority both ways and leaves it alone when none is sent", async () => {
+  const s = await seed();
+  const taskId = await s.add({ priority: "LOW" });
+  const update = (fields: { priority?: "HIGH" | "LOW"; title?: string }) =>
+    s.alice.mutation(api.tasks.update, { orgId: s.a.orgId, taskId, ...fields });
+  const read = () =>
+    s.t.run(async (ctx) => ({
+      priority: (await ctx.db.get(taskId))?.priority,
+      history: (await ctx.db.query("taskHistory").collect()).map((entry) => entry.details),
+    }));
+
+  await update({ priority: "HIGH" });
+  expect(await read()).toEqual({ priority: "HIGH", history: ["Changed priority."] });
+  await update({ priority: "LOW" });
+  expect(await read()).toEqual({ priority: "LOW", history: ["Changed priority.", "Changed priority."] });
+  await update({ priority: "LOW" }); // nothing differs, so nothing is recorded
+  await update({ title: "Call again" });
+  expect(await read()).toEqual({ priority: "LOW", history: ["Changed priority.", "Changed priority.", "Changed title."] });
+});
