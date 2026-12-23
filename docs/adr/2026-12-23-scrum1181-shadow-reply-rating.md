@@ -1,0 +1,45 @@
+# A super admin reads and rates the lead agent's shadow replies
+
+Status: accepted for SCRUM-1181, under epic ruling 12 of SCRUM-1179 (shadow mode comes first). An ADR is required before a permission PR by SCRUM-760 c24361.
+
+## Context
+
+Shadow mode records the reply the lead agent would have sent. Live sending may start only after a week of shadow replies at one dealership with zero wrong availability or specification. Someone has to judge each reply and record a verdict.
+
+Judging whether a reply answers the message needs the customer's message. Today a super admin reads a dealership's messages only through an impersonation session (`convex/adminImpersonation.ts`): it needs a reason, lasts 30 minutes and is audited. The admin data browser covers customers and vehicles, but not the Instagram and Facebook message tables.
+
+## Invariant
+
+- Only a super admin can read or rate a shadow reply. The server checks this on every call.
+- The list never returns the customer's message, and it is not a new way to read one.
+- A returned customer name always belongs to the row's own organization. Otherwise the reply is listed without a name.
+- Rating changes the verdict and nothing else. It sends nothing, and it does not change the reply, the customer or any switch.
+- Only a recorded reply can be rated. A failed row has no reply to judge.
+
+## Decision
+
+| Operation | Who | What it does |
+|---|---|---|
+| Read a dealership's AI settings | super admin | Also returns the shadow switch, which reads as off when it was never set |
+| List shadow replies | super admin | One dealership, newest first, in pages. An optional filter shows only unrated replies or only one verdict |
+| Rate a shadow reply | super admin | Stores one verdict, who gave it and when. A new verdict replaces the old one, and each change is audited |
+
+There are three verdicts:
+
+- `correct`: the reply could have been sent.
+- `wrong_fact`: the reply states a wrong availability, specification or other fact. One of these blocks live sending.
+- `wrong_reply`: the facts are right, but the reply does not answer the message.
+
+Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text. That is enough to check facts against the vehicle record. To check a reply against the message, the rater opens the conversation through an impersonation session.
+
+## Alternatives
+
+- **Return the customer's message in the list.** Rejected. It would give super admins standing, unaudited access to customers' private messages, which the impersonation rule exists to prevent. It needs its own owner ruling.
+- **Let dealership staff rate.** Rejected for now. The agent is not yet a dealership feature, and a new permission would have to be added to every role.
+- **A free-text note with each verdict.** Rejected. A note could hold customer details, and the go-live decision needs only the verdict.
+
+## Consequences
+
+- Rating takes one more step when the message matters. If that proves too slow, the owner can rule on showing the message.
+- An empty `wrong_fact` list proves nothing by itself: the unrated list must be empty too.
+- The screen in `/admin` is a separate change. It can ship only after these functions are deployed.

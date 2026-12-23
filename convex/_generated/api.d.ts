@@ -213,6 +213,7 @@ import type * as domains_ai_leadAgent_leadReading from "../domains/ai/leadAgent/
 import type * as domains_ai_leadAgent_leadReadingPrompt from "../domains/ai/leadAgent/leadReadingPrompt.js";
 import type * as domains_ai_leadAgent_replySentences from "../domains/ai/leadAgent/replySentences.js";
 import type * as domains_ai_leadAgent_shadowJob from "../domains/ai/leadAgent/shadowJob.js";
+import type * as domains_ai_leadAgent_shadowRating from "../domains/ai/leadAgent/shadowRating.js";
 import type * as domains_ai_leadAgent_shadowTrigger from "../domains/ai/leadAgent/shadowTrigger.js";
 import type * as domains_ai_provider from "../domains/ai/provider.js";
 import type * as domains_ai_settings from "../domains/ai/settings.js";
@@ -1007,6 +1008,7 @@ declare const fullApi: ApiFromModules<{
   "domains/ai/leadAgent/leadReadingPrompt": typeof domains_ai_leadAgent_leadReadingPrompt;
   "domains/ai/leadAgent/replySentences": typeof domains_ai_leadAgent_replySentences;
   "domains/ai/leadAgent/shadowJob": typeof domains_ai_leadAgent_shadowJob;
+  "domains/ai/leadAgent/shadowRating": typeof domains_ai_leadAgent_shadowRating;
   "domains/ai/leadAgent/shadowTrigger": typeof domains_ai_leadAgent_shadowTrigger;
   "domains/ai/provider": typeof domains_ai_provider;
   "domains/ai/settings": typeof domains_ai_settings;
