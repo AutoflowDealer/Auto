@@ -142,6 +142,8 @@ export const cashSalesTables = {
         minor: v.number(),
         currency: v.string(),
         considerationMinor: v.optional(v.number()),
+        // SCRUM-1229: the approval excess inside `minor`, present only when above zero. It earns no commission.
+        approvalExcessMinor: v.optional(v.number()),
       })
     ),
     /**
