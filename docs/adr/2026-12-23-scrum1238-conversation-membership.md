@@ -15,8 +15,9 @@ Starting a conversation and the list of people to start one with follow the same
 
 ## Invariant
 
-A person reads, writes or changes anything in a conversation, or is notified of a message in it, only while they are
-a current member of the organization that owns it and are listed in the conversation.
+A person reads, writes or changes anything in a conversation only while they are a current member of the organization
+that owns it and are listed in the conversation. A message creates notifications only for people for whom both hold when
+the message is saved.
 
 | Caller | Result in all seven functions |
 |---|---|
@@ -35,5 +36,8 @@ No permission key is involved. Arguments and answers keep their shape, so the we
 
 Each call reads the organization, the caller's membership and the role: three more documents. `listMessages` passes that role
 on to the attached-record check instead of reading it again. A new message reads one membership for each other member.
+
+Membership is checked in the transaction that saves the message. The email, WhatsApp and push actions start after it and
+do not check again, as for every other notification type. SCRUM-1240 covers that check in the shared sender.
 
 During a support session, `requireTenantAuth` also writes its audit row for each mutation that takes a `conversationId`.
