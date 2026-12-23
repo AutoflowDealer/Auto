@@ -1,4 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
+import { isChangedSinceReview, reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -85,6 +86,7 @@ export function useDealDisbursementActions({
   // replacement cheque) just because a colleague returned the v1 cheque while it
   // stood open.
   const [confirmObservedVersion, setConfirmObservedVersion] = useState(1);
+  const [confirmCheque, setConfirmCheque] = useState<LiveChequeView>();
   // A ref mirror of the state above: an async confirm closes over the render it
   // was clicked in, so a late answer must compare against THIS, not its closure.
   const confirmObservedVersionRef = useRef(1);
@@ -101,11 +103,11 @@ export function useDealDisbursementActions({
   const observedDisbursementVersion = version ?? 1;
   // SCRUM-54: the physical bank a BANK_TRANSFER / CHEQUE receipt reached, named
   // by the operator on every open - never preselected, never carried over. The
-  // kept confirm key is bound to the bank it was minted for (like the version):
+  // kept confirm key is bound to its bank and reviewed cheque (like the version):
   // a different bank is a different command, and the server's already-confirmed
   // refusal keeps a changed bank from double-posting after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
-  const confirmDisbursementKeyBankRef = useRef("");
+  const confirmDisbursementKeyIntentRef = useRef("");
   const disbursementBankOptions = useQuery(
     api.applications.listDisbursementBankOptions,
     confirmingDisbursement && canConfirmFinanceDisbursement
@@ -116,6 +118,7 @@ export function useDealDisbursementActions({
     if (open) {
       setConfirmObservedVersion(observedDisbursementVersion);
       setDisbursementBankId("");
+      setConfirmCheque(deal?.fcCheque?.live);
     }
     setConfirmingDisbursement(open);
   };
@@ -280,7 +283,8 @@ export function useDealDisbursementActions({
   async function confirmFinanceReceipt(
     expectedDisbursementMinor: number | undefined,
   ) {
-    if (!expectedDisbursementMinor) return;
+    // SCRUM-974: a window opened on two cheques names neither, so it sends nothing.
+    if (!expectedDisbursementMinor || confirmCheque?.kind === "MANY") return;
     // The bank this request is for, fixed at click time. Absent
     // for CASH; a bank receipt cannot be sent without one.
     const bankAccountId =
@@ -319,18 +323,20 @@ export function useDealDisbursementActions({
       confirmDisbursementKeyRef.current !== null &&
       confirmDisbursementKeyVersionRef.current === observedVersion &&
       confirmUnknownOutcomeVersionRef.current === observedVersion;
+    const reviewed = reviewedLiveCheque(confirmCheque);
+    const intent = JSON.stringify([bankAccountId, reviewed]);
     setDisbursementSubmitting(true);
     const generation = confirmGenerationRef.current;
     const superseded = () => confirmGenerationRef.current !== generation;
     try {
       if (
         confirmDisbursementKeyVersionRef.current !== observedVersion ||
-        confirmDisbursementKeyBankRef.current !== bankAccountId
+        confirmDisbursementKeyIntentRef.current !== intent
       ) {
         confirmDisbursementKeyRef.current = null;
       }
       confirmDisbursementKeyVersionRef.current = observedVersion;
-      confirmDisbursementKeyBankRef.current = bankAccountId;
+      confirmDisbursementKeyIntentRef.current = intent;
       confirmDisbursementKeyRef.current ??= `confirm-disbursement:${crypto.randomUUID()}`;
       const disbursementKey = confirmDisbursementKeyRef.current;
       // Sent: until the server answers, the outcome is unknown here.
@@ -343,17 +349,15 @@ export function useDealDisbursementActions({
             disbursedAmountMinor: expectedDisbursementMinor,
             idempotencyKey: disbursementKey,
             // The version the dialog observed: the server refuses a
-            // confirm whose version it has since moved past. Sent ONLY
-            // above 1: the frontend deploys on merge but the Convex
-            // backend deploys by hand, and Convex rejects an undeclared
-            // argument, so a v1 confirm must look exactly like the old
-            // call. The server already refuses an omitted value at v2+.
+            // confirm whose version it has since moved past. Sent only
+            // above 1: the server already refuses an omitted value at v2+.
             ...(observedVersion > 1
               ? { expectedDisbursementVersion: observedVersion }
               : {}),
             ...(bankAccountId !== ""
               ? { bankAccountId: bankAccountId as Id<"bankAccounts"> }
               : {}),
+            ...reviewed,
           }),
         "DisbursementConfirmedSuccess",
         { reflectedWhen: financeDisbursementReflected },
@@ -392,7 +396,8 @@ export function useDealDisbursementActions({
         : undefined;
       const isStale = refusedCode === "FINANCE_CONFIRM_STALE_REQUEST";
       const current = confirmObservedVersionRef.current === observedVersion;
-      if (isStale && current) {
+      // SCRUM-974: a cheque that moved since review closes the dialog too, so that it is reviewed again.
+      if ((isStale || isChangedSinceReview(error)) && current) {
         confirmDisbursementKeyRef.current = null;
         // The dialog was prepared against a version that is gone:
         // reopening it observes the current one.
@@ -478,6 +483,7 @@ export function useDealDisbursementActions({
       confirming: confirmingDisbursement,
       submitting: disbursementSubmitting,
       bank,
+      cheque: confirmCheque,
       onOpenChange: setConfirmingDisbursementObserved,
     },
     supplier: {

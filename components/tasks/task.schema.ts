@@ -1,5 +1,4 @@
 import * as z from "zod";
-import { Doc } from "@/convex/_generated/dataModel";
 
 export const taskSchema = z.object({
   title: z.string().min(1, "Title is required"),
@@ -13,10 +12,3 @@ export const taskSchema = z.object({
   status: z.enum(["PENDING", "COMPLETED", "CANCELLED"]),
 });
 
-export type TaskFormValues = z.infer<typeof taskSchema>;
-
-export interface TaskDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  task?: Doc<"tasks"> | null;
-}

@@ -18,8 +18,8 @@ type Values = Readonly<Record<string, string | number>>;
 /** Each value goes in after the text is read for its marks, and stands apart from the text's direction. */
 function withValues(text: string, values: Values): ReactNode {
   return text.split(/(\{\w+\})/).map((piece, index) => {
-    const name = piece.slice(1, -1);
-    return piece.startsWith("{") && name in values ? <bdi key={index}>{values[name]}</bdi> : piece;
+    const name = /^\{(\w+)\}$/.exec(piece)?.[1];
+    return name !== undefined && Object.hasOwn(values, name) ? <bdi key={index}>{values[name]}</bdi> : piece;
   });
 }
 
