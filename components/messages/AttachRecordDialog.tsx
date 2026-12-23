@@ -21,6 +21,15 @@ const TEXTS = {
   deal: { kind: "TalkKindDeal", label: "TalkFindDeal", hint: "TalkFindDealHint" },
 } as const;
 
+/**
+ * What to call something chosen earlier. Its name was kept in this tab, so once this person may no longer
+ * see such records the name is not shown either.
+ */
+export function attachedName(t: (key: string) => string, kinds: readonly AttachKind[], { record, name }: Attached): string {
+  const kind = record.kind === "vehicle" || record.kind === "customer" ? record.kind : "deal";
+  return kinds.includes(kind) ? name : t("TalkAttachHidden");
+}
+
 /** What the server finds for these words. A deal is found by its number only. */
 function useFound(orgId: OrgId, kind: AttachKind, words: string): Found[] | undefined {
   const { t } = useLanguage();

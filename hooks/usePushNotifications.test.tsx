@@ -3,10 +3,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { usePushNotifications } from "./usePushNotifications";
 import type { Id } from "@/convex/_generated/dataModel";
 
-const server = vi.hoisted(() => ({ subscribe: async (): Promise<unknown> => null }));
+const server = vi.hoisted(() => ({
+  subscribe: async (): Promise<unknown> => "row1",
+  /** What the live list of this person's devices holds now. */
+  devices: undefined as { _id: string; enabled: boolean }[] | undefined,
+}));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    useQuery: () => server.devices,
     useMutation: (ref: never) => () =>
       getFunctionName(ref) === "pushSubscriptions:subscribe" ? server.subscribe() : Promise.resolve(null),
   };
@@ -17,7 +22,8 @@ const browser = { getSubscription: async (): Promise<unknown> => subscription, s
 const org = (id: string) => id as Id<"organizations">;
 
 beforeEach(() => {
-  server.subscribe = async () => null;
+  server.subscribe = async () => "row1";
+  server.devices = [{ _id: "row1", enabled: true }];
   browser.getSubscription = async () => subscription;
   vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "AAAA");
   vi.stubGlobal("PushManager", class {});
@@ -38,7 +44,7 @@ afterEach(() => {
 
 test("a device is on only once the server has it for this dealership", async () => {
   let accept = () => {};
-  server.subscribe = () => new Promise<void>((resolve) => { accept = resolve; });
+  server.subscribe = () => new Promise((resolve) => { accept = () => resolve("row1"); });
   const { result } = renderHook(() => usePushNotifications(org("o1")));
   await act(async () => {});
   expect(result.current.on).toBeUndefined();
@@ -50,9 +56,30 @@ test("a registration the server refused is a failed check, and checking again ca
   server.subscribe = async () => { throw new Error("refused"); };
   const { result } = renderHook(() => usePushNotifications(org("o1")));
   await waitFor(() => expect(result.current.on).toBe("failed"));
-  server.subscribe = async () => null;
+  server.subscribe = async () => "row1";
   act(() => result.current.retry());
   await waitFor(() => expect(result.current.on).toBe(true));
+});
+
+test.each([
+  ["taken off", [{ _id: "another", enabled: true }]],
+  ["turned off", [{ _id: "row1", enabled: false }]],
+])("a device whose registration was %s from another tab is not on any more", async (_how, devices) => {
+  const { result, rerender } = renderHook(() => usePushNotifications(org("o1")));
+  await waitFor(() => expect(result.current.on).toBe(true));
+  server.devices = devices;
+  rerender();
+  expect(result.current.on).toBe(false);
+});
+
+test("until the list of devices has arrived the answer is not known", async () => {
+  server.devices = undefined;
+  const { result, rerender } = renderHook(() => usePushNotifications(org("o1")));
+  await act(async () => {});
+  expect(result.current.on).toBeUndefined();
+  server.devices = [{ _id: "row1", enabled: true }];
+  rerender();
+  expect(result.current.on).toBe(true);
 });
 
 test("a lookup that fails, or a worker that never starts, does not check forever", async () => {

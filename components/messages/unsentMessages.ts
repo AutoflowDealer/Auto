@@ -24,7 +24,9 @@ let lastKey = 0;
 const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
 
 function changed() {
-  const waiting = [...shelves.values()].some((boxes) => Object.values(boxes).some((box) => box.outgoing.length > 0));
+  const waiting = [...shelves.values()].some((boxes) =>
+    Object.values(boxes).some(({ draft, outgoing }) => outgoing.length > 0 || draft.body.trim() !== ""),
+  );
   if (waiting) window.addEventListener("beforeunload", askFirst);
   else window.removeEventListener("beforeunload", askFirst);
   for (const listener of listeners) listener();

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 
@@ -15,6 +15,9 @@ function urlBase64ToUint8Array(base64Url: string): Uint8Array {
   const raw = atob(base64);
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
+
+/** What the server knows this device under, or null when it is not signed up. */
+type Registration = Id<"pushSubscriptions"> | null;
 
 const WORKER_TIMEOUT_MS = 10_000;
 
@@ -40,10 +43,12 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
   const [state, setState] = useState<PushSupportState>("checking");
   /**
    * Whether alerts of `orgId` reach this device. Being allowed to notify is not being signed up, and a
-   * subscription in the browser is not enough either: it is on once the server has it for this dealership.
+   * subscription in the browser is not enough either: it is on once the server has it for this dealership,
+   * under `registration`, and only while that stays in the live list, since another tab can take it off.
    */
-  const [known, setKnown] = useState<{ orgId: Id<"organizations">; on: boolean | "failed" } | null>(null);
+  const [known, setKnown] = useState<{ orgId: Id<"organizations">; registration: Registration | "failed" } | null>(null);
   const [busy, setBusy] = useState(false);
+  const devices = useQuery(api.pushSubscriptions.listMyDevices, orgId ? { orgId } : "skip");
 
   const subscribeMutation = useMutation(api.pushSubscriptions.subscribe);
   const unsubscribeMutation = useMutation(api.pushSubscriptions.unsubscribe);
@@ -77,7 +82,7 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
     async (subscription: PushSubscription, org: Id<"organizations">) => {
       const json = subscription.toJSON();
       if (!json.keys?.p256dh || !json.keys?.auth) throw new Error("The push subscription has no keys");
-      await subscribeMutation({
+      return await subscribeMutation({
         orgId: org,
         endpoint: subscription.endpoint,
         p256dh: json.keys.p256dh,
@@ -100,14 +105,14 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
     if (state !== "granted" || !orgId || busy || settled) return;
     let current = true;
     (async () => {
-      const registration = await worker();
-      const subscription = await registration.pushManager.getSubscription();
+      const { pushManager } = await worker();
+      const subscription = await pushManager.getSubscription();
       if (!current) return;
-      if (subscription) await syncSubscription(subscription, orgId);
-      if (current) setKnown({ orgId, on: subscription !== null });
+      const registration = subscription && (await syncSubscription(subscription, orgId));
+      if (current) setKnown({ orgId, registration });
     })().catch((error) => {
       console.error(error);
-      if (current) setKnown({ orgId, on: "failed" });
+      if (current) setKnown({ orgId, registration: "failed" });
     });
     return () => {
       current = false;
@@ -115,13 +120,13 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
   }, [state, orgId, busy, settled, syncSubscription]);
 
   /** Runs a change. When it fails nobody knows which of its steps were taken, so it has to be checked again. */
-  const change = useCallback(async (org: Id<"organizations">, run: () => Promise<boolean | undefined>) => {
+  const change = useCallback(async (org: Id<"organizations">, run: () => Promise<Registration | undefined>) => {
     setBusy(true);
     try {
-      const on = await run();
-      if (on !== undefined) setKnown({ orgId: org, on });
+      const registration = await run();
+      if (registration !== undefined) setKnown({ orgId: org, registration });
     } catch (error) {
-      setKnown({ orgId: org, on: "failed" });
+      setKnown({ orgId: org, registration: "failed" });
       throw error;
     } finally {
       setBusy(false);
@@ -143,8 +148,7 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
           applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
         }));
 
-      await syncSubscription(subscription, orgId);
-      return true;
+      return await syncSubscription(subscription, orgId);
     });
   }, [orgId, vapidPublicKey, syncSubscription, change]);
 
@@ -157,12 +161,18 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
         await unsubscribeMutation({ orgId, endpoint: subscription.endpoint });
         await subscription.unsubscribe();
       }
-      return false;
+      return null;
     });
   }, [orgId, unsubscribeMutation, change]);
 
   /** After a failed check. */
   const retry = useCallback(() => setKnown(null), []);
 
-  return { state, on: settled ? known?.on : undefined, busy, enable, disable, retry };
+  const registration = settled ? known?.registration : undefined;
+  let on: boolean | "failed" | undefined;
+  if (registration === "failed") on = "failed";
+  else if (registration === null) on = false;
+  else if (registration) on = devices?.some(({ _id, enabled }) => _id === registration && enabled);
+
+  return { state, on, busy, enable, disable, retry };
 }

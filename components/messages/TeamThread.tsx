@@ -13,7 +13,7 @@ import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import type { AttachKind } from "./AttachRecordDialog";
+import { attachedName, type AttachKind } from "./AttachRecordDialog";
 import { chatName } from "./ConversationList";
 import { RecordLink } from "./RecordLink";
 import { TeamComposer } from "./TeamComposer";
@@ -231,7 +231,12 @@ export function TeamThread({ orgId, chatId, me, kinds, outbox }: Readonly<{
             );
           })}
           {outbox.outgoing.map(({ key, body, attached, failed }) => (
-            <Bubble key={key} mine body={body} extra={attached && <bdi className="block font-bold">{attached.name}</bdi>}>
+            <Bubble
+              key={key}
+              mine
+              body={body}
+              extra={attached && <bdi className="block font-bold">{attachedName(t, kinds, attached)}</bdi>}
+            >
               {failed ? (
                 <div role="alert" className="flex flex-wrap items-center justify-end gap-2.5">
                   <b className="text-(--show-accent-text)">{t("TalkNotSent")}</b>

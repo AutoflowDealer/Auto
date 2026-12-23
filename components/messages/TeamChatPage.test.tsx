@@ -127,12 +127,21 @@ test("a chat with something new says so in words, and one that was read does not
   expect(within(rows[1]).getByRole("link").getAttribute("href")).toBe("/org1/messages?chat=c2");
 });
 
+test("what is new is counted for the chats shown here only, since older ones may not be among them", () => {
+  const { unmount } = mount();
+  expect(screen.getByText("1 of these chats has something new")).toBeTruthy();
+  unmount();
+  state.answers["directMessages:listConversations"] = [chat("c1")];
+  mount();
+  expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
+});
+
 test("chats that could not be loaded are never shown as no chats", () => {
   state.answers["directMessages:listConversations"] = new Error("down");
   mount();
   expect(screen.getByText("The chats could not be loaded.")).toBeTruthy();
   expect(screen.queryByText("No chats yet")).toBeNull();
-  expect(screen.queryByText("No new messages")).toBeNull();
+  expect(screen.queryByText("Nothing new in these chats")).toBeNull();
 
   state.answers["directMessages:listConversations"] = [];
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -294,6 +303,34 @@ test("only what a person may see can be added to a message, and it goes with the
   );
 });
 
+test("a car chosen earlier is no longer named once this person may not see cars, and can still be taken off", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  state.chat = "c1";
+  state.answers["vehicles:selectorOptions"] = [{ _id: "v1", year: 2021, make: "Hyundai", model: "Tucson", vin: "VIN1" }];
+  const attach = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add a car, customer or deal" }));
+    fireEvent.change(within(screen.getByRole("dialog")).getByRole("searchbox"), { target: { value: "tuc" } });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /2021 Hyundai Tucson/ }));
+  };
+  const { unmount } = mount();
+  state.refuse = ["directMessages:sendMessage"];
+  await attach();
+  write("Any news?");
+  expect(await screen.findByText("Not sent")).toBeTruthy();
+  await attach();
+  expect(screen.getAllByText("2021 Hyundai Tucson")).toHaveLength(2);
+  unmount();
+
+  state.permissions = ["view:customers"];
+  mount();
+  expect(within(screen.getByRole("log")).getByText("Any news?")).toBeTruthy();
+  expect(document.body.innerHTML).not.toContain("Tucson");
+  expect(screen.getAllByText("Something you can no longer open")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: /^Remove/ }));
+  expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull();
+});
+
 test("someone who may open no record is not offered to add one", () => {
   state.chat = "c1";
   state.permissions = ["view:tasks"];
@@ -353,6 +390,16 @@ test("a message that was not sent is still there after another page, for the sam
   expect(leaving()).toBe(true);
 });
 
+test("the browser asks before the tab closes while something written is not sent yet", () => {
+  state.chat = "c1";
+  mount();
+  const text = screen.getByRole("textbox", { name: "Write a message" });
+  fireEvent.change(text, { target: { value: "Half a sentence" } });
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
+  fireEvent.change(text, { target: { value: "" } });
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+});
+
 test("signing out forgets what was not sent", async () => {
   state.chat = "c1";
   state.refuse = ["directMessages:sendMessage"];
@@ -398,6 +445,14 @@ test("every colleague with the same name can be reached", () => {
   expect(dialog.getAllByRole("button", { name: /Mohammad/ })).toHaveLength(8);
   fireEvent.click(dialog.getByRole("button", { name: "Show more" }));
   expect(dialog.getAllByRole("button", { name: /Mohammad/ })).toHaveLength(12);
+  // Nothing else tells two people with one name and one role apart.
+  expect(dialog.getByRole("button", { name: /m3@example\.test/ })).toBeTruthy();
+});
+
+test("a colleague whose name and role are nobody else's is shown without the email", () => {
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /Lina/ }).textContent).not.toContain("@");
 });
 
 test("picking a person starts the chat and opens it", async () => {

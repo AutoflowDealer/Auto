@@ -8,7 +8,7 @@ import { mainButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { AttachRecordDialog, type AttachKind } from "./AttachRecordDialog";
+import { attachedName, AttachRecordDialog, type AttachKind } from "./AttachRecordDialog";
 import type { ChatOutbox } from "./useOutbox";
 
 const TYPING_PAUSE_MS = 3000;
@@ -47,6 +47,7 @@ export function TeamComposer({ orgId, chatId, kinds, outbox, children }: Readonl
   const writing = useRef<HTMLTextAreaElement>(null);
   const { typed, stopped } = useTypingSignal(chatId);
   const { body, attached } = outbox.draft;
+  const chosenName = attached && attachedName(t, kinds, attached);
   function send(event?: FormEvent) {
     event?.preventDefault();
     if (!body.trim()) return;
@@ -58,12 +59,12 @@ export function TeamComposer({ orgId, chatId, kinds, outbox, children }: Readonl
       <p role="status" className="min-h-6 text-sm text-muted-foreground">
         {children}
       </p>
-      {attached && (
+      {chosenName && (
         <p className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-(--show-panel) ps-3.5 [overflow-wrap:anywhere]">
-          <bdi className="font-bold">{attached.name}</bdi>
+          <bdi className="font-bold">{chosenName}</bdi>
           <button
             type="button"
-            aria-label={interpolate(t("WorkRemoveChoice"), { name: attached.name })}
+            aria-label={interpolate(t("WorkRemoveChoice"), { name: chosenName })}
             onClick={() => {
               outbox.write({ attached: null });
               writing.current?.focus();

@@ -21,12 +21,14 @@ const SHOWN_PEOPLE = 8;
 const personRow =
   "flex min-h-11 w-full items-center gap-3 rounded-xl bg-(--show-panel) px-3.5 py-2 text-start leading-snug [overflow-wrap:anywhere]";
 
-function PersonText({ person }: { person: Person }) {
+/** The email is there only when nothing else tells this person from another one. */
+function PersonText({ person, twin }: { person: Person; twin: boolean }) {
   return (
     <span className="min-w-0 flex-1">
       <bdi className="block font-bold">{person.name}</bdi>
       {person.roleName && <bdi className="block text-sm text-muted-foreground">{person.roleName}</bdi>}
-    </span>
+      {twin && <bdi className="block text-sm text-muted-foreground">{person.email}</bdi>}
+</span>
   );
 }
 
@@ -48,6 +50,8 @@ function People({ orgId, chosen, busy, onPress }: Readonly<{
   const matching = people.filter(
     ({ name, email }) => !term || name.toLocaleLowerCase().includes(term) || email.toLocaleLowerCase().includes(term),
   );
+  const hasTwin = ({ _id, name, roleName }: Person) =>
+    people.some((other) => other._id !== _id && other.name === name && other.roleName === roleName);
   const others = matching.filter(({ _id }) => !chosen?.includes(_id));
   // Those already in the group stay in view, whatever is typed.
   const shown = [
@@ -84,7 +88,7 @@ function People({ orgId, chosen, busy, onPress }: Readonly<{
                   onChange={() => onPress(person._id)}
                   className="size-5 shrink-0 accent-(--show-button)"
                 />
-                <PersonText person={person} />
+                <PersonText person={person} twin={hasTwin(person)} />
               </label>
             ) : (
               <button
@@ -93,7 +97,7 @@ function People({ orgId, chosen, busy, onPress }: Readonly<{
                 onClick={() => onPress(person._id)}
                 className={cn(personRow, "hover:bg-accent focus-visible:outline-2 focus-visible:outline-(--show-accent-text)")}
               >
-                <PersonText person={person} />
+                <PersonText person={person} twin={hasTwin(person)} />
               </button>
             )}
           </li>
