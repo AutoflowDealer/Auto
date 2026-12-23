@@ -29,6 +29,10 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
     "convex/transactions.ts:update",
     "convex/transactions.ts:remove",
   ]),
+  ...entries("member of the org, then each kind needs its own approve permission in approvalFeed openDesk (read)", [
+    "convex/approvalFeed.ts:waiting",
+    "convex/approvalFeed.ts:waitingCount",
+  ]),
   ...entries(PUBLIC, [
     "convex/marketplaceAffordability.ts:getAffordabilityRange",
     "convex/marketplaceBrowse.ts:search",
