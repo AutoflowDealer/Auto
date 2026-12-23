@@ -262,7 +262,7 @@ describe("finished tasks", () => {
     expect(done.capped).toBe(false);
 
     const none = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF, assignedTo: s.b.userId });
-    expect(none).toEqual({ rows: [], capped: false });
+    expect(none).toEqual({ rows: [], capped: false, timeZone: "Asia/Amman" });
   });
 
   test("shows 100 and says when there are more", async () => {
