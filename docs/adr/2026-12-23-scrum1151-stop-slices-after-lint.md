@@ -30,10 +30,14 @@ Measured on the pull request runs of `test.yml` created from 2026-12-22 15:30 UT
 
 ## Options not taken
 
-- **Make the slices wait for `lint` and `type-check`** (`needs`). It would also save the 2,531 minutes, but every green run would wait for the slower of the two jobs, and 821 of 2,976 slices started before `lint` had ended. A failed `needs` also skips the dependent jobs unless the condition says otherwise, and a skipped job satisfies a required check.
+- **Make the slices wait for `lint` and `type-check`** (`needs`). It would save the 2,531 minutes and also the 604, because no slice would be running when `lint` fails. The cost falls on every green run: 821 of 2,976 slices (28%) started before `lint` had ended and would wait for it, and then for a runner. The median first slice starts only 0.4 minutes after `lint` ends, so the wait is short on a busy day and grows to the full length of `lint` when runners are free. The delay from `type-check` was not measured. A failed `needs` also skips the dependent jobs unless the condition says otherwise, and a skipped job satisfies a required check.
 - **Cancel the run when `lint` fails.** It would save the 604 minutes as well. It needs `actions: write` in a workflow that runs the pull request's code, and a cancelled run hides which checks would have passed.
 - **Stop on any failed job.** `dependency-audit` fails when a new advisory appears, without a change in the pull request. Test results are still useful then.
 
 ## What we lose
+
+Each slice asks once, before its tests. A slice that is already running when `lint` fails runs to its end.
+
+A run with stopped slices is an incomplete shadow comparison for the affected-tests work (SCRUM-1149): a test that a stopped slice would have failed is not compared. `affected-shadow-check` says so in its summary and does not list the stopped slices as failures. Such a run never counts towards the 100 shadow pull requests of the turn-on gate. The merge decision loses nothing, because that head cannot merge and the next push runs the slices again.
 
 A push that fails `lint` and also breaks a test shows only the lint failure if the slices had not started yet. The author sees the test failure on the next push. The preflight before a push runs lint and type-check locally, so this case should be rare.

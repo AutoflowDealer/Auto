@@ -33,7 +33,7 @@ type Job = {
 
 const workflow = parseYaml(
   fs.readFileSync(path.resolve(__dirname, "..", ".github", "workflows", "test.yml"), "utf8"),
-) as { jobs: Record<string, Job> };
+) as { permissions?: Record<string, string>; jobs: Record<string, Job> };
 const slices = workflow.jobs["unit-and-integration-slice"];
 const aggregator = workflow.jobs["unit-and-integration"];
 const BASH = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
@@ -357,8 +357,10 @@ describe("a pull request's slices stop after a failed lint or type-check (ADR 20
 
   test("the slice job only reads, and no job of this workflow can write", () => {
     expect(slices.permissions).toEqual({ contents: "read", actions: "read" });
+    // A job without its own block inherits the workflow's. Matching the text also catches `write-all`.
+    expect(workflow.permissions).toEqual({ contents: "read" });
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      expect(Object.values(job.permissions ?? {}), id).not.toContain("write");
+      expect(JSON.stringify(job.permissions ?? {}), id).not.toContain("write");
     }
     expect(slices.needs).toBe("unit-plan");
   });
