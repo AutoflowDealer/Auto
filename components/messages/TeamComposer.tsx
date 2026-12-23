@@ -44,6 +44,7 @@ export function TeamComposer({ orgId, chatId, kinds, outbox, children }: Readonl
 }>) {
   const { t } = useLanguage();
   const [attaching, setAttaching] = useState(false);
+  const writing = useRef<HTMLTextAreaElement>(null);
   const { typed, stopped } = useTypingSignal(chatId);
   const { body, attached } = outbox.draft;
   function send(event?: FormEvent) {
@@ -63,7 +64,10 @@ export function TeamComposer({ orgId, chatId, kinds, outbox, children }: Readonl
           <button
             type="button"
             aria-label={interpolate(t("WorkRemoveChoice"), { name: attached.name })}
-            onClick={() => outbox.write({ attached: null })}
+            onClick={() => {
+              outbox.write({ attached: null });
+              writing.current?.focus();
+            }}
             className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
           >
             <X aria-hidden className="size-[18px]" />
@@ -72,6 +76,7 @@ export function TeamComposer({ orgId, chatId, kinds, outbox, children }: Readonl
       )}
       <div className="flex items-end gap-2.5">
         <textarea
+          ref={writing}
           aria-label={t("TalkWrite")}
           placeholder={t("TalkWrite")}
           dir="auto"
@@ -112,6 +117,7 @@ export function TeamComposer({ orgId, chatId, kinds, outbox, children }: Readonl
             setAttaching(false);
           }}
           onClose={() => setAttaching(false)}
+          returnTo={writing}
         />
       )}
     </form>

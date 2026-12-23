@@ -12,21 +12,20 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { MessageBubble } from "./MessageBubble";
 import { RecordLink } from "./RecordLink";
 import { useChatAutoScroll } from "./useChatAutoScroll";
+import { useReadReceipt } from "./useReadReceipt";
 import { playSound } from "@/lib/messageSounds";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, BellOff, Bell, ChevronDown } from "lucide-react";
+import { BellOff, Bell, ChevronDown } from "lucide-react";
 
 interface Props {
   conversationId: Id<"dmConversations">;
   currentUserId: Id<"users">;
-  onBack?: () => void;
   mobileDraft?: [string, React.Dispatch<React.SetStateAction<string>>];
 }
 
 export function ChatThread({
   conversationId,
   currentUserId,
-  onBack,
   mobileDraft,
 }: Props) {
   const { t } = useLanguage();
@@ -51,14 +50,10 @@ export function ChatThread({
   );
 
   const sendMessage = useMutation(api.directMessages.sendMessage);
-  const markRead = useMutation(api.directMessages.markRead);
   const setTypingMutation = useMutation(api.directMessages.setTyping);
   const setMuted = useMutation(api.directMessages.setMuted);
 
-  // Mark as read when the thread opens / new messages arrive
-  useEffect(() => {
-    markRead({ conversationId }).catch(() => null);
-  }, [conversationId, markRead, messages?.length]);
+  const endRef = useReadReceipt(conversationId, messages?.[0]?._id);
 
   // Play sound when new messages arrive from others
   useEffect(() => {
@@ -115,11 +110,6 @@ export function ChatThread({
   if (!conversation) {
     return (
       <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
-        {onBack && (
-          <Button variant="ghost" className="md:hidden" onClick={onBack}>
-            {t("ChatInboxBack")}
-          </Button>
-        )}
         {t(conversation === undefined ? "Loading" : "ChatInboxLoadFailed")}
       </div>
     );
@@ -155,23 +145,7 @@ export function ChatThread({
   return (
     <div className="flex flex-col min-h-0 h-full bg-muted/30">
       {/* Header */}
-      <div
-        className={cn(
-          "flex items-center gap-3 px-4 py-3 border-b bg-card shrink-0",
-          !onBack && "pe-14",
-        )}
-      >
-        {onBack && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="md:hidden"
-            onClick={onBack}
-            aria-label={t("ChatInboxBack")}
-          >
-            <ArrowLeft className="rtl:rotate-180" />
-          </Button>
-        )}
+      <div className="flex items-center gap-3 py-3 ps-4 pe-14 border-b bg-card shrink-0">
         <Avatar className="h-9 w-9 shrink-0">
           {displayImage && <AvatarImage src={displayImage} />}
           <AvatarFallback className="text-xs bg-indigo-500/15 text-indigo-700 dark:text-indigo-200">
@@ -286,6 +260,7 @@ export function ChatThread({
             </div>
           )}
         </div>
+        <div ref={endRef} aria-hidden className="h-px shrink-0" />
       </div>
 
       <StaffComposer

@@ -11,7 +11,8 @@ const teamChatMessages = defineBilingualMessages({
   TalkNewChat: ["New chat", "محادثة جديدة"],
   TalkNewGroup: ["New group", "مجموعة جديدة"],
   TalkLoading: ["Loading the chats", "عم نجيب المحادثات"],
-  TalkYesterday: ["Yesterday", "مبارح"],
+  TalkNotForYou: ["The team chat of this dealership is not open to you.", "رسائل فريق هالمعرض مش مفتوحة إلك."],
+  TalkYesterday:["Yesterday", "مبارح"],
 
   // The list of chats
   TalkChats: ["Chats", "المحادثات"],
@@ -50,6 +51,7 @@ const teamChatMessages = defineBilingualMessages({
   TalkOlder: ["Show older messages", "بيّن الرسائل الأقدم"],
   TalkEmpty: ["No messages yet. Write the first one.", "ما في رسائل لسا. اكتب أول وحدة."],
   TalkYou: ["You", "إنت"],
+  TalkAllNames: ["See all {n}", "شوف الكل ({n})"],
   /** Between the names of a list. */
   TalkComma: [", ", "، "],
   TalkSending: ["Sending", "عم تنبعت"],

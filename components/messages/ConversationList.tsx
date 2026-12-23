@@ -72,7 +72,7 @@ function ChatRow({ orgId, chat, me, open, now }: { orgId: string; chat: Chat; me
   );
 }
 
-function ListSkeleton() {
+export function ListSkeleton() {
   const { t } = useLanguage();
   return (
     <div>

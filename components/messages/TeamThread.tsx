@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowLeft, Bell, BellOff } from "lucide-react";
@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useNow, When } from "@/components/page-kit/When";
 import { outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
@@ -16,51 +17,19 @@ import type { AttachKind } from "./AttachRecordDialog";
 import { chatName } from "./ConversationList";
 import { RecordLink } from "./RecordLink";
 import { TeamComposer } from "./TeamComposer";
+import { useFollowNewest } from "./useFollowNewest";
 import type { ChatOutbox } from "./useOutbox";
+import { useReadReceipt } from "./useReadReceipt";
 
 type ChatId = Id<"dmConversations">;
 type Conversation = NonNullable<FunctionReturnType<typeof api.directMessages.getConversation>>;
 type Message = FunctionReturnType<typeof api.directMessages.listMessages>["page"][number];
 
 const PAGE_SIZE = 40;
-/** A reader further up than this is reading older messages, and stays there. */
-const NEAR_END_PX = 120;
+/** In a larger group the first few names are shown, and the rest open from there. */
+const SHOWN_NAMES = 4;
 /** Marks that keep a name's own direction out of the sentence's. */
 const apart = (name: string) => `\u2068${name}\u2069`;
-
-/**
- * Opens a chat at its newest message and stays there whatever makes it longer, unless the reader went
- * up. Sending brings it back. The page itself scrolls (<main>), so nothing on it has its own scroller.
- */
-function useFollowNewest(shown: boolean, sending: number | undefined) {
-  const place = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const thread = place.current;
-    const page = thread?.closest("main");
-    if (!shown || !thread || !page) return;
-    let following = true;
-    const toEnd = () => {
-      if (following) page.scrollTop = page.scrollHeight;
-    };
-    const moved = () => {
-      following = page.scrollHeight - page.scrollTop - page.clientHeight < NEAR_END_PX;
-    };
-    toEnd();
-    const sizes = new ResizeObserver(toEnd);
-    // Everything on the page, since the list beside the chat can make it longer too.
-    sizes.observe(page.firstElementChild ?? thread);
-    page.addEventListener("scroll", moved, { passive: true });
-    return () => {
-      sizes.disconnect();
-      page.removeEventListener("scroll", moved);
-    };
-  }, [shown]);
-  useLayoutEffect(() => {
-    const page = place.current?.closest("main");
-    if (page && sending !== undefined) page.scrollTop = page.scrollHeight;
-  }, [sending]);
-  return place;
-}
 
 function Mute({ chatId, muted }: { chatId: ChatId; muted: boolean }) {
   const { t } = useLanguage();
@@ -80,6 +49,39 @@ function Mute({ chatId, muted }: { chatId: ChatId; muted: boolean }) {
       <Icon aria-hidden className="size-4" />
       {t(muted ? "TalkUnmute" : "TalkMute")}
     </button>
+  );
+}
+
+/** Who is in a group, this person first. */
+function Names({ names }: { names: readonly string[] }) {
+  const { t } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const all = names.length <= SHOWN_NAMES + 1;
+  return (
+    <div className="text-sm text-muted-foreground">
+      <p>{(all ? names : names.slice(0, SHOWN_NAMES)).map(apart).join(t("TalkComma"))}</p>
+      {!all && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+          className="min-h-11 font-bold underline underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+        >
+          {interpolate(t("TalkAllNames"), { n: names.length })}
+        </button>
+      )}
+      {open && (
+        <WorkDialog title={t("TalkGroupWho")} onClose={() => setOpen(false)}>
+          <ul className="space-y-2">
+            {names.map((name, at) => (
+              <li key={at}>
+                <bdi>{name}</bdi>
+              </li>
+            ))}
+          </ul>
+        </WorkDialog>
+      )}
+    </div>
   );
 }
 
@@ -142,13 +144,14 @@ export function TeamThread({ orgId, chatId, me, kinds, outbox }: Readonly<{
     { conversationId: chatId },
     { initialNumItems: PAGE_SIZE },
   );
-  const markRead = useMutation(api.directMessages.markRead);
-  const newest = results[0]?._id;
-  useEffect(() => {
-    // Only what is on the screen was read.
-    if (newest) markRead({ conversationId: chatId }).catch(console.error);
-  }, [newest, chatId, markRead]);
-  const place = useFollowNewest(Boolean(chat) && status !== "LoadingFirstPage", outbox.outgoing.at(-1)?.key);
+  // The address can name a chat of another dealership this person is in too. It is opened from there only.
+  const open = chat?.orgId === orgId;
+  const thread = useFollowNewest({
+    shown: open && status !== "LoadingFirstPage",
+    oldest: results.at(-1)?._id,
+    sending: outbox.outgoing.at(-1)?.key,
+  });
+  const end = useReadReceipt(chatId, open ? results[0]?._id : undefined);
 
   const back = (
     <Link
@@ -167,7 +170,7 @@ export function TeamThread({ orgId, chatId, me, kinds, outbox }: Readonly<{
         <ThreadSkeleton />
       </div>
     );
-  if (chat === null)
+  if (chat === null || !open)
     return (
       <div>
         {back}
@@ -179,7 +182,7 @@ export function TeamThread({ orgId, chatId, me, kinds, outbox }: Readonly<{
   const others = (chat.members ?? []).flatMap((member) => (member && member._id !== me ? [member.name] : []));
   const typing = (chat.typingUsers ?? []).flatMap((person) => (person ? [person.name] : []));
   return (
-    <section ref={place} aria-labelledby="talk-name" className="flex min-w-0 flex-col @min-[860px]:min-h-[60vh]">
+    <section ref={thread} aria-labelledby="talk-name" className="flex min-w-0 flex-col [overflow-anchor:none] @min-[860px]:min-h-[60vh]">
       {/* It sticks right under the top bar: the offsets undo the padding of the dashboard's <main>. */}
       <header className="sticky -top-3 z-10 border-b bg-(--show-page) pb-3 sm:-top-4 md:-top-6 lg:-top-8 @min-[860px]:pt-1">
         {back}
@@ -188,11 +191,7 @@ export function TeamThread({ orgId, chatId, me, kinds, outbox }: Readonly<{
             <h2 id="talk-name" className="text-lg font-extrabold leading-snug">
               <bdi>{chatName(chat, me, t)}</bdi>
             </h2>
-            {isGroup && (
-              <p className="line-clamp-2 text-sm text-muted-foreground">
-                {[t("TalkYou"), ...others.map(apart)].join(t("TalkComma"))}
-              </p>
-            )}
+            {isGroup && <Names names={[t("TalkYou"), ...others]} />}
           </div>
           <Mute chatId={chatId} muted={chat.isMuted} />
         </div>
@@ -254,6 +253,8 @@ export function TeamThread({ orgId, chatId, me, kinds, outbox }: Readonly<{
         {typing.length === 1 && interpolate(t("TalkTyping"), { name: apart(typing[0]) })}
         {typing.length > 1 && t("TalkManyTyping")}
       </TeamComposer>
+      {/* After the composer, which covers the newest message while the reader is further up. */}
+      <div ref={end} aria-hidden className="h-px shrink-0" />
     </section>
   );
 }

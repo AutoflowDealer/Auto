@@ -2,7 +2,7 @@
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { skeletonBar } from "@/components/page-kit/styles";
+import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { toast } from "@/components/ui/sonner";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
@@ -26,7 +26,7 @@ function CannotReach({ title, note }: { title: string; note?: string }) {
  */
 export function PushPermissionCard({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
-  const { state, on, busy, enable, disable } = usePushNotifications(orgId);
+  const { state, on, busy, enable, disable, retry } = usePushNotifications(orgId);
   const devices = useQuery(api.pushSubscriptions.listMyDevices, { orgId });
   async function change(next: boolean) {
     try {
@@ -36,14 +36,23 @@ export function PushPermissionCard({ orgId }: Readonly<{ orgId: Id<"organization
       toast.error(t("WorkSaveFailed"));
     }
   }
-  const checking = state === "checking" || (state === "granted" && on === undefined);
+  const checking = state === "checking" || (state === "granted" && on === undefined && !busy);
+  const failed = state === "granted" && on === "failed";
   return (
     <div className="space-y-4">
       {checking && <div aria-hidden className={cn(skeletonBar, "h-12")} />}
       {state === "denied" && <CannotReach title={t("TellBlocked")} note={t("TellBlockedNote")} />}
       {state === "unsupported" && <CannotReach title={t("TellCannot")} note={isIphone() ? t("TellIphone") : undefined} />}
       {state === "no-vapid-key" && <CannotReach title={t("TellNotSetUp")} />}
-      {!checking && (state === "granted" || state === "default") && (
+      {failed && (
+        <div role="alert">
+          <CannotReach title={t("TellCheckFailed")} />
+          <button type="button" disabled={busy} onClick={retry} className={cn(outlineButton, "mt-3")}>
+            {t("WorkRetry")}
+          </button>
+        </div>
+      )}
+      {!checking && !failed && (state === "granted" || state === "default") && (
         <Toggle label={t("TellDevice")} note={t("TellDeviceNote")} on={state === "granted" && on === true} disabled={busy} onChange={change} />
       )}
       {/* Where nothing can be sent to a device, no device is called on. */}

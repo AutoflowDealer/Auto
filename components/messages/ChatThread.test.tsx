@@ -18,10 +18,12 @@ const state: { results: Array<Record<string, unknown>>; status: string } = {
 };
 
 let conversation: Record<string, unknown> | undefined;
+let endInView = true;
+let markedRead = 0;
 
 vi.mock("convex/react", () => ({
   useQuery: () => conversation,
-  useMutation: () => vi.fn(async () => null),
+  useMutation: (ref: string) => async () => { if (ref === "markRead") markedRead++; },
   usePaginatedQuery: () => ({
     results: state.results,
     status: state.status,
@@ -29,7 +31,7 @@ vi.mock("convex/react", () => ({
   }),
 }));
 
-vi.mock("@/convex/_generated/api", () => ({ api: { directMessages: {} } }));
+vi.mock("@/convex/_generated/api", () => ({ api: { directMessages: { markRead: "markRead" } } }));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (k: string) => k, isRtl: false, locale: "en" }),
@@ -71,6 +73,13 @@ let scrollCalls: Array<{ via: string; behavior?: string }> = [];
 
 beforeEach(() => {
   scrollCalls = [];
+  endInView = true;
+  markedRead = 0;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.changed([{ isIntersecting: endInView }]); }
+    disconnect() {}
+  });
   state.results = [message("m1"), message("m2")];
   state.status = "Exhausted";
   conversation = {
@@ -98,7 +107,28 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+describe("ChatThread read receipt", () => {
+  it("is sent when the newest message is in view", () => {
+    renderThread();
+    expect(markedRead).toBe(1);
+  });
+
+  it("is not sent while the reader is further up", () => {
+    endInView = false;
+    renderThread();
+    expect(markedRead).toBe(0);
+  });
+
+  it("is not sent from behind another tab", () => {
+    const tab = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    renderThread();
+    expect(markedRead).toBe(0);
+    tab.mockRestore();
+  });
 });
 
 describe("ChatThread scroll contract", () => {

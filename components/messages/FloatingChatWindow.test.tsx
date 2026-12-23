@@ -21,10 +21,12 @@ const listMessagesState: {
 } = { results: [], status: "CanLoadMore" };
 
 let conversation: Record<string, unknown> | undefined;
+let endInView = true;
+let markedRead = 0;
 
 vi.mock("convex/react", () => ({
   useQuery: () => conversation,
-  useMutation: () => vi.fn(async () => null),
+  useMutation: (ref: string) => async () => { if (ref === "markRead") markedRead++; },
   usePaginatedQuery: () => ({
     results: listMessagesState.results,
     status: listMessagesState.status,
@@ -32,9 +34,7 @@ vi.mock("convex/react", () => ({
   }),
 }));
 
-vi.mock("@/convex/_generated/api", () => ({
-  api: { directMessages: {} },
-}));
+vi.mock("@/convex/_generated/api", () => ({ api: { directMessages: { markRead: "markRead" } } }));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (k: string) => k, isRtl: false, locale: "en" }),
@@ -90,6 +90,13 @@ let scrollCalls: Array<{ via: string; behavior?: string }> = [];
 
 beforeEach(() => {
   scrollCalls = [];
+  endInView = true;
+  markedRead = 0;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.changed([{ isIntersecting: endInView }]); }
+    disconnect() {}
+  });
   minimizedChats = [];
   listMessagesState.results = [message("m1"), message("m2")];
   listMessagesState.status = "Exhausted";
@@ -123,6 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -166,6 +174,26 @@ describe("FloatingChatWindow layout contract", () => {
     expect(win.className).not.toMatch(/h-\[\d+px\]/);
     // Body is unmounted, so there is no pane at all.
     expect(pane(container)).toBeNull();
+  });
+});
+
+describe("FloatingChatWindow read receipt", () => {
+  it("is sent when the newest message is in view", () => {
+    renderWindow();
+    expect(markedRead).toBe(1);
+  });
+
+  it("is not sent while the reader is further up", () => {
+    endInView = false;
+    renderWindow();
+    expect(markedRead).toBe(0);
+  });
+
+  it("is not sent from behind another tab", () => {
+    const tab = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    renderWindow();
+    expect(markedRead).toBe(0);
+    tab.mockRestore();
   });
 });
 

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -9,7 +9,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { ChoiceField, FindField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { recordName } from "./RecordLink";
-import type { Attached } from "./useOutbox";
+import type { Attached } from "./unsentMessages";
 
 export type AttachKind = "vehicle" | "customer" | "deal";
 type OrgId = Id<"organizations">;
@@ -71,17 +71,19 @@ function Finder({ orgId, kind, onChoose }: Readonly<{ orgId: OrgId; kind: Attach
 }
 
 /** Finds a car, a customer or a deal to go with the message. Pressing one adds it. */
-export function AttachRecordDialog({ orgId, kinds, onChoose, onClose }: Readonly<{
+export function AttachRecordDialog({ orgId, kinds, onChoose, onClose, returnTo }: Readonly<{
   orgId: OrgId;
   /** Those this person may see. The server checks it again. */
   kinds: readonly AttachKind[];
   onChoose: (attached: Attached) => void;
   onClose: () => void;
+  /** Where the keyboard goes once something is chosen, since the button that opened this is then gone. */
+  returnTo: RefObject<HTMLElement | null>;
 }>) {
   const { t } = useLanguage();
   const [kind, setKind] = useState(kinds[0]);
   return (
-    <WorkDialog title={t("TalkAttachTitle")} note={t("TalkAttachNote")} onClose={onClose}>
+    <WorkDialog title={t("TalkAttachTitle")} note={t("TalkAttachNote")} onClose={onClose} returnTo={returnTo}>
       <div className="grid gap-4">
         {kinds.length > 1 && (
           <ChoiceField

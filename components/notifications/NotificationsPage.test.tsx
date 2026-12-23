@@ -7,10 +7,12 @@ const state = vi.hoisted(() => ({
   view: null as string | null,
   answers: {} as Record<string, unknown>,
   more: false,
+  hasMore: false,
+  retried: 0,
   sent: [] as { name: string; args: Record<string, unknown> }[],
   refuse: [] as string[],
   said: [] as string[],
-  push: {} as { state: string; on?: boolean },
+  push: {} as { state: string; on?: boolean | "failed" },
 }));
 
 vi.mock("convex/react", async () => {
@@ -32,7 +34,7 @@ vi.mock("convex/react", async () => {
       const name = getFunctionName(ref);
       state.sent.push({ name, args });
       if (state.refuse.includes(name)) throw new Error("refused");
-      return { archived: 1, hasMore: false };
+      return { archived: 1, hasMore: state.hasMore };
     },
   };
 });
@@ -50,10 +52,10 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   }),
 }));
 vi.mock("@/hooks/usePushNotifications", () => ({
-  usePushNotifications: () => ({ busy: false, enable: async () => {}, disable: async () => {}, ...state.push }),
+  usePushNotifications: () => ({ busy: false, enable: async () => {}, disable: async () => {}, retry: () => state.retried++, ...state.push }),
 }));
 vi.mock("@/components/ui/sonner", () => ({
-  toast: { success: (text: string) => state.said.push(text), error: (text: string) => state.said.push(text) },
+  toast: { success: (text: string) => state.said.push(text), info: (text: string) => state.said.push(text), error: (text: string) => state.said.push(text) },
 }));
 
 const notice = (id: string, type: string, facts: object = {}) => ({
@@ -70,12 +72,15 @@ const sentAs = (name: string) => state.sent.filter((one) => one.name === `notifi
 beforeEach(() => {
   state.view = null;
   state.more = false;
+  state.hasMore = false;
+  state.retried = 0;
   state.sent = [];
   state.refuse = [];
   state.said = [];
   state.push = { state: "granted", on: true };
   state.answers = {
     "users:getMe": { _id: "me", whatsappPhone: "+962 7 0000 0000" },
+    "memberships:getMyMembership": { userId: "me", permissions: ["approve:requests", "view:finance", "view:vehicles"] },
     "pushSubscriptions:listMyDevices": [],
     "notificationPreferences:getMyPreferences": [
       { category: "sales", emailEnabled: false, whatsappEnabled: false, pushEnabled: true },
@@ -107,9 +112,51 @@ test("a request opens where it is settled, and is marked as read on the way", ()
   render(<NotificationsPage />);
   const [first, second] = group(/need you/).getAllByRole("link");
   expect(first.getAttribute("href")).toBe("/org1/place-asks");
-  expect(second.getAttribute("href")).toBe("/org1/accounting?section=collections");
+  expect(second.getAttribute("href")).toBe("/org1/accounting?section=receivables");
   fireEvent.click(first);
   expect(sentAs("markAsRead")).toEqual([{ orgId: "org1", notificationId: "asks" }]);
+});
+
+test("what is settled on a page this person may not open is not said to need them, nor to be over", () => {
+  const allow = (permissions: string[]) => void (state.answers["memberships:getMyMembership"] = { userId: "me", permissions });
+  feed([
+    notice("money", "collection.approval_requested", { needsAction: true, link: "/org1/accounting" }),
+    notice("car", "vehicle.update_requested", { needsAction: true, link: "/org1/vehicles?approvals=true" }),
+  ]);
+  allow(["approve:requests", "edit:vehicles"]);
+  const { unmount } = render(<NotificationsPage />);
+  expect(screen.queryByRole("region", { name: /need/ })).toBeNull();
+  const rows = group("Just so you know");
+  expect(rows.queryAllByRole("link")).toEqual([]);
+  expect(rows.getAllByText("Still waiting, on a page you do not have permission to open.")).toHaveLength(2);
+  expect(screen.queryByText("No notification is waiting for you.")).toBeNull();
+  unmount();
+
+  allow(["approve:requests", "edit:vehicles", "view:finance", "view:vehicles"]);
+  render(<NotificationsPage />);
+  expect(group("2 need you").getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+    "/org1/accounting?section=receivables",
+    "/org1/vehicles?approvals=true",
+  ]);
+});
+
+test("how many need this person is an exact number only when all are listed", () => {
+  const { unmount } = render(<NotificationsPage />);
+  expect(group("1 needs you")).toBeTruthy();
+  unmount();
+  state.more = true;
+  render(<NotificationsPage />);
+  expect(group("At least 1 needs you")).toBeTruthy();
+});
+
+test("a change to very many is not said to be done while the server goes on with it", async () => {
+  state.hasMore = true;
+  feed([{ ...asks, isRead: false }, informs]);
+  render(<NotificationsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Mark all as read" }));
+  await waitFor(() => expect(state.said).toEqual(["Marking them all as read. There are many, so it takes a little."]));
+  fireEvent.click(screen.getByRole("button", { name: "Clear away what I read" }));
+  await waitFor(() => expect(state.said.at(-1)).toBe("Clearing them away. There are many, so it takes a little."));
 });
 
 test("notifications that could not be loaded are never shown as nothing new", () => {
@@ -177,6 +224,23 @@ test("this device is shown as on only when it is signed up for alerts", () => {
   render(<NotificationsPage />);
   expect(screen.getByText("Your browser blocks notifications")).toBeTruthy();
   expect(screen.queryByRole("switch", { name: /On this device/ })).toBeNull();
+});
+
+test("a device that could not be checked is neither on nor off, and can be checked again", () => {
+  state.view = "reach";
+  state.push = { state: "granted", on: "failed" };
+  render(<NotificationsPage />);
+  expect(screen.queryByRole("switch", { name: /On this device/ })).toBeNull();
+  expect(screen.getByText("We could not check whether alerts are on here")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(state.retried).toBe(1);
+});
+
+test("a topic with every switch off says which ways are off, not that nothing else is sent", () => {
+  state.view = "reach";
+  render(<NotificationsPage />);
+  expect(screen.getByRole("button", { name: /Team/ }).textContent).toContain("No email, WhatsApp or browser alerts");
+  expect(screen.getByText(/The phone app has its own alerts/)).toBeTruthy();
 });
 
 test("a choice the server refused says so, and the others keep their value", async () => {

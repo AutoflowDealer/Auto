@@ -12,7 +12,13 @@ const alertsMessages = defineBilingualMessages({
   TellNeeds_two: ["2 need you", "إشعارين ناطرينك"],
   TellNeeds_few: ["{n} need you", "{n} إشعارات ناطرتك"],
   TellNeeds_other: ["{n} need you", "{n} إشعار ناطرك"],
-  TellInform: ["Just so you know", "للعلم بس"],
+  /** While older ones are not loaded. `{waiting}` is one of the lines above. */
+  TellAtLeast: ["At least {waiting}", "على الأقل {waiting}"],
+  TellCannotOpen: [
+    "Still waiting, on a page you do not have permission to open.",
+    "لسا ناطر، بس بصفحة ما عندك صلاحية تفتحها.",
+  ],
+  TellInform:["Just so you know", "للعلم بس"],
   TellCalm: ["No notification is waiting for you.", "ما في إشعار ناطرك."],
   TellSettled: ["No longer waiting for you", "ما عاد ناطرك"],
   TellNew: ["New", "جديد"],
@@ -29,7 +35,9 @@ const alertsMessages = defineBilingualMessages({
   TellSaidAllRead: ["All marked as read.", "صارت كلها مقروءة."],
   TellClearRead: ["Clear away what I read", "شيل اللي قرأته"],
   TellSaidCleared: ["Cleared. You will find them with the older ones.", "انشالت. بتلاقيها مع القديمة."],
-  TellClearTitle: ["Clear away what you read?", "نشيل اللي قرأته؟"],
+  TellSaidReading: ["Marking them all as read. There are many, so it takes a little.", "عم نعلّمها كلها مقروءة. عددها كبير، بدها شوي."],
+  TellSaidClearing: ["Clearing them away. There are many, so it takes a little.", "عم نشيلها. عددها كبير، بدها شوي."],
+  TellClearTitle:["Clear away what you read?", "نشيل اللي قرأته؟"],
   TellClearSome_one: ["1 of them still needs you. It stays with the older ones.", "واحد منها لسا ناطرك. بتلاقيه مع القديمة."],
   TellClearSome_two: ["2 of them still need you. They stay with the older ones.", "اثنين منها لسا ناطرينك. بتلاقيهم مع القديمة."],
   TellClearSome_few: ["{n} of them still need you. They stay with the older ones.", "{n} منها لسا ناطرينك. بتلاقيهم مع القديمة."],
@@ -49,13 +57,14 @@ const alertsMessages = defineBilingualMessages({
   // How they arrive
   TellReach: ["How should we reach you?", "وين بدك توصلك؟"],
   TellReachNote: [
-    "You always get them here. Choose what should also reach you outside.",
-    "هون بالنظام بتوصلك دايماً. اختار شو يوصلك برا كمان.",
+    "You always get them here. Choose what else should reach you by email, WhatsApp or browser. The phone app has its own alerts.",
+    "هون بالنظام بتوصلك دايماً. اختار شو كمان يوصلك بالإيميل أو الواتساب أو المتصفح. تطبيق الموبايل إله تنبيهاته لحاله.",
   ],
   TellReachFailed: ["Your choices could not be loaded.", "ما قدرنا نجيب اختياراتك."],
   TellDevice: ["On this device", "عهالجهاز"],
   TellDeviceNote: ["Even when AutoFlow is closed.", "حتى لو AutoFlow مسكّر."],
-  TellBlocked: ["Your browser blocks notifications", "المتصفح مسكّر الإشعارات"],
+  TellCheckFailed: ["We could not check whether alerts are on here", "ما قدرنا نتأكد إذا الإشعارات شغّالة هون"],
+  TellBlocked:["Your browser blocks notifications", "المتصفح مسكّر الإشعارات"],
   TellBlockedNote: [
     "Allow them for this site in the browser's settings, then come back here.",
     "اسمح فيها لهالموقع من إعدادات المتصفح، وارجع لهون.",
@@ -81,8 +90,8 @@ const alertsMessages = defineBilingualMessages({
   TellWhich: ["What should reach you, and where", "شو يوصلك، ووين"],
   TellEmail: ["Email", "الإيميل"],
   TellWhatsapp: ["WhatsApp", "الواتساب"],
-  TellPush: ["Your devices", "أجهزتك"],
-  TellOnlyHere: ["Only here", "هون بس"],
+  TellPush: ["Browser alerts", "تنبيهات المتصفح"],
+  TellOnlyHere: ["No email, WhatsApp or browser alerts", "بدون إيميل ولا واتساب ولا تنبيهات متصفح"],
 
   // What they are about
   TellAboutSales: ["Customers and sales", "العملاء والبيع"],

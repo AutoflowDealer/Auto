@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MessagesPageClient } from "@/components/messages/MessagesPageClient";
+import { forgetUnsent } from "@/components/messages/unsentMessages";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
@@ -12,6 +13,9 @@ const state = vi.hoisted(() => ({
   refuse: [] as string[],
   went: [] as string[],
   resized: () => {},
+  membership: { userId: "me" } as { userId: string } | null | undefined,
+  endInView: true,
+  looked: (() => {}) as (inView: boolean) => void,
 }));
 
 vi.mock("convex/react", async () => {
@@ -20,7 +24,7 @@ vi.mock("convex/react", async () => {
     if (args === "skip") return undefined;
     const name = getFunctionName(ref);
     if (name === "users:getMe") return { _id: "me", name: "Rami" };
-    if (name === "memberships:getMyMembership") return { userId: "me", permissions: state.permissions };
+    if (name === "memberships:getMyMembership") return state.membership && { ...state.membership, permissions: state.permissions };
     const answer = state.answers[name];
     if (answer instanceof Error) throw answer;
     return answer;
@@ -72,6 +76,17 @@ const write = (text: string) => {
 };
 
 beforeEach(() => {
+  forgetUnsent();
+  state.membership = { userId: "me" };
+  state.endInView = true;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
+    observe() {
+      state.looked = (isIntersecting) => act(() => this.changed([{ isIntersecting }]));
+      this.changed([{ isIntersecting: state.endInView }]);
+    }
+    disconnect() {}
+  });
   state.resized = () => {};
   vi.stubGlobal("ResizeObserver", class {
     constructor(changed: () => void) { state.resized = changed; }
@@ -143,23 +158,96 @@ test("an open chat is marked as read once its messages are there", () => {
   expect(sentAs("markRead")).toEqual([{ conversationId: "c1" }]);
 });
 
-test("a chat stays at its newest message as it grows, unless the reader went up", () => {
+test("a message is read only with the end of the chat in view and the tab in front", () => {
   state.chat = "c1";
+  state.endInView = false;
+  const tab = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  mount();
+  expect(sentAs("markRead")).toEqual([]);
+
+  // Scrolled to the end, but behind another tab.
+  state.looked(true);
+  expect(sentAs("markRead")).toEqual([]);
+  tab.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(sentAs("markRead")).toEqual([{ conversationId: "c1" }]);
+});
+
+test("a message that arrives while the reader is further up is not read", () => {
+  state.chat = "c1";
+  const { rerender } = mount();
+  expect(sentAs("markRead")).toHaveLength(1);
+  state.looked(false);
+  state.answers["directMessages:listMessages"] = [message("m2"), message("m1")];
+  rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
+  expect(sentAs("markRead")).toHaveLength(1);
+  state.looked(true);
+  expect(sentAs("markRead")).toHaveLength(2);
+});
+
+test("a chat of another dealership is not opened, read or written to from this one", () => {
+  state.chat = "c1";
+  state.answers["directMessages:getConversation"] = { ...chat("c1", { orgId: "org2" }), typingUsers: [] };
+  mount();
+  expect(screen.getByText("This chat is not open to you.")).toBeTruthy();
+  expect(screen.queryByText("Text m1")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Write a message" })).toBeNull();
+  expect(sentAs("markRead")).toEqual([]);
+});
+
+/** A page whose window ends at 800 px, and a chat in it that ends at `chatEnd` from the top of the page. */
+function pageWithChat(chatEnd: number) {
   const page = document.body.appendChild(document.createElement("main"));
-  let height = 1000;
-  Object.defineProperties(page, { scrollHeight: { get: () => height }, clientHeight: { value: 400 } });
+  const at = { chatEnd };
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return { bottom: this === page ? 800 : at.chatEnd - page.scrollTop } as DOMRect;
+  });
+  // The list beside the chat makes the page far longer than the chat.
+  Object.defineProperties(page, { scrollHeight: { value: 5000 }, clientHeight: { value: 800 } });
+  return { page, at };
+}
+
+test("a chat opens at its own end and stays there as it grows, unless the reader went up", () => {
+  state.chat = "c1";
+  const { page, at } = pageWithChat(1000);
   render(<MessagesPageClient orgId={"org1" as Id<"organizations">} />, { container: page });
-  expect(page.scrollTop).toBe(1000);
+  expect(page.scrollTop).toBe(200);
 
-  height = 1060;
+  at.chatEnd = 1060;
   state.resized();
-  expect(page.scrollTop).toBe(1060);
+  expect(page.scrollTop).toBe(260);
 
-  page.scrollTop = 100;
+  page.scrollTop = 50;
   fireEvent.scroll(page);
-  height = 1120;
+  at.chatEnd = 1120;
   state.resized();
-  expect(page.scrollTop).toBe(100);
+  expect(page.scrollTop).toBe(50);
+  page.remove();
+});
+
+test("older messages that load above leave what is being read in its place", () => {
+  state.chat = "c1";
+  const { page, at } = pageWithChat(1000);
+  const { rerender } = render(<MessagesPageClient orgId={"org1" as Id<"organizations">} />, { container: page });
+  page.scrollTop = 20;
+  fireEvent.scroll(page);
+
+  at.chatEnd = 1900;
+  state.answers["directMessages:listMessages"] = [message("m1"), message("m0")];
+  rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
+  expect(page.scrollTop).toBe(920);
+  page.remove();
+});
+
+test("sending goes back to the end of the chat, not of the page", () => {
+  state.chat = "c1";
+  const { page, at } = pageWithChat(1000);
+  render(<MessagesPageClient orgId={"org1" as Id<"organizations">} />, { container: page });
+  page.scrollTop = 0;
+  fireEvent.scroll(page);
+  at.chatEnd = 1070;
+  write("Call me");
+  expect(page.scrollTop).toBe(270);
   page.remove();
 });
 
@@ -196,6 +284,8 @@ test("only what a person may see can be added to a message, and it goes with the
   await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
   fireEvent.click(within(dialog).getByRole("button", { name: /2021 Hyundai Tucson/ }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  // The button that opened the dialog is gone, so the keyboard goes on where the message is written.
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Write a message" })));
   write("Any news?");
   await waitFor(() =>
     expect(sentAs("sendMessage")).toEqual([
@@ -227,6 +317,87 @@ test("a message that was not sent stays in the chat, says so, and can be sent ag
     { conversationId: "c1", body: "Call me" },
     { conversationId: "c1", body: "Call me" },
   ]);
+});
+
+test("a message that was not sent is still there after another page, for the same person and dealership only", async () => {
+  state.chat = "c1";
+  state.refuse = ["directMessages:sendMessage"];
+  const leaving = () => fireEvent(window, new Event("beforeunload", { cancelable: true }));
+  const { unmount } = mount();
+  expect(leaving()).toBe(true);
+  write("Call me");
+  expect(await screen.findByText("Not sent")).toBeTruthy();
+  unmount();
+
+  // The browser asks before the tab closes, also from another page, and the text is not in its storage.
+  expect(leaving()).toBe(false);
+  expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("Call me");
+
+  state.membership = { userId: "lina" };
+  const other = mount();
+  expect(screen.queryByText("Call me")).toBeNull();
+  other.unmount();
+
+  state.membership = { userId: "me" };
+  state.answers["directMessages:getConversation"] = { ...chat("c1", { orgId: "org2" }), typingUsers: [] };
+  const elsewhere = render(<MessagesPageClient orgId={"org2" as Id<"organizations">} />);
+  expect(screen.queryByText("Call me")).toBeNull();
+  elsewhere.unmount();
+
+  state.answers["directMessages:getConversation"] = { ...chat("c1"), typingUsers: [] };
+  state.refuse = [];
+  mount();
+  expect(screen.getByText("Not sent")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Send it again" }));
+  await waitFor(() => expect(screen.queryByText("Call me")).toBeNull());
+  expect(leaving()).toBe(true);
+});
+
+test("signing out forgets what was not sent", async () => {
+  state.chat = "c1";
+  state.refuse = ["directMessages:sendMessage"];
+  mount();
+  write("Call me");
+  expect(await screen.findByText("Not sent")).toBeTruthy();
+  act(() => forgetUnsent());
+  expect(screen.queryByText("Call me")).toBeNull();
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+});
+
+test("the page says that it is loading, and that it is not open to someone who is not in the dealership", () => {
+  state.membership = undefined;
+  const { unmount } = mount();
+  expect(screen.getByRole("status").textContent).toBe("Loading the chats");
+  unmount();
+  state.membership = null;
+  mount();
+  expect(screen.getByText("The team chat of this dealership is not open to you.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+});
+
+test("every name of a large group can be seen", () => {
+  state.chat = "c2";
+  const team = Array.from({ length: 9 }, (_, at) => ({ _id: `p${at}`, name: `Person ${at}` }));
+  state.answers["directMessages:getConversation"] = {
+    ...chat("c2", { type: "GROUP", name: "Sales team", members: [people[0], ...team] }), typingUsers: [],
+  };
+  mount();
+  expect(screen.queryByText("Person 8")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "See all 10" }));
+  expect(within(screen.getByRole("dialog")).getByText("Person 8")).toBeTruthy();
+});
+
+test("every colleague with the same name can be reached", () => {
+  state.answers["directMessages:getOrgMembers"] = Array.from({ length: 12 }, (_, at) => ({
+    _id: `p${at}`, name: "Mohammad", email: `m${at}@example.test`, roleName: "SALES",
+  }));
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "moh" } });
+  expect(dialog.getAllByRole("button", { name: /Mohammad/ })).toHaveLength(8);
+  fireEvent.click(dialog.getByRole("button", { name: "Show more" }));
+  expect(dialog.getAllByRole("button", { name: /Mohammad/ })).toHaveLength(12);
 });
 
 test("picking a person starts the chat and opens it", async () => {

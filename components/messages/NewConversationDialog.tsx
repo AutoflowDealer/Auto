@@ -5,6 +5,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
+import { outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { TextField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
@@ -15,7 +16,7 @@ import { cn } from "@/lib/utils";
 type OrgId = Id<"organizations">;
 type Person = NonNullable<FunctionReturnType<typeof api.directMessages.getOrgMembers>[number]>;
 
-/** Shown at once. With more than these, a name can be typed; the rest come with it or with the last line. */
+/** Shown at once. With more than these, a name can be typed or all of them shown. */
 const SHOWN_PEOPLE = 8;
 const personRow =
   "flex min-h-11 w-full items-center gap-3 rounded-xl bg-(--show-panel) px-3.5 py-2 text-start leading-snug [overflow-wrap:anywhere]";
@@ -40,16 +41,18 @@ function People({ orgId, chosen, busy, onPress }: Readonly<{
   const { t } = useLanguage();
   const people = useQuery(api.directMessages.getOrgMembers, { orgId })?.flatMap((person) => (person ? [person] : []));
   const [words, setWords] = useState("");
+  const [whole, setWhole] = useState(false);
   if (!people) return <p role="status">{t("Loading")}</p>;
   if (people.length === 0) return <p>{t("TalkNobody")}</p>;
   const term = words.trim().toLocaleLowerCase();
   const matching = people.filter(
     ({ name, email }) => !term || name.toLocaleLowerCase().includes(term) || email.toLocaleLowerCase().includes(term),
   );
+  const others = matching.filter(({ _id }) => !chosen?.includes(_id));
   // Those already in the group stay in view, whatever is typed.
   const shown = [
     ...people.filter(({ _id }) => chosen?.includes(_id)),
-    ...matching.filter(({ _id }) => !chosen?.includes(_id)).slice(0, SHOWN_PEOPLE),
+    ...(whole ? others : others.slice(0, SHOWN_PEOPLE)),
   ];
   return (
     <div className="space-y-2">
@@ -96,8 +99,10 @@ function People({ orgId, chosen, busy, onPress }: Readonly<{
           </li>
         ))}
       </ul>
-      {matching.filter(({ _id }) => !chosen?.includes(_id)).length > SHOWN_PEOPLE && (
-        <p className="text-sm text-muted-foreground">{t("WorkMoreMatches")}</p>
+      {!whole && others.length > SHOWN_PEOPLE && (
+        <button type="button" onClick={() => setWhole(true)} className={cn(outlineButton, "w-full")}>
+          {t("TalkMore")}
+        </button>
       )}
     </div>
   );

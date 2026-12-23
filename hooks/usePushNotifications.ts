@@ -16,17 +16,33 @@ function urlBase64ToUint8Array(base64Url: string): Uint8Array {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
+const WORKER_TIMEOUT_MS = 10_000;
+
 /**
- * Manages this device's Web Push subscription for the active org. Registers
- * /sw.js on mount (cheap/idempotent — the browser no-ops a repeat call with
- * the same script URL) but never requests notification permission or
- * subscribes without an explicit user action, since browsers ignore/penalize
- * permission prompts that aren't tied to a user gesture.
+ * The page's service worker once it can receive. `ready` never settles when the worker cannot start,
+ * so waiting for it has a limit. Registering again is cheap: the browser keeps the same worker.
+ */
+async function worker(): Promise<ServiceWorkerRegistration> {
+  await navigator.serviceWorker.register("/sw.js");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLong = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("The service worker did not start")), WORKER_TIMEOUT_MS);
+  });
+  return Promise.race([navigator.serviceWorker.ready, tooLong]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Manages this device's Web Push subscription for the active org. It never requests
+ * notification permission or subscribes without an explicit user action, since browsers
+ * ignore/penalize permission prompts that aren't tied to a user gesture.
  */
 export function usePushNotifications(orgId: Id<"organizations"> | null) {
   const [state, setState] = useState<PushSupportState>("checking");
-  // Being allowed to notify is not being signed up: turning it off here leaves the permission as it is.
-  const [on, setOn] = useState<boolean | undefined>(undefined);
+  /**
+   * Whether alerts of `orgId` reach this device. Being allowed to notify is not being signed up, and a
+   * subscription in the browser is not enough either: it is on once the server has it for this dealership.
+   */
+  const [known, setKnown] = useState<{ orgId: Id<"organizations">; on: boolean | "failed" } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const subscribeMutation = useMutation(api.pushSubscriptions.subscribe);
@@ -51,8 +67,6 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
     } else if (!vapidPublicKey) {
       next = "no-vapid-key";
     } else {
-      // Without the worker nothing can arrive, whatever the permission says.
-      navigator.serviceWorker.register("/sw.js").catch(() => setState("unsupported"));
       next = Notification.permission === "granted" ? "granted" : Notification.permission === "denied" ? "denied" : "default";
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -60,19 +74,18 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
   }, [vapidPublicKey]);
 
   const syncSubscription = useCallback(
-    async (subscription: PushSubscription) => {
-      if (!orgId) return;
+    async (subscription: PushSubscription, org: Id<"organizations">) => {
       const json = subscription.toJSON();
-      if (!json.keys?.p256dh || !json.keys?.auth) return;
+      if (!json.keys?.p256dh || !json.keys?.auth) throw new Error("The push subscription has no keys");
       await subscribeMutation({
-        orgId,
+        orgId: org,
         endpoint: subscription.endpoint,
         p256dh: json.keys.p256dh,
         auth: json.keys.auth,
         userAgent: navigator.userAgent,
       });
     },
-    [orgId, subscribeMutation]
+    [subscribeMutation]
   );
 
   // Keeps Convex in sync with whatever subscription the browser currently
@@ -81,25 +94,48 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
   // event, where the service worker already re-subscribed at the platform
   // level but had no way to persist the new endpoint itself (no Convex auth
   // context inside a service worker — see public/sw.js).
+  // `busy`: turning it on or off gives its own answer.
+  const settled = known?.orgId === orgId;
   useEffect(() => {
-    if (state !== "granted" || !orgId) return;
+    if (state !== "granted" || !orgId || busy || settled) return;
+    let current = true;
     (async () => {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await worker();
       const subscription = await registration.pushManager.getSubscription();
-      setOn(subscription !== null);
-      if (subscription) await syncSubscription(subscription);
-    })().catch(console.error);
-  }, [state, orgId, syncSubscription]);
+      if (!current) return;
+      if (subscription) await syncSubscription(subscription, orgId);
+      if (current) setKnown({ orgId, on: subscription !== null });
+    })().catch((error) => {
+      console.error(error);
+      if (current) setKnown({ orgId, on: "failed" });
+    });
+    return () => {
+      current = false;
+    };
+  }, [state, orgId, busy, settled, syncSubscription]);
+
+  /** Runs a change. When it fails nobody knows which of its steps were taken, so it has to be checked again. */
+  const change = useCallback(async (org: Id<"organizations">, run: () => Promise<boolean | undefined>) => {
+    setBusy(true);
+    try {
+      const on = await run();
+      if (on !== undefined) setKnown({ orgId: org, on });
+    } catch (error) {
+      setKnown({ orgId: org, on: "failed" });
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   const enable = useCallback(async () => {
     if (!orgId || !vapidPublicKey) return;
-    setBusy(true);
-    try {
+    await change(orgId, async () => {
       const permission = await Notification.requestPermission();
       setState(permission === "granted" ? "granted" : permission === "denied" ? "denied" : "default");
-      if (permission !== "granted") return;
+      if (permission !== "granted") return undefined;
 
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await worker();
       const subscription =
         (await registration.pushManager.getSubscription()) ??
         (await registration.pushManager.subscribe({
@@ -107,28 +143,26 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
           applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
         }));
 
-      await syncSubscription(subscription);
-      setOn(true);
-    } finally {
-      setBusy(false);
-    }
-  }, [orgId, vapidPublicKey, syncSubscription]);
+      await syncSubscription(subscription, orgId);
+      return true;
+    });
+  }, [orgId, vapidPublicKey, syncSubscription, change]);
 
   const disable = useCallback(async () => {
     if (!orgId) return;
-    setBusy(true);
-    try {
-      const registration = await navigator.serviceWorker.ready;
+    await change(orgId, async () => {
+      const registration = await worker();
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) {
         await unsubscribeMutation({ orgId, endpoint: subscription.endpoint });
         await subscription.unsubscribe();
       }
-      setOn(false);
-    } finally {
-      setBusy(false);
-    }
-  }, [orgId, unsubscribeMutation]);
+      return false;
+    });
+  }, [orgId, unsubscribeMutation, change]);
 
-  return { state, on, busy, enable, disable };
+  /** After a failed check. */
+  const retry = useCallback(() => setKnown(null), []);
+
+  return { state, on: settled ? known?.on : undefined, busy, enable, disable, retry };
 }

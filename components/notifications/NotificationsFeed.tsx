@@ -19,6 +19,8 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { CATEGORY_ICONS } from "@/lib/notifications/icons";
 import { renderNotification } from "@/lib/notifications/render";
 import { NOTIFICATION_CATEGORIES, type NotificationCategory } from "@/lib/notifications/types";
+import { usePermissions } from "@/hooks/use-permissions";
+import { mayOpen } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 type OrgId = Id<"organizations">;
@@ -51,9 +53,9 @@ const ASKING = new Set([
   "task.due_soon",
 ]);
 
-/** Where it is settled. These requests are in the collections part of the page their stored link opens. */
+/** Where it is settled. These requests are in a section of the page their stored link opens. */
 function placeOf({ type, link }: Notice): string | undefined {
-  return type === "collection.approval_requested" && link && !link.includes("?") ? `${link}?section=collections` : link;
+  return type === "collection.approval_requested" && link && !link.includes("?") ? `${link}?section=receivables` : link;
 }
 
 /** Each change says when it was not saved, and returns whether it was. */
@@ -63,26 +65,36 @@ function useNoticeChanges(orgId: OrgId) {
   const archive = useMutation(api.notifications.archive);
   const markAllAsRead = useMutation(api.notifications.markAllAsRead);
   const archiveRead = useMutation(api.notifications.archiveRead);
-  async function save(change: Promise<unknown>, said?: string): Promise<boolean> {
+  /** `going` is said instead when the server did the first part of many and goes on with the rest by itself. */
+  async function save(change: Promise<{ hasMore: boolean } | null>, said?: string, going?: string): Promise<boolean> {
+    let result;
     try {
-      await change;
+      result = await change;
     } catch (error) {
       toast.error(getCodedErrorMessage(error, t) ?? t("WorkSaveFailed"));
       return false;
     }
-    if (said) toast.success(t(said));
+    if (result?.hasMore && going) toast.info(t(going));
+    else if (said) toast.success(t(said));
     return true;
   }
   return {
     read: (notificationId: Notice["_id"]) => save(markAsRead({ orgId, notificationId })),
     clear: (notificationId: Notice["_id"]) => save(archive({ orgId, notificationId }), "TellSaidCleared"),
-    readAll: () => save(markAllAsRead({ orgId }), "TellSaidAllRead"),
-    clearRead: () => save(archiveRead({ orgId }), "TellSaidCleared"),
+    readAll: () => save(markAllAsRead({ orgId }), "TellSaidAllRead", "TellSaidReading"),
+    clearRead: () => save(archiveRead({ orgId }), "TellSaidCleared", "TellSaidClearing"),
   };
 }
 type Changes = ReturnType<typeof useNoticeChanges>;
 
-function NoticeRow({ notice, now, old, changes }: { notice: Notice; now: number; old: boolean; changes: Changes }) {
+function NoticeRow({ notice, href, now, old, changes }: Readonly<{
+  notice: Notice;
+  /** Only an address this person may open. */
+  href: string | undefined;
+  now: number;
+  old: boolean;
+  changes: Changes;
+}>) {
   const { t, locale } = useLanguage();
   const [more, setMore] = useState(false);
   const id = useId();
@@ -90,7 +102,6 @@ function NoticeRow({ notice, now, old, changes }: { notice: Notice; now: number;
     ? renderNotification(locale, notice.type, notice.data)
     : { title: notice.title ?? "", message: notice.message ?? "" };
   const Icon = notice.category && CATEGORY_ICONS[notice.category as NotificationCategory];
-  const href = placeOf(notice);
   const text = (
     <>
       <bdi className={cn("block group-hover:underline", notice.isRead ? "font-semibold" : "font-extrabold")}>{title}</bdi>
@@ -132,6 +143,7 @@ function NoticeRow({ notice, now, old, changes }: { notice: Notice; now: number;
           {notice.needsAction === false && (
             <p className="text-sm font-bold text-[#2c664c] dark:text-[#93d3b2]">{t("TellSettled")}</p>
           )}
+          {notice.needsAction === true && !href && <p className="text-sm font-bold">{t("TellCannotOpen")}</p>}
         </div>
         {!(old && notice.isRead) && (
           <button
@@ -207,6 +219,7 @@ export function NotificationsFeed({ orgId, old }: Readonly<{ orgId: OrgId; old: 
   const { t, locale } = useLanguage();
   const now = useNow();
   const changes = useNoticeChanges(orgId);
+  const { permissions, isOwner, isLoading } = usePermissions();
   const [about, setAbout] = useState("");
   const [asking, setAsking] = useState(false);
   const { results, status, loadMore } = usePaginatedQuery(
@@ -214,13 +227,23 @@ export function NotificationsFeed({ orgId, old }: Readonly<{ orgId: OrgId; old: 
     { orgId, category: about || undefined, showArchived: old },
     { initialNumItems: PAGE_SIZE },
   );
+  if (isLoading) return <FeedSkeleton />;
   const allRead = status === "Exhausted";
-  const needs = results.filter((notice) => notice.needsAction === true);
-  const rest = results.filter((notice) => notice.needsAction !== true);
-  const unknown = rest.some(({ type, needsAction }) => needsAction === undefined && ASKING.has(type ?? ""));
+  const openable = (notice: Notice) => {
+    const place = placeOf(notice);
+    return place && mayOpen(place, orgId, permissions, isOwner) ? place : undefined;
+  };
+  // Something this person cannot get to does not need them, and it is not over either: the row says which.
+  const forThem = (notice: Notice) => notice.needsAction === true && openable(notice) !== undefined;
+  const needs = results.filter(forThem);
+  const rest = results.filter((notice) => !forThem(notice));
+  const unsure = rest.some(({ type, needsAction }) => needsAction ?? ASKING.has(type ?? ""));
+  const waiting = counted({ t, locale }, "TellNeeds", needs.length);
   const readButWaiting = needs.filter((notice) => notice.isRead).length;
   const rows = (notices: Notice[]) =>
-    notices.map((notice) => <NoticeRow key={notice._id} notice={notice} now={now} old={old} changes={changes} />);
+    notices.map((notice) => (
+      <NoticeRow key={notice._id} notice={notice} href={openable(notice)} now={now} old={old} changes={changes} />
+    ));
   // Both work on all of them, so they are offered only while all of them are listed.
   const forAll = !old && about === "" && results.length > 0;
 
@@ -252,11 +275,11 @@ export function NotificationsFeed({ orgId, old }: Readonly<{ orgId: OrgId; old: 
         </div>
       )}
       {status === "LoadingFirstPage" && <FeedSkeleton />}
-      {!old && about === "" && allRead && results.length > 0 && needs.length === 0 && !unknown && (
+      {!old && about === "" && allRead && results.length > 0 && needs.length === 0 && !unsure && (
         <CalmLine>{t("TellCalm")}</CalmLine>
       )}
       {needs.length > 0 && (
-        <Group strong title={counted({ t, locale }, "TellNeeds", needs.length)}>
+        <Group strong title={allRead ? waiting : interpolate(t("TellAtLeast"), { waiting })}>
           {rows(needs)}
         </Group>
       )}
