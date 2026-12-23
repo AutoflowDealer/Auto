@@ -150,6 +150,7 @@ export function SaleQuestionDialog({ question, orgId, t, onClose }: Readonly<{
         attempt(async () => {
           if (question.kind === "draft") {
             // Each person has one draft, so a new one takes the place of the one asked about.
+            // This answers with the draft the page holds now, which follows the server; it is no fresh read.
             const now = await convex.query(api.wizardDrafts.getMyDraft, { orgId });
             if (now?._id !== question.draft._id || now.savedAt !== question.draft.savedAt) throw new Moved(t("QuoDraftMoved"));
             await clearDraft({ orgId });

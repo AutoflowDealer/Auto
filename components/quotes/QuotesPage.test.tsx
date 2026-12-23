@@ -304,6 +304,17 @@ describe("the next step", () => {
     expect(state.sent).toHaveLength(sent);
   });
 
+  test("a quote whose application a colleague opened meanwhile is not closed, although it is still accepted", async () => {
+    render(<SalesHomePage />);
+    press(/^2020 Kia Rio deal/, item("deal"));
+    press("The customer said no", item("deal"));
+    state.answers["quotes:get"] = { status: "ACCEPTED" };
+    state.answers["quoteBoard:open"] = board([]);
+    await act(async () => press("Close the quote", dialog()));
+    expect(state.sent).toEqual([]);
+    expect(within(dialog()).getByRole("alert").textContent).not.toBe("");
+  });
+
   test("a quote that could not be read again is not answered", async () => {
     render(<SalesHomePage />);
     press("Customer agreed: 2020 Kia Rio wait", item("wait"));
@@ -456,7 +467,7 @@ describe("a new sale", () => {
     state.answers["wizardDrafts:getMyDraft"] = draft;
     render(<SalesHomePage />);
     press("Delete the draft");
-    // The page still shows the old draft: the answer changes only for the read made before the deletion.
+    // Another tab saved it again while the question was open.
     state.answers["wizardDrafts:getMyDraft"] = { ...draft, savedAt: NOW };
     await act(async () => press("Delete it", dialog()));
     expect(state.sent).toEqual([]);
@@ -499,6 +510,16 @@ describe("what is over", () => {
     state.answers["sales:resolveSaleHighlight"] = "s7";
     render(<SalesHomePage />);
     expect(screen.getByText("trail of s7")).toBeTruthy();
+  });
+
+  test("a notification does not open a sale for a person who may not see cars", () => {
+    state.permissions = ["view:sales", "view:customers"];
+    state.search = "highlightId=n1";
+    state.answers["sales:resolveSaleHighlight"] = "s7";
+    render(<SalesHomePage />);
+    expect(screen.getByText("Older quotes")).toBeTruthy();
+    expect(screen.queryByText("trail of s7")).toBeNull();
+    expect(askedFor("sales:resolveSaleHighlight")).toBeUndefined();
   });
 
   test("older quotes: a page cut short is read again smaller, and its rows are never called all of them", () => {

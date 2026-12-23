@@ -55,12 +55,13 @@ function SalesHome() {
 
 /**
  * A notification's `?highlightId=` opens that sale. The server resolves it, because older
- * notifications may carry something that is not a sale.
+ * notifications may carry something that is not a sale. The trail names the car, so it opens only
+ * for a person who may see cars.
  */
-function useSaleTrail(orgId: Id<"organizations">) {
+function useSaleTrail(orgId: Id<"organizations">, allowed: boolean) {
   const [sale, setSale] = useState<Id<"sales"> | null>(null);
   const highlightId = useSearchParams().get("highlightId");
-  const highlighted = useQuery(api.sales.resolveSaleHighlight, highlightId ? { orgId, highlightId } : "skip");
+  const highlighted = useQuery(api.sales.resolveSaleHighlight, allowed && highlightId ? { orgId, highlightId } : "skip");
   useEffect(() => {
     if (highlighted) setSale(highlighted);
   }, [highlighted]);
@@ -73,7 +74,7 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
   const money = useMoneyDisplay();
   const sale = useSaleWizard(orgId, access);
   const paper = usePrintQuote(orgId, wording);
-  const [trail, setTrail] = useSaleTrail(orgId);
+  const [trail, setTrail] = useSaleTrail(orgId, access.vehicles);
   const [now] = useState(() => Date.now());
   const older = useSearchParams().get("view") === "old" && access.customers;
   // Whoever records sales carries on everyone's quotes; the others start with their own.

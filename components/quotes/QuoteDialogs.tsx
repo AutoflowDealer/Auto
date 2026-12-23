@@ -24,7 +24,7 @@ export type QuoteDialog = { kind: "send" | "yes" | "no" | "close" | "start" | "d
 type Props = Readonly<{
   orgId: Id<"organizations">;
   quote: OpenQuote;
-  context: Pick<RowContext, "wording" | "access" | "print" | "printing">;
+  context: Pick<RowContext, "wording" | "access" | "named" | "print" | "printing">;
   onClose: () => void;
 }>;
 
@@ -49,12 +49,17 @@ function unmoved(step: OpenQuote["step"], now: Pick<FunctionReturnType<typeof ap
   return now.status === "ACCEPTED";
 }
 
-/** Reads the quote again just before it is answered, so a colleague's answer is not written over. */
+/**
+ * Reads the quote again just before it is answered, so a colleague's answer is not written over.
+ * A quote stays accepted when its application is opened; only its row on the open list shows that.
+ */
 function useUnmoved({ orgId, quote, context }: Pick<Props, "orgId" | "quote" | "context">) {
   const convex = useConvex();
   return async () => {
     const now = await convex.query(api.quotes.get, { orgId, quoteId: quote.quoteId });
-    if (!unmoved(quote.step, now)) throw new Moved(context.wording.t("QuoMoved"));
+    const open = await convex.query(api.quoteBoard.open, { orgId, ...(!context.named && { mine: true }) });
+    const row = open.rows.find((one) => one.quoteId === quote.quoteId);
+    if (!unmoved(quote.step, now) || row?.step !== quote.step) throw new Moved(context.wording.t("QuoMoved"));
   };
 }
 
