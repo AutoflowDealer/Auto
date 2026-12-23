@@ -125,8 +125,8 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
           text?.toLocaleLowerCase().includes(term),
         )),
   );
-  const shown = whole ? matching : matching.slice(0, SHOWN_CHATS);
-  const withNew = chats.filter((chat) => chat.hasUnread).length;
+  const shown = whole ? matching : matching.filter((chat, index) => index < SHOWN_CHATS || chat.hasUnread);
+  const withNew = shown.filter((chat) => chat.hasUnread).length;
   return (
     <div className="space-y-4">
       <p role="status" className={cn("text-lg font-bold", withNew > 0 && "text-(--show-accent-text)")}>

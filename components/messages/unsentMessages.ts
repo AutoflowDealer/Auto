@@ -25,7 +25,9 @@ const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
 
 function changed() {
   const waiting = [...shelves.values()].some((boxes) =>
-    Object.values(boxes).some(({ draft, outgoing }) => outgoing.length > 0 || draft.body.trim() !== ""),
+    Object.values(boxes).some(
+      ({ draft, outgoing }) => outgoing.length > 0 || draft.body.trim() !== "" || draft.attached !== null,
+    ),
   );
   if (waiting) window.addEventListener("beforeunload", askFirst);
   else window.removeEventListener("beforeunload", askFirst);
