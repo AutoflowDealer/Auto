@@ -93,7 +93,7 @@ async function seed() {
     return id;
   });
 
-  return { orgId, otherOrgId, vehicleId, members, outsider };
+  return { t, orgId, otherOrgId, vehicleId, members, outsider };
 }
 
 test("scenario vehicle-details-cost-amounts-need-cost-access: getRelations serves expense amounts with view:expenses and view:cost_price, and work order costs with view:cost_price", async () => {
@@ -124,6 +124,35 @@ test("scenario vehicle-details-cost-amounts-need-cost-access: getRelations serve
       expect(workOrder.tasks[0], role.key).not.toHaveProperty("laborCost");
     }
   }
+});
+
+test("a completed work order linked to its expense is served as the work order list serves it", async () => {
+  const s = await seed();
+  // The pair of rows that completing a work order stores.
+  await s.t.run(async (ctx) => {
+    const expenseId = await ctx.db.insert("expenses", {
+      orgId: s.orgId, vehicleId: s.vehicleId, title: "Work Order: Gearbox", amount: 1_000, date: 1_700_000_000_000,
+      category: "REPAIR", status: "PAID", accountingTreatment: "PERIOD_EXPENSE",
+    });
+    await ctx.db.insert("workOrders", {
+      orgId: s.orgId, vehicleId: s.vehicleId, title: "Gearbox", status: "COMPLETED", totalCost: 1_000, expenseId,
+      tasks: [{ id: "t2", description: "Replace", partsCost: 700, laborCost: 300, completed: true }],
+    });
+  });
+
+  const costOnly = s.members.get("COST_ONLY")!;
+  const relations = await costOnly.query(api.vehicles.getRelations, { orgId: s.orgId, vehicleId: s.vehicleId });
+  const listed = await costOnly.query(api.workOrders.list, { orgId: s.orgId, vehicleId: s.vehicleId });
+  const row = relations.workOrders.find((candidate) => candidate.title === "Gearbox");
+  const listedRow = listed.find((candidate) => candidate.title === "Gearbox");
+  expect(listedRow).toMatchObject({ totalCost: 1_000, expenseId: expect.any(String) });
+  expect(row).toMatchObject({ totalCost: 1_000, expenseId: listedRow?.expenseId });
+  const expense = relations.expenses.find((candidate) => candidate._id === listedRow?.expenseId);
+  expect(expense).toBeDefined();
+  expect(expense).not.toHaveProperty("amount");
+
+  const sales = await s.members.get("SALES")!.query(api.vehicles.getRelations, { orgId: s.orgId, vehicleId: s.vehicleId });
+  expect(sales.workOrders.find((candidate) => candidate.title === "Gearbox")).not.toHaveProperty("totalCost");
 });
 
 test("vehicle details of one organization are not served to a member of another", async () => {
