@@ -18,6 +18,8 @@ const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "overlayA
 
 const rec = (file: string, hits: number) => `TN:\nSF:${file}\nDA:1,${hits}\nend_of_record\n`;
 
+const modified = (...files: string[]) => files.map((file) => ({ status: "M", path: file }));
+
 const temps: string[] = [];
 const tempDir = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overlay-"));
@@ -30,7 +32,8 @@ describe("overlayLcov", () => {
   test("takes changed files from the affected run and everything else from the base, sorted by path", () => {
     const base = rec("convex/z.ts", 1) + rec("convex/b.ts", 2) + rec("convex/gone.ts", 3) + rec("convex/a.ts", 4);
     const affected = rec("convex/new.ts", 5) + rec("convex/b.ts", 6) + rec("convex/a.ts", 0);
-    expect(overlayLcov({ base, affected, changed: ["convex/b.ts", "convex/gone.ts", "convex/new.ts"] })).toBe(
+    const changes = [...modified("convex/b.ts", "convex/new.ts"), { status: "D", path: "convex/gone.ts" }];
+    expect(overlayLcov({ base, affected, changes })).toBe(
       "TN:\nSF:convex/a.ts\nDA:1,4\nend_of_record\n" +
         "TN:\nSF:convex/b.ts\nDA:1,6\nend_of_record\n" +
         "TN:\nSF:convex/new.ts\nDA:1,5\nend_of_record\n" +
@@ -41,7 +44,7 @@ describe("overlayLcov", () => {
   test("normalises CRLF and SF backslashes, and keeps the rest of a record byte for byte", () => {
     const base = "SF:convex\\a.ts\r\nFN:1,a\\b\r\nDA:1,1\r\nend_of_record\r\n";
     const affected = "TN:unit\r\nSF:convex\\c.ts\r\nDA:2,0  \r\nend_of_record";
-    expect(overlayLcov({ base, affected, changed: ["convex/c.ts"] })).toBe(
+    expect(overlayLcov({ base, affected, changes: modified("convex/c.ts") })).toBe(
       "SF:convex/a.ts\nFN:1,a\\b\nDA:1,1\nend_of_record\nTN:unit\nSF:convex/c.ts\nDA:2,0  \nend_of_record\n",
     );
   });
@@ -57,8 +60,8 @@ describe("overlayLcov", () => {
     ["the same file twice", rec("convex/a.ts", 1) + rec("convex\\a.ts", 1), /more than once/],
   ])("refuses %s in either input", (_label, bad, message) => {
     const good = rec("convex/ok.ts", 1);
-    expect(() => overlayLcov({ base: bad, affected: good, changed: [] })).toThrow(message);
-    expect(() => overlayLcov({ base: good, affected: bad, changed: [] })).toThrow(message);
+    expect(() => overlayLcov({ base: bad, affected: good, changes: []})).toThrow(message);
+    expect(() => overlayLcov({ base: good, affected: bad, changes: []})).toThrow(message);
   });
 });
 
@@ -96,7 +99,7 @@ beforeAll(() => {
 
 describe("changedPaths", () => {
   test("lists every side of the change, a rename as a delete and an add", () => {
-    expect(changedPaths(repo, baseSha, headSha)).toEqual([
+    expect(changedPaths(repo, baseSha, headSha).map(({ status, path: file }) => ({ status, path: file }))).toEqual([
       { status: "A", path: "convex/added.ts" },
       { status: "D", path: "convex/gone.ts" },
       { status: "M", path: "convex/mod.ts" },
@@ -137,10 +140,7 @@ function setup(over: Setup = {}) {
   const affected = over.affected === undefined ? AFFECTED_LCOV : over.affected;
   if (affected !== null) fs.writeFileSync(path.join(dir, "lcov.info"), affected);
   fs.writeFileSync(path.join(baseDir, "lcov.info"), base);
-  const manifest =
-    "manifest" in over
-      ? over.manifest
-      : { sha: baseSha, mode: "full", lcovBytes: Buffer.byteLength(base), lcovSha256: createHash("sha256").update(base).digest("hex") };
+  const manifest = "manifest" in over ? over.manifest : manifestFor({}, base);
   if (manifest !== undefined) {
     fs.writeFileSync(path.join(baseDir, "coverage-provenance.json"), typeof manifest === "string" ? manifest : JSON.stringify(manifest));
   }
@@ -159,11 +159,11 @@ const run = (over: Setup = {}) => {
   return { ...made, status, lines };
 };
 
-const manifestFor = (over: Record<string, unknown>) => ({
+const manifestFor = (over: Record<string, unknown>, base = BASE_LCOV) => ({
   sha: baseSha,
   mode: "full",
-  lcovBytes: Buffer.byteLength(BASE_LCOV),
-  lcovSha256: createHash("sha256").update(BASE_LCOV).digest("hex"),
+  lcovBytes: Buffer.byteLength(base),
+  lcovSha256: createHash("sha256").update(base).digest("hex"),
   ...over,
 });
 
