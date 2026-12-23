@@ -1,186 +1,274 @@
 "use client";
-import { DateTimePicker } from "@/components/ui/datetime-picker";
-import {
-  Select,
-  SelectContent,
-  SelectTrigger,
-  SelectItem,
-  SelectValue,
-} from "@/components/ui/select";
-import { useState } from "react";
-import { ChevronDown, Check } from "lucide-react";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { useEffect, useId, useState, type ComponentProps, type ReactNode } from "react";
+import { ChevronDown, X } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
+import type { WallTime } from "./taskDays";
 
-export function DueField({
-  value,
-  change,
-}: {
-  value?: Date;
-  change: (date?: Date) => void;
-}) {
+const control =
+  "min-h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3.5 py-2 font-medium placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--show-accent-text) aria-invalid:border-(--show-accent-text) dark:[color-scheme:dark]";
+
+type FieldProps = Readonly<{
+  label: string;
+  /** Nothing breaks without it, and its label says so. */
+  optional?: boolean;
+  error?: string;
+  wide?: boolean;
+}>;
+type Wired = { id: string; "aria-invalid"?: true; "aria-describedby"?: string };
+
+function Field({ label, optional, error, wide, children }: FieldProps & { children: (wired: Wired) => ReactNode }) {
   const { t } = useLanguage();
+  const id = useId();
   return (
-    <div className="grid min-w-0 gap-2 text-sm font-medium">
-      <span>{t("DueDateTime")} *</span>
-      <DateTimePicker value={value} onChange={change} />
-    </div>
-  );
-}
-export function TaskChoice({
-  label,
-  value,
-  change,
-  options,
-}: {
-  label: string;
-  value?: string;
-  change: (value: string) => void;
-  options: [string, string][];
-}) {
-  const { locale } = useLanguage();
-  return (
-    <div className="grid min-w-0 gap-2">
-      <span>{label}</span>
-      <Select
-        dir={locale === "ar" ? "rtl" : "ltr"}
-        value={value}
-        onValueChange={change}
-      >
-        <SelectTrigger aria-label={label} className="bg-background font-normal">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map(([id, name]) => (
-            <SelectItem key={id} value={id}>
-              {name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
-}
-type Option = { id: string; name: string; detail?: string };
-export function TaskLookup({
-  label,
-  placeholder,
-  value,
-  options,
-  change,
-  clearable,
-  error,
-}: {
-  label: string;
-  placeholder: string;
-  value?: string;
-  options: Option[];
-  change: (id: string) => void;
-  clearable?: boolean;
-  error?: boolean;
-}) {
-  const { t, locale } = useLanguage();
-  const [open, setOpen] = useState(false),
-    [query, setQuery] = useState("");
-  const selected = options.find((o) => o.id === value);
-  const display =
-    clearable && value === "none"
-      ? t("QueueUnspecified")
-      : selected?.name || placeholder;
-  const visible = options.filter((o) =>
-    [o.name, o.detail].some((s) =>
-      s?.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
-  );
-  function choose(id: string) {
-    change(id);
-    setOpen(false);
-  }
-  return (
-    <div className="grid min-w-0 gap-2 text-sm font-medium">
-      <span>{label}</span>
-      <Popover
-        modal
-        open={open}
-        onOpenChange={(next) => {
-          setQuery("");
-          setOpen(next);
-        }}
-      >
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            aria-label={label + " · " + display}
-            aria-invalid={error}
-            className="w-full min-w-0 justify-between bg-background px-3 font-normal"
-          >
-            <span className="truncate">{display}</span>
-            <ChevronDown className="text-muted-foreground" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent
-          dir={locale === "ar" ? "rtl" : "ltr"}
-          aria-label={label}
-          className="max-h-[min(19rem,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] overflow-auto rounded-xl p-2"
-        >
-          <Input
-            aria-label={t("QueueLookup")}
-            placeholder={t("QueueLookup")}
-            value={query}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (visible[0]) choose(visible[0].id);
-              }
-            }}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {clearable && (
-            <button
-              type="button"
-              className="w-full border-b p-2 text-start text-sm text-muted-foreground hover:bg-muted"
-              onClick={() => choose("none")}
-            >
-              {t("QueueUnspecified")}
-            </button>
-          )}
-          {visible.map((o) => (
-            <button
-              type="button"
-              className="flex min-h-10 w-full items-center justify-between rounded-lg p-2 text-start text-sm hover:bg-muted"
-              key={o.id}
-              onClick={() => choose(o.id)}
-            >
-              <span>
-                {o.name}
-                {o.detail && (
-                  <bdi className="block text-xs text-muted-foreground">
-                    {o.detail}
-                  </bdi>
-                )}
-              </span>
-              {value === o.id && <Check size={16} />}
-            </button>
-          ))}
-          {!visible.length && (
-            <p role="status" className="p-3 text-sm">
-              {t("QueueNoMatch")}
-            </p>
-          )}
-        </PopoverContent>
-      </Popover>
+    <div className={cn("min-w-0", wide && "sm:col-span-full")}>
+      <label htmlFor={id} className="mb-1.5 block font-bold">
+        {label}
+        {optional && <span className="font-medium text-muted-foreground"> {t("WorkOptional")}</span>}
+      </label>
+      {children({ id, ...(error ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {}) })}
       {error && (
-        <span role="alert" className="text-xs text-destructive">
-          {t("QueueRequired")}
-        </span>
+        <p id={`${id}-error`} role="alert" className="mt-1 text-[0.9375rem] font-bold text-(--show-accent-text)">
+          {error}
+        </p>
       )}
     </div>
+  );
+}
+
+export function TextField({ value, onChange, placeholder, ...field }: FieldProps & Readonly<{
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}>) {
+  return (
+    <Field {...field}>
+      {(wired) => (
+        <input
+          {...wired}
+          type="text"
+          dir="auto"
+          required={!field.optional}
+          value={value}
+          placeholder={placeholder}
+          onChange={(event) => onChange(event.target.value)}
+          className={control}
+        />
+      )}
+    </Field>
+  );
+}
+
+export function NoteField({ value, onChange, ...field }: FieldProps & Readonly<{
+  value: string;
+  onChange: (value: string) => void;
+}>) {
+  return (
+    <Field {...field} wide>
+      {(wired) => (
+        <textarea
+          {...wired}
+          dir="auto"
+          rows={3}
+          required={!field.optional}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className={cn(control, "field-sizing-content min-h-24")}
+        />
+      )}
+    </Field>
+  );
+}
+
+export function SelectField({ value, onChange, options, ...field }: FieldProps & Readonly<{
+  value: string;
+  onChange: (value: string) => void;
+  options: readonly (readonly [value: string, label: string])[];
+}>) {
+  return (
+    <Field {...field}>
+      {(wired) => (
+        <NativeSelect {...wired} required value={value} onChange={onChange} options={options} className={control} />
+      )}
+    </Field>
+  );
+}
+
+/** The browser's own list, with an arrow that keeps its distance from the edge in both directions. */
+export function NativeSelect({ options, onChange, className, ...select }: Readonly<{
+  options: readonly (readonly [value: string, label: string])[];
+  onChange: (value: string) => void;
+}> &
+  Omit<ComponentProps<"select">, "onChange" | "children">) {
+  return (
+    <span className="relative block min-w-0">
+      <select {...select} onChange={(event) => onChange(event.target.value)} className={cn(className, "appearance-none pe-10")}>
+        {options.map(([id, label]) => (
+          <option key={id} value={id}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden className="pointer-events-none absolute end-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+    </span>
+  );
+}
+
+/** One of a few short answers, all in view. */
+export function ChoiceField<T extends string>({ label, value, onChange, options, wide }: Readonly<{
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: readonly (readonly [value: T, label: string])[];
+  wide?: boolean;
+}>) {
+  const name = useId();
+  return (
+    <fieldset className={cn("min-w-0", wide && "sm:col-span-full")}>
+      <legend className="mb-1.5 font-bold">{label}</legend>
+      <div className="flex flex-wrap gap-2">
+        {options.map(([id, text]) => (
+          <label
+            key={id}
+            className="flex min-h-11 min-w-20 flex-1 cursor-pointer items-center justify-center rounded-xl border border-input px-3 py-2 text-center font-semibold transition-colors hover:border-foreground has-checked:border-foreground has-checked:bg-foreground has-checked:text-(--show-page) has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--show-accent-text)"
+          >
+            <input type="radio" name={name} value={id} checked={value === id} onChange={() => onChange(id)} className="sr-only" />
+            {text}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** The day and the time on the dealership's clock. A task always has both. */
+export function WhenFields({ value, onChange, error }: Readonly<{
+  value: WallTime;
+  onChange: (value: WallTime) => void;
+  error?: string;
+}>) {
+  const { t } = useLanguage();
+  return (
+    <>
+      <Field label={t("WorkWhichDay")} error={error}>
+        {(wired) => (
+          <input
+            {...wired}
+            type="date"
+            required
+            value={value.date}
+            onChange={(event) => onChange({ ...value, date: event.target.value })}
+            className={control}
+          />
+        )}
+      </Field>
+      <Field label={t("WorkWhatTime")}>
+        {(wired) => (
+          <input
+            {...wired}
+            type="time"
+            required
+            value={value.time}
+            onChange={(event) => onChange({ ...value, time: event.target.value })}
+            className={control}
+          />
+        )}
+      </Field>
+    </>
+  );
+}
+
+export type Match = { id: string; name: string; detail?: string };
+/** Shown at once. The rest are found by typing more, never by scrolling a list inside the dialog. */
+const SHOWN_MATCHES = 5;
+const TYPING_PAUSE_MS = 250;
+
+/** Finds one record by name: what is typed is looked up by the server, and the choice stays in view. */
+export function FindField({ label, placeholder, chosen, onChoose, asked, onAsk, found }: Readonly<{
+  label: string;
+  placeholder: string;
+  chosen: Match | null;
+  onChoose: (match: Match | null) => void;
+  /** The words being looked up, and what the server found for them: undefined while it is looking. */
+  asked: string;
+  onAsk: (words: string) => void;
+  found: readonly Match[] | undefined;
+}>) {
+  const { t } = useLanguage();
+  const [typed, setTyped] = useState("");
+  const wanted = chosen ? "" : typed.trim();
+  useEffect(() => {
+    const timer = setTimeout(() => onAsk(wanted), TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [wanted, onAsk]);
+  const matches = asked === wanted ? found : undefined;
+
+  if (chosen)
+    return (
+      <div className="min-w-0">
+        <p className="mb-1.5 font-bold">{label}</p>
+        <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl bg-(--show-panel) ps-3.5">
+          <bdi className="min-w-0">{chosen.name}</bdi>
+          <button
+            type="button"
+            aria-label={interpolate(t("WorkRemoveChoice"), { name: chosen.name })}
+            onClick={() => {
+              setTyped("");
+              onChoose(null);
+            }}
+            className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+          >
+            <X aria-hidden className="size-[18px]" />
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <Field label={label} optional>
+      {(wired) => (
+        <>
+          <input
+            {...wired}
+            type="search"
+            dir="auto"
+            autoComplete="off"
+            value={typed}
+            placeholder={placeholder}
+            onChange={(event) => setTyped(event.target.value)}
+            // Enter would send the whole form while a name is being looked for.
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.preventDefault();
+            }}
+            className={control}
+          />
+          {wanted && (
+            <div className="mt-1.5">
+              <p role="status" className="text-[0.9375rem] text-muted-foreground">
+                {!matches && t("WorkLooking")}
+                {matches?.length === 0 && t("WorkNoMatch")}
+              </p>
+              <ul className="grid gap-1">
+                {matches?.slice(0, SHOWN_MATCHES).map((match) => (
+                  <li key={match.id}>
+                    <button
+                      type="button"
+                      onClick={() => onChoose(match)}
+                      className="min-h-11 w-full rounded-xl bg-(--show-panel) px-3.5 py-1.5 text-start leading-snug hover:bg-accent focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+                    >
+                      <bdi className="block font-bold">{match.name}</bdi>
+                      {match.detail && <bdi className="block text-sm text-muted-foreground">{match.detail}</bdi>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {matches && matches.length > SHOWN_MATCHES && (
+                <p className="mt-1 text-sm text-muted-foreground">{t("WorkMoreMatches")}</p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </Field>
   );
 }
