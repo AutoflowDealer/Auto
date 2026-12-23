@@ -218,6 +218,8 @@ export const dealStageMessages = defineBilingualMessages({
   ],
   DisbursementChequeFace: ["Face amount:", "قيمة الشيك:"],
   DisbursementChequeFaceNotRecorded: ["not recorded", "غير مسجلة"],
+  ReviewedCheque: ["Cheque:", "الشيك:"],
+  NoOpenCheque: ["No open cheque on this deal.", "لا يوجد شيك قائم لهذه الصفقة."],
   // SCRUM-974: what an open dialog was acting on moved. The dialog closes; the operator reviews and reopens.
   DealDialogTargetChanged: [
     "This record changed while the window was open, so the window was closed. Check the deal's history before trying again.",

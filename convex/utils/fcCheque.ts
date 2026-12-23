@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { chequeStatusValidator } from "../collections/validators";
 import { AppErrorCode, throwAppError } from "./errors";
-import { canViewFinance, PERMISSIONS } from "./permissions";
+import { canViewFinance, isSystemOwnerRole, PERMISSIONS } from "./permissions";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { assertSupportedDenomination, scaleForCurrency } from "./money";
@@ -157,6 +157,8 @@ export const FC_RETURN_MESSAGES = {
     "Cheque not found. Nothing has been changed.",
   CHEQUE_FACE_NOT_SHOWN:
     "You do not have access to this cheque's amount, so it cannot be checked. Nothing has been changed. Reload the page and try again.",
+  CHEQUE_REVIEW_REQUIRED:
+    "This page is out of date. Nothing has been changed. Reload the page and review the cheque again.",
   CHEQUE_CHANGED_SINCE_REVIEW:
     "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
   CHEQUE_NOT_CLEARED:
@@ -320,32 +322,59 @@ export function chequeFace(cheque: Pick<Doc<"postDatedCheques">, "amountMinor" |
 }
 
 /**
- * What a screen shows for review. HIDDEN is for a viewer who may neither see finance figures nor confirm the
- * disbursement, and is never the same as NONE. "NOT_SHOWN" is a face withheld from this viewer, and is never the
- * same as `null`, no face recorded.
+ * One cheque as a screen shows it for review. "NOT_SHOWN" is a face withheld from this viewer, and is never the same
+ * as `null`, no face recorded.
  */
-export type LiveChequeView =
-  | { kind: "HIDDEN" | "NONE" | "MANY" }
-  | {
-      kind: "ONE";
-      id: Id<"postDatedCheques">;
-      status: Doc<"postDatedCheques">["status"];
-      bank: string;
-      chequeNumber: string;
-      face: ReturnType<typeof chequeFace> | "NOT_SHOWN";
-    };
+export type ReviewableCheque = {
+  id: Id<"postDatedCheques">;
+  status: Doc<"postDatedCheques">["status"];
+  bank: string;
+  chequeNumber: string;
+  face: ReturnType<typeof chequeFace> | "NOT_SHOWN";
+};
 
+/** HIDDEN is for a viewer who is shown no cheque, and is never the same as NONE. */
+export type LiveChequeView = { kind: "HIDDEN" | "NONE" | "MANY" } | ({ kind: "ONE" } & ReviewableCheque);
+
+function reviewableCheque(row: Doc<"postDatedCheques">, seesFace: boolean): ReviewableCheque {
+  const { _id: id, status, bank, chequeNumber } = row;
+  return { id, status, bank, chequeNumber, face: seesFace ? chequeFace(row) : "NOT_SHOWN" };
+}
+
+/**
+ * Served to a viewer of finance figures, to whoever may confirm the disbursement, and to a caller with an action
+ * open on the cheque (`mayActOnIt`), who has to say what was reviewed.
+ */
 export function liveChequeView(
   rows: ReadonlyArray<Doc<"postDatedCheques">>,
   role: Doc<"roles">,
+  mayActOnIt = false,
 ): LiveChequeView {
   const seesFace = canViewFinance(role);
-  if (!seesFace && !role.permissions.includes(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT)) return { kind: "HIDDEN" };
+  if (!seesFace && !mayActOnIt && !role.permissions.includes(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT)) {
+    return { kind: "HIDDEN" };
+  }
   const [first, ...rest] = rows.filter(isLiveFcCheque);
   if (!first) return { kind: "NONE" };
   if (rest.length > 0) return { kind: "MANY" };
-  const { _id: id, status, bank, chequeNumber } = first;
-  return { kind: "ONE", id, status, bank, chequeNumber, face: seesFace ? chequeFace(first) : "NOT_SHOWN" };
+  return { kind: "ONE", ...reviewableCheque(first, seesFace) };
+}
+
+/**
+ * SCRUM-974: the cheque as the deal page serves it. `offered` is what the deal allows now; MANAGE_FINANCE is what
+ * lets this caller do it. Attestation names its own cheque, so its target is served even while two are live.
+ */
+export function cockpitCheque(
+  rows: ReadonlyArray<Doc<"postDatedCheques">>,
+  role: Doc<"roles">,
+  offered: { attestChequeId: Id<"postDatedCheques"> | null; correct: boolean },
+): { live: LiveChequeView; attestTarget: ReviewableCheque | null } {
+  const manages = isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.MANAGE_FINANCE);
+  const target = manages ? rows.find((row) => row._id === offered.attestChequeId) : undefined;
+  return {
+    live: liveChequeView(rows, role, manages && (offered.attestChequeId !== null || offered.correct)),
+    attestTarget: target ? reviewableCheque(target, canViewFinance(role)) : null,
+  };
 }
 
 /** The same for a command that names no cheque: compare what the operator saw with the deal's live rows. */
