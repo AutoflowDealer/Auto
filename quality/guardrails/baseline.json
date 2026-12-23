@@ -9,7 +9,6 @@
     "app/(dashboard)/[orgId]/settings/website/page.tsx": 1099,
     "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
     "app/(dashboard)/[orgId]/team/page.tsx": 661,
-    "app/(dashboard)/[orgId]/vehicles/page.tsx": 1861,
     "app/dealer-site/[[...slug]]/page.tsx": 1227,
     "app/dealer-site/[[...slug]]/themes/avant-theme.tsx": 1313,
     "app/dealer-site/[[...slug]]/themes/kinetic-inventory.tsx": 840,
