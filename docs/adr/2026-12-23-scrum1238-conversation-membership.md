@@ -9,8 +9,8 @@ Every public function that takes a `conversationId` opens the conversation throu
 (`convex/utils/conversationAccess.ts`). It loads the row, runs `requireTenantAuth` on the conversation's own
 organization, and then checks `memberIds`. The organization comes from the stored row, never from the caller.
 
-A new message notifies a member only while `isCurrentMember` holds for them, the test `requireTenantAuth` applies
-to the caller: a membership row in that organization that is not being offboarded.
+A new message notifies a member only while `isCurrentMember` holds for them: a membership row in that
+organization that is not being offboarded.
 
 ## Invariant
 
