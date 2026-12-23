@@ -13,12 +13,18 @@ Invariant: the skill names and the `/simplify` text that a PR body claims come f
 `/simplify` ran before every signed seat report.
 
 `skillRecord.mjs` writes a "### Skill record" block from the transcripts: one line for each skill with session, agent,
-call id and time, then the reports of the agents that `/simplify` started. It redacts paths, user names and addresses,
-and prints nothing when a report holds a key-like string. It counts a skill only when:
+call id and time, the worktree folder name, then the reports of the agents that `/simplify` started. In the reports it
+replaces listed worktree folders, the home folder of any user (names without spaces), this machine's user name where
+it is a whole word, and e-mail addresses. It prints nothing when a report matches one of the key patterns in the script.
+It does not recognise other secrets. It counts a skill only when:
 
 - the call succeeded at or after the branch's first reflog entry
-- the loaded text is the `SKILL.md` of `origin/main` or of the recorded commit, from a folder that is not personal
-- a tool call of the same transcript names this worktree's folder, so that another lane of the session does not count
+- the loaded text is the `SKILL.md` of `origin/main` or of the recorded commit, followed by nothing but the harness's
+  arguments, from a folder that is not personal
+- a tool call of the same transcript names a folder with this worktree's name, so that another lane of the session does
+  not count
+
+`--verify` applies the same folder rule with the name that the record states.
 
 The check, for a PR opened from `RECORD_REQUIRED_FROM` on, requires a line for each needed skill and for `simplify`, a
 `generated-at` commit of the PR, the report text, and a `/simplify` time earlier than each signed seat report comment.
@@ -30,8 +36,7 @@ the old form.
 ## What CI cannot enforce
 
 CI cannot read a transcript on a developer's machine, so a hand-written block that parses passes the check. A seat
-proves the lines with `--verify`, under the rule in `.claude/skills/README.md`. A forger on the same machine can also
-edit a transcript.
+proves the lines with `--verify`, under the rule in `.claude/skills/README.md`.
 
 ## Limits
 
@@ -41,5 +46,8 @@ edit a transcript.
 - The record takes the earliest run of each skill since the branch was created. When one transcript works on two
   changes in one worktree, the run can belong to the other change.
 - A lane that never names the worktree folder in a tool call is not counted. A lane that only reads a file there is
-  counted.
+  counted, and so is work in another checkout whose folder has the same name.
+- When `/simplify` starts agents over several turns, only the first turn's reports are recorded.
+- A deliberate forger on the same machine can edit a transcript, or state another worktree folder in the record, and
+  `--verify` then accepts it. The seat sees the stated folder.
 - A record shows that a skill ran, not that it was followed. The red run stays a typed field.

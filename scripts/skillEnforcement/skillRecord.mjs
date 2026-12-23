@@ -18,7 +18,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SECTION } from "./prSkillEvidence.mjs";
+import { readRecord, SECTION } from "./prSkillEvidence.mjs";
 import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
@@ -31,7 +31,11 @@ const SECRETS = [
   /\bAKIA[0-9A-Z]{16}\b/,
   /\bxox[abprs]-[\w-]{10,}/,
   /\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\./,
-  /\b(?:prod|dev|preview):[a-z0-9-]+\|[\w+/=-]{20,}/,
+  /\bre_[A-Za-z0-9]{6,}_?[A-Za-z0-9]{16,}/,
+  // Convex: a deploy key names its deployment or team and project; a self-hosted admin key is "name|token".
+  /\b(?:prod|dev|preview|project):[\w.-]+(?::[\w.-]+)*\|[\w+/=-]{20,}/,
+  // No "/" and at least one digit, so that a long path or name after a "|" is not taken for a token.
+  /\b[\w-]{3,}\|(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
 
@@ -54,8 +58,9 @@ export function redact(text, { home, worktrees, username }) {
   let out = String(text).replaceAll("\r", "").replaceAll("<!--", "<! --");
   for (const tree of [...worktrees].sort((a, b) => b.length - a.length)) out = out.replace(folderPattern(tree), "<worktree>");
   out = out.replace(folderPattern(home), "~");
-  // The user name inside any other spelling of a home folder: /c/Users/name, C--Users-name.
-  if (username) out = out.replace(new RegExp(String.raw`\b(Users|home)([\\/]+|-)${escapeRegExp(username)}\b`, "gi"), "$1$2<user>");
+  // Anyone's home folder, in any of its spellings, then this machine's user name wherever it stands as a word.
+  out = out.replace(/(?:\b[a-z]:[\\/]+|(?<![\w.~])(?:\/[a-z])?\/)(?:Users|home)[\\/]+[^\\/\s"'`<>|:*?]+/gi, "~");
+  if (username) out = out.replace(new RegExp(String.raw`(?<![A-Za-z0-9_])${escapeRegExp(username)}(?![A-Za-z0-9_])`, "gi"), "<user>");
   return out.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<redacted>");
 }
 
@@ -136,7 +141,9 @@ function skillStarts(records) {
   const calls = blocksOf(records, "assistant").filter((c) => c.block.type === "tool_use");
   const typed = records.flatMap((record) => {
     if (record.type !== "user" || record.isMeta) return [];
-    const name = textOf(record.message?.content).match(/<command-name>\/?([^<\s]+)<\/command-name>/)?.[1];
+    // Only a command message itself; a message that merely quotes the marker ran nothing.
+    const name = textOf(record.message?.content)
+      .match(/^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<\s]+)<\/command-name>/)?.[1];
     return name ? [{ name, id: record.uuid, record, typed: true }] : [];
   });
   const called = calls.map((c, index) => ({ c, index })).filter(({ c }) => c.block.name === "Skill").map(({ c, index }) => {
@@ -163,7 +170,9 @@ function sourceOf(records, start) {
 function loadedRepositorySkill(source, name, texts, personalDirs) {
   const dir = source.dir.toLowerCase().replace(/\/$/, "");
   const personal = personalDirs.some((p) => dir.startsWith(`${p.replaceAll("\\", "/").toLowerCase()}/`));
-  return !personal && dir.endsWith(`/.claude/skills/${name.toLowerCase()}`) && texts.some((t) => source.body.startsWith(t));
+  // Nothing may follow the skill's text but the arguments that the harness appends.
+  return !personal && dir.endsWith(`/.claude/skills/${name.toLowerCase()}`) &&
+    texts.some((t) => source.body.startsWith(t) && /^(?:$|\n+ARGUMENTS: )/.test(source.body.slice(t.length)));
 }
 
 /** One qualifying run per start, or null. */
@@ -180,7 +189,9 @@ function runOf(start, context) {
   if (isSimplify) {
     // A copy of /simplify loads a source record; the built-in loads none.
     if (source) return null;
-    const index = start.typed ? calls.findIndex((c) => records.indexOf(c.record) > records.indexOf(start.record)) - 1 : start.index;
+    // For a typed command, the reports belong to the calls after the last call that precedes it.
+    const at = records.indexOf(start.record);
+    const index = start.typed ? calls.findLastIndex((c) => records.indexOf(c.record) < at) : start.index;
     const reports = simplifyReports(records, calls, index, results);
     return { skill: "simplify", reports, unanswered: !reports };
   }
@@ -292,6 +303,11 @@ function evidenceOf(sessions, { branch, generatedAt }, io) {
     if (found.length === 0) throw new Refusal(`No transcript of session ${session} on this machine.`, 2);
     return found;
   });
+  try {
+    io.git("cat-file", "-e", `${generatedAt}^{commit}`);
+  } catch {
+    throw new Refusal(`Commit ${generatedAt} is not in this repository here.`, 2);
+  }
   return {
     transcripts,
     skillBodies: repositorySkills(io.git, [generatedAt, "origin/main"]),
@@ -304,9 +320,10 @@ function evidenceOf(sessions, { branch, generatedAt }, io) {
 function publishable(reports, io) {
   const worktrees = io.git("worktree", "list", "--porcelain").split("\n")
     .filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
-  const published = shortened(reports.map((r) => redact(r, { home: io.home, worktrees, username: io.username })));
-  if (published.some(secretIn)) throw new Refusal("A /simplify report holds a key-like string. Nothing was printed.");
-  return published;
+  const redacted = reports.map((r) => redact(r, { home: io.home, worktrees, username: io.username }));
+  // Before shortening: a cut key would be too short to be recognised and still partly published.
+  if (redacted.some(secretIn)) throw new Refusal("A /simplify report holds a key-like string. Nothing was printed.");
+  return shortened(redacted);
 }
 
 /** The rendered record of the change in this worktree. */
@@ -315,35 +332,42 @@ function generate(sessions, at, io) {
   const { lines, reports, unanswered } = buildRecord({ ...evidenceOf(sessions, at, io), folder });
   if (unanswered) throw new Refusal("/simplify ran, but its agents' reports are not all in the transcript.");
   if (lines.length === 0) throw new Refusal(`No skill run for ${folder} since branch ${at.branch} was created.`);
-  return renderRecord({ generatedAt: at.generatedAt, lines, reports: publishable(reports, io) });
+  return renderRecord({ generatedAt: at.generatedAt, folder, lines, reports: publishable(reports, io) });
 }
 
-/** The body with its record replaced, or added under "## Skill evidence". */
+/** The body with its record replaced, or added under "## Skill evidence". Only the lines of the block change. */
 function withRecord(body, record) {
-  const start = body.indexOf(RECORD_START);
-  const end = body.indexOf(RECORD_END, start);
-  if (start >= 0 && end >= 0) return body.slice(0, start) + record + body.slice(end + RECORD_END.length);
+  const all = body.split("\n");
+  const start = all.findIndex((l) => l.trim() === RECORD_START);
+  if (start >= 0) {
+    const read = readRecord(body);
+    if (!read.record) throw new Refusal(`${read.problem}\nThe body was not changed.`);
+    const end = all.findIndex((l, i) => i > start && l.trim() === RECORD_END);
+    return [...all.slice(0, start), record, ...all.slice(end + 1)].join("\n");
+  }
   const at = body.indexOf(SECTION);
   if (at < 0) return `${body.trimEnd()}\n\n${SECTION}\n\n${record}\n`;
   return `${body.slice(0, at + SECTION.length)}\n\n${record}\n${body.slice(at + SECTION.length)}`;
 }
 
 function verify(body, branch, io) {
-  const claimed = parseRecord(body);
-  if (!claimed?.generatedAt || claimed.lines.length === 0) throw new Refusal("The body has no readable skill record.");
+  const { record: claimed, problem } = readRecord(body);
+  if (!claimed) throw new Refusal(problem);
+  if (!claimed.generatedAt || !claimed.folder) throw new Refusal("The record names no generated-at commit or no worktree.");
+  const simplify = claimed.lines.find((l) => l.skill === "simplify");
+  if (!simplify) throw new Refusal("skill record DIFFERS\nthe record has no simplify line");
   const sessions = [...new Set(claimed.lines.map((l) => l.session))];
   const at = { branch, generatedAt: claimed.generatedAt };
-  // Every claimed line has to be a real run; it does not have to be the run this worktree would pick.
+  // Every claimed line has to be a real run, under the writer's folder rule; it need not be the earliest one.
   // A /simplify whose agents never answered is not evidence: it would let any report text pass.
-  const runs = qualifyingRuns(evidenceOf(sessions, at, io)).filter((r) => !r.unanswered);
+  const runs = qualifyingRuns({ ...evidenceOf(sessions, at, io), folder: claimed.folder }).filter((r) => !r.unanswered);
   const key = (l) => Object.values(lineOf(l)).join(" | ");
   const real = new Map(runs.map((r) => [key(r), r]));
   const differences = claimed.lines.map(key).filter((k) => !real.has(k)).map((k) => `not in the transcripts: ${k}`);
   differences.push(...claimed.unread.map((l) => `unreadable line: ${l}`));
-  const simplify = claimed.lines.find((l) => l.skill === "simplify");
-  const reports = simplify && real.get(key(simplify))?.reports;
+  const reports = real.get(key(simplify))?.reports;
   if (reports) {
-    const expected = parseRecord(renderRecord({ ...at, lines: [], reports: publishable(reports, io) })).report;
+    const expected = parseRecord(renderRecord({ ...at, folder: claimed.folder, lines: [], reports: publishable(reports, io) })).report;
     if (claimed.report !== expected) differences.push("the /simplify report text is not the text in the transcripts");
   }
   if (differences.length > 0) throw new Refusal(["skill record DIFFERS", ...differences].join("\n"));

@@ -13,7 +13,7 @@
  * owner verify.
  */
 import { classifyPaths, requiredSkills } from "./policy.mjs";
-import { RECORD_END, RECORD_START, recordProblems } from "./skillRecordFormat.mjs";
+import { parseRecord, RECORD_END, RECORD_START, recordProblems } from "./skillRecordFormat.mjs";
 
 export const SECTION = "## Skill evidence";
 const SESSION_URL = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]+/g;
@@ -162,6 +162,19 @@ function section(body) {
   return { text };
 }
 
+/**
+ * The skill record of a PR body, read one way by CI, --write and --verify: from
+ * the "## Skill evidence" section, and only when the body holds one record.
+ * @returns {{record: NonNullable<ReturnType<typeof parseRecord>>} | {problem: string}}
+ */
+export function readRecord(body) {
+  const starts = String(body).split("\n").filter((l) => l.trim() === RECORD_START).length;
+  if (starts > 1) return { problem: `The PR body has more than one "${RECORD_START}" block.` };
+  const record = parseRecord(section(String(body))?.text ?? "");
+  if (record) return { record };
+  return { problem: `The PR body has no "${RECORD_START}" block in its "${SECTION}" section. Generate it: node scripts/skillEnforcement/skillRecord.mjs --write <body file>` };
+}
+
 const linePattern = (label, flags) =>
   new RegExp(String.raw`^[ \t]*[-*]?[ \t]*${label}[ \t]*:[ \t]*(.*)$`, flags);
 const line = (text, label) => text.match(linePattern(label, "im"))?.[1].trim();
@@ -253,10 +266,10 @@ function checkSimplify(t) {
 }
 
 /** Which skills ran and what /simplify said: the generated record, or the typed fields of a PR opened before it. */
-async function checkSkillsRun(t, classes, { recordRequired, isPrCommit, reviewTime }) {
+async function checkSkillsRun(body, t, classes, { recordRequired, isPrCommit, reviewTime }) {
   if (!recordRequired) return [...checkSkills(t, classes), ...checkSimplify(t)];
-  const reviewUrls = ["Seat 1 review", "Seat 2 review"].map((label) => line(t, label)).filter(Boolean);
-  return recordProblems(t, { needed: neededSkills(classes), isPrCommit, reviewUrls, reviewTime });
+  // Only the review links this check requires to be signed have a time to compare.
+  return recordProblems(readRecord(body), { needed: neededSkills(classes), isPrCommit, reviewUrls: localReviewUrls(body), reviewTime });
 }
 
 async function checkLocalSeat(t, otherSessionText, local, localReview, model) {
@@ -411,7 +424,7 @@ export async function evaluate({ body, files, isPrCommit, commitText = "", local
       : ["Gemini and Codex are not registered for this exact PR scope."]
     : await checkSeats(sec.text, `${withoutSeat1Line(body)}\n${commitText}`, localReview, { head, now, review: geminiSeat2Review, sameReport, rawSessionText: `${body}\n${commitText}` });
   const problems = [
-    ...await checkSkillsRun(sec.text, classes, { recordRequired, isPrCommit, reviewTime }),
+    ...await checkSkillsRun(body, sec.text, classes,{ recordRequired, isPrCommit, reviewTime }),
     ...(classes.sensitive.length > 0 ? checkRedRun(sec.text, files, classes) : []),
     ...reviewProblems,
     ...(await checkShas(sec.text, isPrCommit)),

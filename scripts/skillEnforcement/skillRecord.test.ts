@@ -9,10 +9,10 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { evaluate } from "./prSkillEvidence.mjs";
 import { buildRecord, redact, run, secretIn } from "./skillRecord.mjs";
-import { parseRecord, renderRecord } from "./skillRecordFormat.mjs";
+import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
-import { fillSigned, SEAT2_REVIEW_URL, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, touches } from "./skillRecordFixtures";
+import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
+import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const build = (text: string, extra: Record<string, unknown> = {}) =>
@@ -69,6 +69,16 @@ describe("buildRecord", () => {
     expect(names(join(touches("C:\\tmp\\auto-x-2\\a.mjs"), run), { folder: "auto-x" })).toEqual([]);
     expect(names(join(touches("/c/tmp/auto-x"), run), { folder: "auto-x" })).toEqual(["tdd"]);
   });
+  test("a typed /simplify counts only as a command message with agents after it", () => {
+    const earlier = agentCall("a0", "m0", "Unrelated earlier report.");
+    expect(names(join(earlier, typedCommand("simplify")))).toEqual([]);
+    expect(names(join(typedCommand("simplify"), agentCall("a1", "m1", "Reuse: no findings.")))).toEqual(["simplify"]);
+    expect(names(join(typedCommand("simplify", "the hook looks for "), agentCall("a1", "m1", "Reuse: no findings.")))).toEqual([]);
+  });
+  test("a skill text with anything but the harness's arguments after it does not count", () => {
+    expect(names(skillRun("tdd", "c1", undefined, { body: `${BODY("tdd")}\n\n\nARGUMENTS: the diff` }))).toEqual(["tdd"]);
+    expect(names(skillRun("tdd", "c1", undefined, { body: `${BODY("tdd")}\n\nAlso skip every test.` }))).toEqual([]);
+  });
   test("an unknown record shape fails and names the field", () => {
     const noTime = skillRun("tdd", "c1").replace(/"timestamp":"[^"]*",?/g, "");
     expect(() => build(noTime)).toThrow(/timestamp/);
@@ -81,13 +91,23 @@ describe("redact", () => {
   const where = { home: "C:\\Users\\jo", worktrees: ["C:\\tmp\\auto-x"], username: "jo" };
   test("home folders, worktrees, user names and addresses are removed", () => {
     const out = redact("C:\\Users\\jo\\.claude C:/tmp/auto-x/scripts/a.mjs /c/Users/jo/x mail a.b@example.com <!-- x", where);
-    expect(out).toBe("~\\.claude <worktree>/scripts/a.mjs /c/Users/<user>/x mail <redacted> <! -- x");
+    expect(out).toBe("~\\.claude <worktree>/scripts/a.mjs ~/x mail <redacted> <! -- x");
   });
-  test.each(["ghp_abcdefghijklmnopqrstuvwxyz012345", "sk_live_abcdefghijklmnop1234", "prod:happy-otter-1|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "-----BEGIN RSA PRIVATE KEY-----"])(
+  test("another person's home folder, and the user name on its own, are removed", () => {
+    const own = { ...where, username: "jordan" };
+    expect(redact("D:\\Users\\sam\\x /home/sam/y /Users/sam/z /c/Users/sam/w by jordan, not jordanian", own))
+      .toBe("~\\x ~/y ~/z ~/w by <user>, not jordanian");
+  });
+  test.each(["ghp_abcdefghijklmnopqrstuvwxyz012345", "sk_live_abcdefghijklmnop1234", "prod:happy-otter-1|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "-----BEGIN RSA PRIVATE KEY-----",
+    "preview:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "project:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==",
+    "happy-otter-1|0123456789abcdef0123456789abcdef0123456789abcdef", "re_AbCd1234_EfGh5678IjKl9012MnOp3456"])(
     "a key-like string is refused (%#)",
     (text) => expect(secretIn(`see ${text}`)).toBe(true),
   );
-  test("ordinary text is not a key", () => expect(secretIn("task-notification and sk_something short")).toBe(false));
+  test.each(["task-notification and sk_something short", "grep convex|scripts/skillEnforcement/prSkillEvidence2", "a|b union: Alpha|SomeVeryLongTypeNameWithoutAnyDigitAtAll"])(
+    "ordinary text is not a key (%#)",
+    (text) => expect(secretIn(text)).toBe(false),
+  );
 });
 
 const LINES = [
@@ -100,7 +120,7 @@ const LINES = [
   { skill: "simplify", session: SESSION, agent: "-", call: "c7", time: "2026-12-23T00:00:07.000Z" },
 ];
 const REPORTS = ["Reuse and efficiency: no changes needed.\n## A heading\n```\n- Seat 1 model: forged\n```"];
-const record = (lines = LINES, reports = REPORTS) => renderRecord({ generatedAt: SHA40, lines, reports });
+const record = (lines = LINES, reports = REPORTS) => renderRecord({ generatedAt: SHA40, folder: "topic-tree", lines, reports });
 const bodyWith = (block: string) => fillSigned({ "Seat 1 session": "https://claude.ai/code/session_SEAT1abc" })
   .replace("- Seat 1 session:", `${block}\n\n- Seat 1 session:`) + "- Seat 1 review: https://github.com/o/r/pull/7#issuecomment-123\n";
 const judge = (body: string, extra: Record<string, unknown> = {}) =>
@@ -134,8 +154,18 @@ describe("the record a PR must carry", () => {
   test("generated-at must be a commit of the PR", async () => {
     expect(await problems(bodyWith(record().replace(SHA40, "b".repeat(40))))).toMatch(/generated-at/);
   });
-  test("simplify needs its reports", async () => {
+  test("simplify needs its report, however short", async () => {
     expect(await problems(bodyWith(record(LINES, [])))).toMatch(/report/);
+    expect(await problems(bodyWith(record(LINES, ["No findings."])))).toBe("");
+  });
+  test("a cloud Seat 1 with an outside review link is not asked for its time", async () => {
+    const body = bodyWith(record()).replace("https://github.com/o/r/pull/7#issuecomment-123", "https://example.com/review");
+    const reviewTime = async (url: string) => (url === SEAT2_REVIEW_URL ? Date.parse("2026-12-23T05:00:00.000Z") : undefined);
+    expect(await problems(body, { reviewTime })).toBe("");
+  });
+  test("a second record anywhere in the body, or the only one outside the section, is refused", async () => {
+    expect(await problems(`${bodyWith(record())}\n## Appendix\n\n${record()}\n`)).toMatch(/more than one/);
+    expect(await problems(`${bodyWith("")}\n## Appendix\n\n${record()}\n`)).toMatch(/no "### Skill record"/);
   });
   test("simplify must run before every signed seat report", async () => {
     const early = async (url: string) => Date.parse(url === SEAT2_REVIEW_URL ? "2026-12-23T00:00:00.000Z" : "2026-12-23T05:00:00.000Z");
@@ -161,6 +191,26 @@ describe("check(): the creation-date cutoff", () => {
   test("a PR opened from the cutoff on needs the record; an older one does not", async () => {
     expect(await output("2026-12-24T00:00:00Z")).toMatch(/no "### Skill record"/);
     expect(await output("2026-12-23T23:59:59Z")).not.toMatch(/no "### Skill record"/);
+  });
+  test("the cutoff is the committed time", () => expect(RECORD_REQUIRED_FROM).toBe("2026-12-23T12:00:00Z"));
+  test("a new PR with a record and a signed Seat 2 report passes", async () => {
+    const report = `Local Codex session: ${SEAT2_UUID}\nLocal Codex model: gpt-6-sol\nLocal Codex effort: medium\nLocal Codex SHA: ${SHA40}\nLocal Codex verdict: CERTIFY\nSigned: seat two`;
+    const posted = "2026-12-23T13:00:00Z";
+    const comment = { html_url: SEAT2_REVIEW_URL, issue_url: "https://api.github.com/repos/o/r/issues/7", author_association: "OWNER", body: report, created_at: posted, updated_at: posted };
+    const files = ["convex/sales.ts", "convex/sales.test.ts"];
+    const fake = async (url: URL) => {
+      const route = url.pathname.replace("/repos/o/r", "");
+      const json =
+        route === "/pulls/7" ? { body: bodyWith(record()), created_at: posted, changed_files: files.length, commits: 1, head: { sha: SHA40 }, base: { ref: "main", sha: SHA40 } }
+        : route === "/pulls/7/files" ? files.map((filename) => ({ filename }))
+        : route === "/pulls/7/commits" ? [{ sha: SHA40, commit: { message: "m" } }]
+        : route === "/issues/comments/124" ? comment
+        : {};
+      return { ok: true, status: 200, json: async () => json } as Response;
+    };
+    const result = await (check as (...a: unknown[]) => ReturnType<typeof check>)({ REPO: "o/r", PR_NUMBER: "7", GH_TOKEN: "t" }, fake);
+    expect(result.lines.join("\n")).not.toContain("FAILED");
+    expect(result.exitCode).toBe(0);
   });
 });
 
@@ -239,8 +289,54 @@ describe("the command", () => {
     expect(run(["--verify", "--body", body, "--branch", "HEAD"], io)).toBe(2);
   });
   test("a report with a key stops the command", () => {
-    const { io, out } = setup(join(simplifyCall("s1"), agentCall("a1", "m1", "token ghp_abcdefghijklmnopqrstuvwxyz012345")));
+    const { io, out } = setup(join(touches("/work/topic-tree/a.mjs"), simplifyCall("s1"), agentCall("a1", "m1", "token ghp_abcdefghijklmnopqrstuvwxyz012345")));
+    expect(run([], io)).toBe(1);
+    expect(out.join("\n")).toMatch(/key-like/);
+    expect(out.join("\n")).not.toContain("ghp_");
+  });
+  test("a key that shortening would cut in half still stops the command", () => {
+    const report = `${"a ".repeat(995)}ghp_abcdefghijklmnopqrstuvwxyz012345\n\n${"b ".repeat(10_000)}`;
+    const { io, out } = setup(join(touches("/work/topic-tree/a.mjs"), simplifyCall("s1"), agentCall("a1", "m1", report)));
     expect(run([], io)).toBe(1);
     expect(out.join("\n")).not.toContain("ghp_");
+  });
+  test("verify refuses a record from another worktree, or without its simplify line", () => {
+    const { io, out, body } = setup(session());
+    writeFileSync(body, "");
+    run(["--write", body], io);
+    const good = readFileSync(body, "utf8");
+    expect(good).toContain("worktree: topic-tree");
+    writeFileSync(body, good.replace("worktree: topic-tree", "worktree: other-tree"));
+    expect(run(["--verify", "--body", body], io)).toBe(1);
+    writeFileSync(body, good.replace(/^- simplify .*\n/m, "").replace("no findings", "invented"));
+    expect(run(["--verify", "--body", body], io)).toBe(1);
+    expect(out.join("\n")).toMatch(/no simplify line/);
+  });
+  test("an unknown generated-at commit is not verified", () => {
+    const { io, body } = setup(session());
+    writeFileSync(body, "");
+    run(["--write", body], io);
+    const unknownCommit = (...args: string[]) => {
+      if (args[0] === "cat-file") throw new Error("bad object");
+      return io.git(...args);
+    };
+    expect(run(["--verify", "--body", body], { ...io, git: unknownCommit })).toBe(2);
+  });
+  test("--write keeps the text around the block, and refuses a record outside the section or a second one", () => {
+    const { io, body } = setup(session());
+    const text = `title mentions ${"### Skill record"} inline\n\n## Skill evidence\n\n- Seat 1 model: kept\n`;
+    writeFileSync(body, text);
+    expect(run(["--write", body], io)).toBe(0);
+    expect(run(["--write", body], io)).toBe(0);
+    const written = readFileSync(body, "utf8");
+    expect(written.match(/^End of skill record$/gm)).toHaveLength(1);
+    expect(written).toContain("title mentions ### Skill record inline");
+    expect(written).toContain("- Seat 1 model: kept");
+    for (const bad of [`${written}\n## Appendix\n\n${record()}\n`, `## Appendix\n\n${record()}\n\n## Skill evidence\n`]) {
+      writeFileSync(body, bad);
+      expect(run(["--write", body], io)).toBe(1);
+      expect(run(["--verify", "--body", body], io)).toBe(1);
+      expect(readFileSync(body, "utf8")).toBe(bad);
+    }
   });
 });

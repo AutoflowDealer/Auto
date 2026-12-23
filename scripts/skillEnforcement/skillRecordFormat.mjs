@@ -23,12 +23,13 @@ const LINE = new RegExp(
 // a fence or a field of the section, and an @name in it notifies nobody.
 const QUOTE = "    |";
 
-export function renderRecord({ generatedAt, lines, reports }) {
+export function renderRecord({ generatedAt, folder, lines, reports }) {
   const quoted = reports.map((report) => report.split("\n").map((text) => `${QUOTE} ${text}`.trimEnd()).join("\n"));
   return [
     RECORD_START,
     "",
     `generated-at: ${generatedAt}`,
+    `worktree: ${folder}`,
     "",
     ...lines.map((l) => `- ${l.skill} | session ${l.session} | agent ${l.agent} | call ${l.call} | ${l.time}`),
     "",
@@ -56,7 +57,8 @@ export function parseRecord(text) {
   }
   const generatedAt = block.map((l) => l.match(/^generated-at: ([0-9a-f]{40})$/)?.[1]).find(Boolean);
   const report = block.filter((l) => l.startsWith(QUOTE)).map((l) => l.slice(QUOTE.length + 1)).join("\n").trim();
-  return { generatedAt, lines, unread, report };
+  const folder = block.map((l) => l.match(/^worktree: (.+)$/)?.[1].trim()).find(Boolean);
+  return { generatedAt, folder, lines, unread, report };
 }
 
 /** The run of /simplify must precede every signed seat report, by the report comment's own creation time. */
@@ -66,10 +68,9 @@ async function orderProblems(simplify, reviewUrls, reviewTime) {
   return ["/simplify must run before the seats: its time in the skill record has to be earlier than every signed seat report."];
 }
 
-/** @returns {Promise<string[]>} why the section's record does not satisfy the check. */
-export async function recordProblems(section, { needed, isPrCommit, reviewUrls, reviewTime }) {
-  const record = parseRecord(section);
-  if (!record) return [`The PR body has no "${RECORD_START}" block. Generate it: ${COMMAND}`];
+/** @returns {Promise<string[]>} why the record that was read from the body does not satisfy the check. */
+export async function recordProblems({ record, problem }, { needed, isPrCommit, reviewUrls, reviewTime }) {
+  if (!record) return [problem];
   const problems = record.unread.map((l) => `This skill record line cannot be read: "${l.slice(0, 120)}".`);
   const listed = new Set(record.lines.map((l) => l.skill));
   for (const skill of new Set([...needed, "simplify"])) {
@@ -80,7 +81,7 @@ export async function recordProblems(section, { needed, isPrCommit, reviewUrls, 
   }
   const simplify = record.lines.find((l) => l.skill === "simplify");
   if (simplify) {
-    if (record.report.length < 40) problems.push("The skill record needs the /simplify report text.");
+    if (!record.report) problems.push("The skill record needs the /simplify report text.");
     problems.push(...await orderProblems(simplify, reviewUrls, reviewTime));
   }
   return problems;

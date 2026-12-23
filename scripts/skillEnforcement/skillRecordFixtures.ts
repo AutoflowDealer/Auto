@@ -34,7 +34,13 @@ export function skillRun(skill: string, id: string, timestamp = AT,
 /** A tool call that works on a file, which ties a transcript to a worktree. */
 export const touches = (file: string) => lines(call(`read-${file.length}`, "msg-read", "Read", { file_path: file }, AT));
 
-export const simplifyCall = (id: string, timestamp = AT) => lines(
+/** A typed /command; `before` is other text ahead of the marker, as in a message that only quotes it. */
+export const typedCommand = (name: string, before = "") => lines({
+  type: "user", timestamp: AT, uuid: `typed-${name}`,
+  message: { role: "user", content: `${before}<command-message>${name}</command-message>\n<command-name>/${name}</command-name>` },
+});
+
+export const simplifyCall =(id: string, timestamp = AT) => lines(
   call(id, `msg-${id}`, "Skill", { skill: "simplify" }, timestamp),
   result(id, "Launching skill: simplify", { commandName: "simplify", success: true }, false, timestamp),
 );
