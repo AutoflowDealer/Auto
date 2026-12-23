@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import { isSystemOwnerRole } from "./utils/permissions";
 import { requireOwnedRow } from "./utils/tenancy";
-import { notifyManagers } from "./utils/notifications";
+import { notifyManagers, toApprove } from "./utils/notifications";
 import { getValidatedEnv } from "./utils/env";
 import { listOptedInDealerProfiles } from "./marketplaceDealers";
 import { VEHICLE_IMAGE_CONTENT_TYPES } from "./utils/storageValidation";
@@ -362,7 +362,7 @@ export const finalizeFlow = internalMutation({
       flow.orgId,
       "vehicle.create_requested",
       { actorName: "WhatsApp", vehicleLabel: `${flow.year ?? ""} ${flow.make ?? ""} ${flow.model ?? ""}`.trim() },
-      { link: `/${flow.orgId}/vehicles?approvals=true` }
+      toApprove(flow.orgId, vehicleEditId)
     );
   },
 });
