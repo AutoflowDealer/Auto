@@ -115,13 +115,15 @@ jobs:
       # The legacy manual-journal seed (SCRUM-795) is requested only by trusted-main-e2e.yml, which
       # legacyManualJournalSeedScope.test.ts enforces. Its approve-door test is therefore not
       # registered here, and a record bound to it fails BROWSER_REPLAY_NOT_EXECUTED, never skips.
+      # Scenarios run first: the explorers attest single-org QA seats, and the full suite's
+      # supplier-identity journeys add memberships to those seats.
       - name: Run the backend-backed browser projects
         id: browser
         run: |
           set -uo pipefail
           status=0
-          PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/tests.json pnpm exec playwright test --reporter=json || status=1
           CROSS_SCREEN_ORACLE=1 PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/scenarios.json pnpm exec playwright test -c playwright.scenarios.config.ts --reporter=json || status=1
+          PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/tests.json pnpm exec playwright test --reporter=json || status=1
           PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/opening-proof.json pnpm exec playwright test -c playwright.opening-proof.config.ts --reporter=json || status=1
           exit "$status"
         env:
