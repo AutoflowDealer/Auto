@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 const map = JSON.parse(readFileSync(path.join(root, "regression/feature-map.json"), "utf8"));
 
 /** Lower this when a page moves from pending to features. It never goes up: map a new page instead. */
-const PENDING_CEILING = 72;
+const PENDING_CEILING = 62;
 
 const readFromDisk = (file: string) => {
   try {
@@ -175,7 +175,9 @@ describe("feature map", { timeout: 60_000 }, () => {
     }).filter((problem) => /^sale-wizard: (reads|cannot read) /.test(problem));
   };
   const API = `import { api } from "@/convex/_generated/api";\n`;
-  const uncovered = (module: string) => `sale-wizard: reads convex/${module}.ts, which no source covers`;
+  const uncovered = (module: string) =>
+    `sale-wizard: reads convex/${module}.ts, which no source covers. ` +
+    `Add "convex/${module}.ts" to the sources of "sale-wizard" in regression/feature-map.json`;
 
   test("backend modules are followed through imports, aliases and re-exports", () => {
     const others = {

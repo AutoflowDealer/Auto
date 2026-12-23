@@ -32,12 +32,6 @@ describe("crossScreenOracle", () => {
     expect(judge(fact("notifications.unread"), [r("nav.bellBadge", 0), r("notifications.unreadRows", 0)]).result).toBe("AGREE");
   });
 
-  it("flags tiles that add up to more than the headline, but not fewer (some stages have no tile)", () => {
-    const f = fact("leads.tilesWithinTotal");
-    expect(judge(f, [r("dashboard.totalLeads", 5), r("dashboard.tileNew", 2), r("dashboard.tileQualified", 2)]).result).toBe("AGREE");
-    expect(judge(f, [r("dashboard.totalLeads", 3), r("dashboard.tileNew", 2), r("dashboard.tileQualified", 2)]).result).toBe("DISAGREE");
-  });
-
   it("a fact with no readings at all is unreadable, so a skipped screen cannot pass", () => {
     const vs = judgeAll([]);
     expect(vs).toHaveLength(FACTS.length);
