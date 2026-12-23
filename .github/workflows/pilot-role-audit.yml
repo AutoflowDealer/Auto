@@ -88,6 +88,25 @@ jobs:
           E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
           E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
 
+      # SCRUM-1178: the same step as bombadil-explorer-signed-in.yml. Before the role
+      # change: the seed needs the approver's bootstrap role. The seed's output and its
+      # ids file stay on the runner; only its own last error line is printed, which is
+      # built to be safe for a public log.
+      - name: Seed one cash and one financed deal on the local backend
+        run: |
+          node scripts/e2eDealSeed.mjs --out "$RUNNER_TEMP/deal-seed.json" > "$RUNNER_TEMP/deal-seed.log" 2>&1 || {
+            echo "seeding the deals failed with exit code $?"
+            grep '^E2E deal seed failed: ' "$RUNNER_TEMP/deal-seed.log" | tail -n 1
+            exit 1
+          }
+        env:
+          CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}
+          NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
       - name: Set exact product role templates on the local backend
         run: |
           set -euo pipefail
@@ -107,6 +126,8 @@ jobs:
         env:
           NEXT_PUBLIC_CONVEX_URL: ${{ env.NEXT_PUBLIC_CONVEX_URL }}
           HUNT_AUDIT_ROLE: ${{ matrix.role }}
+          # SCRUM-1178: the deal page addresses the seed wrote (playwright/role-audit/deal-pages.spec.ts).
+          DEAL_SEED_FILE: ${{ runner.temp }}/deal-seed.json
           # The backend is addressed by CONVEX_SELF_HOSTED_* (in this job's env from
           # the start step); no preview name or deploy key exists here.
           # The trusted frontend reaches the runner-local backend only through
