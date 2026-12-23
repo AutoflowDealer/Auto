@@ -405,8 +405,7 @@ if (phase === "run") {
 
 // The run phase's Sonar processes also measure the unit report's files. CLI
 // includes replace the config list, so each of those files is named again.
-const unitInclude = phase === "run" ? COVERAGE_INCLUDE : [];
-const sonarUnitArgs = [...sonarCoverageArgs, ...unitInclude.map((file) => `--coverage.include=${file}`)];
+const sonarUnitArgs = [...sonarCoverageArgs, ...(phase === "run" ? COVERAGE_INCLUDE.map((file) => `--coverage.include=${file}`) : [])];
 const coverageArgs = (unit) => (unit.mode === "unit" ? thresholdZeroArgs : sonarUnitArgs);
 const batchLabel = (unit) => (unit.mode === "unit" ? "Coverage batch" : "Sonar coverage batch");
 
@@ -523,9 +522,9 @@ if (phase === "run") {
   const slice = `${sliceIndex}/${sliceCount}`;
   if (mine.length > 0) assertVitestAccepts({ root, blobDir, label: `slice ${slice}` });
   const reports = [
-    { mode: "unit", includes: unitReportFiles(root, unitInclude) },
+    { mode: "unit", includes: unitReportFiles(root, COVERAGE_INCLUDE) },
     { mode: "sonar", includes: sonarReportFiles(root) },
-  ].map((report) => ({ ...report, mapBlobs: reportUnits(report.mode, mine).map((unit) => unit.blob) }));
+  ].map((report) => ({ ...report, units: reportUnits(report.mode, mine).map((unit) => unit.blob) }));
   const maps = writeSliceMaps({
     slice: sliceIndex,
     sliceCount,

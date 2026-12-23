@@ -250,10 +250,10 @@ function addUnit({ includes, files, unitRecords }, name, { coverage, testFiles, 
 
 /** `writeSliceMaps` for one report that holds every file of every blob. */
 export function writeSliceMap({ mode, ...options }) {
-  return writeSliceMaps({ ...options, reports: [{ mode, mapBlobs: options.expectedBlobs, includes: () => true }] })[0];
+  return writeSliceMaps({ ...options, reports: [{ mode, units: options.expectedBlobs, includes: () => true }] })[0];
 }
 
-// Decodes this slice's blobs, each once and one at a time, and writes per report `{ mode, mapBlobs, includes }` the
+// Decodes this slice's blobs, each once and one at a time, and writes per report `{ mode, units, includes }` the
 // file shapes and hit vectors (no merging; see above). The blob directory must hold exactly `expectedBlobs`.
 export function writeSliceMaps({ slice, sliceCount, blobDir, expectedBlobs, reports, mapDir, run }) {
   const mode = reports.map((report) => report.mode).join("+");
@@ -264,7 +264,7 @@ export function writeSliceMaps({ slice, sliceCount, blobDir, expectedBlobs, repo
     const found = present.join(", ") || "none";
     throw new Error(`Slice ${slice}/${sliceCount} (${mode}) blob set differs from the plan. Expected: ${wanted}. Found: ${found}.`);
   }
-  const maps = reports.map((report) => ({ ...report, units: [...report.mapBlobs].sort(compareKeys), files: new Map(), unitRecords: [] }));
+  const maps = reports.map((report) => ({ ...report, units: [...report.units].sort(compareKeys), files: new Map(), unitRecords: [] }));
   for (const name of [...new Set(maps.flatMap((map) => map.units))].sort(compareKeys)) {
     const blob = readBlobCoverage(readFileSync(path.join(blobDir, name), "utf8"), { file: name });
     for (const map of maps) if (map.units.includes(name)) addUnit(map, name, blob);
