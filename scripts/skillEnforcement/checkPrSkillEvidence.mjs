@@ -6,7 +6,8 @@
  */
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { evaluate, SEAT2_SIGNED_HELP, TEMPLATE } from "./prSkillEvidence.mjs";
+import { evaluate, RECORD_TEMPLATE, SEAT2_SIGNED_HELP, TEMPLATE } from "./prSkillEvidence.mjs";
+import { RECORD_REQUIRED_FROM } from "./skillRecordFormat.mjs";
 
 const API = "https://api.github.com";
 const FORM_ONLY =
@@ -485,7 +486,8 @@ async function readProvenInventory(read, pr, expectedHead) {
   return commits.length === range.total_commits ? { fileRows, commits } : undefined;
 }
 /** Returns {exitCode, lines}. All I/O goes through the injected fetch. */
-export async function check({ REPO, PR_NUMBER, GH_TOKEN, EXPECTED_HEAD_SHA = "" }, fetchImpl = fetch, scopes = GEMINI_NON_FINANCIAL_SCOPES, now = () => new Date()) {
+export async function check({ REPO, PR_NUMBER, GH_TOKEN, EXPECTED_HEAD_SHA = "" }, fetchImpl = fetch, scopes = GEMINI_NON_FINANCIAL_SCOPES, now = () => new Date(),
+  recordFrom = RECORD_REQUIRED_FROM) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(REPO ?? "") || !/^\d+$/.test(PR_NUMBER ?? "") || !positiveInteger(PR_NUMBER) || !GH_TOKEN) {
     throw new Error("REPO, PR_NUMBER and GH_TOKEN are required");
   }
@@ -530,7 +532,9 @@ export async function check({ REPO, PR_NUMBER, GH_TOKEN, EXPECTED_HEAD_SHA = "" 
   const verifiedReports = new Map();
   const registered = scopes.get(Number(PR_NUMBER));
   const geminiEligible = await hasNonFinancialScope(pr, fileRows, registered, read);
+  const recordRequired = Date.parse(pr.created_at) >= Date.parse(recordFrom);
   const result = await evaluate({ body: pr.body ?? "", files, isPrCommit, commitText,
+    recordRequired, reviewTime: async (url) => Date.parse((await readSignedReport(url, context)).createdAt),
     canonicalReviewUrl: (url) => sameCommentUrl(url, REPO, PR_NUMBER),
     head: pr.head.sha, geminiEligible, now: now(),
     geminiSeat2Review: (evidence) => completeCommits
@@ -580,7 +584,7 @@ export async function check({ REPO, PR_NUMBER, GH_TOKEN, EXPECTED_HEAD_SHA = "" 
       "",
       FORM_ONLY,
       "",
-      `Add this to the PR body and fill it in:\n\n${TEMPLATE}`,
+      `Add this to the PR body and fill it in:\n\n${recordRequired ? RECORD_TEMPLATE : TEMPLATE}`,
       SEAT2_SIGNED_HELP,
       "Registered scopes can provide the registered Gemini model (AutoFlow Slack review permalink) and independent Codex (local:<UUID>). Both need separate same-PR report links and the full current head SHA.",
     ],
