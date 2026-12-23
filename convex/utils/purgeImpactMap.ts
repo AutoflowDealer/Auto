@@ -71,7 +71,7 @@ export const PURGE_IMPACT_MAP: Readonly<Record<string, PurgeImpactClass>> = {
   // SCRUM-1039: a user id and the user's own message plus a proposed expense form; no ledger id.
   aiAssistantProposals: "NOT_APPLICABLE",
   aiOrgSettings: "NOT_APPLICABLE",
-  // SCRUM-1181: a customer and vehicle id and the text the lead agent would have sent; no ledger id.
+  // SCRUM-1181: a customer id, a vehicle's name as text and the text the lead agent would have sent; no ledger id.
   leadAgentShadowReplies: "NOT_APPLICABLE",
   aiProviderKeys: "NOT_APPLICABLE",
   aiSettings: "NOT_APPLICABLE",

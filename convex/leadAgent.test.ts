@@ -220,7 +220,7 @@ describe("the recorded reply", () => {
       customerId: d.customerId,
       platform: "instagram",
       externalId: `mid_${messageCounter}`,
-      vehicleId: d.vehicleId,
+      vehicleLabel: "2025 BYD Qin L",
       status: "recorded",
       locale,
       intents: ["availability"],
@@ -368,7 +368,7 @@ describe("vehicle facts", () => {
       await ctx.db.patch(d.vehicleId, { orgId: otherOrg, make: "SENTINELMAKE" });
     });
     const row = await ask(t, d, ["availability"]);
-    expect(row.vehicleId).toBeUndefined();
+    expect(row.vehicleLabel).toBeUndefined();
     expect(row.replyText).not.toContain("SENTINELMAKE");
     expect(row.sentenceKeys).toEqual(["firstContact", "whichCar"]);
   });
@@ -376,7 +376,7 @@ describe("vehicle facts", () => {
   test("a deleted vehicle never reaches the text", async () => {
     const { t, d } = await ready({ vehicle: { isDeleted: true, make: "SENTINELMAKE" } });
     const row = await ask(t, d, ["availability"]);
-    expect(row.vehicleId).toBeUndefined();
+    expect(row.vehicleLabel).toBeUndefined();
     expect(row.replyText).not.toContain("SENTINELMAKE");
     expect(row.sentenceKeys).toEqual(["firstContact", "whichCar"]);
   });
@@ -391,13 +391,32 @@ describe("vehicle facts", () => {
     expect(row.replyText?.includes("passed inspection")).toBe(passed);
   });
 
-  test("the event's own vehicle wins over an older linked message", async () => {
-    const { t, d } = await ready();
-    await t.run(async (ctx) => {
+  const addNewerCar = (t: AiTest, d: Dealership) =>
+    t.run(async (ctx) => {
       const base = await ctx.db.get(d.vehicleId);
       if (!base) throw new Error("seed vehicle missing");
       const { _id, _creationTime, ...copy } = base;
-      const newer = await ctx.db.insert("vehicles", { ...copy, make: "Kia", model: "Niro", year: 2024 });
+      return ctx.db.insert("vehicles", { ...copy, make: "Kia", model: "Niro", year: 2024 });
+    });
+
+  test("without its own vehicle the reply takes the newest one linked in the conversation", async () => {
+    const { t, d } = await ready();
+    const newer = await addNewerCar(t, d);
+    await t.run(async (ctx) => {
+      const earlier = { orgId: d.orgId, kind: "dm", senderInstagramId: IG_SENDER, customerId: d.customerId, text: "x" } as const;
+      await ctx.db.insert("instagramEvents", { ...earlier, externalId: "ig_old", vehicleId: d.vehicleId });
+      await ctx.db.insert("instagramEvents", { ...earlier, externalId: "ig_new", vehicleId: newer });
+    });
+    stubNetwork(() => answer());
+    await send(t, d, "is it available?");
+    await runJobs(t);
+    expect((await rows(t))[0].vehicleLabel).toBe("2024 Kia Niro");
+  });
+
+  test("the event's own vehicle wins over an older linked message", async () => {
+    const { t, d } = await ready();
+    const newer = await addNewerCar(t, d);
+    await t.run(async (ctx) => {
       await ctx.db.insert("socialPosts", {
         orgId: d.orgId,
         vehicleId: newer,
@@ -422,7 +441,7 @@ describe("vehicle facts", () => {
       mediaId: "media_1",
     });
     await runJobs(t);
-    expect((await rows(t))[0].replyText).toContain("2024 Kia Niro");
+    expect((await rows(t))[0]).toMatchObject({ vehicleLabel: "2024 Kia Niro", replyText: expect.stringContaining("2024 Kia Niro") });
   });
 });
 

@@ -12,6 +12,7 @@ import { sinkEgress } from "../../../utils/egressSink";
 import { getValidatedEnv } from "../../../utils/env";
 import { detectLocale } from "../../../utils/smartReplyIntent";
 import { newestDmEvents, readOrgSettings } from "../../../utils/socialDmAccess";
+import { supplierVehicleLabel } from "../../../utils/supplierNavigation";
 import { anthropicLeadReadingProvider, ANTHROPIC_LEAD_READING_MODEL } from "../anthropicAdapter";
 import { openSealedKey } from "../draftLifecycle";
 import { dealershipToday } from "../expenseProposalRequest";
@@ -212,7 +213,7 @@ export async function recordLeadShadowReply(
   });
   await ctx.db.insert("leadAgentShadowReplies", {
     ...base,
-    vehicleId: vehicle?._id,
+    vehicleLabel: vehicle ? supplierVehicleLabel(vehicle) : undefined,
     status: "recorded",
     locale: outcome.locale,
     intents: outcome.reading.intents,

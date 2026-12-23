@@ -109,7 +109,9 @@ export const aiTables = {
     platform: aiDraftPlatformValidator,
     /** The inbound event's message id. */
     externalId: v.string(),
-    vehicleId: v.optional(v.id("vehicles")),
+    // The car the reply was about, as text at that moment, for the person rating it.
+    // Text and not an id because the financial reset deletes vehicles.
+    vehicleLabel: v.optional(v.string()),
     status: v.union(v.literal("recorded"), v.literal("failed")),
     failureReason: v.optional(aiDraftFailureReasonValidator),
     // Set together on a recorded row.

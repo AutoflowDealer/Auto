@@ -91,7 +91,9 @@ async function writeOrgSwitch(
   const before = row?.[field] ?? false;
   if (row && before === enabled) return;
   if (!row && !enabled) return;
-  const fields = { [field]: enabled, updatedAt: Date.now(), updatedBy: actor._id };
+  // Spelled out per switch: a computed key would widen the payload to any string key.
+  const value = field === "draftsEnabled" ? { draftsEnabled: enabled } : { leadAgentShadowEnabled: enabled };
+  const fields = { ...value, updatedAt: Date.now(), updatedBy: actor._id };
   let rowId: Id<"aiOrgSettings">;
   if (row) {
     await ctx.db.patch(row._id, fields);
