@@ -42,6 +42,8 @@ No speculative RECEPTION fix or fabricated failing-first reproduction is include
 
 Since SCRUM-891 the public `results.json` also carries a closed per-case verdict for each of the seven real-role cases; see `docs/adr/2026-11-03-pilot-role-audit-publishes-per-case-verdicts.md`.
 
+Since SCRUM-1178 `pilot-role-audit.yml` also seeds one cash and one financed deal, and `deal-pages.spec.ts` opens both (8 more cells per role, published as `dealCells`, apart from the route cells). `complete` needs all 8 there. The candidate role audit seeds no deals and publishes `dealCellsMeasurement: NOT_PART_OF_RUN`.
+
 Coordinator diagnosis (private local directory, never upload decrypted files):
 
 ```powershell
