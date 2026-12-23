@@ -59,7 +59,6 @@
     "scripts/regression/trustedBrowserArchive.mjs",
     "scripts/releaseEntrypoints.test.ts",
     "scripts/secretScanWorkflow.test.ts",
-    "scripts/skillEnforcement/skillRecord.mjs",
     "scripts/validateSonarMainCoverage.mjs",
     "scripts/verifyOpeningBrowserProof.mjs",
     "scripts/verifyZeroState.test.ts",
