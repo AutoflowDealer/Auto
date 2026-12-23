@@ -421,6 +421,8 @@ import type * as utils_costBearer from "../utils/costBearer.js";
 import type * as utils_creationEconomics from "../utils/creationEconomics.js";
 import type * as utils_custodySourceLedger from "../utils/custodySourceLedger.js";
 import type * as utils_customerCreditPayoutContainment from "../utils/customerCreditPayoutContainment.js";
+import type * as utils_customerDeals from "../utils/customerDeals.js";
+import type * as utils_customerDebts from "../utils/customerDebts.js";
 import type * as utils_customerDepositProjection from "../utils/customerDepositProjection.js";
 import type * as utils_customerFinanceCompanyPayments from "../utils/customerFinanceCompanyPayments.js";
 import type * as utils_customerInvoiceObligation from "../utils/customerInvoiceObligation.js";
@@ -1208,6 +1210,8 @@ declare const fullApi: ApiFromModules<{
   "utils/creationEconomics": typeof utils_creationEconomics;
   "utils/custodySourceLedger": typeof utils_custodySourceLedger;
   "utils/customerCreditPayoutContainment": typeof utils_customerCreditPayoutContainment;
+  "utils/customerDeals": typeof utils_customerDeals;
+  "utils/customerDebts": typeof utils_customerDebts;
   "utils/customerDepositProjection": typeof utils_customerDepositProjection;
   "utils/customerFinanceCompanyPayments": typeof utils_customerFinanceCompanyPayments;
   "utils/customerInvoiceObligation": typeof utils_customerInvoiceObligation;

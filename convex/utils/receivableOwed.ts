@@ -1,25 +1,43 @@
 /**
- * What a customer owes, from `receivables` rows: the collections rule (`collections.summary`), with
- * the dealership's day deciding what is late. The existing screens move to this with their redesign.
+ * What a customer owes. Two sources that never hold the same debt (see the ADR): `receivables` rows,
+ * the collections rule (`collections.summary`), and the open customer invoices of completed sales. The
+ * dealership's day decides what is late. The existing screens move to this with their redesign.
  */
 import { roundMoney } from "../collections/amounts";
 import type { Doc } from "../_generated/dataModel";
+import { orgDayCalendarKeyRange } from "./orgBusinessDay";
 
-export const OPEN_RECEIVABLE_STATUSES = ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED"] as const;
+/** Late-most first: a read that has to stop early has read these before the rest. */
+export const OPEN_RECEIVABLE_STATUSES = ["OVERDUE", "RESCHEDULED", "PARTIALLY_PAID", "OPEN"] as const;
 
-type Row = Pick<Doc<"receivables">, "status" | "outstandingAmount" | "dueDate" | "isDeleted">;
+export type Today = { timeZone: string; start: number };
+export type DebtSource = "COLLECTIONS" | "INVOICE";
 
-export function isOwed(row: Row): boolean {
+export function isOwed(row: Pick<Doc<"receivables">, "status" | "isDeleted">): boolean {
   return !row.isDeleted && (OPEN_RECEIVABLE_STATUSES as readonly string[]).includes(row.status);
 }
 
-/** Late means due before today. `todayStart` is today's calendar key; a debt due today is not late. */
-export function isLate(row: Row, todayStart: number): boolean {
-  return row.dueDate < todayStart;
+/** A due date is stored as a UTC-midnight calendar key, or on some writers as a moment. */
+export function dueDayKey(dueDate: number, timeZone: string): number {
+  return dueDate % 86_400_000 === 0 ? dueDate : orgDayCalendarKeyRange(timeZone, dueDate).start;
 }
 
-export function sumOwed(rows: Row[], todayStart: number, currency: string) {
-  const owed = rows.filter(isOwed);
-  const total = (some: Row[]) => roundMoney(some.reduce((sum, row) => sum + row.outstandingAmount, 0), currency);
-  return { amount: total(owed), late: total(owed.filter((row) => isLate(row, todayStart))), count: owed.length };
+/** Late means due before today. A debt due today is not late. */
+export function isLate(dueDate: number, today: Today): boolean {
+  return dueDayKey(dueDate, today.timeZone) < today.start;
+}
+
+export function sumOwed(
+  debts: { source: DebtSource; amount: number; dueDate: number }[],
+  today: Today,
+  currency: string
+) {
+  const total = (some: typeof debts) => roundMoney(some.reduce((sum, debt) => sum + debt.amount, 0), currency);
+  return {
+    amount: total(debts),
+    late: total(debts.filter((debt) => isLate(debt.dueDate, today))),
+    count: debts.length,
+    collections: total(debts.filter((debt) => debt.source === "COLLECTIONS")),
+    invoices: total(debts.filter((debt) => debt.source === "INVOICE")),
+  };
 }

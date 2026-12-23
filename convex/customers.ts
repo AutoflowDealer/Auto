@@ -123,17 +123,44 @@ async function collectCustomerMatches(
         .take(CUSTOMER_SELECTOR_LIMIT)
     );
 
-    // Phone lookup via by_org_phone index: as typed, normalized, and every way the number may
-    // have been stored.
-    for (const phone of new Set([trimmed, normalizedPhoneSearch, ...phoneForms(trimmed)])) {
-      if (!phone) continue;
+    // Phone lookup via by_org_phone index (raw and normalized)
+    exactLookups.push(
+      ctx.db
+        .query("customers")
+        .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", trimmed))
+        .filter((q) => q.neq(q.field("isDeleted"), true))
+        .take(CUSTOMER_SELECTOR_LIMIT)
+    );
+    if (normalizedPhoneSearch && normalizedPhoneSearch !== trimmed) {
       exactLookups.push(
         ctx.db
           .query("customers")
-          .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", phone))
+          .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", normalizedPhoneSearch))
           .filter((q) => q.neq(q.field("isDeleted"), true))
           .take(CUSTOMER_SELECTOR_LIMIT)
       );
+    }
+    const digitsOnly = trimmed.replace(/\D/g, "");
+    if (digitsOnly.length >= 9) {
+      if (digitsOnly.startsWith("962") && digitsOnly.length === 12) {
+        const localFormat = `0${digitsOnly.slice(3)}`;
+        exactLookups.push(
+          ctx.db
+            .query("customers")
+            .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", localFormat))
+            .filter((q) => q.neq(q.field("isDeleted"), true))
+            .take(CUSTOMER_SELECTOR_LIMIT)
+        );
+      } else if (digitsOnly.startsWith("07") && digitsOnly.length === 10) {
+        const intlFormat = `+962${digitsOnly.slice(1)}`;
+        exactLookups.push(
+          ctx.db
+            .query("customers")
+            .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", intlFormat))
+            .filter((q) => q.neq(q.field("isDeleted"), true))
+            .take(CUSTOMER_SELECTOR_LIMIT)
+        );
+      }
     }
 
     const exactBatches = await Promise.all(exactLookups);
@@ -172,6 +199,18 @@ async function collectCustomerMatches(
         }
         if (matchesById.size >= CUSTOMER_SELECTOR_LIMIT) break;
       }
+    }
+
+    // Last, so they never push out a match the searches above found: the other ways a Jordanian
+    // mobile may have been stored.
+    for (const phone of phoneForms(trimmed)) {
+      if (matchesById.size >= CUSTOMER_SELECTOR_LIMIT) break;
+      const stored = await ctx.db
+        .query("customers")
+        .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", phone))
+        .filter((q) => q.neq(q.field("isDeleted"), true))
+        .take(CUSTOMER_SELECTOR_LIMIT - matchesById.size);
+      stored.forEach(addMatch);
     }
   }
 

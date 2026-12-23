@@ -30,10 +30,39 @@ describe("phoneForms", () => {
     }
   });
 
-  test("leaves other numbers as typed and ignores text", () => {
-    expect(phoneForms("+44 20 7946 0000")).toEqual(["+442079460000"]);
-    expect(phoneForms("Sara 0791112233")).toEqual([]);
-    expect(phoneForms("")).toEqual([]);
+  test("adds nothing for another country's number, a number with no prefix, or text", () => {
+    for (const typed of ["+44 20 7946 0000", "+791112233", "791112233", "Sara 0791112233", ""]) {
+      expect(phoneForms(typed)).toEqual([]);
+    }
+  });
+});
+
+describe("what the search found before still comes first", () => {
+  test("an older customer is still found when the number is typed with words or dots", async () => {
+    const s = await seed();
+    const id = await s.t.run(async (ctx) => {
+      const older = await ctx.db.insert("customers", { orgId: s.orgId, firstName: "Old", lastName: "K", phone: "+962791112233" });
+      for (let i = 0; i < 200; i++) await ctx.db.insert("customers", { orgId: s.orgId, firstName: "N", lastName: "K" });
+      return older;
+    });
+    for (const typed of ["Call 0791112233", "079.111.2233"]) {
+      const found = await s.alice.query(api.customers.search, { orgId: s.orgId, search: typed });
+      expect(found.map((c) => c._id), typed).toEqual([id]);
+    }
+  });
+
+  test("the extra spellings never push out an exact match at the cap", async () => {
+    const s = await seed();
+    const extra = await s.t.run(async (ctx) => {
+      const base = { orgId: s.orgId, firstName: "A", lastName: "K" };
+      const other = await ctx.db.insert("customers", { ...base, phone: "00962791112233" });
+      for (let i = 0; i < 50; i++) await ctx.db.insert("customers", { ...base, phone: "0791112233" });
+      for (let i = 0; i < 200; i++) await ctx.db.insert("customers", base);
+      return other;
+    });
+    const found = await s.alice.query(api.customers.search, { orgId: s.orgId, search: "0791112233" });
+    expect(found).toHaveLength(50);
+    expect(found.map((c) => c._id)).not.toContain(extra);
   });
 });
 

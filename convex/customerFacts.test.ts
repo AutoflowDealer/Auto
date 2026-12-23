@@ -15,7 +15,7 @@ const TODAY = Date.UTC(2026, 11, 23); // the calendar key of that day
 const ALL = ["view:customers", "create:customers", "view:finance", "view:sales"];
 
 async function seed() {
-  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"), { transactionLimits: true });
   async function tenant(subject: string, permissions: string[], existing?: Id<"organizations">) {
     return await t.run(async (ctx) => {
       const orgId = existing ?? (await ctx.db.insert("organizations", { name: subject, createdAt: 1 }));
@@ -96,7 +96,9 @@ describe("what a customer owes", () => {
     await s.debt(id, { dueDate: TODAY - DAY, status: "RESCHEDULED", outstandingAmount: 2 });
     await s.debt(id, { dueDate: TODAY + DAY, outstandingAmount: 4 });
     await s.debt(id, { dueDate: TODAY - DAY, isDeleted: true, outstandingAmount: 8 });
-    expect((await s.list([id])).rows[0].owed).toEqual({ amount: 7, late: 2, count: 3, complete: true });
+    expect((await s.list([id])).rows[0].owed).toEqual({
+      amount: 7, late: 2, count: 3, collections: 7, invoices: 0, complete: true,
+    });
 
     const page = await s.one(id);
     expect(page.owed).toMatchObject({ amount: 7, late: 2, complete: true });
