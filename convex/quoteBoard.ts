@@ -142,13 +142,13 @@ function refuses(guard: () => void) {
 
 /**
  * Whether every car of the quote can still be offered, and whether a cash deal refuses the quote for
- * its lines or cars. Undefined when a car could not be read. That a car is consigned is used only for a
- * person who may see vehicles, because the step would tell it.
+ * its lines or cars. Undefined when a car could not be read. That a car is consigned, or that there is
+ * more than one, is used only for a person who may see vehicles, because the step would tell it.
  */
 async function carsOf(ctx: QueryCtx, quote: Doc<"quotes">, showCar: boolean) {
   const ids = new Set([quote.vehicleId, ...(quote.vehicleItems ?? []).map((item) => item.vehicleId)]);
   // A cash deal is opened for exactly one line (`quoteIntake`).
-  let cashDealRefused = quote.vehicleItems !== undefined && quote.vehicleItems.length !== 1;
+  let cashDealRefused = showCar && quote.vehicleItems !== undefined && quote.vehicleItems.length !== 1;
   for (const id of ids) {
     if (!(await hasReadHeadroom(ctx))) return undefined;
     const car = sameOrgOrNull(await ctx.db.get(id), quote.orgId);

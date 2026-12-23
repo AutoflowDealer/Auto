@@ -205,6 +205,18 @@ describe("the open quotes board", () => {
     expect((await s.open("no-cars")).rows.map((row) => row.step)).toEqual(["MAKE_DEAL", "MAKE_DEAL"]);
   });
 
+  test("gives a quote for two cars the same step as one for a single car without the vehicles permission", async () => {
+    const s = await seed();
+    await s.member("no-cars", ["view:customers", "view:sales"], s.a.orgId);
+    await s.quote({
+      status: "ACCEPTED",
+      vehicleItems: [{ vehicleId: s.vehicleId, unitPrice: 16900 }, { vehicleId: await s.car(), unitPrice: 9000 }],
+    });
+    await s.quote({ status: "ACCEPTED" });
+    expect((await s.open("no-cars")).rows.map((row) => row.step)).toEqual(["MAKE_DEAL", "MAKE_DEAL"]);
+    expect((await s.open()).rows.map((row) => row.step)).toEqual(["MAKE_DEAL", "DIRECT_SALE"]);
+  });
+
   test("a pending deposit request comes first, even on a retired deal mode", async () => {
     const s = await seed();
     const id = await s.quote({ status: "ACCEPTED", mode: "LEASE" });
