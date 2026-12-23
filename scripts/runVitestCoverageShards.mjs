@@ -6,6 +6,7 @@ import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
 import { reportUnits, sonarIncludeArgs, sonarReportFiles, unitReportFiles } from "./ci/coverageScopes.mjs";
 import { assertVitestAccepts } from "./ci/vitestGate.mjs";
 import { runIdentity } from "./ci/runIdentity.mjs";
+import { MAX_SLICES, readUnitSelection } from "./ci/unitSelection.mjs";
 import { assignSlices, isExclusiveUnit, onceUnitsFor, unitsFor } from "./coverageSlicePlan.mjs";
 
 const mode = process.argv[2];
@@ -40,9 +41,6 @@ const sliceSpec = process.env.AUTOFLOW_COVERAGE_SLICE;
 if ((phase === "run") !== (sliceSpec !== undefined)) {
   throw new Error("AUTOFLOW_COVERAGE_SLICE is required with, and only with, AUTOFLOW_COVERAGE_PHASE=run.");
 }
-// SCRUM-1149: 24, up from 16, for the 24-slice matrix of the Tests workflow (the
-// Team plan allows 60 concurrent jobs).
-const MAX_SLICES = 24;
 let sliceIndex = 1;
 let sliceCount = 1;
 if (phase === "merge") {
@@ -68,6 +66,12 @@ if ((phase === "run") !== (mode === "once")) {
       ? `AUTOFLOW_COVERAGE_PHASE=run takes the mode "once", not "${mode}": every test file runs once and both slice maps come from it.`
       : `Mode "once" needs AUTOFLOW_COVERAGE_PHASE=run; phase "${phase}" takes unit or sonar.`,
   );
+}
+
+// SCRUM-1149: a plan naming the affected test files (scripts/ci/unitSelection.mjs). Unset or empty runs every file.
+const selectionFile = process.env.AUTOFLOW_UNIT_SELECTION;
+if (selectionFile && phase === "all") {
+  throw new Error("AUTOFLOW_UNIT_SELECTION is accepted only with AUTOFLOW_COVERAGE_PHASE=run or merge.");
 }
 
 const root = process.cwd();
@@ -368,7 +372,11 @@ const mergeReporterArgs = mergeReporters.map((name) => `--coverage.reporter=${na
 
 const census = unitTestCensus();
 assertWorkloadNamesRealFiles(census);
-const plan = slicePlan(census);
+const selection = selectionFile ? readUnitSelection(selectionFile, census, authorityTest) : undefined;
+if (selection && selection.sliceCount !== sliceCount) {
+  throw new Error(`Coverage declares ${sliceCount} slices but the unit selection plans ${selection.sliceCount}.`);
+}
+const plan = slicePlan(selection?.selected ?? census);
 // A slice runs every unit; the unit report merges all of them, the Sonar report only the Sonar units.
 const modeUnits = phase === "all" ? plan.units.filter((unit) => unit.mode === mode) : reportUnits(mode, plan.units);
 
@@ -556,7 +564,9 @@ if (phase === "run") {
     reportsDir: coverageDir,
     reporters: mergeReporters.length > 0 ? mergeReporters : configuredMergeReporters,
   });
-  if (mode === "unit") {
+  if (mode === "unit" && selection) {
+    process.stdout.write("Unit selection: the repository coverage thresholds are not enforced on a subset; the merge queue enforces them on the full suite.\n");
+  } else if (mode === "unit") {
     const failures = checkThresholds(merged, readThresholds(path.join(root, "vitest.config.ts")));
     if (failures.length > 0) {
       for (const failure of failures) process.stderr.write(`${failure}\n`);
