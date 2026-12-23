@@ -131,6 +131,45 @@ describe("ORGANIZATION_DELETION_STEPS manifest", () => {
   }, TIMEOUT);
 });
 
+describe("autoflow/no-check-then-use-file", () => {
+  const rule = "autoflow/no-check-then-use-file";
+  const messages = (code: string) => messagesFor(code, "scripts/probe.mjs", rule);
+
+  test("rejects the read CodeQL refused in PR 1067 and names the fix", async () => {
+    const code = 'const read = (full) => (existsSync(full) && statSync(full).isFile() ? readFileSync(full, "utf8") : null);\n';
+    const found = await messages(code);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("`existsSync(full)`");
+    expect(found[0]).toContain('"ENOENT"');
+  }, TIMEOUT);
+
+  test("rejects the lstat read of PR 1073 and the conditional read of PR 1107", async () => {
+    const staged = "function f(p) { const s = lstatSync(p); if (!s.isFile()) throw new Error(); return readFileSync(p); }\n";
+    const found = await messages(staged);
+    expect(found).toHaveLength(1);
+    // lstat refuses a link; the named fix must not turn that into reading through it.
+    expect(found[0]).toContain("O_NOFOLLOW");
+    expect((await messages("const h = (p) => existsSync(p) && readFileSync(p);\n"))[0]).not.toContain("O_NOFOLLOW");
+    // PR 1073 checked existence first; the later lstat still has to shape the fix.
+    const both = await messages("const k = (p) => existsSync(p) && lstatSync(p).isFile() ? readFileSync(p) : null;\n");
+    expect(both[0]).toContain("`lstatSync` refuses a symlink");
+    const record = 'function g(o, r) { writeFileSync(o.write, r(existsSync(o.write) ? readFileSync(o.write, "utf8") : "")); }\n';
+    expect(await messages(record)).toHaveLength(1);
+  }, TIMEOUT);
+
+  test("accepts a single read, a descriptor, another path and a check in another function", async () => {
+    const code = [
+      'function a(p) { try { return readFileSync(p, "utf8"); } catch (error) { if (error.code === "ENOENT") return ""; throw error; } }',
+      'function b(p) { const fd = openSync(p, "r"); return fstatSync(fd).isFile() ? readFileSync(fd) : null; }',
+      "function c(p, q) { return existsSync(p) ? readFileSync(q) : null; }",
+      "function d(p) { return existsSync(p); }",
+      "function e(p) { return readFileSync(p); }",
+      "",
+    ].join("\n");
+    expect(await messages(code)).toEqual([]);
+  }, TIMEOUT);
+});
+
 describe("grandfathered.json only shrinks", () => {
   const rules = Object.keys(GRANDFATHERED).filter((key) => Array.isArray(GRANDFATHERED[key]));
 
