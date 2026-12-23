@@ -1,82 +1,267 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+/** The list of leads, with the real page, words and permissions. Only Convex, the address and the toasts are replaced. */
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 
-const state = vi.hoisted(() => ({ permissions: ["view:leads", "view:org"], prefill: false }));
+const DAY = 24 * 60 * 60 * 1000;
+const EVERYTHING = ["view:org", "view:leads", "create:leads", "edit:leads", "delete:leads", "view:users", "view:customers", "view:vehicles", "view:tasks", "create:tasks"];
+const state = vi.hoisted(() => ({
+  permissions: [] as string[],
+  address: "",
+  leads: [] as Record<string, unknown>[],
+  status: "Exhausted",
+  waiting: null as unknown,
+  asked: [] as string[],
+  sent: [] as { name: string; args: unknown }[],
+  refuse: "",
+  said: [] as string[],
+}));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
+  const people = [{ userId: "me", userName: "Rami" }, { userId: "lina", userName: "Lina" }];
+  const guards: Record<string, string> = {
+    "customers:selectorOptions": "view:customers", "customers:get": "view:customers", "vehicles:selectorOptions": "view:vehicles",
+    "vehicles:listAll": "view:vehicles", "memberships:list": "view:users", "customers:getRelations": "view:customers",
+  };
+  function read(ref: never, args: unknown): unknown {
+    if (args === "skip") return undefined;
+    const name = getFunctionName(ref);
+    state.asked.push(name);
+    if (guards[name] && !state.permissions.includes(guards[name])) return new Error("Refused: " + name);
+    switch (name) {
+      case "organizations:listMine": return [{ _id: "org1", name: "Synthetic Dealer" }];
+      case "memberships:getMyMembership": return { userId: "me", roleName: "Synthetic", permissions: state.permissions };
+      case "leads:list": {
+        const { stage } = args as { stage?: string };
+        return state.leads.filter((lead) => !stage || lead.stage === stage);
+      }
+      case "leadReplies:waiting": return state.waiting;
+      case "dashboardShowroom:quietLeads": {
+        const open = state.leads.filter(({ stage }) => stage !== "WON" && stage !== "LOST");
+        const quiet = open.filter(({ updatedAt }) => Date.now() - Number(updatedAt) >= 7 * 86_400_000);
+        return { activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: 0, longestQuietDays: null, complete: true };
+      }
+      case "memberships:list": return people;
+      case "customers:get": return { firstName: "Dana", lastName: "Omar" };
+      case "customers:selectorOptions": case "vehicles:selectorOptions": case "orgPipelineStages:list": case "orgCustomFields:list":
+      case "socialInbox:listEventsForCustomer": return [];
+      default: return null;
+    }
+  }
+  const query = (ref: never, args: unknown) => {
+    const answer = read(ref, args);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  const write = (ref: never) => async (args: { leadId?: string }) => {
+    state.sent.push({ name: getFunctionName(ref), args });
+    if (state.refuse && args.leadId === state.refuse) throw new Error("This lead already bought.");
+    return "new1";
+  };
   return {
     useConvexAuth: () => ({ isAuthenticated: true }),
-    useQuery: (ref: never, args: unknown) => {
-      if (args === "skip") return undefined;
-      const name = getFunctionName(ref);
-      if (name === "organizations:listMine") return [{ _id: "org-a", name: "Synthetic Dealer" }];
-      if (name === "memberships:getMyMembership") return { roleName: "Synthetic lead reader", permissions: state.permissions };
-      if (["orgSettings:get", "orgSettings:getLogoUrl"].includes(name)) return null;
-      const catalogPermissions: Partial<Record<string, string>> = { "customers:selectorOptions": "view:customers", "customers:get": "view:customers", "vehicles:listAll": "view:vehicles", "orgLeadSources:listForLeads": "view:leads" };
-      const catalogPermission = catalogPermissions[name];
-      if (catalogPermission && !state.permissions.includes(catalogPermission)) throw new Error("Forbidden lead catalog query: " + name);
-      // Pipeline stages and custom-field definitions require tenant membership only.
-      if (["orgLeadSources:listForLeads", "customers:selectorOptions", "vehicles:listAll", "orgPipelineStages:list", "orgCustomFields:list"].includes(name)) return [];
-      throw new Error("Unexpected lead reader fixture query: " + name);
-    },
-    usePaginatedQuery: (ref: never, args: unknown) => {
-      if (args !== "skip" && getFunctionName(ref) === "memberships:list" && !state.permissions.includes("view:users")) {
-        throw new Error("Forbidden lead catalog query: memberships:list");
-      }
-      return { results: [], status: "Exhausted", loadMore: vi.fn() };
-    },
-    useMutation: () => vi.fn(), useAction: () => vi.fn(),
+    useQuery: query,
+    useQueries: (asked: Record<string, { query: never; args: unknown }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, one]) => [key, read(one.query, one.args)])),
+    usePaginatedQuery: (ref: never, args: unknown) => ({ results: query(ref, args) ?? [], status: getFunctionName(ref) === "leads:list" ? state.status : "Exhausted", loadMore: () => {} }),
+    useMutation: write,
+    useAction: write,
   };
 });
-vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }), usePathname: () => "/org-a/leads",
-  useSearchParams: () => new URLSearchParams(state.prefill ? "customerId=synthetic-customer" : ""), useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ orgId: "org1" }), usePathname: () => "/org1/leads",
+  useSearchParams: () => new URLSearchParams(state.address), useRouter: () => ({ replace: () => {}, push: () => {} }),
+}));
+vi.mock("@/components/ui/sonner", () => {
+  const say = (text: string) => state.said.push(text);
+  return { toast: { success: say, error: say, warning: say } };
+});
+
+const lead = (id: string, more: Record<string, unknown> = {}) => ({
+  _id: id, _creationTime: Date.now() - 2 * DAY, updatedAt: Date.now() - DAY, customerId: "k-" + id, stage: "CONTACTED", source: "Phone",
+  customerName: id, vehicleId: "v1", vehicleSummary: "2021 Kia K5", assignedUserName: null, ...more,
+});
+const waits = (leadId: string, days: number, more = {}) => ({ leadId, waitingSince: Date.now() - days * DAY - 1000, capped: false, unansweredCount: 1, ...more });
+
 beforeEach(() => {
-  state.permissions = ["view:leads", "view:org"]; state.prefill = false;
+  Object.assign(state, { permissions: EVERYTHING, address: "", status: "Exhausted", asked: [], sent: [], refuse: "", said: [] });
+  state.leads = [
+    lead("Anas", { assignedUserId: "lina", assignedUserName: "Lina" }),
+    lead("Basel", { stage: "NEW" }),
+    lead("Omar", { assignedUserId: "me", assignedUserName: "Rami" }),
+    lead("Quiet", { updatedAt: Date.now() - 40 * DAY }),
+    lead("Bought", { stage: "WON" }),
+    lead("Lost", { stage: "LOST", lostReason: "PRICE_TOO_HIGH", lostAt: Date.now() }),
+  ];
+  state.waiting = { complete: true, leads: [waits("Anas", 1), waits("Omar", 3)] };
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  Element.prototype.scrollIntoView = () => {};
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+const page = () => <OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>;
+const press = (name: string | RegExp, within_: Pick<typeof screen, "getByRole"> = screen) => fireEvent.click(within_.getByRole("button", { name }));
+const dialog = () => within(screen.getByRole("dialog"));
+const status = () => screen.getByRole("region", { name: /./, description: undefined, hidden: false });
+const top = () => document.querySelector<HTMLElement>("section[aria-labelledby=lead-status]")!;
+const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
+
+test("the page starts with whose turn it is, who has waited longest, and one way to answer them", () => {
+  render(page());
+  expect(plain(top().textContent)).toContain("Your turn: Omar has waited 3 days");
+  expect(top().querySelector("h2")?.textContent).toBe("2 of 4 leads are waiting for our reply.");
+  press(/Reply to .*Omar/);
+  expect(screen.getByRole("dialog", { name: "Omar" })).toBeTruthy();
+  expect(state.asked).toContain("socialInbox:listEventsForCustomer");
 });
 
-test("a permitted lead creator opens the real form and revocation removes it", () => {
-  state.permissions.push("create:leads");
-  const page = () => <OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>;
-  const view = render(page());
-  fireEvent.click(screen.getByRole("button", { name: "Add Lead" }));
-  expect(screen.getByRole("dialog")).toBeTruthy();
-  state.permissions = ["view:leads", "view:org"];
-  view.rerender(page());
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Add Lead" })).toBeNull();
-  expect(screen.queryByText("No leads found. Add a new lead to get started.")).toBeNull();
+test("the rows follow the same order: waiting, new, not updated, moving", () => {
+  state.leads.push(lead("Moving"));
+  render(page());
+  expect(screen.getAllByRole("heading", { level: 3 }).map((one) => one.textContent)).toEqual([
+    "Waiting for our reply, the longest first", "New, waiting for a first call", "No update for a week or more", "Moving along",
+  ]);
+  const waiting = within(screen.getByRole("region", { name: "Waiting for our reply, the longest first" }));
+  expect(waiting.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/org1/leads/Omar", "/org1/leads/Anas"]);
 });
-
-test("a customer prefill cannot open creation for a read-only lead member", () => {
-  state.prefill = true;
-  render(<OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>);
-  expect(screen.getByText("Total Leads")).toBeTruthy();
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-
-test("a lead reader without create authority sees the list without an Add Lead action", () => {
-  render(<OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>);
-  expect(screen.getByText("Total Leads")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Add Lead" })).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
 
 test.each([
-  ["view:customers"],
-  ["view:vehicles"],
-  ["view:users"],
-])("a lead creator missing %s does not subscribe to its protected picker", (permission) => {
-  state.permissions = ["view:org", "view:leads", "create:leads", "view:customers", "view:vehicles", "view:users"]
-    .filter((candidate) => candidate !== permission);
-  render(<OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Add Lead" }));
+  ["not every chat was read", { complete: false, leads: [] }, "Not every chat was checked. Someone else may be waiting too."],
+  ["the chats could not be read", new Error("no chats"), "We could not check whether someone is waiting for a reply."],
+])("when %s, the page says so and never that nobody is waiting", (_, answer, words) => {
+  state.leads = [lead("Anas", { assignedUserId: "lina" })];
+  state.waiting = answer;
+  render(page());
+  expect(top().textContent).toContain(words);
+  expect(screen.queryByText(/nobody is waiting/)).toBeNull();
+  expect(screen.getAllByRole("link", { name: /Anas/ }).length).toBeGreaterThan(0);
+});
+
+test("with everything read and nothing to do, the page is calm", () => {
+  state.leads = [lead("Anas", { assignedUserId: "lina" })];
+  state.waiting = { complete: true, leads: [] };
+  render(page());
+  expect(top().textContent).toContain("Nothing is needed now");
+  expect(top().querySelector("h2")?.textContent).toBe("You have 1 lead, and nobody is waiting.");
+});
+
+test("someone who may only look sees the team's leads, no way to change them, and asks for nothing guarded", () => {
+  state.permissions = ["view:org", "view:leads"];
+  render(page());
+  expect(screen.getAllByRole("link", { name: /Omar/ }).length).toBeGreaterThan(0);
+  for (const name of ["Add a lead", "Choose several", /Give/, /Reply to/]) expect(screen.queryByRole("button", { name })).toBeNull();
+  // The one who waited longest can still be opened and read.
+  expect(screen.getByRole("link", { name: "Open the one who has waited longest" }).getAttribute("href")).toBe("/org1/leads/Omar");
+  for (const guarded of ["memberships:list", "customers:selectorOptions", "customers:get", "vehicles:listAll"]) expect(state.asked).not.toContain(guarded);
+});
+
+test("adding opens the real form, and losing the permission takes it away", () => {
+  const view = render(page());
+  press("Add a lead");
+  expect(screen.getByRole("dialog", { name: "Add a lead" })).toBeTruthy();
+  state.permissions = ["view:org", "view:leads"];
+  view.rerender(<OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a link from a customer opens the form with them in it, only for someone who may add", () => {
+  state.address = "customerId=k1";
+  const { unmount } = render(page());
+  expect(dialog().getByText("Dana Omar")).toBeTruthy();
+  unmount();
+  state.permissions = ["view:org", "view:leads"];
+  render(page());
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the board moves a lead with a button, and closing a lead by hand is not offered there", async () => {
+  render(page());
+  press("By stage");
+  press(/Change the stage of .*Basel/);
+  expect(dialog().queryByRole("radio", { name: "Bought" })).toBeNull();
+  fireEvent.click(dialog().getByRole("radio", { name: "Likes a car" }));
+  press("Save", dialog());
+  await waitFor(() => expect(state.sent).toEqual([{ name: "leads:update", args: { orgId: "org1", leadId: "Basel", stage: "INTERESTED" } }]));
+});
+
+test("several are changed with one write each, and one the server refused keeps the dialog open", async () => {
+  render(page());
+  press("Choose several");
+  for (const name of ["Choose Anas", "Choose Omar"]) fireEvent.click(screen.getByRole("checkbox", { name }));
+  press("Will not buy");
+  press("Record", dialog());
+  expect(state.sent).toEqual([]);
+  expect(dialog().getByRole("alert").textContent).toBe("Choose a reason.");
+
+  state.refuse = "Omar";
+  fireEvent.click(dialog().getByRole("radio", { name: "Stopped replying" }));
+  press("Record", dialog());
+  await waitFor(() => expect(state.said).toEqual(["1 was not changed. This lead already bought."]));
+  expect(state.sent.map(({ args }) => args)).toEqual([
+    { orgId: "org1", leadId: "Omar", reason: "STOPPED_REPLYING" },
+    { orgId: "org1", leadId: "Anas", reason: "STOPPED_REPLYING" },
+  ]);
   expect(screen.getByRole("dialog")).toBeTruthy();
-  expect(screen.getByRole("combobox", { name: "No Access" }).hasAttribute("disabled")).toBe(true);
+});
+
+test("a row a filter hides is no longer among those to change", () => {
+  render(page());
+  press("Choose several");
+  fireEvent.click(screen.getByRole("checkbox", { name: "Choose Anas" }));
+  expect(screen.getByText("1 person")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Omar" } });
+  expect(screen.queryByText("1 person")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Will not buy" })).toBeNull();
+});
+
+test("who did not buy is read when asked for, with why, and can be followed up again", async () => {
+  render(page());
+  expect(screen.queryByText("The price was too high", { exact: false })).toBeNull();
+  const row = screen.getByText("Those who did not buy").closest("details")!;
+  row.open = true;
+  fireEvent(row, new Event("toggle"));
+  expect(within(row).getAllByText(/The price was too high/).length).toBeGreaterThan(0);
+  press(/Follow up again/, within(row));
+  press("Follow up again", dialog());
+  // Nobody was chosen, so nobody is sent: the server keeps whoever had them.
+  await waitFor(() => expect(state.sent).toEqual([{ name: "leadLifecycle:bringBack", args: { orgId: "org1", leadId: "Lost", action: "reopen", assignedUserId: undefined } }]));
+});
+
+test("tidying up never offers someone who waits for a reply", () => {
+  state.leads = [lead("Quiet", { updatedAt: Date.now() - 40 * DAY }), lead("Omar", { updatedAt: Date.now() - 60 * DAY })];
+  state.waiting = { complete: true, leads: [waits("Omar", 3)] };
+  const { unmount } = render(page());
+  expect(screen.getByText("1 has had no update for 30 days or more")).toBeTruthy();
+  unmount();
+  // Without the chats nobody knows who that is.
+  state.waiting = new Error("no chats");
+  render(page());
+  expect(screen.queryByText("Tidy the list")).toBeNull();
+});
+
+test("numbers are given only once every lead is loaded", () => {
+  const { unmount } = render(page());
+  expect(screen.getByRole("button", { name: "All 4" })).toBeTruthy();
+  unmount();
+  state.status = "LoadingMore";
+  render(page());
+  expect(screen.getByRole("button", { name: "All" })).toBeTruthy();
+  expect(screen.getByText("Older leads are not shown yet.")).toBeTruthy();
+});
+
+test("links keep working: a kind of lead, and a lead that is no longer among the open ones", () => {
+  state.address = "scope=quiet";
+  const { unmount } = render(page());
+  expect(screen.getByRole("button", { name: /Need a follow-up/, pressed: true })).toBeTruthy();
+  unmount();
+  state.address = "highlightId=Lost";
+  render(page());
+  expect(screen.getByRole("link", { name: "Open the lead" }).getAttribute("href")).toBe("/org1/leads/Lost");
 });

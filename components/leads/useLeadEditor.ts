@@ -1,308 +1,172 @@
-import {addressLabel} from "./leadDisplay";
-import { useMemo, useState } from "react";
-import { useMutation, useQuery, usePaginatedQuery } from "convex/react";
+import { useMutation } from "convex/react";
+import type { FunctionArgs } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import type { Doc, Id } from "@/convex/_generated/dataModel";
-import { useLanguage } from "@/components/providers/LanguageProvider";
-import { toast } from "@/components/ui/sonner";
-import type { SearchableSelectOption } from "@/components/ui/searchable-select";
-import type { LeadFormValues, LeadDialogProps } from "./lead.schema";
+import type { Id } from "@/convex/_generated/dataModel";
+import { LEAD_STAGES } from "@/convex/constants";
 import { useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
-import { getCodedErrorMessage } from "@/lib/errors";
-import { usePermissions } from "@/hooks/use-permissions";
-/**
- * Pins a lead's stored value into a dropdown's option list when it isn't
- * already there.
- *
- * A lead's value legitimately falls outside these lists all the time: the
- * social and marketplace automations write sources like "Facebook DM" that
- * nobody configured under Settings, the customer or salesperson may sit past
- * the 100-row page these dropdowns load, and a lead can point at a vehicle
- * that has since been sold (the vehicle query only asks for AVAILABLE).
- * Both Select implementations resolve their display label by looking the
- * value up in `options` and fall back to the placeholder on a miss — so an
- * unpinned value renders as "Select customer" on a lead that plainly has one.
- */
-function withCurrentOption(
-  options: SearchableSelectOption[],
-  current: SearchableSelectOption | null,
-): SearchableSelectOption[] {
-  if (!current?.value || current.value === "none") return options;
-  if (options.some((o) => o.value === current.value)) return options;
-  return [current, ...options];
+import { counted } from "@/components/dashboard/showroom/wording";
+import { toast } from "@/components/ui/sonner";
+import { getCodedErrorMessage, getErrorMessage } from "@/lib/errors";
+import type { LeadStage } from "./LeadStage";
+import type { Lead, LostReason } from "./leadView";
+import type { LeadPage } from "./useLeadReads";
+
+/** The server's own refusals, which reach the page as English text, and what the page says for each. */
+const REFUSALS: readonly (readonly [start: string, key: string])[] = [
+  ["This lead already bought", "ProspectNoLostBought"],
+  ["This lead already has a sale recorded", "ProspectNoReopenSale"],
+  ["The customer of this lead was removed", "ProspectNoCustomer"],
+  ["This lead is not lost", "ProspectNoReopenOpen"],
+  ["This lead is already on the list", "ProspectNoRestoreHere"],
+  ["This lead was removed", "ProspectNoReopenRemoved"],
+  ["Lead not found", "ProspectNotHere"],
+  ["Salesperson is not a member", "ProspectNoSeller"],
+  ["Assigned user is not a member", "ProspectNoSeller"],
+  ["A customer with phone", "ProspectNoSamePhone"],
+  ["Rate limit exceeded", "ProspectNoTooFast"],
+];
+
+export function refusalText(error: unknown, t: (key: string) => string): string {
+  const said = getErrorMessage(error);
+  const known = REFUSALS.find(([start]) => said.startsWith(start));
+  return getCodedErrorMessage(error, t) ?? t(known ? known[1] : "ProspectSaveFailed");
 }
 
-function getCurrentCustomerOption(
-  lead: LeadDialogProps["lead"],
-  defaultCustomer: Doc<"customers"> | null | undefined,
-  unknownLabel: string,
-): SearchableSelectOption | null {
-  if (lead) {
-    return {
-      value: lead.customerId as string,
-      label:
-        lead.customerName ||
-        (lead.customer
-          ? `${lead.customer.firstName} ${lead.customer.lastName}`
-          : "") ||
-        unknownLabel,
-      subLabel:
-        lead.phone ||
-        lead.customer?.phone ||
-        addressLabel(lead.email || lead.customer?.email) ||
-        undefined,
-    };
-  }
+type Update = Omit<FunctionArgs<typeof api.leads.update>, "orgId" | "leadId">;
+export type NewLead = Readonly<{
+  /** Someone on file, or the name and phone of someone who is not. */
+  customer: Id<"customers"> | { firstName: string; lastName: string; phone?: string };
+  vehicleId?: Id<"vehicles">;
+  assignedUserId?: Id<"users">;
+  source: string;
+  notes?: string;
+}>;
+export type FollowUp = Readonly<{ title: string; dueDate: number; assignedTo: Id<"users"> }>;
 
-  if (defaultCustomer) {
-    return {
-      value: defaultCustomer._id as string,
-      label: `${defaultCustomer.firstName} ${defaultCustomer.lastName}`,
-      subLabel: defaultCustomer.phone || addressLabel(defaultCustomer.email),
-    };
-  }
+const before = (stage: LeadStage, other: LeadStage) => LEAD_STAGES.indexOf(stage) < LEAD_STAGES.indexOf(other);
 
-  return null;
-}
-
-export function getLeadFormDefaults(
-  lead: LeadDialogProps["lead"],
-  defaultCustomerId: Id<"customers"> | null | undefined,
-): LeadFormValues {
-  if (lead) {
-    return {
-      customerId: lead.customerId,
-      vehicleId: lead.vehicleId || "",
-      assignedUserId: lead.assignedUserId || "",
-      source: lead.source,
-      stage: lead.stage,
-      notes: lead.notes || "",
-    };
-  }
-
-  return {
-    customerId: defaultCustomerId ?? "",
-    vehicleId: "",
-    assignedUserId: "",
-    source: "Walk-in",
-    stage: "NEW",
-    notes: "",
-  };
-}
-
-interface LeadSubmissionOptions {
-  activeOrgId: Id<"organizations"> | null;
-  lead: LeadDialogProps["lead"];
-  customFieldValues: Record<string, string>;
-  onOpenChange: (open: boolean) => void;
-}
-
-export function useLeadSubmission({
-  activeOrgId,
-  lead,
-  customFieldValues,
-  onOpenChange,
-}: Readonly<LeadSubmissionOptions>) {
-  const { t } = useLanguage();
+/** Every way a lead is changed. Each says how it went, and returns whether it was saved. */
+export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">) {
+  const { t } = said;
+  const createCustomer = useMutation(api.customers.create);
   const createLead = useMutation(api.leads.create);
   const updateLead = useMutation(api.leads.update);
+  const removeLead = useMutation(api.leads.softDelete);
+  const addNote = useMutation(api.leads.addNote);
+  const markLost = useMutation(api.leadLifecycle.markLost);
+  const bringBack = useMutation(api.leadLifecycle.bringBack);
+  const createTask = useMutation(api.tasks.create);
   const saveCustomFields = useSaveCustomFieldValues();
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const onSubmit = async (values: LeadFormValues) => {
-    if (!activeOrgId) return;
-    setIsSubmitting(true);
+  async function save(change: () => Promise<unknown>, done: string): Promise<boolean> {
     try {
-      const payload = {
-        customerId: values.customerId as Id<"customers">,
-        vehicleId:
-          values.vehicleId && values.vehicleId !== "none"
-            ? (values.vehicleId as Id<"vehicles">)
-            : undefined,
-        assignedUserId:
-          values.assignedUserId && values.assignedUserId !== "none"
-            ? (values.assignedUserId as Id<"users">)
-            : undefined,
-        source: values.source,
-        stage: values.stage,
-        notes: values.notes || undefined,
-      };
-
-      if (lead) {
-        await updateLead({ orgId: activeOrgId, leadId: lead._id, ...payload });
-        await saveCustomFields(
-          activeOrgId,
-          "lead",
-          lead._id,
-          customFieldValues,
-        );
-        toast.success(t("LeadUpdatedSuccess") || "Lead updated successfully");
-      } else {
-        const newId = await createLead({ orgId: activeOrgId, ...payload });
-        if (newId)
-          await saveCustomFields(activeOrgId, "lead", newId, customFieldValues);
-        toast.success(t("LeadAddedSuccess") || "Lead created successfully");
-      }
-      onOpenChange(false);
+      await change();
     } catch (error) {
-      toast.error(getCodedErrorMessage(error, t) ?? t("LeadSaveError"));
-    } finally {
-      setIsSubmitting(false);
+      toast.error(refusalText(error, t));
+      return false;
     }
-  };
+    toast.success(t(done));
+    return true;
+  }
 
-  return { isSubmitting, onSubmit };
-}
+  /** One write for each lead. When some are refused, how many is said and the dialog stays. */
+  async function saveEach(leads: readonly Lead[], change: (lead: Lead) => Promise<unknown>, done: string): Promise<boolean> {
+    if (leads.length === 1) return save(() => change(leads[0]), `${done}_one`);
+    const results = await Promise.allSettled(leads.map(change));
+    const refused = results.filter((result) => result.status === "rejected");
+    if (refused.length === 0) {
+      toast.success(counted(said, done, leads.length));
+      return true;
+    }
+    toast.error(`${counted(said, "ProspectSomeRefused", refused.length)} ${refusalText(refused[0].reason, t)}`);
+    return false;
+  }
 
-interface LeadDropdownOptions {
-  activeOrgId: Id<"organizations"> | null;
-  lead: LeadDialogProps["lead"];
-  defaultCustomerId: Id<"customers"> | null | undefined;
-}
+  const update = (lead: Lead, changed: Update) => updateLead({ orgId, leadId: lead.id, ...changed });
 
-export function useLeadDropdownOptions({
-  activeOrgId,
-  lead,
-  defaultCustomerId,
-}: Readonly<LeadDropdownOptions>) {
-  const { t, locale } = useLanguage();
-  const { hasPermission } = usePermissions();
-  const canViewLeadSources = hasPermission("view:leads");
-  const canViewCustomers = hasPermission("view:customers");
-  const canViewVehicles = hasPermission("view:vehicles");
-  const canViewUsers = hasPermission("view:users");
-  const localeCode = locale === "ar" ? "ar-JO-u-nu-latn" : "en-US";
-  const [customerSearch, setCustomerSearch] = useState("");
-  const customerSelectorOptions = useQuery(
-    api.customers.selectorOptions,
-    activeOrgId && canViewCustomers
-      ? { orgId: activeOrgId, search: customerSearch }
-      : "skip",
-  );
-  const defaultCustomer = useQuery(
-    api.customers.get,
-    activeOrgId && canViewCustomers && defaultCustomerId && !lead
-      ? { orgId: activeOrgId, customerId: defaultCustomerId }
-      : "skip",
-  );
-  const vehicles = useQuery(
-    api.vehicles.listAll,
-    activeOrgId && canViewVehicles
-      ? { orgId: activeOrgId, status: "AVAILABLE", includeReserved: true }
-      : "skip",
-  );
-  const dynamicLeadSources = useQuery(
-    api.orgLeadSources.listForLeads,
-    activeOrgId && canViewLeadSources ? { orgId: activeOrgId } : "skip",
-  );
-  const pipelineStages = useQuery(
-    api.orgPipelineStages.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-  );
-  const { results: memberships } = usePaginatedQuery(
-    api.memberships.list,
-    activeOrgId && canViewUsers ? { orgId: activeOrgId } : "skip",
-    { initialNumItems: 100 },
-  );
+  /** A task that belongs to this lead, its customer and its car. */
+  const taskFor = (lead: Lead, { title, dueDate, assignedTo }: FollowUp) =>
+    createTask({ orgId, status: "PENDING", title, dueDate, assignedTo, leadId: lead.id, customerId: lead.customerId, vehicleId: lead.car?.id });
 
-  const vehicleOptions = useMemo(
-    () =>
-      withCurrentOption(
-        vehicles?.map((vehicle: Doc<"vehicles">) => {
-          const reservationSuffix =
-            vehicle.status === "RESERVED"
-              ? ` · ${t("ReservedPendingDeal")}`
-              : "";
-          return {
-            value: vehicle._id as string,
-            label: `${vehicle.year} ${vehicle.make} ${vehicle.model}`,
-            subLabel: `${vehicle.vin} · ${vehicle.sellingPrice?.toLocaleString(localeCode, { maximumFractionDigits: 20 }) ?? "—"} ${t("JOD")}${reservationSuffix}`,
-          };
-        }) ?? [],
-        lead?.vehicleId
-          ? {
-              value: lead.vehicleId as string,
-              label:
-                lead.vehicleSummary ||
-                (lead.vehicle
-                  ? `${lead.vehicle.year} ${lead.vehicle.make} ${lead.vehicle.model}`
-                  : "") ||
-                t("Unknown") ||
-                "Unknown vehicle",
-            }
-          : null,
-      ),
-    [vehicles, lead, localeCode, t],
-  );
-
-  const assigneeOptions = useMemo(
-    () =>
-      withCurrentOption(
-        memberships?.map((membership) => ({
-          value: membership.userId as string,
-          label: membership.userName,
-          subLabel: membership.roleName || undefined,
-        })) ?? [],
-        lead?.assignedUserId
-          ? {
-              value: lead.assignedUserId as string,
-              label:
-                lead.assignedUserName ||
-                lead.assignedUser?.name ||
-                lead.assignedUser?.email ||
-                t("Unknown") ||
-                "Unknown user",
-            }
-          : null,
-      ),
-    [memberships, lead, t],
-  );
-
-  const sourceOptions = useMemo(() => {
-    const configured =
-      dynamicLeadSources === null
-        ? [
-            "Walk-in",
-            "Website",
-            "Facebook",
-            "Instagram",
-            "Referral",
-            "Phone",
-            "Other",
-          ]
-        : (dynamicLeadSources?.map((source) => source.label) ?? []);
-
-    return lead?.source && !configured.includes(lead.source)
-      ? [lead.source, ...configured]
-      : configured;
-  }, [dynamicLeadSources, lead]);
-
-  const customerOptions = useMemo(
-    () =>
-      withCurrentOption(
-        customerSelectorOptions?.map((customer) => ({
-          value: customer._id as string,
-          label: `${customer.firstName} ${customer.lastName}`,
-          subLabel: customer.phone || addressLabel(customer.email),
-        })) ?? [],
-        getCurrentCustomerOption(
-          lead,
-          defaultCustomer,
-          t("Unknown") || "Unknown customer",
-        ),
-      ),
-    [customerSelectorOptions, defaultCustomer, lead, t],
-  );
+  /** What follows the first write. When only this fails, the first is still saved, and that is what is said. */
+  async function andThen(steps: readonly (() => Promise<unknown>)[], done: string, partly: string): Promise<true> {
+    try {
+      for (const step of steps) await step();
+      toast.success(t(done));
+    } catch (error) {
+      console.error(error);
+      toast.warning(t(partly));
+    }
+    return true;
+  }
 
   return {
-    assigneeOptions,
-    customerOptions,
-    canViewCustomers,
-    canViewVehicles,
-    canViewUsers,
-    pipelineStages,
-    setCustomerSearch,
-    sourceOptions,
-    vehicleOptions,
+    /** `onCustomer` hears of a person who was put on file, so that a second try does not add them twice. */
+    async add(lead: NewLead, customFields: Record<string, string>, onCustomer: (id: Id<"customers">) => void): Promise<boolean> {
+      return save(async () => {
+        let customerId = lead.customer;
+        if (typeof customerId !== "string") {
+          customerId = await createCustomer({ orgId, ...customerId });
+          onCustomer(customerId);
+        }
+        const { vehicleId, assignedUserId, source, notes } = lead;
+        const leadId = await createLead({ orgId, customerId, vehicleId, assignedUserId, source, stage: "NEW", notes });
+        await saveCustomFields(orgId, "lead", leadId, customFields);
+      }, "ProspectSaidAdded");
+    },
+    edit: (lead: Lead, changed: Update, customFields: Record<string, string>) =>
+      save(async () => {
+        if (Object.values(changed).some((value) => value !== undefined)) await update(lead, changed);
+        await saveCustomFields(orgId, "lead", lead.id, customFields);
+      }, "ProspectSaidSaved"),
+    setCar: (lead: Lead, vehicleId: Id<"vehicles">) => save(() => update(lead, { vehicleId }), "ProspectSaidCar"),
+    give: (leads: readonly Lead[], assignedUserId: Id<"users">) =>
+      saveEach(leads, (lead) => update(lead, { assignedUserId }), "ProspectSaidGiven"),
+    setStage: (leads: readonly Lead[], stage: LeadStage) => saveEach(leads, (lead) => update(lead, { stage }), "ProspectSaidStage"),
+    lose: (leads: readonly Lead[], reason: LostReason) =>
+      saveEach(leads, (lead) => markLost({ orgId, leadId: lead.id, reason }), "ProspectSaidLost"),
+    note: (lead: Lead, note: string) => save(() => addNote({ orgId, leadId: lead.id, note }), "ProspectSaidNote"),
+    remove: (lead: Lead) => save(() => removeLead({ orgId, leadId: lead.id }), "ProspectSaidRemoved"),
+    /** Back on the list as it was: someone who did not buy still did not. */
+    restore: (leadId: Id<"leads">, stillLost: boolean) =>
+      save(() => bringBack({ orgId, leadId, action: "restore" }), stillLost ? "ProspectSaidRestoredLost" : "ProspectSaidRestored"),
+    /** Someone who did not buy is followed up again. */
+    reopen: (lead: Lead, assignedUserId: Id<"users"> | undefined) =>
+      save(() => bringBack({ orgId, leadId: lead.id, action: "reopen", assignedUserId }), "ProspectSaidReopened"),
+    /** The note comes first: it is what happened. A new lead we spoke to is no longer new. */
+    async log(lead: Lead, note: string, spoke: boolean, next: FollowUp | null): Promise<boolean> {
+      try {
+        await addNote({ orgId, leadId: lead.id, note });
+      } catch (error) {
+        toast.error(refusalText(error, t));
+        return false;
+      }
+      return andThen(
+        [
+          ...(spoke && lead.stage === "NEW" ? [() => update(lead, { stage: "CONTACTED" })] : []),
+          ...(next ? [() => taskFor(lead, next)] : []),
+        ],
+        next ? "ProspectSaidLoggedNext" : "ProspectSaidLogged",
+        "ProspectSaidLoggedPart",
+      );
+    },
+    /** A test drive is a task at its time, and the lead stands at "test drive" unless it is already further. */
+    async drive(lead: Lead, task: FollowUp, canEdit: boolean): Promise<boolean> {
+      try {
+        await taskFor(lead, task);
+      } catch (error) {
+        toast.error(refusalText(error, t));
+        return false;
+      }
+      const moves = canEdit && before(lead.stage, "TEST_DRIVE");
+      return andThen(moves ? [() => update(lead, { stage: "TEST_DRIVE" })] : [], "ProspectSaidDrive", "ProspectSaidDrivePart");
+    },
+    addTask: (lead: Lead, task: Omit<FunctionArgs<typeof api.tasks.create>, "orgId" | "status">) =>
+      save(
+        () => createTask({ ...task, orgId, status: "PENDING", leadId: lead.id, customerId: lead.customerId, vehicleId: lead.car?.id }),
+        "WorkSaidAdded",
+      ),
   };
 }
+
+export type LeadEditor = ReturnType<typeof useLeadEditor>;

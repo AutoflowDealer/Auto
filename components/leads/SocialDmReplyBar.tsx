@@ -247,7 +247,7 @@ export function SocialDmReplyBar({
                   ? "h-10 min-h-10 min-w-0 w-full resize-none bg-card @[30rem]:flex-1"
                   : "h-10 min-h-10 min-w-0 flex-1 resize-none bg-card"
               : expanded
-                ? "min-h-12 min-w-[min(100%,13rem)] max-h-40 flex-1 resize-none bg-background field-sizing-content"
+                ? "min-h-12 min-w-[min(100%,13rem)] flex-1 resize-none bg-background field-sizing-content"
                 : "h-10 min-h-10 resize-none rounded-xl border-indigo-500/30 bg-indigo-500/5"
           }
         />

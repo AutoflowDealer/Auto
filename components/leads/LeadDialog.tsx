@@ -1,430 +1,244 @@
 "use client";
-
-import {leadSource} from "./leadDisplay";
-import {leadDate} from "./leadDates";
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { useForm, useWatch } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { useState } from "react";
+import Link from "next/link";
 import { useQuery } from "convex/react";
-
 import { api } from "@/convex/_generated/api";
-import { Doc, Id } from "@/convex/_generated/dataModel";
-import { useOrg } from "@/components/providers/OrgProvider";
-import { useLanguage } from "@/components/providers/LanguageProvider";
-import { ActionDialog } from "@/components/ui/ActionDialog";
-import { UserRoundPlus, Pencil } from "lucide-react";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-
-import { leadSchema, LeadFormValues, LeadDialogProps } from "./lead.schema";
+import type { Id } from "@/convex/_generated/dataModel";
 import { CustomFieldsSection } from "@/components/custom-fields/CustomFieldsSection";
-import { LeadActivityTrail } from "./LeadActivityTrail";
-import { LeadCustomerMessages } from "./LeadCustomerMessages";
-import {
+import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
+import { outlineButton } from "@/components/page-kit/styles";
+import { NoteField, SelectField, TextField } from "@/components/tasks/TaskFields";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
+import { LeadCarField, LeadCustomerField, sellersKnown, SourceField, Team, type Person } from "./LeadFields";
+import { newLeadSchema } from "./lead.schema";
+import { isolated, type Lead } from "./leadView";
+import type { LeadEditor } from "./useLeadEditor";
+import type { LeadPage } from "./useLeadReads";
 
-  translatePipelineStageLabel,
-} from "@/lib/i18n/defaultLabels";
+type Known = { id: Id<"customers">; name: string } | null;
+type Shared = Readonly<{ page: LeadPage; editor: LeadEditor; onClose: () => void }>;
 
-import {
-  useLeadDropdownOptions,
-  useLeadSubmission,
-  getLeadFormDefaults,
-} from "./useLeadEditor";
-export function LeadDialog({
-  open,
-  onOpenChange,
-  lead,
-  defaultCustomerId,
-}: Readonly<LeadDialogProps>) {
-  const { activeOrgId } = useOrg();
-  const { t, locale } = useLanguage();
-  const router = useRouter();
-  const {
-    assigneeOptions,
-    customerOptions,
-    canViewCustomers,
-    canViewVehicles,
-    canViewUsers,
-    pipelineStages,
-    setCustomerSearch,
-    sourceOptions,
-    vehicleOptions,
-  } = useLeadDropdownOptions({ activeOrgId, lead, defaultCustomerId });
-  const [customFieldValues, setCustomFieldValues] = useState<
-    Record<string, string>
-  >({});
-  const { isSubmitting, onSubmit } = useLeadSubmission({
-    activeOrgId,
-    lead,
-    customFieldValues,
-    onOpenChange,
-  });
-
-  const form = useForm<LeadFormValues>({
-    resolver: zodResolver(leadSchema),
-    defaultValues: {
-      customerId: "",
-      vehicleId: "",
-      assignedUserId: "",
-      source: "Walk-in",
-      stage: "NEW",
-      notes: "",
-    },
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    form.reset(getLeadFormDefaults(lead, defaultCustomerId));
-  }, [defaultCustomerId, lead, open, form]);
-
-  // Non-blocking nudge: warn if this customer already has an open lead
-  // (optionally for the same vehicle) before the user creates a duplicate.
-  const [watchedCustomerId, watchedVehicleId] = useWatch({
-    control: form.control,
-    name: ["customerId", "vehicleId"],
-  });
-  const existingOpenLead = useQuery(
-    api.leads.checkExistingOpenLead,
-    activeOrgId && open && watchedCustomerId
-      ? {
-          orgId: activeOrgId,
-          customerId: watchedCustomerId as Id<"customers">,
-          vehicleId:
-            watchedVehicleId && watchedVehicleId !== "none"
-              ? (watchedVehicleId as Id<"vehicles">)
-              : undefined,
-          excludeLeadId: lead?._id,
-        }
-      : "skip",
+/** This customer is already being followed up. It is said, never refused: people come back. */
+function AlreadyOpen({ page: { orgId, said }, customerId, except }: Readonly<{
+  page: LeadPage;
+  customerId: Id<"customers">;
+  except?: Id<"leads">;
+}>) {
+  const open = useQuery(api.leads.checkExistingOpenLead, { orgId, customerId, excludeLeadId: except });
+  if (!open) return null;
+  return (
+    <p role="status" className="rounded-xl bg-(--show-panel) px-4 py-3 sm:col-span-full">
+      {said.t("ProspectAlreadyOpen")}{" "}
+      <Link prefetch={false} href={`/${orgId}/leads/${open._id}`} className="inline-flex min-h-6 items-center font-bold underline underline-offset-4">
+        {said.t("ProspectOpenThat")}
+      </Link>
+    </p>
   );
+}
 
-  // For a WON lead, surface the sale that closed it instead of just a static badge.
-  const linkedSale = useQuery(
-    api.leads.getLinkedSale,
-    activeOrgId && lead && lead.stage === "WON"
-      ? { orgId: activeOrgId, leadId: lead._id }
-      : "skip",
+/** Someone on file with the number that was typed, so that nobody is added twice. */
+function SameNumber({ page: { orgId, said }, phone, onChoose }: Readonly<{ page: LeadPage; phone: string; onChoose: (customer: Known) => void }>) {
+  const found = useQuery(api.customers.selectorOptions, { orgId, search: phone });
+  const digits = (value = "") => value.replace(/\D/g, "").slice(-9);
+  const same = found?.find((one) => digits(one.phone) === digits(phone));
+  if (!same) return null;
+  const name = `${same.firstName} ${same.lastName}`.trim();
+  return (
+    <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-(--show-panel) px-4 py-3 sm:col-span-full">
+      <p>{interpolate(said.t("ProspectSameNumber"), { name: isolated(name) })}</p>
+      <button type="button" onClick={() => onChoose({ id: same._id, name })} className={outlineButton}>
+        {said.t("ProspectUseThem")}
+      </button>
+    </div>
   );
+}
 
-  const handleCreateQuote = () => {
-    if (!activeOrgId || !lead || !lead.vehicleId) return;
-    router.push(
-      `/${activeOrgId}/sales?leadId=${lead._id}&customerId=${lead.customerId}&vehicleId=${lead.vehicleId}`,
+/** At least this many digits before a number is looked up. */
+const PHONE_DIGITS = 7;
+
+function SellerField({ said, value, onChange, people, failed }: Pick<LeadPage, "said"> & Readonly<{
+  value: string;
+  onChange: (value: string) => void;
+  people: readonly Person[];
+  failed: boolean;
+}>) {
+  return (
+    <>
+      <SelectField
+        label={said.t("ProspectSeller")}
+        value={value}
+        onChange={onChange}
+        options={[...(value ? [] : [["", said.t("ProspectNobody")] as const]), ...people.map(({ id, name }) => [id, name] as const)]}
+      />
+      {failed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{said.t("WorkPeopleFailed")}</p>}
+    </>
+  );
+}
+
+/** The dealership's own fields. The rest of the form saves without them. */
+function OwnFields({ orgId, leadId, onChange }: Readonly<{
+  orgId: Id<"organizations">;
+  leadId?: Id<"leads">;
+  onChange: (values: Record<string, string>) => void;
+}>) {
+  return (
+    <OptionalWidgetBoundary widget="lead-custom-fields">
+      <div className="empty:hidden sm:col-span-full">
+        <CustomFieldsSection orgId={orgId} entityType="lead" entityId={leadId} onChange={onChange} />
+      </div>
+    </OptionalWidgetBoundary>
+  );
+}
+
+function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Known }>) {
+  const { orgId, access, said } = page;
+  const { t } = said;
+  const [customer, setCustomer] = useState<Known>(known);
+  // Someone who may add customers but not search them can only write a new one.
+  const [fresh, setFresh] = useState(!access.customers);
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [askedPhone, setAskedPhone] = useState("");
+  const [car, setCar] = useState<Lead["car"]>(null);
+  const [source, setSource] = useState("");
+  const [seller, setSeller] = useState("");
+  const [note, setNote] = useState("");
+  const [customFields, setCustomFields] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const writing = fresh && !customer;
+  const missing = (value: string, key: string) => (tried && !value.trim() ? t(key) : undefined);
+
+  async function submit(people: readonly Person[]) {
+    setTried(true);
+    const checked = newLeadSchema.safeParse({
+      customer: writing
+        ? { firstName: firstName.trim(), lastName: lastName.trim(), phone: phone.trim() || undefined }
+        : (customer?.id ?? ""),
+      source,
+    });
+    if (!checked.success) return false;
+    const { customer: who } = checked.data;
+    return editor.add(
+      {
+        customer: typeof who === "string" ? customer!.id : who,
+        vehicleId: car?.id,
+        assignedUserId: people.find(({ id }) => id === seller)?.id,
+        source: checked.data.source,
+        notes: note.trim() || undefined,
+      },
+      customFields,
+      (id) => setCustomer({ id, name: `${firstName} ${lastName}`.trim() }),
     );
-    onOpenChange(false);
-  };
+  }
 
   return (
-    <ActionDialog
-      wide
-      open={open}
-      onOpenChange={onOpenChange}
-      icon={lead ? Pencil : UserRoundPlus}
-      title={t(lead ? "EditLead" : "AddLead")}
-      description={t(lead ? "UpdateLeadDesc" : "AddLeadDesc")}
-      actions={
-        <div className="flex w-full flex-wrap justify-end gap-2">
-          {lead && lead.vehicleId && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleCreateQuote}
-              className="me-auto"
-            >
-              {t("CreateQuote") || "Create Quote"}
-            </Button>
+    <Team orgId={orgId} access={access} known={[{ id: access.me, name: t("WorkMe") }]}>
+      {(people, failed) => (
+        <WorkDialog title={t("ProspectAdd")} ok={t("ProspectAddIt")} onSubmit={() => submit(people)} onClose={onClose}>
+          {writing ? (
+            <>
+              <TextField label={t("ProspectFirstName")} value={firstName} onChange={setFirstName} error={missing(firstName, "ProspectNeedFirst")} />
+              <TextField label={t("ProspectLastName")} value={lastName} onChange={setLastName} error={missing(lastName, "ProspectNeedLast")} />
+              <div onBlur={() => setAskedPhone(phone.trim())} className="min-w-0">
+                <TextField optional label={t("ProspectPhone")} value={phone} onChange={setPhone} />
+              </div>
+              {access.customers && askedPhone.replace(/\D/g, "").length >= PHONE_DIGITS && (
+                <OptionalWidgetBoundary widget="lead-same-number">
+                  <SameNumber page={page} phone={askedPhone} onChoose={setCustomer} />
+                </OptionalWidgetBoundary>
+              )}
+            </>
+          ) : (
+            <LeadCustomerField orgId={orgId} chosen={customer} onChoose={setCustomer} error={tried && !customer ? t("ProspectNeedWho") : undefined} />
           )}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            {t("Cancel") || "Cancel"}
-          </Button>
-          <Button
-            type="submit"
-            form="lead-editor"
-            className="bg-indigo-600 text-white hover:bg-indigo-700"
-            disabled={isSubmitting}
-          >
-            {isSubmitting
-              ? t("Saving") || "Saving..."
-              : lead
-                ? t("SaveChanges") || "Save Changes"
-                : t("AddLead") || "Create Lead"}
-          </Button>
-        </div>
-      }
-    >
-      {/* Shown above the form deliberately: on a social lead the first thing
-            a rep needs is what the customer actually asked, not the fields. */}
-      {activeOrgId && lead && (
-        <LeadCustomerMessages orgId={activeOrgId} leadId={lead._id} />
+          {!customer && access.customers && access.addCustomers && (
+            <button type="button" onClick={() => setFresh(!fresh)} className={cn(outlineButton, "sm:col-span-full sm:justify-self-start")}>
+              {t(fresh ? "ProspectOnFile" : "ProspectNotOnFile")}
+            </button>
+          )}
+          {customer && (
+            <OptionalWidgetBoundary widget="lead-already-open" resetKey={customer.id}>
+              <AlreadyOpen page={page} customerId={customer.id} />
+            </OptionalWidgetBoundary>
+          )}
+          {access.cars && <LeadCarField orgId={orgId} chosen={car} onChoose={setCar} />}
+          <SourceField orgId={orgId} value={source} onChange={setSource} error={missing(source, "ProspectNeedSource")} />
+          {access.people && <SellerField said={said} value={seller} onChange={setSeller} people={people} failed={failed} />}
+          <NoteField optional label={t("ProspectNote")} value={note} onChange={setNote} />
+          <OwnFields orgId={orgId} onChange={setCustomFields} />
+        </WorkDialog>
       )}
+    </Team>
+  );
+}
 
-      <Form {...form}>
-        <form
-          id="lead-editor"
-          onSubmit={form.handleSubmit(onSubmit)}
-          className="space-y-4"
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 [&_button]:rounded-xl [&_button]:min-h-10">
-            <h3 className="text-sm font-semibold text-indigo-700 dark:text-indigo-300 md:col-span-2">
-              {t("LeadProfile")}
-            </h3>
-            <FormField
-              control={form.control}
-              name="customerId"
-              render={({ field }) => (
-                <FormItem className="md:col-span-2">
-                  <FormLabel>
-                    {t("Customer") || "Customer"}{" "}
-                    <span className="text-red-500">*</span>
-                  </FormLabel>
-                  <FormControl>
-                    <SearchableSelect
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      onSearchChange={setCustomerSearch}
-                      placeholder={
-                        canViewCustomers ? t("SelectCustomer") : t("NoAccess")
-                      }
-                      options={customerOptions}
-                      disabled={!canViewCustomers}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+/** Opened from a customer's page: the form waits for their name, and works without it when it cannot be read. */
+function AddForCustomer({ customerId, ...shared }: Shared & Readonly<{ customerId: Id<"customers"> }>) {
+  const { orgId } = shared.page;
+  const customer = useQuery(api.customers.get, { orgId, customerId });
+  if (customer === undefined) return null;
+  return <AddLead {...shared} known={customer && { id: customerId, name: `${customer.firstName} ${customer.lastName}`.trim() }} />;
+}
 
-            <FormField
-              control={form.control}
-              name="vehicleId"
-              render={({ field }) => (
-                <FormItem className="md:col-span-2">
-                  <FormLabel>
-                    {t("VehicleOfInterest") || "Vehicle of Interest (Optional)"}
-                  </FormLabel>
-                  <FormControl>
-                    <SearchableSelect
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      placeholder={
-                        canViewVehicles ? t("SelectVehicle") : t("NoAccess")
-                      }
-                      noneLabel={
-                        canViewVehicles ? t("NoSpecificVehicle") : t("NoAccess")
-                      }
-                      options={vehicleOptions}
-                      disabled={!canViewVehicles}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+export function AddLeadDialog({ customerId, ...shared }: Shared & Readonly<{ customerId?: Id<"customers"> }>) {
+  const { access, said } = shared.page;
+  if (!access.create) return null;
+  if (!access.customers && !access.addCustomers)
+    return <WorkDialog title={said.t("ProspectAdd")} note={said.t("ProspectCannotFind")} onClose={shared.onClose} />;
+  const empty = <AddLead {...shared} known={null} />;
+  if (!customerId || !access.customers) return empty;
+  return (
+    <OptionalWidgetBoundary widget="lead-for-customer" fallback={empty}>
+      <AddForCustomer {...shared} customerId={customerId} />
+    </OptionalWidgetBoundary>
+  );
+}
 
-            <h3 className="border-t pt-3 text-sm font-semibold text-indigo-700 dark:text-indigo-300 md:col-span-2">
-              {t("LeadRouting")}
-            </h3>
-            <FormField
-              control={form.control}
-              name="assignedUserId"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    {t("AssignedTo") || "Assigned Salesperson"}
-                  </FormLabel>
-                  <FormControl>
-                    <SearchableSelect
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      placeholder={
-                        canViewUsers ? t("NoAssigned") : t("NoAccess")
-                      }
-                      noneLabel={canViewUsers ? t("NoAssigned") : t("NoAccess")}
-                      options={assigneeOptions}
-                      disabled={!canViewUsers}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+/** What is known about them. The car, the stage and why they did not buy each have a dialog of their own. */
+export function EditLeadDialog({ lead: given, page, editor, onClose }: Shared & Readonly<{ lead: Lead }>) {
+  const { orgId, access, said } = page;
+  const { t } = said;
+  // The lead as the dialog opened with it: the page's own copy changes when a colleague saves.
+  const [lead] = useState(given);
+  const [customer, setCustomer] = useState<Known>({ id: lead.customerId, name: lead.name || t("UnknownCustomer") });
+  const [source, setSource] = useState(lead.source);
+  const [seller, setSeller] = useState<string>(lead.seller?.id ?? "");
+  const [note, setNote] = useState(lead.note);
+  const [customFields, setCustomFields] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
 
-            <FormField
-              control={form.control}
-              name="stage"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>
-                    {t("Stage") || "Stage"} <span aria-hidden>*</span>
-                  </FormLabel>
-                  <Select
-                    dir={locale === "ar" ? "rtl" : "ltr"}
-                    onValueChange={field.onChange}
-                    defaultValue={field.value}
-                    value={field.value}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue
-                          placeholder={t("Stage") || "Select stage"}
-                        />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {(pipelineStages && pipelineStages.length > 0
-                        ? pipelineStages.filter(
-                            (s: Doc<"orgPipelineStages">) => s.isActive,
-                          )
-                        : [
-                            { stageKey: "NEW", label: "New" },
-                            { stageKey: "CONTACTED", label: "Contacted" },
-                            { stageKey: "INTERESTED", label: "Interested" },
-                            { stageKey: "TEST_DRIVE", label: "Test Drive" },
-                            { stageKey: "NEGOTIATION", label: "Negotiation" },
-                            { stageKey: "RESERVED", label: "Reserved" },
-                            { stageKey: "WON", label: "Won" },
-                            { stageKey: "LOST", label: "Lost" },
-                          ]
-                      ).map((s: { stageKey: string; label: string }) => (
-                        <SelectItem key={s.stageKey} value={s.stageKey}>
-                          {translatePipelineStageLabel(s.label, locale)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+  async function submit(people: readonly Person[]) {
+    setTried(true);
+    if (!customer || !source) return false;
+    // Only what differs from what the dialog opened with: a colleague may have changed the rest meanwhile.
+    return editor.edit(
+      lead,
+      {
+        customerId: customer.id === lead.customerId ? undefined : customer.id,
+        source: source === lead.source ? undefined : source,
+        assignedUserId: seller === (lead.seller?.id ?? "") ? undefined : people.find(({ id }) => id === seller)?.id,
+        notes: note === lead.note ? undefined : note.trim(),
+      },
+      customFields,
+    );
+  }
 
-            <FormField
-              control={form.control}
-              name="source"
-              render={({ field }) => (
-                <FormItem className="md:col-span-2">
-                  <FormLabel>
-                    {t("LeadSource") || "Source"} <span aria-hidden>*</span>
-                  </FormLabel>
-                  {/*
-                      `|| undefined` is load-bearing. Radix shows the placeholder
-                      only when `value` is undefined; an empty string is treated
-                      as a set value with no matching item, so the trigger renders
-                      *neither* the value nor the placeholder — a blank box.
-
-                      Source is free text written by automations, not an FK, so a
-                      lead can carry "" (or no source at all) even though the form
-                      schema requires one. sourceOptions above already pins an
-                      unrecognised non-empty source; this covers the empty case.
-                    */}
-                  <Select
-                    dir={locale === "ar" ? "rtl" : "ltr"}
-                    onValueChange={field.onChange}
-                    defaultValue={field.value || undefined}
-                    value={field.value || undefined}
-                  >
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue
-                          placeholder={
-                            t("SelectSource") || "Select lead source"
-                          }
-                        />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {sourceOptions.map((label: string) => (
-                        <SelectItem key={label} value={label}>
-                          {leadSource(label, locale)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="notes"
-              render={({ field }) => (
-                <FormItem className="md:col-span-2">
-                  <FormLabel>{t("Notes") || "Notes"}</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      dir="auto"
-                      rows={2}
-                      placeholder={
-                        t("NotesPlaceholder") ||
-                        "Customer preferences, budget, etc."
-                      }
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-          {activeOrgId && (
-            <CustomFieldsSection
-              orgId={activeOrgId}
-              entityType="lead"
-              entityId={lead?._id}
-              onChange={setCustomFieldValues}
-            />
+  return (
+    <Team orgId={orgId} access={access} known={sellersKnown(lead)}>
+      {(people, failed) => (
+        <WorkDialog title={t("ProspectEditTitle")} ok={t("WorkSave")} onSubmit={() => submit(people)} onClose={onClose}>
+          {access.customers && (
+            <LeadCustomerField orgId={orgId} chosen={customer} onChoose={setCustomer} error={tried && !customer ? t("ProspectNeedWho") : undefined} />
           )}
-          {existingOpenLead && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              {t("ExistingOpenLeadWarning") ||
-                "This customer already has an open lead in the pipeline."}
-            </div>
-          )}
-          {lead?.stage === "WON" && linkedSale && (
-            <div className="rounded-md border border-green-300 bg-green-50 px-3 py-2 text-sm text-green-800">
-              {t("ConvertedToSale") || "Converted to Sale"} —{" "}
-              {linkedSale.salePrice?.toLocaleString("en-US", {
-                maximumFractionDigits: 20,
-              })}{" "}
-              {t("JOD")} {t("OnDate") || "on"}{" "}
-              {leadDate(linkedSale.saleDate,locale)}
-            </div>
-          )}
-          {activeOrgId && lead && (
-            <details className="border-t pt-4">
-              <summary className="cursor-pointer text-sm font-medium mb-3">
-                {t("ActivityTrail") || "Activity Trail"}
-              </summary>
-              <LeadActivityTrail
-                orgId={activeOrgId}
-                leadId={lead._id}
-                canAddUpdates={!lead.isDeleted}
-              />
-            </details>
-          )}
-        </form>
-      </Form>
-    </ActionDialog>
+          <SourceField orgId={orgId} value={source} onChange={setSource} kept={lead.source} error={tried && !source ? t("ProspectNeedSource") : undefined} />
+          {access.people && <SellerField said={said} value={seller} onChange={setSeller} people={people} failed={failed} />}
+          <NoteField optional label={t("ProspectNote")} value={note} onChange={setNote} />
+          <OwnFields orgId={orgId} leadId={lead.id} onChange={setCustomFields} />
+        </WorkDialog>
+      )}
+    </Team>
   );
 }

@@ -2,7 +2,7 @@
  * this does not attest membership, backend authority or authenticated routing. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 import { OrgProvider } from "@/components/providers/OrgProvider";
@@ -13,7 +13,6 @@ import SalesPage from "@/app/(dashboard)/[orgId]/sales/sales/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import LeadWorkspacePage from "@/app/(dashboard)/[orgId]/leads/[leadId]/page";
 import { MarketplaceRequestsClient } from "@/app/(dashboard)/[orgId]/marketplace/requests/client";
-import { LeadDialog } from "@/components/leads/LeadDialog";
 import { QuoteDialog } from "@/components/sales/QuoteDialog";
 import Step1QuoteSetup from "@/components/sales/wizard/steps/Step1QuoteSetup";
 
@@ -33,7 +32,12 @@ vi.mock("convex/react", async () => {
       if (state.values.has(name)) return state.values.get(name);
       throw new Error("Unexpected screen fixture subscription: " + name);
     },
-    useQueries: () => ({}),
+    useQueries: (asked: Record<string, { query: never }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => {
+        const name = getFunctionName(query);
+        if (!state.values.has(name)) throw new Error("Unexpected screen fixture subscription: " + name);
+        return [key, state.values.get(name)];
+      })),
     usePaginatedQuery: (ref: never, args: unknown) => {
       if (args !== "skip" && !state.values.has(getFunctionName(ref))) throw new Error("Unexpected paginated fixture subscription: " + getFunctionName(ref));
       return { results: [], status: "Exhausted", loadMore: vi.fn() };
@@ -71,9 +75,12 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.values.set("orgSettings:get", null);
   state.values.set("orgSettings:getLogoUrl", null);
   state.values.set("leads:list", []);
+  state.values.set("orgPipelineStages:list", []);
+  state.values.set("leadReplies:waiting", { complete: true, leads: [] });
+  state.values.set("dashboardShowroom:quietLeads", { activeCount: 0, quietCount: 0, unassignedQuietCount: 0, longestQuietDays: null, complete: true });
   state.values.set("memberships:list", []);
   mount(<LeadsPage />);
-  expect(screen.queryByRole("button", { name: locale === "en" ? "Add Lead" : "إضافة عميل محتمل" })).toBeNull();
+  expect(screen.queryByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   capture("lead-reader");
   state.values.set("leads:get", {
@@ -82,10 +89,10 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
     vehicle: null, assignedUser: null,
   });
   state.values.set("leadActivities:listForLead", []);
-  state.values.set("leads:customerMessages", { messages: [], total: 0, unansweredCount: 0 });
+  state.values.set("leads:customerMessages", { messages: [], total: 0, waitingCount: 0, unansweredCount: 0 });
   mount(<LeadWorkspacePage />);
   expect(screen.getByRole("heading", { name: "Synthetic Buyer" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: locale === "en" ? "Edit Lead" : "تعديل العميل المحتمل" })).toBeNull();
+  expect(screen.queryByRole("button", { name: locale === "en" ? "Edit" : "عدّل" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   capture("lead-reader-detail");
   state.overridePermissions = undefined;
@@ -105,22 +112,20 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
 
   state.role = "RECEPTION";
   state.values.set("orgLeadSources:listForLeads", [{ _id: "source-a", label: "Synthetic configured channel" }]);
-  for (const name of ["customers:selectorOptions", "vehicles:listAll", "orgPipelineStages:list", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
-  mount(<LeadDialog open onOpenChange={vi.fn()} />);
-  const dialog = screen.getByRole("dialog");
-  expect(dialog).toBeTruthy();
-  // Use the real translated label, then open the actual Radix select portal.
-  const source = screen.getByRole("combobox", { name: locale === "en" ? "Lead Source" : "مصدر العميل المحتمل" });
-  fireEvent.keyDown(source, { key: "ArrowDown" });
-  fireEvent.click(screen.getByRole("option", { name: "Synthetic configured channel" }));
-  expect(source.textContent).toContain("Synthetic configured channel");
-  expect(screen.queryByRole("listbox")).toBeNull();
+  for (const name of ["customers:selectorOptions", "vehicles:selectorOptions", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
+  const addLead = () => {
+    mount(<LeadsPage />);
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    return screen.getByRole<HTMLSelectElement>("combobox", { name: locale === "en" ? "How they reached us" : "كيف وصلنا" });
+  };
+  const source = addLead();
+  fireEvent.change(source, { target: { value: "Synthetic configured channel" } });
+  expect(source.value).toBe("Synthetic configured channel");
   capture("lead-source");
 
   state.values.set("orgLeadSources:listForLeads", undefined);
-  mount(<LeadDialog open onOpenChange={vi.fn()} />);
-  fireEvent.keyDown(screen.getByRole("combobox", { name: locale === "en" ? "Lead Source" : "مصدر العميل المحتمل" }), { key: "ArrowDown" });
-  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  expect(within(addLead()).queryAllByRole("option")).toHaveLength(0);
   capture("lead-source-loading");
 
   state.role = "ACCOUNTANT";

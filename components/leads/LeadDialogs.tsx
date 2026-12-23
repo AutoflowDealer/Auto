@@ -1,93 +1,345 @@
-import {leadDate} from "./leadDates";
-import { Trash2 } from "lucide-react";
-import { ActionDialog } from "@/components/ui/ActionDialog";
-import { Button } from "@/components/ui/button";
-import { LeadDialog } from "./LeadDialog";
-import { LeadQuotePrintTemplate } from "./LeadQuotePrintTemplate";
+"use client";
+import { useState, type ReactNode } from "react";
+import type { Id } from "@/convex/_generated/dataModel";
+import { counted } from "@/components/dashboard/showroom/wording";
+import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
+import { ChoiceField, NoteField, SelectField, WhenFields } from "@/components/tasks/TaskFields";
+import { TaskDialog } from "@/components/tasks/TaskDialog";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
+import { daysLater, firstInstantOf, instantOf, nextHour, wallTimeOf } from "@/components/tasks/taskDays";
+import { whenProblem } from "@/components/tasks/taskWords";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { AddLeadDialog, EditLeadDialog } from "./LeadDialog";
+import { LeadCarField, sellersKnown, Team, type Person } from "./LeadFields";
+import type { LeadStage } from "./LeadStage";
 import { SocialConversationDialog } from "./SocialConversationDialog";
-import type { LeadQueue } from "./useLeadQueue";
-export function LeadDialogs({ q }: { q: LeadQueue }) {
-  const {
-    t,
-    locale,
-    canCreateLeads,
-    canEditLeads,
-    canDeleteLeads,
-    editingLead,
-    isLeadDialogOpen,
-    setIsLeadDialogOpen,
-    defaultCustomerId,
-    conversationCustomerId,
-    setConversationCustomerId,
-    leadToDelete,
-    setLeadToDelete,
-    handleDelete,
-    printingLead,
-    orgSettings,
-    logoUrl,
-  } = q;
+import { isolated, LOST_REASONS, type Lead, type LostReason } from "./leadView";
+import type { FollowUp, LeadEditor } from "./useLeadEditor";
+import { useDealerClock, type LeadPage } from "./useLeadReads";
+
+export type OpenLeadDialog =
+  | { kind: "add"; customerId?: Id<"customers"> }
+  | { kind: "edit" | "car" | "log" | "drive" | "task" | "note" | "reopen" | "remove" | "chat"; lead: Lead }
+  | { kind: "give" | "stage" | "lost"; leads: readonly Lead[] };
+
+type Shared = Readonly<{ page: LeadPage; editor: LeadEditor; onClose: () => void }>;
+type OneLead = Shared & Readonly<{ lead: Lead }>;
+type SomeLeads = Shared & Readonly<{ leads: readonly Lead[] }>;
+
+/** Past this many, the rest of the names become a number. */
+const NAMED = 6;
+
+/** Who a dialog is about: one person and their car, or several names. */
+function Who({ leads, page: { said } }: Readonly<{ leads: readonly Lead[]; page: LeadPage }>) {
+  const { t } = said;
+  const nameOf = (lead: Lead) => lead.name || t("UnknownCustomer");
+  const [first] = leads;
+  if (leads.length === 1)
+    return (
+      <>
+        <bdi className="block font-bold">{nameOf(first)}</bdi>
+        {first.car && <bdi className="block text-sm text-muted-foreground">{first.car.name}</bdi>}
+      </>
+    );
   return (
     <>
-      {" "}
-      {isLeadDialogOpen && (editingLead ? canEditLeads : canCreateLeads) && (
-        <LeadDialog
-          open={isLeadDialogOpen}
-          onOpenChange={setIsLeadDialogOpen}
-          lead={editingLead}
-          defaultCustomerId={defaultCustomerId}
-        />
-      )}
-      <SocialConversationDialog
-        customerId={conversationCustomerId}
-        open={!!conversationCustomerId}
-        onOpenChange={(o) => !o && setConversationCustomerId(null)}
-      />
-      {canDeleteLeads && leadToDelete && (
-        <ActionDialog
-          danger
-          open
-          icon={Trash2}
-          title={t("RemoveLead")}
-          description={t("RemoveLeadConfirm")}
-          onOpenChange={() => setLeadToDelete(null)}
-          actions={
-            <>
-              <Button variant="outline" onClick={() => setLeadToDelete(null)}>
-                {t("Cancel")}
-              </Button>
-              <Button variant="destructive" onClick={handleDelete}>
-                {t("Delete")}
-              </Button>
-            </>
-          }
-        >
-          <div className="rounded-xl border p-4">
-            <strong>{leadToDelete.customerName}</strong>
-            <p className="text-sm text-muted-foreground">
-              <bdi>{leadToDelete.vehicleSummary}</bdi>
-            </p>
-          </div>
-        </ActionDialog>
-      )}
-      {printingLead && (
-        <LeadQuotePrintTemplate
-          customerName={printingLead.customerName}
-          vehicleSummary={
-            printingLead.vehicleSummary ||
-            t("UnknownVehicle") ||
-            "Unknown Vehicle"
-          }
-          estimatedPrice={printingLead.vehiclePrice}
-          dateStr={leadDate(new Date().getTime(),locale)}
-          orgBranding={{
-            name: orgSettings?.dealershipName,
-            legalName: orgSettings?.legalCompanyName,
-            logoUrl,
-            primaryColor: orgSettings?.primaryColor,
-            currencySymbol: orgSettings?.currencySymbol,
-          }}
-        />
-      )}
+      <b className="block">{counted(said, "ProspectPeople", leads.length)}</b>
+      <span className="text-sm text-muted-foreground">
+        {leads.slice(0, NAMED).map((lead) => isolated(nameOf(lead))).join(said.locale === "ar" ? "، " : ", ")}
+        {leads.length > NAMED && ` ${counted(said, "ProspectAndMore", leads.length - NAMED)}`}
+      </span>
     </>
   );
+}
+
+function StageDialog({ leads, page, editor, onClose }: SomeLeads) {
+  const { t, stageName } = page.said;
+  const [stage, setStage] = useState<LeadStage | null>(leads.length === 1 && page.openStages.includes(leads[0].stage) ? leads[0].stage : null);
+  const [tried, setTried] = useState(false);
+  async function submit() {
+    setTried(true);
+    return stage !== null && editor.setStage(leads, stage);
+  }
+  return (
+    <WorkDialog title={t("ProspectStageTitle")} about={<Who leads={leads} page={page} />} note={t("ProspectStageNote")} ok={t("WorkSave")} onSubmit={submit} onClose={onClose}>
+      <ChoiceField
+        wide
+        label={t("ProspectStage")}
+        value={stage}
+        onChange={setStage}
+        options={page.openStages.map((one) => [one, stageName(one)] as const)}
+        error={tried && !stage ? t("ProspectNeedStage") : undefined}
+      />
+    </WorkDialog>
+  );
+}
+
+function LostDialog({ leads, page, editor, onClose }: SomeLeads) {
+  const { t } = page.said;
+  const [reason, setReason] = useState<LostReason | null>(null);
+  const [tried, setTried] = useState(false);
+  async function submit() {
+    setTried(true);
+    return reason !== null && editor.lose(leads, reason);
+  }
+  return (
+    <WorkDialog
+      title={t(leads.length > 1 ? "ProspectLostTitleMany" : "ProspectLostTitle")}
+      about={<Who leads={leads} page={page} />}
+      note={t("ProspectLostNote")}
+      ok={t("ProspectRecord")}
+      onSubmit={submit}
+      onClose={onClose}
+    >
+      <ChoiceField
+        wide
+        label={t("ProspectWhy")}
+        value={reason}
+        onChange={setReason}
+        options={LOST_REASONS.map((one) => [one, t(`ProspectLost_${one}`)] as const)}
+        error={tried && !reason ? t("ProspectNeedWhy") : undefined}
+      />
+    </WorkDialog>
+  );
+}
+
+/** To one of the team, or, for someone who did not buy, back to be followed up by the same person or another. */
+function GiveDialog({ leads, page, editor, onClose, reopen }: SomeLeads & { reopen?: boolean }) {
+  const { orgId, access, said } = page;
+  const { t } = said;
+  const [first] = leads;
+  const alone = leads.length === 1 ? first : undefined;
+  const [seller, setSeller] = useState<string>((reopen && first.seller?.id) || "");
+  const [tried, setTried] = useState(false);
+  async function submit(people: readonly Person[]) {
+    setTried(true);
+    const chosen = people.find(({ id }) => id === seller)?.id;
+    if (reopen) return editor.reopen(first, chosen === first.seller?.id ? undefined : chosen);
+    return chosen !== undefined && editor.give(leads, chosen);
+  }
+  return (
+    <Team orgId={orgId} access={access} known={sellersKnown(alone)}>
+      {(people, failed) => (
+        <WorkDialog
+          title={t(reopen ? "ProspectReopenTitle" : "ProspectGiveTitle")}
+          about={<Who leads={leads} page={page} />}
+          note={t(reopen ? "ProspectReopenNote" : "ProspectGiveNote")}
+          ok={t(reopen ? "ProspectReopen" : "ProspectGiveIt")}
+          onSubmit={() => submit(people)}
+          onClose={onClose}
+        >
+          {access.people && (
+            <SelectField
+              label={t("ProspectSeller")}
+              value={seller}
+              onChange={setSeller}
+              options={[["", t(reopen ? "ProspectNobody" : "ProspectChoose")], ...people.map(({ id, name }) => [id, name] as const)]}
+              error={!reopen && tried && !seller ? t("ProspectNeedSeller") : undefined}
+            />
+          )}
+          {failed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{t("ProspectPeopleFailed")}</p>}
+        </WorkDialog>
+      )}
+    </Team>
+  );
+}
+
+function CarDialog({ lead, page, editor, onClose }: OneLead) {
+  const { t } = page.said;
+  const [car, setCar] = useState<Lead["car"]>(null);
+  const [tried, setTried] = useState(false);
+  async function submit() {
+    setTried(true);
+    return car !== null && editor.setCar(lead, car.id);
+  }
+  return (
+    <WorkDialog title={t("ProspectCarTitle")} about={<Who leads={[lead]} page={page} />} ok={t("WorkSave")} onSubmit={submit} onClose={onClose}>
+      <LeadCarField required orgId={page.orgId} chosen={car} onChoose={setCar} error={tried && !car ? t("ProspectNeedCar") : undefined} />
+    </WorkDialog>
+  );
+}
+
+function NoteDialog({ lead, page, editor, onClose }: OneLead) {
+  const { t } = page.said;
+  const [note, setNote] = useState("");
+  const [tried, setTried] = useState(false);
+  const wrong = noteProblem(note, t);
+  async function submit() {
+    setTried(true);
+    return wrong === undefined && editor.note(lead, note.trim());
+  }
+  return (
+    <WorkDialog title={t("ProspectNoteTitle")} about={<Who leads={[lead]} page={page} />} note={t("ProspectNoteNote")} ok={t("WorkSave")} onSubmit={submit} onClose={onClose}>
+      <NoteField label={t("ProspectNoteWhat")} value={note} onChange={setNote} error={tried ? wrong : undefined} />
+    </WorkDialog>
+  );
+}
+
+/** The server's limit (MAX_NOTE_LENGTH in convex/utils/leadActivity.ts). */
+const NOTE_LENGTH = 2000;
+function noteProblem(note: string, t: (key: string) => string): string | undefined {
+  if (!note.trim()) return t("ProspectNeedNote");
+  return note.trim().length > NOTE_LENGTH ? interpolate(t("ProspectNoteTooLong"), { n: NOTE_LENGTH }) : undefined;
+}
+
+const NEXT_DAYS = { no: null, tomorrow: 1, week: 7 } as const;
+const MORNING = "10:00";
+
+/** What came of a call or a visit, and when to speak again. */
+function LogDialog({ lead, page, editor, onClose }: OneLead) {
+  const { access, said } = page;
+  const { t } = said;
+  const timeZone = useDealerClock(page);
+  const [spoke, setSpoke] = useState<"yes" | "no" | null>(null);
+  const [note, setNote] = useState("");
+  const [next, setNext] = useState<keyof typeof NEXT_DAYS>("no");
+  const [tried, setTried] = useState(false);
+  async function submit() {
+    setTried(true);
+    if (!spoke || note.trim().length > NOTE_LENGTH) return false;
+    const what = t(spoke === "yes" ? "ProspectLogSpoke" : "ProspectLogNoAnswer");
+    const days = NEXT_DAYS[next];
+    const again: FollowUp | null =
+      days === null || !timeZone
+        ? null
+        : {
+            title: interpolate(t("ProspectCallTask"), { name: lead.name || t("UnknownCustomer") }),
+            dueDate: firstInstantOf(daysLater({ date: wallTimeOf(Date.now(), timeZone).date, time: MORNING }, days), timeZone),
+            assignedTo: lead.seller?.id ?? access.me,
+          };
+    return editor.log(lead, note.trim() ? `${what}: ${note.trim()}` : what, spoke === "yes", again);
+  }
+  return (
+    <WorkDialog title={t("ProspectLogTitle")} about={<Who leads={[lead]} page={page} />} ok={t("ProspectRecord")} onSubmit={submit} onClose={onClose}>
+      <ChoiceField
+        wide
+        label={t("ProspectLogResult")}
+        value={spoke}
+        onChange={setSpoke}
+        options={[
+          ["yes", t("ProspectLogSpoke")],
+          ["no", t("ProspectLogNoAnswer")],
+        ]}
+        error={tried && !spoke ? t("ProspectNeedResult") : undefined}
+      />
+      <NoteField optional label={t("ProspectLogWhat")} value={note} onChange={setNote} error={tried && note.trim() ? noteProblem(note, t) : undefined} />
+      {access.addTasks && timeZone && (
+        <ChoiceField
+          wide
+          label={t("ProspectLogAgain")}
+          value={next}
+          onChange={setNext}
+          options={[
+            ["no", t("WorkNo")],
+            ["tomorrow", t("WorkTomorrow")],
+            ["week", t("WorkFollowWeek")],
+          ]}
+        />
+      )}
+    </WorkDialog>
+  );
+}
+
+function DriveDialog({ lead, page, editor, onClose, timeZone }: OneLead & { timeZone: string }) {
+  const { orgId, access, said } = page;
+  const { t } = said;
+  const [when, setWhen] = useState(() => nextHour(Date.now(), timeZone));
+  const [seller, setSeller] = useState<string>(lead.seller?.id ?? access.me);
+  const [tried, setTried] = useState(false);
+  const dueDate = instantOf(when, timeZone);
+  const me: Person = { id: access.me, name: t("WorkMe") };
+  const known = [me, ...sellersKnown(lead).filter(({ id }) => id !== access.me)];
+  async function submit(people: readonly Person[]) {
+    setTried(true);
+    const assignedTo = people.find(({ id }) => id === seller)?.id;
+    if (dueDate === null || !assignedTo) return false;
+    const title = interpolate(t("ProspectDriveTask"), { name: lead.name || t("UnknownCustomer") });
+    return editor.drive(lead, { title, dueDate, assignedTo }, access.edit);
+  }
+  return (
+    <Team orgId={orgId} access={access} known={known}>
+      {(people, failed) => (
+        <WorkDialog title={t("ProspectDriveTitle")} about={<Who leads={[lead]} page={page} />} note={t("ProspectDriveNote")} ok={t("ProspectDriveOk")} onSubmit={() => submit(people)} onClose={onClose}>
+          <WhenFields value={when} onChange={setWhen} error={tried && dueDate === null ? whenProblem(said, when) : undefined} />
+          <SelectField wide label={t("ProspectDriveWho")} value={seller} onChange={setSeller} options={people.map(({ id, name }) => [id, name] as const)} />
+          {failed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{t("WorkPeopleFailed")}</p>}
+        </WorkDialog>
+      )}
+    </Team>
+  );
+}
+
+/** A day and a time need the dealership's clock. */
+function TimedDialog({ page, onClose, children }: Pick<Shared, "page" | "onClose"> & { children: (timeZone: string) => ReactNode }) {
+  const { t } = page.said;
+  const timeZone = useDealerClock(page);
+  return timeZone ? children(timeZone) : <WorkDialog title={t("ProspectClockTitle")} note={t("ProspectClockNote")} onClose={onClose} />;
+}
+
+/** The one open dialog. Each kind is only for someone who may do it, whatever opened it. */
+export function LeadDialogs({ dialog, ...shared }: Shared & Readonly<{ dialog: OpenLeadDialog }>) {
+  const { page, editor, onClose } = shared;
+  const { orgId, access, said } = page;
+  const { t } = said;
+  if (dialog.kind === "add") return <AddLeadDialog {...shared} customerId={dialog.customerId} />;
+  if (dialog.kind === "chat")
+    return (
+      <OptionalWidgetBoundary widget="lead-chat" fallback={<WorkDialog title={t("ProspectChat")} note={t("ProspectChatFailed")} onClose={onClose} />}>
+        <SocialConversationDialog open customerId={dialog.lead.customerId} recipient={dialog.lead.name} onOpenChange={(open) => !open && onClose()} />
+      </OptionalWidgetBoundary>
+    );
+  if (dialog.kind === "remove")
+    return access.remove ? (
+      <WorkDialog
+        title={t("ProspectRemoveTitle")}
+        about={<Who leads={[dialog.lead]} page={page} />}
+        note={t(access.edit ? "ProspectRemoveNote" : "ProspectRemoveNoteOnly")}
+        ok={t("ProspectRemoveIt")}
+        onSubmit={() => editor.remove(dialog.lead)}
+        onClose={onClose}
+      />
+    ) : null;
+  if (dialog.kind === "drive" || dialog.kind === "task") {
+    if (!access.addTasks) return null;
+    const { kind, lead } = dialog;
+    return (
+      <TimedDialog page={page} onClose={onClose}>
+        {(timeZone) =>
+          kind === "drive" ? (
+            <DriveDialog {...shared} lead={lead} timeZone={timeZone} />
+          ) : (
+            // The customer and the car are this lead's, so the form does not ask for them.
+            <TaskDialog
+              orgId={orgId}
+              me={access.me}
+              timeZone={timeZone}
+              access={{ create: true, edit: false, remove: false, customers: false, vehicles: false, people: access.people }}
+              onAdd={(task) => editor.addTask(lead, task)}
+              onEdit={async () => false}
+              onClose={onClose}
+            />
+          )
+        }
+      </TimedDialog>
+    );
+  }
+  if (!access.edit) return null;
+  switch (dialog.kind) {
+    case "edit":
+      return <EditLeadDialog {...shared} lead={dialog.lead} />;
+    case "car":
+      return access.cars ? <CarDialog {...shared} lead={dialog.lead} /> : null;
+    case "log":
+      return <LogDialog {...shared} lead={dialog.lead} />;
+    case "note":
+      return <NoteDialog {...shared} lead={dialog.lead} />;
+    case "reopen":
+      return <GiveDialog {...shared} reopen leads={[dialog.lead]} />;
+    case "give":
+      return access.people ? <GiveDialog {...shared} leads={dialog.leads} /> : null;
+    case "stage":
+      return <StageDialog {...shared} leads={dialog.leads} />;
+    case "lost":
+      return <LostDialog {...shared} leads={dialog.leads} />;
+  }
 }

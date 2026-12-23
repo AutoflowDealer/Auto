@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Send, Loader2, MessageCircle, Car, ExternalLink } from "lucide-react";
 import { getCodedErrorMessage } from "@/lib/errors";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { SocialDmReplyBar } from "./SocialDmReplyBar";
 import { SocialFbThread } from "./SocialFbThread";
 import { SocialVehicleLinker, type VehicleSuggestion } from "./SocialVehicleLinker";
@@ -239,42 +240,17 @@ export function SocialConversationDialog({
   const vehicleSuggestion =
     vehicleSuggestions.find((suggestion) => suggestion.source === "post") ?? vehicleSuggestions[0] ?? null;
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl rounded-2xl bg-card flex flex-col h-[88dvh] p-0 gap-0 overflow-hidden">
-        {/* ── Fixed header ── */}
-        <DialogHeader className="px-4 pe-12 pt-4 pb-2 border-b shrink-0">
-          <DialogTitle className="flex items-center gap-2">
-            <MessageCircle className="h-4 w-4" />
-            <span className="min-w-0 text-start">
-              <bdi className="block truncate">{recipient || t("Conversation")}</bdi>
-              {ck && (
-                <span className="mt-1 block text-xs font-medium text-muted-foreground">
-                  {leadSource(ck.platform === "instagram" ? "Instagram" : "Facebook", locale)}
-                  {" · "}{t(ck.conversationKind === "dm" ? "LeadSendAs" : "InboxPublic")}
-                </span>
-              )}
-            </span>
-          </DialogTitle>
-          {ck && <div className="flex items-center flex-wrap gap-x-4 text-xs">
-          {external && ck.conversationKind === "dm" && <a className="inline-flex min-h-7 items-center gap-1 text-muted-foreground hover:underline" href={external} target="_blank" rel="noopener noreferrer">
-            {t("OpenInbox")} <ExternalLink className="size-3"/>
-          </a>}
-          {leadHref && (
-            <Link href={leadHref} className="inline-flex min-h-7 items-center gap-1 self-start text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300">
-              {t(creatingLead ? "ChatCreateLead" : "InboxLead")} <ExternalLink className="size-3"/>
-            </Link>
-          )}
-          </div>}
-        </DialogHeader>
-
+  // The server lets only someone who may edit leads answer. The inbox shows its own reply box.
+  const mayReply = Boolean(ck) || hasPermission(PERMISSIONS.EDIT_LEADS);
+  const body = (
+    <>
         {/* Manager-only: vehicle linker */}
         {isManager && anyUnlinked && vehicles && (
-          <SocialVehicleLinker vehicles={vehicles} conversationVehicleId={conversationVehicleId} vehicleSuggestion={vehicleSuggestion} linkingVehicle={linkingVehicle} linkVehicle={linkVehicle} handleLinkVehicle={handleLinkVehicle} t={t} locale={locale} />
+          <SocialVehicleLinker flows={!ck} vehicles={vehicles} conversationVehicleId={conversationVehicleId} vehicleSuggestion={vehicleSuggestion} linkingVehicle={linkingVehicle} linkVehicle={linkVehicle} handleLinkVehicle={handleLinkVehicle} t={t} locale={locale} />
         )}
 
-        {/* ── Scrollable message area ── */}
-        <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
+        {/* ── Messages: they scroll in the inbox; for a lead the whole dialog does ── */}
+        <div className={ck ? "flex-1 overflow-y-auto min-h-0 px-4 py-3" : "py-3"}>
           {/* ── Facebook DM: full Messenger-style thread ── */}
           {isFbDm ? (
             <>
@@ -367,7 +343,7 @@ export function SocialConversationDialog({
                     )}
 
                     {/* Inline reply composer — comments only, until a human has replied */}
-                    {!manualReplied && event.kind === "comment" && (
+                    {!manualReplied && event.kind === "comment" && mayReply && (
                       <div className="flex justify-start">
                         <div className="group/reply w-full flex flex-col items-stretch gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2">
                           {ck && <ReplyDestination platform={event.platform}/>}
@@ -398,7 +374,7 @@ export function SocialConversationDialog({
         </div>
 
         {/* ── Fixed send bar ── */}
-        {hasDmEvent && activeOrgId && effectiveCustomerId && (
+        {hasDmEvent && activeOrgId && effectiveCustomerId && mayReply && (
           <div className={ck ? "max-h-[40dvh] overflow-y-auto shrink-0 border-t p-3" : "contents"}>
             <SocialDmReplyBar
               key={`${effectiveCustomerId}:${dmEvent?.platform ?? "none"}`}
@@ -411,6 +387,42 @@ export function SocialConversationDialog({
             />
           </div>
         )}
+    </>
+  );
+  if (!ck)
+    return open ? (
+      <WorkDialog title={recipient || t("Conversation")} onClose={() => onOpenChange(false)}>
+        {body}
+      </WorkDialog>
+    ) : null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl rounded-2xl bg-card flex flex-col h-[88dvh] p-0 gap-0 overflow-hidden">
+        {/* ── Fixed header ── */}
+        <DialogHeader className="px-4 pe-12 pt-4 pb-2 border-b shrink-0">
+          <DialogTitle className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4" />
+            <span className="min-w-0 text-start">
+              <bdi className="block truncate">{recipient || t("Conversation")}</bdi>
+              <span className="mt-1 block text-xs font-medium text-muted-foreground">
+                {leadSource(ck.platform === "instagram" ? "Instagram" : "Facebook", locale)}
+                {" · "}{t(ck.conversationKind === "dm" ? "LeadSendAs" : "InboxPublic")}
+              </span>
+            </span>
+          </DialogTitle>
+          <div className="flex items-center flex-wrap gap-x-4 text-xs">
+          {external && ck.conversationKind === "dm" && <a className="inline-flex min-h-7 items-center gap-1 text-muted-foreground hover:underline" href={external} target="_blank" rel="noopener noreferrer">
+            {t("OpenInbox")} <ExternalLink className="size-3"/>
+          </a>}
+          {leadHref && (
+            <Link href={leadHref} className="inline-flex min-h-7 items-center gap-1 self-start text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300">
+              {t(creatingLead ? "ChatCreateLead" : "InboxLead")} <ExternalLink className="size-3"/>
+            </Link>
+          )}
+          </div>
+        </DialogHeader>
+        {body}
       </DialogContent>
     </Dialog>
   );

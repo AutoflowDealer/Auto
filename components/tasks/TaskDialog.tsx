@@ -17,7 +17,7 @@ type Person = { id: Id<"users">; name: string };
 type Linked<T extends "customers" | "vehicles"> = { id: Id<T>; name: string } | null;
 
 /** The rest of the team, for someone who may see it. The form works without it. */
-function OtherPeople({ orgId, known, children }: {
+export function OtherPeople({ orgId, known, children }: {
   orgId: OrgId;
   known: readonly Person[];
   children: (people: readonly Person[]) => ReactNode;
@@ -28,7 +28,7 @@ function OtherPeople({ orgId, known, children }: {
 }
 
 /** The search did not work. What was chosen before stays chosen. */
-function FindFailed({ label }: { label: string }) {
+export function FindFailed({ label }: { label: string }) {
   const { t } = useLanguage();
   return (
     <div role="alert">
@@ -38,7 +38,10 @@ function FindFailed({ label }: { label: string }) {
   );
 }
 
-function CustomerField({ orgId, chosen, onChoose }: {
+/** What another form may say differently about a field that finds a record. */
+type FindProps = Readonly<{ label?: string; required?: boolean; error?: string; wide?: boolean }>;
+
+export function CustomerField({ orgId, chosen, onChoose, ...field }: FindProps & {
   orgId: OrgId;
   chosen: Linked<"customers">;
   onChoose: (customer: Linked<"customers">) => void;
@@ -50,6 +53,7 @@ function CustomerField({ orgId, chosen, onChoose }: {
   return (
     <FindField
       label={t("WorkAboutCustomer")}
+      {...field}
       placeholder={t("WorkFindCustomer")}
       chosen={chosen}
       onChoose={(match) => onChoose(found?.find(({ id }) => id === match?.id) ?? null)}
@@ -60,18 +64,23 @@ function CustomerField({ orgId, chosen, onChoose }: {
   );
 }
 
-function CarField({ orgId, chosen, onChoose }: {
+export function CarField({ orgId, chosen, onChoose, forSale, ...field }: FindProps & {
   orgId: OrgId;
   chosen: Linked<"vehicles">;
   onChoose: (car: Linked<"vehicles">) => void;
+  /** Only cars that can still be sold: in stock, or held for a deal that may fall through. */
+  forSale?: boolean;
 }) {
   const { t } = useLanguage();
   const [asked, setAsked] = useState("");
   const vehicles = useQuery(api.vehicles.selectorOptions, asked ? { orgId, search: asked } : "skip");
-  const found = vehicles?.map((one) => ({ id: one._id, name: `${one.year} ${one.make} ${one.model}`, detail: one.vin }));
+  const found = vehicles
+    ?.filter(({ status }) => !forSale || status === "AVAILABLE" || status === "RESERVED")
+    .map((one) => ({ id: one._id, name: `${one.year} ${one.make} ${one.model}`, detail: one.vin }));
   return (
     <FindField
       label={t("WorkAboutCar")}
+      {...field}
       placeholder={t("WorkFindCar")}
       chosen={chosen}
       onChoose={(match) => onChoose(found?.find(({ id }) => id === match?.id) ?? null)}
