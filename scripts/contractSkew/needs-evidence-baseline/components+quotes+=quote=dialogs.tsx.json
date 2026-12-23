@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/quotes/QuoteDialogs.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/quotes/QuoteDialogs.tsx",
+      "callSiteId": "components/quotes/QuoteDialogs.tsx:262:43",
+      "functionId": "applications:createFromQuote",
+      "contractPath": "confirmedCalculatedQuotationMinor",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "6857e93d95bfc59f",
+      "multiplicity": 1,
+      "rationale": "The start dialog sends read.submittedQuotationMinor from the financingEconomics.previewCreationQuotation answer, and only when that answer is available. The backend declares an optional number. The answer comes through useQueries, whose results the checker reads as any, so the value stays unproven here.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat. The call replaces nothing in the old wizard, whose own entry stays in components+sales+wizard+steps+=step4=quote=success.tsx.json; evidence-blobs [[\"components/quotes/QuoteDialogs.tsx\",\"7cfaa79b3a3881bd50a75a5de16d66a757b7ef30\"],[\"convex/applications.ts\",\"900938f1866fa6461a2e47d46c470df7646bbf76\"]]"
+    }
+  ]
+}
