@@ -36,11 +36,13 @@ export function skillRun(skill: string, id: string, timestamp = AT,
   );
 }
 
-/** The reminder after a compaction: the text of one skill that the session still holds. */
-export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string; content?: string } = {}) => lines({
-  type: "attachment", timestamp: AT,
-  attachment: { type: "invoked_skills", skills: [{ name: over.name ?? skill, path: skill, content: over.content ?? sourceText(skill, over) }] },
-});
+/** The reminder after a compaction: the skills whose text the session still holds. */
+export const reminder = (skills?: unknown) => lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
+
+export const heldEntry = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
+  ({ name: over.name ?? skill, path: `projectSettings:${skill}`, content: sourceText(skill, over) });
+
+export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) => reminder([heldEntry(skill, over)]);
 
 /** A repeated Skill call, answered without the skill's text; `named` is the skill that the answer names. */
 export function reloadedRun(name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) {

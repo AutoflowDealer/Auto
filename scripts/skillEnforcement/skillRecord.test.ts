@@ -13,7 +13,7 @@ import { buildRecord, linesOf, readRecords, redact, run, secretIn } from "./skil
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, heldSkill, reloadedRun, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 // The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
@@ -125,11 +125,28 @@ describe("buildRecord", () => {
   test("a repeated call is refused when no earlier reminder holds a text of that name", () => {
     const reload = reloadedRun("tdd", "c2");
     for (const text of [reload, join(reload, heldSkill("tdd")), join(skillRun("tdd", "c1"), reload), join(heldSkill("blast-radius"), reload),
-      join(heldSkill("tdd"), heldSkill("blast-radius"), reload), join(heldSkill("tdd", { content: "Review target: x" }), reload),
+      join(heldSkill("tdd"), heldSkill("blast-radius"), reload), join(heldSkill("tdd", { name: "tmp/auto-x:tdd" }), reload),
       join(heldSkill("tdd"), reloadedRun("tdd", "c2", undefined, "blast-radius"))]) {
       expect(() => build(text)).toThrow(/sourceToolUseID/);
     }
-    expect(() => build(join(reloadedRun("simplify", "s1"), agentCall("a1", "m1", "Reuse: no findings.")))).toThrow(/sourceToolUseID/);
+  });
+  test.each(["tdd", "simplify"])("a repeated /%s is refused when the reminder is missing, malformed, empty or ambiguous", (skill) => {
+    const again = join(reloadedRun(skill, "c2"), agentCall("a1", "m1", "Reuse: no findings."));
+    const entry = { name: skill, path: `bundled:${skill}`, content: "Review target: x" };
+    expect(() => build(again)).toThrow(/sourceToolUseID/);
+    for (const skills of [undefined, {}, [], [null], [{ ...entry, content: undefined }], [{ ...entry, content: " " }],
+      [{ ...entry, path: `projectSettings:${skill}` }], [{ ...entry, path: undefined }], [entry, heldEntry(skill)], [heldEntry(skill), heldEntry(skill)]]) {
+      expect(() => build(join(reminder(skills), again))).toThrow(/sourceToolUseID/);
+    }
+  });
+  test("a repeated call is refused when the skill was loaded again after the reminder", () => {
+    const reload = reloadedRun("tdd", "c2", "2026-12-23T02:00:00.000Z");
+    const typedText = JSON.stringify({ type: "user", isMeta: true, message: { content: "Base directory for this skill: /repo/.claude/skills/tdd\n\n# Changed" } });
+    for (const load of [skillRun("tdd", "c1", undefined, { body: "# Changed" }), join(typedCommand("tdd"), typedText)]) {
+      expect(() => build(join(heldSkill("tdd"), load, reload))).toThrow(/sourceToolUseID/);
+      expect(names(join(load, heldSkill("tdd"), reload))).toEqual(["tdd"]);
+    }
+    expect(names(join(heldSkill("tdd"), skillRun("blast-radius", "c1"), reload))).toEqual(["blast-radius", "tdd"]);
   });
   test.each([
     ["altered", { body: "# Another skill" }],
@@ -147,7 +164,8 @@ describe("buildRecord", () => {
   test("a repeated /simplify is the built-in only when the reminder holds no copy's text", () => {
     const agent = agentCall("a1", "m1", "Reuse: no findings.");
     const again = join(reloadedRun("simplify", "s1"), agent);
-    expect(names(join(heldSkill("simplify", { content: "Review target: x" }), again))).toEqual(["simplify"]);
+    const builtIn = { name: "simplify", path: "bundled:simplify", content: "Review target: x" };
+    expect(names(join(reminder([heldEntry("tdd"), builtIn]), again))).toEqual(["simplify"]);
     expect(names(join(heldSkill("simplify", { dir: "/home/u/.claude/skills/simplify" }), again))).toEqual([]);
   });
 });

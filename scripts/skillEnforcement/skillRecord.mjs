@@ -196,13 +196,21 @@ function parseSource(content) {
   return header ? { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() } : undefined;
 }
 
-/** The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it. */
+/**
+ * The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it.
+ * It stops unless that list has one text for the skill and no load followed it. A text that names no directory is the built-in's.
+ */
 function heldSourceOf(records, start) {
-  const reminder = records.slice(0, records.indexOf(start.record))
-    .findLast((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
-  const held = reminder?.attachment.skills?.find((s) => normSkill(s.name) === normSkill(start.name));
-  if (typeof held?.content !== "string") throw unknown("user sourceToolUseID");
-  return parseSource(held.content);
+  const name = normSkill(start.name);
+  const before = records.slice(0, records.indexOf(start.record));
+  const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
+  const listed = before[at]?.attachment.skills;
+  const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
+  const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
+  const reloaded = before.slice(at + 1).some((r) => r.type === "user" &&
+    parseSource(r.message?.content)?.dir.toLowerCase().split("/").findLast(Boolean) === name.toLowerCase().split(":").pop());
+  if (source === null || others.length > 0 || reloaded || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
+  return source;
 }
 
 /** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
