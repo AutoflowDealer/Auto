@@ -163,7 +163,7 @@ describe("tasks.list", () => {
 });
 
 describe("finished tasks", () => {
-  test("closing stamps the time and replaces the note; reopening clears both", async () => {
+  test("a status change keeps the note unless one is sent, and an empty one clears it", async () => {
     const s = await seed();
     const taskId = await s.add({ statusNote: "Moved: no answer" });
     const read = () => s.t.run((ctx) => ctx.db.get(taskId));
@@ -171,14 +171,29 @@ describe("finished tasks", () => {
       s.alice.mutation(api.tasks.update, { orgId: s.a.orgId, taskId, status, statusNote });
 
     await set("COMPLETED");
-    expect((await read())?.statusNote).toBeUndefined();
-    expect((await read())?.closedAt).toEqual(expect.any(Number));
+    // Done then Undo, as the live screen sends them: no note.
+    expect(await read()).toMatchObject({ statusNote: "Moved: no answer", closedAt: expect.any(Number) });
 
     await set("PENDING");
     expect((await read())?.closedAt).toBeUndefined();
+    expect((await read())?.statusNote).toBe("Moved: no answer");
 
     await set("CANCELLED", "Sent to the workshop");
     expect(await read()).toMatchObject({ statusNote: "Sent to the workshop", closedAt: expect.any(Number) });
+
+    await set("PENDING", "");
+    expect((await read())?.statusNote).toBe("");
+  });
+
+  test("leaves out a task closed after the dealership day of asOf, for the team and one person", async () => {
+    const s = await seed();
+    const inside = await s.add({ status: "COMPLETED", closedAt: TODAY + DAY - 1 });
+    await s.add({ status: "COMPLETED", closedAt: TODAY + DAY });
+
+    for (const assignedTo of [undefined, s.a.userId]) {
+      const done = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF, assignedTo });
+      expect(done.rows.map((task) => task._id)).toEqual([inside]);
+    }
   });
 
   test("a task created already closed is stamped", async () => {

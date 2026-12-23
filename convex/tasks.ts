@@ -188,14 +188,18 @@ export const finished = query({
   handler: async (ctx, args) => {
     try {
       const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
-      const since = dayStarts(await getOrgTimeZone(ctx, args.orgId), args.asOf)(-6);
+      const startOf = dayStarts(await getOrgTimeZone(ctx, args.orgId), args.asOf);
+      const since = startOf(-6);
+      const before = startOf(1);
 
       const { orgId, assignedTo } = args;
       const range = assignedTo
         ? ctx.db.query("tasks").withIndex("by_org_assignedTo_closedAt", (q) =>
-            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since)
+            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since).lt("closedAt", before)
           )
-        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) => q.eq("orgId", orgId).gte("closedAt", since));
+        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) =>
+            q.eq("orgId", orgId).gte("closedAt", since).lt("closedAt", before)
+          );
       const rows = await range.order("desc").take(FINISHED_LIMIT + 1);
       const live = rows.slice(0, FINISHED_LIMIT).filter((task) => !task.isDeleted);
 
@@ -333,9 +337,6 @@ export const update = mutation({
     }
     if (args.status !== undefined && args.status !== task.status) {
       patch.status = args.status;
-      // The row's note belongs to its latest status: an earlier reschedule reason must not read as
-      // the completion note. taskHistory keeps every note.
-      patch.statusNote = args.statusNote;
       patch.closedAt = args.status === "PENDING" ? undefined : Date.now();
       if (args.status === "CANCELLED") {
         action = "CANCEL";
