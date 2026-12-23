@@ -17,10 +17,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import ts from "typescript";
+import { resolveGit } from "../contractSkew/gitExecutable.mjs";
 import { newCodeDiffArgs } from "./diffRanges.mjs";
 
 export const MAX_HUNKS = 20;
 const CONTROL_TIMEOUT_MS = 10 * 60_000;
+// Absolute, so `PATH` does not choose the program (Sonar S4036).
+const TASKKILL = path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "taskkill.exe");
 const CODE = /\.(?:ts|tsx|mjs|js|jsx)$/;
 const NOT_PRODUCTION = /\.test\.|\.d\.ts$|^(?:test-utils|e2e|playwright|apps|packages|docs)\/|(?:^|\/)(?:_generated|__tests__|__fixtures__)\//;
 export const isProductionCode = (file) => CODE.test(file) && !NOT_PRODUCTION.test(file);
@@ -53,7 +56,7 @@ function runtimeText(fileName, code) {
 
 /** False when putting the hunk back cannot change behaviour (types, comments, styling, layout of the text). */
 export const canChangeBehaviour = (fileName, current, hunk) =>
-  runtimeText(fileName, current.split(/\r?\n/).join("\n")) !== runtimeText(fileName, withoutHunk(current, hunk));
+  runtimeText(fileName, current.replaceAll("\r\n", "\n")) !==runtimeText(fileName, withoutHunk(current, hunk));
 
 /** The file as it is, with one hunk put back. A hunk that only removed lines has count 0 and `start` is the line BEFORE the gap. */
 export function withoutHunk(current, hunk) {
@@ -94,7 +97,7 @@ export function runLimited(command, args, options, timeoutMs) {
     const timer = setTimeout(() => {
       timedOut = true;
       if (posix) process.kill(-child.pid, "SIGKILL");
-      else spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+      else spawnSync(TASKKILL, ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
     }, timeoutMs);
     child.on("error", reject);
     child.on("exit", (status, signal) => {
@@ -163,10 +166,12 @@ export async function prove({ root, base, git, run = runTests }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { values } = parseArgs({ options: { base: { type: "string", default: "origin/main" } } });
-  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-  const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
   try {
+    const gitPath = resolveGit();
+    if (!gitPath) throw new Error("git was not found in its install locations; set CONTRACT_SKEW_GIT to its absolute path");
+    const root = execFileSync(gitPath, ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+    const git = (args) => execFileSync(gitPath, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     for (const line of await prove({ root, base: values.base, git })) console.log(line);
   } catch (error) {
     console.log(`not checked: ${error instanceof Error ? error.message : "unknown error"}`);
