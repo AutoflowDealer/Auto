@@ -275,6 +275,9 @@ describe("refused without a record: every form a review got through or tried", (
     "cd . && git status && git push",
     // A glob: beside `repo1`, the shell passes `repo1` for `repo[1]`.
     "git -C repo[1] push",
+    // The scan cannot read the quoted helper; the command still starts as a push.
+    "git -C repo[1] -c credential.helper='!gh auth git-credential' push origin HEAD",
+    "cd . && git -c credential.helper='!gh auth git-credential' push origin HEAD; echo done",
   ])("a passing record does not help, and the refusal says what to do: %j", (command) => {
     const dir = repo();
     record(dir);

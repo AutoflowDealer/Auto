@@ -20,6 +20,11 @@ const REST = String.raw`(?:[ \t]*${REDIRECT}|[ \t]+(?!\d+[<>])${WORD})*`;
 const PLAIN_PUSH = new RegExp(
   String.raw`^(?:cd[ \t]+(${WORD})[ \t]*&&[ \t]*)?git((?:[ \t]+-[Cc][ \t]+${WORD})*)[ \t]+push(${REST})(?:[ \t]*\|[ \t]*(?:tail|head|grep)${REST})?$`,
 );
+// A command that starts as a push, whatever its words expand to and whatever follows.
+const ANY_WORD = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;&|()<>])+`;
+const STARTS_AS_PUSH = new RegExp(
+  String.raw`^\s*(?:cd[ \t]+${ANY_WORD}[ \t]*&&\s*)?git(?:[ \t]+-[Cc][ \t]+${ANY_WORD})*[ \t]+push(?![^\s;&|()<>])`,
+);
 const PARTS = new RegExp(`${REDIRECT}|(${WORD})`, "g");
 /** The words of a matched part, unquoted and without its redirections. */
 const words = (part = "") => [...part.matchAll(PARTS)].flatMap(([, word]) => (word ? [word.replace(/"([^"]*)"|'([^']*)'/g, "$1$2")] : []));
@@ -88,8 +93,11 @@ const NOT_PLAIN = "Run `git push` as its own command, with literal values: `[cd 
  */
 export function pushPreflightProblem(command, steps, cwd, openGit) {
   const push = plainPush(command);
-  // A step the hook cannot read is left to the skill rules: denying it would deny harmless commands.
-  if (!push) return steps.some((s) => s.step === "push" && !s.unknown && !s.mention) ? blocked(NOT_PLAIN, ...HOW) : null;
+  if (!push) {
+    // Elsewhere in a command, a step the hook cannot read is left to the skill rules: denying it would deny harmless commands.
+    const seen = STARTS_AS_PUSH.test(command) || steps.some((s) => s.step === "push" && !s.unknown && !s.mention);
+    return seen ? blocked(NOT_PLAIN, ...HOW) : null;
+  }
   if (needsNoRecord(push.args)) return null;
   const dir = push.dirs.reduce((from, d) => path.resolve(from, fromShell(d)), cwd);
   const open = openGit?.(dir);
