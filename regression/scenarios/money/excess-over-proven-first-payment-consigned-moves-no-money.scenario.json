@@ -1,0 +1,53 @@
+{
+  "id": "excess-over-proven-first-payment-consigned-moves-no-money",
+  "fingerprint": "a8c4ad8d163496651028b58cabfd26451777efa5e1232cec63463ac3142d4621",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1229-consigned-excess",
+    "firstSeen": "2026-12-23"
+  },
+  "steps": [
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "firstPaymentEvidence.approveCorrection",
+      "input": {
+        "sourceType": "SOURCED",
+        "firstPaymentMinor": 1500000,
+        "heldDepositMinor": 1000000,
+        "lenderReceiptBeforeMinor": 500000,
+        "lenderReceiptAfterMinor": 900000,
+        "approvedMinor": 10000000,
+        "approvedFinancingMinor": 9200000
+      }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "financeCompanyForward.recordFinanceCompanyForward",
+      "input": {}
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.finalizeDeal",
+      "input": {}
+    }
+  ],
+  "expected": [
+    { "observable": "forward.refusal.code", "value": "EXCESS_FIRST_PAYMENT_UNPROVEN" },
+    { "observable": "finalize.refusal.code", "value": "EXCESS_FIRST_PAYMENT_UNPROVEN" },
+    { "observable": "rowsWritten", "value": 0 }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1229#c27606",
+      "digest": "7671193b2d67f99d1e0b989d9e941d8694a91d75d22ae6f87693d50d8fa3cd37"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum1229ConsignedExcess.test.ts",
+    "testName": "consigned car: a receipt corrected after handover from 500,000 to 900,000 with 1,000,000 held moves no money"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg"
+}
