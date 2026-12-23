@@ -1,6 +1,6 @@
 /**
- * SCRUM-1025: decides what the unit workflow runs for a pull request. Two
- * answers only.
+ * SCRUM-1025: decides what the unit workflow runs for a pull request. This
+ * module gives two answers.
  *
  *   docs-only  every changed file is documentation no test reads. Nothing to
  *              test; the coverage report is re-used from the base commit.
@@ -9,13 +9,15 @@
  *              added/modified/deleted, an unreadable or empty change list, no
  *              reusable base coverage.
  *
- * A push to main has one more answer, `queue-reuse`, decided in
- * selectUnitTests.mjs (docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md).
+ * selectUnitTests.mjs has two more: `queue-reuse` for a push to main
+ * (docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md), and
+ * `affected` for a pull request with AUTOFLOW_AFFECTED_UNIT_TESTS at `on`
+ * (docs/adr/2026-12-17-scrum1149-affected-unit-tests.md).
  */
 
 /** @typedef {{ status?: string, path: string, oldMode?: string, newMode?: string }} ChangedFile  git raw-diff status letter, path and the two file modes */
-/** @typedef {{ switch: string, effective: string, status: "selected" | "full" | "ineligible", reason: string, selected?: string[], total?: number, parts?: Record<string, number>, unlistedAmbient?: string[] }} AffectedReport  what the affected run would be (SCRUM-1149 shadow; informational) */
-/** @typedef {{ mode: "full" | "docs-only" | "queue-reuse", reason: string, baseRunId?: string | null, baseArtifactId?: string, baseAttempt?: string, baseSha?: string, affected?: AffectedReport }} Decision */
+/** @typedef {{ switch: string, effective: string, status: "selected" | "full" | "ineligible", reason: string, selected?: string[], total?: number, parts?: Record<string, number>, unlistedAmbient?: string[], sliceCount?: number }} AffectedReport  what the affected run would be (SCRUM-1149); acted on only when the mode is `affected` */
+/** @typedef {{ mode: "full" | "docs-only" | "queue-reuse" | "affected", reason: string, baseRunId?: string | null, baseArtifactId?: string, baseAttempt?: string, baseSha?: string, affected?: AffectedReport }} Decision */
 
 /**
  * Documentation no test reads (pinned by scripts/ci/unitTestSelection.test.ts).
@@ -148,7 +150,9 @@ const MAX_COUNT = 1_000_000;
 
 const STATUS = new Set(["selected", "full", "ineligible"]);
 const SWITCH = new Set(["shadow", "on"]);
-const REPORT_FIELDS = new Set(["switch", "effective", "status", "reason", "selected", "total", "parts", "unlistedAmbient"]);
+const REPORT_FIELDS = new Set(["switch", "effective", "status", "reason", "selected", "total", "parts", "unlistedAmbient", "sliceCount"]);
+/** The matrix of a full run; an affected run has 2 to this many slices. */
+export const FULL_SLICE_COUNT = 24;
 
 const isCount = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_COUNT;
 const isText = (value, max) => typeof value === "string" && value.length <= max;
@@ -186,6 +190,10 @@ export function parseChildAnswer(raw) {
   if (source.total !== undefined) {
     if (!isCount(source.total)) throw new Error("shadow child report has a bad total");
     report.total = source.total;
+  }
+  if (source.sliceCount !== undefined) {
+    if (!isCount(source.sliceCount) || source.sliceCount < 2 || source.sliceCount > FULL_SLICE_COUNT) throw new Error("shadow child report has a bad slice count");
+    report.sliceCount = source.sliceCount;
   }
   if (source.parts !== undefined) {
     const parts = source.parts;

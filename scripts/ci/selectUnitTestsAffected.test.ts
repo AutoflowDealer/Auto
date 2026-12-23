@@ -7,8 +7,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { decide, main } from "./selectUnitTests.mjs";
+import { readSelectionPlan } from "./unitSelection.mjs";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -57,6 +58,12 @@ const baseCoverage = () => ({ workflow_runs: [], artifacts: [] });
 const run = (root: string, over: { event?: string; affectedSwitch?: string; eventPayload?: unknown } = {}) =>
   decide({ root, event: over.event ?? "pull_request", repo: "o/r", gh: baseCoverage, affectedSwitch: over.affectedSwitch, eventPayload: over.eventPayload === undefined ? payload() : over.eventPayload });
 const CHANGE = { "lib/a.ts": "export const a = 2;\n" };
+/** A successful push run with a live coverage report for whatever commit is asked about. */
+const coverageRun = ([url]: string[]) =>
+  url.includes("/artifacts")
+    ? { artifacts: [{ name: "coverage-report", expired: false }] }
+    : { workflow_runs: [{ id: 5, head_sha: /head_sha=([0-9a-f]{40})/.exec(url)?.[1] ?? "", head_branch: "main", conclusion: "success" }] };
+const baseOf = (root: string) => execFileSync("git", ["rev-parse", "HEAD^1"], { cwd: root, encoding: "utf8" }).trim();
 
 describe("off, unset and unknown values are exactly today's behaviour", () => {
   test.each([undefined, "", "off", "OFF", "true", "1", "shadow ,on", "enabled"])("%j adds nothing to the decision", async (value) => {
@@ -74,7 +81,7 @@ describe("shadow computes the affected set and still returns full", () => {
     expect(decision.affected).toMatchObject({ switch: "shadow", effective: "shadow", status: "selected", selected: ["convex/money.test.ts", "lib/a.test.ts"], total: 3 });
   });
 
-  test("on behaves as shadow: the mode is still full and effective stays shadow", async () => {
+  test("on without a coverage report of the base commit is the full suite", async () => {
     const decision = await run(mergeRepo(CHANGE), { affectedSwitch: "on" });
     expect(decision.mode).toBe("full");
     expect(decision.affected).toMatchObject({ switch: "on", effective: "shadow", status: "selected" });
@@ -138,6 +145,8 @@ describe("shadow code can never change a required plan", () => {
     for (const name of ["trustedGit.mjs", "validateSonarMainCoverage.mjs", "repoIdentity.mjs", "validateLcovSources.cjs"]) {
       fs.copyFileSync(path.join(SCRIPTS, name), path.join(dir, "scripts", name));
     }
+    // affectedPlan.mjs, in the child, counts the slices with the runner's own model.
+    for (const name of ["coverageSlicePlan.mjs", "coverageWorkload.json"]) fs.copyFileSync(path.join(SCRIPTS, name), path.join(dir, "scripts", name));
     for (const name of ["selectUnitTests.mjs", "queueTestsRun.mjs", "unitTestSelection.mjs", "affectedPlan.mjs", "affectedSelection.mjs", "affectedGraph.mjs", "affectedShadowChild.mjs"]) {
       fs.copyFileSync(path.join(SCRIPTS, "ci", name), path.join(dir, "scripts", "ci", name));
     }
@@ -362,5 +371,110 @@ describe("main writes the outputs the workflow reads", () => {
     const result = await exec(mergeRepo(CHANGE), "turbo");
     expect(result.output).toContain("affected_switch=off\n");
     expect("affected" in result.plan).toBe(false);
+  });
+});
+
+describe("on with a coverage report of the exact base commit runs only the affected tests", () => {
+  const on = (root: string, over: { event?: string; eventPayload?: unknown; gh?: typeof coverageRun; affectedSwitch?: string } = {}) =>
+    decide({ root, event: over.event ?? "pull_request", repo: "o/r", gh: over.gh ?? coverageRun, affectedSwitch: over.affectedSwitch ?? "on", eventPayload: over.eventPayload ?? payload() });
+
+  test("the decision is affected, with the base commit, its run and the slice count", async () => {
+    const root = mergeRepo(CHANGE);
+    const decision = await on(root);
+    expect(decision).toMatchObject({ mode: "affected", baseRunId: "5", baseSha: baseOf(root), reason: "affected unit tests: 2 of 3 test files" });
+    expect(decision.affected).toMatchObject({ switch: "on", effective: "affected", status: "selected", selected: ["convex/money.test.ts", "lib/a.test.ts"], total: 3, sliceCount: 2 });
+  });
+
+  test("shadow with the same base run stays full and computes no slice count", async () => {
+    const decision = await on(mergeRepo(CHANGE), { affectedSwitch: "shadow" });
+    expect(decision.mode).toBe("full");
+    expect(decision.affected).toMatchObject({ effective: "shadow", status: "selected" });
+    expect(decision.affected).not.toHaveProperty("sliceCount");
+  });
+
+  test.each<[string, Parameters<typeof on>[1]]>([
+    ["a failing run lookup", { gh: () => { throw new Error("api down"); } }],
+    ["a push", { event: "push" }],
+    ["a merge queue run", { event: "merge_group" }],
+    ["a fork", { eventPayload: payload({ head: { repo: { full_name: "x/r", fork: true } } }) }],
+    ["the full-ci label", { eventPayload: payload({ labels: [{ name: "full-ci" }] }) }],
+    ["no payload", { eventPayload: "" }],
+  ])("%s is the full suite", async (_name, over) => {
+    expect((await on(mergeRepo(CHANGE), over)).mode).toBe("full");
+  });
+
+  test.each(["package.json", "scripts/coverageSlicePlan.mjs"])("a change to %s is the full suite", async (file) => {
+    const decision = await on(mergeRepo({ [file]: "{}\n" }));
+    expect(decision.mode).toBe("full");
+    expect(decision.affected).toMatchObject({ status: "full" });
+  });
+
+  test("a shadow child that times out is the full suite", async () => {
+    vi.stubEnv("AUTOFLOW_AFFECTED_CHILD_TIMEOUT_MS", "1");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await on(mergeRepo(CHANGE))).toEqual({ mode: "full", reason: expect.any(String) });
+    } finally {
+      log.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("the child computes a slice count for on only", async () => {
+    const { computeAffectedReport } = await import("./affectedPlan.mjs");
+    const root = mergeRepo(CHANGE);
+    const report = (switchValue: "on" | "shadow") => computeAffectedReport({ root, event: "pull_request", payload: payload(), switchValue, changed: [{ status: "M", path: "lib/a.ts" }] });
+    expect(report("on")).toMatchObject({ status: "selected", sliceCount: 2 });
+    expect(report("shadow")).not.toHaveProperty("sliceCount");
+  });
+});
+
+describe("main writes the matrix and, in affected mode, the selection file", () => {
+  const ALL_SLICES = JSON.stringify(Array.from({ length: 24 }, (_, index) => index + 1));
+  const exec = async (root: string, variable: string | undefined) => {
+    const out = path.join(root, "gh-output.txt");
+    const summary = path.join(root, "gh-summary.md");
+    const eventFile = path.join(root, "event.json");
+    fs.writeFileSync(eventFile, JSON.stringify(payload()));
+    vi.stubEnv("GH_TOKEN", "test-token");
+    vi.stubGlobal("fetch", async (url: string) => new Response(JSON.stringify(coverageRun([url]))));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await main(["--event", "pull_request", "--out", "unit-plan.json"], { GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, GITHUB_EVENT_PATH: eventFile, GITHUB_REPOSITORY: "o/r", AUTOFLOW_AFFECTED_UNIT_TESTS: variable }, root);
+      const lines = fs.readFileSync(out, "utf8").trim().split("\n");
+      const outputs = Object.fromEntries(lines.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+      return { outputs, summary: fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : "", plan: JSON.parse(fs.readFileSync(path.join(root, "unit-plan.json"), "utf8")) };
+    } finally {
+      log.mockRestore();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  };
+
+  test("affected: outputs, the selection file the runner reads, and a summary that says what ran", async () => {
+    const root = mergeRepo(CHANGE);
+    const result = await exec(root, "on");
+    expect(result.outputs).toMatchObject({ mode: "affected", base_run_id: "5", base_sha: baseOf(root), slices: "[1,2]", slice_count: "2", selected_tests: "2", total_tests: "3" });
+    const file = path.join(root, "unit-plan.selection.json");
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ mode: "affected", selected: ["convex/money.test.ts", "lib/a.test.ts"], sliceCount: 2 });
+    expect(readSelectionPlan(file)).toEqual({ selected: ["convex/money.test.ts", "lib/a.test.ts"], sliceCount: 2 });
+    expect(result.plan).toMatchObject({ mode: "affected" });
+    expect(result.summary).toContain("runs **2 of 3** test files");
+    expect(result.summary).not.toContain("FULL suite");
+  });
+
+  test.each([undefined, "off", "shadow"])("switch %j: the full matrix, empty counts and no selection file", async (variable) => {
+    const root = mergeRepo(CHANGE);
+    const result = await exec(root, variable);
+    expect(result.outputs).toMatchObject({ mode: "full", slices: ALL_SLICES, slice_count: "24", selected_tests: "", total_tests: "" });
+    expect(fs.existsSync(path.join(root, "unit-plan.selection.json"))).toBe(false);
+  });
+
+  test("a selection file that cannot be written is the full suite", async () => {
+    const root = mergeRepo(CHANGE);
+    fs.mkdirSync(path.join(root, "unit-plan.selection.json"));
+    const result = await exec(root, "on");
+    expect(result.outputs).toMatchObject({ mode: "full", slice_count: "24", slices: ALL_SLICES, base_run_id: "" });
+    expect(result.plan.mode).toBe("full");
   });
 });

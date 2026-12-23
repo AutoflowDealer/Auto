@@ -7,7 +7,7 @@ import { reportUnits, sonarIncludeArgs, sonarReportFiles, unitReportFiles } from
 import { assertVitestAccepts } from "./ci/vitestGate.mjs";
 import { runIdentity } from "./ci/runIdentity.mjs";
 import { readUnitSelection } from "./ci/unitSelection.mjs";
-import { assignSlices, isExclusiveUnit, onceUnitsFor, unitsFor } from "./coverageSlicePlan.mjs";
+import { DEFAULT_BATCH_SIZES, MAX_SLICES, assignSlices, isExclusiveUnit, onceUnitsFor, sonarCensus, unitsFor } from "./coverageSlicePlan.mjs";
 
 const mode = process.argv[2];
 if (mode !== "unit" && mode !== "sonar" && mode !== "once") {
@@ -24,7 +24,7 @@ if (mode !== "unit" && mode !== "sonar" && mode !== "once") {
 // composition from the scheduler and could put several of the most expensive
 // suites in one process. Sonar now uses explicit file batches built exactly like
 // the unit batches, from the same census filtered the way Vitest filters
-// `vitest run convex scripts` (see sonarCensus below).
+// `vitest run convex scripts` (see sonarCensus in coverageSlicePlan.mjs).
 // CI parallelism (SCRUM-359). "all" is the original single-process pipeline.
 // "run" (mode "once", SCRUM-1151) executes this slice's share of units that run
 // every test file once, and writes the unit and the Sonar slice map from them.
@@ -41,9 +41,8 @@ const sliceSpec = process.env.AUTOFLOW_COVERAGE_SLICE;
 if ((phase === "run") !== (sliceSpec !== undefined)) {
   throw new Error("AUTOFLOW_COVERAGE_SLICE is required with, and only with, AUTOFLOW_COVERAGE_PHASE=run.");
 }
-// SCRUM-1149: 24, up from 16, for the 24-slice matrix of the Tests workflow (the
-// Team plan allows 60 concurrent jobs).
-const MAX_SLICES = 24;
+// SCRUM-1149: MAX_SLICES (coverageSlicePlan.mjs) is 24, up from 16, for the
+// 24-slice matrix of the Tests workflow (the Team plan allows 60 concurrent jobs).
 let sliceIndex = 1;
 let sliceCount = 1;
 if (phase === "merge") {
@@ -279,16 +278,6 @@ function unitTestCensus() {
   return testFiles;
 }
 
-// `vitest run convex scripts quality` keeps every test file whose lower-cased path
-// relative to the root contains "convex", "scripts" or "quality" (Vitest filterFiles).
-// "quality" is the guardrail checker (SCRUM-426): its suites must run here, or its
-// measured .mjs files reach the LCOV with no tests and the validator refuses them.
-// The runner test pins this against the real `vitest list` so the two cannot
-// drift apart.
-const sonarFilters = ["convex", "scripts", "quality"];
-const sonarCensus = (testFiles) =>
-  testFiles.filter((file) => sonarFilters.some((filter) => file.toLowerCase().includes(filter)));
-
 function boundedInteger(name, fallback, min, max) {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(value) || value < min || value > max) {
@@ -342,8 +331,8 @@ function assertWorkloadNamesRealFiles(testFiles) {
 // one more process start (`processSeconds.sonar`) per extra batch.
 const batchSizeFor = (forMode) =>
   forMode === "unit"
-    ? boundedInteger("VITEST_COVERAGE_BATCH_SIZE", "8", 1, 16)
-    : boundedInteger("VITEST_SONAR_BATCH_SIZE", "16", 1, 64);
+    ? boundedInteger("VITEST_COVERAGE_BATCH_SIZE", DEFAULT_BATCH_SIZES.unit, 1, 16)
+    : boundedInteger("VITEST_SONAR_BATCH_SIZE", DEFAULT_BATCH_SIZES.sonar, 1, 64);
 function workUnits(testFiles) {
   const shared = { workload, authorityTest, authorityBlob };
   if (phase !== "all") {
