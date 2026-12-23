@@ -14,9 +14,10 @@
  * does not know stops it. It never prints a partial record.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { readRecord, SECTION } from "./prSkillEvidence.mjs";
 import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
@@ -25,6 +26,7 @@ import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 const SOURCE_RECORD = /^Base directory for this skill: ([^\n]+)\n/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REPORT_LIMIT = 20_000;
+const READ_SIZE = 1024 * 1024;
 const SECRETS = [
   /\b(?:gh[pousr]_|github_pat_)\w{20,}/,
   /\b(?:sk|pk|rk|whsec)[-_](?:(?:live|test|proj|ant)[-_])?[A-Za-z0-9_-]{16,}/,
@@ -71,10 +73,28 @@ function contentOf(record) {
   return Array.isArray(content) ? content : [];
 }
 
+/** The lines of a file, read in parts: a long session's transcript does not fit in one string. */
+export function* linesOf(file) {
+  const descriptor = openSync(file, "r");
+  try {
+    const part = Buffer.alloc(READ_SIZE);
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+    for (let size = readSync(descriptor, part); size > 0; size = readSync(descriptor, part)) {
+      const lines = (rest + decoder.write(part.subarray(0, size))).split("\n");
+      rest = lines.pop();
+      yield* lines;
+    }
+    yield rest + decoder.end();
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 /** The records that carry the conversation: user and assistant messages, and queued notifications. */
-function readRecords(text) {
+function readRecords(lines) {
   const records = [];
-  for (const line of text.split("\n")) {
+  for (const line of lines) {
     if (!line.trim()) continue;
     let record;
     try {
@@ -213,8 +233,8 @@ function runOf(start, context) {
 }
 
 /** Every qualifying run in one transcript; none when `folder` is given and no tool call names it. */
-function runsIn({ session, agent, text }, { skillBodies, personalDirs, folder }) {
-  const records = readRecords(text);
+function runsIn({ session, agent, lines }, { skillBodies, personalDirs, folder }) {
+  const records = readRecords(lines);
   const { calls, starts } = skillStarts(records);
   // The folder as a whole path segment: "auto-x" is not "auto-x-2".
   const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
@@ -261,11 +281,11 @@ function findTranscripts(configDir, session) {
   const found = [];
   for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
     const main = path.join(projects, folder, `${session}.jsonl`);
-    if (existsSync(main)) found.push({ session, agent: "-", text: readFileSync(main, "utf8") });
+    if (existsSync(main)) found.push({ session, agent: "-", lines: linesOf(main) });
     const agents = path.join(projects, folder, session, "subagents");
     for (const name of existsSync(agents) ? readdirSync(agents, { recursive: true }) : []) {
       const agent = path.basename(name).match(/^agent-([\w-]+)\.jsonl$/)?.[1];
-      if (agent) found.push({ session, agent, text: readFileSync(path.join(agents, name), "utf8") });
+      if (agent) found.push({ session, agent, lines: linesOf(path.join(agents, name)) });
     }
   }
   return found;

@@ -3,12 +3,13 @@
  * made from session transcripts, not typed text. Each refusal cell has a
  * matching pass cell.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants } from "node:buffer";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { evaluate } from "./prSkillEvidence.mjs";
-import { buildRecord, redact, run, secretIn } from "./skillRecord.mjs";
+import { buildRecord, linesOf, redact, run, secretIn } from "./skillRecord.mjs";
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
@@ -16,7 +17,7 @@ import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, 
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", text }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", lines: text.split("\n") }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
 const join = (...parts: string[]) => parts.join("\n");
 const simplified = join(simplifyCall("s1", "2026-12-23T01:00:00.000Z"), agentCall("a1", "m1", "Reuse: no findings."), agentCall("a2", "m1", "Efficiency: no changes needed."));
@@ -274,6 +275,23 @@ describe("the command", () => {
     expect(run(["--write", body], io)).toBe(0);
     expect(out.join("\n")).toContain(`- tdd | session ${SESSION} | agent a9 | call c1 |`);
     expect(run(["--verify", "--body", body], io)).toBe(0);
+  });
+  test("reads a transcript that is longer than the longest string Node can hold", () => {
+    const { io, body } = setup("");
+    const transcript = path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-a9.jsonl");
+    const line = `${JSON.stringify({ type: "progress", data: "x".repeat(4_000_000) })}\n`;
+    for (let written = 0; written <= constants.MAX_STRING_LENGTH; written += line.length) appendFileSync(transcript, line);
+    appendFileSync(transcript, session());
+    expect(run(["--write", body], io)).toBe(0);
+    expect(run(["--verify", "--body", body], io)).toBe(0);
+  }, 120_000); // It writes 540 MB and reads them twice: 4 s here, against the default limit of 5 s.
+  test("a character that two reads split is read whole", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "record-"));
+    const file = path.join(dir, "transcript.jsonl");
+    // Lines of 3,501 bytes and characters of 2 and 3 bytes, so that reads of any even size end inside lines and characters.
+    const expected = [...Array.from({ length: 3000 }, (_, i) => `${"\u0633\u20ac".repeat(700)}${i % 10}`), "", "the last line, without a line end"];
+    writeFileSync(file, expected.join("\n"));
+    expect([...linesOf(file)]).toEqual(expected);
   });
   test("a body file that does not exist yet is created, and another read error stands", () => {
     const { io, body } = setup(session());
