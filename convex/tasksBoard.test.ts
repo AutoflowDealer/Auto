@@ -105,6 +105,14 @@ describe("tasks.dueSummary", () => {
     expect(over.days[0].count).toBe(1);
   });
 
+  test("does not let a deleted task use up the cap", async () => {
+    const s = await seed();
+    await s.add({ dueDate: TODAY - DAY, isDeleted: true });
+    await s.add({ dueDate: TODAY - DAY }, 500); // rows without isDeleted are live
+    const summary = await s.alice.query(api.tasks.dueSummary, { orgId: s.a.orgId, asOf: AS_OF });
+    expect(summary.late).toEqual({ count: 500, capped: false });
+  });
+
   test("refuses another organisation, a role without view:tasks and a time that is not a number", async () => {
     const s = await seed();
     await s.tenant("nobody", ["view:customers"], s.a.orgId);
@@ -229,5 +237,13 @@ describe("finished tasks", () => {
     await s.add({ status: "COMPLETED", closedAt: TODAY });
     const over = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
     expect([over.rows.length, over.capped]).toEqual([100, true]);
+  });
+
+  test("a newer deleted closure does not push out a live one or count as more", async () => {
+    const s = await seed();
+    await s.add({ status: "COMPLETED", closedAt: TODAY }, 100);
+    await s.add({ status: "COMPLETED", closedAt: TODAY + HOUR, isDeleted: true });
+    const done = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
+    expect([done.rows.length, done.capped]).toEqual([100, false]);
   });
 });
