@@ -17,9 +17,11 @@ import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
 import { toThousandths } from "./utils/dashboardExpenseSummary";
 import { financierDisplay } from "./utils/financierDisplay";
+import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
 import { calendarDateInTimeZone, getOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
+import { AGED_STOCK_DAYS } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
 import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
 
@@ -36,11 +38,8 @@ export const WAITING_APPLICATIONS_CAP = 500;
  * (https://docs.convex.dev/production/state/limits, "Index ranges read").
  */
 export const WAITING_ITEMS_CAP = 100;
-/** Rows read across all active stages, soft-deleted ones included. */
-export const ACTIVE_LEADS_CAP = 2000;
 /** AVAILABLE rows read, soft-deleted ones included. */
 export const AVAILABLE_VEHICLES_CAP = 1000;
-export const AGED_STOCK_DAYS = 60;
 export const AGING_LOOKAHEAD_DAYS = 21;
 
 const ACTIVE_LEAD_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");

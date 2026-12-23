@@ -3,8 +3,8 @@ import { convexTestWithComponents } from "../test-utils/convexTest";
 import { approved, readyDeal, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
 import {
-  ACTIVE_LEADS_CAP,
   AVAILABLE_VEHICLES_CAP,
   SOLD_CARS_PER_MONTH_CAP,
   WAITING_APPLICATIONS_CAP,

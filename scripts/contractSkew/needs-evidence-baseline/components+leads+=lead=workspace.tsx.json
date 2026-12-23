@@ -15,7 +15,7 @@
       "rationale": "New with the lead workspace: leadId is the _id of the lead row just read from the server, not the raw route parameter.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends lead._id of the leads.get result; source components/leads/LeadWorkspace.tsx:74; Query skipped until the server returned the lead, so the id is a real leads id.; evidence-blobs [[\"components/leads/LeadWorkspace.tsx\",\"d02acde6b22e843f5e16bc399b9dd76fa5b79b12\"],[\"convex/leads.ts\",\"f2fd004fbcd96d95e76ae6773ace6b8c91f56854\"]]"
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends lead._id of the leads.get result; source components/leads/LeadWorkspace.tsx:74; Query skipped until the server returned the lead, so the id is a real leads id.; evidence-blobs [[\"components/leads/LeadWorkspace.tsx\",\"d02acde6b22e843f5e16bc399b9dd76fa5b79b12\"],[\"convex/leads.ts\",\"f2fd004fbcd96d95e76ae6773ace6b8c91f56854\"]] SCRUM-1207 re-review at 46de1466a, caller read (customerMessages in LeadWorkspace): the query now also returns waitingCount and a waiting flag per message; unansweredCount and the fields this screen reads keep their meaning, and the argument validators are unchanged. No new production run is claimed. evidence-blobs [[\"components/leads/LeadWorkspace.tsx\",\"d02acde6b22e843f5e16bc399b9dd76fa5b79b12\"],[\"convex/leads.ts\",\"cacf896a84a195bb2237e8dc53b1449d634fd581\"]]"
     },
     {
       "surface": "web",
