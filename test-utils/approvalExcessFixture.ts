@@ -168,7 +168,7 @@ export async function labelledRows(s: Seeded) {
 }
 
 export const row = (account: string, debit: number, credit: number) =>
-  ({ account, currency: "JOD", debit, credit, entryStatus: "POSTED" });
+  ({ account, currency: "JOD", debit, credit, entryStatus: "POSTED" as const });
 
 /** The journal holds exactly these lines, and balances. */
 export async function expectLiteralRows(s: Seeded, expected: ReturnType<typeof row>[]) {
