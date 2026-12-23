@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 an oversized deposit on an old cash deal
+
+Read side only: `treatmentBlockers` in `closeRefusals.ts` compares the held deposit with the bill before it asks for the cash terms, which call a deal with no recorded mode "not cash". The lists the command reads are unchanged. Previous postimage: 22711 bytes, sha256 43e436b061d56940fc2a6e5371c5b193732f624a7b1f9e2c1913d2bbad93bd05.
+
 ## SCRUM-1206 the deal page query answers the close
 
 Read side only: `closeRefusals.ts` adds `closeBlockers` and `mayCloseDeal`, which walk the three lists for `dealPage.decision`, and `domains/deal/index.ts` exports them and `offersPapers`. The lists the command reads are unchanged. Previous postimages: closeRefusals.ts 19291 bytes, sha256 555f21437561f9768f4bb40cdb6011f37e4fbe2c12c826d1ece609b647b679f3; index.ts 2810 bytes, sha256 649095a4f0d1174b479059b005a66afd98c0091d4ef1c97f39790f5e12bfab2c. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

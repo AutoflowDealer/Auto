@@ -248,10 +248,10 @@ async function closeAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, { rol
   }
 }
 
-/** The handover and the expected payment are recorded on an approved deal, so the close is the step. */
+/** The handover and the expected payment are recorded on an approved deal (a zero date is none, as for the command). */
 function closeIsNext(app: Doc<"financeApplications">) {
-  return app.status === "APPROVED" && app.vehicleHandoverAt !== undefined &&
-    app.expectedPaymentMethod !== undefined && app.expectedPaymentDate !== undefined;
+  return app.status === "APPROVED" &&
+    Boolean(app.vehicleHandoverAt && app.expectedPaymentMethod && app.expectedPaymentDate);
 }
 
 async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, role: Doc<"roles">) {

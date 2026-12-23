@@ -147,6 +147,13 @@ describe("beside the close", () => {
     expect((await decide(d, d.closer))!.also).toEqual([]);
   });
 
+  test("an expected payment date of zero is no date, so the papers stay the step", async () => {
+    const d = await deal("zerodate");
+    await requireSalaryLetter(d);
+    await patch(d, { expectedPaymentDate: 0 });
+    expect((await decide(d, d.owner))!.now).toEqual({ kind: "DO", action: "COMPLETE_PAPERS" });
+  });
+
   test("with every paper in, nothing is offered beside the close", async () => {
     const d = await deal("nopaper");
     expect((await decide(d, d.owner))!.also).toEqual([]);
@@ -215,6 +222,23 @@ describe("cash deals", () => {
     const answer = (await decide(d as unknown as Deal))!;
     expect(answer.closeBlockers!.map((b) => b.code)).toEqual(["DEPOSIT_TREATMENT_REQUIRED"]);
     expect(answer.closeBlockers![0].message).toBe(shown(await command(d, d.owner)));
+  });
+
+  test.each([
+    { name: "larger than the bill", amount: 25_000, codes: ["DEPOSIT_TREATMENT_REQUIRED"] },
+    { name: "within the bill", amount: undefined, codes: [] },
+  ])("an old deal with no recorded mode and a deposit $name agrees with the command", async ({ amount, codes }) => {
+    const d = await cash(`cashold${codes.length}`);
+    await d.t.run(async (ctx) => {
+      await ctx.db.patch(d.applicationId, { quoteModeAtSubmission: undefined });
+      await ctx.db.patch(d.quoteId, { mode: undefined });
+      if (amount) await ctx.db.patch(d.depositId, { amount, amountMinor: amount * 1000 });
+    });
+    const answer = (await decide(d as unknown as Deal))!;
+    expect(answer.closeBlockers!.map((b) => b.code)).toEqual(codes);
+    const said = await command(d, d.owner);
+    if (codes.length === 0) expect([answer.now, said]).toEqual([DO, "ACCEPTED"]);
+    else expect(answer.closeBlockers![0].message).toBe(shown(said));
   });
 });
 

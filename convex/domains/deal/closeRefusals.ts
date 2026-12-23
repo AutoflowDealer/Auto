@@ -418,11 +418,14 @@ async function treatmentBlockers(
   app: Doc<"financeApplications">,
   quote: Doc<"quotes">,
 ): Promise<CloseBlocker[] | null> {
-  if ((await applicationCashTerms(ctx, app)).kind !== "UNDECIDABLE") return [];
   const currency = await getOrgCurrency(ctx, app.orgId);
   const held = await allocatedDepositForVehicle(ctx, { quoteId: quote._id, vehicleId: app.vehicleId, currency });
-  if (held.kind === "NOT_ALLOCATED" || held.allocatedMinor <= toMinorUnits(quote.vehiclePrice, currency)) return null;
-  return [{ code: "DEPOSIT_TREATMENT_REQUIRED", error: new ConvexError(UNAPPLIED_DEPOSIT_MESSAGE) }];
+  if (held.kind === "NOT_ALLOCATED") return null;
+  // Before the cash terms: they call an old deal with no recorded mode "not cash", and the completion bills it as cash.
+  if (held.allocatedMinor > toMinorUnits(quote.vehiclePrice, currency)) {
+    return [{ code: "DEPOSIT_TREATMENT_REQUIRED", error: new ConvexError(UNAPPLIED_DEPOSIT_MESSAGE) }];
+  }
+  return (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE" ? null : [];
 }
 
 /**

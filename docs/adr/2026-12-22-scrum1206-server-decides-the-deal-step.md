@@ -68,7 +68,10 @@ before the papers: a paper still outstanding then is the close's blocker (`DOCUM
 move that paper. A waiting deposit request waits on `APPROVER` with the time it was asked for, and every other blocker on
 `ACCOUNTING`. Someone without the
 command's permission, or without cost access on a sourced car, gets one fixed wait. Otherwise the three lists run in the
-command's order, each only when the one before it is clear, with no deposit treatment, because the page sends none. A cash
+command's order, each only when the one before it is clear, with no deposit treatment, because the page sends none. The
+command reports the first refusal of a list and the query shows the whole list, so one visit is enough to fix them all.
+That is on purpose and discloses nothing new: each entry is what the command tells this same person once the ones before
+it are fixed, redacted for them. A cash
 deal holding more deposit than it bills gets `DEPOSIT_TREATMENT_REQUIRED`. Unlike the handover, the close's blockers
 (`closeBlockers`) carry the command's own text, which can name the supplier or a document; it is redacted for the person
 as the command redacts it.
