@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import type { Id } from "@/convex/_generated/dataModel";
 import {
   askingTotal,
   carsAsCsv,
@@ -56,16 +57,18 @@ test("ids are asked for in lots the server accepts, each once", () => {
   expect(chunkIds([])).toEqual([]);
 });
 
+const ids = (...names: string[]) => names as Id<"vehicles">[];
+
 test("a car the server did not read, or a failed lot, is unknown and never empty", () => {
   const { facts } = known("a", 5) as Extract<Fact, { state: "known" }>;
   const read = mergeFacts(new Map(), [
-    { asked: ["a", "b", "c"], answer: { cars: [facts], notRead: ["b"], waitingComplete: true } },
-    { asked: ["d"], answer: new Error("down") },
-    { asked: ["e"], answer: undefined },
+    { asked: ids("a", "b", "c"), answer: { cars: [facts], notRead: ids("b"), waitingComplete: true } },
+    { asked: ids("d"), answer: new Error("down") },
+    { asked: ids("e"), answer: undefined },
   ]);
   expect([...read].map(([id, { state }]) => [id, state])).toEqual([["a", "known"], ["b", "unknown"], ["c", "unknown"], ["d", "unknown"]]);
   // Asked again: what was known stays, what failed is on its way.
-  const again = mergeFacts(read, [{ asked: ["a", "d"], answer: undefined }]);
+  const again = mergeFacts(read, [{ asked: ids("a", "d"), answer: undefined }]);
   expect(again.get("a")?.state).toBe("known");
   expect(again.has("d")).toBe(false);
 });
