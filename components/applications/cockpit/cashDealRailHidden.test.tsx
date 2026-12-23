@@ -121,7 +121,7 @@ function renderRail(stages: DealCockpitData["stages"], t: (key: string) => strin
 }
 
 describe("the old cash rail draws only the steps that happen", () => {
-  test("a cash rail with the four lender stages NOT_APPLICABLE renders none of them, in English and Arabic", () => {
+  test("the old rail component renders none of the four lender stages marked NOT_APPLICABLE, in English and Arabic", () => {
     for (const [locale, dictionary] of Object.entries(LOCALES)) {
       const t = (key: string) => dictionary[key] ?? key;
       const view = renderRail(CASH_LIVE, t);
