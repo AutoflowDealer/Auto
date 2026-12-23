@@ -17,8 +17,11 @@ export const wordsIn = (language: Language): T => {
   return (key) => words[key] ?? key;
 };
 
-export const step = (actionKey: string, rest: Partial<WorkflowAction> = {}): WorkflowAction => ({
-  stageKey: "HANDOVER",
+export const step = (
+  actionKey: string,
+  { stageKey = "HANDOVER", ...rest }: Partial<WorkflowAction> = {},
+): WorkflowAction => ({
+  stageKey,
   actionKey,
   onStart: vi.fn(),
   ...rest,
