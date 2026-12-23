@@ -1,6 +1,6 @@
 # An approval excess on a consigned car posts as dealership income (SCRUM-1229)
 
-Status: proposed, 2026-12-23. Replaces the consigned part of the SCRUM-1202 decision.
+Status: accepted, 2026-12-23, after an independent design review. Replaces the consigned part of the SCRUM-1202 decision.
 
 ## Context
 
@@ -38,23 +38,34 @@ report that shows the deal's net revenue reads that same figure.
    that is not a whole number above zero, or that is in a currency other than the organisation's, refuses the
    recalculation with the existing code.
 5. **Refusals.** `approvalExcessRefusal` stops refusing a consigned car and the direct route. It still refuses a manual
-   finance company, missing approved figures, a missing vehicle, a first payment that is not proven, an excess above the
-   held deposit, and a direct payment above the unfunded part. On the direct route there is no first-payment evidence, so
-   P must be wholly held by the dealership.
+   finance company, missing approved figures, a missing vehicle, an excess above the held deposit, and a direct payment
+   above the unfunded part.
+6. **First payment proof, both kinds of car.** With an excess, the money proven must equal P: not less, and not more.
+   The payment to the finance company is H - E, which is right only when H plus the lender receipt is P. After a handover
+   the general evidence rule accepts more than P, so a corrected lender receipt could make the dealership pay the company
+   more than A - F. The excess guard therefore requires H plus the proven lender receipt to equal P, and it compares the
+   proven receipt, not P - H, with A - F. The handover, the payment to the company and the close all use this guard. A
+   correction that breaks the equality can still be approved, because it records what happened, but no money moves until
+   the figures agree.
+7. **Direct route.** The general evidence rule does not apply to it. With an excess, the guard itself requires posted
+   deposit receipts of this deal (`readPostedQuoteDepositMinor`) that equal both P and the held rows the sale consumes.
 
 A manual finance company stays out: its amount above the sale price already posts through K (ADR 2026-11-30, decision 7).
 
 ## Who may do what
 
-No permission changes. The same people may record the payment, hand over the car and close the deal. E is hidden wherever
-the consigned net revenue is hidden today, because together with the approval it reveals the supplier's price.
+The same people may record the payment, hand over the car and close the deal. `sale.financedNetRevenue` is now served only
+to a caller who may read both vehicle cost and finance economics. Until now cost permission was enough, but the object
+would show E, which is a finance figure, directly or by subtraction. No client reads it. The report's profit total stays
+visible to cost readers as it is for owned cars: it includes all of the deal's income, and a total without E would be wrong.
 
 ## What was checked and does not change
 
 - The financed sale plan, its fingerprint and the payment to the finance company already carry E on both routes.
 - The supplier claim, the supplier's entitlement ceiling and `consignedMarginMinor` are worked out from K and S.
 - Management profit already adds E as its own line for both kinds of car.
-- Unwinding reverses the sale entry line by line, so E is reversed with it. Its existing limits stay.
+- Unwinding reverses the sale entry line by line, so E is reversed with it. The deposit goes back to held money awaiting its
+  own disposition, so the ledger returns to its state just after the deposit receipt, not to zero. Existing limits stay.
 - No data migration. A consigned deal refused before this change can continue once it is deployed.
 
 ## Consequences
