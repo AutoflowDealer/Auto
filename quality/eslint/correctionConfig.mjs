@@ -38,6 +38,11 @@ export const correctionConfig = [
     rules: { "autoflow/literal-mock-targets": ["error", { baselineFile: "test-utils/nonPilotCertifyingBaseline.json" }] },
   },
   {
+    files: ["convex/**/*.ts"],
+    ignores: ["convex/**/*.test.ts"],
+    rules: { "autoflow/bounded-page-options": "error" },
+  },
+  {
     // PR 924 (SCRUM-1039): scripts/receiptAuthorityStructuralRatchet.test.ts enumerates every manifest
     // entry and refuses a spread, 35 minutes into CI. Say so at edit time.
     files: ["convex/adminOrgs.ts"],

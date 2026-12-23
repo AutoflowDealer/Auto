@@ -57,6 +57,16 @@ All four custom rules live in the `autoflow` plugin (`quality/eslint/autoflowRul
 | `autoflow/no-fixed-sleep` | every source file | "`await expect(locator).toBeVisible()`, `page.waitForResponse(...)` or `expect.poll(...)`" |
 | `no-restricted-syntax` (built in) | `convex/adminOrgs.ts` | "Write each `ORGANIZATION_DELETION_STEPS` entry as a literal object" |
 
+## Added later (SCRUM-1237)
+
+| Rule | Scope | Message names the fix |
+|---|---|---|
+| `autoflow/bounded-page-options` | `convex/**/*.ts` except tests | "`boundedPageOptions(args.paginationOpts, <largest page>)`" from `convex/utils/paginationBounds` |
+
+The mistake happened twice: a query capped `numItems` and left the caller's `endCursor`, which sets how many rows one call reads (SCRUM-887: `numItems: 1` returned 120 rows; SCRUM-1181 repeated it). The helper adds `maximumRowsRead`, the server-side bound Convex documents in [`PaginationOptions`](https://docs.convex.dev/api/interfaces/server.PaginationOptions); a longer range comes back `SplitRequired`, which `usePaginatedQuery` handles. A query that filters can therefore return short pages when most rows in the range are filtered out, so pick the largest page with that in mind.
+
+The rule reads syntax, not data flow. It does not see options first copied to another name (`const options = args.paginationOpts`), options rebuilt field by field with the caller's `endCursor`, or a wrong `<largest page>`. A file on the grandfathered list is exempt as a whole, so a new paginate call in one of those files is not caught either. Large `.take(n)` or `.collect()` reads of full rows, the other half of the recorded mistake, have no rule: `n` says nothing about row size. There the instruction is to test the query at its row or byte budget.
+
 ## Grandfathered files
 
 `quality/eslint/grandfathered.json` lists the files that already broke a rule when it landed, so no existing code is flagged. It may only shrink: `quality/eslint/autoflowRules.test.ts` re-enables each rule on its listed files and fails when a file no longer breaks it. Adding an entry to get a change through is not allowed; fix the code the message names.
@@ -65,6 +75,7 @@ All four custom rules live in the `autoflow` plugin (`quality/eslint/autoflowRul
 - `no-skipped-or-focused-tests`: four Playwright specs with opt-in environment guards (`cross-screen-oracle`, `deal-scenarios`, `jev-form-explorer`, `deal-cockpit-measure`).
 - `no-fixed-sleep`: seven Playwright files and `scripts/intelligence/browserAttackSwarmHandlers.ts`.
 - `literal-mock-targets` and the deletion-manifest rule: no existing violations.
+- `bounded-page-options`: 44 files under `convex/` that forwarded the caller's options when the rule landed. `quality/eslint/grandfathered.json` names them.
 
 ## Residual gaps
 

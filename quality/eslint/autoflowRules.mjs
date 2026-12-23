@@ -171,6 +171,41 @@ const noFixedSleep = {
   },
 };
 
+const isCallerPageOptions = (node) =>
+  (node.type === "Identifier" && node.name === "paginationOpts") ||
+  (node.type === "MemberExpression" && !node.computed && node.property.name === "paginationOpts");
+
+/** `args.paginationOpts` itself, or a spread of it that sets no `maximumRowsRead` afterwards. */
+function forwardsCallerPageRange(node) {
+  if (isCallerPageOptions(node)) return true;
+  if (node.type !== "ObjectExpression") return false;
+  const spread = node.properties.findLastIndex((property) => property.type === "SpreadElement" && isCallerPageOptions(property.argument));
+  return spread >= 0 && !node.properties.slice(spread + 1).some((property) => property.type === "Property" && property.key.name === "maximumRowsRead");
+}
+
+const boundedPageOptions = {
+  meta: {
+    type: "problem",
+    docs: docs("Disallow paginating with the caller's page options: endCursor sets how much one call reads, whatever numItems says."),
+    schema: [],
+    messages: {
+      unbounded:
+        "Pass `boundedPageOptions(args.paginationOpts, <largest page>)` from convex/utils/paginationBounds to paginate(). " +
+        "The caller chooses these options, and their `endCursor` sets how many rows one call reads whatever `numItems` says (SCRUM-887, SCRUM-1181).",
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee;
+        if (callee.type !== "MemberExpression" || callee.computed || callee.property.name !== "paginate") return;
+        const options = node.arguments.at(0);
+        if (options && forwardsCallerPageRange(options)) context.report({ node: options, messageId: "unbounded" });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "autoflow", version: "1.0.0" },
   rules: {
@@ -178,5 +213,6 @@ export default {
     "literal-mock-targets": literalMockTargets,
     "no-skipped-or-focused-tests": noSkippedOrFocusedTests,
     "no-fixed-sleep": noFixedSleep,
+    "bounded-page-options": boundedPageOptions,
   },
 };

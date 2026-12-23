@@ -116,6 +116,32 @@ describe("autoflow/no-fixed-sleep", () => {
   }, TIMEOUT);
 });
 
+describe("autoflow/bounded-page-options", () => {
+  const rule = "autoflow/bounded-page-options";
+
+  test("rejects the caller's options, and a spread that caps numItems only", async () => {
+    // The second line is the SCRUM-887 mistake: numItems was capped and endCursor still set the read.
+    const code = [
+      "await q.paginate(args.paginationOpts);",
+      "await q.paginate({ ...args.paginationOpts, numItems: 100 });",
+      "await q.paginate(paginationOpts);",
+      "await q.paginate({ maximumRowsRead: 100, ...args.paginationOpts });",
+    ].join("\n");
+    const messages = await messagesFor(`${code}\n`, "convex/probe.ts", rule);
+    expect(messages).toHaveLength(code.split("\n").length);
+    expect(messages.join("\n")).toContain("boundedPageOptions(args.paginationOpts, <largest page>)");
+  }, TIMEOUT);
+
+  test("accepts bounded options, a later maximumRowsRead and server-built options", async () => {
+    const code = [
+      "await q.paginate(boundedPageOptions(args.paginationOpts, 100));",
+      "await q.paginate({ ...args.paginationOpts, numItems: 100, maximumRowsRead: 100 });",
+      "await q.paginate({ cursor: args.cursor, numItems: 100 });",
+    ].join("\n");
+    expect(await messagesFor(`${code}\n`, "convex/probe.ts", rule)).toEqual([]);
+  }, TIMEOUT);
+});
+
 describe("ORGANIZATION_DELETION_STEPS manifest", () => {
   const syntaxRule = "no-restricted-syntax";
 
