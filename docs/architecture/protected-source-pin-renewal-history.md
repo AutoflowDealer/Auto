@@ -14,6 +14,10 @@ The notes below were moved from the original pin table. They record historical s
 
 No behaviour change in `statusRefusals.ts`: variables that hold a refusal are named so, and the own-deal test is one private function, `isRefusedOwnDeal`, with the same reads. Previous postimage: 10137 bytes, sha256 8d86af7424c364db7793cd11146295611d03e669942f48fdbe09e8335eb563a8. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
 
+## SCRUM-1206 the close's first refusals moved out of the finalize command
+
+The seven checks `executeFinalizeDeal` made after its closed-deal return moved into one ordered generator, `closeWorkflowRefusals`, in `convex/domains/deal/closeRefusals.ts` (newly pinned); the order, error values and reads are unchanged. Previous postimage: finalizeDeal.ts 24082 bytes, sha256 584d9cec416607ba5ef5426c4703a98bc58856eb288ab80f7359cec2725f33ab. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 the owner's self-approval is decided once
 
 The command no longer asks `isOwnerSelfApproval` again after the approval list has passed: a salesperson the list lets through is the owner approving their own cash deal, so `approvedAsOwnerSelf` is `auth.user._id === app.salespersonId`, and the function is private to `statusRefusals.ts`. A legacy deal with no recorded mode reads its quote as often as before the move. Previous postimages: applicationStatus.ts 9855 bytes, sha256 0e3c6be9f4cba0dd622bc720b47419354b7cddebf9049faa9c198f5c2b7e00a2; statusRefusals.ts 10144 bytes, sha256 fa8560caaf1f9d5ce1029b2556744121e35fa7d563069bf881c381f67b6ff50a. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

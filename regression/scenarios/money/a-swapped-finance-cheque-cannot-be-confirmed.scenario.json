@@ -1,0 +1,161 @@
+{
+  "id": "a-swapped-finance-cheque-cannot-be-confirmed",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": null
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "DEPOSITED",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "USD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 1,
+          "currency": "JOD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_CHEQUE_BEFORE_THE_SWAP",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        },
+        "liveCheques": 0
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_CHEQUE_BEFORE_THE_SWAP",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step3.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step3.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step4.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step4.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step5.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step5.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step6.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step6.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "is refused when the cheque was swapped, or the reviewed state differs"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum520-confirm-named-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "eddbf3e8f205aafaec76d417764870fbbd5fbd5f119fd9f820f990086f3365e1"
+}

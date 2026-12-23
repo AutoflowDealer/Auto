@@ -5,8 +5,6 @@ import { mayReadFinanceEconomics } from "../../utils/financeApplicationProjectio
 import { throwAppError } from "../../utils/errors";
 import { type DepositTreatment } from "../../utils/depositHelpers";
 import { type DepositMethod } from "../../utils/depositRecording";
-import { assertNoPendingDepositRequest } from "../../utils/depositRequestGuards";
-import { assertOperatedDealMode } from "../../utils/dealModes";
 import { assertQuoteEconomicsMatchFrozen } from "../../utils/quoteEconomicsAnchor";
 import {
   assertActorMayCompleteConsignedSale,
@@ -21,7 +19,6 @@ import {
   resolveFinancedSalePlan,
   financedSaleRecognitionDate,
   closingRefusalError,
-  dealModeOf,
 } from "../../utils/financedSaleRecognition";
 import {
   DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED,
@@ -31,9 +28,9 @@ import { redactClosingReason } from "../../../lib/closingReadinessReasonCodes";
 import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import { isCashCompletion } from "../../utils/cashCompletionTerms";
 import { assertCashMovementPeriodOpen, cashSaleRecognitionDate } from "../../utils/cashSaleRecognition";
-import { liveChequesForApplication } from "../../utils/fcCheque";
 import { manualPayerOf } from "../../utils/manualFinancePayer";
-import { assertDealerEconomicsReady } from "./settlementRouting";
+import { closeWorkflowRefusals } from "./closeRefusals";
+import { throwFirstRefusal } from "./refusals";
 import { QuoteMode } from "./quoteIntake";
 import { assertRequiredApplicationDocumentsComplete } from "./statusRefusals";
 import { closingReadinessInputsOrRefusal } from "./closingReadiness";
@@ -116,47 +113,7 @@ export async function executeFinalizeDeal(
     throw new ConvexError("Application not found");
   if (app.status === "CLOSED" && app.finalizedSaleId)
     return app.finalizedSaleId;
-  if (app.status !== "APPROVED")
-    throw new ConvexError("Application must be APPROVED before finalizing");
-  // SCRUM-495: readiness mirrors this for the screen.
-  assertOperatedDealMode(
-    app.quoteModeAtSubmission ?? (await dealModeOf(ctx, app)),
-  );
-  // SCRUM-444 DA-03: a waiting deposit request would be orphaned by the
-  // deal closing. Refused up front so the message is this one, not a
-  // later readiness refusal.
-  await assertNoPendingDepositRequest(ctx, {
-    orgId: args.orgId,
-    quoteId: app.quoteId,
-    action: "finalize the deal",
-  });
-  if (!app.vehicleHandoverAt) {
-    throw new ConvexError(
-      "Register the vehicle handover to the customer before finalizing the deal.",
-    );
-  }
-  if (!app.expectedPaymentMethod || !app.expectedPaymentDate) {
-    throw new ConvexError(
-      "Register how and when the payment is expected before finalizing the deal.",
-    );
-  }
-  // SCRUM-447 D3e: a registered CHEQUE method needs exactly one LIVE
-  // finance-company cheque behind it — a retired (returned / cancelled /
-  // replaced) row does not count, and two live rows are ambiguous.
-  if (app.expectedPaymentMethod === "CHEQUE") {
-    const liveCheques = await liveChequesForApplication(ctx, args.orgId, args.applicationId);
-    if (liveCheques.length !== 1) {
-      throw new ConvexError(
-        liveCheques.length === 0
-          ? "The registered cheque is no longer live. Correct the expected payment and register the cheque again before finalizing the deal."
-          : "This deal has more than one live finance-company cheque. Resolve the duplicate before finalizing the deal.",
-      );
-    }
-  }
-  // Same guard as registerVehicleHandover: an approval cleared by a
-  // reappraisal leaves status APPROVED, so this is the only thing
-  // stopping a sale being completed on economics nothing supports.
-  assertDealerEconomicsReady(app, { phase: "FINALIZATION" });
+  await throwFirstRefusal(closeWorkflowRefusals(ctx, app));
 
   // The last step in the ordering Codex traced, and the one that creates
   // a SALE. A deal whose denomination cannot be established must not be

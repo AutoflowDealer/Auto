@@ -48,18 +48,6 @@ export function carName(car: NamedCar | null, t: Wording["t"], form: "short" | "
   return form === "full" ? `${sentence} ${car.year}` : sentence;
 }
 
-export type HeadlinePart ={ text: string; accent: boolean };
-
-/** Texts mark the coloured words with [square brackets]. */
-export function headlineParts(text: string): HeadlinePart[] {
-  return text
-    .split(/(\[[^\]]*\])/)
-    .filter(Boolean)
-    .map((part) =>
-      part.startsWith("[") ? { text: part.slice(1, -1), accent: true } : { text: part, accent: false },
-    );
-}
-
 export type MonthCount = { count: number; complete: boolean };
 
 /**

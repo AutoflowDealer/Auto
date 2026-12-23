@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import { BillShape } from "@/components/page-kit/CarShape";
+import { TodoRow } from "@/components/page-kit/TodoRow";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { Facts, Row } from "./AttentionRow";
-import { BillShape } from "./CarShape";
+import { Facts } from "./AttentionRow";
 import { showroomLinks } from "./links";
 import type { PaymentsData } from "./types";
 import { counted, type Wording } from "./wording";
@@ -47,7 +48,7 @@ export function PaymentsRow({ data, orgId, formatMoney, wording }: {
     )),
   ];
   return (
-    <Row
+    <TodoRow
       title={words(urgent)}
       detail={facts.some(Boolean) && <Facts facts={facts} wording={wording} />}
       picture={
@@ -55,7 +56,7 @@ export function PaymentsRow({ data, orgId, formatMoney, wording }: {
         urgent.count <= DRAWN_BILLS && (
           <div aria-hidden className="grid max-w-[174px] grid-cols-[repeat(auto-fill,14px)] gap-x-1.5 gap-y-[5px]">
             {Array.from({ length: urgent.count }, (_, index) => (
-              <BillShape key={index} late={urgent.family === "ShowLate"} />
+              <BillShape key={index} tone={urgent.family === "ShowLate" ? "accent" : "amber"} />
             ))}
           </div>
         )

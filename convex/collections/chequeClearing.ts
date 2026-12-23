@@ -29,7 +29,7 @@ export async function clearChequeHandler(
     idempotencyKey: string;
   } & ReviewedState,
 ) {
-  const { user, membership } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  const { user, membership, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   // SCRUM-571 R3 (D-20): clearing a sale-linked customer cheque would post a
   // receipt against sale lineage. Refused BEFORE the idempotency wrapper so a
   // stored replay is refused too. A missing/foreign cheque falls through to the
@@ -63,7 +63,7 @@ export async function clearChequeHandler(
         chequeId: args.chequeId,
         clearedAt: args.clearedAt ?? null,
         bankAccountId: args.bankAccountId,
-        ...reviewedFingerprint(args),
+        ...reviewedFingerprint(args, role),
       }),
     },
     async () => {
@@ -80,7 +80,7 @@ export async function clearChequeHandler(
       if (!existingCheque || existingCheque.orgId !== args.orgId || existingCheque.isDeleted) {
         throw new ConvexError("Cheque not found.");
       }
-      assertChequeAsReviewed(existingCheque, args);
+      assertChequeAsReviewed(existingCheque, args, role);
       // SCRUM-447 D9: keyed on FC LINEAGE, not on applicationId presence. A
       // cheque whose applicationId was cleared by the pre-447 replaceCheque, or
       // that carries only originApplicationId / drawerType, is still the
