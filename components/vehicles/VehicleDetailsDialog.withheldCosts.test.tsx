@@ -51,7 +51,7 @@ const VEHICLE = {
 };
 
 function renderDialog() {
-  render(<VehicleDetailsDialog open onOpenChange={() => undefined} vehicle={VEHICLE as never} />);
+  render(<VehicleDetailsDialog open onOpenChange={() => undefined} vehicle={VEHICLE as never} canViewPurchasePrice={state.withCosts} />);
 }
 
 function workOrderRow(): HTMLButtonElement {

@@ -152,7 +152,9 @@ test("a completed work order linked to its expense is served as the work order l
   expect(expense).not.toHaveProperty("amount");
 
   const sales = await s.members.get("SALES")!.query(api.vehicles.getRelations, { orgId: s.orgId, vehicleId: s.vehicleId });
-  expect(sales.workOrders.find((candidate) => candidate.title === "Gearbox")).not.toHaveProperty("totalCost");
+  const salesRow = sales.workOrders.find((candidate) => candidate.title === "Gearbox");
+  expect(salesRow).toBeDefined();
+  expect(salesRow).not.toHaveProperty("totalCost");
 });
 
 test("vehicle details of one organization are not served to a member of another", async () => {
