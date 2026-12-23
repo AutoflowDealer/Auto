@@ -201,6 +201,16 @@ test("the browser tests find one lead by the name of its customer", () => {
   expect(list.getByRole("link", { name: "Basel" }).getAttribute("href")).toBe("/org1/leads/Basel");
 });
 
+test("a link used while a form is open keeps the form as typed and says why no other opened", () => {
+  const view = render(page());
+  press("Add a lead");
+  fireEvent.change(dialog().getByRole("textbox", { name: /Note/ }), { target: { value: "Wants a red one" } });
+  state.address = "customerId=k1";
+  view.rerender(page());
+  expect(dialog().getByRole("textbox", { name: /Note/ })).toHaveProperty("value", "Wants a red one");
+  expect(dialog().queryByText("Dana Omar")).toBeNull();
+  expect(state.said).toEqual([expect.stringMatching(/use the link again/)]);
+});
 test("the same link opens the form when the page is already open, once each time", () => {
   const view = render(page());
   expect(screen.queryByRole("dialog")).toBeNull();

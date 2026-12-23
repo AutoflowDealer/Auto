@@ -158,6 +158,10 @@ const leadDeskMessages = defineBilingualMessages({
   ProspectUseThem: ["It is them", "هو نفسه"],
   ProspectAlreadyOpen: ["This customer is already on the list.", "هالعميل موجود بالقائمة."],
   ProspectOpenThat: ["Open that lead", "افتح صفحته"],
+  ProspectLinkHeld: [
+    "The form you have open was kept. Finish or close it, then use the link again.",
+    "خلّينا الفورم المفتوح قدامك. خلّصه أو سكّره، وبعدين ارجع اكبس على الرابط.",
+  ],
   ProspectWhichCar: ["Which car", "أي سيارة"],
   ProspectSource: ["How they reached us", "كيف وصلنا"],
   ProspectSeller: ["Salesperson", "البائع"],

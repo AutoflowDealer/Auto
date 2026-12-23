@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePaginatedQuery } from "convex/react";
+import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useHighlightRow } from "@/hooks/useHighlightRow";
@@ -118,13 +119,21 @@ export function useLeadQueue(page: LeadPage) {
   const [dialog, setDialog] = useState<OpenLeadDialog | null>(null);
   // Followed as it changes, so that a link used while this page is open opens the form too.
   const [asked, setAsked] = useState<string | null>(null);
+  // A link never takes an open form away, and never puts a second customer into it.
+  const [held, setHeld] = useState<string | null>(null);
   if (asked !== forCustomer) {
     setAsked(forCustomer);
-    if (forCustomer && access.create) setDialog({ kind: "add", customerId: forCustomer });
+    const wanted = access.create ? forCustomer : null;
+    const already = dialog?.kind === "add" && dialog.customerId === wanted;
+    setHeld(dialog && !already ? wanted : null);
+    if (wanted && !dialog) setDialog({ kind: "add", customerId: wanted });
   }
   useEffect(() => {
     if (forCustomer) router.replace(`/${orgId}/leads`, { scroll: false });
   }, [forCustomer, orgId, router]);
+  useEffect(() => {
+    if (held) toast.warning(t("ProspectLinkHeld"));
+  }, [held, t]);
 
   const highlighted = useHighlightRow({ rows: loaded, getId: ({ id }) => id, pagination: { status, loadMore, batchSize: PAGE_SIZE } });
   const allWaitsRead = waitsAreWhole(dataOf(reads.waiting));
