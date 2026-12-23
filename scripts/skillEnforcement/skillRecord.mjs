@@ -202,25 +202,33 @@ function linkedTo(records, start) {
   return start.typed ? records.slice(at + 1, at + 3) : records.filter((r) => r.sourceToolUseID === start.id);
 }
 
-/** The source that the start itself loaded, or undefined. */
-const loadedSourceOf = (records, start) =>
-  linkedTo(records, start).filter((r) => r.type === "user").map((r) => parseSource(r.message?.content)).find(Boolean);
+/** The source that the start itself loaded, with the record that carries it, or undefined. */
+const loadOf = (records, start) =>
+  linkedTo(records, start).filter((r) => r.type === "user")
+    .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
+
+/** True for a typed command, and for a Skill call that has a result without an error. */
+function succeeded(start, results) {
+  const result = results.get(start.id);
+  return start.typed || Boolean(result && !result.block.is_error);
+}
 
 /**
  * The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it.
- * A newer load of that skill replaces the list. Otherwise it stops unless the list has one text for the skill.
- * A text that names no directory must be the built-in's.
+ * The last newer text of that skill replaces the list, and it stops when that text's call failed or has no result.
+ * Without a newer text it stops unless the list has one text for the skill. A text that names no directory must be the built-in's.
  */
-function heldSourceOf(records, start) {
+function heldSourceOf(records, start, results) {
   const name = normSkill(start.name);
   const before = records.slice(0, records.indexOf(start.record));
   const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
   if (at < 0) throw unknown("user sourceToolUseID");
   const newer = before.slice(at + 1);
-  const reloaded = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
-    .sort((a, b) => newer.indexOf(b.record) - newer.indexOf(a.record))
-    .map((s) => loadedSourceOf(newer, s)).find(Boolean);
-  if (reloaded) return reloaded;
+  const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
+    .map((s) => loadOf(newer, s)).filter(Boolean)
+    .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
+  if (last && !succeeded(last.start, results)) throw unknown("user sourceToolUseID");
+  if (last) return last.source;
   const listed = before[at].attachment.skills;
   const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
   const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
@@ -229,11 +237,11 @@ function heldSourceOf(records, start) {
 }
 
 /** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
-function sourceOf(records, start) {
-  const loaded = loadedSourceOf(records, start);
+function sourceOf(records, start, results) {
+  const loaded = loadOf(records, start)?.source;
   if (loaded || start.typed) return loaded;
   const repeated = linkedTo(records, start).some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
-  return repeated ? heldSourceOf(records, start) : undefined;
+  return repeated ? heldSourceOf(records, start, results) : undefined;
 }
 
 /** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
@@ -251,11 +259,8 @@ function runOf(start, context) {
   const name = normSkill(start.name).split(":").pop();
   const isSimplify = normSkill(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
-  if (!start.typed) {
-    const result = results.get(start.id);
-    if (!result || result.block.is_error) return null;
-  }
-  const source = sourceOf(records, start);
+  if (!succeeded(start, results)) return null;
+  const source = sourceOf(records, start, results);
   if (isSimplify) {
     // A copy of /simplify loads a source record; the built-in loads none.
     if (source) return null;

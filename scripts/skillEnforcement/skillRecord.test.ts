@@ -154,6 +154,24 @@ describe("buildRecord", () => {
     expect(again(heldSkill("tdd"), typed(same), called("# Changed"))).toEqual([]);
     expect(again(heldSkill("tdd"), called("# Changed"), typed(same))).toEqual(["tdd"]);
   });
+  test("a repeated call is refused when the newer text came from a call that failed or has no result", () => {
+    const [call, result, text] = skillRun("tdd", "c1").split("\n");
+    const [, failed] = skillRun("tdd", "c1", undefined, { isError: true }).split("\n");
+    expect(names(join(heldSkill("tdd"), call, result, text, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
+    for (const load of [join(call, failed, text), join(call, text)]) {
+      expect(() => build(join(heldSkill("tdd"), load, reloadedRun("tdd", "c2")))).toThrow(/sourceToolUseID/);
+    }
+    expect(names(join(heldSkill("tdd"), call, failed, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
+  });
+  test("of two newer loads, the one whose text arrived last decides", () => {
+    const [callA, resultA, changed] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
+    const [callB, resultB, same] = skillRun("tdd", "c2").split("\n");
+    const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
+    const again = (...texts: string[]) =>
+      names(join(heldSkill("tdd"), callA, callB, resultA, resultB, ...texts, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
+    expect(again(same, changed)).toEqual([]);
+    expect(again(changed, same)).toEqual(["tdd"]);
+  });
   test("a load of another skill with the same short name does not replace the reminder", () => {
     const other = skillRun("tdd", "c1", undefined, { name: "other:tdd", body: "# Changed" });
     expect(names(join(heldSkill("tdd"), other, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
