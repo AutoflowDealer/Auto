@@ -968,6 +968,7 @@
         "components/suppliers/management/SupplierBalancesScreen.tsx",
         "components/suppliers/management/SupplierStatementMoney.tsx",
         "components/suppliers/management/shared.tsx",
+        "components/suppliers/useSupplierCreateFlow.ts",
         "convex/memberships.ts",
         "convex/organizations.ts",
         "convex/subscriptions.ts",
@@ -1178,6 +1179,504 @@
           "gap": "no browser interaction scenario tests this screen"
         }
       ]
+    },
+    {
+      "id": "messages",
+      "route": "/[orgId]/messages",
+      "pageFile": "app/(dashboard)/[orgId]/messages/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/messages/page.tsx",
+        "components/messages/ConversationList.tsx",
+        "components/messages/MessagesPageClient.tsx",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "components/leads/leadDates.ts",
+        "convex/directMessages.ts",
+        "convex/users.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "notification",
+          "from": "convex/directMessages.ts",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "Send and read messages between staff",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/messages/InboxCommands.test.tsx",
+          "testName": "starts the chosen %s with selected recipients only"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens a conversation or sends a message"
+        }
+      ]
+    },
+    {
+      "id": "notifications",
+      "route": "/[orgId]/notifications",
+      "pageFile": "app/(dashboard)/[orgId]/notifications/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/notifications/page.tsx",
+        "components/notifications/**",
+        "convex/notificationPreferences.ts",
+        "convex/notifications.ts",
+        "convex/organizations.ts",
+        "convex/pushSubscriptions.ts",
+        "convex/users.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Notifications"
+        },
+        {
+          "kind": "link",
+          "from": "components/layout/NotificationsBell.tsx",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "Read and archive notifications and choose which ones to receive",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/scenarios/cross-screen-oracle.spec.ts",
+          "testName": "the same fact shown on several screens agrees"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no scenario marks, archives or opens a notification, or changes a preference"
+        }
+      ]
+    },
+    {
+      "id": "sales-list",
+      "route": "/[orgId]/sales/sales",
+      "pageFile": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/sales/sales/**",
+        "components/sales/**",
+        "convex/approvals.ts",
+        "convex/customers.ts",
+        "convex/documents.ts",
+        "convex/finance.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomerStatuses.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/quotes.ts",
+        "convex/sales.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/applications/cockpit/SaleDealCockpit.tsx",
+          "note": "OpenSalesPageAction"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:sales"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Review sales and quotes and create a quote",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/sales/SalesListAuthority.test.tsx",
+          "testName": "%s can read sales without mounting a closed quote's protected subscriptions"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "sales quote picker respects audited role and tenant choice authority"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario saves a quote or sale, or edits or voids one, on this screen"
+        }
+      ]
+    },
+    {
+      "id": "social-inbox",
+      "route": "/[orgId]/social-inbox",
+      "pageFile": "app/(dashboard)/[orgId]/social-inbox/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/social-inbox/page.tsx",
+        "components/social-inbox/**",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "components/leads/LeadFilters.tsx",
+        "components/leads/LeadStage.tsx",
+        "components/leads/ReplyDestination.tsx",
+        "components/leads/SocialConversationDialog.tsx",
+        "components/leads/SocialDmReplyBar.tsx",
+        "components/leads/SocialFbThread.tsx",
+        "components/leads/SocialVehicleLinker.tsx",
+        "components/leads/leadDates.ts",
+        "components/leads/leadDisplay.ts",
+        "components/leads/useLeadQueue.ts",
+        "components/leads/useStageChange.ts",
+        "convex/aiDrafts.ts",
+        "convex/facebookEngagement.ts",
+        "convex/instagramEngagement.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/socialInbox.ts",
+        "convex/socialInboxBackfill.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "NavSocialInbox"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:leads"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ],
+        "denied": [
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Answer social messages and comments and move their leads forward",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/messages/InboxCommands.test.tsx",
+          "testName": "offers a role without approve:requests no resync control and makes no call"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/messages/InboxCommands.test.tsx",
+          "testName": "shows a manager the resync menu and runs each repair with the exact args"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens a conversation, replies or links a vehicle"
+        }
+      ]
+    },
+    {
+      "id": "sourcing",
+      "route": "/[orgId]/sourcing",
+      "pageFile": "app/(dashboard)/[orgId]/sourcing/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/sourcing/page.tsx",
+        "app/(dashboard)/[orgId]/sourcing/client.tsx",
+        "components/sourcing/**",
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/sourcingPayables.ts",
+        "convex/supplierCostRecoveries.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "NavSourcing"
+        },
+        {
+          "kind": "link",
+          "from": "components/applications/cockpit/SaleDealCockpit.tsx",
+          "note": "supplier settlement"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:finance"
+        ],
+        "allowed": [
+          "OWNER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Settle what the dealership owes for sourced vehicles",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/sourcing/SourcingPageAuthority.test.tsx",
+          "testName": "%s sees a calm sourcing refusal before protected subscriptions mount"
+        },
+        {
+          "covers": "access",
+          "file": "app/(dashboard)/[orgId]/sourcing/client.cost.test.tsx",
+          "testName": "finance without cost-price access: a truthful note in %s and no query is sent"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/supplier-identity.spec.ts",
+          "testName": "supplier identity survives opening, consignment and payable payment in en"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/supplier-identity.spec.ts",
+          "testName": "supplier identity survives opening, consignment and payable payment in ar"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario records or changes a supplier cost recovery"
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "route": "/[orgId]/tasks",
+      "pageFile": "app/(dashboard)/[orgId]/tasks/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/tasks/page.tsx",
+        "components/tasks/**",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "components/accounting/ReceiptBankSelect.tsx",
+        "components/customers/CustomerActivityTimeline.tsx",
+        "components/customers/CustomerDepositsSection.tsx",
+        "components/customers/CustomerDetailsDialog.tsx",
+        "components/customers/CustomerFinancialsTab.tsx",
+        "components/customers/CustomerQuoteCard.tsx",
+        "components/customers/GuarantorDialog.tsx",
+        "components/customers/OpeningDepositRefundDialog.tsx",
+        "components/customers/customerDepositsPresentation.ts",
+        "components/customers/customerQuotePresentation.ts",
+        "components/sales/QuotePrintTemplate.tsx",
+        "components/sales/wizard/types.ts",
+        "components/sales/wizard/components/DepositAllocationPanel.tsx",
+        "convex/applications.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/guarantors.ts",
+        "convex/memberships.ts",
+        "convex/openingDepositRefunds.ts",
+        "convex/openingRefundCustody.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/sales.ts",
+        "convex/tasks.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Tasks"
+        },
+        {
+          "kind": "notification",
+          "from": "convex/tasks.ts",
+          "note": ""
+        },
+        {
+          "kind": "notification",
+          "from": "convex/crons.ts",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:tasks"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES"
+        ],
+        "denied": [
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Work through follow-up tasks",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/tasks/TaskDialog.test.tsx",
+          "testName": "an edit of the title sends no priority, even after someone else changed it"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no named browser test creates, completes or deletes a task, or opens the customer from one (the form explorer may create one)"
+        }
+      ]
+    },
+    {
+      "id": "marketplace-requests",
+      "route": "/[orgId]/marketplace/requests",
+      "pageFile": "app/(dashboard)/[orgId]/marketplace/requests/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/marketplace/requests/**",
+        "convex/marketplaceResponses.ts",
+        "convex/marketplaceTradeIns.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "MarketplaceRequests"
+        }
+      ],
+      "access": {
+        "all": [
+          "marketplace:respond"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES"
+        ],
+        "denied": [
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Reply to buyer car requests and trade-in offers",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/auth/MarketplaceResponseAuthority.test.tsx",
+          "testName": "a marketplace responder without inventory visibility can send a non-vehicle reply"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario sends a reply or answers a trade-in; offer prices are tested in the backend only"
+        }
+      ]
     }
   ],
   "pending": [
@@ -1185,12 +1684,8 @@
     "app/(dashboard)/[orgId]/applications/page.tsx",
     "app/(dashboard)/[orgId]/dashboard/page.tsx",
     "app/(dashboard)/[orgId]/leads/[leadId]/page.tsx",
-    "app/(dashboard)/[orgId]/marketplace/requests/page.tsx",
-    "app/(dashboard)/[orgId]/messages/page.tsx",
-    "app/(dashboard)/[orgId]/notifications/page.tsx",
     "app/(dashboard)/[orgId]/sales/[saleId]/deal/page.tsx",
     "app/(dashboard)/[orgId]/sales/[saleId]/print/page.tsx",
-    "app/(dashboard)/[orgId]/sales/sales/page.tsx",
     "app/(dashboard)/[orgId]/settings/billing/page.tsx",
     "app/(dashboard)/[orgId]/settings/branches/page.tsx",
     "app/(dashboard)/[orgId]/settings/custom-fields/page.tsx",
@@ -1202,10 +1697,7 @@
     "app/(dashboard)/[orgId]/settings/pipeline/page.tsx",
     "app/(dashboard)/[orgId]/settings/valuation-companies/page.tsx",
     "app/(dashboard)/[orgId]/settings/website/page.tsx",
-    "app/(dashboard)/[orgId]/social-inbox/page.tsx",
-    "app/(dashboard)/[orgId]/sourcing/page.tsx",
     "app/(dashboard)/[orgId]/suppliers/[supplierId]/page.tsx",
-    "app/(dashboard)/[orgId]/tasks/page.tsx",
     "app/(dashboard)/[orgId]/team/page.tsx",
     "app/(dashboard)/dashboard/page.tsx",
     "app/accept-invite/page.tsx",
