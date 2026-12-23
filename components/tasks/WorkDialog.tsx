@@ -3,11 +3,9 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { mainButton, outlineButton, pageColours } from "@/components/page-kit/styles";
+import { useReturnFocus } from "@/components/page-kit/useReturnFocus";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
-
-/** Where the keyboard goes when the row that opened a dialog has left the list. */
-export const LIST_HEADING_ID = "work-list";
 
 /**
  * The page's dialog: a question, what it is about, its fields and one main button.
@@ -32,7 +30,7 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState(0);
   const content = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const returnFocus = useReturnFocus();
   const described = Boolean(about || note);
 
   async function submit(event: FormEvent) {
@@ -56,14 +54,7 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
             ref={content}
             dir={isRtl ? "rtl" : "ltr"}
             {...(described ? {} : { "aria-describedby": undefined })}
-            onOpenAutoFocus={() => {
-              opener.current = document.activeElement as HTMLElement;
-            }}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              const back = opener.current?.isConnected ? opener.current : document.getElementById(LIST_HEADING_ID);
-              back?.focus();
-            }}
+            {...returnFocus}
             className={cn(
               pageColours,
               "relative w-full max-w-xl rounded-[18px] bg-(--show-page) p-5 text-base font-medium leading-[1.6] [overflow-wrap:anywhere] sm:rounded-[22px] sm:p-7",

@@ -31,6 +31,7 @@ import { SelectedOpeningDepositRefund } from "@/components/customers/OpeningDepo
 import { CustomerQuoteCard } from "@/components/customers/CustomerQuoteCard";
 import { QuoteDepositManager } from "@/components/deposits/QuoteDepositManager";
 import { QuotePrintTemplate } from "@/components/sales/QuotePrintTemplate";
+import { useReturnFocus } from "@/components/page-kit/useReturnFocus";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { toast } from "@/components/ui/sonner";
 import { downloadElementAsPdf } from "@/lib/htmlToPdf";
@@ -80,6 +81,7 @@ export function CustomerDetailsDialog({
   );
   const [printingQuoteId, setPrintingQuoteId] = useState<Id<"quotes"> | null>(null);
   const [refundDepositId, setRefundDepositId] = useState<string | null>(null);
+  const returnFocus = useReturnFocus();
 
   const orgSettings = useOrgSettings();
   const logoUrl = useQuery(
@@ -203,8 +205,8 @@ export function CustomerDetailsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={taskContext
-        ? "flex max-h-[92dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-0 overflow-y-auto rounded-2xl bg-card p-0 [overflow-wrap:anywhere] sm:rounded-2xl [&_[role=tab]]:px-3"
+      <DialogContent {...(taskContext && { ...returnFocus, tall: true, closeLabel: t("Close") })} className={taskContext
+        ? "flex max-w-3xl flex-col gap-0 rounded-2xl bg-card p-0 [overflow-wrap:anywhere] sm:rounded-2xl [&_[role=tab]]:px-3"
         : "max-w-4xl max-h-[90vh] flex flex-col p-0"}>
         <div className={taskContext ? "shrink-0 bg-indigo-500/5 p-4 sm:p-5" : "p-6 pb-2 shrink-0"}>
           <DialogHeader className={taskContext ? "pe-6 text-start sm:text-start" : undefined}>
@@ -231,9 +233,9 @@ export function CustomerDetailsDialog({
         ) : customer === null ? (
           <div className="py-8 text-center text-muted-foreground p-6">{t("NoCustomers")}</div>
         ) : (
-          <Tabs defaultValue="activity" className={taskContext ? "flex min-h-52 flex-1 flex-col" : "flex-1 flex flex-col min-h-0"}>
-            <div className={taskContext ? "shrink-0 overflow-x-auto border-b px-2" : "px-6 border-b overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0"}>
-              <TabsList className="bg-transparent h-12 p-0 -mb-px flex w-max min-w-full justify-start">
+          <Tabs defaultValue="activity" className={taskContext ? "min-h-52" : "flex-1 flex flex-col min-h-0"}>
+            <div className={taskContext ? "border-b px-2" : "px-6 border-b overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0"}>
+              <TabsList className={taskContext ? "flex h-auto flex-wrap justify-start bg-transparent p-0" : "bg-transparent h-12 p-0 -mb-px flex w-max min-w-full justify-start"}>
                 <TabsTrigger
                   value="activity"
                   className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none h-12 px-6"
@@ -259,7 +261,7 @@ export function CustomerDetailsDialog({
               </TabsList>
             </div>
 
-            <div className={taskContext ? "min-h-0 flex-1 overflow-y-auto p-4 sm:p-5" : "flex-1 overflow-y-auto min-h-0 p-6"}>
+            <div className={taskContext ? "p-4 sm:p-5" : "flex-1 overflow-y-auto min-h-0 p-6"}>
               <TabsContent value="activity" className="m-0 focus-visible:outline-none space-y-5">
                 <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div><p className="text-xs text-muted-foreground">{t("Phone")}</p><p className="text-sm font-medium"><bdi dir="ltr">{customer.phone || "—"}</bdi></p></div>

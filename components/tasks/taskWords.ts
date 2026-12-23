@@ -1,12 +1,16 @@
 import { counted, weekday, type Wording } from "@/components/dashboard/showroom/wording";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { wallTimeOf, type DueSummary, type Task } from "./taskDays";
+import { wallTimeOf, type DueSummary, type Task, type WallTime } from "./taskDays";
 
-/** Everything a part needs to say something: the words, the dealership's clock, and which day it is there. */
-export type Said = Wording & Readonly<{ timeZone: string; today: number }>;
+/**
+ * Everything a part needs to say something: the words, the dealership's clock, and which day it is there.
+ * The server says the time zone. Until it has, days and times are left out rather than guessed.
+ */
+export type Said = Wording & Readonly<{ timeZone: string | null; today: number }>;
 
-/** "22 December", with the year when it is not this one. */
+/** "22 December", with the year when it is not this one. Empty while the clock is not known. */
 export function dayText({ locale, timeZone, today }: Said, at: number): string {
+  if (!timeZone) return "";
   const sameYear = wallTimeOf(at, timeZone).date.slice(0, 4) === wallTimeOf(today, timeZone).date.slice(0, 4);
   return new Intl.DateTimeFormat(locale === "ar" ? "ar-u-nu-latn" : "en-GB", {
     day: "numeric",
@@ -16,7 +20,11 @@ export function dayText({ locale, timeZone, today }: Said, at: number): string {
   }).format(at);
 }
 
-export const timeText = ({ timeZone }: Said, at: number) => wallTimeOf(at, timeZone).time;
+export const timeText = ({ timeZone }: Said, at: number) => (timeZone ? wallTimeOf(at, timeZone).time : "");
+
+/** What is wrong with a day and a time typed into a form that did not give a moment. */
+export const whenProblem = ({ t }: Pick<Said, "t">, { date, time }: WallTime) =>
+  t(date && time ? "WorkTimeSkipped" : "WorkNeedWhen");
 
 type Bucket = { count: number; capped: boolean };
 
@@ -30,13 +38,24 @@ export type Scope = "mine" | "team";
 export type Headline = {
   turn: string;
   calm: boolean;
+  /** There is no open task at all. */
+  none?: boolean;
   /** For StatusPanel: `sentence` with its marks, and what goes into it. */
   sentence: string;
   values: Record<string, string>;
 };
 
-/** What is needed now and from whom. `first` is the earliest open task, once the list has arrived. */
-export function headline(said: Said, scope: Scope, { late, days }: DueSummary, first: Task | undefined): Headline {
+/**
+ * What is needed now and from whom. `first` is the earliest open task among the pages read so far.
+ * That there are none is said only when every page was read and the counts agree.
+ */
+export function headline(
+  said: Said,
+  scope: Scope,
+  { timeZone, late, days, later }: DueSummary,
+  first: Task | undefined,
+  allRead: boolean,
+): Headline {
   const { t } = said;
   const whose = scope === "mine" ? "Mine" : "Team";
   const [today, ...ahead] = days;
@@ -58,11 +77,14 @@ export function headline(said: Said, scope: Scope, { late, days }: DueSummary, f
     next === 0
       ? t("WorkTomorrowIn")
       : next > 0
-        ? interpolate(t("WorkOnDay"), { day: weekday(said.locale, ahead[next].start, said.timeZone) })
+        ? interpolate(t("WorkOnDay"), { day: weekday(said.locale, ahead[next].start, timeZone) })
         : first && interpolate(t("WorkOnDay"), { day: dayText(said, first.dueDate) });
-  return when
-    ? { turn, calm: true, sentence: t(`WorkHead${whose}Next`), values: { when } }
-    : { turn, calm: true, sentence: t(`WorkHead${whose}None`), values: {} };
+  if (when) return { turn, calm: true, sentence: t(`WorkHead${whose}Next`), values: { when } };
+  if (later.count > 0)
+    return { turn, calm: true, sentence: t(`WorkHead${whose}Later`), values: { later: tasksText(said, "WorkTasks", later) } };
+  return allRead
+    ? { turn, calm: true, none: true, sentence: t(`WorkHead${whose}None`), values: {} }
+    : { turn, calm: true, sentence: t(`WorkHead${whose}Clear`), values: {} };
 }
 
 /** The server's log lines (convex/tasks.ts) that say more than who did it and when. */
@@ -70,6 +92,7 @@ const LOG_DETAILS: Record<string, string> = {
   "Reassigned the task": "WorkLogReassigned",
   "Changed title": "WorkLogTitle",
   "Updated description": "WorkLogDescription",
+  "Changed priority": "WorkLogPriority",
   "Linked customer": "WorkLogCustomerLinked",
   "Removed customer link": "WorkLogCustomerRemoved",
   "Linked vehicle": "WorkLogVehicleLinked",

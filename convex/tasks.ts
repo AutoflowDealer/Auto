@@ -7,7 +7,7 @@ import { requireTenantAuth, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyUser, getActorName } from "./utils/notifications";
 import { getOrgTimeZone } from "./utils/orgBusinessDay";
-import { dayStarts, describeTasks, takeLive, taskRow } from "./utils/taskRows";
+import { countOpenDue, dayStarts, describeTasks, newestClosed, taskRow } from "./utils/taskRows";
 
 async function requireTaskAssignee(
   ctx: MutationCtx,
@@ -115,7 +115,9 @@ export const list = query({
       .filter((q) => q.neq(q.field("isDeleted"), true))
       .paginate(args.paginationOpts);
 
-    return { ...pageResult, page: await describeTasks(ctx, orgId, role, pageResult.page) };
+    // Today's screen shows no car or lead, so the list without byDue does not read them.
+    const page = await describeTasks(ctx, orgId, role, pageResult.page, args.byDue === true);
+    return { ...pageResult, page };
   },
 });
 
@@ -139,34 +141,25 @@ export const dueSummary = query({
     days: v.array(v.object({ start: v.number(), ...bucketCount })),
     later: v.object(bucketCount),
     laterStart: v.number(),
+    timeZone: v.string(),
   }),
   handler: async (ctx, args) => {
     try {
       await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
       const { orgId, assignedTo } = args;
-      const startOf = dayStarts(await getOrgTimeZone(ctx, orgId), args.asOf);
+      const timeZone = await getOrgTimeZone(ctx, orgId);
+      const startOf = dayStarts(timeZone, args.asOf);
       const starts = [0, 1, 2, 3, 4, 5, 6, 7].map(startOf);
-
-      const count = async (from: number, before?: number) => {
-        const range = assignedTo
-          ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", (q) => {
-              const due = q.eq("orgId", orgId).eq("assignedTo", assignedTo).eq("status", "PENDING").gte("dueDate", from);
-              return before === undefined ? due : due.lt("dueDate", before);
-            })
-          : ctx.db.query("tasks").withIndex("by_org_status_due", (q) => {
-              const due = q.eq("orgId", orgId).eq("status", "PENDING").gte("dueDate", from);
-              return before === undefined ? due : due.lt("dueDate", before);
-            });
-        const live = await takeLive(range, COUNT_LIMIT + 1);
-        return { count: Math.min(live.length, COUNT_LIMIT), capped: live.length > COUNT_LIMIT };
-      };
+      const count = (from: number, before?: number) =>
+        countOpenDue(ctx, orgId, assignedTo, COUNT_LIMIT, from, before);
 
       const [late, later, ...days] = await Promise.all([
         count(Number.MIN_SAFE_INTEGER, starts[0]),
         count(starts[7]),
         ...starts.slice(0, 7).map((start, i) => count(start, starts[i + 1])),
       ]);
-      return { late, days: days.map((day, i) => ({ start: starts[i], ...day })), later, laterStart: starts[7] };
+      const dated = days.map((day, i) => ({ start: starts[i], ...day }));
+      return { late, days: dated, later, laterStart: starts[7], timeZone };
     } catch (error) {
       failGenerically("tasks.dueSummary", error);
     }
@@ -182,27 +175,19 @@ export const finished = query({
     assignedTo: v.optional(v.id("users")),
     asOf: v.number(),
   },
-  returns: v.object({ rows: v.array(taskRow), capped: v.boolean() }),
+  returns: v.object({ rows: v.array(taskRow), capped: v.boolean(), timeZone: v.string() }),
   handler: async (ctx, args) => {
     try {
       const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
-      const startOf = dayStarts(await getOrgTimeZone(ctx, args.orgId), args.asOf);
-      const since = startOf(-6);
-      const before = startOf(1);
-
       const { orgId, assignedTo } = args;
-      const range = assignedTo
-        ? ctx.db.query("tasks").withIndex("by_org_assignedTo_closedAt", (q) =>
-            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since).lt("closedAt", before)
-          )
-        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) =>
-            q.eq("orgId", orgId).gte("closedAt", since).lt("closedAt", before)
-          );
-      const live = await takeLive(range.order("desc"), FINISHED_LIMIT + 1);
+      const timeZone = await getOrgTimeZone(ctx, orgId);
+      const startOf = dayStarts(timeZone, args.asOf);
+      const live = await newestClosed(ctx, orgId, assignedTo, startOf(-6), startOf(1), FINISHED_LIMIT + 1);
 
       return {
-        rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT)),
+        rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT), true),
         capped: live.length > FINISHED_LIMIT,
+        timeZone,
       };
     } catch (error) {
       failGenerically("tasks.finished", error);
@@ -348,6 +333,10 @@ export const update = mutation({
     }
     if (args.statusNote !== undefined) {
       patch.statusNote = args.statusNote;
+    }
+    if (args.priority !== undefined && args.priority !== task.priority) {
+      patch.priority = args.priority;
+      changes.push("Changed priority.");
     }
     if (args.communicationMethod !== undefined && args.communicationMethod !== task.communicationMethod) {
       patch.communicationMethod = args.communicationMethod;

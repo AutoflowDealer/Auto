@@ -3,6 +3,7 @@ import { useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { toast } from "@/components/ui/sonner";
 import { outlineButton } from "@/components/page-kit/styles";
+import { LastNote } from "./TaskList";
 import type { Task } from "./taskDays";
 import { dayText, timeText, type Said } from "./taskWords";
 
@@ -72,6 +73,7 @@ export function PrintTasks({ tasks, heading, partial, said }: Readonly<{
                       <bdi>{task.description}</bdi>
                     </p>
                   )}
+                  {task.statusNote && <LastNote note={task.statusNote} t={t} />}
                 </li>
               ))}
             </ol>

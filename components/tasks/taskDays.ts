@@ -1,6 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 
 export type Task = FunctionReturnType<typeof api.tasks.list>["page"][number];
 export type DueSummary = FunctionReturnType<typeof api.tasks.dueSummary>;
@@ -28,18 +27,27 @@ export function wallTimeOf(at: number, timeZone: string): WallTime {
   return { date: `${part.year}-${part.month}-${part.day}`, time: `${part.hour}:${part.minute}` };
 }
 
-/** The moment the dealership's clock shows this, or null when it is not a date and a time. */
-export function instantOf({ date, time }: WallTime, timeZone: string): number | null {
-  if (!/^\d{4}-\d\d-\d\d$/.test(date) || !/^\d\d:\d\d$/.test(time)) return null;
+/** The moment the dealership's clock shows this. A time that a clock change skips becomes as much later as the clock moved. */
+export function firstInstantOf({ date, time }: WallTime, timeZone: string): number {
   const wall = Date.parse(`${date}T${time}:00Z`);
-  if (Number.isNaN(wall)) return null;
   const offsetAt = (at: number) => {
     const shown = wallTimeOf(at, timeZone);
     return Date.parse(`${shown.date}T${shown.time}:00Z`) - Math.floor(at / 60_000) * 60_000;
   };
-  // The offset at the first guess may be from the other side of a clock change, so it is read again there.
-  const guess = wall - offsetAt(wall);
-  return wall - offsetAt(guess);
+  // Offsets a day before and after are the two that can apply around a clock change.
+  const day = 24 * 60 * 60_000;
+  const [before, after] = [wall - offsetAt(wall - day), wall - offsetAt(wall + day)];
+  const shows = (at: number) => wallTimeOf(at, timeZone).date === date && wallTimeOf(at, timeZone).time === time;
+  return shows(before) || !shows(after) ? before : after;
+}
+
+/** The moment typed into a form, or null when it is not a date and a time that the dealership's clock ever shows. */
+export function instantOf(typed: WallTime, timeZone: string): number | null {
+  if (!/^\d{4}-\d\d-\d\d$/.test(typed.date) || !/^\d\d:\d\d$/.test(typed.time)) return null;
+  if (Number.isNaN(Date.parse(`${typed.date}T${typed.time}:00Z`))) return null;
+  const at = firstInstantOf(typed, timeZone);
+  const shown = wallTimeOf(at, timeZone);
+  return shown.date === typed.date && shown.time === typed.time ? at : null;
 }
 
 /** The same time some calendar days later. */
@@ -53,17 +61,6 @@ export function daysLater({ date, time }: WallTime, days: number): WallTime {
 export function nextHour(now: number, timeZone: string): WallTime {
   const { date, time } = wallTimeOf(now + 60 * 60_000, timeZone);
   return { date, time: `${time.slice(0, 2)}:00` };
-}
-
-/**
- * The dealership's time zone. Someone without view:settings is not told it, so a
- * day start from the server settles it: it is midnight in the right zone.
- */
-export function boardTimeZone(saved: string | null | undefined, dayStart: number | undefined): string {
-  const usual = resolveOrgTimeZone(saved);
-  if (saved || dayStart === undefined) return usual;
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return [usual, here].find((zone) => wallTimeOf(dayStart, zone).time === "00:00") ?? usual;
 }
 
 type Bucket = { count: number; capped: boolean };

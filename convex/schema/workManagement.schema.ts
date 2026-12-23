@@ -26,8 +26,13 @@ export const workManagementTables = {
     .index("by_org", ["orgId"])
     .index("by_org_status_due", ["orgId", "status", "dueDate"])
     .index("by_org_assignedTo_status_due", ["orgId", "assignedTo", "status", "dueDate"])
-    .index("by_org_closedAt", ["orgId", "closedAt"])
-    .index("by_org_assignedTo_closedAt", ["orgId", "assignedTo", "closedAt"])
+    // isDeleted leads the date so that counts and recent closures read only live rows: one range for
+    // `undefined` and one for `false`, which the super-admin restore writes. The two indexes above
+    // stay for the paged list, whose one range must be in due order across both.
+    .index("by_org_status_deleted_due", ["orgId", "status", "isDeleted", "dueDate"])
+    .index("by_org_assignedTo_status_deleted_due", ["orgId", "assignedTo", "status", "isDeleted", "dueDate"])
+    .index("by_org_deleted_closedAt", ["orgId", "isDeleted", "closedAt"])
+    .index("by_org_assignedTo_deleted_closedAt", ["orgId", "assignedTo", "isDeleted", "closedAt"])
     .index("by_org_assignedTo", ["orgId", "assignedTo"])
     .index("by_org_status", ["orgId", "status"])
     .index("by_org_vehicle", ["orgId", "vehicleId"])

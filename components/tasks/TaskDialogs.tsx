@@ -6,8 +6,9 @@ import { ChoiceField, NoteField, WhenFields } from "./TaskFields";
 import { TaskDialog } from "./TaskDialog";
 import { TaskHistoryDialog } from "./TaskHistoryDialog";
 import { WorkDialog } from "./WorkDialog";
-import { daysLater, instantOf, nextHour, wallTimeOf, type Task } from "./taskDays";
-import { dayText, timeText, type Said } from "./taskWords";
+import { daysLater, firstInstantOf, instantOf, wallTimeOf, type Task } from "./taskDays";
+import { Facts } from "./TaskList";
+import { dayText, timeText, whenProblem, type Said } from "./taskWords";
 import type { OpenDialog, TaskAccess, useTaskChanges } from "./useTaskQueue";
 
 type Changes = ReturnType<typeof useTaskChanges>;
@@ -18,7 +19,7 @@ function About({ task, said }: { task: Task; said: Said }) {
     <>
       <bdi className="block font-bold">{task.title}</bdi>
       <span className="text-sm text-muted-foreground">
-        <bdi>{task.assigneeName}</bdi> · {dayText(said, task.dueDate)} · {timeText(said, task.dueDate)}
+        <Facts facts={[<bdi key="who">{task.assigneeName}</bdi>, dayText(said, task.dueDate), timeText(said, task.dueDate)]} />
       </span>
     </>
   );
@@ -32,10 +33,10 @@ function DoneDialog({ task, said, changes, onClose, canFollowUp }: ChangeProps &
   const [followUp, setFollowUp] = useState<keyof typeof FOLLOW_UP_DAYS>("no");
   function submit() {
     const days = FOLLOW_UP_DAYS[followUp];
-    if (days === null) return changes.finish(task, note.trim(), null);
+    if (days === null || !timeZone) return changes.finish(task, note.trim(), null);
     // Counted from today, at the time of day this task had.
     const at = { date: wallTimeOf(Date.now(), timeZone).date, time: wallTimeOf(task.dueDate, timeZone).time };
-    return changes.finish(task, note.trim(), instantOf(daysLater(at, days), timeZone));
+    return changes.finish(task, note.trim(), firstInstantOf(daysLater(at, days), timeZone));
   }
   return (
     <WorkDialog title={t("WorkDoneTitle")} about={<About task={task} said={said} />} ok={t("WorkDone")} onSubmit={submit} onClose={onClose}>
@@ -57,28 +58,31 @@ function DoneDialog({ task, said, changes, onClose, canFollowUp }: ChangeProps &
   );
 }
 
-/** Another time for an open task, with why; or a time for a finished one that goes back on the list. */
-function WhenDialog({ task, said, changes, onClose, reopen }: ChangeProps & { reopen: boolean }) {
-  const { t, timeZone } = said;
-  const [when, setWhen] = useState(() => (reopen ? nextHour(Date.now(), timeZone) : wallTimeOf(task.dueDate, timeZone)));
+/** Another time for an open task, with why; or a finished one goes back on the list, at its own time or another. */
+function WhenDialog({ task, said, timeZone, changes, onClose, reopen }: ChangeProps & { timeZone: string; reopen: boolean }) {
+  const { t } = said;
+  const [own] = useState(() => wallTimeOf(task.dueDate, timeZone));
+  const [when, setWhen] = useState(own);
   const [why, setWhy] = useState("");
   const [tried, setTried] = useState(false);
-  const at = instantOf(when, timeZone);
+  const kept = when.date === own.date && when.time === own.time;
+  const at = kept ? task.dueDate : instantOf(when, timeZone);
   const noReason = !reopen && !why.trim();
   async function submit() {
     setTried(true);
     if (at === null || noReason) return false;
-    return reopen ? changes.reopen(task, at) : changes.move(task, at, why.trim());
+    return reopen ? changes.reopen(task, kept ? undefined : at) : changes.move(task, at, why.trim());
   }
   return (
     <WorkDialog
       title={t(reopen ? "WorkReopenTitle" : "WorkMove")}
       about={<About task={task} said={said} />}
+      note={reopen ? t("WorkReopenNote") : undefined}
       ok={t(reopen ? "WorkReopenOk" : "WorkMoveOk")}
       onSubmit={submit}
       onClose={onClose}
     >
-      <WhenFields value={when} onChange={setWhen} error={tried && at === null ? t("WorkNeedWhen") : undefined} />
+      <WhenFields value={when} onChange={setWhen} error={tried && at === null ? whenProblem(said, when) : undefined} />
       {!reopen && (
         <NoteField label={t("WorkWhy")} value={why} onChange={setWhy} error={tried && noReason ? t("WorkNeedWhy") : undefined} />
       )}
@@ -120,11 +124,13 @@ export function TaskDialogs({ dialog, orgId, me, said, access, changes, onClose 
 }>) {
   const { t, timeZone } = said;
   if (dialog.kind === "create" || dialog.kind === "edit") {
-    if (dialog.kind === "create" ? !access.create : !access.edit) return null;
+    const task = dialog.kind === "edit" ? dialog.task : undefined;
+    // A new task needs a day and a time, and those need the dealership's clock.
+    if (task ? !access.edit : !access.create || !timeZone) return null;
     return (
       <TaskDialog
         orgId={orgId}
-        task={dialog.kind === "edit" ? dialog.task : undefined}
+        task={task}
         me={me}
         timeZone={timeZone}
         access={access}
@@ -153,7 +159,7 @@ export function TaskDialogs({ dialog, orgId, me, said, access, changes, onClose 
       />
     ) : null;
   if (!access.edit) return null;
-  if (kind === "done") return <DoneDialog {...shared} canFollowUp={access.create} />;
+  if (kind === "done") return <DoneDialog {...shared} canFollowUp={access.create && timeZone !== null} />;
   if (kind === "drop") return <DropDialog {...shared} />;
-  return <WhenDialog {...shared} reopen={kind === "reopen"} />;
+  return timeZone && <WhenDialog {...shared} timeZone={timeZone} reopen={kind === "reopen"} />;
 }

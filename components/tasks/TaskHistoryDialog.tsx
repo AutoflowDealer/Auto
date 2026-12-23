@@ -6,6 +6,7 @@ import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBounda
 import { skeletonBar } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
+import { Facts } from "./TaskList";
 import type { Task } from "./taskDays";
 import { dayText, logText, timeText, type Said } from "./taskWords";
 import { WorkDialog } from "./WorkDialog";
@@ -38,7 +39,7 @@ function History({ orgId, task, said }: { orgId: Id<"organizations">; task: Task
               </p>
             )}
             <p className="text-sm text-muted-foreground">
-              <bdi>{entry.userName}</bdi> · {dayText(said, entry._creationTime)} · {timeText(said, entry._creationTime)}
+              <Facts facts={[<bdi key="who">{entry.userName}</bdi>, dayText(said, entry._creationTime), timeText(said, entry._creationTime)]} />
             </p>
           </li>
         );
