@@ -17,12 +17,3 @@ export async function openConversation(ctx: QueryCtx | MutationCtx, conversation
   if (!conversation.memberIds.includes(user._id)) return "Not a member of this conversation.";
   return { conversation, user, role };
 }
-
-/** Whether this person has a membership in the organization that is not being offboarded. */
-export async function isCurrentMember(ctx: QueryCtx, orgId: Id<"organizations">, userId: Id<"users">) {
-  const membership = await ctx.db
-    .query("memberships")
-    .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
-    .unique();
-  return !!membership && !membership.offboardingStatus;
-}

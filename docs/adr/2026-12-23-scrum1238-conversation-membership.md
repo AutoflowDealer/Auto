@@ -9,8 +9,9 @@ Every public function that takes a `conversationId` opens the conversation throu
 (`convex/utils/conversationAccess.ts`). It loads the row, runs `requireTenantAuth` on the conversation's own
 organization, and then checks `memberIds`. The organization comes from the stored row, never from the caller.
 
-A new message notifies a member only while `isCurrentMember` holds for them: a membership row in that
-organization that is not being offboarded.
+A new message notifies a member only while `isCurrentMember` (`convex/utils/tenancy.ts`) holds for them: a membership
+row in that organization that is not being offboarded and, for a support session, whose grant is still open.
+Starting a conversation and the list of people to start one with follow the same rule.
 
 ## Invariant
 
@@ -34,3 +35,5 @@ No permission key is involved. Arguments and answers keep their shape, so the we
 
 Each call reads the organization, the caller's membership and the role: three more documents. `listMessages` passes that role
 on to the attached-record check instead of reading it again. A new message reads one membership for each other member.
+
+During a support session, `requireTenantAuth` also writes its audit row for each mutation that takes a `conversationId`.

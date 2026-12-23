@@ -154,6 +154,56 @@ describe("message notifications", () => {
     const added = (await s.written()).notifications.slice(before);
     expect(added.map((n) => n.userId)).toEqual([s.carol.userId]);
   });
+
+  test.each([
+    { grant: "still open", ends: { expiresAt: Date.now() + 3_600_000 }, notified: true },
+    { grant: "expired", ends: { expiresAt: 2 }, notified: false },
+    { grant: "revoked", ends: { expiresAt: Date.now() + 3_600_000, revokedAt: 2 }, notified: false },
+  ])("reach a support session only while its grant is open: $grant", async ({ ends, notified }) => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      const impersonationGrantId = await ctx.db.insert("impersonationGrants", {
+        actorUserId: s.bob.userId, targetUserId: s.alice.userId, orgId: s.orgId,
+        membershipId: s.bob.membershipId, reason: "support", grantedAt: 1, ...ends,
+      });
+      await ctx.db.patch(s.bob.membershipId, { impersonationGrantId });
+    });
+    const before = (await s.written()).notifications.length;
+    await s.asAlice.mutation(api.directMessages.sendMessage, { conversationId: s.conversationId, body: "second" });
+    const added = (await s.written()).notifications.slice(before);
+    expect(added.some((n) => n.userId === s.bob.userId)).toBe(notified);
+  });
+});
+
+describe("a new conversation", () => {
+  const starts = (s: Setup) => ({
+    getOrCreateDm: () => s.asErin.mutation(api.directMessages.getOrCreateDm, { orgId: s.orgId, otherUserId: s.bob.userId }),
+    createGroup: () =>
+      s.asErin.mutation(api.directMessages.createGroup, {
+        orgId: s.orgId, name: "New", memberIds: [s.carol.userId, s.bob.userId],
+      }),
+  });
+
+  test.each([
+    { start: "getOrCreateDm" as const, who: "whose membership was removed", change: removed },
+    { start: "getOrCreateDm" as const, who: "who is being offboarded", change: offboarding },
+    { start: "createGroup" as const, who: "whose membership was removed", change: removed },
+    { start: "createGroup" as const, who: "who is being offboarded", change: offboarding },
+  ])("is not started by $start with a person $who, and nothing is written", async ({ start, change }) => {
+    const s = await setup();
+    await change(s);
+    const before = await s.written();
+    await expect(starts(s)[start]()).rejects.toThrow(/not (a )?members? of this org/);
+    expect(await s.written()).toEqual(before);
+  });
+
+  test("offers everybody else in the organization except a person who is being offboarded", async () => {
+    const s = await setup();
+    const offered = async () => (await s.asErin.query(api.directMessages.getOrgMembers, { orgId: s.orgId })).map((m) => m?._id);
+    expect(await offered()).toEqual([s.alice.userId, s.bob.userId, s.carol.userId]);
+    await offboarding(s);
+    expect(await offered()).toEqual([s.alice.userId, s.carol.userId]);
+  });
 });
 
 test("a member who is added again reads the conversation again", async () => {

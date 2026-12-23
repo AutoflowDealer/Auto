@@ -3,8 +3,8 @@ import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { requireTenantAuth } from "./utils/tenancy";
-import { isCurrentMember, openConversation } from "./utils/conversationAccess";
+import { isCurrentMember, isCurrentMembership, requireTenantAuth } from "./utils/tenancy";
+import { openConversation } from "./utils/conversationAccess";
 import { Id } from "./_generated/dataModel";
 import { notifyUser } from "./utils/notifications";
 import { assertAttachableRecord, withReceipts, withVisibleRecords } from "./utils/messageView";
@@ -249,6 +249,7 @@ export const getOrgMembers = query({
       memberships
         .filter((m) => m.userId !== user._id)
         .map(async (m) => {
+          if (!(await isCurrentMembership(ctx, m))) return null;
           const u = await ctx.db.get(m.userId);
           if (!u) return null;
           const role = await ctx.db.get(m.roleId);
@@ -278,14 +279,9 @@ export const getOrCreateDm = mutation({
       throw new Error("Cannot create a DM with yourself.");
     }
 
-    // Verify other user is also a member
-    const otherMembership = await ctx.db
-      .query("memberships")
-      .withIndex("by_org_user", (q) =>
-        q.eq("orgId", args.orgId).eq("userId", args.otherUserId),
-      )
-      .unique();
-    if (!otherMembership) throw new Error("User is not a member of this org.");
+    if (!(await isCurrentMember(ctx, args.orgId, args.otherUserId))) {
+      throw new Error("User is not a member of this org.");
+    }
 
     // Find existing DM between these two users in this org
     const existing = await ctx.db
@@ -342,15 +338,10 @@ export const createGroup = mutation({
       throw new Error("A group needs at least 2 other members.");
     }
 
-    // Verify all members belong to the org
     for (const uid of args.memberIds) {
-      const m = await ctx.db
-        .query("memberships")
-        .withIndex("by_org_user", (q) =>
-          q.eq("orgId", args.orgId).eq("userId", uid),
-        )
-        .unique();
-      if (!m) throw new Error("One or more users are not members of this org.");
+      if (!(await isCurrentMember(ctx, args.orgId, uid))) {
+        throw new Error("One or more users are not members of this org.");
+      }
     }
 
     const allMembers = [

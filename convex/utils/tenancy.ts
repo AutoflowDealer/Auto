@@ -255,8 +255,7 @@ async function enforceImpersonationGrant(
   // here makes the session fail closed: the grant's own expiresAt/revokedAt is
   // the authority, and the scheduled cleanup becomes housekeeping rather than
   // the security boundary. Applies to reads as well as writes.
-  const grant = await ctx.db.get(grantId);
-  if (!grant || grant.revokedAt || grant.expiresAt <= Date.now()) {
+  if (!(await isGrantOpen(ctx, grantId))) {
     throwAppError(
       AppErrorCode.UNAUTHORIZED,
       "Unauthorized: This impersonation session has ended."
@@ -275,6 +274,36 @@ async function enforceImpersonationGrant(
     targetTable: "impersonationGrants",
     targetId: grantId,
   });
+}
+
+async function isGrantOpen(ctx: QueryCtx | MutationCtx, grantId: Id<"impersonationGrants">): Promise<boolean> {
+  const grant = await ctx.db.get(grantId);
+  return !!grant && !grant.revokedAt && grant.expiresAt > Date.now();
+}
+
+/**
+ * Whether `requireTenantAuth` would still let this membership in: it is not being offboarded, and a
+ * support session's grant is open. For people other than the caller, such as who may be notified.
+ */
+export async function isCurrentMembership(
+  ctx: QueryCtx | MutationCtx,
+  membership: Doc<"memberships"> | null
+): Promise<boolean> {
+  if (!membership || membership.offboardingStatus) return false;
+  return !membership.impersonationGrantId || (await isGrantOpen(ctx, membership.impersonationGrantId));
+}
+
+/** `isCurrentMembership` for a person and an organization. */
+export async function isCurrentMember(
+  ctx: QueryCtx | MutationCtx,
+  orgId: Id<"organizations">,
+  userId: Id<"users">
+): Promise<boolean> {
+  const membership = await ctx.db
+    .query("memberships")
+    .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+    .unique();
+  return isCurrentMembership(ctx, membership);
 }
 
 // ─── Owner-only guard ────────────────────────────────────────────────────────
