@@ -196,30 +196,43 @@ function parseSource(content) {
   return header ? { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() } : undefined;
 }
 
+/** The records that the harness adds for a start: the two after a typed command, or those that name the Skill call. */
+function linkedTo(records, start) {
+  const at = records.indexOf(start.record);
+  return start.typed ? records.slice(at + 1, at + 3) : records.filter((r) => r.sourceToolUseID === start.id);
+}
+
+/** The source that the start itself loaded, or undefined. */
+const loadedSourceOf = (records, start) =>
+  linkedTo(records, start).filter((r) => r.type === "user").map((r) => parseSource(r.message?.content)).find(Boolean);
+
 /**
  * The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it.
- * It stops unless that list has one text for the skill and no load followed it. A text that names no directory is the built-in's.
+ * A newer load of that skill replaces the list. Otherwise it stops unless the list has one text for the skill.
+ * A text that names no directory must be the built-in's.
  */
 function heldSourceOf(records, start) {
   const name = normSkill(start.name);
   const before = records.slice(0, records.indexOf(start.record));
   const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
-  const listed = before[at]?.attachment.skills;
+  if (at < 0) throw unknown("user sourceToolUseID");
+  const newer = before.slice(at + 1);
+  const reloaded = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
+    .sort((a, b) => newer.indexOf(b.record) - newer.indexOf(a.record))
+    .map((s) => loadedSourceOf(newer, s)).find(Boolean);
+  if (reloaded) return reloaded;
+  const listed = before[at].attachment.skills;
   const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
   const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
-  const reloaded = before.slice(at + 1).some((r) => r.type === "user" &&
-    parseSource(r.message?.content)?.dir.toLowerCase().split("/").findLast(Boolean) === name.toLowerCase().split(":").pop());
-  if (source === null || others.length > 0 || reloaded || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
+  if (source === null || others.length > 0 || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
   return source;
 }
 
 /** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
 function sourceOf(records, start) {
-  const at = records.indexOf(start.record);
-  const linked = start.typed ? records.slice(at + 1, at + 3) : records.filter((r) => r.sourceToolUseID === start.id);
-  const own = linked.filter((r) => r.type === "user").map((r) => parseSource(r.message?.content)).find(Boolean);
-  if (own || start.typed) return own;
-  const repeated = linked.some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
+  const loaded = loadedSourceOf(records, start);
+  if (loaded || start.typed) return loaded;
+  const repeated = linkedTo(records, start).some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
   return repeated ? heldSourceOf(records, start) : undefined;
 }
 

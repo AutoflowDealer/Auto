@@ -20,7 +20,7 @@ const result = (id: string, content: unknown, toolUseResult?: object, isError = 
 });
 
 /** A skill's text as the harness hands it to the session. */
-const sourceText = (skill: string, { dir = `/repo/.claude/skills/${skill}`, body = BODY(skill) }: { dir?: string; body?: string } = {}) =>
+export const sourceText = (skill: string, { dir = `/repo/.claude/skills/${skill}`, body = BODY(skill) }: { dir?: string; body?: string } = {}) =>
   `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n`;
 
 export function skillRun(skill: string, id: string, timestamp = AT,

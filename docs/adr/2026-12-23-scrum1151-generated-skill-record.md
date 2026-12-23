@@ -22,8 +22,9 @@ It does not recognise other secrets. It counts a skill only when:
 - the loaded text is the `SKILL.md` of `origin/main` or of the recorded commit, followed by nothing but the harness's
   arguments, from a folder that is not personal. After a compaction, a repeated call can say only that the skill was
   loaded earlier. The script then judges the text in the transcript's latest list of invoked skills before that call. It
-  stops unless that list has exactly one text for the skill and no load of the skill followed the list. A `SKILL.md` that
-  the compaction cut short does not count. A repeated `/simplify` counts only when its entry names the built-in
+  stops unless that list has exactly one text for the skill. When the same skill was loaded again after the list, the
+  script judges that newer text instead. A `SKILL.md` that the compaction cut short does not count. A repeated `/simplify`
+  counts only when its entry names the built-in
 - a tool call of the same transcript names a folder with this worktree's name, so that another lane of the session does
   not count
 
