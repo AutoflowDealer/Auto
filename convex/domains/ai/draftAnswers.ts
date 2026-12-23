@@ -89,7 +89,7 @@ export function availableAnswers(sentences: SentenceTable, locale: DraftLocale):
   return DRAFT_ANSWERS.filter((answer) => answer === "handover" || sentences[locale][answer] !== null);
 }
 
-function utf8Bytes(text: string): number {
+export function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length;
 }
 
