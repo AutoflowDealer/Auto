@@ -60,7 +60,7 @@ describe("the figures", () => {
     renderMoney({
       overview: loaded(overviewOf({
         approvedPurchaseAmountMinor: 9_000_000,
-        financier: { receivedMinor: null, fundedPortionMinor: 8_100_000, outstanding: { state: "NOT_YET_RECEIVABLE" } },
+        financier: { receivedMinor: null, fundedPortionMinor: 8_100_000, outstanding: { state: "NOT_YET_RECEIVABLE", amountMinor: null, basis: null } },
       })),
     });
     expect(cell("financier")).toMatch(/9,000.*القيمة اللي وافقت عليها/);
@@ -71,7 +71,7 @@ describe("the figures", () => {
       overview: loaded(overviewOf({
         customerPaidToDealer: null,
         approvedPurchaseAmountMinor: null,
-        financier: { receivedMinor: null, fundedPortionMinor: null, outstanding: { state: "UNKNOWN" } },
+        financier: { receivedMinor: null, fundedPortionMinor: null, outstanding: { state: "UNKNOWN", amountMinor: null, basis: null } },
       })),
     });
     for (const id of ["customer-held", "financier"]) {

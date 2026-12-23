@@ -135,7 +135,7 @@ export function closingItems({ readiness, failed, covered, beforeHandover, costG
     // A key this build does not know yet is still a check, and still shown.
     const row = CHECK_ROW[check.key] ?? "UNKNOWN";
     const entry = rows.get(row) ?? { done: true, reasons: [] };
-    if (!done && check.reason && !(costGaps.length > 0 && AMOUNT_MISSING.has(check.reasonCode))) {
+    if (!done && check.reason && !(costGaps.length > 0 && AMOUNT_MISSING.has(check.reasonCode ?? undefined))) {
       const said = known(t, `DealPageWhy_${check.reasonCode}`)
         ?? closingReasonText(t, check.reasonCode, check.reasonParams, check.reason).text;
       // Two checks can say the same thing about the costs.
