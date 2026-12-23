@@ -5,6 +5,7 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
+import { addQuoteVehicle, setOpenRoots } from "../test-utils/dealPageDecisionFixture";
 import { newApplication, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -241,6 +242,47 @@ describe("rejection refusals", () => {
     } finally {
       guard.mockRestore();
     }
+  });
+});
+
+describe("a car whose commitment is unclear", () => {
+  const UNCLEAR =
+    "This vehicle has conflicting commitment records and cannot be acted on until they are resolved. Please contact support.";
+  const holds = (d: Deal) =>
+    d.t.run(async (ctx) => ({
+      deposits: await ctx.db.query("deposits").collect(),
+      depositHolds: await ctx.db.query("depositVehicleHolds").collect(),
+      reservations: await ctx.db.query("vehicleReservations").collect(),
+      roots: await ctx.db.query("commitmentRoots").collect(),
+      vehicles: await ctx.db.query("vehicles").collect(),
+    }));
+  const cases = (["first", "second"] as const).flatMap((car) => [0, 1, 2].map((count) => ({ car, count })));
+
+  test.each(cases)("the $car car with $count open roots", async ({ car, count }) => {
+    const d = await financedDeal(`roots${car}${count}`);
+    await addQuoteVehicle(d);
+    await setOpenRoots(d, car, count);
+    const expected = count === 2 ? [{ code: "VEHICLE_COMMITMENT_AMBIGUOUS", data: UNCLEAR }] : [];
+    expect(await entries(d, "rejection")).toEqual(expected);
+    const before = { ...(await written(d)), ...(await holds(d)) };
+    expect(await thrownBy(setStatus(d, d.owner, "REJECTED"))).toEqual(count === 2 ? UNCLEAR : "ACCEPTED");
+    if (count === 2) expect({ ...(await written(d)), ...(await holds(d)) }).toEqual(before);
+    else expect((await row(d)).status).toBe("REJECTED");
+  });
+
+  test("it is the last rejection refusal, after a waiting deposit request", async () => {
+    const d = await financedDeal("rootsrequest");
+    await setOpenRoots(d, "first", 2);
+    await addPendingDepositRequest(d);
+    expect(await codes(d, "rejection")).toEqual(["DEPOSIT_REQUEST_WAITING", "VEHICLE_COMMITMENT_AMBIGUOUS"]);
+    expect(await thrownBy(setStatus(d, d.owner, "REJECTED"))).toEqual(PENDING_REQUEST);
+  });
+
+  test("a missing quote adds nothing", async () => {
+    const d = await financedDeal("rootsnoquote");
+    await setOpenRoots(d, "first", 2);
+    await d.t.run((ctx) => ctx.db.delete(d.quoteId));
+    expect(await codes(d, "rejection")).toEqual([]);
   });
 });
 

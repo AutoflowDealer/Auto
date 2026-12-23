@@ -2218,6 +2218,11 @@
   "reason": "notification state"
  },
  {
+  "door": "notifications.archiveRead",
+  "class": "NON_FINANCIAL",
+  "reason": "notification state"
+ },
+ {
   "door": "notifications.markAllAsRead",
   "class": "NON_FINANCIAL",
   "reason": "notification state"
