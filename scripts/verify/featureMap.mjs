@@ -158,7 +158,7 @@ function backendProblems({ id, pageFile, sources }, { files, read }) {
     if (!target) problems.push(`${id}: cannot read the backend reference \`${text}\` in ${file}`);
     else if (!sources.some((s) => sourceMatches(s, target))) uncovered.add(target);
   }
-  return [...problems, ...[...uncovered].sort().map((target) => `${id}: reads ${target}, which no source covers`)];
+  return [...problems, ...[...uncovered].sort((a, b) => (a < b ? -1 : 1)).map((target) => `${id}: reads ${target}, which no source covers`)];
 }
 
 /** What one mapped screen says about the repository, checked against it. */
