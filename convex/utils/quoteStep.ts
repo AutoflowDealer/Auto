@@ -26,7 +26,7 @@ export type QuoteState =
       saleId?: Id<"sales">;
     };
 
-type Quote = Pick<Doc<"quotes">, "status" | "mode" | "companyId" | "supersededAt" | "createdAt">;
+type Quote = Pick<Doc<"quotes">, "status" | "mode" | "companyId" | "supersededAt">;
 type Application = Pick<
   Doc<"financeApplications">,
   "_id" | "status" | "companyId" | "quoteModeAtSubmission" | "finalizedSaleId" | "vehicleHandoverAt"
@@ -36,8 +36,10 @@ type Links = {
   sales: Pick<Doc<"sales">, "_id" | "status" | "isDeleted">[];
   /** When a deposit request still waiting for the accountant was made. */
   depositRequestedAt?: number;
-  /** False when a car of the quote is missing, deleted or not this organisation's. */
+  /** False when a car of the quote is missing, another organisation's, deleted, sold or archived. */
   carsLive?: boolean;
+  /** True when the quote's lines or cars are ones a cash deal refuses to be opened for. */
+  cashDealRefused?: boolean;
 };
 
 /** A refused or cancelled application is over, even when it keeps the sale it had made. */
@@ -63,23 +65,25 @@ const reusableCashQuote = (quote: Quote, applications: Application[]) =>
 export const isCashQuote = (quote: Pick<Quote, "companyId" | "mode">) =>
   isCashDealApplication({ companyId: quote.companyId }, quote.mode);
 
-function openStep(quote: Quote, { applications, depositRequestedAt, carsLive = true }: Links): QuoteState {
+function openStep(quote: Quote, links: Links): QuoteState {
+  const { applications, depositRequestedAt, carsLive = true, cashDealRefused = false } = links;
   const open = (step: QuoteStep, waitingOn: WaitingOn, since?: number): QuoteState => ({
     state: "OPEN",
     step,
     waitingOn,
     ...(since !== undefined && { since }),
   });
-  if (isRetiredDealMode(quote.mode)) return open("CLOSE", "US");
+  // First: the quote cannot even be closed while a request is waiting.
   if (depositRequestedAt !== undefined) return open("CONFIRM_DEPOSIT", "ACCOUNTANT", depositRequestedAt);
-  if (quote.status === "SHARED") return open("CUSTOMER_ANSWER", "CUSTOMER");
-  // Sending and accepting are refused for a car that is gone.
+  if (isRetiredDealMode(quote.mode)) return open("CLOSE", "US");
+  // Sending, accepting and selling are refused for a car that is gone.
   if (!carsLive) return open("CLOSE", "US");
+  if (quote.status === "SHARED") return open("CUSTOMER_ANSWER", "CUSTOMER");
   // No time: a quote can go back to draft, and when it did is not stored.
   if (quote.status === "DRAFT") return open("SEND", "US");
   if (!isCashQuote(quote)) return open("START_APPLICATION", "US");
-  // A cash deal cannot be opened on a quote that already has an application, cancelled or not.
-  return open(applications.length > 0 ? "DIRECT_SALE" : "MAKE_DEAL", "US");
+  // A cash deal also cannot be opened on a quote that already has an application, cancelled or not.
+  return open(applications.length > 0 || cashDealRefused ? "DIRECT_SALE" : "MAKE_DEAL", "US");
 }
 
 export function quoteState(quote: Quote, links: Links): QuoteState {

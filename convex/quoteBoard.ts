@@ -9,9 +9,11 @@ import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
+import { refuseCashDealOnSourcedVehicle } from "./utils/quoteIntakeRefusals";
 import { isCashQuote, isDeadApplication, isLiveSale, quoteState, type QuoteState } from "./utils/quoteStep";
 import { requireTenantAuth, sameOrgOrNull } from "./utils/tenancy";
 import { hasReadHeadroom, readBoundedStream } from "./utils/transactionReadHeadroom";
+import { assertQuotableVehicle } from "./utils/vehicleLiveness";
 
 /** Newest quotes the board reads. */
 const BOARD_QUOTES = 200;
@@ -22,7 +24,7 @@ const OLDER_PAGE_BYTES = 4 * 1024 * 1024;
 
 const cardFields = {
   quoteId: v.id("quotes"),
-  /** Absent when the stored reference is not this organisation's. */
+  /** Absent when the customer is deleted or the stored reference is not this organisation's. */
   customerId: v.optional(v.id("customers")),
   customerName: v.union(v.string(), v.null()),
   /** Null, with no count of further cars, for a person who may not see vehicles. */
@@ -113,7 +115,7 @@ async function linksOf(ctx: QueryCtx, quote: Doc<"quotes">) {
   return applications && { applications, sales };
 }
 
-/** When the quote's waiting deposit request was made. Undefined when it could not be read. */
+/** When the quote's longest-waiting deposit request was made. Undefined when it could not be read. */
 async function depositRequestOf(ctx: QueryCtx, quote: Doc<"quotes">) {
   const own = (row: Doc<"depositRequests">) => row.orgId === quote.orgId;
   const rows = await readUntil(
@@ -121,21 +123,38 @@ async function depositRequestOf(ctx: QueryCtx, quote: Doc<"quotes">) {
     ctx.db
       .query("depositRequests")
       .withIndex("by_quote_status", (q) => q.eq("quoteId", quote._id).eq("status", "PENDING"))
-      .order("desc"),
+      .order("asc"),
     own
   );
   return rows && { depositRequestedAt: rows.find(own)?.requestedAt };
 }
 
-/** Whether every car of the quote can still be offered. Undefined when one could not be read. */
-async function carsLiveOf(ctx: QueryCtx, quote: Doc<"quotes">) {
+/** Asks a write path's own guard, so the board keeps no second copy of its rule. */
+function refuses(guard: () => void) {
+  try {
+    guard();
+    return false;
+  } catch (error) {
+    if (error instanceof ConvexError) return true;
+    throw error;
+  }
+}
+
+/**
+ * Whether every car of the quote can still be offered, and whether a cash deal refuses the quote for
+ * its lines or cars. Undefined when a car could not be read.
+ */
+async function carsOf(ctx: QueryCtx, quote: Doc<"quotes">) {
   const ids = new Set([quote.vehicleId, ...(quote.vehicleItems ?? []).map((item) => item.vehicleId)]);
+  // A cash deal is opened for exactly one line (`quoteIntake`).
+  let cashDealRefused = quote.vehicleItems !== undefined && quote.vehicleItems.length !== 1;
   for (const id of ids) {
     if (!(await hasReadHeadroom(ctx))) return undefined;
     const car = sameOrgOrNull(await ctx.db.get(id), quote.orgId);
-    if (!car || car.isDeleted === true) return false;
+    if (!car || refuses(() => assertQuotableVehicle(car))) return { carsLive: false, cashDealRefused };
+    cashDealRefused ||= refuses(() => refuseCashDealOnSourcedVehicle(true, [car]));
   }
-  return true;
+  return { carsLive: true, cashDealRefused };
 }
 
 /**
@@ -143,9 +162,10 @@ async function carsLiveOf(ctx: QueryCtx, quote: Doc<"quotes">) {
  * `read` is false when there was no room left to look up names.
  */
 async function card(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">, showCar: boolean) {
-  const customer = (await hasReadHeadroom(ctx))
+  const stored = (await hasReadHeadroom(ctx))
     ? sameOrgOrNull(await ctx.db.get(quote.customerId), quote.orgId)
     : undefined;
+  const customer = stored?.isDeleted ? null : stored;
   let vehicle: Doc<"vehicles"> | null | undefined = null;
   if (showCar) {
     vehicle = (await hasReadHeadroom(ctx)) ? sameOrgOrNull(await ctx.db.get(quote.vehicleId), quote.orgId) : undefined;
@@ -177,9 +197,9 @@ async function openRowOf(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users"
   if (!links) return undefined;
   if (quoteState(quote, links).state !== "OPEN") return null;
   const request = await depositRequestOf(ctx, quote);
-  const carsLive = await carsLiveOf(ctx, quote);
-  if (!request || carsLive === undefined) return undefined;
-  const state = quoteState(quote, { ...links, ...request, carsLive });
+  const cars = await carsOf(ctx, quote);
+  if (!request || !cars) return undefined;
+  const state = quoteState(quote, { ...links, ...request, ...cars });
   if (state.state !== "OPEN") return null;
   const { fields, read } = await card(ctx, quote, userId, showCar);
   const { state: _open, ...step } = state;
@@ -222,12 +242,12 @@ export const open = query({
 
 /**
  * Every quote that has ended, newest first, a page at a time. A page holds fewer when some are still
- * open. From the caller only the cursor and the page size are used.
+ * open. Of the pagination options only the cursor and the page size are used.
  *
- * When the read budget ends before a quote of the page is classified, the answer holds the rows
- * classified so far, `complete: false`, `isDone: false` and the caller's own cursor: ask again from it
- * with a smaller page and replace these rows. `usePaginatedQuery` cannot do that, so the screen pages
- * with `useQuery`.
+ * When the read budget ends before a quote of the page is classified, or Convex marks the page
+ * `SplitRequired`, the answer holds the rows classified so far, `complete: false`, `isDone: false` and
+ * the caller's own cursor: ask again from it with a smaller page and replace these rows.
+ * `usePaginatedQuery` cannot do that, so the screen pages with `useQuery`.
  */
 export const older = query({
   args: { orgId: v.id("organizations"), mine: v.optional(v.boolean()), paginationOpts: paginationOptsValidator },
@@ -261,6 +281,11 @@ export const older = query({
         }
         const { state: _ended, ...ending } = state;
         page.push({ ...described.fields, ...ending });
+      }
+      // Such a page "might be incomplete", and nothing promises that its `continueCursor` skips nothing:
+      // https://docs.convex.dev/api/interfaces/server.PaginationResult
+      if (result.pageStatus === "SplitRequired") {
+        return { currency, page, isDone: false, continueCursor: cursor, complete: false };
       }
       return { currency, page, isDone: result.isDone, continueCursor: result.continueCursor, complete: true };
     } catch (error) {
