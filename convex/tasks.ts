@@ -6,6 +6,8 @@ import { Doc, Id } from "./_generated/dataModel";
 import { requireTenantAuth, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyUser, getActorName } from "./utils/notifications";
+import { getOrgTimeZone } from "./utils/orgBusinessDay";
+import { countOpenDue, dayStarts, describeTasks, newestClosed, taskRow } from "./utils/taskRows";
 
 async function requireTaskAssignee(
   ctx: MutationCtx,
@@ -67,58 +69,129 @@ async function validateTaskReferences(
   }
 }
 
+function failGenerically(name: string, error: unknown): never {
+  if (error instanceof ConvexError) throw error;
+  console.error(`${name} failed`, error);
+  throw new ConvexError("An unexpected error occurred. Please try again later.");
+}
+
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
 /**
  * Lists all tasks for an organization.
- * Optionally filters by assigned user, customer, or status.
+ * Optionally filters by assigned user or status.
+ * `byDue` pages one status (open tasks unless said) by due date, earliest first.
  */
 export const list = query({
   args: {
     orgId: v.id("organizations"),
     assignedTo: v.optional(v.id("users")),
     status: v.optional(v.union(v.literal("PENDING"), v.literal("COMPLETED"))),
+    byDue: v.optional(v.boolean()),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+    const { orgId, assignedTo } = args;
 
-    const q = args.assignedTo
-      ? ctx.db.query("tasks").withIndex("by_org_assignedTo", (q2) =>
-          q2.eq("orgId", args.orgId).eq("assignedTo", args.assignedTo!)
-        )
-      : ctx.db.query("tasks").withIndex("by_org", (q2) => q2.eq("orgId", args.orgId));
+    const inOrder = () => {
+      const status = args.status ?? "PENDING";
+      return assignedTo
+        ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", (q) =>
+            q.eq("orgId", orgId).eq("assignedTo", assignedTo).eq("status", status)
+          )
+        : ctx.db.query("tasks").withIndex("by_org_status_due", (q) => q.eq("orgId", orgId).eq("status", status));
+    };
+    const asCreated = () => {
+      const q = assignedTo
+        ? ctx.db.query("tasks").withIndex("by_org_assignedTo", (q2) =>
+            q2.eq("orgId", orgId).eq("assignedTo", assignedTo)
+          )
+        : ctx.db.query("tasks").withIndex("by_org", (q2) => q2.eq("orgId", orgId));
+      return args.status ? q.filter((q2) => q2.eq(q2.field("status"), args.status)) : q;
+    };
 
-    const finalQ = args.status ? q.filter((q2) => q2.eq(q2.field("status"), args.status)) : q;
+    const pageResult = await (args.byDue ? inOrder() : asCreated())
+      .filter((q) => q.neq(q.field("isDeleted"), true))
+      .paginate(args.paginationOpts);
 
-    const pageResult = await finalQ.filter((q) => q.neq(q.field("isDeleted"), true)).paginate(args.paginationOpts);
-
-    // Hydrate associations
-    const page = await Promise.all(
-      pageResult.page.map(async (task) => {
-        let assigneeName = "Unknown";
-        const assignee = await ctx.db.get(task.assignedTo);
-        if (assignee) {
-          assigneeName = assignee.name || assignee.email;
-        }
-
-        let customerName = null;
-        if (task.customerId) {
-          const customer = await ctx.db.get(task.customerId);
-          if (customer) {
-            customerName = `${customer.firstName} ${customer.lastName}`;
-          }
-        }
-
-        return {
-          ...task,
-          assigneeName,
-          customerName,
-        };
-      })
-    );
-    
+    // Today's screen shows no car or lead, so the list without byDue does not read them.
+    const page = await describeTasks(ctx, orgId, role, pageResult.page, args.byDue === true);
     return { ...pageResult, page };
+  },
+});
+
+/** Each due bucket is counted up to this many; above it the bucket says it is capped. */
+const COUNT_LIMIT = 500;
+
+const bucketCount = { count: v.number(), capped: v.boolean() };
+
+/**
+ * How many open tasks are late, due on each of seven days from today, and due after them.
+ * Days are the dealership's, in its saved time zone. `asOf` is the caller's current time.
+ */
+export const dueSummary = query({
+  args: {
+    orgId: v.id("organizations"),
+    assignedTo: v.optional(v.id("users")),
+    asOf: v.number(),
+  },
+  returns: v.object({
+    late: v.object(bucketCount),
+    days: v.array(v.object({ start: v.number(), ...bucketCount })),
+    later: v.object(bucketCount),
+    laterStart: v.number(),
+    timeZone: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    try {
+      await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+      const { orgId, assignedTo } = args;
+      const timeZone = await getOrgTimeZone(ctx, orgId);
+      const startOf = dayStarts(timeZone, args.asOf);
+      const starts = [0, 1, 2, 3, 4, 5, 6, 7].map(startOf);
+      const count = (from: number, before?: number) =>
+        countOpenDue(ctx, orgId, assignedTo, COUNT_LIMIT, from, before);
+
+      const [late, later, ...days] = await Promise.all([
+        count(Number.MIN_SAFE_INTEGER, starts[0]),
+        count(starts[7]),
+        ...starts.slice(0, 7).map((start, i) => count(start, starts[i + 1])),
+      ]);
+      const dated = days.map((day, i) => ({ start: starts[i], ...day }));
+      return { late, days: dated, later, laterStart: starts[7], timeZone };
+    } catch (error) {
+      failGenerically("tasks.dueSummary", error);
+    }
+  },
+});
+
+const FINISHED_LIMIT = 100;
+
+/** Tasks completed or cancelled in the last seven days of the dealership's calendar, newest first. */
+export const finished = query({
+  args: {
+    orgId: v.id("organizations"),
+    assignedTo: v.optional(v.id("users")),
+    asOf: v.number(),
+  },
+  returns: v.object({ rows: v.array(taskRow), capped: v.boolean(), timeZone: v.string() }),
+  handler: async (ctx, args) => {
+    try {
+      const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+      const { orgId, assignedTo } = args;
+      const timeZone = await getOrgTimeZone(ctx, orgId);
+      const startOf = dayStarts(timeZone, args.asOf);
+      const live = await newestClosed(ctx, orgId, assignedTo, startOf(-6), startOf(1), FINISHED_LIMIT + 1);
+
+      return {
+        rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT), true),
+        capped: live.length > FINISHED_LIMIT,
+        timeZone,
+      };
+    } catch (error) {
+      failGenerically("tasks.finished", error);
+    }
   },
 });
 
@@ -156,6 +229,7 @@ export const create = mutation({
       description: args.description,
       dueDate: args.dueDate,
       status: args.status,
+      closedAt: args.status === "PENDING" ? undefined : Date.now(),
       priority: args.priority,
       communicationMethod: args.communicationMethod,
       customerId: args.customerId,
@@ -245,6 +319,7 @@ export const update = mutation({
     }
     if (args.status !== undefined && args.status !== task.status) {
       patch.status = args.status;
+      patch.closedAt = args.status === "PENDING" ? undefined : Date.now();
       if (args.status === "CANCELLED") {
         action = "CANCEL";
         details = "Cancelled the task.";
@@ -258,6 +333,10 @@ export const update = mutation({
     }
     if (args.statusNote !== undefined) {
       patch.statusNote = args.statusNote;
+    }
+    if (args.priority !== undefined && args.priority !== task.priority) {
+      patch.priority = args.priority;
+      changes.push("Changed priority.");
     }
     if (args.communicationMethod !== undefined && args.communicationMethod !== task.communicationMethod) {
       patch.communicationMethod = args.communicationMethod;

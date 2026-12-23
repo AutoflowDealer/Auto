@@ -96,6 +96,20 @@ The table above is no longer left to memory. Two mechanisms check it. Both read 
 
 The section template is `TEMPLATE` in `scripts/skillEnforcement/prSkillEvidence.mjs`; the check prints it on failure. Neither mechanism is a review seat, and neither replaces the two-seat review.
 
+### The generated skill record (SCRUM-1151)
+
+A PR opened from `RECORD_REQUIRED_FROM` (in `scripts/skillEnforcement/skillRecordFormat.mjs`) does not type "Skills run" or "/simplify output". The implementer runs this in the change's worktree, after `/simplify` and before the seats:
+
+`node scripts/skillEnforcement/skillRecord.mjs --write <PR body file>` (add `--session <id>` for each other session that worked on the change)
+
+Each seat that runs on the machine that holds the transcripts saves the PR body to a file and runs `node scripts/skillEnforcement/skillRecord.mjs --verify --body <file> --branch <PR branch>`:
+
+- Exit 0: verified.
+- Exit 1: the record differs from the transcripts. The seat blocks.
+- Exit 2: not verified, because a transcript or the branch is missing. The seat blocks only a money, permission or gate PR, and says "not verified" in its report.
+
+CI cannot run `--verify`, so only the seats enforce it. See `docs/adr/2026-12-23-scrum1151-generated-skill-record.md`.
+
 The pilot bug hunters (SCRUM-760) are not skills. Scenarios they find become backend tests or browser replays through `tdd` and SCRUM-761.
 
 ## Not adopted
