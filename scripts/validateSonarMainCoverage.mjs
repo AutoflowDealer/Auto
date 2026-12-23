@@ -270,7 +270,7 @@ function readJobWindow(job) {
  * the newest job record, which must have succeeded; its attempt is the oldest
  * record that shares its window. Anything ambiguous is refused.
  */
-function selectCoverageProducerJob(allJobs, runId, runAttempt) {
+export function selectCoverageProducerJob(allJobs, runId, runAttempt) {
   const records = allJobs
     .filter((job) => job.name === COVERAGE_JOB_NAME)
     .map((job) => ({ job, attempt: readJobAttempt(job) }));
@@ -310,7 +310,7 @@ function isCreatedInsideWindow(artifact, window) {
  * artifact that was created while the successful coverage job ran. Artifacts
  * of the same name from other attempts fall outside that window.
  */
-function selectCoverageArtifact(allArtifacts, runId, window) {
+export function selectCoverageArtifact(allArtifacts, runId, window) {
   const matchingArtifacts = allArtifacts.filter(
     (a) => a.name === "coverage-report" && !a.expired && isCreatedInsideWindow(a, window)
   );
