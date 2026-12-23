@@ -101,36 +101,71 @@ function SaveViewDialog({ q, onClose }: Readonly<{ q: LotQueue; onClose: () => v
   );
 }
 
-/** The one dialog that is open. The car's own dialogs are today's; they get their new look with the car's page. */
+/**
+ * The car's own dialogs are today's; they get their new look with the car's page. They stay mounted while closed:
+ * each holds the key of an attempt that got no answer, and the next try must send that same key.
+ */
+function CarDialogs({ q }: Readonly<{ q: LotQueue }>) {
+  const { dialog } = q;
+  const { access } = q.page;
+  const form = dialog?.kind === "add" || dialog?.kind === "edit";
+  // The form keeps its car while it closes, so that it does not turn into the form for a new one on its way out.
+  const [edited, setEdited] = useState<LotCar | null>(null);
+  const car = dialog?.kind === "edit" ? dialog.car : dialog?.kind === "add" ? null : edited;
+  if (car !== edited) setEdited(car);
+  const whenClosed = (open: boolean) => {
+    if (!open) q.setDialog(null);
+  };
+  return (
+    <>
+      <VehicleDialog
+        open={form}
+        onOpenChange={whenClosed}
+        vehicle={car}
+        canCreate={access.create}
+        canEdit={access.edit}
+        canViewCost={access.cost}
+      />
+      <VehicleDetailsDialog
+        vehicle={dialog?.kind === "details" ? dialog.car : null}
+        open={dialog?.kind === "details"}
+        onOpenChange={whenClosed}
+        canViewPurchasePrice={access.cost}
+      />
+      <VehicleHistoryDialog
+        vehicle={dialog?.kind === "history" ? dialog.car : null}
+        open={dialog?.kind === "history"}
+        onOpenChange={whenClosed}
+      />
+    </>
+  );
+}
+
+/** The one dialog that is open, beside the ones that wait closed. */
 export function LotDialogs({ q }: Readonly<{ q: LotQueue }>) {
+  return (
+    <>
+      <CarDialogs q={q} />
+      <ListDialog q={q} />
+    </>
+  );
+}
+
+function ListDialog({ q }: Readonly<{ q: LotQueue }>) {
   const { page, dialog } = q;
-  const { access, said } = page;
+  const { said } = page;
   const { t } = said;
   const changes = useLotChanges(page);
   if (!dialog) return null;
   const close = () => q.setDialog(null);
-  const whenClosed = (open: boolean) => {
-    if (!open) close();
-  };
   switch (dialog.kind) {
     case "add":
     case "edit":
-      return (
-        <VehicleDialog
-          open
-          onOpenChange={whenClosed}
-          vehicle={dialog.kind === "edit" ? dialog.car : null}
-          canCreate={access.create}
-          canEdit={access.edit}
-          canViewCost={access.cost}
-        />
-      );
     case "details":
-      return <VehicleDetailsDialog vehicle={dialog.car} open onOpenChange={whenClosed} canViewPurchasePrice={access.cost} />;
     case "history":
-      return <VehicleHistoryDialog vehicle={dialog.car} open onOpenChange={whenClosed} />;
+      return null;
     case "import":
-      return <VehicleImportDialog open onOpenChange={whenClosed} />;
+      return <VehicleImportDialog open onOpenChange={(open) => !open && close()} />;
     case "gallery":
       return <GalleryDialog car={dialog.car} said={said} onClose={close} />;
     case "status":
