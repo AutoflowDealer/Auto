@@ -27,6 +27,7 @@ export const leadShadowReplyViewValidator = v.object({
   ...pick(aiTables.leadAgentShadowReplies.validator.fields, [
     "platform",
     "vehicleLabel",
+    "vehicleFacts",
     "status",
     "failureReason",
     "locale",
@@ -53,6 +54,7 @@ async function toView(ctx: QueryCtx, row: Doc<"leadAgentShadowReplies">): Promis
     platform: row.platform,
     customerName: await customerNameInOrg(ctx, row),
     vehicleLabel: row.vehicleLabel,
+    vehicleFacts: row.vehicleFacts,
     status: row.status,
     failureReason: row.failureReason,
     locale: row.locale,
