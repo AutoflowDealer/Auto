@@ -53,6 +53,8 @@ const KEYS = [
   "AUTOFLOW_COVERAGE_SLICE",
   "AUTOFLOW_COVERAGE_SLICE_COUNT",
   "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
+  // CI sets it for the run that holds these tests; the runner refuses a selection outside a pull request.
+  "GITHUB_EVENT_NAME",
 ];
 const ORIGINAL_ARGV = [...process.argv];
 const ORIGINAL_ENV = { ...process.env };

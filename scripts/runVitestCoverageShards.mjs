@@ -76,6 +76,11 @@ const selectionFile = process.env.AUTOFLOW_UNIT_SELECTION;
 if (selectionFile && phase === "all") {
   throw new Error("AUTOFLOW_UNIT_SELECTION is accepted only with AUTOFLOW_COVERAGE_PHASE=run or merge.");
 }
+// The merge queue and main must run every file: they are what catches a wrong selection. Unset outside CI.
+const event = process.env.GITHUB_EVENT_NAME;
+if (selectionFile && event && event !== "pull_request") {
+  throw new Error(`AUTOFLOW_UNIT_SELECTION is accepted only for a pull_request run, not ${event}.`);
+}
 
 const root = process.cwd();
 const vitestBin = path.join(root, "node_modules", "vitest", "vitest.mjs");

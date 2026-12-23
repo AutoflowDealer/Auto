@@ -393,12 +393,13 @@ The boundary is exact. REQUIRED (propagates, as on origin/main): the plan file w
 `scripts/runVitestCoverageShards.mjs` reads the plan file named by `AUTOFLOW_UNIT_SELECTION`: `{ "mode": "affected", "selected": [paths], "sliceCount": n }`. No workflow sets the variable yet, so every run is still the full suite. With the variable unset or empty the runner plans, runs and merges exactly as before.
 
 - **Phases.** Only the `run` and `merge` phases accept a selection. The `all` phase refuses it, because a local full run must stay a full run.
-- **Every doubt stops the run.** The runner refuses an unreadable file, invalid JSON, another mode, an empty list, a repeated path, a path that is not a test file of this tree, and a slice count different from the one the job declares. It never continues with a smaller set or with the full set, because either could hide a wrong plan.
+- **Pull requests only.** In CI the runner refuses a selection for every event except `pull_request`. A wrongly set variable therefore cannot reduce the merge queue's run, which is what catches a wrong selection.
+- **A malformed plan stops the run.** The runner refuses an unreadable file, invalid JSON, another mode, an empty list, a repeated path, a path that is not a test file of this tree, and a slice count different from the one the job declares. It never continues with a smaller set or with the full set, because either could hide a wrong plan. The runner cannot tell that a well-formed plan is too short, or that it was made for another commit. The planner and the workflow must guarantee both: the plan artifact comes from the same workflow run.
 - **The authority suite always runs.** `convex/unifiedDealFeeAuthority.test.ts` is its own work unit, whether or not the plan names it.
 - **A slice map belongs to one selection.** The slice records the SHA-256 of its selected files in the identity from `scripts/ci/runIdentity.mjs`, and the merge requires its own. Blob names are only numbers, so without this a slice and the merge could read two different plans of the same size and still merge.
 - **Thresholds.** The unit merge does not check the repository coverage thresholds for a selection and prints that it did not (section 4, item 3). The full run in the merge queue checks them before the merge.
 
-The slice count formula of section 5 is not in the code yet. It comes with the workflow change that computes the plan.
+The planner does not write this file yet: `unit-plan.affected.json` nests the list under `affected` and has no slice count. The workflow change adds the file and the slice count formula of section 5.
 
 The tests replace the child processes and use real-format blobs. One local run on Windows used real Vitest processes: two selected files in two slices, then the unit merge and the Sonar merge. Each slice ran only its own files, 179 tests in all with the authority suite, and both merges succeeded.
 
