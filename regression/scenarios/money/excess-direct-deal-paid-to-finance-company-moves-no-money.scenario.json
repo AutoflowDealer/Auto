@@ -1,6 +1,6 @@
 {
   "id": "excess-direct-deal-paid-to-finance-company-moves-no-money",
-  "fingerprint": "0e076e2bfe28291d87c091c8ee451c3e016140afd51efc0bc38ce303ac5b2c52",
+  "fingerprint": "f963451aab06478cbd6879df6223f98a2072d5cfd275cf6900834aa21207fd20",
   "domain": "money",
   "level": "backend",
   "status": "active",
@@ -11,7 +11,7 @@
   },
   "steps": [
     {
-      "actor": { "role": "owner", "org": "A" },
+      "actor": { "role": "approver", "org": "A" },
       "action": "customerFinanceCompanyPayments.confirmFirstPayment",
       "input": {
         "sourceType": "SOURCED",
@@ -36,6 +36,11 @@
     {
       "actor": { "role": "owner", "org": "A" },
       "action": "applications.registerVehicleHandover",
+      "input": {}
+    },
+    {
+      "actor": { "role": "FIXTURE", "org": "A" },
+      "action": "fixture.handOverDealAsBeforeTheExcessRule",
       "input": {}
     },
     {

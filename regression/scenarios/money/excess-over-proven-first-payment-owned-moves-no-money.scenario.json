@@ -1,6 +1,6 @@
 {
   "id": "excess-over-proven-first-payment-owned-moves-no-money",
-  "fingerprint": "f9ee0c6c68c29223ee12722e0848fc804c659f3892b9aaa68cecd4f230567d5a",
+  "fingerprint": "db7c84f2f7184eb9136d944b992367e50ad637b91ff9209cc13a759a2eb9c989",
   "domain": "money",
   "level": "backend",
   "status": "active",
@@ -12,7 +12,7 @@
   "steps": [
     {
       "actor": { "role": "approver", "org": "A" },
-      "action": "requestFirstPaymentEvidenceCorrection",
+      "action": "firstPaymentEvidenceCorrections.requestFirstPaymentEvidenceCorrection",
       "input": {
         "sourceType": "OWNED",
         "firstPaymentMinor": 1500000,
@@ -25,7 +25,7 @@
     },
     {
       "actor": { "role": "verifier", "org": "A" },
-      "action": "approveFirstPaymentEvidenceCorrection",
+      "action": "firstPaymentEvidenceCorrections.approveFirstPaymentEvidenceCorrection",
       "input": {}
     },
     {
