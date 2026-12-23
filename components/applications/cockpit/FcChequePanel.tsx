@@ -15,6 +15,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { isChangedSinceReview, reviewedLiveCheque, reviewedNamedCheque, type LiveChequeView } from "@/lib/reviewedCheque";
+
+type ReviewedNamedCheque = ReturnType<typeof reviewedNamedCheque>;
+type ReviewedLiveCheque = ReturnType<typeof reviewedLiveCheque>;
 
 /**
  * SCRUM-447 D6 — the finance-company cheque's own actions on a deal.
@@ -52,8 +56,10 @@ export type FcChequePanelProps = {
   /** The deal is CLOSED, not disbursed, and no expected payment is on file. */
   needsReRegistration: boolean;
   t: (key: string) => string;
-  onAttest: (chequeId: string, faceAmount: string, note: string) => Promise<void>;
-  onCorrect: (reason: string) => Promise<void>;
+  /** The deal's live cheque as the server shows it to this viewer. */
+  live?: LiveChequeView;
+  onAttest: (chequeId: string, faceAmount: string, note: string, reviewed: ReviewedNamedCheque) => Promise<void>;
+  onCorrect: (reason: string, reviewed: ReviewedLiveCheque) => Promise<void>;
   onRegister: () => void;
 };
 
@@ -90,6 +96,7 @@ export function FcChequePanel({
   chequePaymentRegistered,
   needsReRegistration,
   t,
+  live,
   onAttest,
   onCorrect,
   onRegister,
@@ -102,6 +109,8 @@ export function FcChequePanel({
   const [error, setError] = useState<string | null>(null);
   // SCRUM-974: the face is typed for the cheque the dialog OPENED on, and is recorded on that one only.
   const [attestTarget, setAttestTarget] = useState<string | null>(null);
+  // And the live cheque as it was at that moment: what the operator reviewed is what the server compares.
+  const [reviewedLive, setReviewedLive] = useState<LiveChequeView>();
 
   const canAttest =
     canManage &&
@@ -152,15 +161,24 @@ export function FcChequePanel({
     setError(null);
   };
 
+  // A correction names no cheque, so a window opened on two of them cannot send it. Attestation names its own.
+  const blockedByTwoCheques = dialog === "correct" && reviewedLive?.kind === "MANY";
+
   const submit = async () => {
+    if (blockedByTwoCheques) return;
     setSubmitting(true);
     setError(null);
     try {
-      if (dialog !== "attest") await onCorrect(reason.trim());
-      else if (attestTarget) await onAttest(attestTarget, face.trim(), note.trim());
+      if (dialog !== "attest") await onCorrect(reason.trim(), reviewedLiveCheque(reviewedLive));
+      else if (attestTarget)
+        await onAttest(attestTarget, face.trim(), note.trim(), reviewedNamedCheque(reviewedLive, attestTarget));
       close();
     } catch (caught) {
-      setError(getCodedErrorMessage(caught, t) ?? refusalMessage(caught) ?? t("UnexpectedError"));
+      const message = getCodedErrorMessage(caught, t) ?? refusalMessage(caught) ?? t("UnexpectedError");
+      if (!isChangedSinceReview(caught)) return setError(message);
+      // The cheque moved: close, so that it is reviewed again on the fresh deal.
+      toast.error(message);
+      close();
     } finally {
       setSubmitting(false);
     }
@@ -212,6 +230,7 @@ export function FcChequePanel({
             className={ACTION_SIZE}
             onClick={() => {
               setAttestTarget(unattestedChequeId);
+              setReviewedLive(live);
               setDialog("attest");
             }}
           >
@@ -223,7 +242,10 @@ export function FcChequePanel({
             size="sm"
             variant="outline"
             className={ACTION_SIZE}
-            onClick={() => setDialog("correct")}
+            onClick={() => {
+              setReviewedLive(live);
+              setDialog("correct");
+            }}
           >
             {t("FcCorrectExpectedPayment")}
           </Button>
@@ -293,6 +315,11 @@ export function FcChequePanel({
               />
             </div>
           )}
+          {blockedByTwoCheques && (
+            <p role="alert" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+              {t("FcCorrectManyCheques")}
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-sm font-medium text-destructive">
               {error}
@@ -313,7 +340,7 @@ export function FcChequePanel({
               className="h-11 sm:h-9"
               disabled={
                 submitting ||
-                (dialog === "attest" ? !attestValid : !correctValid)
+                (dialog === "attest" ? !attestValid : !correctValid || blockedByTwoCheques)
               }
               onClick={() => void submit()}
             >

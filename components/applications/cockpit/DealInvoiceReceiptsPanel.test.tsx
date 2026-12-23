@@ -17,6 +17,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { dictionaries } from "@/lib/i18n/dictionaries";
+import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 
 const stubs = vi.hoisted(() => ({
   locale: "en" as "en" | "ar",
@@ -97,7 +98,8 @@ const credit = {
   receiptMovementId: "m1", availableUnappliedMinor: 3000, currency: "JOD", receiptPosted: true, invoiceReceiptEligible: true,
   createdAt: 1, sourceChequeLabel: "Arab Bank #1", originatingSaleStatus: "CANCELLED",
 };
-const heldCheque = { chequeId: "q1", bank: "Arab Bank", chequeNumber: "1", chequeDate: 1, amount: 30, status: "HELD" };
+const heldCheque = { chequeId: "q1", bank: "Arab Bank", chequeNumber: "1", chequeDate: 1, amount: 30, status: "HELD",
+  face: { amountMinor: 30_000, currency: "JOD" } };
 const depositedCheque = { ...heldCheque, chequeId: "q2", status: "DEPOSITED" };
 
 const t = (key: string) => (stubs.locale === "ar" ? AR : EN)[key];
@@ -280,7 +282,9 @@ describe("DealInvoiceReceiptsPanel under the SCRUM-724 pilot switches", () => {
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await vi.waitFor(() => expect(mutation("collections:clearCheque")).toHaveBeenCalledTimes(1));
-    expect(mutation("collections:clearCheque")).toHaveBeenCalledWith(expect.objectContaining({ bankAccountId: "bank1" }));
+    expect(mutation("collections:clearCheque")).toHaveBeenCalledWith(expect.objectContaining({
+      bankAccountId: "bank1", expectedStatus: "DEPOSITED", expectedFace: depositedCheque.face,
+    }));
     const notice = await screen.findByText(CLEARED[locale]);
     expect(notice.tagName).toBe("OUTPUT");
     // The pre-review copy, as literals: it claimed a reservation the server may not make.
@@ -292,7 +296,10 @@ describe("DealInvoiceReceiptsPanel under the SCRUM-724 pilot switches", () => {
     stubs.cheques = [heldCheque];
     renderPanel();
     fireEvent.click(button("DealReceiptDepositCheque"));
-    expect(mutation("collections:depositCheque")).toHaveBeenCalledWith({ orgId: "org1", chequeId: "q1" });
+    // SCRUM-974: with the status and face of the row that was pressed.
+    expect(mutation("collections:depositCheque")).toHaveBeenCalledWith({
+      orgId: "org1", chequeId: "q1", expectedStatus: "HELD", expectedFace: heldCheque.face,
+    });
   });
 
   test("a held cheque larger than what the invoice can still take is not offered for deposit; the reason is shown", () => {
@@ -328,6 +335,17 @@ describe("DealInvoiceReceiptsPanel under the SCRUM-724 pilot switches", () => {
     renderPanel();
     expect(screen.getByText(EN.DealReceiptNoInvoice)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("DealInvoiceReceiptsPanel: the cheque row shows what it sends (SCRUM-974)", () => {
+  test("shows the recorded face, not the display amount", () => {
+    stubs.status = baseStatus(DOORS_OPEN);
+    stubs.cheques = [{ ...heldCheque, amount: 17, face: { amountMinor: 30_000, currency: "JOD" } }];
+    renderPanel();
+    const row = screen.getByText("Arab Bank #1").closest("li")!;
+    expect(row.textContent).toContain(formatMoneyDisplay(30, "JOD", "en"));
+    expect(row.textContent).not.toContain(formatMoneyDisplay(17, "JOD", "en"));
   });
 });
 
