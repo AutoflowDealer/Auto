@@ -147,10 +147,21 @@ async function invoiceDebt(
 /** `claimed` names every debt an open invoice stands for, whether or not its amount is in `debts`. */
 type InvoiceRead = Read & { claimed: string[] };
 
+/** Whether the document a sale points to is that sale's own customer invoice, and paid. */
+async function isPaidByOwnInvoice(ctx: QueryCtx, sale: Doc<"sales">, id: Id<"receivableDocuments">): Promise<boolean> {
+  if (!(await hasReadHeadroom(ctx))) return false;
+  const doc = sameOrgOrNull(await ctx.db.get(id), sale.orgId);
+  return (
+    doc?.sourceType === "sales" && doc.sourceId === sale._id && doc.customerId === sale.customerId &&
+    doc.payerType === "CUSTOMER" && doc.documentType === "INVOICE" && doc.status === "PAID"
+  );
+}
+
 /**
  * The one check of what a sale's invoice is, for every query. `docs` are the open invoices naming one
  * sale; `sale` is that sale if it is this organisation's. A document that does not carry the sale's own
- * customer is not added. Of several, only the one the sale points to counts; with none, none does.
+ * customer is not added. A sale that points to a document is owed by that one only, whatever else is
+ * open: paid means nothing is owed. With no pointer the only open invoice counts, and of several none.
  */
 async function saleInvoice(
   ctx: QueryCtx,
@@ -162,9 +173,11 @@ async function saleInvoice(
   const complete = theirs.length === docs.length;
   if (!sale || theirs.length === 0) return { complete };
   const claimed = debtKey(sale.customerId, sale._id);
-  const pointed = theirs.find((doc) => doc._id === sale.canonicalReceivableDocumentId);
-  const chosen = pointed ?? (theirs.length === 1 ? theirs[0] : undefined);
-  if (!chosen) return { claimed, complete: false };
+  const pointer = sale.canonicalReceivableDocumentId;
+  const chosen = pointer ? theirs.find((doc) => doc._id === pointer) : theirs.length === 1 ? theirs[0] : undefined;
+  if (!chosen) {
+    return { claimed, complete: complete && pointer !== undefined && (await isPaidByOwnInvoice(ctx, sale, pointer)) };
+  }
   const read = await invoiceDebt(ctx, chosen, sale.customerId, currency, sale.vehicleId);
   return { claimed, debt: read.debt, complete: complete && read.complete };
 }
