@@ -6,7 +6,7 @@ Status: accepted for SCRUM-1181, under epic ruling 12 of SCRUM-1179 (shadow mode
 
 Shadow mode records the reply the lead agent would have sent. Live sending may start only after a week of shadow replies at one dealership with zero wrong availability or specification. Someone has to judge each reply and record a verdict.
 
-Judging whether a reply answers the message needs the customer's message. Today a super admin reads a dealership's messages only through an impersonation session (`convex/adminImpersonation.ts`): it needs a reason, lasts 30 minutes and is audited. The admin data browser covers customers and vehicles, but not the Instagram and Facebook message tables.
+Judging whether a reply answers the message needs the customer's message. Today a super admin opens a dealership's conversations through an impersonation session (`convex/adminImpersonation.ts`): it needs a reason, lasts 30 minutes, and its start and end are audited. The impersonated member's role must be allowed to view leads. The admin data browser does not list the Instagram and Facebook message tables. It does list leads, and a lead created from a direct message keeps the first 200 characters of that message in its notes. That exposure is older than this change, which neither uses it nor adds to it.
 
 ## Invariant
 
@@ -21,7 +21,7 @@ Judging whether a reply answers the message needs the customer's message. Today 
 | Operation | Who | What it does |
 |---|---|---|
 | Read a dealership's AI settings | super admin | Also returns the shadow switch, which reads as off when it was never set |
-| List shadow replies | super admin | One dealership, newest first, in pages of at most 50. An optional filter shows only unrated replies or only one verdict |
+| List shadow replies | super admin | One dealership, newest first, at most 50 requested per page (Convex may return a longer page when it refreshes an open list). An optional filter shows only unrated replies or only one verdict |
 | Rate a shadow reply | super admin | Stores one verdict, who gave it and when. A new verdict replaces the old one, and each change is audited |
 
 There are three verdicts:
@@ -30,16 +30,17 @@ There are three verdicts:
 - `wrong_fact`: the reply states a wrong availability, specification or other fact. One of these blocks live sending.
 - `wrong_reply`: the facts are right, but the reply does not answer the message.
 
-Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text, with any handover, visit request, failure reason and verdict. That is enough to check facts against the vehicle record. To check a reply against the message, the rater opens the conversation through an impersonation session.
+Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text, with any handover, visit request, failure reason and verdict. The rater checks the facts against the vehicle record. To check a reply against the message, the rater opens the conversation through an impersonation session.
 
 ## Alternatives
 
-- **Return the customer's message in the list.** Rejected. It would give super admins standing, unaudited access to customers' private messages, which the impersonation rule exists to prevent. It needs its own owner ruling.
+- **Return the customer's message in the list.** Rejected. It would give super admins standing access to every message the agent answers, without the reason and time limit of an impersonation session. It needs its own owner ruling.
 - **Let dealership staff rate.** Rejected for now. The agent is not yet a dealership feature, and a new permission would have to be added to every role.
 - **A free-text note with each verdict.** Rejected. A note could hold customer details, and the go-live decision needs only the verdict.
 
 ## Consequences
 
 - Rating takes one more step when the message matters. If that proves too slow, the owner can rule on showing the message.
+- The car label is only the year, make and model at that moment. It cannot tell two similar cars apart, and a car sold after the reply makes a correct "available" look wrong. Before the rating week starts, the stored row must also record which car it was and the facts the reply used.
 - An empty `wrong_fact` list proves nothing by itself: the unrated list must be empty too.
 - The screen in `/admin` is a separate change. It can ship only after these functions are deployed.
