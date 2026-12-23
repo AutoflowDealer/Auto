@@ -19,6 +19,7 @@ import type { DealCommissionsSlot } from "./DealMoneyPanel";
 import type { DealCockpitData } from "./DealStagePresentation";
 import type { DealQuoteDepositReceiptsProps } from "./DealQuoteDepositReceipts";
 import type { StageDeepLink } from "./dealStepView";
+import type { DealDecisionRead } from "./page/useDealPageDecision";
 import type { WorkflowAction } from "./DealWorkflowAction";
 import type { FinanceDecisionFacts } from "./FinanceCompanyDecisionCard";
 import type { FinancingPlanFacts } from "./FinancingPlanPanel";
@@ -433,6 +434,15 @@ export type DealCockpitViewProps = Readonly<{
     data: FinancedDealOverviewData | null | undefined;
     loading: boolean;
   };
+  /**
+   * Whether the car may leave, as `dealPage.decision` answers it (SCRUM-1206).
+   * Absent on a sale with no application, which that query does not cover.
+   */
+  handoverDecision?: DealDecisionRead;
+  /** Side reads that failed. Their part of the page says so, and the rest works. */
+  failedReads?: Readonly<{ documents?: boolean; costs?: boolean; overview?: boolean }>;
+  /** Receipts against the customer's invoice, drawn with the deal's other papers. */
+  invoiceReceipts?: ReactNode;
   /** The employee cash-custody section with its commands wired — financed deals only. */
   custody?: DealCustodyWiring;
   /** Spells a minor amount IN THE GIVEN currency, for the custody section. */
