@@ -430,7 +430,7 @@ export const correctExpectedPayment = mutation({
     ...reviewedChequeArgs,
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [
+    const actor = await requireTenantAuth(ctx, args.orgId, [
       PERMISSIONS.MANAGE_FINANCE,
     ]);
     const reason = args.reason.trim();
@@ -450,7 +450,7 @@ export const correctExpectedPayment = mutation({
       ctx,
       args,
       app,
-      user,
+      actor,
       reason,
       (tx, command) => assertNoActiveAllocations(tx, command),
     );
@@ -466,10 +466,10 @@ export const attestChequeFace = mutation({
     ...reviewedStateArgs,
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [
+    const actor = await requireTenantAuth(ctx, args.orgId, [
       PERMISSIONS.MANAGE_FINANCE,
     ]);
-    return executeAttestChequeFace(ctx, args, user);
+    return executeAttestChequeFace(ctx, args, actor);
   },
 });
 
@@ -585,7 +585,7 @@ export const confirmDisbursement = mutation({
   },
   handler: async (ctx, args) => {
     assertValidMinorAmount(args.disbursedAmountMinor, "disbursed amount");
-    const { user } = await requireTenantAuth(ctx, args.orgId, [
+    const actor = await requireTenantAuth(ctx, args.orgId, [
       PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT,
     ]);
     const version = await readDisbursementVersion(ctx, args);
@@ -597,14 +597,14 @@ export const confirmDisbursement = mutation({
         operation: "applications.confirmDisbursement",
         economic: true,
         idempotencyKey: args.idempotencyKey,
-        actorId: user._id,
-        ...confirmDisbursementReplayKey(args, version),
+        actorId: actor.user._id,
+        ...confirmDisbursementReplayKey(args, version, actor.role),
       },
       () =>
         executeConfirmDisbursement(
           ctx,
           args,
-          user,
+          actor,
           version,
           (tx, command) => markChequeClearedCore(tx, command),
           (tx, command) => allocatePaymentToReceivable(tx, command),

@@ -477,15 +477,14 @@ body:has(.mobile-chat-bar) main {
   padding-bottom: calc(3.75rem + env(safe-area-inset-bottom));
 }
 
-/* The "Car by Car" dashboard (SCRUM-1191). Its warm accents live only under
-   .showroom, so no other screen inherits them; text, borders and surfaces stay
-   on the app tokens. The dark values are chosen, not inverted. */
+/* The warm page look (SCRUM-1191, SCRUM-1208). An element that has it also has
+   .warm-shell below, which holds the colours that pages and the bars share. The
+   dark values are chosen, not inverted. */
 .showroom {
-  --show-page: var(--card);
-  --show-panel: #faf6f3;
-  --show-rule: #e9dfd8;
+  --show-page: var(--shell-page);
+  --show-panel: var(--shell-panel);
   --show-accent: #b4412c;
-  --show-accent-text: #b4412c;
+  --show-accent-text: var(--ring);
   --show-button: #b4412c;
   --show-button-hover: #94321f;
   --show-wheel: #4a1c12;
@@ -497,43 +496,34 @@ body:has(.mobile-chat-bar) main {
   --show-idle: #dcd1ca;
   --show-amber: #e08a1e;
   --show-amber-text: #8f4600;
-  --show-ink: #221d1b;
-  --show-ink-hover: #463c37;
   --show-ink-text: #ffffff;
-  --show-pill: #d9cec6;
-  --show-pill-hover: #8d7d73;
+  --show-pill: var(--input);
+  --show-pill-hover: var(--foreground);
   --show-cash: #221d1b;
   --show-cash-soft: #d9cfc9;
   --show-cash-rule: #423833;
-  --show-cash-line: #6b5e57;
+  --show-cash-line: #8a7a71;
   --show-cash-box: #e2836d;
   --show-cash-bank: #f6ebe6;
 }
 
 .dark .showroom {
-  --show-page: var(--background);
-  --show-panel: #17171f;
-  --show-rule: #2e2c36;
   --show-accent: #d8614a;
-  --show-accent-text: #f08d76;
   --show-wheel: #f4d3c9;
-  --show-past: #615b62;
-  --show-past-strong: #8b838a;
-  --show-wait: #4a2722;
-  --show-wait-window: #17171f;
-  --show-outline: #5b5560;
-  --show-idle: #45404a;
+  --show-past: #75665c;
+  --show-past-strong: #978779;
+  --show-wait: #5a3026;
+  --show-wait-window: #231c19;
+  --show-outline: #75665c;
+  --show-idle: #4f433c;
   --show-amber: #e9a13b;
-  --show-amber-text: #f2b765;
-  --show-ink: #f3ece8;
-  --show-ink-hover: #d9cfc9;
+  --show-amber-text: #f3b566;
   --show-ink-text: #221d1b;
-  --show-pill: #45404a;
-  --show-pill-hover: #8b838a;
-  --show-cash: #231c1b;
-  --show-cash-soft: #cfc3bc;
-  --show-cash-rule: #40332f;
-  --show-cash-line: #75645c;
+  --show-cash: #f5ede8;
+  --show-cash-soft: #574c46;
+  --show-cash-rule: #d9cbc2;
+  --show-cash-line: #8a7a71;
+  --show-cash-bank: #8f7d72;
 }
 
 /* The side bar, phone drawer, top bar and Settings page (SCRUM-1209), in the

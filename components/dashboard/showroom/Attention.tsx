@@ -1,19 +1,10 @@
 import { Fragment, type ReactNode } from "react";
+import { CarShape, PersonShape } from "@/components/page-kit/CarShape";
+import { CalmLine } from "@/components/page-kit/StatusPanel";
+import { TodoRow, TodoRowSkeleton } from "@/components/page-kit/TodoRow";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
-import {
-  comma,
-  DealCars,
-  FactLines,
-  Facts,
-  PartialRow,
-  Row,
-  RowSkeleton,
-  sentenceWithName,
-  ShareBar,
-  StoredName,
-} from "./AttentionRow";
-import { CarShape, PersonShape } from "./CarShape";
+import { comma, DealCars, FactLines, Facts, PartialRow, sentenceWithName, ShareBar, StoredName } from "./AttentionRow";
 import { owedPayments, PaymentsRow } from "./PaymentsRow";
 import { ReadFailure } from "./ReadFailure";
 import { showroomLinks } from "./links";
@@ -27,7 +18,7 @@ const AGED_DAYS = 60;
 const PRICED_DEALS = 3;
 /** One small picture stands for one real thing. Past these counts a bar shows the share instead. */
 const DRAWN_PEOPLE = 36;
-const DRAWN_STOCK = 28;
+const DRAWN_STOCK = 20;
 
 const oldestFirst = <T extends { since: number | null }>(items: readonly T[]): T[] =>
   [...items].sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || 0);
@@ -50,7 +41,7 @@ function PayoutRow({ data, orgId, now, canConfirm, renderPrice, wording }: {
   const [oldest] = deals;
   if (!oldest) return data.complete ? null : <PartialRow kind={t("ShowPayoutsKind")} href={showroomLinks.deals(orgId)} />;
   return (
-    <Row
+    <TodoRow
       title={counted(wording, "ShowPayouts", deals.length)}
       detail={
         <FactLines
@@ -67,7 +58,7 @@ function PayoutRow({ data, orgId, now, canConfirm, renderPrice, wording }: {
           ]}
         />
       }
-      partial={!data.complete}
+      unchecked={data.complete ? undefined : t("ShowPartial")}
       picture={
         <DealCars
           deals={deals}
@@ -94,21 +85,21 @@ function QuietLeadsRow({ data, orgId, canAssign, wording }: {
   const href = showroomLinks.quietLeads(orgId);
   if (quiet === 0) return complete ? null : <PartialRow kind={t("ShowLeadsKind")} href={href} />;
   return (
-    <Row
+    <TodoRow
       title={counted(wording, complete ? "ShowQuiet" : "ShowQuietAtLeast", quiet, { total })}
       detail={
         complete &&
         longestQuietDays !== null &&
-        interpolate(t("ShowQuietSince"), { days: counted(wording, "ShowDays", longestQuietDays) })
+        counted(wording, "ShowQuietSince", quiet, { days: counted(wording, "ShowDays", longestQuietDays) })
       }
-      partial={!complete}
+      unchecked={complete ? undefined : t("ShowPartial")}
       picture={
         complete &&
         (total <= DRAWN_PEOPLE ? (
           // Nine to a line; fewer on a phone too narrow for nine beside the button.
           <div aria-hidden className="grid max-w-[174px] grid-cols-[repeat(auto-fill,14px)] gap-x-1.5 gap-y-[5px]">
             {Array.from({ length: total }, (_, index) => (
-              <PersonShape key={index} quiet={index < quiet} />
+              <PersonShape key={index} tone={index < quiet ? "accent" : "idle"} />
             ))}
           </div>
         ) : (
@@ -174,19 +165,15 @@ function DeliveryRow({ deals, handedOver, partial, orgId, timeZone, canDeliver, 
     waitingWith(handedOver ? { ...oldest, since: null } : oldest, several, timeZone, wording),
   ];
   return (
-    <Row
+    <TodoRow
       title={
         several
           ? counted(wording, family, deals.length)
           : sentenceWithName(car, (slot) => counted(wording, family, 1, { car: slot }))
       }
-      detail={
-        <>
-          <Facts facts={facts} wording={wording} />
-          {renderPrice(oldest.applicationId, facts.some(Boolean) ? comma(wording) : "")}
-        </>
-      }
-      partial={partial}
+      person={<Facts facts={facts} wording={wording} />}
+      detail={renderPrice(oldest.applicationId, facts.some(Boolean) ? comma(wording) : "")}
+      unchecked={partial ? t("ShowPartial") : undefined}
       picture={
         <DealCars
           deals={deals}
@@ -229,7 +216,7 @@ function AgingRow({ data, orgId, now, timeZone, formatMoney, wording }: {
   if (count === 0) return complete ? null : <PartialRow kind={t("ShowStockKind")} href={showroomLinks.stock(orgId)} />;
   const completeFamily = data.agedCount === count ? "ShowPassed60" : "ShowReach60";
   return (
-    <Row
+    <TodoRow
       title={counted(wording, complete ? completeFamily : "ShowReach60AtLeast", count, { total })}
       detail={
         complete && (
@@ -243,13 +230,13 @@ function AgingRow({ data, orgId, now, timeZone, formatMoney, wording }: {
           />
         )
       }
-      partial={!complete}
+      unchecked={complete ? undefined : t("ShowPartial")}
       picture={
         complete &&
         (total <= DRAWN_STOCK ? (
-          <div aria-hidden className="grid max-w-[178px] grid-cols-[repeat(auto-fill,22px)] gap-x-1 gap-y-1.5 [&_circle]:stroke-none">
+          <div aria-hidden className="grid max-w-[190px] grid-cols-[repeat(auto-fill,31px)] gap-x-[7px] gap-y-1.5 [&_circle]:stroke-none">
             {Array.from({ length: total }, (_, index) => (
-              <CarShape key={index} shape="hatch" tone={index < count ? "sold" : "idle"} />
+              <CarShape key={index} shape="hatch" tone={index < count ? "sold" : "past"} />
             ))}
           </div>
         ) : (
@@ -301,7 +288,7 @@ function Part<T>({ read, widget, label, children }: {
   children: (data: T) => ReactNode;
 }) {
   if (read.state === "off") return null;
-  if (read.state === "loading") return <RowSkeleton />;
+  if (read.state === "loading") return <TodoRowSkeleton />;
   if (read.state === "failed") return <ReadFailure widget={widget} label={label} read={read} as="li" />;
   return children(read.data);
 }
@@ -315,13 +302,13 @@ export function Attention(props: AttentionProps) {
   const loading = [payments, waiting, leads, stock].some((read) => read.state === "loading");
   return (
     <section aria-labelledby="showroom-attention">
-      <h2 id="showroom-attention" className="mb-2 text-lg font-semibold rtl:font-bold">
+      <h2 id="showroom-attention" className="mb-2.5 text-[1.1875rem] font-extrabold leading-[1.4]">
         {t("ShowAttention")}
       </h2>
       {/* Always here, holding only what is worth saying aloud: a live region speaks when its own text
           changes (WCAG 4.1.3), so the rows, which change on every refresh, stay outside it. */}
       <div role="status" aria-atomic="true">
-        {clear && <p className="border-t py-5 text-muted-foreground">{t("ShowAllClear")}</p>}
+        {clear && <CalmLine>{t("ShowAllClear")}</CalmLine>}
         {loading && <p className="sr-only">{t("Loading")}</p>}
       </div>
       {!clear && (
