@@ -10,8 +10,10 @@ evidence, but did not compare the change's calls with the live spec.
 
 ## Invariant
 
-A change does not merge with evidence drift in a client file or a baseline shard
-that it edits. A comparison that did not run is never reported as a pass.
+A change does not merge with evidence drift that it causes: drift that the
+comparison of the change's tree reports and the comparison of its base tree,
+with the same live spec, does not. A comparison that did not run is never
+reported as a pass.
 
 ## Design
 
@@ -20,22 +22,33 @@ that it edits. A comparison that did not run is never reported as a pass.
   name is needed. The job gains `actions: read`.
 - The live spec is the artifact of the last successful production release, taken
   as `contract-skew.yml` takes it (SCRUM-1070). No Convex credential.
-- `scripts/contractSkew/prVerdict.mjs` decides from the exit code, the report,
-  and the files the change edits. The report now carries `baseline.details`, the
-  drift messages as data.
-- The edited files are the diff against the first parent of the pull request's
-  merge commit, or against `merge_group.base_sha`. Renames count as both paths.
+- When the comparison of the change reports evidence drift and was not
+  withdrawn, the step adds a `git worktree` of the base under `$RUNNER_TEMP`,
+  installs the base's dependencies there, and runs the base's own `cli.mjs` with
+  the same arguments and a copy of the same spec (the comparator reads a spec
+  only from inside its directory or the OS temp directory). Without drift the
+  base is not compared.
+- The base installs its own dependencies instead of linking the checkout's
+  `node_modules`: pnpm links workspace packages into `node_modules`, so a link
+  would give the base the change's `packages/shared` and its dependency
+  versions, and drift caused by them would look like drift of the base.
+- The base is the first parent of the pull request's merge commit, or
+  `merge_group.base_sha`.
+- `scripts/contractSkew/prVerdict.mjs` decides from the two exit codes, the two
+  reports and the changed files. It compares `causes.evidenceDrift` of the
+  reports as multisets of messages. The changed files (renames count as both
+  paths) are used only for incomplete coverage.
 
 | Result of the comparison | This check |
 | --- | --- |
-| A new, stale, or recounted entry whose client file or shard the change edits | Fails |
-| A malformed, duplicate, or refused baseline, and the change edits a shard | Fails |
+| A drift message that the base report does not have as often | Fails |
+| A drift message that the base report has as often | Warns |
+| Drift, and no usable base report (not installed, missing, unreadable, exit 1, 2, 3 or unknown, wrong shape) | Fails: the drift could not be attributed |
 | Coverage gap (6), also behind exit 7 or 5 | Fails |
 | Incomplete coverage (9) with any reason from the checked-out code (no call sites, unresolved call sites, census gaps or orphans, blind surfaces), or with an unknown reason | Fails |
 | Incomplete coverage only from the deployed spec, at a call in a file the change edits | Fails, and names the call |
 | Incomplete coverage only from the deployed spec, in files the change does not edit | Warns that those calls were not checked |
 | Tooling failure (1), usage error (2), unknown code, unreadable report, empty diff | Fails |
-| Drift that the change does not cause, expired entries, changed contracts | Warns |
 | Calls the deployed backend refuses (7, 5) | Warns. `main` and the release decide |
 | No usable live spec, or a verdict withdrawn by a deploy (3) | Warns that nothing was checked |
 
@@ -56,21 +69,28 @@ that it edits. A comparison that did not run is never reported as a pass.
   `type-check` is red.
 - Exit 3 also covers a crash inside the comparator. It only warns, so a change
   that crashes the detector passes this step. The detector's tests are the guard.
-- "Contract changed" also covers an entry whose recorded cause no longer matches,
-  which a client edit can do. It only warns, so that drift can still reach
-  `main`.
-- A file that already has drift, caused by someone else, fails the next change
-  that edits it.
-- A change to a shared type or hook can cause drift in a client file that it
-  does not edit. The check only warns, and the drift can reach `main`.
+- A drift message names the client file, call site, function, path and kind, not
+  the recorded cause. Where the base already reports the same message, a change
+  that makes that difference worse only warns.
+- Drift that already exists and that the change moves (another file or call
+  site), recounts, or renumbers (`entry #N` of a malformed entry) has a new
+  message, and fails that change.
+- What the comparator does not record, this check cannot see. An argument that
+  goes from `unknown` to `any` has the same cause and fingerprint, so there is no
+  drift.
+- A base that cannot be installed or compared fails a change that has drift. A
+  change that adds a comparator argument which the base does not accept is one
+  such case.
+- The base comparison runs the base's detector. A change to the detector that
+  reports more drift fails this check until the baseline covers it.
 - After a deploy during the run, only a verdict about the spec (0, 5, 6, 7, 9,
   10) is withdrawn. A failed comparator stays a failure.
 - A call to a function that is not deployed yet is a proven break (7), not an
   unproven path. Its baseline entry is checked only after the deploy.
 - With no usable live spec (no release, expired artifact, deploy in progress),
   drift can still reach `main`, where the monitor finds it.
-- The step runs the change's own copy of the detector, like the other checks in
-  `test.yml`. Gate review covers edits to it.
+- The step compares the change with the change's own copy of the detector, like
+  the other checks in `test.yml`. Gate review covers edits to it.
 
 ## Alternatives
 
@@ -91,3 +111,7 @@ that it edits. A comparison that did not run is never reported as a pass.
   `actions: read`.
 - [`merge_group.checks_requested` webhook schema](https://raw.githubusercontent.com/octokit/webhooks/main/payload-schemas/api.github.com/merge_group/checks_requested.schema.json):
   `base_sha` is the SHA of the merge group's parent commit.
+- [`git worktree`](https://git-scm.com/docs/git-worktree): `add --detach` checks
+  out a commit in a new working tree without creating a branch.
+- [pnpm workspaces](https://pnpm.io/workspaces): workspace dependencies are
+  symlinked into `node_modules`.

@@ -163,11 +163,11 @@ describe("evaluateBaseline", () => {
     evaluateBaseline(found, { ok: true, entries }, now);
 
   test("a matching, unexpired entry is accepted without drift", () => {
-    expect(run([entryFor()])).toEqual({ drift: false, problems: [], matched: 1, details: [] });
+    expect(run([entryFor()])).toEqual({ drift: false, problems: [], matched: 1 });
   });
 
   test("a baseline that failed to load is drift carrying the load problem", () => {
-    expect(evaluateBaseline([], { ok: false, problem: "boom" })).toEqual({ drift: true, problems: ["boom"], matched: 0, details: [{ kind: "untrusted-baseline" }] });
+    expect(evaluateBaseline([], { ok: false, problem: "boom" })).toEqual({ drift: true, problems: ["boom"], matched: 0 });
   });
 
   test("a new unproven path with no entry is drift", () => {

@@ -72,7 +72,8 @@ describe("the real comparator's report, read by the verdict", { timeout: 120_000
     expect(compared.status, compared.stderr).toBe(9);
 
     const report = JSON.parse(readFileSync(path.join(dir, "report.json"), "utf8"));
-    const verdictFor = (changedFiles: string[]) => prVerdict({ exitCode: 9, report, changedFiles }).status;
+    // The empty baseline directory is drift that the base of the change reports too.
+    const verdictFor = (changedFiles: string[]) => prVerdict({ exitCode: 9, report, changedFiles, baseExitCode: 9, baseReport: report }).status;
     expect([verdictFor(["app/a.tsx"]), verdictFor(["app/b.tsx"])]).toEqual(["FAIL", "WARNING"]);
   });
 });

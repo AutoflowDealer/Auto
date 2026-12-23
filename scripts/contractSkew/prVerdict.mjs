@@ -2,29 +2,31 @@
  * SCRUM-1234: may this change merge, given the monitor's comparison of its client calls with the deployed backend?
  *
  * The monitor (.github/workflows/contract-skew.yml) judges main. A pull request or merge group is judged only on
- * what it changed, so that a release that moves the live spec does not block every open change. It fails for drift in
- * its own client files or baseline shards, when the comparison did not complete, and when coverage is incomplete for a
- * reason in the checked-out code or at a call in a file it edits. Everything else is a warning, and a warning is never
- * a pass.
+ * what it causes, so that a release that moves the live spec does not block every open change. Evidence drift is
+ * caused by the change when the comparison of its tree reports a message and the comparison of its base tree, with
+ * the same live spec, does not report it as often. It also fails when the comparison did not complete, when drift
+ * cannot be attributed, and when coverage is incomplete for a reason in the checked-out code or at a call in a file it
+ * edits. Everything else is a warning, and a warning is never a pass.
  *
- *   node scripts/contractSkew/prVerdict.mjs --exit-code <cli exit> --report <cli --json> --changed <NUL list>
+ * Run in the directory that holds the three files named below:
+ *   node scripts/contractSkew/prVerdict.mjs --has-drift
+ *   node scripts/contractSkew/prVerdict.mjs --exit-code <cli exit> [--base-exit-code <cli exit on the base>]
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { BASELINE_DIRECTORY, shardNameFor } from "./baselineShards.mjs";
 import { isRunDirectly } from "./runDirectly.mjs";
+
+const REPORT = "skew-report.json";
+const BASE_REPORT = "skew-report-base.json";
+const CHANGED = "changed-files.nul";
 
 // The codes `cli.mjs --mode production` can end with. 4 and 8 belong to a release.
 const PRODUCTION_CODES = new Set([0, 1, 2, 3, 5, 6, 7, 9, 10]);
-const GUIDE = "scripts/contractSkew/BASELINE-IDENTITY.md";
-// Drift kinds that are about the client file that was changed, and what to do with its entry.
-const OWN_FILE_FIX = new Map([
-  // The entry's `cause` and `fingerprint` come from the comparison: `unproven` in the JSON report in the log.
-  ["new", { what: "New unproven call with no baseline entry (copy it from `unproven` in the report above)", fix: "add its entry to" }],
-  ["stale", { what: "Baseline entry no longer matches a call", fix: "remove its entry from" }],
-  ["multiplicity", { what: "Number of calls differs from the reviewed number", fix: "update its entry in" }],
-]);
-const SHARD_KINDS = new Set(["malformed", "duplicate", "untrusted-baseline"]);
+// The codes after which the base report lists everything the comparison of the base found.
+const BASE_CODES = new Set([0, 5, 6, 7, 9, 10]);
+const GUIDANCE =
+  "To review an unproven path or change its entry, see scripts/contractSkew/BASELINE-IDENTITY.md; " +
+  "for a call that only moved, use scripts/contractSkew/relocateBaseline.mjs.";
 
 // Reasons that start from the deployed spec, not from the checked-out code (coverageAccounting.mjs). Failing every
 // change for them would also fail the change that repairs the backend. A kind that is not listed here fails.
@@ -44,12 +46,78 @@ function callsOnlyTheDeployedSpecExplains(reasons) {
   return explained ? reasons.flatMap((reason) => reason.calls) : null;
 }
 
+/** @param {any} report @returns {string[] | null} the drift messages of a report, or null when it has no such list */
+function driftOf(report) {
+  const drift = report?.causes?.evidenceDrift;
+  return Array.isArray(drift) && drift.every((message) => typeof message === "string") ? drift : null;
+}
+
+/**
+ * @param {string} messages  why coverage is incomplete
+ * @param {unknown} reasons  `coverageReasons` of the report
+ * @param {Set<string>} changed
+ * @param {{ failures: string[], warnings: string[] }} findings  added to
+ */
+function judgeCoverage(messages, reasons, changed, { failures, warnings }) {
+  const calls = callsOnlyTheDeployedSpecExplains(reasons);
+  if (!calls) {
+    failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${messages}`);
+    return;
+  }
+  const edited = calls.filter((call) => changed.has(call.file));
+  if (!edited.length) {
+    warnings.push(
+      `Coverage is incomplete only because of the deployed backend, and this change does not edit the client files of those calls. Those calls were not checked. ${messages}`
+    );
+    return;
+  }
+  const named = new Set(edited.map((call) => `${call.file}:${call.line} ${call.identifier}`));
+  failures.push(
+    `COVERAGE INCOMPLETE: this change edits a client file with a call that cannot be compared with the deployed backend: ${[...named].join(", ")}. ` +
+      `Release a backend whose validator can be compared (not args: null, v.record() or an empty union), in a change that does not edit this file. ${messages}`
+  );
+}
+
+/**
+ * @param {string[]} drift  the drift messages of this tree
+ * @param {number} baseExitCode
+ * @param {any} baseReport
+ * @param {{ failures: string[], warnings: string[] }} findings  added to
+ */
+function attributeDrift(drift, baseExitCode, baseReport, { failures, warnings }) {
+  const base = BASE_CODES.has(baseExitCode) ? driftOf(baseReport) : null;
+  if (!base) {
+    failures.push(
+      `Evidence drift could not be attributed: the comparison of the base gave no usable report (exit ${baseExitCode}). ` +
+        `Drift in this tree: ${drift.join("; ")}`
+    );
+    return;
+  }
+  // How often the base reports each message and this tree has not yet matched it.
+  /** @type {Map<string, number>} */
+  const unmatched = new Map();
+  for (const message of base) unmatched.set(message, (unmatched.get(message) ?? 0) + 1);
+  let caused = 0;
+  for (const message of drift) {
+    const left = unmatched.get(message) ?? 0;
+    if (left) {
+      unmatched.set(message, left - 1);
+      warnings.push(`This change does not cause this difference, but main still reports it: ${message}`);
+    } else {
+      caused += 1;
+      failures.push(`This change causes evidence drift: ${message}`);
+    }
+  }
+  if (caused) failures.push(GUIDANCE);
+}
+
 /**
  * @typedef {{ status: "PASS" | "WARNING" | "FAIL", failures: string[], warnings: string[] }} Verdict
- * @param {{ exitCode: number, report: any, changedFiles: string[] }} input  `report` is null when it could not be read
+ * @param {{ exitCode: number, report: any, changedFiles: string[], baseExitCode: number, baseReport: any }} input
+ * A report is null when it could not be read; `baseExitCode` is NaN when the base was not compared.
  * @returns {Verdict}
  */
-export function prVerdict({ exitCode, report, changedFiles }) {
+export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseReport }) {
   /** @type {string[]} */
   const failures = [];
   /** @type {string[]} */
@@ -65,7 +133,7 @@ export function prVerdict({ exitCode, report, changedFiles }) {
     return verdict();
   };
 
-  if (!changedFiles.length) return fail("The list of changed files is empty, so drift cannot be attributed to this change.");
+  if (!changedFiles.length) return fail("The list of changed files is empty, so coverage cannot be attributed to this change.");
   if (!PRODUCTION_CODES.has(exitCode)) return fail(`The comparison ended with exit code ${exitCode}, which this check does not know.`);
   if (exitCode === 1) return fail("The comparison did not complete (exit 1, tooling failure). Read the log above.");
   if (exitCode === 2) return fail("The comparison was started wrongly (exit 2, usage error).");
@@ -78,16 +146,13 @@ export function prVerdict({ exitCode, report, changedFiles }) {
   }
 
   const causes = report?.causes;
-  const drift = causes?.evidenceDrift;
-  const details = report?.baseline?.details;
+  const drift = driftOf(report);
   if (
-    !Array.isArray(drift) ||
+    !drift ||
     !Array.isArray(causes.coverageIncomplete) ||
     !Number.isInteger(causes.unscannedClientFiles) ||
     !Number.isInteger(causes.provenBreaks) ||
-    !Number.isInteger(causes.standingDefects) ||
-    !Array.isArray(details) ||
-    details.length !== drift.length
+    !Number.isInteger(causes.standingDefects)
   ) {
     return fail(`The comparison report is missing or unreadable (exit ${exitCode}).`);
   }
@@ -96,43 +161,11 @@ export function prVerdict({ exitCode, report, changedFiles }) {
   if (exitCode === 6 || causes.unscannedClientFiles > 0) failures.push("COVERAGE GAP: a client file that calls Convex is in no scanned surface.");
   const changed = new Set(changedFiles);
   if (exitCode === 9 || causes.coverageIncomplete.length > 0) {
-    const messages = causes.coverageIncomplete.join("; ");
-    const calls = callsOnlyTheDeployedSpecExplains(report.coverageReasons);
-    const edited = calls?.filter((call) => changed.has(call.file)) ?? [];
-    if (!calls) {
-      failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${messages}`);
-    } else if (edited.length) {
-      const named = new Set(edited.map((call) => `${call.file}:${call.line} ${call.identifier}`));
-      failures.push(
-        `COVERAGE INCOMPLETE: this change edits a client file with a call that cannot be compared with the deployed backend: ${[...named].join(", ")}. ` +
-          `Release a backend whose validator can be compared (not args: null, v.record() or an empty union), in a change that does not edit this file. ${messages}`
-      );
-    } else {
-      warnings.push(
-        `Coverage is incomplete only because of the deployed backend, and this change does not edit the client files of those calls. Those calls were not checked. ${messages}`
-      );
-    }
+    judgeCoverage(causes.coverageIncomplete.join("; "), report.coverageReasons, changed, { failures, warnings });
   }
   if (exitCode === 10 && drift.length === 0) failures.push("The comparison reported evidence drift but the report lists none.");
 
-  const shardChanged = changedFiles.some((file) => file.startsWith(`${BASELINE_DIRECTORY}/`));
-  details.forEach((/** @type {import("./baseline.mjs").DriftDetail} */ detail, /** @type {number} */ index) => {
-    const own = OWN_FILE_FIX.get(detail.kind);
-    if (own && detail.file) {
-      const shard = `${BASELINE_DIRECTORY}/${shardNameFor(detail.file)}`;
-      if (changed.has(detail.file) || changed.has(shard)) {
-        failures.push(
-          `${own.what}: ${detail.callSiteId} ${detail.functionId}, argument ${detail.contractPath} ` +
-            `(review the path, then ${own.fix} ${shard}; see ${GUIDE}, and relocateBaseline.mjs for a call that only moved).`
-        );
-        return;
-      }
-    } else if (SHARD_KINDS.has(detail.kind) && shardChanged) {
-      failures.push(`This change edits the baseline and it is not valid: ${drift[index]} (see ${GUIDE}).`);
-      return;
-    }
-    warnings.push(`This check does not fail for this difference, but main still reports it: ${drift[index]}`);
-  });
+  if (drift.length) attributeDrift(drift, baseExitCode, baseReport, { failures, warnings });
 
   if (causes.provenBreaks > 0 || causes.standingDefects > 0 || exitCode === 7 || exitCode === 5) {
     warnings.push(
@@ -143,20 +176,36 @@ export function prVerdict({ exitCode, report, changedFiles }) {
   return verdict();
 }
 
+/** @param {string} file */
+function readReport(file) {
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    // Exit 3 writes no report, and a run without drift writes no base report.
+    return null;
+  }
+}
+
+/** @param {string | undefined} text */
+const codeOf = (text) => (/^\d+$/.test(text ?? "") ? Number(text) : Number.NaN);
+
 /** @param {string[]} argv */
 function main(argv) {
-  const { values } = parseArgs({ args: argv, options: { "exit-code": { type: "string" }, report: { type: "string" }, changed: { type: "string" } } });
-  let report = null;
-  try {
-    report = JSON.parse(readFileSync(values.report ?? "", "utf8"));
-  } catch {
-    // Exit 3 writes no report. For every other code a null report fails.
+  const { values } = parseArgs({
+    args: argv,
+    options: { "exit-code": { type: "string" }, "base-exit-code": { type: "string" }, "has-drift": { type: "boolean" } },
+  });
+  // Tells the workflow whether the base has to be compared.
+  if (values["has-drift"]) {
+    process.exitCode = driftOf(readReport(REPORT))?.length ? 0 : 1;
+    return;
   }
-  const code = values["exit-code"] ?? "";
   const result = prVerdict({
-    exitCode: /^\d+$/.test(code) ? Number(code) : Number.NaN,
-    report,
-    changedFiles: readFileSync(values.changed ?? "", "utf8").split("\0").filter(Boolean),
+    exitCode: codeOf(values["exit-code"]),
+    report: readReport(REPORT),
+    changedFiles: readFileSync(CHANGED, "utf8").split("\0").filter(Boolean),
+    baseExitCode: codeOf(values["base-exit-code"]),
+    baseReport: readReport(BASE_REPORT),
   });
   // A workflow command ends at the line break, so each message is one line.
   const line = (/** @type {string} */ message) => message.replace(/[\r\n]+/g, " ");

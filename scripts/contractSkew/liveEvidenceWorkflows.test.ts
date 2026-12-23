@@ -213,16 +213,33 @@ describe("type-check compares the change's calls with the deployed backend", () 
     expect(job["continue-on-error"]).toBeUndefined();
   });
 
-  const shell = (options: { event?: string; cli?: number; recheck?: number; verdict?: number; outcome?: string }) => {
+  type Stubs = {
+    event?: string;
+    outcome?: string;
+    cli?: number;
+    recheck?: number;
+    verdict?: number;
+    /** Exit of `prVerdict.mjs --has-drift`: 0 when the report lists drift. */
+    drift?: number;
+    diff?: number;
+    install?: number;
+    baseCli?: number;
+  };
+  const shell = (options: Stubs) => {
     const dir = mkdtempSync(path.join(tmpdir(), "skew-pr-step-"));
     mkdirSync(path.join(dir, "live-evidence"));
     writeFileSync(path.join(dir, "live-evidence", "live-function-spec.json"), "{}");
+    writeFileSync(path.join(dir, "skew-report-base.json"), "committed by the change");
     writeFileSync(
       path.join(dir, "step.sh"),
       [
-        // `git` and `node` are the only programs the step starts.
-        `git() { echo "git $*" >> calls; case "$1" in rev-parse) echo "base-of-$3" ;; *) printf 'a.ts\\0' ;; esac; }`,
-        `node() { case "$1 $2" in *recheck) return ${options.recheck ?? 0} ;; *prVerdict.mjs*) echo "verdict $*" >> calls; return ${options.verdict ?? 0} ;; *) echo COMPARATOR; return ${options.cli ?? 0} ;; esac; }`,
+        // The programs the step starts that reach outside its directory: `git`, `node` and `pnpm`.
+        `ROOT="$PWD"`,
+        `git() { echo "git $*" >> "$ROOT/calls"; case "$1" in rev-parse) echo "base-of-$3" ;; worktree) mkdir -p "$4" ;; *) printf 'a.ts\\0'; return ${options.diff ?? 0} ;; esac; }`,
+        `pnpm() { echo "pnpm $*" >> "$ROOT/calls"; return ${options.install ?? 0}; }`,
+        `node() { case "$*" in *recheck) return ${options.recheck ?? 0} ;; *--has-drift) return ${options.drift ?? 1} ;; *prVerdict.mjs*) echo "verdict $*" >> "$ROOT/calls"; return ${options.verdict ?? 0} ;; esac`,
+        `  if [ "$PWD" = "$ROOT" ]; then echo "compare $*" >> "$ROOT/calls"; echo COMPARATOR; return ${options.cli ?? 0}; fi`,
+        `  echo "compare-base $*" >> "$ROOT/calls"; echo '::error::from the base'; echo BASE > skew-report.json; return ${options.baseCli ?? 0}; }`,
         step().run ?? "",
       ].join("\n")
     );
@@ -238,20 +255,55 @@ describe("type-check compares the change's calls with the deployed backend", () 
         DEPLOYED_SHA: SHA,
         DEPLOY_ATTEMPT: JSON.stringify(ATTEMPT),
         DOWNLOAD_OUTCOME: options.outcome ?? "success",
+        RUNNER_TEMP: path.join(dir, "runner").replaceAll("\\", "/"),
       },
     });
+    const text = (...file: string[]) => (existsSync(path.join(dir, ...file)) ? readFileSync(path.join(dir, ...file), "utf8") : null);
     return {
       status: r.status,
       log: r.stdout,
-      calls: readFileSync(path.join(dir, "calls"), "utf8"),
+      calls: text("calls") ?? "",
       kept: existsSync(path.join(dir, "live-evidence", "live-function-spec.json")),
+      baseSpec: text("runner", "skew-base", "live-evidence", "live-function-spec.json"),
+      baseReport: text("skew-report-base.json"),
     };
   };
 
   test("a pull request is compared with the base parent of its merge commit", () => {
     const r = shell({ cli: 10 });
     expect(r.calls).toContain("diff --no-renames --name-only -z base-of-HEAD^1 HEAD");
-    expect(r.calls).toContain("--exit-code 10 --report skew-report.json --changed changed-files.nul");
+    expect(r.calls).toContain("prVerdict.mjs --exit-code 10 --base-exit-code \n");
+  });
+  test("drift compares the base tree too, with the same spec and arguments", () => {
+    const r = shell({ cli: 10, drift: 0, baseCli: 10 });
+    const lines = r.calls.split("\n");
+    expect(r.calls).toMatch(/git worktree add --detach \S+\/runner\/skew-base base-of-HEAD\^1\n/);
+    expect(r.calls).toContain("pnpm install --frozen-lockfile --ignore-scripts --prefer-offline");
+    const [head, base] = ["compare ", "compare-base "].map((start) => lines.find((l) => l.startsWith(start))?.slice(start.length));
+    expect(base).toBe(head);
+    expect(base).toContain("--live-evidence live-evidence/live-function-spec.json");
+    expect([r.baseSpec, r.baseReport]).toEqual(["{}", "BASE\n"]);
+    expect(r.calls).toContain("--exit-code 10 --base-exit-code 10\n");
+    expect(r.log).not.toMatch(/^::/m);
+  });
+  test("without drift the base is not compared, and a report the change committed is removed", () => {
+    const r = shell({ cli: 0 });
+    expect(r.calls).not.toMatch(/worktree|pnpm|compare-base/);
+    expect(r.baseReport).toBeNull();
+  });
+  test.each([1, 3, 137])("a base comparison that ends with %i hands that code to the verdict", (baseCli) => {
+    expect(shell({ cli: 10, drift: 0, baseCli }).calls).toContain(`--exit-code 10 --base-exit-code ${baseCli}\n`);
+  });
+  test("a base install that fails leaves no base report and no usable exit code", () => {
+    const r = shell({ cli: 10, drift: 0, install: 1 });
+    expect(r.calls).not.toContain("compare-base");
+    expect(r.calls).toContain("--exit-code 10 --base-exit-code 1\n");
+    expect(r.baseReport).toBeNull();
+  });
+  test("a changed-file list that git cannot produce fails the step", () => {
+    const r = shell({ diff: 128 });
+    expect(r.status).not.toBe(0);
+    expect(r.calls).not.toContain("verdict");
   });
   test("a merge group is compared with its base commit", () => {
     expect(shell({ event: "merge_group" }).calls).toContain(`diff --no-renames --name-only -z ${SHA} HEAD`);
@@ -260,8 +312,9 @@ describe("type-check compares the change's calls with the deployed backend", () 
     expect(shell({ cli: 10, verdict: 1 }).status).toBe(1);
   });
   test("a withdrawn comparison is judged as unavailable and its log is not printed", () => {
-    const r = shell({ cli: 7, recheck: 3 });
+    const r = shell({ cli: 7, recheck: 3, drift: 0 });
     expect(r.calls).toContain("--exit-code 3 ");
+    expect(r.calls).not.toContain("compare-base");
     expect(r.log).not.toContain("COMPARATOR");
   });
   test.each([1, 2, 137])("a withdrawal does not turn a comparator failure (exit %i) into a warning", (code) => {
