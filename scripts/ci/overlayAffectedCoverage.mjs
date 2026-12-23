@@ -94,6 +94,13 @@ export function changedPaths(repo, baseSha, headSha) {
   return parseRawDiff(execFileSync(resolveTrustedGitExecutable(), args, options));
 }
 
+/** Refuses a base that is not the first parent of the tested merge: the overlaid report would describe another tree. */
+function assertFirstParent(repo, baseSha, mergeSha) {
+  const args = ["-C", repo, "rev-parse", "--verify", `${mergeSha}^1`];
+  const parent = execFileSync(resolveTrustedGitExecutable(), args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  if (parent !== baseSha) throw new Error(`the base ${baseSha} is not the first parent of ${mergeSha}`);
+}
+
 /** The base directory's lcov.info, only if its own manifest shows it is the whole-tree report of `baseSha`. */
 function readBaseReport(dir, baseSha) {
   const lcov = readFileSync(path.join(dir, "lcov.info"), "utf8");
@@ -107,6 +114,7 @@ function overlay({ argv, env, repo }) {
   const [dir, baseDir, baseSha, baseRunId, selectionFile] = argv;
   if (!/^\d+$/.test(baseRunId ?? "")) throw new Error("base run id must be numeric");
   const changes = changedPaths(repo, baseSha, env.GITHUB_SHA);
+  assertFirstParent(repo, baseSha, env.GITHUB_SHA);
   const base = readBaseReport(baseDir, baseSha);
   const affected = readFileSync(path.join(dir, "lcov.info"), "utf8");
   const lcov = overlayLcov({ base, affected, changes });

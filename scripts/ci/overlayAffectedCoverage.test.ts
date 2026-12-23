@@ -214,6 +214,7 @@ describe("runCli", () => {
     ["another byte length", () => ({ manifest: manifestFor({ lcovBytes: 1 }) }), /'lcovBytes'/],
     ["another SHA-256", () => ({ manifest: manifestFor({ lcovSha256: "0".repeat(64) }) }), /'lcovSha256'/],
     ["a short base sha", () => ({ sha: "main", manifest: manifestFor({ sha: "main" }) }), /40-hex/],
+    ["a base that is not the merge's first parent", () => ({ sha: headSha, manifest: manifestFor({ sha: headSha }) }), /first parent/],
     ["a base commit git does not have", () => ({ sha: "0".repeat(40), manifest: manifestFor({ sha: "0".repeat(40) }) }), /git|bad object/i],
     ["no merge sha", () => ({ githubSha: "" }), /40-hex/],
     ["a run id that is not numeric", () => ({ runId: "x" }), /run id/],
