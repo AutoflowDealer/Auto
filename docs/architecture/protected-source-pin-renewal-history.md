@@ -2,6 +2,26 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 one source for the other actions
+
+No behaviour change: `convex/domains/deal/index.ts` additionally exports the `otherAction` validator, which `dealPage.decision` uses for `also`. Previous postimage: 2797 bytes, sha256 ef0d0d0e31d4a588ad904b9847399d8a23040bf41084a13146d4c2e0f3355aed. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the deal page answers the papers step
+
+`statusRefusals.ts`: the approval check's list of outstanding required papers is now the exported `outstandingRequiredDocuments`, shared with the deal page query; the check's reads, order and error are unchanged. `convex/domains/deal/index.ts` additionally exports `papersStepAnswer`. Previous postimages: statusRefusals.ts 11229 bytes, sha256 30b6665394cad29338397c9f9500fccb269180e7709ff4247f4d9b5349de6bb7; index.ts 2744 bytes, sha256 34b579552b98efc4535a6036a31d101c5129251be9c112ded0ca375d12687c7b. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 an unclear commitment refuses a rejection with the other rejection refusals
+
+`statusRefusals.ts`: `rejectionRefusals` gains a last entry, `VEHICLE_COMMITMENT_AMBIGUOUS`, when a car of the deal's quote has more than one OPEN commitment root, with the message the release already threw after the writes. The release keeps its own check. Previous postimage: 10233 bytes, sha256 080d9f46d13af24a0b590b3314ea4315c76aa3333be18a990f74c8bb2f9a9e47. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the deal page's status step
+
+`convex/domains/deal/index.ts` additionally exports `isBeforeApproval`, `statusStepAnswer` and the `StatusViewer` type for the read-only `dealPage.decision` query. No existing export changes. Previous postimage: 2650 bytes, sha256 22ec11ccddb9ca50758987e26678677d3696a7b8214340f5496ba9a1ca36f231. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 names of the status refusals
+
+No behaviour change in `statusRefusals.ts`: variables that hold a refusal are named so, and the own-deal test is one private function, `isRefusedOwnDeal`, with the same reads. Previous postimage: 10137 bytes, sha256 8d86af7424c364db7793cd11146295611d03e669942f48fdbe09e8335eb563a8. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 the close's first refusals moved out of the finalize command
 
 The seven checks `executeFinalizeDeal` made after its closed-deal return moved into one ordered generator, `closeWorkflowRefusals`, in `convex/domains/deal/closeRefusals.ts` (newly pinned); the order, error values and reads are unchanged. Previous postimage: finalizeDeal.ts 24082 bytes, sha256 584d9cec416607ba5ef5426c4703a98bc58856eb288ab80f7359cec2725f33ab. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

@@ -46,7 +46,7 @@ export function TaskDialog({ open, onOpenChange, task }: TaskDialogProps) {
     setValue,
     getValues,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, defaultValues }, // as the dialog opened; `task` itself is live
   } = useForm<TaskFormValues>({
     resolver: zodResolver(taskSchema),
     defaultValues: {
@@ -100,7 +100,7 @@ export function TaskDialog({ open, onOpenChange, task }: TaskDialogProps) {
           customerId: customerId === undefined ? null : customerId,
           vehicleId: vehicleId === undefined ? null : vehicleId,
           status: status,
-          priority: priority,
+          priority: values.priority === defaultValues?.priority ? undefined : priority, // never write an old one back
           communicationMethod: communicationMethod,
         });
         toast.success(t("TaskUpdatedSuccess") || "Task updated successfully");

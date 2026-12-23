@@ -11,6 +11,7 @@ import {
 import { finalizeThenTakeForwardBack, H, newApplication } from "../test-utils/financedDealFixture";
 import { api } from "./_generated/api";
 import { handoverFitnessRefusals, handoverMoneyRefusals } from "./domains/deal/handoverRefusals";
+import * as depositGuards from "./utils/depositRequestGuards";
 
 // Cancelling from the sale side is rate limited, and the limiter is a component this harness does not register.
 vi.mock("./rateLimit", () => ({
@@ -44,7 +45,12 @@ interface Fixture {
    * work out whether cash is owed, and the page says it cannot check. SCRUM-1214 closes the command's side.
    */
   cashUndecidable?: true;
+  /** A deal before approval: nobody in this suite may change its status, so each actor gets this one wait. */
+  agreement?: { kind: "WAIT"; action: "START_REVIEW" | "APPROVE"; waitingOn: string; since: null };
 }
+
+const agreementWait = (action: "START_REVIEW" | "APPROVE", waitingOn: string) =>
+  ({ kind: "WAIT" as const, action, waitingOn, since: null });
 
 /** A cash deal owing its whole price, then made impossible to work out. */
 const undecidableCash = (break_: (d: Deal, app: Awaited<ReturnType<typeof appOf>>) => Promise<unknown>) =>
@@ -130,10 +136,50 @@ const FIXTURES: Fixture[] = [
     blockers: ["DEALER_ECONOMICS_NOT_READY"],
   },
   ...UNDECIDABLE,
+  {
+    // No command records an unsupported or a missing denomination today, so both rows are written directly.
+    name: "unsupported currency",
+    build: async (tag) => { const d = await approvedDeal(tag); await patch(d, { economicsCurrency: "XXX" }); return d; },
+    blockers: ["UNSUPPORTED_CURRENCY"],
+  },
+  {
+    name: "approved amount with no currency",
+    build: async (tag) => { const d = await approvedDeal(tag); await patch(d, { economicsCurrency: undefined }); return d; },
+    blockers: ["APPROVED_AMOUNT_CURRENCY_UNKNOWN"],
+  },
+  {
+    // A held receipt with no posted journal cannot be counted against the first payment.
+    name: "first payment over capacity",
+    build: async (tag) => {
+      const d = await approvedDeal(tag, { firstPaymentMinor: H, directToSupplier: true });
+      await d.t.run(async (ctx) => {
+        const app = (await ctx.db.get(d.applicationId))!;
+        await ctx.db.insert("deposits", {
+          orgId: d.orgId, vehicleId: app.vehicleId, customerId: app.customerId, quoteId: app.quoteId,
+          amount: H / 1000, amountMinor: H, currency: "JOD", method: "CASH", status: "HELD", holdActive: true,
+          createdBy: app.salespersonId, createdAt: Date.now(),
+        });
+      });
+      return d;
+    },
+    blockers: ["FIRST_PAYMENT_CAPACITY"],
+  },
+  {
+    name: "first payment evidence unavailable",
+    build: async (tag) => {
+      const d = await approvedDeal(tag, { firstPaymentMinor: H });
+      await patch(d, { identityFinanceTermsRequiredSince: Date.now() + 86_400_000 });
+      return d;
+    },
+    blockers: ["FIRST_PAYMENT_PROOF_UNAVAILABLE"],
+  },
   ...(["PENDING_DOCS", "UNDER_REVIEW"] as const).map((status): Fixture => ({
     name: `cash deal in ${status}`,
     build: async (tag) => (await cashDealBeforeApproval(tag, status)).deal,
     blockers: null,
+    agreement: status === "PENDING_DOCS"
+      ? agreementWait("START_REVIEW", "REVIEWER")
+      : agreementWait("APPROVE", "APPROVER"),
   })),
   {
     name: "awaiting the credit decision",
@@ -144,6 +190,7 @@ const FIXTURES: Fixture[] = [
       return dealOf(s, applicationId);
     },
     blockers: null,
+    agreement: agreementWait("APPROVE", "FINANCE_COMPANY"),
   },
   { name: "delivered", build: async (tag) => (await handedOverDeal(tag)).deal, blockers: null },
   { name: "closed and still owed", build: async (tag) => (await closedDeal(tag)).deal, blockers: null },
@@ -178,15 +225,14 @@ const ACTORS = [
 ];
 
 describe("the handover is offered exactly when the command accepts it", () => {
-  describe.each(FIXTURES)("$name", ({ name, build, blockers, cashUndecidable }) => {
+  describe.each(FIXTURES)("$name", ({ name, build, blockers, cashUndecidable, agreement }) => {
     test.each(ACTORS)("$actor", async ({ actor, permissions, own, permitted }) => {
       const d = await build(`${name} ${actor}`.replace(/[^a-z]/gi, ""));
       const person = await addActor(d.t, d.orgId, permissions);
       if (own) await patch(d, { salespersonId: person.userId });
       const answer = (await decide(d, person.as))!;
       if (cashUndecidable) {
-        const unchecked = { kind: "UNKNOWN", action: "HAND_OVER", reason: null, waitingOn: null, since: null };
-        expect(answer.now).toEqual(permitted ? unchecked : GENERIC_WAIT);
+        expect(answer.now).toEqual(permitted ? UNKNOWN_HANDOVER : GENERIC_WAIT);
         expect(answer.blockers).toEqual([]);
         const accepted = (await commandOutcome(d, person.as)) === "ACCEPTED";
         expect(accepted).toBe(permitted);
@@ -199,11 +245,11 @@ describe("the handover is offered exactly when the command accepts it", () => {
       expect(answer.now.kind === "DO").toBe(outcome === "ACCEPTED");
 
       if (blockers === null) {
-        expect(answer.now).toMatchObject({ kind: "NOT_COVERED", action: null, waitingOn: null });
+        expect(answer.now).toEqual(agreement ?? { kind: "NOT_COVERED" });
         expect(answer.blockers).toEqual([]);
         return;
       }
-      expect(answer.now.action).toBe("HAND_OVER");
+      expect(answer.now).toMatchObject({ action: "HAND_OVER" });
       if (!permitted) return;
       expect(answer.blockers).toEqual(blockers);
       expect(answer.now.kind).toBe(blockers.length === 0 ? "DO" : "WAIT");
@@ -228,7 +274,55 @@ describe("the handover is offered exactly when the command accepts it", () => {
   });
 });
 
-const GENERIC_WAIT = { kind: "WAIT", action: "HAND_OVER", reason: null, waitingOn: "HANDOVER_STAFF", since: null };
+const GENERIC_WAIT = { kind: "WAIT", action: "HAND_OVER", waitingOn: "HANDOVER_STAFF", since: null };
+const UNKNOWN_HANDOVER = { kind: "UNKNOWN", action: "HAND_OVER" };
+
+describe("when the wait began", () => {
+  const requestAt = (d: Deal, requestedAt: number) =>
+    d.t.run(async (ctx) => {
+      const app = (await ctx.db.get(d.applicationId))!;
+      await ctx.db.insert("depositRequests", {
+        orgId: d.orgId, quoteId: app.quoteId, customerId: app.customerId, vehicleId: app.vehicleId, amount: 1,
+        amountMinor: 1_000, currency: "JOD", status: "PENDING", requestedBy: app.salespersonId, requestedAt,
+        idempotencyKey: `s1206q-since-${requestedAt}`,
+      });
+    });
+
+  test("a waiting deposit request dates from the oldest one still pending", async () => {
+    const d = await approvedDeal("sincerequest");
+    await requestAt(d, 2_000);
+    await requestAt(d, 1_000);
+    expect((await decide(d))!.now).toEqual(
+      { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER", since: 1_000 });
+    const reader = await addActor(d.t, d.orgId, ["view:sales"]);
+    expect((await decide(d, reader.as))!.now).toEqual(GENERIC_WAIT);
+  });
+
+  test("a date that cannot be read is logged and leaves the blocker and its usual wait", async () => {
+    const d = await approvedDeal("sinceunreadable");
+    await addDepositRequest(d);
+    // Only the page's own read: the command's check calls it inside its module.
+    const broken = vi.spyOn(depositGuards, "pendingDepositRequestsForQuote")
+      .mockRejectedValue(new Error("index unavailable"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      expect((await decide(d))!).toMatchObject({
+        now: { kind: "WAIT", action: "HAND_OVER", waitingOn: "APPROVER", since: null },
+        blockers: ["DEPOSIT_REQUEST_WAITING"],
+      });
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      broken.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
+  test("a wait with no recorded start says so", async () => {
+    const d = await approvedDeal("sincenone", { firstPaymentMinor: H });
+    expect((await decide(d))!.now).toEqual(
+      { kind: "WAIT", action: "HAND_OVER", waitingOn: "CUSTOMER", since: null });
+  });
+});
 
 describe("what a person without the permission is told", () => {
   const answerFor = async (d: Deal, permissions: string[]) =>
@@ -323,7 +417,8 @@ describe("mode, journey and failures", () => {
     "a cash deal in %s is waiting on approval, not on the handover",
     async (status) => {
       const { deal, approve } = await cashDealBeforeApproval(`journey${status}`, status);
-      expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "NOT_COVERED", action: null } });
+      const action = status === "PENDING_DOCS" ? "START_REVIEW" : "APPROVE";
+      expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "DO", action } });
       expect(await states(deal)).toEqual(NOT_YET_APPROVED);
       await approve();
       expect(await states(deal)).toEqual(
@@ -344,7 +439,12 @@ describe("mode, journey and failures", () => {
     const deal = dealOf(s, applicationId);
     expect((await appOf(deal)).status).toBe(status);
     expect(await states(deal)).toEqual(NOT_YET_APPROVED);
-    expect((await decide(deal))!).toMatchObject({ mode: "ACTIVE", now: { kind: "NOT_COVERED", action: null } });
+    // The viewer is the deal's own salesperson, so their approval of a financed deal is refused.
+    expect((await decide(deal))!).toMatchObject({
+      mode: "ACTIVE",
+      now: status === "PENDING_DOCS" ? { kind: "DO", action: "START_REVIEW" } : { kind: "WAIT", action: "APPROVE" },
+      blockers: status === "PENDING_DOCS" ? [] : ["OWN_APPLICATION"],
+    });
   });
 
   test("closed is not finished while money is owed", async () => {
@@ -436,7 +536,7 @@ describe("mode, journey and failures", () => {
     await d.t.run(async (ctx) => ctx.db.delete((await ctx.db.get(d.applicationId))!.quoteId));
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const answer = (await decide(d))!;
-    expect(answer.now).toEqual({ kind: "UNKNOWN", action: "HAND_OVER", reason: null, waitingOn: null, since: null });
+    expect(answer.now).toEqual(UNKNOWN_HANDOVER);
     expect(answer.blockers).toEqual([]);
     expect(logged).toHaveBeenCalled();
     logged.mockRestore();
@@ -456,7 +556,7 @@ describe("mode, journey and failures", () => {
     });
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const answer = (await decide(d))!;
-    expect(answer.now).toEqual({ kind: "UNKNOWN", action: "HAND_OVER", reason: null, waitingOn: null, since: null });
+    expect(answer.now).toEqual(UNKNOWN_HANDOVER);
     expect(answer.blockers).toEqual([]);
     logged.mockRestore();
     expect(await commandOutcome(d, d.owner)).toEqual(expect.stringContaining("recorded in USD"));

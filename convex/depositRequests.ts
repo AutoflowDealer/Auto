@@ -219,7 +219,7 @@ export const request = mutation({
           PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT,
           "depositRequest.created",
           { actorName, amount: String(args.amount) },
-          { link: `/${args.orgId}/approvals`, excludeUserId: user._id }
+          { link: `/${args.orgId}/approvals`, excludeUserId: user._id, relatedRequestId: requestId }
         );
 
         return requestId;

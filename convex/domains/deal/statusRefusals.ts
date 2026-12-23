@@ -10,6 +10,8 @@ import { type QueryCtx } from "../../_generated/server";
 import { type Doc } from "../../_generated/dataModel";
 import { readActiveApplicationDocuments } from "../../utils/activeApplicationDocuments";
 import { assertCashDealIsNotRejected, documentRuleAppliesToDeal, isCashDealApplication } from "../../utils/cashDealApplication";
+import { COMMITMENT_MESSAGES } from "../../utils/commitments/messages";
+import { resolveOwnership } from "../../utils/commitments/ownership";
 import { assertNoPendingDepositRequest } from "../../utils/depositRequestGuards";
 import { IN_FLIGHT_FINANCE_STATUSES } from "../../utils/financeStatuses";
 import { dealModeOf } from "../../utils/financedSaleRecognition";
@@ -50,16 +52,21 @@ export type StatusRefusalCode =
   | "LEFT_THE_PIPELINE"
   | "CASH_DEAL_CANNOT_BE_REJECTED"
   | "DEPOSIT_REQUEST_WAITING"
+  | "VEHICLE_COMMITMENT_AMBIGUOUS"
   | "OWN_APPLICATION"
   | "VEHICLE_MISSING_OR_DELETED"
   | "REQUIRED_DOCUMENTS_INCOMPLETE";
 
 export type StatusRefusal = Refusal<StatusRefusalCode>;
 
-export async function assertRequiredApplicationDocumentsComplete(
+/**
+ * The required papers that are neither verified nor waived, in rule order. A rule with no row counts, with no `doc`.
+ * Rows are read only when a required rule applies.
+ */
+export async function outstandingRequiredDocuments(
   ctx: QueryCtx,
   app: Doc<"financeApplications">,
-  quote: Doc<"quotes">,
+  quote: Doc<"quotes"> | null,
 ) {
   const rules = await ctx.db
     .query("companyDocumentRules")
@@ -70,17 +77,22 @@ export async function assertRequiredApplicationDocumentsComplete(
   const requiredRules = rules.filter(
     (rule) => rule.isRequired && documentRuleAppliesToDeal(rule, quote, cashDeal),
   );
-  if (requiredRules.length === 0) return;
+  if (requiredRules.length === 0) return [];
 
   const docs = await readActiveApplicationDocuments(ctx, app);
   const docsByRule = new Map(docs.map((doc) => [doc.ruleId, doc]));
 
-  const missing = requiredRules
-    .filter((rule) => {
-      const doc = docsByRule.get(rule._id);
-      return !doc || (doc.status !== "VERIFIED" && doc.status !== "WAIVED");
-    })
-    .map((rule) => rule.documentName);
+  return requiredRules
+    .map((rule) => ({ rule, doc: docsByRule.get(rule._id) }))
+    .filter(({ doc }) => !doc || (doc.status !== "VERIFIED" && doc.status !== "WAIVED"));
+}
+
+export async function assertRequiredApplicationDocumentsComplete(
+  ctx: QueryCtx,
+  app: Doc<"financeApplications">,
+  quote: Doc<"quotes">,
+) {
+  const missing = (await outstandingRequiredDocuments(ctx, app, quote)).map(({ rule }) => rule.documentName);
 
   if (missing.length > 0) {
     throw new ConvexError(
@@ -169,40 +181,57 @@ export async function* transitionRefusals(
   }
 }
 
+/**
+ * Whether any car of the deal's quote has more than one OPEN commitment root. Rejecting releases each car's root, and
+ * that refuses when nobody can say who holds it. The same cars as the release, `releaseRootsForApplicationQuote`.
+ */
+async function hasUnclearCommitment(ctx: QueryCtx, app: Doc<"financeApplications">): Promise<boolean> {
+  const quote = await ctx.db.get(app.quoteId);
+  if (!quote || quote.orgId !== app.orgId) return false;
+  for (const item of quote.vehicleItems ?? [{ vehicleId: quote.vehicleId }]) {
+    if ((await resolveOwnership(ctx, app.orgId, item.vehicleId)).kind === "AMBIGUOUS") return true;
+  }
+  return false;
+}
+
 /** Whether the deal may be rejected. */
 export async function* rejectionRefusals(
   ctx: QueryCtx,
   app: Doc<"financeApplications">,
 ): AsyncGenerator<StatusRefusal> {
   // SCRUM-455: rejecting is a lender's decision, and a cash deal has no lender: it is cancelled instead.
-  const cash = await refusalError(() => assertCashDealIsNotRejected(ctx, app));
-  if (cash) yield { code: "CASH_DEAL_CANNOT_BE_REJECTED", error: cash };
+  const cashRefusal = await refusalError(() => assertCashDealIsNotRejected(ctx, app));
+  if (cashRefusal) yield { code: "CASH_DEAL_CANNOT_BE_REJECTED", error: cashRefusal };
 
   // SCRUM-444 DA-03: rejecting ends the deal like cancelling does.
-  const pending = await refusalError(() =>
+  const depositRefusal = await refusalError(() =>
     assertNoPendingDepositRequest(ctx, { orgId: app.orgId, quoteId: app.quoteId, action: "reject this application" }),
   );
-  if (pending) yield { code: "DEPOSIT_REQUEST_WAITING", error: pending };
+  if (depositRefusal) yield { code: "DEPOSIT_REQUEST_WAITING", error: depositRefusal };
+
+  if (await hasUnclearCommitment(ctx, app)) {
+    yield { code: "VEHICLE_COMMITMENT_AMBIGUOUS", error: new ConvexError(COMMITMENT_MESSAGES.ambiguousOwnership) };
+  }
 }
 
 type Approval = { app: Doc<"financeApplications">; actor: TenantAuthContext };
 
 /**
- * Whether approving is the owner approving their own deal, which is allowed and recorded. Owner ruling c26609: only the
- * system OWNER, not impersonated, and only on a CASH deal. Reads nothing unless the actor is the salesperson.
+ * Whether this is the person's own deal, which they may not approve. The one exception is allowed and recorded (owner
+ * ruling c26609): the system OWNER, not impersonated, on a CASH deal. Reads nothing unless the actor is the salesperson.
  */
-async function isOwnerSelfApproval(ctx: QueryCtx, { app, actor }: Approval): Promise<boolean> {
-  return (
-    actor.user._id === app.salespersonId &&
+async function isRefusedOwnDeal(ctx: QueryCtx, { app, actor }: Approval): Promise<boolean> {
+  if (actor.user._id !== app.salespersonId) return false;
+  const ownerOnCashDeal =
     !actor.membership.impersonationGrantId &&
     isSystemOwnerRole(actor.role) &&
-    (await dealModeOf(ctx, app)) === "CASH"
-  );
+    (await dealModeOf(ctx, app)) === "CASH";
+  return !ownerOnCashDeal;
 }
 
 /** Whether this person may approve this deal as it is recorded. */
 export async function* approvalRefusals(ctx: QueryCtx, { app, actor }: Approval): AsyncGenerator<StatusRefusal> {
-  if (actor.user._id === app.salespersonId && !(await isOwnerSelfApproval(ctx, { app, actor }))) {
+  if (await isRefusedOwnDeal(ctx, { app, actor })) {
     yield { code: "OWN_APPLICATION", error: new ConvexError("You cannot approve your own application") };
   }
 
@@ -212,11 +241,11 @@ export async function* approvalRefusals(ctx: QueryCtx, { app, actor }: Approval)
   }
 
   // SCRUM-641 (D-35): approval is new authority over the car; see convex/utils/vehicleLiveness.ts.
-  const vehicle = await refusalError(async () =>
+  const vehicleRefusal = await refusalError(async () =>
     requireCommercialVehicle(await ctx.db.get(app.vehicleId), app.orgId),
   );
-  if (vehicle) yield { code: "VEHICLE_MISSING_OR_DELETED", error: vehicle };
+  if (vehicleRefusal) yield { code: "VEHICLE_MISSING_OR_DELETED", error: vehicleRefusal };
 
-  const documents = await refusalError(() => assertRequiredApplicationDocumentsComplete(ctx, app, quote));
-  if (documents) yield { code: "REQUIRED_DOCUMENTS_INCOMPLETE", error: documents };
+  const documentsRefusal = await refusalError(() => assertRequiredApplicationDocumentsComplete(ctx, app, quote));
+  if (documentsRefusal) yield { code: "REQUIRED_DOCUMENTS_INCOMPLETE", error: documentsRefusal };
 }

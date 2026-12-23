@@ -5,7 +5,7 @@ import { Doc } from "./_generated/dataModel";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { maybeAutoPostToInstagram, maybeAutoPostToFacebook } from "./utils/socialAutoPost";
-import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
+import { notifyManagers, notifyUser, getActorName, toApprove } from "./utils/notifications";
 import { assertStatusChangeAllowed } from "./accounting/scrum1082EstarEvent";
 import { syncVehicleHoldStatus } from "./utils/depositHelpers";
 import { assertNoPendingBeforeAvailable } from "./utils/depositCancellationPending";
@@ -72,7 +72,7 @@ export const create = mutation({
       throw new ConvexError("You already have a pending status request for this vehicle.");
     }
 
-    await ctx.db.insert("vehicleStatusRequests", {
+    const requestId = await ctx.db.insert("vehicleStatusRequests", {
       orgId: args.orgId,
       vehicleId: args.vehicleId,
       requestedBy: user._id,
@@ -88,7 +88,7 @@ export const create = mutation({
       args.orgId,
       "vehicle.status_request_created",
       { actorName, vehicleLabel: `${vehicle.year} ${vehicle.make} ${vehicle.model}` },
-      { link: `/${args.orgId}/vehicles?approvals=true` }
+      toApprove(args.orgId, requestId)
     );
   },
 });
