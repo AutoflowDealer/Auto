@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "@/convex/_generated/dataModel";
 import { DEFAULT_ROLE_TEMPLATES, PERMISSIONS } from "@/convex/utils/permissions";
 import { salesAr, salesEn } from "@/lib/i18n/domains/sales";
@@ -43,8 +44,12 @@ vi.mock("convex/react", async () => {
       // Convex returns undefined for skip even when a previous result exists.
       return args === "skip" ? undefined : state.results.get(name);
     },
-    useQueries: (queries: Record<string, { query: never }>) => Object.fromEntries(
-      Object.entries(queries).map(([key, { query }]) => [key, state.results.get(getFunctionName(query))])
+    // A skipped side read is absent from the request.
+    useQueries: (queries: Record<string, { query: never; args: unknown }>) => Object.fromEntries(
+      Object.entries(queries).map(([key, { query, args }]) => {
+        state.args.set(getFunctionName(query), args);
+        return [key, state.results.get(getFunctionName(query))];
+      })
     ),
     useMutation: () => vi.fn(),
   };
@@ -103,17 +108,18 @@ test("SCRUM-925: SALES financed details resolve skipped custody costs as withhel
     for (const source of ["STOCK", "SOURCED"] as const) {
       seedDeal(source);
       const { container, rerender } = render(<DealCockpit orgId={ORG} applicationId={APP} />);
-      expect(state.args.get(COSTS)).toBe("skip");
-      const custody = screen.getByTestId("deal-custody");
+      expect(state.args.get(COSTS)).toBeUndefined();
       // A skipped query cannot arrive later: another render must also be resolved.
       rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-      expect(custody.querySelectorAll(".animate-spin, .animate-pulse, [data-slot='skeleton']")).toHaveLength(0);
-      expect(within(custody).getByText(messages.MoneyPanelHidden)).toBeTruthy();
-      expect(within(custody).queryByText(messages.Loading)).toBeNull();
-      expect(within(custody).queryByRole("button")).toBeNull();
-      expect(within(custody).queryByText(messages.CustodyNone)).toBeNull();
-      expect(custody.querySelector("dd, [data-testid='custody-expected']")).toBeNull();
       expect(container.querySelectorAll(".animate-spin, .animate-pulse, [data-slot='skeleton']")).toHaveLength(0);
+      expect(screen.queryByText(messages.Loading)).toBeNull();
+      expect(screen.queryByText(messages.HandoverCostsLoading)).toBeNull();
+      // No custody figure or control of any kind reaches someone without cost access.
+      expect(screen.queryByTestId("deal-custody")).toBeNull();
+      expect(screen.queryByTestId("custody-expected")).toBeNull();
+      expect(screen.queryByText(messages.CustodyNone)).toBeNull();
+      // And the page says the money is withheld rather than showing nothing.
+      expect(screen.getByText(messages.MoneyPanelHidden)).toBeTruthy();
       cleanup();
     }
   }
@@ -124,18 +130,19 @@ test("permitted custody reads stay loading until their actual response arrives",
   seedDeal();
   const { rerender } = render(<DealCockpit orgId={ORG} applicationId={APP} />);
   expect(state.args.get(COSTS)).toEqual({ orgId: ORG, applicationId: APP });
-  const custody = screen.getByTestId("deal-custody");
-  expect(within(custody).getByText(commonEn.Loading)).toBeTruthy();
-  expect(within(custody).queryByText(salesEn.MoneyPanelHidden)).toBeNull();
+  const costs = screen.getByTestId("deal-section-costs");
+  expect(within(costs).getByText(salesEn.HandoverCostsLoading)).toBeTruthy();
+  expect(within(costs).queryByText(salesEn.MoneyPanelHidden)).toBeNull();
   state.results.set(COSTS, {
     currency: "JOD", fees: [], custody: [], custodyTruncated: false,
     expected: { rows: [], expectedTotalMinor: null, adoption: { state: "COMPANY_HAS_NO_TEMPLATES" } },
     summary: { lineCount: 0, estimatedTotalMinor: 0, actualTotalMinor: 0, dealerBorneActualMinor: 0 },
   });
   rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-  expect(within(custody).queryByText(commonEn.Loading)).toBeNull();
-  expect(within(custody).queryByText(salesEn.MoneyPanelHidden)).toBeNull();
-  expect(within(custody).getByText(salesEn.CustodyNone)).toBeTruthy();
+  expect(screen.queryByText(salesEn.HandoverCostsLoading)).toBeNull();
+  expect(screen.queryByText(salesEn.MoneyPanelHidden)).toBeNull();
+  // With no custody record there is no custody panel: custody is being removed.
+  expect(screen.queryByTestId("deal-custody")).toBeNull();
 });
 
 test("custody stays loading while the caller's permissions are unresolved", () => {
@@ -143,8 +150,8 @@ test("custody stays loading while the caller's permissions are unresolved", () =
   seedDeal();
   state.permissionsLoading = true;
   render(<DealCockpit orgId={ORG} applicationId={APP} />);
-  const custody = screen.getByTestId("deal-custody");
-  expect(state.args.get(COSTS)).toBe("skip");
-  expect(within(custody).getByText(commonEn.Loading)).toBeTruthy();
-  expect(within(custody).queryByText(salesEn.MoneyPanelHidden)).toBeNull();
+  const costs = screen.getByTestId("deal-section-costs");
+  expect(state.args.get(COSTS)).toBeUndefined();
+  expect(within(costs).getByText(salesEn.HandoverCostsLoading)).toBeTruthy();
+  expect(within(costs).queryByText(salesEn.MoneyPanelHidden)).toBeNull();
 });

@@ -9,7 +9,8 @@
  * fixture of `workflowAction` would prove neither.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -247,7 +248,7 @@ describe("G6 — credit approval waits on the documents the server requires", ()
     renderCockpit();
 
     expect(stepButton()?.textContent).toBe("CompleteDocumentsFirstAction");
-    expect(within(step()).getByTestId("deal-next-step-note").textContent).toBe("CreditApprovalNeedsDocuments");
+    // The panel says why in its own words (DealPageDo_CompleteDocumentsFirstAction_why); this mock's `t` has none.
     // The secondary still opens the SAME credit dialog — with the approval
     // withheld and the reason the server would give.
     fireEvent.click(within(step()).getByTestId("deal-next-step-secondary"));
@@ -391,19 +392,19 @@ describe("G5 — the documents step is an action that opens and focuses the chec
       { documents: [{ ruleId: "r1", name: "هوية العميل", required: true, status: "MISSING" }] }
     );
 
-  test("the primary action switches to the Documents tab and focuses it", async () => {
+  test("the primary action opens the papers section and focuses it", async () => {
     permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, delivery());
     renderCockpit();
 
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabActivity" }), { button: 0 });
-    expect(stepButton()?.textContent).toBe("CompleteDocumentsAction");
-    // One way there, not two: the passive link under the list is withdrawn.
-    expect(within(step()).queryByTestId("deal-go-to-documents")).toBeNull();
+    const papers = () => document.getElementById("deal-section-papers-button");
+    fireEvent.click(papers()!);
+    expect(papers()?.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(stepButton()!);
+    expect(papers()?.getAttribute("aria-expanded")).toBe("true");
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "DealTabDocuments" }));
+    expect(document.activeElement).toBe(papers());
   });
 
   test("a caller who can neither upload nor verify is told who does", () => {
@@ -656,13 +657,12 @@ describe("W1 round 2 — the documents step lands on a panel with a control this
 
     expect(stepButton()).toBeNull();
     expect(step().textContent).toContain("DocumentsNeedReadAccess");
-    expect(queryArgs.get(DOCUMENTS_QUERY)).toBe("skip");
+    expect(queryArgs.get(DOCUMENTS_QUERY)).toBeUndefined();
     if (stage === "CREDIT") {
       // Recording a rejection needs no documents: it stays one quiet click away.
       expect(within(step()).getByTestId("deal-next-step-secondary").textContent).toBe("RecordCreditDecisionAction");
     }
     // The destination is exactly what the reason says: a checklist, no controls.
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabDocuments" }), { button: 0 });
     const panel = screen.getByTestId("deal-documents");
     expect(panel.textContent).toContain("National ID");
     expect(within(panel).queryByText("Upload")).toBeNull();
@@ -679,11 +679,10 @@ describe("W1 round 2 — the documents step lands on a panel with a control this
     const documentsKey = stage === "CREDIT" ? "CompleteDocumentsFirstAction" : "CompleteDocumentsAction";
     expect(stepButton()?.textContent).toBe(documentsKey);
     expect(queryArgs.get(DOCUMENTS_QUERY)).toEqual({ orgId: ORG, applicationId: APP });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabActivity" }), { button: 0 });
+    const papers = () => document.getElementById("deal-section-papers-button");
+    fireEvent.click(papers()!);
     fireEvent.click(stepButton()!);
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "DealTabDocuments" }).getAttribute("aria-selected")).toBe("true")
-    );
+    await waitFor(() => expect(papers()?.getAttribute("aria-expanded")).toBe("true"));
     const row = within(screen.getByTestId("deal-documents")).getByTestId("deal-document-doc_1");
     expect(within(row).getByText("Upload")).toBeTruthy();
   });
@@ -913,7 +912,7 @@ describe("G8 — the cash rail names its step too", () => {
     expect(queryArgs.get("sales:get")).toEqual({ orgId: ORG, saleId: SALE });
     expect(stepButton()?.textContent).toBe("CompleteCashSaleAction");
     // Above it: the draft IS what is outstanding — never "nothing is outstanding".
-    expect(step().textContent).toContain("StageCashSaleIsDraft");
+    expect(step().getAttribute("data-tone")).not.toBe("DONE");
     expect(step().textContent).not.toContain("StageReadyToProceed");
     expect(screen.queryByTestId("sale-dialog")).toBeNull();
     fireEvent.click(stepButton()!);
@@ -940,7 +939,7 @@ describe("G8 — the cash rail names its step too", () => {
     expect(stepButton()).toBeNull();
     expect(step().textContent).toContain("CashSaleCompletionNeedsPermission");
     // The sale record is not read for a caller who cannot use it.
-    expect(queryArgs.get("sales:get")).toBe("skip");
+    expect(queryArgs.get("sales:get")).toBeUndefined();
     // Never "nothing is outstanding" above a refusal naming what is.
     expect(step().textContent).not.toContain("StageReadyToProceed");
   });
@@ -956,7 +955,7 @@ describe("G8 — the cash rail names its step too", () => {
       expect(step().textContent).not.toContain("CashSaleCompletionNeedsPermission");
       expect(step().textContent).not.toContain("StageReadyToProceed");
       // The record is not read for a caller who could not open the form anyway.
-      expect(queryArgs.get("sales:get")).toBe("skip");
+      expect(queryArgs.get("sales:get")).toBeUndefined();
       expect(screen.queryByTestId("sale-dialog")).toBeNull();
     }
   );

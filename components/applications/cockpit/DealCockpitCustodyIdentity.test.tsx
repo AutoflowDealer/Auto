@@ -13,7 +13,8 @@
  * separate attempts differ, and abandoning an attempt retires it.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import { ConvexError } from "convex/values";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { salesEn } from "@/lib/i18n/domains/sales";
@@ -122,6 +123,9 @@ function openRecord(settled = false) {
   };
 }
 
+/** A finished record: the deal's custody can be issued again, to the planned handler. */
+const closedRecord = () => ({ ...openRecord(true), _id: "cust0", status: "RECONCILED" });
+
 function costs(custody: unknown[], plannedCustody: unknown = null) {
   return {
     currency: "JOD",
@@ -152,6 +156,7 @@ afterEach(() => {
 
 function renderCockpit(custody: unknown[], plannedCustody: unknown = null) {
   permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
+  permissions.add(PERMISSIONS.VIEW_COST_PRICE);
   permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   queryResults.set(COCKPIT_QUERY, cockpit());
   queryResults.set(APP_QUERY, { _id: APP, status: "APPROVED", salespersonId: "user_sales", economicsCurrency: "JOD", quote: null });
@@ -364,7 +369,7 @@ describe("a MOUNTED custody dialog whose command is in flight cannot be closed b
     queryResults.clear();
 
     const open = deferred(OPEN);
-    renderCockpit([], { userId: "u2", userName: "Rami", amountMinor: 500_000, note: null });
+    renderCockpit([closedRecord()], { userId: "u2", userName: "Rami", amountMinor: 500_000, note: null });
     fireEvent.click(within(panel()).getByTestId("custody-issue-button"));
     const issueDialog = screen.getByTestId("custody-issued-dialog");
     pickMethod(issueDialog);
@@ -492,7 +497,7 @@ describe("issuing the deal's custody carries the same per-attempt identity", () 
     // The plan pre-selects the recipient and the amount, so the dialog is
     // submittable as opened.
     const open = lostThenOk(OPEN, 2);
-    renderCockpit([], { userId: "u2", userName: "Rami", amountMinor: 500_000, note: null });
+    renderCockpit([closedRecord()], { userId: "u2", userName: "Rami", amountMinor: 500_000, note: null });
     const first = openIssueDialog();
     pickMethod(first);
     fireEvent.click(within(first).getByTestId("custody-issued-submit"));

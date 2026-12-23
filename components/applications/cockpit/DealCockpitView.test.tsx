@@ -8,8 +8,10 @@
  * plainly visible the moment the page was looked at.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { openOptions, renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { DealCockpitData } from "./DealCockpit";
+import { overviewOf } from "./page/__fixtures__/testDeals";
 import { commonAr, commonEn } from "@/lib/i18n/domains/common";
 
 const language = vi.hoisted(() => ({ locale: "ar" as "ar" | "en" }));
@@ -18,7 +20,10 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
     // Identity `t` so a MISSING translation shows up as its key rather than
     // silently rendering something plausible.
-    t: (key: string) => rt11.disabled ? ((language.locale === "en" ? commonEn : commonAr) as Record<string, string>)[key] ?? key : key,
+    // The page treats a key that translates to itself as unknown and falls back to another sentence. Blocker and step
+    // titles get a trailing space, which text queries trim, so they count as translated.
+    t: (key: string) => rt11.disabled ? ((language.locale === "en" ? commonEn : commonAr) as Record<string, string>)[key] ?? key
+      : /^(Blocker|DealPageAt_)/.test(key) ? `${key} ` : key,
     isRtl: language.locale === "ar",
     locale: language.locale,
   }),
@@ -159,33 +164,25 @@ function dealFixture(overrides: Record<string, unknown> = {}): DealCockpitData {
 }
 
 function renderCockpit(deal: DealCockpitData | null | undefined = dealFixture()) {
-  const view = render(<DealCockpitView deal={deal} onRecordSupplierReceipt={async () => {}} />);
-  // The rest of the deal sits behind "Deal details", `hidden` (out of the
-  // accessibility tree) while collapsed; these tests read what is in it, so
-  // they open it the way an operator does.
-  const toggle = screen.queryByTestId("deal-details-toggle");
-  if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
-  return view;
+  // An application deal's figures are the overview's, as the container serves it; a sale reads its own.
+  const profit = deal?.money && "profit" in deal.money ? deal.money.profit : undefined;
+  const financialOverview = deal?.applicationId && profit
+    ? { data: overviewOf({ profit: profit as never }), loading: false }
+    : undefined;
+  return render(<DealCockpitView deal={deal} financialOverview={financialOverview} onRecordSupplierReceipt={async () => {}} />);
 }
 
 /**
- * The statuses rendered INSIDE the Status Log card, in document order.
+ * The statuses rendered INSIDE the log section, in document order.
  *
- * Scoped deliberately. Both fixtures also render the deal's current status in
- * the HEADER BADGE, so a global `getAllByText("SaleStatusCompleted")` is
- * satisfied whether or not the timeline row exists — which let a row-dropping
- * renderer pass an earlier version of these tests. Reading the sequence from
- * within the card asserts what the operator actually reads as history.
- *
- * The card is located from its own heading (`CardTitle` → `CardHeader` → `Card`)
- * rather than by a test id, so the shared component needs no test-only markup.
- * Each entry renders its status as the first `<p>` of the row and its actor and
- * moment as the second.
+ * Scoped deliberately: a status named elsewhere on the page must not satisfy a
+ * timeline that dropped the row. Each entry renders its status as the first
+ * `<p>` of the row and its actor and moment as the second.
  */
 function statusLogStatuses(): string[] {
-  const card = screen.getByText("StatusLogHeading").parentElement?.parentElement;
-  if (!card) throw new Error("Status Log card not found — the heading moved.");
-  return Array.from(card.querySelectorAll<HTMLElement>("p:first-of-type")).map(
+  const log = document.getElementById("deal-section-log");
+  if (!log) throw new Error("The log section was not found.");
+  return Array.from(log.querySelectorAll<HTMLElement>("li > p:first-of-type")).map(
     (p) => p.textContent?.trim() ?? ""
   );
 }
@@ -195,12 +192,32 @@ afterEach(() => {
   language.locale = "ar";
 });
 
+/** The page's steps as "STEP:STATE", in order. */
+function steps(): string[] {
+  return Array.from(screen.getByTestId("deal-steps").querySelectorAll("li[data-step]")).map(
+    (li) => `${li.getAttribute("data-step")}:${li.getAttribute("data-state")}`
+  );
+}
+
+const headerText = () => screen.getByTestId("deal-header").textContent ?? "";
+
+/** The car section's "opened on" value. */
+const openedOn = () => screen.getByText("DealPageOpenedOn").parentElement?.querySelector("dd")?.textContent;
+
+/** The money section's rows, outside the collapsed working of the headline. */
+function moneyRows(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-testid="deal-money"] dl > div')).filter(
+    (row) => row.closest("details, [hidden]") === null
+  );
+}
+
+const rowLabel = (row: HTMLElement) => row.querySelector("dt")?.textContent ?? "";
+
 describe("the workflow enum never reaches the operator", () => {
-  test("the status badge is translated, not the raw value", () => {
+  test("the raw status value is not printed", () => {
     renderCockpit();
     // It rendered the literal "APPROVED" on a fully Arabic screen.
     expect(screen.queryByText("APPROVED")).toBeNull();
-    expect(screen.getAllByText("Approved").length).toBeGreaterThan(0);
   });
 
   test("the status history is translated, not the raw value", () => {
@@ -247,29 +264,23 @@ describe("a corrupt moment in the header or essentials never loses the screen", 
     ["one past the Date domain", 8_640_000_000_000_001],
     ["Number.MAX_VALUE", Number.MAX_VALUE],
   ])("createdAt = %s renders the deal with a calm dash where the date would be", (_label, moment) => {
-    // `updatedAt` undefined so the header falls through to `createdAt`, and
-    // the essentials cell reads `createdAt` directly — both guarded paths hit.
     renderCockpit(dealFixture({ createdAt: moment, updatedAt: undefined }));
-    const header = screen.getByTestId("deal-header");
-    expect(header.textContent).toContain("DealCockpitTitle");
-    expect(header.textContent).toContain("LastUpdated: —");
-    // Both copies of the identity strip (desktop + phone) say the same thing.
-    for (const owner of screen.getAllByText("DealOwner")) expect(owner.parentElement?.textContent).toContain("—");
+    expect(openedOn()).toBe("—");
     // The rest of the screen is intact, not a blank error boundary.
-    expect(screen.getByText(/2,410/)).toBeTruthy();
+    expect(headerText()).toContain("Volkswagen e-Golf 2020");
+    expect(screen.getByTestId("deal-net-profit").textContent).toMatch(/2,410/);
   });
 
-  test("a corrupt updatedAt alone is guarded too, without touching a valid createdAt", () => {
-    renderCockpit(dealFixture({ updatedAt: Number.NaN }));
-    expect(screen.getByTestId("deal-header").textContent).toContain("LastUpdated: —");
-    for (const owner of screen.getAllByText("DealOwner")) expect(owner.parentElement?.textContent).toMatch(/يوليو 2026/);
+  test("a valid createdAt is spelled out", () => {
+    renderCockpit();
+    expect(openedOn()).toMatch(/يوليو 2026/);
   });
 });
 
 describe("the headline figure", () => {
   test("always renders its qualifier alongside the amount", () => {
     renderCockpit();
-    expect(screen.getByText(/2,410/)).toBeTruthy();
+    expect(screen.getByTestId("deal-net-profit").textContent).toMatch(/2,410/);
     expect(screen.getByText("ProfitEstimatedAwaitingSettlement")).toBeTruthy();
   });
 
@@ -484,16 +495,13 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
   });
 
   /**
-   * The summary TILES, as distinct from the collapsed breakdown. The same
-   * label keys head both, so a global `getAllByText` cannot tell "the tile
+   * The summary ROWS, as distinct from the collapsed breakdown. The same
+   * label keys head both, so a global `getAllByText` cannot tell "the row
    * says entitlement" from "the breakdown lists it" — which is exactly how a
-   * tile reading "vehicle cost: 0" on every consignment stayed green.
+   * row reading "vehicle cost: 0" on every consignment stayed green.
    */
   function summaryTile(labelKey: string): string | null {
-    const label = screen
-      .queryAllByText(labelKey)
-      .find((el) => el.tagName === "P" && el.closest("details, [hidden]") === null);
-    return label?.parentElement?.textContent ?? null;
+    return moneyRows().find((row) => rowLabel(row) === labelKey)?.textContent ?? null;
   }
 
   /**
@@ -572,10 +580,7 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
         },
       })
     );
-    const tiles = screen
-      .getAllByText(/^Line/)
-      .filter((el) => el.tagName === "P" && el.closest("details, [hidden]") === null)
-      .map((el) => el.textContent);
+    const tiles = moneyRows().map(rowLabel).filter((label) => label.startsWith("Line"));
     expect(tiles).toEqual([
       "LineApprovedPurchase",
       "LineSupplierSettlement",
@@ -624,9 +629,7 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
       "LineActualExpenses",
     ];
     // Tiles: one per line, server order, zeros spelled with their sign.
-    const tiles = Array.from(container.querySelectorAll("p"))
-      .filter((el) => served.includes(el.textContent ?? "") && el.closest("details, [hidden]") === null)
-      .map((el) => el.textContent);
+    const tiles = moneyRows().map(rowLabel).filter((label) => served.includes(label));
     expect(tiles).toEqual(served);
     expect(summaryTile("LineCustomerPlannedToDealer")).toMatch(/LineCustomerPlannedToDealer0 د\.أ/);
     expect(summaryTile("LineDealerContribution")).toMatch(/LineDealerContribution− 0 د\.أ/);
@@ -800,11 +803,11 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
       "DealCancelled",
     ] as const;
 
-    /** Every MoneyFact tile's text, wherever it sits in the money card. */
-    function moneyTiles(container: HTMLElement): string[] {
-      return Array.from(container.querySelectorAll(".rounded-md.border.p-3")).map(
-        (el) => el.textContent ?? ""
-      );
+    /** Every money row's text apart from the headline's own. */
+    function moneyTiles(): string[] {
+      return moneyRows()
+        .filter((row) => !rowLabel(row).startsWith("NetDealershipProfit"))
+        .map((row) => row.textContent ?? "");
     }
 
     test.each(REASONS)("%s: the reason is shown; no sale-price or cost tile, no 'not recorded', no figure", (reason) => {
@@ -835,33 +838,32 @@ describe("the six-fact summary reads server facts, never dealKind", () => {
       expect(screen.queryByText("LineVehicleCost")).toBeNull();
       expect(screen.queryByText("LineSupplierEntitlement")).toBeNull();
       expect(screen.queryByText("NotRecorded")).toBeNull();
-      expect(container.querySelector(".text-3xl")).toBeNull();
-      // Not one money tile on the whole card — no value, no placeholder.
-      expect(moneyTiles(container)).toEqual([]);
-      // And no formatted amount anywhere in the financial summary, so a zero
+      expect(screen.queryByTestId("deal-net-profit")).toBeNull();
+      // Not one money row on the whole section — no value, no placeholder.
+      expect(moneyTiles()).toEqual([]);
+      // And no formatted amount anywhere in the money section, so a zero
       // or a stale 20,000 cannot leak in under another label.
-      const card = screen.getByText("FinancialSummaryHeading").closest("[class*='rounded']")!;
-      expect(card.textContent).not.toMatch(/\d[\d,]* د\.أ/);
+      expect(container.querySelector('[data-testid="deal-money"]')?.textContent).not.toMatch(/\d[\d,]* د\.أ/);
     });
 
     test("a completed sale with a real 20,000 sale price still shows it once the server serves the profit", () => {
       // The control: same fixture, profit available. This is the ONLY route
       // by which a sale price reaches the screen, and it must still work.
-      const { container } = renderCockpit(cashDealFixture());
+      renderCockpit(cashDealFixture());
       expect(summaryTile("LineSalePrice")).toMatch(/LineSalePrice20,000 د\.أ/);
       expect(screen.queryByText("ProfitBreakdownUnavailable")).toBeNull();
-      // The tile selector the unavailable cases assert EMPTY does find tiles
-      // when there are some: five line tiles and the supplier's party tile.
-      expect(moneyTiles(container)).toHaveLength(6);
+      // The row selector the unavailable cases assert EMPTY does find rows
+      // when there are some: five line rows and the supplier's party row.
+      expect(moneyTiles()).toHaveLength(6);
       expect(summaryTile("LinePreparationExpenses")).toMatch(/− 0 د\.أ/);
       expect(summaryTile("DealCommissionsTotal")).toMatch(/− 0 د\.أ/);
     });
   });
 
   test("an applicationless FINANCED sale is titled as a sale, not as a finance application", () => {
-    renderCockpit(cashDealFixture({ dealKind: "FINANCED", applicationId: null }));
-    expect(screen.getByText(/DealCockpitTitleCash/)).toBeTruthy();
-    expect(screen.queryByText(/DealCockpitTitle$/)).toBeNull();
+    // No customer: the key-only translator would otherwise swallow the facts inside the sentence that joins them.
+    renderCockpit(cashDealFixture({ dealKind: "FINANCED", applicationId: null, customer: null }));
+    expect(headerText()).not.toContain("DealPageFinancedBy");
   });
 });
 
@@ -871,13 +873,9 @@ describe("the cash rail is shorter, not greyed out", () => {
     // Not merely "not COMPLETE" — not present at all. A permanently-grey stage
     // teaches operators that grey means ignore, and this rail has to carry a
     // real blocker.
-    expect(screen.queryByText("StageCreditDecision")).toBeNull();
-    expect(screen.queryByText("StageAppraisal")).toBeNull();
-    expect(screen.queryByText("StageGapResolution")).toBeNull();
-    expect(screen.queryByText("StageApprovedPurchase")).toBeNull();
-    // The stages it does have are there. `getAllByText` because the live stage
-    // is named twice by design — once on the rail, once in the next-step card.
-    expect(screen.getAllByText("StageSettlement").length).toBeGreaterThan(0);
+    // A completed sale the customer still owes on: collecting is the one step after closing.
+    expect(steps().map((step) => step.split(":")[0])).toEqual(["APPROVAL", "DELIVERY", "CLOSING", "COLLECTION"]);
+    expect(document.body.textContent).not.toMatch(/CreditDecision|Appraisal|GapResolution|ApprovedPurchase/);
   });
 
   test("a cash deal renders no document checklist at all rather than an empty one", () => {
@@ -885,7 +883,7 @@ describe("the cash rail is shorter, not greyed out", () => {
     // The rules are per finance company and their per-deal status lives on the
     // application, so a cash deal has nothing to show and no way to acquire it.
     // An empty card would invite a hunt for an upload control that does not exist.
-    expect(screen.queryByText("DocumentsHeading")).toBeNull();
+    expect(screen.queryByTestId("deal-section-papers")).toBeNull();
   });
 
   test("a cash deal shows no finance-company line in the header", () => {
@@ -900,14 +898,15 @@ describe("the cash rail is shorter, not greyed out", () => {
    * every test that existed, and plain the moment the page was looked at.
    */
   test("a cash deal is not titled 'finance application'", () => {
-    renderCockpit(cashDealFixture());
-    expect(screen.queryByText(/DealCockpitTitle$/)).toBeNull();
-    expect(screen.getByText(/DealCockpitTitleCash/)).toBeTruthy();
+    renderCockpit(cashDealFixture({ customer: null }));
+    expect(headerText()).toContain("DealPageCashSale");
+    expect(headerText()).not.toContain("DealPageFinancedBy");
   });
 
-  test("a financed deal keeps the finance-application title", () => {
-    renderCockpit();
-    expect(screen.getByText(/DealCockpitTitle$/)).toBeTruthy();
+  test("a financed deal names who finances it", () => {
+    renderCockpit(dealFixture({ customer: null }));
+    expect(headerText()).toContain("DealPageFinancedBy");
+    expect(headerText()).not.toContain("DealPageCashSale");
   });
 
   /**
@@ -1039,12 +1038,12 @@ describe("the cash rail is shorter, not greyed out", () => {
 describe("a caller who cannot see the money", () => {
   test("still gets the deal, without the figures", () => {
     renderCockpit(dealFixture({ money: null }));
-    expect(screen.getByText("MoneyPanelHidden")).toBeTruthy();
     // The rest of the screen still renders — a permission that blanks
     // everything turns "you cannot see the profit" into "this deal is broken".
-    // Twice: once on the rail, once as the next step.
-    expect(screen.getAllByText("StageDeliveryActions").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/2,410/)).toBeNull();
+    expect(steps()).toContain("DELIVERY:NOW");
+    expect(screen.getByTestId("deal-next-step")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/2,410/);
+    expect(screen.getByText("MoneyPanelHidden")).toBeTruthy();
   });
 });
 
@@ -1127,9 +1126,9 @@ describe("a settlement advice that contradicts the approval", () => {
         settlementAdviceRequiresReconciliation: true,
       })
     );
-    expect(screen.getByText("MoneyPanelHidden")).toBeTruthy();
     expect(screen.getByText("SettlementAdviceDiscrepancyTitle")).toBeTruthy();
     expect(screen.getByText("SettlementAdviceDiscrepancyBody")).toBeTruthy();
+    expect(screen.getByText("MoneyPanelHidden")).toBeTruthy();
   });
 
   test("but the figures behind it do not, and neither does the correction", () => {
@@ -1418,20 +1417,20 @@ describe("the correction form and the evidence it was not asked to change", () =
 
 
 /**
- * Whose move the rail says it is — and the one stage where the rail's own
- * authority field is not allowed to answer that question.
+ * Whose move the panel says it is — and the one stage where the authority
+ * field is not allowed to answer that question.
  *
  * `APPRAISAL` carries authority MIRROR because the dealership never values the
  * vehicle itself. Reading MIRROR as "the finance company" is right for every
  * other mirrored stage and WRONG here: the valuation may have been done by an
  * independent appraiser, and telling the operator the deal waits on the finance
  * company sends them chasing a party that was never involved.
- *
- * These assert against RECORDED SERVER PROVENANCE only. `t` is the identity
- * function in this file, so an unresolved key appears as itself and a wrongly
- * named party is stated out loud rather than silently mistranslated.
  */
-describe("the rail names the party that actually owns each step", () => {
+/** The panel's way of saying the finance company has the move. */
+const WAITS_ON_FINANCIER = /DealPageTurnFinancier|DealPageWaitingDays/;
+const panelText = () => screen.getByTestId("deal-next-step").textContent ?? "";
+
+describe("the panel names the finance company only for steps that are its own", () => {
   function appraisalAt(provider: "FINANCE_COMPANY" | "INDEPENDENT" | null) {
     return render(
       <DealCockpitView
@@ -1444,31 +1443,9 @@ describe("the rail names the party that actually owns each step", () => {
     );
   }
 
-  test("an INDEPENDENT appraisal is never presented as the finance company's", () => {
-    appraisalAt("INDEPENDENT");
-
-    expect(screen.getAllByText("AppraisalByIndependent").length).toBeGreaterThan(0);
-    // The precise defect: MIRROR must not be rendered as "finance company" here.
-    expect(screen.queryByText("StageOwnerFinanceCompany")).toBeNull();
-    expect(screen.queryByText("AppraisalByFinanceCompany")).toBeNull();
-  });
-
-  test("a FINANCE_COMPANY appraisal names the finance company", () => {
-    appraisalAt("FINANCE_COMPANY");
-
-    expect(screen.getAllByText("AppraisalByFinanceCompany").length).toBeGreaterThan(0);
-    expect(screen.queryByText("AppraisalByIndependent")).toBeNull();
-  });
-
-  test("an unrecorded appraiser names NEITHER party", () => {
-    appraisalAt(null);
-
-    expect(screen.getAllByText("StageOwnerAppraiserNotRecorded").length).toBeGreaterThan(0);
-    // Covers "no appraisal recorded yet" AND a DEALER_ESTIMATE, neither of
-    // which this badge may represent as one of the two nameable parties.
-    expect(screen.queryByText("AppraisalByIndependent")).toBeNull();
-    expect(screen.queryByText("AppraisalByFinanceCompany")).toBeNull();
-    expect(screen.queryByText("StageOwnerFinanceCompany")).toBeNull();
+  test.each(["INDEPENDENT", null] as const)("an appraisal by %s is never presented as the finance company's", (provider) => {
+    appraisalAt(provider);
+    expect(panelText()).not.toMatch(WAITS_ON_FINANCIER);
   });
 
   test("a mirrored stage that is NOT the appraisal still reads as the finance company", () => {
@@ -1482,12 +1459,10 @@ describe("the rail names the party that actually owns each step", () => {
       />
     );
 
-    expect(screen.getAllByText("StageOwnerFinanceCompany").length).toBeGreaterThan(0);
-    // …and says why no button is offered, in the focus row the operator acts from.
-    expect(screen.getAllByText("StageMirrorNote").length).toBeGreaterThan(0);
+    expect(panelText()).toMatch(WAITS_ON_FINANCIER);
   });
 
-  test("a dealership stage reads as the dealership and carries no mirror note", () => {
+  test("a dealership stage is not the finance company's", () => {
     render(
       <DealCockpitView
         deal={dealFixture({
@@ -1497,8 +1472,7 @@ describe("the rail names the party that actually owns each step", () => {
       />
     );
 
-    expect(screen.getAllByText("StageOwnerDealership").length).toBeGreaterThan(0);
-    expect(screen.queryByText("StageMirrorNote")).toBeNull();
+    expect(panelText()).not.toMatch(WAITS_ON_FINANCIER);
   });
 
   test("an authority the client does not recognise names nobody", () => {
@@ -1513,8 +1487,7 @@ describe("the rail names the party that actually owns each step", () => {
       />
     );
 
-    expect(screen.queryByText("StageOwnerDealership")).toBeNull();
-    expect(screen.queryByText("StageOwnerFinanceCompany")).toBeNull();
+    expect(panelText()).not.toMatch(WAITS_ON_FINANCIER);
   });
 
   test("the disbursement stage is named, not printed as its raw key", () => {
@@ -1537,8 +1510,9 @@ describe("the rail names the party that actually owns each step", () => {
       />
     );
 
-    expect(screen.getAllByText("StageDisbursement").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "DealPageAt_DISBURSEMENT" })).toBeTruthy();
     expect(screen.queryByText("DISBURSEMENT")).toBeNull();
+    expect(panelText()).toMatch(WAITS_ON_FINANCIER);
     expect(screen.getAllByText("BlockerAwaitingDisbursement").length).toBeGreaterThan(0);
   });
 });
@@ -1555,107 +1529,27 @@ describe("a stopped deal still holding the customer's deposit says so", () => {
   test("the deal screen surfaces an unresolved held deposit", () => {
     render(
       <DealCockpitView
-        deal={dealFixture({ status: "REJECTED" })}
+        deal={dealFixture({ status: "REJECTED", stages: [{ key: "APPLICATION", state: "STOPPED", authority: "DEALER" }] })}
         depositAwaitingResolution
         onRecordSupplierReceipt={async () => {}}
       />
     );
 
-    expect(screen.getByTestId("deal-deposit-awaiting-resolution")).toBeTruthy();
-    expect(screen.getAllByText("DepositAwaitingResolutionTitle").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("deal-stopped").textContent).toContain("DealPageStoppedWithDeposit");
   });
 
   test("nothing is claimed when no deposit is outstanding", () => {
     // The negative half. Without it the assertion above passes just as well
-    // against a strip that is rendered unconditionally.
+    // against a sentence that is rendered unconditionally.
     render(
       <DealCockpitView
-        deal={dealFixture({ status: "REJECTED" })}
+        deal={dealFixture({ status: "REJECTED", stages: [{ key: "APPLICATION", state: "STOPPED", authority: "DEALER" }] })}
         onRecordSupplierReceipt={async () => {}}
       />
     );
 
-    expect(screen.queryByTestId("deal-deposit-awaiting-resolution")).toBeNull();
-    expect(screen.queryByText("DepositAwaitingResolutionTitle")).toBeNull();
-  });
-});
-
-/**
- * One workflow state, one owner — across EVERY surface that names one.
- *
- * The rail badge and the next-step note both answer "whose move is this?", and
- * they answered it from different sources: the badge from RECORDED SERVER
- * PROVENANCE (`activeAppraisalProvider`), the note from the stage's static
- * `authority`. `APPRAISAL` carries `authority: "MIRROR"`, so a deal appraised
- * by an INDEPENDENT appraiser rendered "An independent appraiser" in the rail
- * and "This step is the finance company's" directly beneath it — the same
- * screen naming two different parties for one step.
- *
- * That is worse than the original defect this issue fixed, because the screen
- * now contradicts ITSELF rather than merely being wrong once.
- *
- * This was VISIBLE in the Gate B render and reported as clean. Rendering
- * produced the evidence; reading it missed the contradiction. So the property
- * is asserted mechanically here rather than left to a human reading a
- * screenshot: no surface may name a party the provenance does not support.
- */
-describe("two surfaces describing one step must not name different parties", () => {
-  function appraisalScreen(provider: "FINANCE_COMPANY" | "INDEPENDENT" | null) {
-    return render(
-      <DealCockpitView
-        deal={dealFixture({
-          stages: [{ key: "APPRAISAL", state: "CURRENT", authority: "MIRROR" }],
-        })}
-        activeAppraisalProvider={provider}
-        onRecordSupplierReceipt={async () => {}}
-      />
-    );
-  }
-
-  test("an INDEPENDENT appraisal is not called the finance company's by the note", () => {
-    appraisalScreen("INDEPENDENT");
-
-    // The badge is right — and was already right before this fix.
-    expect(screen.getAllByText("AppraisalByIndependent").length).toBeGreaterThan(0);
-    // The note was the surface still asserting the other party.
-    expect(screen.queryByText("StageMirrorNote")).toBeNull();
-  });
-
-  test("an unrecorded appraiser is not called the finance company's by the note", () => {
-    appraisalScreen(null);
-
-    expect(screen.getAllByText("StageOwnerAppraiserNotRecorded").length).toBeGreaterThan(0);
-    // `null` means "not on record, or a dealer estimate". Neither of those
-    // licenses the note to name the finance company.
-    expect(screen.queryByText("StageMirrorNote")).toBeNull();
-  });
-
-  test("a FINANCE_COMPANY appraisal DOES carry the note, because there it is true", () => {
-    // The positive control. Without it the two assertions above pass equally
-    // well against a note that was simply deleted, which would remove the
-    // operator's only explanation for why the step has no button.
-    appraisalScreen("FINANCE_COMPANY");
-
-    expect(screen.getAllByText("AppraisalByFinanceCompany").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("StageMirrorNote").length).toBeGreaterThan(0);
-  });
-
-  test("a non-appraisal mirrored step is untouched by the provenance gate", () => {
-    // The fix must narrow the note for APPRAISAL only. A stage whose owner
-    // genuinely IS the finance company keeps both surfaces agreeing on it,
-    // even when no appraisal provider is on record.
-    render(
-      <DealCockpitView
-        deal={dealFixture({
-          stages: [{ key: "CREDIT_DECISION", state: "CURRENT", authority: "MIRROR" }],
-        })}
-        activeAppraisalProvider={null}
-        onRecordSupplierReceipt={async () => {}}
-      />
-    );
-
-    expect(screen.getAllByText("StageOwnerFinanceCompany").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("StageMirrorNote").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("deal-stopped").textContent).toContain("DealPageStoppedNothingLeft");
+    expect(screen.getByTestId("deal-stopped").textContent).not.toContain("DealPageStoppedWithDeposit");
   });
 });
 
@@ -1671,8 +1565,8 @@ describe("two surfaces describing one step must not name different parties", () 
  * exactly twice — rail node and panel heading — and the action exactly once,
  * on the block that keeps the `deal-next-step` id the specs anchor to.
  */
-describe("the current stage has exactly one working surface, beneath the rail", () => {
-  test("the rail marks the live stage, the panel names it, and the action lives on the panel", () => {
+describe("the current stage has exactly one working surface", () => {
+  test("the steps mark the live one, and the action lives on the panel alone", () => {
     render(
       <DealCockpitView
         deal={dealFixture({
@@ -1687,27 +1581,16 @@ describe("the current stage has exactly one working surface, beneath the rail", 
       />
     );
 
-    // Rail node + panel heading, and nothing else names the stage -- bar the
-    // phone-only "Step N of M" bar (O4), which is the rail folded, not a third card.
-    expect(
-      screen.getAllByText("StageHandover").filter((node) => !node.closest('[data-testid="deal-mobile-stepbar"]'))
-    ).toHaveLength(2);
-    expect(screen.queryByText("NextStepHeading")).toBeNull();
-    // The rail marks exactly the stage the panel is working.
-    const rail = screen.getByTestId("deal-stage-rail");
-    const current = rail.querySelectorAll('[aria-current="step"]');
+    const current = screen.getByTestId("deal-steps").querySelectorAll('[aria-current="step"]');
     expect(current).toHaveLength(1);
-    expect(current[0].textContent).toContain("StageHandover");
-    const focus = screen.getByTestId("deal-next-step");
-    expect(focus.textContent).toContain("StageHandover");
-    expect(focus.textContent).toContain("RegisterHandoverAction");
-    // UX4 (O3): each node is a real button that selects a step to LOOK at.
-    expect(rail.querySelectorAll("button").length).toBeGreaterThan(0);
-    // Exactly one recommended CTA on the whole screen.
-    expect(screen.getAllByRole("button", { name: "RegisterHandoverAction" })).toHaveLength(1);
+    expect(current[0].getAttribute("data-step")).toBe("DELIVERY");
+    // Exactly one recommended CTA on the whole screen, and it is the panel's.
+    const buttons = screen.getAllByRole("button", { name: /RegisterHandoverAction/ });
+    expect(buttons).toHaveLength(1);
+    expect(screen.getByTestId("deal-next-step").contains(buttons[0])).toBe(true);
   });
 
-  test("a finished deal shows one calm completion state, with the rail one click away", () => {
+  test("a finished deal shows one calm completion state", () => {
     render(
       <DealCockpitView
         deal={dealFixture({
@@ -1722,65 +1605,14 @@ describe("the current stage has exactly one working surface, beneath the rail", 
       />
     );
 
-    expect(screen.getByText("DealAllStagesComplete")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "DealPageFinishedTitle" })).toBeTruthy();
     // No stage is being worked, so no working surface and no stopped notice.
-    expect(screen.queryByTestId("deal-next-step")).toBeNull();
-    expect(screen.queryByText("DealStopped")).toBeNull();
-    // The rail is not painted by default; the operator can still ask for it.
-    expect(screen.queryByTestId("deal-stage-rail")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "ShowStages" }));
-    expect(screen.getByTestId("deal-stage-rail")).toBeTruthy();
-    expect(screen.getByText("StageSettlement")).toBeTruthy();
+    expect(screen.queryByTestId("deal-next-step")?.querySelector("button")).toBeFalsy();
+    expect(screen.queryByTestId("deal-stopped")).toBeNull();
+    expect(steps().every((step) => step.endsWith(":DONE"))).toBe(true);
   });
 
-  test("every rail node states its state and its owner to assistive technology, not only by colour", () => {
-    render(
-      <DealCockpitView
-        deal={dealFixture({
-          stages: [
-            { key: "APPLICATION", state: "COMPLETE", authority: "DEALER" },
-            { key: "CREDIT_DECISION", state: "BLOCKED", blocker: "AwaitingCreditDecision", authority: "MIRROR" },
-            { key: "HANDOVER", state: "PENDING", authority: "DEALER" },
-            { key: "SETTLEMENT", state: "STOPPED", authority: "DEALER" },
-          ],
-        })}
-        onRecordSupplierReceipt={async () => {}}
-      />
-    );
-    // The ACCESSIBLE NAME of each node carries label, state, owner and
-    // blocker — asserted through the role, not by scraping text content.
-    const items = within(screen.getByTestId("deal-stage-rail")).getAllByRole("button");
-    expect(items).toHaveLength(4);
-    expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
-        name: /StageApplication.*StageStateComplete.*StageOwnerDealership/,
-      })
-    ).toBeTruthy();
-    expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
-        name: /StageCreditDecision.*StageStateBlocked.*StageOwnerFinanceCompany.*BlockerAwaitingCreditDecision/,
-      })
-    ).toBeTruthy();
-    expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
-        name: /StageHandover.*StageStatePending.*StageOwnerDealership/,
-      })
-    ).toBeTruthy();
-    expect(
-      within(screen.getByTestId("deal-stage-rail")).getByRole("button", {
-        name: /StageSettlement.*StageStateStopped/,
-      })
-    ).toBeTruthy();
-    // Ownership of the non-live nodes is also VISIBLE, as muted text under
-    // the label, for mouse, keyboard and touch users alike. Queried by the
-    // text the operator reads and asserted visible — not scraped from
-    // `span:not(.sr-only)`, which passed for text in any element that merely
-    // lacked that one class.
-    expect(within(items[0]).getByText("StageOwnerDealership")).toBeVisible();
-    expect(within(items[2]).getByText("StageOwnerDealership")).toBeVisible();
-  });
-
-  test("in Arabic, inside an RTL container, the header and rail render the same identity, status and live stage", () => {
+  test("in Arabic, inside an RTL container, the header and steps render the same identity and live step", () => {
     language.locale = "ar";
     // Rendered inside a `dir="rtl"` wrapper so the bidi context matches what
     // the Arabic operator gets. What this CAN assert is content and the
@@ -1798,25 +1630,21 @@ describe("the current stage has exactly one working surface, beneath the rail", 
             ],
           })}
           backHref="/org_1/deals"
+          financialOverview={{ data: overviewOf({ profit: (dealFixture().money as { profit: never }).profit }), loading: false }}
           onRecordSupplierReceipt={async () => {}}
         />
       </div>
     );
     expect(screen.getByTestId("deal-header").closest("[dir='rtl']")).toBeTruthy();
     const header = screen.getByTestId("deal-header");
-    expect(header.textContent).toContain("DealCockpitTitle");
-    expect(header.textContent).toContain("#2048");
-    expect(header.textContent).toContain("Approved");
-    expect(header.textContent).toContain("StageOwnerDealership");
+    expect(header.textContent).toContain("Volkswagen e-Golf 2020");
     expect(screen.getByRole("link", { name: "BackToDeals" }).getAttribute("href")).toBe("/org_1/deals");
-    const rail = screen.getByTestId("deal-stage-rail");
-    expect(rail.querySelectorAll("li")).toHaveLength(2);
-    expect(rail.querySelector('[aria-current="step"]')?.textContent).toContain("StageHandover");
+    expect(steps()).toContain("DELIVERY:NOW");
     // The Arabic currency marker sits beside the figure on the same screen.
-    expect(screen.getByText(/2,410 د\.أ/)).toBeTruthy();
+    expect(screen.getByTestId("deal-net-profit").textContent).toMatch(/2,410\s*د\.أ/);
   });
 
-  test("a stage with nothing outstanding says so in the focus row, and a blocker replaces it", () => {
+  test("a blocker is named on the panel", () => {
     render(
       <DealCockpitView
         deal={dealFixture({
@@ -1826,75 +1654,56 @@ describe("the current stage has exactly one working surface, beneath the rail", 
       />
     );
     expect(screen.getByTestId("deal-next-step").textContent).toContain("BlockerDocumentsIncomplete");
-    expect(screen.queryByText("StageReadyToProceed")).toBeNull();
   });
 });
 
 /**
- * SCRUM-364. The live step names the outstanding documents, while the tab
- * where they are uploaded sits at the foot of the page (about 3000px below on
- * a phone). The step now offers the way there. The tabs are controlled for it,
- * and none of that may take away the operator's own switch to Activity.
+ * SCRUM-364. The live step names the outstanding documents, while the section
+ * where they are uploaded sits further down the page. The step offers the way
+ * there: its button opens that section and takes focus to it.
  */
 describe("the live step leads to the documents it is waiting on", () => {
-  const lowerPane = (name: "documents" | "activity") =>
-    within(screen.getByTestId("deal-lower-tabs"))
-      .getAllByRole("tabpanel", { hidden: true })
-      .find((panel) => panel.id.endsWith(`-content-${name}`));
+  const action = () => screen.queryByTestId("deal-next-step-action");
+  const papers = () => document.getElementById("deal-section-papers-button");
 
-  test("the link is offered under the outstanding documents", () => {
+  test("the step's button opens the papers section and focuses it", async () => {
     renderCockpit();
-    const step = screen.getByTestId("deal-next-step");
-    expect(within(step).getByTestId("deal-go-to-documents").textContent).toContain("GoToDocuments");
-  });
+    fireEvent.click(papers()!);
+    expect(papers()?.getAttribute("aria-expanded")).toBe("false");
 
-  test("it brings the documents tab back after the operator moved to Activity, and focuses it", async () => {
-    renderCockpit();
-    const activity = screen.getByRole("tab", { name: "DealTabActivity" });
-    fireEvent.mouseDown(activity, { button: 0 });
-    expect(lowerPane("activity")?.getAttribute("data-state")).toBe("active");
-    expect(lowerPane("documents")?.getAttribute("data-state")).toBe("inactive");
-
-    fireEvent.click(screen.getByTestId("deal-go-to-documents"));
-    expect(lowerPane("documents")?.getAttribute("data-state")).toBe("active");
+    fireEvent.click(action()!);
+    expect(papers()?.getAttribute("aria-expanded")).toBe("true");
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "DealTabDocuments" }));
+    expect(document.activeElement).toBe(papers());
   });
 
-  test("the tabs still open on Documents and switch by hand", () => {
-    renderCockpit();
-    expect(lowerPane("documents")?.getAttribute("data-state")).toBe("active");
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabActivity" }), { button: 0 });
-    expect(lowerPane("activity")?.getAttribute("data-state")).toBe("active");
-  });
-
-  test("no link when the step is not waiting on documents", () => {
+  test("no button when the step is not waiting on documents", () => {
     renderCockpit(
       dealFixture({
         stages: [{ key: "DELIVERY_ACTIONS", state: "CURRENT" }],
         documents: [{ ruleId: "r1", name: "سند نقل الملكية", required: true, status: "VERIFIED" }],
       })
     );
-    expect(screen.queryByTestId("deal-go-to-documents")).toBeNull();
+    expect(action()).toBeNull();
   });
 
   // SCRUM-417 UX1 (S3): the container's verdict on whether THIS caller can act
-  // on documents. False withholds the passive link; true (and absent) keeps it.
-  test("no link when the container says the caller cannot act on documents", () => {
+  // on documents. False withholds the button; true (and absent) keeps it.
+  test("no button when the container says the caller cannot act on documents", () => {
     render(<DealCockpitView deal={dealFixture()} documentsActionable={false} onRecordSupplierReceipt={async () => {}} />);
     expect(screen.getByTestId("deal-next-step").textContent).toContain("BlockerDocumentsIncomplete");
-    expect(screen.queryByTestId("deal-go-to-documents")).toBeNull();
+    expect(action()).toBeNull();
   });
 
-  test("CONTROL -- the link stays when the caller can act on documents", () => {
+  test("CONTROL -- the button stays when the caller can act on documents", () => {
     render(<DealCockpitView deal={dealFixture()} documentsActionable onRecordSupplierReceipt={async () => {}} />);
-    expect(screen.getByTestId("deal-go-to-documents")).toBeTruthy();
+    expect(action()).toBeTruthy();
   });
 
-  test("no link, and no tabs, when the deal has no documents to go to", () => {
+  test("no button, and no section, when the deal has no documents to go to", () => {
     renderCockpit(dealFixture({ documents: [] }));
-    expect(screen.queryByTestId("deal-lower-tabs")).toBeNull();
-    expect(screen.queryByTestId("deal-go-to-documents")).toBeNull();
+    expect(papers()).toBeNull();
+    expect(action()).toBeNull();
   });
 });
 
@@ -1910,29 +1719,6 @@ describe("an empty status history says so", () => {
     expect(statusLogStatuses()).toEqual(["PendingDocs"]);
   });
 });
-
-describe("last updated on a phone", () => {
-  test("leaves the sticky header below sm and is carried by the essentials instead", () => {
-    renderCockpit();
-    const headerStamp = Array.from(screen.getByTestId("deal-header").querySelectorAll("span")).find((s) =>
-      s.textContent?.startsWith("LastUpdated")
-    );
-    expect(headerStamp?.className).toMatch(/(^|\s)hidden(\s|$)/);
-    expect(headerStamp?.className).toContain("sm:inline");
-    // The phone copy of the strip is the one visible below md; scope to it.
-    const cell = within(screen.getByTestId("deal-identity-mobile")).getByTestId("deal-essentials-last-updated");
-    expect(cell.className).toContain("sm:hidden");
-    expect(cell.textContent).toMatch(/LastUpdated.*أغسطس 2026/);
-  });
-
-  test("the essentials copy keeps the calm dash for a corrupt moment", () => {
-    renderCockpit(dealFixture({ createdAt: Number.NaN, updatedAt: undefined }));
-    expect(
-      within(screen.getByTestId("deal-identity-mobile")).getByTestId("deal-essentials-last-updated").textContent
-    ).toContain("—");
-  });
-});
-
 
 // Historical UI mechanics keep these doors open; RT11 tests below use the REAL shipped switch.
 const rt11 = vi.hoisted(() => ({ disabled: false }));

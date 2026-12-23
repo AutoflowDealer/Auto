@@ -14,7 +14,8 @@
  * query is mounted at all.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -50,10 +51,13 @@ vi.mock("@/hooks/use-permissions", () => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-    // The cockpit reads closing readiness through the non-throwing useQueries (SCRUM-414 R2).
-    useQueries: (queries: Record<string, { query: never }>) =>
+    // Side reads go through the non-throwing useQueries; a skipped read is absent from the request.
+    useQueries: (queries: Record<string, { query: never; args: unknown }>) =>
       Object.fromEntries(
-        Object.entries(queries).map(([key, { query }]) => [key, stubs.queryResults.get(getFunctionName(query))])
+        Object.entries(queries).map(([key, { query, args }]) => {
+          stubs.queryArgs.set(getFunctionName(query), args);
+          return [key, stubs.queryResults.get(getFunctionName(query))];
+        })
       ),
     useQuery: (reference: never, args: unknown) => {
       const name = getFunctionName(reference);
@@ -199,7 +203,7 @@ describe("the quotation calculator", () => {
     // is nothing to suggest and no reason to pay for the query. Reading the
     // AMOUNT instead of the rail would have mounted it here, because redaction
     // leaves that field blank on a deal that is already approved.
-    expect(queryArgs.get(SUGGESTION_QUERY)).toBe("skip");
+    expect(queryArgs.get(SUGGESTION_QUERY)).toBeUndefined();
   });
 
   test("is not consulted for a caller who cannot record a quotation", () => {
@@ -209,7 +213,7 @@ describe("the quotation calculator", () => {
 
     renderCockpit();
 
-    expect(queryArgs.get(SUGGESTION_QUERY)).toBe("skip");
+    expect(queryArgs.get(SUGGESTION_QUERY)).toBeUndefined();
   });
 });
 
@@ -222,7 +226,7 @@ describe("the economics read", () => {
     // `getEconomics` THROWS for an application it will not serve, and an
     // uncaught throw from `useQuery` during render loses the whole screen — so
     // a custom role holding only `view:sales` must never reach it.
-    expect(queryArgs.get(ECONOMICS_QUERY)).toBe("skip");
+    expect(queryArgs.get(ECONOMICS_QUERY)).toBeUndefined();
     expect(screen.queryByText("FinanceDecisionHeading")).toBeNull();
   });
 });

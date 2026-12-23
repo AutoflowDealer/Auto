@@ -7,7 +7,8 @@
  * finance-company evidence.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { DealCockpitData, FinanceDecisionWiring } from "./DealCockpit";

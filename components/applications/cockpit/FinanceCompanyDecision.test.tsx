@@ -16,7 +16,8 @@
  * and will refuse if the screen guesses them wrong.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { openOptions, renderOpened as render } from "./page/__fixtures__/openDealPage";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DealCockpitData, FinanceDecisionWiring } from "./DealCockpit";
 import {
@@ -340,8 +341,8 @@ describe("the card is not behind the money gate", () => {
   test("renders for a caller with no money block at all", () => {
     renderCockpit(wiring());
 
-    // The money panel is withheld...
-    expect(screen.getByText("MoneyPanelHidden")).toBeTruthy();
+    // The money section is withheld...
+    expect(screen.queryByTestId("deal-section-money")).toBeNull();
     // ...and the recorder is still there, because MANAGER holds
     // `approve:finance_application` and not `view:finance`.
     expect(screen.getByText("FinanceDecisionHeading")).toBeTruthy();

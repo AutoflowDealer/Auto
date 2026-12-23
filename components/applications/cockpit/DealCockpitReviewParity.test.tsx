@@ -14,7 +14,8 @@
  * `scripts/` proves that at the file level, this proves it at the call level.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { openOptions, openSections, option, queryOption,renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { pickMethod as pickPaymentMethod } from "@/test-utils/paymentMethodSelect";
 
@@ -41,7 +42,15 @@ function pickMethod(scope: HTMLElement, method = "CASH") {
 vi.mock("@/components/payments/PaymentMethodSelect", () => import("@/test-utils/paymentMethodSelect"));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
-  useLanguage: () => ({ t: (key: string) => stubs.t(key), isRtl: false, locale: "en" }),
+  useLanguage: () => ({
+    // The page drops a blocker or stage name whose `t` answers the key itself, so those answer with a space.
+    t: (key: string) => {
+      const text = stubs.t(key);
+      return text === key && /^(Blocker|DealPageAt_)/.test(key) ? `${key} ` : text;
+    },
+    isRtl: false,
+    locale: "en",
+  }),
 }));
 
 vi.mock("@/hooks/useCurrency", () => ({
@@ -263,24 +272,19 @@ afterEach(() => {
   stubs.t = (key: string) => key;
 });
 
-/**
- * The rest of the deal sits behind the "Deal details" toggle (collapsed while the
- * live step has a panel of its own, and `hidden` — out of the accessibility
- * tree — while collapsed). These tests exercise the panels in it, so they open
- * it the way an operator does. Absent while the cockpit is still a skeleton.
- */
-function openDealDetails() {
-  const toggle = screen.queryByTestId("deal-details-toggle");
-  if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
-}
+/** A live update can add a section; open whatever is closed, the way an operator does. */
+const openDealDetails = () => openSections();
 
 function renderCockpit() {
-  const view = render(<DealCockpit orgId={ORG} applicationId={APP} />);
-  openDealDetails();
-  return view;
+  return render(<DealCockpit orgId={ORG} applicationId={APP} />);
 }
 
 const focusRow = () => screen.getByTestId("deal-next-step");
+/** No main button and nothing that closes: the panel's list rows may still carry their own. */
+const expectNoClose = () => {
+  expect(within(focusRow()).queryByTestId("deal-next-step-action")).toBeNull();
+  expect(within(focusRow()).queryByRole("button", { name: /FinalizeDealAction/ })).toBeNull();
+};
 
 describe("credit decision — applications.updateStatus, from the CREDIT_DECISION stage", () => {
   test("PENDING_DOCS: 'mark under review' is the one recommended action and calls updateStatus(UNDER_REVIEW)", async () => {
@@ -367,7 +371,7 @@ describe("cancel — applications.cancelApplication, from the header", () => {
     queryResults.set(GET_QUERY, application());
     renderCockpit();
 
-    fireEvent.click(screen.getByTestId("deal-cancel-application"));
+    fireEvent.click(option("deal-cancel-application"));
     fireEvent.change(screen.getByLabelText("CancellationReasonLabel"), {
       target: { value: "Wrong vehicle" },
     });
@@ -384,7 +388,7 @@ describe("cancel — applications.cancelApplication, from the header", () => {
     queryResults.set(COCKPIT_QUERY, cockpit({ status: "APPROVED" }));
     queryResults.set(GET_QUERY, application({ status: "APPROVED" }));
     renderCockpit();
-    expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
+    expect(queryOption("deal-cancel-application")).toBeNull();
   });
 
   test("CLOSED needs cancel:closed_deal (not create), and the dialog carries the reversal warning", () => {
@@ -403,7 +407,7 @@ describe("cancel — applications.cancelApplication, from the header", () => {
     );
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    fireEvent.click(screen.getByTestId("deal-cancel-application"));
+    fireEvent.click(option("deal-cancel-application"));
     expect(screen.getByText("CancelClosedApplicationWarning")).toBeTruthy();
   });
 });
@@ -779,7 +783,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     queryResults.delete("dealUnwind:unwindStatus");
     renderCockpit();
-    expect(screen.queryByTestId("deal-forward-void")).toBeNull();
+    expect(queryOption("deal-forward-void")).toBeNull();
   });
 
   test("ON_BOOKS before the transfer: the manager can void or report it returned, each with a reason", async () => {
@@ -796,7 +800,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
 
-    fireEvent.click(screen.getByTestId("deal-forward-void"));
+    fireEvent.click(option("deal-forward-void"));
     const submit = screen.getByRole("button", { name: "ForwardVoidAction", hidden: false });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("ForwardReasonLabel"), { target: { value: "Recorded on the wrong deal" } });
@@ -826,7 +830,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     const view = renderCockpit();
 
-    fireEvent.click(screen.getByTestId("deal-forward-void"));
+    fireEvent.click(option("deal-forward-void"));
     fireEvent.change(screen.getByLabelText("ForwardReasonLabel"), { target: { value: "Recorded on the wrong deal" } });
     // The transfer is confirmed elsewhere while the dialog is open.
     queryResults.set(
@@ -859,8 +863,8 @@ describe("disbursement - the payment to the finance company comes first", () => 
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
 
-    expect(screen.queryByTestId("deal-forward-void")).toBeNull();
-    fireEvent.click(screen.getByTestId("deal-forward-returned"));
+    expect(queryOption("deal-forward-void")).toBeNull();
+    fireEvent.click(option("deal-forward-returned"));
     fireEvent.change(screen.getByLabelText("ForwardReasonLabel"), { target: { value: "Company sent it back" } });
     fireEvent.click(screen.getAllByRole("button", { name: "ForwardReturnedAction" }).at(-1)!);
 
@@ -931,7 +935,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     expect(typeof call.idempotencyKey).toBe("string");
     expect(mutationCalls.get("applications:confirmDisbursement")).toBeUndefined();
     // The list is asked in the deal's currency with an explicit org.
-    expect(stubs.useQueryArgs.get(FORWARD_BANKS_QUERY)).toEqual({ orgId: ORG, currency: "JOD" });
+    expect(stubs.queryArgs.get(FORWARD_BANKS_QUERY)).toEqual({ orgId: ORG, currency: "JOD" });
   });
 
   test("DUE: a bank method with no bank chosen is refused in the form, nothing is sent; cash sends no bank", async () => {
@@ -1041,7 +1045,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     );
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    expect(stubs.useQueryArgs.get(FORWARD_BANKS_QUERY)).toBe("skip");
+    expect(stubs.queryArgs.get(FORWARD_BANKS_QUERY)).toBeUndefined();
   });
 
   test("DUE without the permission: no button, the reason names the manager or accountant", () => {
@@ -1106,7 +1110,6 @@ describe("disbursement - the payment to the finance company comes first", () => 
       renderCockpit();
 
       expect(within(focusRow()).queryByRole("button", { name: "FinalizeDealAction" })).toBeNull();
-      expect(within(focusRow()).getByTestId("deal-next-step-note").textContent).toBe("FinalizeNeedsForwardPayment");
       fireEvent.click(within(focusRow()).getByRole("button", { name: "RecordForwardToFinanceCompany" }));
       expect(screen.getByTestId("forward-breakdown").textContent).toContain("1,575");
       recordForwardWith("BANK_TRANSFER", FORWARD_BANK);
@@ -1193,25 +1196,25 @@ describe("disbursement - the payment to the finance company comes first", () => 
         if (!ready) queryResults.set("applications:getClosingReadiness", NOT_READY);
         renderCockpit();
 
-        expect(screen.getByTestId("deal-forward-void")).toBeTruthy();
-        expect(screen.getByTestId("deal-forward-returned")).toBeTruthy();
-        expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
-        expect(screen.getByTestId("deal-cancel-manager-hint").textContent).toBe("CancelWaitsForForward");
+        expect(option("deal-forward-void")).toBeTruthy();
+        expect(option("deal-forward-returned")).toBeTruthy();
+        expect(queryOption("deal-cancel-application")).toBeNull();
+        expect(option("deal-cancel-manager-hint").textContent).toBe("CancelWaitsForForward");
       });
 
       test("control: with no payment on the books Cancel is offered and there is nothing to take back", () => {
         approvedAtTheClose(pre());
         renderCockpit();
-        expect(screen.getByTestId("deal-cancel-application")).toBeTruthy();
+        expect(option("deal-cancel-application")).toBeTruthy();
         expect(screen.queryByTestId("deal-forward-correction")).toBeNull();
-        expect(screen.queryByTestId("deal-cancel-manager-hint")).toBeNull();
+        expect(queryOption("deal-cancel-manager-hint")).toBeNull();
       });
 
       test("an unsettled payment (no id to act on) still withholds Cancel", () => {
         approvedAtTheClose(pre({ state: "POSTING_PENDING", onBooksForwardId: null, blocksCancel: true }));
         renderCockpit();
-        expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
-        expect(screen.getByTestId("deal-cancel-manager-hint").textContent).toBe("CancelWaitsForForward");
+        expect(queryOption("deal-cancel-application")).toBeNull();
+        expect(option("deal-cancel-manager-hint").textContent).toBe("CancelWaitsForForward");
       });
     });
 
@@ -1225,8 +1228,8 @@ describe("disbursement - the payment to the finance company comes first", () => 
       approvedAtTheClose(pre({ state: "STALE", onBooksForwardId: "fwd_old", money: { ...preMoney, onBooksMinor: 1_575_000 } }));
       renderCockpit();
 
-      expect(screen.queryByTestId("deal-forward-returned")).toBeTruthy();
-      fireEvent.click(screen.getByTestId("deal-forward-void"));
+      expect(queryOption("deal-forward-returned")).toBeTruthy();
+      fireEvent.click(option("deal-forward-void"));
       fireEvent.change(screen.getByLabelText("ForwardReasonLabel"), { target: { value: "The contribution changed" } });
       fireEvent.click(screen.getAllByRole("button", { name: "ForwardVoidAction" }).at(-1)!);
 
@@ -1396,8 +1399,8 @@ describe("disbursement - the payment to the finance company comes first", () => 
     );
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
-    expect(screen.getByTestId("deal-cancel-manager-hint").textContent).toBe("ManagerCancelsFinalizedDeal");
+    expect(queryOption("deal-cancel-application")).toBeNull();
+    expect(option("deal-cancel-manager-hint").textContent).toBe("ManagerCancelsFinalizedDeal");
   });
 
   // SCRUM-413 D-37: the server's answer is the only thing that offers Cancel on a CLOSED deal.
@@ -1407,8 +1410,8 @@ describe("disbursement - the payment to the finance company comes first", () => 
     queryResults.set(COCKPIT_QUERY, cockpit({ status: "CLOSED", stages: forwardStages("AwaitingForwardToFinanceCompany"), forward: undefined }));
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
-    expect(screen.queryByTestId("deal-cancel-manager-hint")).toBeNull();
+    expect(queryOption("deal-cancel-application")).toBeNull();
+    expect(queryOption("deal-cancel-manager-hint")).toBeNull();
   });
 
   test("a full canceller blocked ONLY by the forward gate is not told it lacks permission", () => {
@@ -1424,8 +1427,8 @@ describe("disbursement - the payment to the finance company comes first", () => 
     );
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
-    const hint = screen.getByTestId("deal-cancel-manager-hint").textContent;
+    expect(queryOption("deal-cancel-application")).toBeNull();
+    const hint = option("deal-cancel-manager-hint").textContent;
     expect(hint).toBe("CancelWaitsForForward");
     expect(hint).not.toBe("ManagerCancelsFinalizedDeal");
   });
@@ -1439,7 +1442,7 @@ describe("disbursement - the payment to the finance company comes first", () => 
     );
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    expect(screen.getByTestId("deal-cancel-application")).toBeTruthy();
+    expect(option("deal-cancel-application")).toBeTruthy();
   });
 });
 describe("held deposit on a stopped deal — deposits.release", () => {
@@ -1456,6 +1459,13 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     queryResults.set(ALLOCATION_QUERY, allocationSummary());
   });
 
+  /** The row of the deposit, after opening its form from the panel the way a person who may decide does. */
+  const depositRow = () => {
+    const decide = screen.queryByRole("button", { name: "DealPageDecideDeposit" });
+    if (decide) fireEvent.click(decide);
+    return screen.getByTestId("deal-deposit-dep_1");
+  };
+
   test("refunding sends the resolution, the method the cash leaves by, and a retained key", async () => {
     permissions.add(PERMISSIONS.APPROVE_REQUESTS);
     queryResults.set(COCKPIT_QUERY, cockpit(rejected));
@@ -1468,8 +1478,8 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     );
     renderCockpit();
 
-    expect(screen.getByTestId("deal-deposit-awaiting-resolution")).toBeTruthy();
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    expect(screen.getByRole("button", { name: "DealPageDecideDeposit" })).toBeTruthy();
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     // SCRUM-469: the method is not pre-selected — nothing is sent until one is
     // chosen (the deposit having been received by CASH does not choose it), and
     // then exactly the chosen one is.
@@ -1507,7 +1517,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     stubs.mutationFailures.set("deposits:release", "network lost");
     renderCockpit();
 
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"));
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(1));
@@ -1529,7 +1539,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     );
     cleanup();
     renderCockpit();
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"));
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(3));
@@ -1548,7 +1558,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     stubs.mutationFailures.set("deposits:release", "network lost");
     renderCockpit();
 
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"), "CASH");
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(1));
@@ -1572,7 +1582,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
 
     // A fresh unconfirmed attempt, then DISMISS: the next payout is a new command.
     stubs.mutationFailures.set("deposits:release", "network lost");
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"), "CASH");
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(3));
@@ -1584,7 +1594,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     expect(mutationCalls.get("deposits:release")).toHaveLength(3);
     fireEvent.click(within(secondNotice).getByRole("button", { name: "PayoutUnconfirmedDismiss" }));
     await waitFor(() => expect(screen.queryByTestId("unconfirmed-payout-notice")).toBeNull());
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"), "BANK_TRANSFER");
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(4));
@@ -1604,7 +1614,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     const releaseKey = (n: number) =>
       (mutationCalls.get("deposits:release") as Array<{ idempotencyKey: string }>)[n]!.idempotencyKey;
     const submitRefund = (method: string) => {
-      fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+      fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
       pickMethod(screen.getByRole("dialog"), method);
       fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     };
@@ -1645,7 +1655,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     const releaseKey = (n: number) =>
       (mutationCalls.get("deposits:release") as Array<{ idempotencyKey: string }>)[n]!.idempotencyKey;
     const submitRefund = (method: string) => {
-      fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+      fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
       pickMethod(screen.getByRole("dialog"), method);
       fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     };
@@ -1661,7 +1671,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     await waitFor(() => expect(screen.queryByTestId("unconfirmed-payout-notice")).toBeNull());
 
     // releaseCount is still 0 (stale): the intent string is the SAME as the dismissed one.
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"), "CASH");
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(2));
@@ -1679,7 +1689,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     stubs.mutationFailures.set("deposits:release", "network lost");
     renderCockpit();
 
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Refund" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Refund" }));
     pickMethod(screen.getByRole("dialog"), "CASH");
     fireEvent.click(screen.getByRole("button", { name: "ConfirmRefund" }));
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(1));
@@ -1698,7 +1708,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     );
     renderCockpit();
 
-    fireEvent.click(within(screen.getByTestId("deal-deposit-dep_1")).getByRole("button", { name: "Forfeit" }));
+    fireEvent.click(within(depositRow()).getByRole("button", { name: "Forfeit" }));
     fireEvent.click(screen.getByRole("button", { name: "ConfirmForfeit" }));
 
     await waitFor(() => expect(mutationCalls.get("deposits:release")).toHaveLength(1));
@@ -1708,16 +1718,18 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     });
   });
 
-  test("without approve:requests the deposit is listed but cannot be resolved here", () => {
+  test("without approve:requests the deposit is named as a manager's decision and cannot be resolved here", () => {
     queryResults.set(COCKPIT_QUERY, cockpit(rejected));
     queryResults.set(
       GET_QUERY,
       application({ status: "REJECTED", deposits: [{ _id: "dep_1", amount: 500, status: "HELD" }] })
     );
     renderCockpit();
-    const row = screen.getByTestId("deal-deposit-dep_1");
-    expect(row.textContent).toContain("DepositStatusHeld");
-    expect(within(row).queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("deal-stopped").textContent).toContain("DealPageTurnManager");
+    expect(screen.getByTestId("deal-stopped").textContent).toContain("DealPageStoppedWithDeposit");
+    expect(screen.queryByRole("button", { name: "DealPageDecideDeposit" })).toBeNull();
+    expect(screen.queryByTestId("deal-deposit-dep_1")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
   });
 
   test("a deposit partly paid out, or with money committed elsewhere on the quote, is listed but NOT resolvable here", () => {
@@ -1734,7 +1746,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
       })
     );
     renderCockpit();
-    const row = screen.getByTestId("deal-deposit-dep_1");
+    const row = depositRow();
     expect(within(row).queryByRole("button")).toBeNull();
     expect(screen.getByText("DepositResolveElsewhere")).toBeTruthy();
     cleanup();
@@ -1748,7 +1760,7 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     );
     queryResults.set(ALLOCATION_QUERY, allocationSummary({ allocatedMinor: 3_000_000 }));
     renderCockpit();
-    expect(within(screen.getByTestId("deal-deposit-dep_1")).queryByRole("button")).toBeNull();
+    expect(within(depositRow()).queryByRole("button")).toBeNull();
     expect(screen.getByText("DepositResolveElsewhere")).toBeTruthy();
   });
 
@@ -2195,23 +2207,19 @@ describe("the close is withheld where the server would refuse the drifted pin �
     );
   };
   const request = { _id: "req_1", amount: 1500, currency: "JOD", requestedBy: "user_1", requestedAt: 1 };
-  const item = (id: string) => within(screen.getByTestId("deal-step-checklist")).getByTestId(`deal-step-item-${id}`);
 
-  test("a waiting deposit request withholds the close, names why, and is the checklist's current item", () => {
+  test("a waiting deposit request withholds the close and names why", () => {
     withPendingRequest([request]);
     renderCockpit();
     expect(within(focusRow()).queryByRole("button", { name: "FinalizeDealAction" })).toBeNull();
     expect(within(focusRow()).getByText("FinalizeNeedsPendingDepositRequestResolved")).toBeTruthy();
-    expect(item("deposit-request-resolved").getAttribute("data-status")).toBe("current");
-    expect(item("close-deal").getAttribute("data-status")).toBe("pending");
   });
 
   test("CONTROL -- no waiting request (empty list): the close is current and offered", () => {
     withPendingRequest([]);
     renderCockpit();
     expect(within(focusRow()).getByRole("button", { name: "FinalizeDealAction" })).toBeTruthy();
-    expect(item("close-deal").getAttribute("data-status")).toBe("current");
-    expect(within(screen.getByTestId("deal-step-checklist")).queryByTestId("deal-step-item-deposit-request-resolved")).toBeNull();
+    expect(within(focusRow()).queryByText("FinalizeNeedsPendingDepositRequestResolved")).toBeNull();
   });
 
   test("CONTROL -- the payload does not carry the field: nothing is asserted either way", () => {
@@ -2223,7 +2231,7 @@ describe("the close is withheld where the server would refuse the drifted pin �
     closeable();
     queryResults.set(GET_QUERY, application({ status: "APPROVED", economicsCurrency: "USD" }));
     renderCockpit();
-    expect(within(focusRow()).queryByRole("button")).toBeNull();
+    expectNoClose();
     expect(within(focusRow()).getByText("FinalizeCurrencyMismatch")).toBeTruthy();
     expect(within(focusRow()).queryByText("FinalizeNeedsPermission")).toBeNull();
   });
@@ -2247,7 +2255,7 @@ describe("the close is withheld where the server would refuse the drifted pin �
       application({ status: "APPROVED", economicsCurrency: "USD", companyId: undefined, hasExternalFinancier: false })
     );
     renderCockpit();
-    expect(within(focusRow()).queryByRole("button")).toBeNull();
+    expectNoClose();
     expect(within(focusRow()).getByText("FinalizeCurrencyMismatch")).toBeTruthy();
     // The recorded currency beside the org's, each an LTR isolate.
     const detail = within(focusRow()).getByTestId("settlement-denomination-detail");
@@ -3225,38 +3233,6 @@ describe("handover costs — financeDealCosts.{recordDealFee, recordActualFeeAmo
   });
 });
 
-// Opus L4: `workbenchPending` is computed by the container, from the queries it
-// actually runs. A caller who may not run the economics query never gets an
-// answer to it, so it must not count as "still loading" for them: their step
-// has no panel here and the record must be open, not an empty workbench over a
-// closed record.
-describe("workbenchPending — a caller who cannot run the economics query", () => {
-  const settlementDeal = {
-    stages: [
-      { key: "APPLICATION", state: "COMPLETE", authority: "DEALER" },
-      { key: "SETTLEMENT", state: "CURRENT", authority: "DEALER" },
-    ],
-  };
-  const isOpen = () => screen.getByTestId("deal-details-toggle").getAttribute("aria-expanded");
-
-  test("without VIEW_FINANCE_APPLICATIONS the never-answered economics query does not hold the record closed", () => {
-    queryResults.set(COCKPIT_QUERY, cockpit(settlementDeal));
-    queryResults.set(GET_QUERY, application());
-    // Deliberately not `renderCockpit`: it opens a collapsed record, which
-    // would hide exactly what is under test.
-    render(<DealCockpit orgId={ORG} applicationId={APP} />);
-    expect(isOpen()).toBe("true");
-  });
-
-  test("control: WITH VIEW_FINANCE_APPLICATIONS the same unanswered query is still loading, and the record stays closed", () => {
-    permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
-    queryResults.set(COCKPIT_QUERY, cockpit(settlementDeal));
-    queryResults.set(GET_QUERY, application());
-    render(<DealCockpit orgId={ORG} applicationId={APP} />);
-    expect(isOpen()).toBe("false");
-  });
-});
-
 describe("cheque returned by the bank - applications.returnFinanceDisbursementCheque, from the header (SCRUM-239)", () => {
   const RETURN_MUTATION = "applications:returnFinanceDisbursementCheque";
   const ACTION = "deal-cheque-returned-by-bank";
@@ -3294,7 +3270,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
     permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
     setDeal();
     renderCockpit();
-    fireEvent.click(screen.getByTestId(ACTION));
+    fireEvent.click(option(ACTION));
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("ChequeReturnedByBankDesc")).toBeTruthy();
   });
@@ -3303,26 +3279,26 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
     permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
     setDeal({ disbursementReturn: { mayReturn: false, chequeId: "chq_fc1", lastReturnedChequeId: null } });
     const view = renderCockpit();
-    expect(screen.queryByTestId(ACTION)).toBeNull();
+    expect(queryOption(ACTION)).toBeNull();
     view.unmount();
     setDeal({ disbursementReturn: { mayReturn: false, chequeId: null, lastReturnedChequeId: null } });
     renderCockpit();
-    expect(screen.queryByTestId(ACTION)).toBeNull();
+    expect(queryOption(ACTION)).toBeNull();
   });
 
   test("hidden before the transfer is confirmed, without a cheque id, or when the payload lacks the flag", () => {
     permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
     setDeal({ forward: forwardState({ transferConfirmed: false }) });
     let view = renderCockpit();
-    expect(screen.queryByTestId(ACTION)).toBeNull();
+    expect(queryOption(ACTION)).toBeNull();
     view.unmount();
     setDeal({ disbursementReturn: { mayReturn: true, chequeId: null, lastReturnedChequeId: null } });
     view = renderCockpit();
-    expect(screen.queryByTestId(ACTION)).toBeNull();
+    expect(queryOption(ACTION)).toBeNull();
     view.unmount();
     setDeal({ disbursementReturn: undefined });
     renderCockpit();
-    expect(screen.queryByTestId(ACTION)).toBeNull();
+    expect(queryOption(ACTION)).toBeNull();
   });
 
   test("a reason is required; submitting calls the command with the cheque, the reason and ONE key per open", async () => {
@@ -3330,7 +3306,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
     setDeal();
     stubs.mutationFailures.set(RETURN_MUTATION, "connection lost");
     renderCockpit();
-    fireEvent.click(screen.getByTestId(ACTION));
+    fireEvent.click(option(ACTION));
     const submit = () => screen.getByRole("button", { name: "ChequeReturnedByBankConfirm" }) as HTMLButtonElement;
     expect(submit().disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("ChequeReturnedByBankReasonLabel"), { target: { value: "  Insufficient funds  " } });
@@ -3385,7 +3361,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
     setDeal();
     view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
     openDealDetails();
-    fireEvent.click(screen.getByTestId(ACTION));
+    fireEvent.click(option(ACTION));
     fireEvent.change(screen.getByLabelText("ChequeReturnedByBankReasonLabel"), { target: { value: "Insufficient funds" } });
     fireEvent.click(screen.getByRole("button", { name: "ChequeReturnedByBankConfirm" }));
     await waitFor(() => expect(mutationCalls.get(RETURN_MUTATION)).toHaveLength(1));
@@ -3859,7 +3835,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
       };
       const submitReturn = async () => {
         openDealDetails();
-        fireEvent.click(screen.getByTestId(ACTION));
+        fireEvent.click(option(ACTION));
         fireEvent.change(screen.getByLabelText("ChequeReturnedByBankReasonLabel"), { target: { value: "Insufficient funds" } });
         fireEvent.click(screen.getByRole("button", { name: "ChequeReturnedByBankConfirm" }));
         await waitFor(() => expect(mutationCalls.get(RETURN_MUTATION)).toHaveLength(1));
@@ -3932,7 +3908,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
           release = resolve;
         })
       );
-      fireEvent.click(screen.getByTestId(ACTION));
+      fireEvent.click(option(ACTION));
       fireEvent.change(screen.getByLabelText("ChequeReturnedByBankReasonLabel"), { target: { value: "Insufficient funds" } });
       fireEvent.click(screen.getByRole("button", { name: "ChequeReturnedByBankConfirm" }));
       await waitFor(() => expect(mutationCalls.get(RETURN_MUTATION)).toHaveLength(1));
@@ -3973,7 +3949,7 @@ describe("cheque returned by the bank - applications.returnFinanceDisbursementCh
       // The app read drops out (reconnecting) just before the return is submitted.
       queryResults.delete(GET_QUERY);
       view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
-      expect(screen.queryByTestId(ACTION)).toBeNull();
+      expect(queryOption(ACTION)).toBeNull();
       expect(mutationCalls.get(RETURN_MUTATION)).toBeUndefined();
       expect(toast.error).not.toHaveBeenCalled();
       // The app returns at v2: the lost v1 confirm was never proven committed by THIS return, so the notice is still owed.
@@ -4239,7 +4215,7 @@ describe("SCRUM-522: the finance-company confirm dialog and its retained state",
       const view = renderCockpit();
       let settleReturn: (value: unknown) => void = () => {};
       stubs.mutationHolds.set(RETURN, new Promise((resolve) => { settleReturn = resolve; }));
-      fireEvent.click(screen.getByTestId("deal-cheque-returned-by-bank"));
+      fireEvent.click(option("deal-cheque-returned-by-bank"));
       fireEvent.change(screen.getByLabelText("ChequeReturnedByBankReasonLabel"), { target: { value: "Insufficient funds" } });
       fireEvent.click(screen.getByRole("button", { name: "ChequeReturnedByBankConfirm" }));
       await waitFor(() => expect(mutationCalls.get(RETURN)).toHaveLength(1));
@@ -4328,11 +4304,10 @@ describe("SCRUM-54: the finance-company receipt names the physical bank", () => 
     queryResults.set(COCKPIT_QUERY, cockpit({ status: "CLOSED", stages }));
     queryResults.set(GET_QUERY, application({ status: "CLOSED" }));
     renderCockpit();
-    // Bank options are read with plain `useQuery`, so its args are what prove the mount: skipped
-    // until the dialog opens, then asked for this application only.
-    expect(stubs.useQueryArgs.get(BANK_OPTIONS)).toBe("skip");
+    // A skipped read asks nothing: the bank list is not read until the dialog opens, then for this application only.
+    expect(stubs.queryArgs.get(BANK_OPTIONS)).toBeUndefined();
     fireEvent.click(within(focusRow()).getByRole("button", { name: "ConfirmDisbursement" }));
-    expect(stubs.useQueryArgs.get(BANK_OPTIONS)).toEqual({ orgId: ORG, applicationId: APP });
+    expect(stubs.queryArgs.get(BANK_OPTIONS)).toEqual({ orgId: ORG, applicationId: APP });
 
     expect(screen.getByRole("combobox", { name: "DisbursementBank" })).toBeTruthy();
     const confirm = screen.getByRole("button", { name: "ConfirmReceipt" }) as HTMLButtonElement;
