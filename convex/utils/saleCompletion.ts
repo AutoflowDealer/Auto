@@ -1038,9 +1038,8 @@ async function resolveReservationDeposits(
 }
 
 /** Asked when the held deposit is larger than the bill and no treatment was stated; the deal page shows it too. */
-export const UNAPPLIED_DEPOSIT_MESSAGE = DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED
-  ? "The reservation deposit held on this vehicle is larger than what the dealership billed the customer for it, so part of it would be left unapplied. Record what happens to that money: applied to what they owe the dealership, applied to the supplier settlement, refunded, or forfeited."
-  : "The reservation deposit held on this vehicle is larger than what the dealership billed the customer for it, so part of it would be left unapplied. Record what happens to that money: applied to what they owe the dealership, applied to the supplier settlement, refunded, forfeited, or an approved other treatment with a reason.";
+export const unappliedDepositMessage = (): string =>
+  `The reservation deposit held on this vehicle is larger than what the dealership billed the customer for it, so part of it would be left unapplied. Record what happens to that money: applied to what they owe the dealership, applied to the supplier settlement, ${DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED ? "refunded, or forfeited." : "refunded, forfeited, or an approved other treatment with a reason."}`;
 
 async function resolveQuoteReservationDeposits(
   ctx: MutationCtx,
@@ -1149,7 +1148,7 @@ async function resolveQuoteReservationDeposits(
       // meant one thing, so nothing is recorded and old rows stay comparable.
       return await applyHeldDeposits(ctx, opts, isSourced ? "APPLY_TO_DEALER_AMOUNT" : undefined);
     }
-    throw new ConvexError(UNAPPLIED_DEPOSIT_MESSAGE);
+    throw new ConvexError(unappliedDepositMessage());
   }
 
   const treatment = stated;

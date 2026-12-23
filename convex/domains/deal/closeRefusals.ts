@@ -35,7 +35,7 @@ import { toMinorUnits } from "../../utils/money";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { PERMISSIONS, isSystemOwnerRole } from "../../utils/permissions";
 import { assertQuoteEconomicsMatchFrozen } from "../../utils/quoteEconomicsAnchor";
-import { assertActorMayCompleteConsignedSale, UNAPPLIED_DEPOSIT_MESSAGE } from "../../utils/saleCompletion";
+import { assertActorMayCompleteConsignedSale, unappliedDepositMessage } from "../../utils/saleCompletion";
 import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import { closingReadinessInputsOrRefusal } from "./closingReadiness";
 import { type QuoteMode } from "./quoteIntake";
@@ -423,7 +423,7 @@ async function treatmentBlockers(
   if (held.kind === "NOT_ALLOCATED") return null;
   // Before the cash terms: they call an old deal with no recorded mode "not cash", and the completion bills it as cash.
   if (held.allocatedMinor > toMinorUnits(quote.vehiclePrice, currency)) {
-    return [{ code: "DEPOSIT_TREATMENT_REQUIRED", error: new ConvexError(UNAPPLIED_DEPOSIT_MESSAGE) }];
+    return [{ code: "DEPOSIT_TREATMENT_REQUIRED", error: new ConvexError(unappliedDepositMessage()) }];
   }
   return (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE" ? null : [];
 }

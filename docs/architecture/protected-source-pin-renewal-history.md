@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 the oversized-deposit message reads the pilot switch when asked
+
+No behaviour change in production: `closeRefusals.ts` calls `unappliedDepositMessage()` where it imported a constant, so `DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED` is read at the call, not at module load. Previous postimage: 22847 bytes, sha256 1c00f7348749ffb4992e489dead71b835db68d04a420f34b253db5cfb2d647aa. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 an oversized deposit on an old cash deal
 
 Read side only: `treatmentBlockers` in `closeRefusals.ts` compares the held deposit with the bill before it asks for the cash terms, which call a deal with no recorded mode "not cash". The lists the command reads are unchanged. Previous postimage: 22711 bytes, sha256 43e436b061d56940fc2a6e5371c5b193732f624a7b1f9e2c1913d2bbad93bd05.
