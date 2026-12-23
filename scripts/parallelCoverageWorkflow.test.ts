@@ -368,7 +368,7 @@ describe("a push to main re-uses the merge queue's result (ADR 2026-12-23)", () 
         )
         .join("\n");
       fs.writeFileSync(path.join(work, "table.sh"), script);
-      const result = spawnSync(BASH, ["table.sh"],{ cwd: work, encoding: "utf8" });
+      const result = spawnSync(BASH, ["table.sh"], { cwd: work, encoding: "utf8" });
       const statuses = result.stdout.trim().split("\n");
       expect(statuses).toHaveLength(rows.length);
       const accepted = rows.filter((_row, index) => statuses[index] === "0");

@@ -45,7 +45,7 @@ const goodJobs = (): Row[] => [
 const artifact = (over: Row = {}): Row => ({ id: 555, name: "coverage-report", expired: false, size_in_bytes: 10, created_at: at(1, 30), ...over });
 
 /** `jobs` is what `filter=latest` answers; `everyAttempt` what `filter=all` answers. */
-type World = { runs?: Row[]; jobs?: Row[]; everyAttempt?: Row[]; artifacts?: Row[]; totals?: { runs?: number; jobs?: number; artifacts?: number } };
+type World = { runs?: Row[]; jobs?: Row[]; everyAttempt?: Row[]; artifacts?: Row[]; totals?: { runs?: number | null; jobs?: number | null; artifacts?: number | null } };
 
 /** A fake GitHub that pages the job list like the real one does (`per_page`, `page`). */
 function github({ runs = [queueRun()], jobs = goodJobs(), everyAttempt = jobs, artifacts = [artifact()], totals = {} }: World = {}) {
@@ -57,10 +57,10 @@ function github({ runs = [queueRun()], jobs = goodJobs(), everyAttempt = jobs, a
       const size = Number(query.get("per_page"));
       const start = (Number(query.get("page")) - 1) * size;
       const listed = query.get("filter") === "all" ? everyAttempt : jobs;
-      return { total_count: totals.jobs ?? listed.length, jobs: listed.slice(start, start + size) };
+      return { total_count: totals.jobs === undefined ? listed.length : totals.jobs, jobs: listed.slice(start, start + size) };
     }
-    if (url.includes("/artifacts")) return { total_count: totals.artifacts ?? artifacts.length, artifacts };
-    return { total_count: totals.runs ?? runs.length, workflow_runs: runs };
+    if (url.includes("/artifacts")) return { total_count: totals.artifacts === undefined ? artifacts.length : totals.artifacts, artifacts };
+    return { total_count: totals.runs === undefined ? runs.length : totals.runs, workflow_runs: runs };
   };
   return { gh, urls };
 }
@@ -146,6 +146,9 @@ describe("findQueueTestsRun", () => {
     ["a short run page with a larger total", { totals: { runs: 2 } }],
     ["a short job page with a larger total", { totals: { jobs: 46 } }],
     ["a short artifact page with a larger total", { totals: { artifacts: 2 } }],
+    ["a run list whose total is null", { totals: { runs: null } }],
+    ["a job list whose total is null", { totals: { jobs: null } }],
+    ["an artifact list whose total is null", { totals: { artifacts: null } }],
     ["an artifact list that fills its page", { artifacts: [artifact(), ...Array.from({ length: 99 }, () => artifact({ expired: true }))] }],
   ])("refuses %s", async (_label, world) => {
     expect(await find(world)).toEqual({ refusal: expect.any(String) });

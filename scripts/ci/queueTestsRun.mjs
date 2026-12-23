@@ -47,8 +47,8 @@ function isQueueRun(run, repo, sha) {
   );
 }
 
-/** True when a list the API returned holds everything it says there is. A missing total is not complete. */
-const complete = (rows, total) => rows.length >= total;
+/** True when a list the API returned holds everything it says there is. Without a numeric total it is not complete. */
+const complete = (rows, total) => Number.isSafeInteger(total) && rows.length >= total;
 
 /**
  * The run's jobs (`latest`: one per job; `all`: every attempt), or null when the
