@@ -3,6 +3,7 @@
 // Reads local git history only. A fault that was fixed forward is not a revert and is not counted.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 /** Owner's target, 2026-12-16. */
 export const TARGET_PER_DAY = 80;
@@ -15,7 +16,7 @@ const PR_SUBJECT = /\(#\d+\)$|^Merge pull request #\d+ from /;
 /** Commits of main, newest first. @param {string} [cwd] @returns {Commit[]} */
 export function readMain(cwd) {
   const git = (/** @type {string[]} */ ...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    execFileSync(resolveTrustedGitExecutable(), args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (git("rev-parse", "--is-shallow-repository").trim() !== "false") {
     throw new Error("This clone has no full history, so the count would be too low. Run: git fetch --unshallow origin");
   }
