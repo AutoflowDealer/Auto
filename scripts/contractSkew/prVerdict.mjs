@@ -11,7 +11,7 @@
  * Run in the directory that holds the three files named below:
  *   node scripts/contractSkew/prVerdict.mjs --has-drift
  *   node scripts/contractSkew/prVerdict.mjs --exit-code <cli exit> [--base-exit-code <cli exit on the base>] [--withdrawn]
- * `--withdrawn` says that a deploy started while the comparisons ran.
+ * `--withdrawn` says that a deploy started while the comparisons ran. The result is then never a pass.
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -121,6 +121,14 @@ export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseRe
     return verdict();
   };
 
+  // This only takes away a pass. Both trees were compared with the same spec, so a failure stays one: to excuse the
+  // failures that a newer spec might clear would also hide those that it does not.
+  if (withdrawn) {
+    warnings.push(
+      "A deploy started while the comparisons ran, or the check for one failed, so the live spec may be out of date. " +
+        "This does not show that the change is safe. If the check failed, run it again after the deploy."
+    );
+  }
   if (!changedFiles.length) return fail("The list of changed files is empty, so coverage cannot be attributed to this change.");
   if (!PRODUCTION_CODES.has(exitCode)) return fail(`The comparison ended with exit code ${exitCode}, which this check does not know.`);
   if (exitCode === 1) return fail("The comparison did not complete (exit 1, tooling failure). Read the log above.");
@@ -158,17 +166,6 @@ export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseRe
   const messages = causes.coverageIncomplete.join("; ");
   const uncheckedCalls = incomplete ? callsOnlyTheDeployedSpecExplains(report.coverageReasons) : [];
   if (!uncheckedCalls) failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${messages}`);
-
-  // A deploy withdraws what the comparisons say about the live spec. It excuses neither a comparison that failed nor a
-  // coverage failure of the checked-out code, so this comes after both.
-  if (withdrawn) {
-    if (!failures.length) {
-      warnings.push(
-        "A deploy started while the comparisons ran, or the check for one failed, so nothing was checked. This does not show that the change is safe."
-      );
-    }
-    return verdict();
-  }
 
   if (uncheckedCalls?.length) judgeUncheckedCalls(messages, uncheckedCalls, new Set(changedFiles), { failures, warnings });
   if (base) attributeDrift(drift, base, { failures, warnings });

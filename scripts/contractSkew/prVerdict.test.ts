@@ -81,22 +81,23 @@ describe("exit codes and refusals", () => {
     expect(result.warnings.join("\n")).toContain("nothing was checked");
     expect(result.warnings.join("\n")).not.toContain("PASS");
   });
-  // A deploy that starts during the comparisons withdraws what they say about the spec, not that one of them failed.
-  // Nor does it withdraw a coverage failure of the checked-out code, which no spec changes.
+  // A deploy that starts during the comparisons takes away a pass, and never a failure.
   const withdrawn = (exitCode: number, report: unknown, baseExitCode = Number.NaN, baseReport: unknown = null) =>
     prVerdict({ exitCode, report, changedFiles: unrelated, baseExitCode, baseReport, withdrawn: true });
   const uncovered = (...kinds: string[]) =>
     reportOf([], { coverageIncomplete: ["a call was not accounted for"] }, kinds.map((kind) => ({ kind, calls: [{ file: unrelated[0], line: 1 }] })));
   test.each([
     ["a clean comparison", withdrawn(0, reportOf([]))],
-    ["drift with a usable base", withdrawn(10, reportOf([first]), 0, reportOf([]))],
-    ["coverage that only the deployed spec leaves incomplete", withdrawn(9, uncovered("deployed-validator-gap"))],
+    ["drift that the base has too", withdrawn(10, reportOf([first]), 10, reportOf([first]))],
     ["a proven break", withdrawn(7, reportOf([], { provenBreaks: 1 }))],
-  ])("a deploy during the run withdraws %s: a warning that nothing was checked", (_name, result) => {
+  ])("a deploy during the run leaves %s a warning, never a pass", (_name, result) => {
     expect(result).toMatchObject({ status: "WARNING", failures: [] });
-    expect(result.warnings).toEqual([expect.stringContaining("nothing was checked")]);
+    expect(result.warnings[0]).toContain("A deploy started");
   });
   test.each([
+    // An entry that this change lets expire is drift that no deploy explains.
+    ["drift that the change causes", withdrawn(10, reportOf([first]), 0, reportOf([])), first],
+    ["a call in an edited file that the deployed spec leaves unchecked", withdrawn(9, uncovered("deployed-validator-gap")), "COVERAGE INCOMPLETE"],
     ["drift with a failed base comparison", withdrawn(10, reportOf([first]), 1), "could not be attributed"],
     ["drift with an unreadable base report", withdrawn(10, reportOf([first]), 10), "could not be attributed"],
     ["drift with a withdrawn base", withdrawn(10, reportOf([first]), 3, reportOf([first])), "could not be attributed"],
@@ -112,6 +113,7 @@ describe("exit codes and refusals", () => {
   ])("a deploy during the run does not hide %s", (_name, result, message) => {
     expect(result.status).toBe("FAIL");
     expect(result.failures.join("\n")).toContain(message);
+    expect(result.warnings[0]).toContain("A deploy started");
   });
   test.each([1, 2, 4, 6, 8, 9, 11, Number.NaN])("exit %s fails", (code) => {
     expect(run(code, reportOf([]), unrelated).status).toBe("FAIL");
@@ -339,13 +341,14 @@ describe("the command", () => {
     expect(r.stdout).toContain("::warning::");
     expect(r.stdout).not.toContain("PASS");
   });
-  test.each([
-    ["0", 0],
-    ["1", 1],
-  ])("--withdrawn with base exit %s exits %i", (base, status) => {
-    const r = command(["--exit-code", "10", "--base-exit-code", base, "--withdrawn"], files([]));
+  test.each<[string, string[], number]>([
+    ["10", [first, second], 0],
+    ["0", [], 1],
+    ["1", [], 1],
+  ])("--withdrawn with base exit %s and base drift %j exits %i", (base, drift, status) => {
+    const r = command(["--exit-code", "10", "--base-exit-code", base, "--withdrawn"], files(drift));
     expect(r.status).toBe(status);
-    expect(r.stdout.includes("nothing was checked")).toBe(status === 0);
+    expect(r.stdout).toContain("::warning::A deploy started");
   });
   test.each(["", "10x", "-1"])("a base exit code of %j does not attribute", (code) => {
     expect(command(["--exit-code", "10", "--base-exit-code", code], files([first, second])).status).toBe(1);
