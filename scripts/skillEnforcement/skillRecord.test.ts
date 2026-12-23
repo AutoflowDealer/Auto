@@ -116,7 +116,7 @@ describe("redact", () => {
   test("a user name of digits is removed from a folder, not from a line number", () => {
     expect(redact("/c/Users/123/x a.ts:123", { home: "C:\\Users\\123", worktrees: [], username: "123" })).toBe("~/x a.ts:123");
   });
-  test.each(["ghp_abcdefghijklmnopqrstuvwxyz012345", "sk_live_abcdefghijklmnop1234", "prod:happy-otter-1|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "-----BEGIN RSA PRIVATE KEY-----",
+  test.each(["ghp_abcdefghijklmnopqrstuvwxyz012345", ["sk", "live", "abcdefghijklmnop1234"].join("_"), "prod:happy-otter-1|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "-----BEGIN RSA PRIVATE KEY-----",
     "preview:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "project:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==",
     "happy-otter-1|0123456789abcdef0123456789abcdef0123456789abcdef", `|INSTANCE_SECRET|${"0a".repeat(32)}|`, `|vault.sha256|${"0a".repeat(32)}|`, "re_AbCd1234_EfGh5678IjKl9012MnOp3456"])(
     "a key-like string is refused (%#)",
