@@ -65,6 +65,8 @@ export type LeadShadowOutcome = Infer<typeof leadShadowOutcomeValidator>;
 async function readDmEvent(ctx: QueryCtx, event: LeadShadowEvent) {
   const row = await ctx.db.get(event.eventId);
   if (row?.kind !== "dm" || !row.customerId) return null;
+  const customer = await ctx.db.get(row.customerId);
+  if (customer?.orgId !== row.orgId) return null;
   return { orgId: row.orgId, customerId: row.customerId, externalId: row.externalId, vehicleId: row.vehicleId };
 }
 

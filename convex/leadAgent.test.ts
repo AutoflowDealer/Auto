@@ -124,6 +124,7 @@ interface SendOptions {
   kind?: "dm" | "comment";
   senderText?: string | null;
   suffix?: string;
+  mediaId?: string;
 }
 
 function send(t: AiTest, d: Dealership, text: string, opts: SendOptions = {}) {
@@ -135,6 +136,7 @@ function send(t: AiTest, d: Dealership, text: string, opts: SendOptions = {}) {
     externalId: `mid_${messageCounter}`,
     senderInstagramId: `${IG_SENDER}${opts.suffix ?? ""}`,
     text,
+    mediaId: opts.mediaId,
     ...(senderText === undefined ? {} : { senderText }),
   });
 }
@@ -246,28 +248,19 @@ describe("the recorded reply", () => {
     expect(row.replyText).not.toContain("25000");
   });
 
-  test("a first greeting gets the introduction only, and the next reply does not repeat it", async () => {
-    const { t, d } = await ready();
-    stubNetwork(() => answer({ intents: ["greeting"] }));
-    await send(t, d, "hello");
-    await runJobs(t);
-    await send(t, d, "hello again");
-    await runJobs(t);
-    expect((await rows(t)).map((row) => row.replyText)).toEqual([EN_INTRO, "Hi again, how can I help?"]);
-  });
-
-  test("a failed row does not count as a first reply", async () => {
+  const greet = (): Response => answer({ intents: ["greeting"] });
+  test.each<[string, (() => Response)[], (string | undefined)[]]>([
+    ["a first greeting gets the introduction, not repeated after", [greet, greet], [EN_INTRO, "Hi again, how can I help?"]],
+    ["a failed row does not count as a first reply", [() => anthropicError(500), greet], [undefined, EN_INTRO]],
+  ])("%s", async (_label, responses, replies) => {
     const { t, d } = await ready();
     let calls = 0;
-    stubNetwork(() => {
-      calls += 1;
-      return calls === 1 ? anthropicError(500) : answer({ intents: ["greeting"] });
-    });
-    await send(t, d, "hello");
-    await runJobs(t);
-    await send(t, d, "hello");
-    await runJobs(t);
-    expect((await rows(t)).map((row) => row.replyText)).toEqual([undefined, EN_INTRO]);
+    stubNetwork(() => responses[calls++]());
+    for (const text of ["hello", "hello again"]) {
+      await send(t, d, text);
+      await runJobs(t);
+    }
+    expect((await rows(t)).map((row) => row.replyText)).toEqual(replies);
   });
 
   test("a Messenger message records its own platform row and writes no thread message", async () => {
@@ -353,29 +346,29 @@ describe("the recorded reply", () => {
 });
 
 describe("vehicle facts", () => {
-  async function ask(t: AiTest, d: Dealership, intents: string[]) {
-    stubNetwork(() => answer({ intents }));
-    await send(t, d, "tell me about it");
-    await runJobs(t);
-    const [row] = await rows(t);
-    return row;
-  }
-
-  test("another dealership's vehicle never reaches the text", async () => {
-    const { t, d } = await ready();
-    await t.run(async (ctx) => {
+  const foreignCar = (t: AiTest, d: Dealership) =>
+    t.run(async (ctx) => {
       const otherOrg = await ctx.db.insert("organizations", { name: "Other", createdAt: 1 });
       await ctx.db.patch(d.vehicleId, { orgId: otherOrg, make: "SENTINELMAKE" });
     });
-    const row = await ask(t, d, ["availability"]);
-    expect(row.vehicleLabel).toBeUndefined();
-    expect(row.replyText).not.toContain("SENTINELMAKE");
-    expect(row.sentenceKeys).toEqual(["firstContact", "whichCar"]);
-  });
+  const deletedCar = (t: AiTest, d: Dealership) =>
+    t.run((ctx) => ctx.db.patch(d.vehicleId, { isDeleted: true, make: "SENTINELMAKE" }));
 
-  test("a deleted vehicle never reaches the text", async () => {
-    const { t, d } = await ready({ vehicle: { isDeleted: true, make: "SENTINELMAKE" } });
-    const row = await ask(t, d, ["availability"]);
+  test.each([
+    ["another dealership's", "on the message itself", foreignCar, true],
+    ["another dealership's", "on an earlier message", foreignCar, false],
+    ["a deleted", "on the message itself", deletedCar, true],
+    ["a deleted", "on an earlier message", deletedCar, false],
+  ])("%s vehicle linked %s never reaches the reply", async (_whose, _route, spoil, direct) => {
+    const { t, d } = await ready();
+    await spoil(t, d);
+    stubNetwork(() => answer());
+    const result = await send(t, d, "tell me about it");
+    if (!result) throw new Error("no event stored");
+    // The webhook links the post's vehicle onto the event after the handler returns.
+    if (direct) await t.run((ctx) => ctx.db.patch(result.eventId, { vehicleId: d.vehicleId }));
+    await runJobs(t);
+    const [row] = await rows(t);
     expect(row.vehicleLabel).toBeUndefined();
     expect(row.replyText).not.toContain("SENTINELMAKE");
     expect(row.sentenceKeys).toEqual(["firstContact", "whichCar"]);
@@ -386,7 +379,10 @@ describe("vehicle facts", () => {
     ["PARTNER_VERIFIED", true],
   ])("inspection %s", async (inspectionStatus, passed) => {
     const { t, d } = await ready({ vehicle: { inspectionStatus } });
-    const row = await ask(t, d, ["specs"]);
+    stubNetwork(() => answer({ intents: ["specs"] }));
+    await send(t, d, "tell me about it");
+    await runJobs(t);
+    const [row] = await rows(t);
     expect(row.sentenceKeys).toContain("specs");
     expect(row.replyText?.includes("passed inspection")).toBe(passed);
   });
@@ -399,24 +395,13 @@ describe("vehicle facts", () => {
       return ctx.db.insert("vehicles", { ...copy, make: "Kia", model: "Niro", year: 2024 });
     });
 
-  test("without its own vehicle the reply takes the newest one linked in the conversation", async () => {
-    const { t, d } = await ready();
-    const newer = await addNewerCar(t, d);
-    await t.run(async (ctx) => {
+  const newerLinkedMessage = (t: AiTest, d: Dealership, newer: Dealership["vehicleId"]) =>
+    t.run(async (ctx) => {
       const earlier = { orgId: d.orgId, kind: "dm", senderInstagramId: IG_SENDER, customerId: d.customerId, text: "x" } as const;
-      await ctx.db.insert("instagramEvents", { ...earlier, externalId: "ig_old", vehicleId: d.vehicleId });
       await ctx.db.insert("instagramEvents", { ...earlier, externalId: "ig_new", vehicleId: newer });
     });
-    stubNetwork(() => answer());
-    await send(t, d, "is it available?");
-    await runJobs(t);
-    expect((await rows(t))[0].vehicleLabel).toBe("2024 Kia Niro");
-  });
-
-  test("the event's own vehicle wins over an older linked message", async () => {
-    const { t, d } = await ready();
-    const newer = await addNewerCar(t, d);
-    await t.run(async (ctx) => {
+  const postOfNewerCar = (t: AiTest, d: Dealership, newer: Dealership["vehicleId"]) =>
+    t.run(async (ctx) => {
       await ctx.db.insert("socialPosts", {
         orgId: d.orgId,
         vehicleId: newer,
@@ -429,17 +414,15 @@ describe("vehicle facts", () => {
         requestedAt: 1,
       });
     });
+
+  test.each<[string, typeof postOfNewerCar, SendOptions]>([
+    ["without its own vehicle, the newest linked one", newerLinkedMessage, {}],
+    ["the event's own vehicle over an older linked message", postOfNewerCar, { mediaId: "media_1" }],
+  ])("the reply takes %s", async (_label, arrange, opts) => {
+    const { t, d } = await ready();
+    await arrange(t, d, await addNewerCar(t, d));
     stubNetwork(() => answer());
-    messageCounter += 1;
-    await t.mutation(internal.instagramEngagement.handleIncomingInstagramEvent, {
-      orgId: d.orgId,
-      kind: "dm",
-      externalId: `mid_${messageCounter}`,
-      senderInstagramId: IG_SENDER,
-      text: "is it available?",
-      senderText: "is it available?",
-      mediaId: "media_1",
-    });
+    await send(t, d, "is it available?", opts);
     await runJobs(t);
     expect((await rows(t))[0]).toMatchObject({ vehicleLabel: "2024 Kia Niro", replyText: expect.stringContaining("2024 Kia Niro") });
   });
@@ -487,7 +470,18 @@ describe("the handler is the same whatever the shadow switch does", () => {
 });
 
 describe("refusals at job time: no provider call, no row", () => {
+  const movedCustomer = (t: AiTest, d: Dealership) =>
+    t.run(async (ctx) => {
+      const otherOrg = await ctx.db.insert("organizations", { name: "Other", createdAt: 1 });
+      await ctx.db.patch(d.customerId, { orgId: otherOrg });
+    });
+  const deletedCustomer = (t: AiTest, d: Dealership) => t.run((ctx) => ctx.db.delete(d.customerId));
+  const requestedDeletion = (t: AiTest, d: Dealership) =>
+    t.run((ctx) => ctx.db.patch(d.orgId, { deletionRequestedAt: Date.now() }));
+
   const afterSending: [string, (t: AiTest, d: Dealership) => Promise<void>][] = [
+    ["a stored customer of another dealership", movedCustomer],
+    ["a deleted customer", deletedCustomer],
     ["the shadow switch turned off during the delay", async (t, d) => {
       await t.run(async (ctx) => {
         const row = (await ctx.db.query("aiOrgSettings").take(10)).find((entry) => entry.orgId === d.orgId);
@@ -507,8 +501,7 @@ describe("refusals at job time: no provider call, no row", () => {
       });
     }],
     ["a suspended organization", async (t, d) => void (await t.run((ctx) => ctx.db.patch(d.orgId, { suspended: true })))],
-    ["a requested deletion", async (t, d) =>
-      void (await t.run((ctx) => ctx.db.patch(d.orgId, { deletionRequestedAt: Date.now() })))],
+    ["a requested deletion", requestedDeletion],
     ["a started purge", async (t, d) =>
       void (await t.run((ctx) => ctx.db.patch(d.orgId, { destructivePurgeStartedAt: Date.now() })))],
     ["a missing organization", async (t, d) => void (await t.run((ctx) => ctx.db.delete(d.orgId)))],
@@ -553,10 +546,14 @@ describe("refusals at job time: no provider call, no row", () => {
     expect(network.anthropic).toHaveLength(3);
   });
 
-  test("a deletion that starts between the call and the record leaves no row", async () => {
+  test.each([
+    ["a requested deletion", requestedDeletion],
+    ["the customer moving to another dealership", movedCustomer],
+    ["the customer being deleted", deletedCustomer],
+  ])("%s between the call and the record leaves no row", async (_label, change) => {
     const { t, d } = await ready();
     const network = stubNetwork(async () => {
-      await t.run((ctx) => ctx.db.patch(d.orgId, { deletionRequestedAt: Date.now() }));
+      await change(t, d);
       return answer();
     });
     await send(t, d, "is it available?");
