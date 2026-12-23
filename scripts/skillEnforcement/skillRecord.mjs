@@ -35,7 +35,7 @@ const SECRETS = [
   // Convex: a deploy key names its deployment or team and project; a self-hosted admin key is "name|token".
   /\b(?:prod|dev|preview|project):[\w.-]+(?::[\w.-]+)*\|[\w+/=-]{20,}/,
   // No "/", at least one digit and not a commit id or a value labelled SHA256, so that a path, a name or a table cell is not taken for a token.
-  /(?<![\w-])(?![Ss][Hh][Aa]-?256\|)[\w-]{3,}\|(?![0-9a-f]{40}(?![\w+=/-]))(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
+  /\b[\w-]{3,}\|(?![0-9a-f]{40}(?![\w+=/-]))(?!(?<=(?<![\w-])[Ss][Hh][Aa]-?256\|)[0-9a-f]{64}(?![\w+=/-]))(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
 

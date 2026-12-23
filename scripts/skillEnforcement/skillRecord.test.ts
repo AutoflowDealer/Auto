@@ -123,7 +123,7 @@ describe("redact", () => {
     (text) => expect(secretIn(`see ${text}`)).toBe(true),
   );
   test.each(["task-notification and sk_something short", "grep convex|scripts/skillEnforcement/prSkillEvidence2", "a|b union: Alpha|SomeVeryLongTypeNameWithoutAnyDigitAtAll",
-    `|commit|${"0a".repeat(20)}|`, `|SHA256|${"0a".repeat(32)}|`, `|sha-256|${"0a".repeat(32)}|`])(
+    `|commit|${"0a".repeat(20)}|`, `|SHA256|${"0a".repeat(32)}|`, `|sha-256|${"0a".repeat(32)}|`, `|---|${"0a".repeat(32)}|`])(
     "ordinary text is not a key (%#)",
     (text) => expect(secretIn(text)).toBe(false),
   );
