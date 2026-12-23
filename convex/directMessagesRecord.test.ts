@@ -81,6 +81,30 @@ describe("a record attached to a team message", () => {
     expect((await s.messages(s.asAlice))[0]).not.toHaveProperty("record");
   });
 
+  // The financial reset keeps messages and deletes cars and deals (ACCEPTED_SURVIVING_POINTERS).
+  test.each(["vehicle", "sale", "application"] as const)("is left off once the %s row is gone, and the text stays", async (kind) => {
+    const s = await setup();
+    const id = await s.t.run(async (ctx) => {
+      if (kind === "vehicle") return s.vehicleId;
+      if (kind === "sale") return s.saleId;
+      const base = { orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId };
+      const quoteId = await ctx.db.insert("quotes", {
+        ...base, vehiclePrice: 1, downPayment: 0, termMonths: 0, status: "ACCEPTED", createdBy: s.alice.userId, createdAt: 1,
+      });
+      return await ctx.db.insert("financeApplications", {
+        ...base, quoteId, salespersonId: s.alice.userId, status: "CLOSED", createdAt: 1, updatedAt: 1,
+      });
+    });
+    await s.asAlice.mutation(api.directMessages.sendMessage, {
+      conversationId: s.conversationId, body: "see", record: { kind, id: id as never },
+    });
+    expect((await s.messages(s.asAlice))[0].record).toMatchObject({ kind, id });
+    await s.t.run((ctx) => ctx.db.delete(id));
+    const [message] = await s.messages(s.asAlice);
+    expect(message.body).toBe("see");
+    expect(message).not.toHaveProperty("record");
+  });
+
   test("is left off for someone who has since left the organization, who keeps reading as before", async () => {
     const s = await setup();
     await s.asAlice.mutation(api.directMessages.sendMessage, {

@@ -394,7 +394,12 @@ export const PURGE_SCANNED_BY_GET: ReadonlySet<string> = new Set(["organizations
  * with the reason it is safe, or the census fails. Empty today: after round 1 every table that holds such a
  * reference is scanned (the schema walk in `scripts/purgeImpactMapCensus.test.ts` proves it, key = `table.path->target`).
  */
-export const PURGE_REFERENCE_COVERAGE: Readonly<Record<string, string>> = {};
+export const PURGE_REFERENCE_COVERAGE: Readonly<Record<string, string>> = {
+  // SCRUM-1207: a team message may point at a deal. It is chat history, not financial evidence: after a purge the
+  // only reader (utils/messageView.ts) finds no row and returns the message with no record.
+  "dmMessages.record.id->sales": "Optional pointer from chat history; the reader drops it when the deal is gone.",
+  "dmMessages.record.id->financeApplications": "Optional pointer from chat history; the reader drops it when the deal is gone.",
+};
 
 /** Classes whose rows may be purged: a reference INTO one of them is what the survivor scan exists to find. */
 export const PURGE_TARGET_CLASSES: ReadonlySet<PurgeImpactClass> = new Set<PurgeImpactClass>([

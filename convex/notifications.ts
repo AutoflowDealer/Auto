@@ -132,6 +132,9 @@ function stillWaiting(record: Doc<AskedTable> | null, userId: Id<"users">, ownRe
   return !(ownRequestExcluded && "requestedBy" in record && record.requestedBy === userId);
 }
 
+/** A row of the page. `needsAction` is there only on a row that asks its reader for something. */
+type ListedRow = Doc<"notifications"> & { needsAction?: boolean };
+
 /**
  * Adds `needsAction` to the rows that ask for something: one read per distinct record asked about.
  * A row is left without the field when it asks nothing, when it predates the record reference, when
@@ -143,7 +146,7 @@ async function withNeedsAction(
   userId: Id<"users">,
   role: Doc<"roles">,
   rows: Doc<"notifications">[]
-): Promise<Array<Doc<"notifications"> & { needsAction?: boolean }>> {
+): Promise<ListedRow[]> {
   const records = new Map<Id<AskedTable>, Promise<Doc<AskedTable> | null>>();
   return await Promise.all(
     rows.map(async (row) => {
@@ -201,7 +204,7 @@ export const listPage = query({
 
     const result = await baseQuery.order("desc").paginate(args.paginationOpts);
     // Archived rows are history: nothing on them is asked, so no record is read for them.
-    const page = wantArchived ? result.page : await withNeedsAction(ctx, args.orgId, user._id, role, result.page);
+    const page: ListedRow[] = wantArchived ? result.page : await withNeedsAction(ctx, args.orgId, user._id, role, result.page);
     return { ...result, page: page.map((n) => served(n, role)) };
   },
 });

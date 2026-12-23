@@ -15,7 +15,16 @@
  *                      ordered before the target in RESET_TABLES;
  *   2. ACCEPTED      — an OPTIONAL field listed in ACCEPTED_OPTIONAL_DANGLING;
  *   3. KNOWN SURVIVING — listed in KNOWN_SURVIVING_REFERENCES (OPEN DECISION).
+ *   4. SURVIVING POINTER — an OPTIONAL field on a table the reset keeps, listed
+ *                      in ACCEPTED_SURVIVING_POINTERS.
  * Anything else, and any stale entry in the lists, fails.
+ *
+ * A surviving pointer is not a survivor for the reset preflight. A survivor is
+ * kept evidence or an obligation that needs its deleted parent, so any such row
+ * makes the reset refuse. A surviving pointer is chat or alert history: no money,
+ * status or permission decision reads it, and every reader treats a missing row
+ * as "no record". Refusing over it would block the reset for any organization
+ * with one message or notification.
  */
 import { KNOWN_SURVIVING_REFERENCES } from "../convex/utils/orgResetReferences";
 import { RESET_VEHICLE_REFERENCE_CLEARS, RESET_KEPT_REFERENCE_INDEX, RESET_SURVIVOR_INDEX, survivingReferenceTables } from "../convex/utils/orgResetSurvivorPreflight";
@@ -35,8 +44,7 @@ const pairKey = (table: string, path: string, target: string) => `${table}.${pat
  * hard-dereferenced must be an edge, or be safe only because the suspension
  * preflight blocks every non-internal caller, and the reason must say so.
  */
-const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {
-  "commitmentRoots.lineageRootId->commitmentRoots": "Optional same-table immutable lineage, no ordering can protect self references. Reset removes all roots while suspended.",
+const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {  "commitmentRoots.lineageRootId->commitmentRoots": "Optional same-table immutable lineage, no ordering can protect self references. Reset removes all roots while suspended.",
   "commitmentRoots.restoredFromRootId->commitmentRoots": "Optional same-table predecessor; all roots are deleted, no new authority is granted by this reference.",
   "commitmentRoots.originReservationId->vehicleReservations": "Historical optional origin. Reservations drain first, so expiry has no source rows to act on before claims/roots drain.",
   "vehicleCommitmentClaims.restoredFromClaimId->vehicleCommitmentClaims": "Optional same-table predecessor lineage; all claims drain before roots.",
@@ -116,7 +124,29 @@ const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {
  * that a reset-scoped table holds to a table the reset does not clear. None of
  * these is endorsed; listing them stops the set growing silently.
  */
-
+/**
+ * SCRUM-1207: pointers from history the reset keeps to rows it deletes (see the header). Optional only,
+ * and no money, status or permission decision may read one. Readers, all of which take a missing row:
+ * - notifications.relatedRequestId: convex/notifications.ts `withNeedsAction` (`stillWaiting` of a
+ *   missing record is false, a display flag); `served` strips the field from every answer.
+ * - dmMessages.record: convex/utils/messageView.ts `withVisibleRecords` and `named` (no row, no record).
+ * The platform data browser (adminData.ts) shows a notification row as stored, and organization
+ * deletion removes both tables' rows without following the pointer.
+ */
+const REQUEST_POINTER =
+  "Kept alert history. Only notifications.ts withNeedsAction follows it, and a missing request answers needsAction false.";
+const MESSAGE_POINTER =
+  "Kept chat history. Only utils/messageView.ts withVisibleRecords/named follow it, and a missing row gives the text with no record.";
+const ACCEPTED_SURVIVING_POINTERS: Record<string, string> = {
+  "notifications.relatedRequestId->profitApprovalRequests": REQUEST_POINTER,
+  "notifications.relatedRequestId->collectionApprovalRequests": REQUEST_POINTER,
+  "notifications.relatedRequestId->depositRequests": REQUEST_POINTER,
+  "notifications.relatedRequestId->vehicleStatusRequests": REQUEST_POINTER,
+  "notifications.relatedRequestId->vehicleEdits": REQUEST_POINTER,
+  "dmMessages.record.id->vehicles": MESSAGE_POINTER,
+  "dmMessages.record.id->sales": MESSAGE_POINTER,
+  "dmMessages.record.id->financeApplications": MESSAGE_POINTER,
+};
 
 interface Verdict {
   unaccounted: string[];
@@ -131,7 +161,8 @@ function evaluate(
   accepted: Readonly<Record<string, string>>,
   known: Readonly<Record<string, string>>,
   refs: Ref[],
-  atomicClears: readonly string[] = [...OPENING_ATOMIC_REFERENCE_CLEARS, ...RESET_VEHICLE_REFERENCE_CLEARS]
+  atomicClears: readonly string[] = [...OPENING_ATOMIC_REFERENCE_CLEARS, ...RESET_VEHICLE_REFERENCE_CLEARS],
+  pointers: Readonly<Record<string, string>> = ACCEPTED_SURVIVING_POINTERS
 ): Verdict {
   const resetSet = new Set(resetTables);
   const order = new Map(resetTables.map((t, i) => [t, i]));
@@ -160,6 +191,10 @@ function evaluate(
         if (!ref.optional) acceptedButRequired.push(key);
         continue;
       }
+    } else if (key in pointers) {
+      seen.add(key);
+      if (!ref.optional) acceptedButRequired.push(key);
+      continue;
     }
     if (key in known) {
       seen.add(key);
@@ -168,7 +203,8 @@ function evaluate(
     unaccounted.push(key);
   }
 
-  const staleEntries = [...Object.keys(accepted), ...Object.keys(known), ...atomicClears].filter((k) => !seen.has(k));
+  const staleEntries = [...Object.keys(accepted), ...Object.keys(known), ...Object.keys(pointers), ...atomicClears]
+    .filter((k) => !seen.has(k));
   return { unaccounted: unaccounted.sort(), acceptedButRequired, staleEntries: staleEntries.sort() };
 }
 
@@ -215,7 +251,7 @@ describe("organization financial reset covers every reset-to-reset reference", (
     ).toEqual([]);
     expect(
       verdict.acceptedButRequired,
-      render("ACCEPTED_OPTIONAL_DANGLING is only for OPTIONAL fields:", verdict.acceptedButRequired)
+      render("ACCEPTED_OPTIONAL_DANGLING and ACCEPTED_SURVIVING_POINTERS are only for OPTIONAL fields:", verdict.acceptedButRequired)
     ).toEqual([]);
     expect(
       verdict.staleEntries,
@@ -226,6 +262,37 @@ describe("organization financial reset covers every reset-to-reset reference", (
   test("MUTATION CONTROL: removing measured atomic clears exposes every new cycle/proof edge", () => {
     const verdict = evaluate(RESET_TABLES_FOR_TEST, CHILD_TABLES_FOR_TEST, ACCEPTED_OPTIONAL_DANGLING, KNOWN_SURVIVING_REFERENCES, allReferences(), []);
     expect(verdict.unaccounted).toEqual(expect.arrayContaining([...OPENING_ATOMIC_REFERENCE_CLEARS, ...RESET_VEHICLE_REFERENCE_CLEARS]));
+  });
+
+  describe("MUTATION CONTROL: ACCEPTED_SURVIVING_POINTERS", () => {
+    const withPointers = (refs: Ref[], pointers: Record<string, string>) =>
+      evaluate(["sales"], {}, {}, {}, refs, [], pointers);
+    const ref: Ref = { table: "kept", path: "saleId", target: "sales", optional: true };
+    const key = "kept.saleId->sales";
+
+    test("an unlisted pointer is unaccounted and a listed one is accepted", () => {
+      expect(withPointers([ref], {}).unaccounted).toEqual([key]);
+      expect(withPointers([ref], { [key]: "reason" })).toEqual({ unaccounted: [], acceptedButRequired: [], staleEntries: [] });
+    });
+
+    test("a required field is rejected", () => {
+      expect(withPointers([{ ...ref, optional: false }], { [key]: "reason" }).acceptedButRequired).toEqual([key]);
+    });
+
+    test("a target outside the reset is rejected", () => {
+      const outside: Ref = { ...ref, path: "userId", target: "users" };
+      expect(withPointers([outside], { "kept.userId->users": "reason" }).staleEntries).toEqual(["kept.userId->users"]);
+    });
+
+    test("a table the reset clears cannot use it", () => {
+      const verdict = evaluate(["kept", "sales"], {}, {}, {}, [ref], [], { [key]: "reason" });
+      expect(verdict.unaccounted).toEqual([key]);
+      expect(verdict.staleEntries).toEqual([key]);
+    });
+
+    test("a stale entry is rejected", () => {
+      expect(withPointers([], { [key]: "reason" }).staleEntries).toEqual([key]);
+    });
   });
 
   test("MUTATION CONTROL: removing the payrollRuns edge is detected", () => {

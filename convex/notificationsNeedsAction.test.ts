@@ -191,6 +191,21 @@ const asks = (s: Setup, type: string): Promise<Row> => {
   return record.then((id) => ({ type, relatedRequestId: id as Row["relatedRequestId"] }));
 };
 
+// The financial reset keeps notifications and deletes these records (ACCEPTED_SURVIVING_POINTERS).
+describe("a notification that outlives its record", () => {
+  test.each(["approval.requested", "collection.approval_requested", "depositRequest.created", ASK, "vehicle.update_requested"])(
+    "%s asks nothing once the record is gone",
+    async (type) => {
+      const s = await setup(["approve:requests", "confirm:finance_disbursement", "edit:vehicles"]);
+      const row = await asks(s, type);
+      await s.notify(row);
+      expect((await s.page())[0].needsAction).toBe(true);
+      await s.t.run((ctx) => ctx.db.delete(row.relatedRequestId!));
+      expect((await s.page())[0]).toMatchObject({ type, needsAction: false });
+    }
+  );
+});
+
 describe("each asking type needs its own permission", () => {
   test.each([
     ["approval.requested", ["approve:requests"]],

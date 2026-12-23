@@ -138,9 +138,10 @@ describe("purge reference coverage (PR #908 round 1, R2)", () => {
   test("mutation control: a reference from a new, unscanned table is caught, and an explicit entry accepts it", () => {
     const fake: Ref = { table: "someNewTable", path: "saleId", target: "sales", optional: true };
     const key = refKey(fake);
-    expect(unaccountedReferences([...refs, fake], scannedTables(), {})).toEqual([key]);
-    expect(unaccountedReferences([...refs, fake], scannedTables(), { [key]: "reason" })).toEqual([]);
-    expect(staleCoverage([...refs, fake], scannedTables(), { [key]: "reason" })).toEqual([]);
+    const listed = { ...PURGE_REFERENCE_COVERAGE, [key]: "reason" };
+    expect(unaccountedReferences([...refs, fake], scannedTables(), PURGE_REFERENCE_COVERAGE)).toEqual([key]);
+    expect(unaccountedReferences([...refs, fake], scannedTables(), listed)).toEqual([]);
+    expect(staleCoverage([...refs, fake], scannedTables(), listed)).toEqual([]);
   });
 
   test("mutation control: a coverage entry for a reference that does not exist is stale", () => {
