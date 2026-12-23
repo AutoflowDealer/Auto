@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { expect as playwrightExpect, test } from "@playwright/test";
 import { dictionaries } from "../../lib/i18n/dictionaries";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 // SCRUM-760 c23862 / SCRUM-761 permanent screen replay. Real component markup,
 // synthetic SDK rows, compiled app CSS; no app server or backend connection.
@@ -91,7 +92,7 @@ for (const locale of ["en", "ar"] as const) {
         }
           const output = process.env.RT11_SHOT_DIR || info.outputPath("shots");
           mkdirSync(output, { recursive: true });
-          await page.screenshot({ path: resolve(output, `rt11-landed-${locale}-${width}-${state}.png`), fullPage: true, animations: "disabled" });
+          await captureWithDiagnostics(page, { path: resolve(output, `rt11-landed-${locale}-${width}-${state}.png`), fullPage: true, animations: "disabled" }, () => info.outputPath(`capture-failure-${locale}-${width}-${state}.json`));
         }
       } finally { await context.close(); }
     });

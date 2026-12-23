@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-447 Gate B: the finance-company cheque lineage UI, painted.
@@ -146,7 +147,7 @@ for (const scenario of SCENARIOS) {
   for (const locale of LOCALES) {
     for (const theme of THEMES) {
       for (const viewport of VIEWPORTS) {
-        test(`${scenario} · ${locale} · ${theme} · ${viewport.name}px`, async ({ browser }) => {
+        test(`${scenario} · ${locale} · ${theme} · ${viewport.name}px`, async ({ browser }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -239,10 +240,10 @@ for (const scenario of SCENARIOS) {
                   const last = main.lastElementChild as HTMLElement | null;
                   return Math.ceil((last?.getBoundingClientRect().bottom ?? 120) + 24);
                 });
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(SHOTS, `${scenario}-${locale}-${theme}-${viewport.name}.png`),
               clip: { x: 0, y: 0, width: viewport.width, height: Math.min(viewportHeight, Math.max(contentBottom, 140)) },
-            });
+            }, () => testInfo.outputPath("capture-failure.json"));
           } finally {
             await context.close();
           }

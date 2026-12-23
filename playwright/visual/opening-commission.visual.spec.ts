@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 // Real mounted component, providers and compiled app CSS; synthetic SDK rows only.
 const ROOT = resolve(__dirname, "../..");
@@ -53,8 +54,8 @@ test("opening commission owed, future and unavailable rows paint in EN/AR at pho
         await expect(page.getByRole("link")).toHaveCount(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           `opening commission ${locale} fits ${width}px`).toBe(true);
-        await page.screenshot({ path: info.outputPath(`opening-commission-${locale}-${width}.png`),
-          fullPage: true, animations: "disabled" });
+        await captureWithDiagnostics(page, { path: info.outputPath(`opening-commission-${locale}-${width}.png`),
+          fullPage: true, animations: "disabled" }, () => info.outputPath(`capture-failure-${locale}-${width}.json`));
       } finally { await context.close(); }
     }
   }

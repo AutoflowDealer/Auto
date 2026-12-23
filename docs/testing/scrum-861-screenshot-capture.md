@@ -266,3 +266,15 @@ error above, so neither had the bounded single recovery. Image paths, screenshot
 options and assertions are unchanged, and so are the helper and retry settings.
 Each capture writes its failure diagnostic to its own file, because the helper
 refuses to overwrite one.
+
+## 2026-12-24: the remaining static page screenshots use the helper
+
+Every `page.screenshot` call left in `playwright/visual/*.visual.spec.ts` now goes
+through `captureWithDiagnostics`. Image paths, screenshot options, assertions, the
+helper and retry settings are unchanged. Each capture writes its failure
+diagnostic to its own file, because the helper refuses to overwrite one.
+
+Element screenshots (`locator.screenshot`) in `commission-notice`, `deal-cockpit`
+and `sales-wizard-autosave` stay direct: the helper takes a page, and using it
+would change what the image contains. Specs outside `playwright/visual` are not
+part of this change.

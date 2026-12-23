@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-1099 (decision SCRUM-1099#c26767): a cash deal's stage rail, painted under the app's own compiled `globals.css`
@@ -83,7 +84,7 @@ test("cash deal rail shows only its own steps, EN/AR phone and desktop", async (
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(await railList.evaluate((node) => getComputedStyle(node).direction)).toBe(locale === "ar" ? "rtl" : "ltr");
-        await page.screenshot({ path: info.outputPath(`cash-rail-${locale}-${width}.png`), fullPage: true, animations: "disabled" });
+        await captureWithDiagnostics(page, { path: info.outputPath(`cash-rail-${locale}-${width}.png`), fullPage: true, animations: "disabled" }, () => info.outputPath(`capture-failure-${locale}-${width}.json`));
       } finally { await context.close(); }
     }
   }
