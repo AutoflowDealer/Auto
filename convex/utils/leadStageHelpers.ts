@@ -1,9 +1,29 @@
 import { MutationCtx } from "../_generated/server";
 import { Id } from "../_generated/dataModel";
 import { LEAD_STAGES, LeadStage } from "../constants";
-import { recordLeadActivity } from "./leadActivity";
+import { describeLeadFieldValue, recordLeadActivity } from "./leadActivity";
+import { requireAuth } from "./tenancy";
 
 const stageIndex = (stage: LeadStage) => LEAD_STAGES.indexOf(stage);
+
+/** Rows read across all active stages, soft-deleted ones included. */
+export const ACTIVE_LEADS_CAP = 2000;
+
+/** Pins the car a social conversation was matched to on a lead that has none. The caller checks permission. */
+export async function attachVehicleToLead(ctx: MutationCtx, leadId: Id<"leads">, vehicleId: Id<"vehicles">) {
+  const lead = await ctx.db.get(leadId);
+  if (!lead || lead.vehicleId) return;
+  const user = await requireAuth(ctx);
+  await ctx.db.patch(leadId, { vehicleId, updatedAt: Date.now(), updatedBy: user._id });
+  await recordLeadActivity(ctx, {
+    orgId: lead.orgId,
+    leadId,
+    action: "UPDATED",
+    actorLabel: "Social inbox vehicle match",
+    field: "vehicleId",
+    toValue: await describeLeadFieldValue(ctx, "vehicleId", vehicleId),
+  });
+}
 
 /** The fields a manual stage edit writes: only a lost lead keeps a lost reason and time. */
 export function stageChangePatch(from: LeadStage, to: LeadStage) {
