@@ -254,8 +254,8 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "aiOrgSettings", index: "by_org" },
   { kind: "orgRows", table: "aiDrafts", index: "by_org" },
   { kind: "orgRows", table: "aiAssistantProposals", index: "by_org" },
-  // SCRUM-968: cash balance approvals. Appended before the retention marker because the order is pinned; nothing references
-  // these rows except the optional `sales.cashBalanceApprovalId`, and sales are deleted earlier in this list.
+  { kind: "orgRows", table: "leadAgentShadowReplies", index: "by_org" },
+  // SCRUM-968: cash approvals; only `sales.cashBalanceApprovalId` (optional, sales deleted earlier) references them. Order is pinned.
   { kind: "orgRows", table: "cashSaleBalanceApprovals", index: "by_org" },
   // SCRUM-1068: set-off requests, also drained first (FINANCE_EVIDENCE_DELETION_STEPS); the order is pinned, so the manifest entry sits here.
   { kind: "orgRows", table: "financeCompanyForwardSetOffRequests", index: "by_org_application_status" },

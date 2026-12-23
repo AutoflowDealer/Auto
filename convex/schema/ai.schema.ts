@@ -1,6 +1,8 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
+import { literals } from "convex-helpers/validators";
 import { expenseCategoryValidator } from "../utils/expenseCategories";
+import { LEAD_INTENTS, REPLY_KEYS } from "../utils/leadAgentVocabulary";
 import { paymentMethodValidator } from "../utils/paymentMethods";
 
 /**
@@ -99,6 +101,32 @@ export const aiTables = {
     completedAt: v.optional(v.number()),
   }).index("by_org", ["orgId"]),
 
+  // Lead agent shadow mode: what the agent would have replied to one private message. Nothing was
+  // sent. Holds no customer message, name or phone number.
+  leadAgentShadowReplies: defineTable({
+    orgId: v.id("organizations"),
+    customerId: v.id("customers"),
+    platform: aiDraftPlatformValidator,
+    /** The inbound event's message id. */
+    externalId: v.string(),
+    vehicleId: v.optional(v.id("vehicles")),
+    status: v.union(v.literal("recorded"), v.literal("failed")),
+    failureReason: v.optional(aiDraftFailureReasonValidator),
+    // Set together on a recorded row.
+    locale: v.optional(literals("en", "ar")),
+    intents: v.optional(v.array(literals(...LEAD_INTENTS))),
+    sentenceKeys: v.optional(v.array(literals(...REPLY_KEYS))),
+    /** Empty when nothing would have been sent. */
+    replyText: v.optional(v.string()),
+    handover: v.optional(v.boolean()),
+    visitRequest: v.optional(v.object({ date: v.string(), time: v.string() })),
+    model: v.string(),
+    inputTokens: v.optional(v.number()),
+    outputTokens: v.optional(v.number()),
+  })
+    .index("by_org", ["orgId"])
+    .index("by_org_customer_platform", ["orgId", "customerId", "platform"]),
+
   // Platform singleton: the master switch for AI drafts. No row reads as off.
   aiSettings: defineTable({
     draftsEnabled: v.boolean(),
@@ -106,10 +134,11 @@ export const aiTables = {
     updatedBy: v.id("users"),
   }),
 
-  // Per-dealership switch. No row reads as off.
+  // Per-dealership switches. No row, or no field, reads as off.
   aiOrgSettings: defineTable({
     orgId: v.id("organizations"),
     draftsEnabled: v.boolean(),
+    leadAgentShadowEnabled: v.optional(v.boolean()),
     updatedAt: v.number(),
     updatedBy: v.id("users"),
   })

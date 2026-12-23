@@ -69,11 +69,14 @@ export async function setMasterSwitch(ctx: MutationCtx, actor: Doc<"users">, ena
   });
 }
 
-export async function setOrgSwitch(
+type OrgSwitchField = "draftsEnabled" | "leadAgentShadowEnabled";
+
+/** Turns one per-dealership switch and leaves the other as it is. */
+async function writeOrgSwitch(
   ctx: MutationCtx,
   actor: Doc<"users">,
   orgId: Id<"organizations">,
-  enabled: boolean
+  { field, action, enabled }: { field: OrgSwitchField; action: string; enabled: boolean }
 ): Promise<void> {
   const org = await ctx.db.get(orgId);
   if (!org) throwAppError(AppErrorCode.ORG_NOT_FOUND, "Organization not found.");
@@ -85,25 +88,57 @@ export async function setOrgSwitch(
     .query("aiOrgSettings")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .unique();
-  const before = row?.draftsEnabled ?? false;
+  const before = row?.[field] ?? false;
   if (row && before === enabled) return;
   if (!row && !enabled) return;
-  const fields = { draftsEnabled: enabled, updatedAt: Date.now(), updatedBy: actor._id };
+  const fields = { [field]: enabled, updatedAt: Date.now(), updatedBy: actor._id };
   let rowId: Id<"aiOrgSettings">;
   if (row) {
     await ctx.db.patch(row._id, fields);
     rowId = row._id;
   } else {
-    rowId = await ctx.db.insert("aiOrgSettings", { orgId, ...fields });
+    rowId = await ctx.db.insert("aiOrgSettings", { orgId, draftsEnabled: false, ...fields });
   }
   await logAdminAction(ctx, actor, {
-    action: "ai_drafts.org_switch",
+    action,
     targetTable: "aiOrgSettings",
     targetId: rowId,
     orgId,
-    before: { draftsEnabled: before },
-    after: { draftsEnabled: enabled },
+    before: { [field]: before },
+    after: { [field]: enabled },
   });
+}
+
+export async function setOrgSwitch(
+  ctx: MutationCtx,
+  actor: Doc<"users">,
+  orgId: Id<"organizations">,
+  enabled: boolean
+): Promise<void> {
+  await writeOrgSwitch(ctx, actor, orgId, { field: "draftsEnabled", action: "ai_drafts.org_switch", enabled });
+}
+
+export async function setOrgLeadAgentShadow(
+  ctx: MutationCtx,
+  actor: Doc<"users">,
+  orgId: Id<"organizations">,
+  enabled: boolean
+): Promise<void> {
+  await writeOrgSwitch(ctx, actor, orgId, { field: "leadAgentShadowEnabled", action: "lead_agent.shadow_switch", enabled });
+}
+
+/** The dealership's shadow switch alone: one indexed read, for the inbound message handlers. */
+export async function isLeadShadowSwitchOn(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
+  const row = await ctx.db
+    .query("aiOrgSettings")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId))
+    .unique();
+  return row?.leadAgentShadowEnabled ?? false;
+}
+
+/** Platform switch on AND the dealership's shadow switch on. A missing row reads as off. */
+export async function isLeadShadowEnabledForOrg(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
+  return (await readMasterSwitch(ctx)) && (await isLeadShadowSwitchOn(ctx, orgId));
 }
 
 /**
