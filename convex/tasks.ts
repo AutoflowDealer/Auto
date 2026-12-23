@@ -6,6 +6,8 @@ import { Doc, Id } from "./_generated/dataModel";
 import { requireTenantAuth, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyUser, getActorName } from "./utils/notifications";
+import { getOrgTimeZone } from "./utils/orgBusinessDay";
+import { dayStarts, describeTasks, taskRow } from "./utils/taskRows";
 
 async function requireTaskAssignee(
   ctx: MutationCtx,
@@ -67,58 +69,143 @@ async function validateTaskReferences(
   }
 }
 
+function failGenerically(name: string, error: unknown): never {
+  if (error instanceof ConvexError) throw error;
+  console.error(`${name} failed`, error);
+  throw new ConvexError("An unexpected error occurred. Please try again later.");
+}
+
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
 /**
  * Lists all tasks for an organization.
- * Optionally filters by assigned user, customer, or status.
+ * Optionally filters by assigned user or status.
+ * `byDue` pages one status (open tasks unless said) by due date, earliest first.
  */
 export const list = query({
   args: {
     orgId: v.id("organizations"),
     assignedTo: v.optional(v.id("users")),
     status: v.optional(v.union(v.literal("PENDING"), v.literal("COMPLETED"))),
+    byDue: v.optional(v.boolean()),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+    const { orgId, assignedTo } = args;
 
-    const q = args.assignedTo
-      ? ctx.db.query("tasks").withIndex("by_org_assignedTo", (q2) =>
-          q2.eq("orgId", args.orgId).eq("assignedTo", args.assignedTo!)
-        )
-      : ctx.db.query("tasks").withIndex("by_org", (q2) => q2.eq("orgId", args.orgId));
+    const inOrder = () => {
+      const status = args.status ?? "PENDING";
+      return assignedTo
+        ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", (q) =>
+            q.eq("orgId", orgId).eq("assignedTo", assignedTo).eq("status", status)
+          )
+        : ctx.db.query("tasks").withIndex("by_org_status_due", (q) => q.eq("orgId", orgId).eq("status", status));
+    };
+    const asCreated = () => {
+      const q = assignedTo
+        ? ctx.db.query("tasks").withIndex("by_org_assignedTo", (q2) =>
+            q2.eq("orgId", orgId).eq("assignedTo", assignedTo)
+          )
+        : ctx.db.query("tasks").withIndex("by_org", (q2) => q2.eq("orgId", orgId));
+      return args.status ? q.filter((q2) => q2.eq(q2.field("status"), args.status)) : q;
+    };
 
-    const finalQ = args.status ? q.filter((q2) => q2.eq(q2.field("status"), args.status)) : q;
+    const pageResult = await (args.byDue ? inOrder() : asCreated())
+      .filter((q) => q.neq(q.field("isDeleted"), true))
+      .paginate(args.paginationOpts);
 
-    const pageResult = await finalQ.filter((q) => q.neq(q.field("isDeleted"), true)).paginate(args.paginationOpts);
+    return { ...pageResult, page: await describeTasks(ctx, orgId, role, pageResult.page) };
+  },
+});
 
-    // Hydrate associations
-    const page = await Promise.all(
-      pageResult.page.map(async (task) => {
-        let assigneeName = "Unknown";
-        const assignee = await ctx.db.get(task.assignedTo);
-        if (assignee) {
-          assigneeName = assignee.name || assignee.email;
-        }
+/** Each due bucket is counted up to this many; above it the bucket says it is capped. */
+const COUNT_LIMIT = 500;
 
-        let customerName = null;
-        if (task.customerId) {
-          const customer = await ctx.db.get(task.customerId);
-          if (customer) {
-            customerName = `${customer.firstName} ${customer.lastName}`;
-          }
-        }
+const bucketCount = { count: v.number(), capped: v.boolean() };
 
-        return {
-          ...task,
-          assigneeName,
-          customerName,
-        };
-      })
-    );
-    
-    return { ...pageResult, page };
+/**
+ * How many open tasks are late, due on each of seven days from today, and due after them.
+ * Days are the dealership's, in its saved time zone. `asOf` is the caller's current time.
+ */
+export const dueSummary = query({
+  args: {
+    orgId: v.id("organizations"),
+    assignedTo: v.optional(v.id("users")),
+    asOf: v.number(),
+  },
+  returns: v.object({
+    late: v.object(bucketCount),
+    days: v.array(v.object({ start: v.number(), ...bucketCount })),
+    later: v.object(bucketCount),
+    laterStart: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    try {
+      await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+      const { orgId, assignedTo } = args;
+      const startOf = dayStarts(await getOrgTimeZone(ctx, orgId), args.asOf);
+      const starts = [0, 1, 2, 3, 4, 5, 6, 7].map(startOf);
+
+      const count = async (from: number, before?: number) => {
+        const range = assignedTo
+          ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", (q) => {
+              const due = q.eq("orgId", orgId).eq("assignedTo", assignedTo).eq("status", "PENDING").gte("dueDate", from);
+              return before === undefined ? due : due.lt("dueDate", before);
+            })
+          : ctx.db.query("tasks").withIndex("by_org_status_due", (q) => {
+              const due = q.eq("orgId", orgId).eq("status", "PENDING").gte("dueDate", from);
+              return before === undefined ? due : due.lt("dueDate", before);
+            });
+        // Deleted rows are dropped after the bounded read, so a capped count is a floor.
+        const rows = await range.take(COUNT_LIMIT + 1);
+        const live = rows.filter((task) => !task.isDeleted).length;
+        return { count: Math.min(live, COUNT_LIMIT), capped: rows.length > COUNT_LIMIT };
+      };
+
+      const [late, later, ...days] = await Promise.all([
+        count(Number.MIN_SAFE_INTEGER, starts[0]),
+        count(starts[7]),
+        ...starts.slice(0, 7).map((start, i) => count(start, starts[i + 1])),
+      ]);
+      return { late, days: days.map((day, i) => ({ start: starts[i], ...day })), later, laterStart: starts[7] };
+    } catch (error) {
+      failGenerically("tasks.dueSummary", error);
+    }
+  },
+});
+
+const FINISHED_LIMIT = 100;
+
+/** Tasks completed or cancelled in the last seven days of the dealership's calendar, newest first. */
+export const finished = query({
+  args: {
+    orgId: v.id("organizations"),
+    assignedTo: v.optional(v.id("users")),
+    asOf: v.number(),
+  },
+  returns: v.object({ rows: v.array(taskRow), capped: v.boolean() }),
+  handler: async (ctx, args) => {
+    try {
+      const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
+      const since = dayStarts(await getOrgTimeZone(ctx, args.orgId), args.asOf)(-6);
+
+      const { orgId, assignedTo } = args;
+      const range = assignedTo
+        ? ctx.db.query("tasks").withIndex("by_org_assignedTo_closedAt", (q) =>
+            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since)
+          )
+        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) => q.eq("orgId", orgId).gte("closedAt", since));
+      const rows = await range.order("desc").take(FINISHED_LIMIT + 1);
+      const live = rows.slice(0, FINISHED_LIMIT).filter((task) => !task.isDeleted);
+
+      return {
+        rows: await describeTasks(ctx, orgId, role, live),
+        capped: rows.length > FINISHED_LIMIT,
+      };
+    } catch (error) {
+      failGenerically("tasks.finished", error);
+    }
   },
 });
 
@@ -156,6 +243,7 @@ export const create = mutation({
       description: args.description,
       dueDate: args.dueDate,
       status: args.status,
+      closedAt: args.status === "PENDING" ? undefined : Date.now(),
       priority: args.priority,
       communicationMethod: args.communicationMethod,
       customerId: args.customerId,
@@ -245,6 +333,10 @@ export const update = mutation({
     }
     if (args.status !== undefined && args.status !== task.status) {
       patch.status = args.status;
+      // The row's note belongs to its latest status: an earlier reschedule reason must not read as
+      // the completion note. taskHistory keeps every note.
+      patch.statusNote = args.statusNote;
+      patch.closedAt = args.status === "PENDING" ? undefined : Date.now();
       if (args.status === "CANCELLED") {
         action = "CANCEL";
         details = "Cancelled the task.";
