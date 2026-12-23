@@ -29,7 +29,7 @@ const SCRIPT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 const DEFAULT_GPG = process.platform === "win32" ? "C:/Program Files/Git/usr/bin/gpg.exe" : "/usr/bin/gpg";
 const DEFAULT_TAR = process.platform === "win32" ? "C:/Windows/System32/tar.exe" : "/usr/bin/tar";
 const POWERSHELL = path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-const PRIVATE_FILE = /^(?:role-locale-route\.png|role-cell\.json|tenant-boundary\.json|(?:A-to-B|B-to-A)-(?:en|ar)-(?:desktop|phone)\.png)$/;
+const PRIVATE_FILE = /^(?:role-locale-route\.png|role-cell\.json|deal-cell\.json|tenant-boundary\.json|(?:A-to-B|B-to-A)-(?:en|ar)-(?:desktop|phone)\.png)$/;
 const PROBE_OPERATIONS = new Set(["foreign organization read", "foreign customer read", "foreign row under own org",
   "foreign organization update", "foreign customer delete", "foreign row delete under own org"]);
 const runIdentity = { runId: z.string().regex(/^\d+$/), attempt: z.string().regex(/^[1-9]\d*$/) };
@@ -328,6 +328,36 @@ const isolationSchema = z.object({
   attempts: z.array(z.object({ direction: z.enum(["A to B", "B to A"]), operation: z.string(), outcome: z.literal("REFUSED") })).length(12),
 });
 
+// SCRUM-1178: the two seeded deal pages (playwright/role-audit/deal-pages.spec.ts), counted apart from
+// the route cells. The kinds are spelled here so no private field can name a cell.
+const DEAL_KINDS = ["cash", "financed"];
+const dealCellSchema = cellSchema.omit({ route: true }).extend({ kind: z.enum(["cash", "financed"]) });
+const expectedDealCells = DEAL_KINDS.length * LOCALES.length * VIEWPORTS.length;
+
+/** A run that seeds no deals says so; every other run needs all of them.
+ * @param {boolean} dealsInRun @param {{ kind: string, locale: string, viewport: string, access: string }[]} dealCells */
+function dealSummary(dealsInRun, dealCells) {
+  if (!dealsInRun) return { expectedDealCells: 0, observedDealCells: 0, dealCells: [], dealCellsMeasurement: "NOT_PART_OF_RUN" };
+  return { expectedDealCells, observedDealCells: dealCells.length, dealCells,
+    dealCellsMeasurement: dealCells.length === expectedDealCells ? "PASS" : "UNAVAILABLE" };
+}
+
+/** One measured cell of either kind: the right build and role, the expected address, a real screenshot.
+ * @template {z.ZodType<z.infer<typeof dealCellSchema> | z.infer<typeof cellSchema>>} Schema
+ * @param {string} file @param {Schema} schema @param {string[]} files @param {string} role @param {string} sha
+ * @returns {Promise<z.infer<Schema>>} */
+async function readCell(file, schema, files, role, sha) {
+  if ((await regularFile(file)).size > 64 * 1024) throw new AuditEvidenceError("INVALID_CELL");
+  const parsed = schema.safeParse(JSON.parse(await fs.readFile(file, "utf8")));
+  if (!parsed.success) throw new AuditEvidenceError("INVALID_CELL");
+  const row = parsed.data;
+  if (row.sha !== sha || row.role.roleName !== role || row.expectedPath !== row.observedPath) {
+    throw new AuditEvidenceError("INVALID_CELL");
+  }
+  await assertCapturePng(path.join(path.dirname(file), "role-locale-route.png"), files);
+  return row;
+}
+
 /** @param {string} image @param {string[]} files */
 async function assertCapturePng(image, files) {
   if (!files.includes(image) || (await regularFile(image)).size < 8) throw new AuditEvidenceError("MISSING_IMAGE");
@@ -338,26 +368,28 @@ async function assertCapturePng(image, files) {
 }
 
 /** Project only fixed labels and measured booleans, never spread a private row.
- * @param {string[]} files @param {string} role @param {string} sha
+ * @param {string[]} files @param {string} role @param {string} sha @param {{ dealsInRun?: boolean }} [run]
  */
-export async function publicAuditSummary(files, role, sha) {
+export async function publicAuditSummary(files, role, sha, { dealsInRun = true } = {}) {
   if (!member(role, ROLES) || !SHA.test(sha)) throw new AuditEvidenceError("INVALID_CONTEXT");
   const seen = new Set();
   /** @type {{ route: string, locale: string, viewport: string, destinationMatched: true, access: string }[]} */
   const cells = [];
   for (const file of files.filter((candidate) => path.basename(candidate) === "role-cell.json")) {
-    if ((await regularFile(file)).size > 64 * 1024) throw new AuditEvidenceError("INVALID_CELL");
-    const parsed = cellSchema.safeParse(JSON.parse(await fs.readFile(file, "utf8")));
-    if (!parsed.success) throw new AuditEvidenceError("INVALID_CELL");
-    const row = parsed.data;
+    const row = await readCell(file, cellSchema, files, role, sha);
     const identity = `${row.route}:${row.locale}:${row.viewport.name}`;
-    if (row.sha !== sha || row.role.roleName !== role || row.expectedPath !== row.observedPath || seen.has(identity)) {
-      throw new AuditEvidenceError("INVALID_CELL");
-    }
-    const image = path.join(path.dirname(file), "role-locale-route.png");
-    await assertCapturePng(image, files);
+    if (seen.has(identity)) throw new AuditEvidenceError("INVALID_CELL");
     seen.add(identity);
     cells.push({ route: row.route, locale: row.locale, viewport: row.viewport.name, destinationMatched: true, access: row.expected });
+  }
+  /** @type {{ kind: string, locale: string, viewport: string, access: string }[]} */
+  const dealCells = [];
+  for (const file of files.filter((candidate) => path.basename(candidate) === "deal-cell.json")) {
+    const row = await readCell(file, dealCellSchema, files, role, sha);
+    const identity = `deal:${row.kind}:${row.locale}:${row.viewport.name}`;
+    if (seen.has(identity)) throw new AuditEvidenceError("INVALID_CELL");
+    seen.add(identity);
+    dealCells.push({ kind: row.kind, locale: row.locale, viewport: row.viewport.name, access: row.expected });
   }
   const isolationFiles = files.filter((file) => path.basename(file) === "tenant-boundary.json");
   if (isolationFiles.length > 1) throw new AuditEvidenceError("INVALID_ISOLATION");
@@ -377,7 +409,7 @@ export async function publicAuditSummary(files, role, sha) {
   }
   return { schemaVersion: 1, sha, role, expectedCells: SCREEN_AUDIT_ROUTES.length * LOCALES.length * VIEWPORTS.length,
     observedCells: cells.length, cellsComplete: isolationVerified && cells.length === SCREEN_AUDIT_ROUTES.length * LOCALES.length * VIEWPORTS.length,
-    cells, isolationVerified, isolationScope: "ORGANIZATION_AND_CUSTOMER_RELATIONS_ONLY",
+    cells, ...dealSummary(dealsInRun, dealCells), isolationVerified, isolationScope: "ORGANIZATION_AND_CUSTOMER_RELATIONS_ONLY",
     visualReview: "UNAVAILABLE_UNTIL_LOCAL_DECRYPT_AND_INSPECTION" };
 }
 
@@ -504,14 +536,16 @@ export async function packageAuditEvidence({ resultsRoot, privateLog, publicRoot
       validationError ??= new AuditEvidenceError("INVENTORY_LIMIT");
     }
     let summary;
+    // Only the candidate run context seeds no deals; every other run needs the deal cells.
+    const dealsInRun = !(runContext && "testedSha" in runContext);
     try {
       if (validationError) throw validationError;
-      summary = await publicAuditSummary(files, role, sha);
+      summary = await publicAuditSummary(files, role, sha, { dealsInRun });
     }
     catch (error) {
       validationError = error instanceof AuditEvidenceError ? error : new AuditEvidenceError("EVIDENCE_UNAVAILABLE");
       summary = { schemaVersion: 1, sha, role, expectedCells: SCREEN_AUDIT_ROUTES.length * LOCALES.length * VIEWPORTS.length,
-        observedCells: 0, cellsComplete: false, cells: [], isolationVerified: false,
+        observedCells: 0, cellsComplete: false, cells: [], ...dealSummary(dealsInRun, []), isolationVerified: false,
         isolationScope: "ORGANIZATION_AND_CUSTOMER_RELATIONS_ONLY",
         visualReview: "UNAVAILABLE_UNTIL_LOCAL_DECRYPT_AND_INSPECTION", measurement: "UNAVAILABLE", reason: validationError.message };
     }
@@ -527,7 +561,8 @@ export async function packageAuditEvidence({ resultsRoot, privateLog, publicRoot
       }
     } catch { roleReportBytes = undefined; }
     summary = { ...summary,
-      complete: execution === "SUCCEEDED" && summary.cellsComplete && roleCases.verified, execution,
+      complete: execution === "SUCCEEDED" && summary.cellsComplete && summary.dealCellsMeasurement !== "UNAVAILABLE" &&
+        roleCases.verified, execution,
       roleRegressionsExpected: roleCases.expected, roleRegressionsObserved: roleCases.observed,
       roleRegressionsVerified: roleCases.verified, roleRegressionsMeasurement: roleCases.measurement,
       roleRegressionCases: roleCases.cases, roleRegressionsUnlistedCount: roleCases.unlisted,
@@ -681,7 +716,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   try {
     const summary = await runRoleAudit();
     console.log(JSON.stringify({ role: summary.role, execution: summary.execution, observedCells: summary.observedCells,
-      expectedCells: summary.expectedCells, complete: summary.complete, isolationVerified: summary.isolationVerified,
+      expectedCells: summary.expectedCells, observedDealCells: summary.observedDealCells,
+      expectedDealCells: summary.expectedDealCells, complete: summary.complete, isolationVerified: summary.isolationVerified,
       visualReview: "UNAVAILABLE_UNTIL_LOCAL_DECRYPT_AND_INSPECTION" }));
     if (!summary.complete) process.exitCode = 1;
   } catch (error) {

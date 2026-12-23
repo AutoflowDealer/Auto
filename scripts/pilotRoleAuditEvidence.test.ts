@@ -731,8 +731,9 @@ test.each([
   { exitCode: 17, reportMode: "passed", complete: false, candidate: false },
   { exitCode: 0, reportMode: "leaky", complete: false, candidate: false },
   { exitCode: 0, reportMode: "passed", complete: true, candidate: true },
-] as const)("native audit requires measured real-role cases: process=$exitCode report=$reportMode candidate=$candidate", async ({ exitCode, reportMode, complete, candidate }) => {
-  const fixtureName = `native-orchestration-${exitCode}-${reportMode}-${candidate}`;
+  { exitCode: 0, reportMode: "passed", complete: false, candidate: false, deals: 7 },
+] as { exitCode: number; reportMode: string; complete: boolean; candidate: boolean; deals?: number }[])("native audit requires measured real-role cases: process=$exitCode report=$reportMode candidate=$candidate deals=$deals", async ({ exitCode, reportMode, complete, candidate, deals = 8 }) => {
+  const fixtureName = `native-orchestration-${exitCode}-${reportMode}-${candidate}-${deals}`;
   const repo = path.join(root, fixtureName);
   const captures = path.join(repo, "synthetic-inputs");
   const runnerTemp = path.join(root, `${fixtureName}-temp`);
@@ -751,6 +752,7 @@ test.each([
     writeFileSync(path.join(cell, "role-cell.json"), JSON.stringify({ sha, route, locale, viewport: { name: viewport },
       role: { roleName: "OWNER" }, observed: "MATCHED", expected: "ALLOWED_ROUTE", requestedPath: `/${route}`, expectedPath: `/${route}`, observedPath: `/${route}` }));
   }
+  if (!candidate) writeDealCells(captures, dealCellKeys.slice(0, deals));
   const isolation = path.join(captures, "isolation"); mkdirSync(isolation);
   const attempts = ["A to B", "B to A"].flatMap((direction) => ["foreign organization read", "foreign customer read", "foreign row under own org",
     "foreign organization update", "foreign customer delete", "foreign row delete under own org"].map((operation) => ({ direction, operation, outcome: "REFUSED" })));
@@ -789,6 +791,9 @@ test.each([
       hasReport ? "passed" : "missing", reportMode === "leaky" ? { 2: "playwright/tests/audit-role-access.spec.ts:12" } : {}),
     roleRegressionsUnlistedCount: reportMode === "leaky" ? 1 : 0,
     visualReview: "UNAVAILABLE_UNTIL_LOCAL_DECRYPT_AND_INSPECTION" });
+  expect(outcome).toMatchObject(candidate
+    ? { expectedDealCells: 0, observedDealCells: 0, dealCellsMeasurement: "NOT_PART_OF_RUN" }
+    : { expectedDealCells: 8, observedDealCells: deals, dealCellsMeasurement: deals === 8 ? "PASS" : "UNAVAILABLE" });
   expect(outcome).not.toHaveProperty("roleRegressionsUnexpectedCount");
   const publication = path.join(runnerTemp, "pilot-role-audit-public");
   const publishedText = readFileSync(path.join(publication, "results.json"), "utf8");
@@ -837,6 +842,62 @@ test.each([
   await expect(runRoleAudit({ env: auditTestEnvironment("trustedRoleCI", { ...candidateRunEnvironment, ...extra, RUNNER_TEMP: root }) }))
     .rejects.toThrow("INVALID_CONTEXT");
   expect(readdirSync(root).sort()).toEqual(before);
+});
+
+// SCRUM-1178: the two seeded deals x two locales x two viewports, published apart from the route cells.
+const dealCellKeys = ["cash", "financed"].flatMap(kind => ["en", "ar"].flatMap(locale =>
+  ["desktop", "phone"].map(viewport => ({ kind, locale, viewport }))));
+
+function writeDealCells(directory: string, keys: typeof dealCellKeys): string[] {
+  return keys.flatMap(({ kind, locale, viewport }) => {
+    const cell = path.join(directory, `deal-${kind}-${locale}-${viewport}`);
+    mkdirSync(cell, { recursive: true });
+    const screenshot = path.join(cell, "role-locale-route.png");
+    writeFileSync(screenshot, image);
+    const json = path.join(cell, "deal-cell.json");
+    const dealPath = `/synthetic-private-org/sales/synthetic-private-${kind}/deal`;
+    writeFileSync(json, JSON.stringify({ sha, kind, locale, viewport: { name: viewport }, role: { roleName: "OWNER" },
+      observed: "MATCHED", expected: "ALLOWED_ROUTE", requestedPath: dealPath, expectedPath: dealPath, observedPath: dealPath }));
+    return [screenshot, json];
+  });
+}
+
+test("all eight deal cells are published as fixed labels only, apart from the route cells", async () => {
+  const files = writeDealCells(path.join(root, "deal-cells-all"), dealCellKeys);
+  const summary = await publicAuditSummary(files, "OWNER", sha);
+  expect(summary).toMatchObject({ expectedDealCells: 8, observedDealCells: 8, dealCellsMeasurement: "PASS",
+    expectedCells: 144, observedCells: 0, cells: [] });
+  expect(summary.dealCells).toEqual(expect.arrayContaining(dealCellKeys.map(key => ({ ...key, access: "ALLOWED_ROUTE" }))));
+  expect(summary.dealCells).toHaveLength(8);
+  expect(JSON.stringify(summary)).not.toContain("synthetic-private");
+});
+
+test("a missing deal cell is unavailable, never a pass", async () => {
+  const files = writeDealCells(path.join(root, "deal-cells-seven"), dealCellKeys.slice(1));
+  expect(await publicAuditSummary(files, "OWNER", sha))
+    .toMatchObject({ expectedDealCells: 8, observedDealCells: 7, dealCellsMeasurement: "UNAVAILABLE" });
+  expect(await publicAuditSummary([], "OWNER", sha))
+    .toMatchObject({ expectedDealCells: 8, observedDealCells: 0, dealCells: [], dealCellsMeasurement: "UNAVAILABLE" });
+});
+
+test("a run with no seeded deals says deal cells are not part of it", async () => {
+  expect(await publicAuditSummary([], "OWNER", sha, { dealsInRun: false }))
+    .toMatchObject({ expectedDealCells: 0, observedDealCells: 0, dealCells: [], dealCellsMeasurement: "NOT_PART_OF_RUN" });
+});
+
+test.each(["duplicate", "wrong role", "wrong address"] as const)("a %s deal cell is refused", async (kind) => {
+  const directory = path.join(root, `deal-cells-${kind.replace(" ", "-")}`);
+  const files = writeDealCells(directory, dealCellKeys.slice(0, 1));
+  const original = JSON.parse(readFileSync(files[1]!, "utf8"));
+  if (kind === "duplicate") files.push(...writeDealCells(path.join(directory, "again"), dealCellKeys.slice(0, 1)));
+  else writeFileSync(files[1]!, JSON.stringify(kind === "wrong role"
+    ? { ...original, role: { roleName: "SALES" } } : { ...original, observedPath: "/elsewhere" }));
+  await expect(publicAuditSummary(files, "OWNER", sha)).rejects.toThrow("INVALID_CELL");
+});
+
+test("a deal cell without its screenshot is refused", async () => {
+  const files = writeDealCells(path.join(root, "deal-cells-no-image"), dealCellKeys.slice(0, 1));
+  await expect(publicAuditSummary(files.slice(1), "OWNER", sha)).rejects.toThrow("MISSING_IMAGE");
 });
 
 test("an unqualified native binary refuses before creating preflight files", async () => {
