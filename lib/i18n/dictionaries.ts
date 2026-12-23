@@ -41,6 +41,8 @@ import { adsEn, adsAr } from "./domains/ads";
 import { tasksEn, tasksAr } from "./domains/tasks";
 import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { alertsEn, alertsAr } from "./domains/alerts";
+import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
+import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
 
 export type Locale = "en" | "ar";
 
@@ -88,6 +90,8 @@ const en = {
   ...tasksEn,
   ...teamChatEn,
   ...alertsEn,
+  ...leadsDeskEn,
+  ...leadDeskEn,
 };
 
 /**
@@ -154,6 +158,8 @@ const ar: Record<keyof typeof en, string> = {
   ...tasksAr,
   ...teamChatAr,
   ...alertsAr,
+  ...leadsDeskAr,
+  ...leadDeskAr,
 };
 
 export const dictionaries = {

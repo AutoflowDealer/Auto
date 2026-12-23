@@ -1,101 +1,35 @@
-import { Car, User } from "lucide-react";
+import type { ReactNode } from "react";
 import type { FunctionReturnType } from "convex/server";
+import type { api } from "@/convex/_generated/api";
+import { leadDate } from "./leadDates";
+import { leadSource } from "./leadDisplay";
+import type { Lead } from "./leadView";
+import type { LeadSaid } from "./useLeadReads";
 
-import { api } from "@/convex/_generated/api";
-import type { useLanguage } from "@/components/providers/LanguageProvider";
-import { OverviewPanel } from "@/components/ui/OverviewPanel";
-import { formatMoneyDisplay } from "@/lib/moneyDisplay";
-import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
+type Customer = FunctionReturnType<typeof api.leads.get>["customer"];
 
-type LeadDetail = NonNullable<FunctionReturnType<typeof api.leads.get>>;
-
-interface LeadContactPanelProps {
-  customer: LeadDetail["customer"] | undefined;
-  vehicle: LeadDetail["vehicle"] | undefined;
-  t: ReturnType<typeof useLanguage>["t"];
-  locale: ReturnType<typeof useLanguage>["locale"];
-}
-
-export function LeadContactPanel({
-  customer,
-  vehicle,
-  t,
-  locale,
-}: Readonly<LeadContactPanelProps>) {
+/** How to reach them, how they reached us, and who looks after them. */
+export function LeadContactPanel({ customer, lead, said }: Readonly<{ customer: Customer; lead: Lead; said: LeadSaid }>) {
+  const { t, locale } = said;
+  const missing = <span className="text-muted-foreground">{t("ProspectNotRecorded")}</span>;
+  const facts: readonly (readonly [string, ReactNode])[] = [
+    [t("ProspectPhone"), lead.phone ? <bdi dir="ltr">{lead.phone}</bdi> : missing],
+    ...(customer?.whatsapp && customer.whatsapp !== lead.phone ? [[t("WhatsApp"), <bdi key="w" dir="ltr">{customer.whatsapp}</bdi>] as const] : []),
+    [t("ProspectEmail"), lead.email ? <bdi dir="ltr">{lead.email}</bdi> : missing],
+    [t("ProspectAddress"), customer?.address ? <bdi>{customer.address}</bdi> : missing],
+    [t("ProspectSource"), leadSource(lead.source, locale) || missing],
+    [t("ProspectSeller"), lead.seller ? <bdi>{lead.seller.name || t("Unknown")}</bdi> : t("ProspectNobody")],
+    [t("ProspectAdded"), leadDate(lead.addedAt, locale)],
+    ...(lead.note ? [[t("ProspectNote"), <span key="n" dir="auto" className="block whitespace-pre-wrap">{lead.note}</span>] as const] : []),
+  ];
   return (
-    <OverviewPanel className="gap-4 divide-y p-4 sm:p-5">
-      <section className="pb-4 last:pb-0">
-        <h2 className="flex items-center gap-2 font-semibold">
-          <User className="h-4 w-4" />
-          {t("Customer")}
-        </h2>
-        <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-          <div>
-            <dt className="text-xs text-muted-foreground">{t("Name")}</dt>
-            <dd>
-              {customer ? `${customer.firstName} ${customer.lastName}` : "—"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{t("Phone")}</dt>
-            <dd>
-              <bdi dir="ltr">{customer?.phone || "—"}</bdi>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{t("Email")}</dt>
-            <dd>
-              <bdi dir="ltr">{customer?.email || "—"}</bdi>
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{t("Address")}</dt>
-            <dd>{customer?.address || "—"}</dd>
-          </div>
-        </dl>
-      </section>
-      <section className="pb-4 last:pb-0">
-        <h2 className="flex items-center gap-2 font-semibold">
-          <Car className="h-4 w-4" />
-          {t("VehicleOfInterest")}
-        </h2>
-        {vehicle ? (
-          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <dt className="text-xs text-muted-foreground">{t("Vehicle")}</dt>
-              <dd>
-                <bdi>
-                  {vehicle.year} {vehicle.make} {vehicle.model}
-                </bdi>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">{t("VIN")}</dt>
-              <dd className="text-xs">
-                <bdi>{vehicle.vin || t("VinPending")}</bdi>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">{t("Price")}</dt>
-              <dd>
-                <bdi dir="ltr">
-                  {vehicle.sellingPrice == null
-                    ? "—"
-                    : formatMoneyDisplay(vehicle.sellingPrice, "JOD", locale)}
-                </bdi>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted-foreground">{t("Status")}</dt>
-              <dd>{translateVehicleStatus(vehicle.status, t)}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="mt-4 text-sm text-muted-foreground">
-            {t("NoVehicleSelectedForLead")}
-          </p>
-        )}
-      </section>
-    </OverviewPanel>
+    <dl>
+      {facts.map(([name, value]) => (
+        <div key={name} className="grid gap-x-4 border-t py-2.5 first:border-t-0 @min-[480px]:grid-cols-[12.5rem_minmax(0,1fr)]">
+          <dt className="text-muted-foreground">{name}</dt>
+          <dd className="min-w-0">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

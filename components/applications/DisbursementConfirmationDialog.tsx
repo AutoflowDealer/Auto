@@ -7,8 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { dateInputToUtcMs, todayDateInput } from "@/lib/dateInput";
-import { formatChequeFace, type LiveChequeView } from "@/lib/reviewedCheque";
-import { useLanguage } from "@/components/providers/LanguageProvider";
+import { type LiveChequeView } from "@/lib/reviewedCheque";
+import { ReviewedChequeSummary } from "@/components/applications/ReviewedChequeSummary";
 import {
   Dialog,
   DialogContent,
@@ -104,7 +104,6 @@ export function DisbursementConfirmationDialog({
   onOpenChange,
   onConfirm,
 }: Readonly<DisbursementConfirmationDialogProps>) {
-  const { locale } = useLanguage();
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [paidOn, setPaidOn] = useState("");
@@ -230,15 +229,7 @@ export function DisbursementConfirmationDialog({
               )}
             </div>
             {cheque?.kind === "ONE" && (
-              <p className="text-sm" data-testid="disbursement-cheque">
-                {t("DisbursementCheque")} <bdi>{cheque.bank}</bdi> <bdi dir="ltr">#{cheque.chequeNumber}</bdi>
-                {cheque.face !== "NOT_SHOWN" && (
-                  <span className="block">
-                    {t("DisbursementChequeFace")}{" "}
-                    <bdi>{formatChequeFace(cheque.face, locale) ?? t("DisbursementChequeFaceNotRecorded")}</bdi>
-                  </span>
-                )}
-              </p>
+              <ReviewedChequeSummary cheque={cheque} lead={t("DisbursementCheque")} t={t} testId="disbursement-cheque" />
             )}
             {cheque?.kind === "MANY" && (
               <p className="text-sm text-amber-700 dark:text-amber-300" data-testid="disbursement-cheque">

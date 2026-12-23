@@ -197,7 +197,7 @@ export default function GlobalSearchModal({ open, onOpenChange }: GlobalSearchMo
                   {results.leads.map((lead) => (
                     <ResultLink
                       key={lead.id}
-                      href={`/${activeOrgId}/leads`}
+                      href={`/${activeOrgId}/leads/${lead.id}`}
                       title={lead.customerName}
                       subtitle={lead.stage}
                       onClick={close}

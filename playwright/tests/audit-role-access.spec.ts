@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { newContainedContext } from "../containedContext";
 import { PILOT_ACCOUNTING_SECTION_PANEL_XPATH, PILOT_ACCOUNTING_VIEWS, PILOT_G8_ROLE_TAG, PILOT_HUNT_LOCALES, PILOT_HUNT_VIEWPORTS, withLocalePage } from "../fixtures/pilotHunt";
 import { ensureFinanceCompany, ZERO_FEE_COMPANY, CUSTOMER_STATUS } from "../fixtures/financedDeal";
+import { ADD_LEAD } from "../fixtures/leadsScreen";
 import { ensureSupplier } from "../fixtures/dealScenarios";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { api } from "../../convex/_generated/api";
@@ -52,7 +53,7 @@ test("lead screen and create dialog respect actual audited role authority", asyn
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const { allowed, permissions } = await visit(page, baseURL, "leads");
-  const add = page.getByRole("button", { name: /^(Add Lead|إضافة عميل محتمل)$/ });
+  const add = page.getByRole("button", { name: ADD_LEAD });
   if (allowed && permissions.includes("create:leads")) {
     await add.click();
     await expect(page.getByRole("dialog")).toBeVisible();

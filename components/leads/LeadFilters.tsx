@@ -1,11 +1,8 @@
 import { useState } from "react";
-import { SlidersHorizontal, Search } from "lucide-react";
-import type { Id } from "@/convex/_generated/dataModel";
-import { LEAD_STAGES } from "@/convex/constants";
-import { leadSource } from "./leadDisplay";
-import { interpolate } from "@/lib/i18n/interpolate";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { SlidersHorizontal } from "lucide-react";
+import { outlineButton } from "@/components/page-kit/styles";
+import { NativeSelect } from "@/components/tasks/TaskFields";
+import { counted } from "@/components/dashboard/showroom/wording";
 import {
   Select,
   SelectContent,
@@ -13,9 +10,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { LeadQueue } from "./useLeadQueue";
-import type { LeadStage } from "./LeadStage";
+import type { Locale } from "@/lib/i18n/dictionaries";
+import { cn } from "@/lib/utils";
+import { SHOWS, SORTS, type LeadQueue, type Show, type Sort } from "./useLeadQueue";
 
+/** The social inbox's list of choices. */
 export function Choice({
   label,
   value,
@@ -29,7 +28,7 @@ export function Choice({
   value?: string;
   options: [string, string][];
   onChange: (v: string) => void;
-  q: Pick<LeadQueue, "locale">;
+  q: { locale: Locale };
   short?: string;
   disabled?: boolean;
 }) {
@@ -63,179 +62,154 @@ export function Choice({
     </Select>
   );
 }
-export function LeadFilters({ q }: { q: LeadQueue }) {
-  const { t } = q;
-  const [show, setShow] = useState(false);
-  const count = [q.owner !== "ALL", !!q.sortKey].filter(Boolean).length;
-  const stages: [string, string][] = LEAD_STAGES.map((s) => [
-    s,
-    q.translateStage(s),
-  ]);
-  const orders: [string, string][] = [["priority", t("LeadOrder")]];
-  for (const [key, label] of [
-    ["customer", "Customer"],
-    ["stage", "Stage"],
-    ["owner", "LeadOwner"],
-    ["createdAt", "CreatedAt"],
-    ["updatedAt", "LeadLastActivity"],
-  ]) {
-    orders.push(
-      [key + "-asc", t(label) + " ↑"],
-      [key + "-desc", t(label) + " ↓"],
-    );
-  }
+
+const pressed = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-(--show-page)";
+const selectLook =
+  "min-h-11 w-full rounded-full border border-(--show-pill) bg-(--show-page) ps-4 py-1 font-bold focus-visible:outline-2 focus-visible:outline-(--show-accent-text) dark:[color-scheme:dark]";
+
+const SHOW_NAMES: Record<Show, string> = {
+  all: "WorkAll",
+  waiting: "ProspectLane_waiting",
+  new: "ProspectShowNew",
+  quiet: "ProspectLane_quiet",
+  nobody: "ProspectShowNobody",
+  closing: "ProspectShowClosing",
+  mine: "WorkMine",
+};
+
+/** Ways to narrow, order and look at the list, and to choose several at once. */
+export function LeadTools({ q }: Readonly<{ q: LeadQueue }>) {
+  const { said, access, openStages } = q.page;
+  const { t, stageName } = said;
+  const [more, setMore] = useState(false);
+  // Without the messages nobody knows who waits, so that choice is not offered.
+  const shows = SHOWS.filter((one) => one !== "waiting" || q.reads.waiting.state === "ready");
+  const chosen = [q.stage, q.source, q.seller].filter(Boolean).length + (q.sort === "turn" ? 0 : 1);
   return (
-    <>
-      <div className="mb-2 xl:mb-0 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 min-[370px]:grid-cols-[minmax(0,1fr)_4.75rem_5rem_auto] sm:grid-cols-[minmax(0,1fr)_8rem_8rem_auto] xl:grid-cols-[minmax(17rem,2.35fr)_repeat(4,minmax(0,1fr))]">
-        <div className="relative min-w-0 col-span-3 min-[370px]:col-span-1">
-          <Search className="absolute start-3 top-3 size-4 text-muted-foreground" />
-          <Input
-            type="search"
-            aria-label={t("SearchLeads")}
-            placeholder={t("LeadSearchShort")}
-            title={t("LeadSearchShort")}
-            value={q.searchQuery}
-            onChange={(e) => q.setSearchQuery(e.target.value)}
-            className="peer h-10 rounded-xl ps-9 placeholder:text-xs min-[370px]:max-sm:placeholder:text-transparent"
-          />
-          {!q.searchQuery && (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute start-9 top-3 hidden text-xs text-muted-foreground min-[370px]:max-sm:block peer-focus:invisible"
-            >
-              {t("LeadSearchMini")}
-            </span>
-          )}
-        </div>
-        <Choice
-          q={q}
-          label={t("Stage")}
-          short={t("LeadStageShort")}
-          value={q.stageFilter}
-          options={[["ALL", t("AllStages")], ...stages]}
-          onChange={(v) => q.setStageFilter(v as LeadStage | "ALL")}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <input
+          type="search"
+          aria-label={t("ProspectSearch")}
+          placeholder={t("ProspectSearch")}
+          value={q.search}
+          onChange={(event) => q.setSearch(event.target.value)}
+          className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
         />
-        <Choice
-          q={q}
-          label={t("LeadSource")}
-          short={t("LeadSourceShort")}
-          value={q.sourceFilter}
-          options={[
-            ["ALL", t("AllSources")],
-            ...q.sourceOptions.map((s): [string, string] => [
-              s,
-              leadSource(s, q.locale),
-            ]),
-          ]}
-          onChange={q.setSourceFilter}
-        />
-        <Button
-          variant="outline"
-          aria-expanded={show}
-          aria-controls="lead-filters"
-          onClick={() => setShow(!show)}
-          className="h-10 rounded-xl px-2 text-xs xl:hidden"
-        >
-          <SlidersHorizontal />
-          <span className="min-[370px]:max-sm:sr-only">
-            {t("QueueFilters")}
-          </span>
-          {count || ""}
-        </Button>
-        <div
-          id="lead-filters"
-          className={
-            show
-              ? "col-span-full grid grid-cols-2 gap-2 xl:contents"
-              : "hidden xl:contents"
-          }
-        >
-          {q.canViewUsers && (
-            <Choice
-              q={q}
-              label={t("LeadOwner")}
-              value={q.owner}
-              options={[
-                ["ALL", t("LeadOwners")],
-                ["none", t("NoAssigned")],
-                ...q.owners,
-              ]}
-              onChange={q.setOwner}
-            />
-          )}
-          <Choice
-            q={q}
-            label={t("LeadSort")}
-            value={q.sortKey ? q.sortKey + "-" + q.sortDir : "priority"}
-            options={orders}
-            onChange={(v) => {
-              const [k, d] = v.split("-");
-              q.setSort(
-                k === "priority" ? undefined : k,
-                d === "desc" ? "desc" : "asc",
-              );
-            }}
-          />
+        <div role="group" aria-label={t("WorkShow")} className="flex flex-wrap gap-2">
+          {shows.map((one) => {
+            const count = q.countOf(one);
+            return (
+              <button key={one} type="button" aria-pressed={q.show === one} onClick={() => q.setShow(one)} className={cn(outlineButton, pressed, "gap-2 px-4")}>
+                {/* The space is for whoever hears the name: "All 4", not "All4". */}
+                {t(SHOW_NAMES[one])}{" "}
+                {count !== null && <span className="font-medium opacity-70">{count}</span>}
+              </button>
+            );
+          })}
         </div>
       </div>
-      {(count > 0 ||
-        q.stageFilter !== "ALL" ||
-        q.sourceFilter !== "ALL" ||
-        q.searchQuery ||
-        q.scope !== "all") && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start"
-          onClick={() => {
-            q.setSearchQuery("");
-            q.setStageFilter("ALL");
-            q.setOwner("ALL");
-            q.setSourceFilter("ALL");
-            q.setSort(undefined);
-            q.setScope("all");
-          }}
-        >
-          {t("ClearFilters")}
-        </Button>
-      )}
-      {q.canEditLeads && q.selecting && q.selectedLeadIds.size > 0 && (
-        <div className="sticky top-20 z-20 grid grid-cols-2 items-center gap-2 rounded-xl border border-indigo-400 bg-card p-2 text-sm shadow-md sm:flex sm:flex-wrap sm:[&>button]:w-auto">
-          <strong role="status">
-            {interpolate(t("SelectedCount"), { count: q.selectedLeadIds.size })}
-          </strong>
-          <Choice
-            q={q}
-            value=""
-            label={t("MoveToStage")}
-            disabled={q.isBulkUpdating}
-            options={stages}
-            onChange={(s) => q.handleBulkStageChange(s as LeadStage)}
-          />
-          {q.canViewUsers && (
-            <Choice
-              q={q}
-              value=""
-              label={t("AssignSalesperson")}
-              disabled={q.isBulkUpdating}
-              options={(q.memberships ?? []).map((m) => [
-                m.userId,
-                m.userName || t("Unknown"),
-              ])}
-              onChange={(u) => q.handleBulkAssignment(u as Id<"users">)}
-            />
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="col-start-2 row-start-1 sm:ms-auto"
-            disabled={q.isBulkUpdating}
-            onClick={() => q.setSelectedLeadIds(new Set())}
-          >
-            {t("ClearSelection")}
-          </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" aria-expanded={more} aria-controls="lead-more-filters" onClick={() => setMore(!more)} className={cn(outlineButton, "gap-2 px-4")}>
+          <SlidersHorizontal aria-hidden className="size-4" />
+          {t("ProspectMoreFilters")}
+          {chosen > 0 && <span className="font-medium"> {chosen}</span>}
+        </button>
+        <div role="group" aria-label={t("ProspectLook")} className="flex flex-wrap gap-2">
+          {(["table", "kanban"] as const).map((one) => (
+            <button key={one} type="button" aria-pressed={q.view === one} onClick={() => q.setView(one)} className={cn(outlineButton, pressed, "px-4")}>
+              {t(one === "table" ? "ProspectAsList" : "ProspectAsBoard")}
+            </button>
+          ))}
         </div>
+        {access.edit && q.open.length > 1 && (
+          <button type="button" aria-pressed={q.selecting} onClick={() => q.setSelecting(!q.selecting)} className={cn(outlineButton, pressed, "px-4")}>
+            {t(q.selecting ? "ProspectPickDone" : "ProspectPickSome")}
+          </button>
+        )}
+      </div>
+      <div id="lead-more-filters" hidden={!more}>
+        {more && (
+          <div className="grid gap-2 @min-[480px]:grid-cols-2 @min-[900px]:grid-cols-4">
+            <NativeSelect
+              aria-label={t("ProspectStage")}
+              value={q.stage}
+              onChange={q.setStage}
+              options={[["", t("ProspectAnyStage")], ...openStages.map((one) => [one, stageName(one)] as const)]}
+              className={selectLook}
+            />
+            <NativeSelect
+              aria-label={t("ProspectSource")}
+              value={q.source}
+              onChange={q.setSource}
+              options={[["", t("ProspectAnySource")], ...q.sources]}
+              className={selectLook}
+            />
+            {access.people && (
+              <NativeSelect
+                aria-label={t("ProspectSeller")}
+                value={q.seller}
+                onChange={q.setSeller}
+                options={[["", t("ProspectAnySeller")], ...q.sellers]}
+                className={selectLook}
+              />
+            )}
+            <NativeSelect
+              aria-label={t("ProspectOrder")}
+              value={q.sort}
+              onChange={(value) => q.setSort(value as Sort)}
+              options={SORTS.map((one) => [one, t(`ProspectOrder_${one}`)] as const)}
+              className={selectLook}
+            />
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
+        {(q.narrowed || q.finding) && (
+          <p role="status" className="text-muted-foreground">
+            {q.finding ? t("WorkFinding") : counted(said, "ProspectFound", q.shown.length)}
+          </p>
+        )}
+        {q.narrowed && (
+          <button type="button" onClick={q.clear} className={cn(outlineButton, "px-4")}>
+            {t("WorkShowAll")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** What can be done with several leads at once. It stays in view while they are being chosen. */
+export function SelectedLeads({ q }: Readonly<{ q: LeadQueue }>) {
+  const { access, said } = q.page;
+  const { t } = said;
+  if (!q.selecting) return null;
+  const { selected } = q;
+  const all = q.shown.length > 0 && selected.length === q.shown.length;
+  return (
+    <div className="sticky bottom-3 z-20 mt-4 flex flex-wrap items-center gap-2 rounded-[18px] border bg-(--show-panel) p-3 shadow-lg">
+      <p role="status" className="px-1 font-bold">
+        {selected.length > 0 ? counted(said, "ProspectPeople", selected.length) : t("ProspectPickHint")}
+      </p>
+      <button type="button" onClick={() => q.selectAll(!all)} className={cn(outlineButton, "px-4")}>
+        {t(all ? "ProspectPickNone" : "ProspectPickAll")}
+      </button>
+      {selected.length > 0 && (
+        <>
+          <button type="button" aria-haspopup="dialog" onClick={() => q.setDialog({ kind: "stage", leads: selected })} className={cn(outlineButton, "px-4")}>
+            {t("ProspectMove")}
+          </button>
+          {access.people && (
+            <button type="button" aria-haspopup="dialog" onClick={() => q.setDialog({ kind: "give", leads: selected })} className={cn(outlineButton, "px-4")}>
+              {t("ProspectGiveSome")}
+            </button>
+          )}
+          <button type="button" aria-haspopup="dialog" onClick={() => q.setDialog({ kind: "lost", leads: selected })} className={cn(outlineButton, "px-4")}>
+            {t("ProspectWillNotBuy")}
+          </button>
+        </>
       )}
-    </>
+    </div>
   );
 }

@@ -23,9 +23,11 @@ import {
 } from "@/components/ui/dialog";
 import { Send, Loader2, MessageCircle, Car, ExternalLink } from "lucide-react";
 import { getCodedErrorMessage } from "@/lib/errors";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { SocialDmReplyBar } from "./SocialDmReplyBar";
 import { SocialFbThread } from "./SocialFbThread";
 import { SocialVehicleLinker, type VehicleSuggestion } from "./SocialVehicleLinker";
+import { buildPostUrl } from "./socialPostUrl";
 
 /** Identifies a specific conversation thread in the Social Inbox. */
 export type ConversationKey = {
@@ -53,26 +55,8 @@ interface SocialConversationDialogProps {
    * and threads. Ignored when conversationKey is provided.
    */
   customerId?: Id<"customers"> | null;
-}
-
-function buildPostUrl(
-  platform: "instagram" | "facebook",
-  kind: "comment" | "dm",
-  postId: string | undefined | null,
-  senderHandle: string | undefined | null
-): string | null {
-  if (kind === "dm") {
-    return platform === "facebook"
-      ? "https://www.facebook.com/messages/"
-      : "https://www.instagram.com/direct/inbox/";
-  }
-  if (platform === "facebook" && postId) {
-    return `https://www.facebook.com/${postId}`;
-  }
-  if (platform === "instagram" && senderHandle) {
-    return `https://www.instagram.com/${senderHandle}/`;
-  }
-  return null;
+  /** Why nothing more may be sent from this chat. What was typed stays, to be copied. */
+  stopped?: string;
 }
 
 export function SocialConversationDialog({
@@ -81,6 +65,7 @@ export function SocialConversationDialog({
   conversationKey,
   recipient, leadHref, creatingLead, linkVehicle,
   customerId,
+  stopped,
 }: SocialConversationDialogProps) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
@@ -135,7 +120,7 @@ export function SocialConversationDialog({
 
   // Auto-trigger history sync the first time the dialog opens with no messages.
   useEffect(() => {
-    if (!isFbDm || !activeOrgId || !effectiveCustomerId) return;
+    if (!isFbDm || !activeOrgId || !effectiveCustomerId || stopped) return;
     if (fbMessages === undefined) return; // still loading
     if (fbMessages.length > 0 || autoSyncedRef.current) return;
     autoSyncedRef.current = true;
@@ -143,7 +128,7 @@ export function SocialConversationDialog({
     fetchFbHistory({ orgId: activeOrgId, customerId: effectiveCustomerId })
       .catch(() => {})
       .finally(() => setSyncing(false));
-  }, [isFbDm, fbMessages, activeOrgId, effectiveCustomerId, fetchFbHistory]);
+  }, [isFbDm, fbMessages, activeOrgId, effectiveCustomerId, stopped, fetchFbHistory]);
 
   // Reset auto-sync flag when dialog closes so re-open re-syncs if still empty.
   useEffect(() => {
@@ -155,14 +140,15 @@ export function SocialConversationDialog({
   const setConversationVehicle = useMutation(api.socialInbox.setConversationVehicle);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [busyEventId, setBusyEventId] = useState<string | null>(null);
+  /** Every reply still on its way: a second one does not free the first. */
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [linkingVehicle, setLinkingVehicle] = useState(false);
 
   const handleReply = async (event: { _id: string; platform: "instagram" | "facebook" }) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || stopped) return;
     const message = (replyDrafts[event._id] ?? "").trim();
     if (!message) return;
-    setBusyEventId(event._id);
+    setBusyIds((prev) => new Set(prev).add(event._id));
     try {
       if (event.platform === "facebook") {
         await replyToFacebookComment({
@@ -177,19 +163,20 @@ export function SocialConversationDialog({
           message,
         });
       }
-      setReplyDrafts((prev) => ({ ...prev, [event._id]: "" }));
+      // Only the sent reply leaves the box: what was typed meanwhile stays.
+      setReplyDrafts((prev) => ((prev[event._id] ?? "").trim() === message ? { ...prev, [event._id]: "" } : prev));
       toast.success(t("ReplySentSuccess"));
     } catch (error) {
       toast.error(getCodedErrorMessage(error,t)??t("LeadSaveError"));
     } finally {
-      setBusyEventId(null);
+      setBusyIds((prev) => new Set([...prev].filter((id) => id !== event._id)));
     }
   };
 
   const dmEvent = events?.find((e) => e.kind === "dm");
 
   const handleLinkVehicle = async (vehicleId: string) => {
-    if (!activeOrgId || !effectiveCustomerId) return;
+    if (!activeOrgId || !effectiveCustomerId || stopped) return;
     setLinkingVehicle(true);
     try {
       await setConversationVehicle({
@@ -214,7 +201,7 @@ export function SocialConversationDialog({
   };
 
   const handleSyncHistory = async () => {
-    if (!activeOrgId || !effectiveCustomerId) return;
+    if (!activeOrgId || !effectiveCustomerId || stopped) return;
     setSyncing(true);
     try {
       const result = await fetchFbHistory({ orgId: activeOrgId, customerId: effectiveCustomerId });
@@ -239,46 +226,21 @@ export function SocialConversationDialog({
   const vehicleSuggestion =
     vehicleSuggestions.find((suggestion) => suggestion.source === "post") ?? vehicleSuggestions[0] ?? null;
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl rounded-2xl bg-card flex flex-col h-[88dvh] p-0 gap-0 overflow-hidden">
-        {/* ── Fixed header ── */}
-        <DialogHeader className="px-4 pe-12 pt-4 pb-2 border-b shrink-0">
-          <DialogTitle className="flex items-center gap-2">
-            <MessageCircle className="h-4 w-4" />
-            <span className="min-w-0 text-start">
-              <bdi className="block truncate">{recipient || t("Conversation")}</bdi>
-              {ck && (
-                <span className="mt-1 block text-xs font-medium text-muted-foreground">
-                  {leadSource(ck.platform === "instagram" ? "Instagram" : "Facebook", locale)}
-                  {" · "}{t(ck.conversationKind === "dm" ? "LeadSendAs" : "InboxPublic")}
-                </span>
-              )}
-            </span>
-          </DialogTitle>
-          {ck && <div className="flex items-center flex-wrap gap-x-4 text-xs">
-          {external && ck.conversationKind === "dm" && <a className="inline-flex min-h-7 items-center gap-1 text-muted-foreground hover:underline" href={external} target="_blank" rel="noopener noreferrer">
-            {t("OpenInbox")} <ExternalLink className="size-3"/>
-          </a>}
-          {leadHref && (
-            <Link href={leadHref} className="inline-flex min-h-7 items-center gap-1 self-start text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300">
-              {t(creatingLead ? "ChatCreateLead" : "InboxLead")} <ExternalLink className="size-3"/>
-            </Link>
-          )}
-          </div>}
-        </DialogHeader>
-
+  // The server lets only someone who may edit leads answer. The inbox shows its own reply box.
+  const mayReply = Boolean(ck) || hasPermission(PERMISSIONS.EDIT_LEADS);
+  const body = (
+    <>
         {/* Manager-only: vehicle linker */}
-        {isManager && anyUnlinked && vehicles && (
-          <SocialVehicleLinker vehicles={vehicles} conversationVehicleId={conversationVehicleId} vehicleSuggestion={vehicleSuggestion} linkingVehicle={linkingVehicle} linkVehicle={linkVehicle} handleLinkVehicle={handleLinkVehicle} t={t} locale={locale} />
+        {isManager && anyUnlinked && vehicles && !stopped && (
+          <SocialVehicleLinker flows={!ck} vehicles={vehicles} conversationVehicleId={conversationVehicleId} vehicleSuggestion={vehicleSuggestion} linkingVehicle={linkingVehicle} linkVehicle={linkVehicle} handleLinkVehicle={handleLinkVehicle} t={t} locale={locale} />
         )}
 
-        {/* ── Scrollable message area ── */}
-        <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3">
+        {/* ── Messages: they scroll in the inbox; for a lead the whole dialog does ── */}
+        <div className={ck ? "flex-1 overflow-y-auto min-h-0 px-4 py-3" : "py-3"}>
           {/* ── Facebook DM: full Messenger-style thread ── */}
           {isFbDm ? (
             <>
-              <SocialFbThread fbMessages={fbMessages} syncing={syncing} handleSyncHistory={handleSyncHistory} t={t} locale={locale} />
+              <SocialFbThread fbMessages={fbMessages} syncing={syncing} handleSyncHistory={stopped ? undefined : handleSyncHistory} t={t} locale={locale} />
             </>
           ) : (
             /* ── All other conversations: event-based view ── */
@@ -366,8 +328,8 @@ export function SocialConversationDialog({
                       </div>
                     )}
 
-                    {/* Inline reply composer — comments only, until a human has replied */}
-                    {!manualReplied && event.kind === "comment" && (
+                    {/* Inline reply composer — comments only, until a human has replied; a draft keeps it */}
+                    {(!manualReplied || replyDrafts[event._id]) &&event.kind === "comment" && mayReply && (
                       <div className="flex justify-start">
                         <div className="group/reply w-full flex flex-col items-stretch gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2">
                           {ck && <ReplyDestination platform={event.platform}/>}
@@ -382,7 +344,7 @@ export function SocialConversationDialog({
                             variant="outline"
                             size="sm"
                             aria-label={event.senderDisplayName?undefined:t("WriteAReply")} className={ck && !replyDrafts[event._id] ? "hidden group-focus-within/reply:flex min-h-10 h-auto whitespace-normal" : "min-h-10 h-auto whitespace-normal"}
-                            disabled={busyEventId === event._id || !(replyDrafts[event._id] ?? "").trim()}
+                            disabled={Boolean(stopped) || busyIds.has(event._id) || !(replyDrafts[event._id] ?? "").trim()}
                             onClick={() => handleReply(event)}
                           >
                             <Send className="h-3.5 w-3.5" />{t(ck?"ChatPublic":"LeadPublic")} · {t("LeadSendTo")} <bdi>{event.senderDisplayName || event.senderHandle || t("Customer")}</bdi>
@@ -397,8 +359,13 @@ export function SocialConversationDialog({
           )}
         </div>
 
+        {stopped && (
+          <p role="alert" className="rounded-xl bg-(--show-panel) px-4 py-3 font-bold sm:col-span-full">
+            {stopped}
+          </p>
+        )}
         {/* ── Fixed send bar ── */}
-        {hasDmEvent && activeOrgId && effectiveCustomerId && (
+        {hasDmEvent && activeOrgId && effectiveCustomerId && mayReply && (
           <div className={ck ? "max-h-[40dvh] overflow-y-auto shrink-0 border-t p-3" : "contents"}>
             <SocialDmReplyBar
               key={`${effectiveCustomerId}:${dmEvent?.platform ?? "none"}`}
@@ -408,9 +375,46 @@ export function SocialConversationDialog({
               recipient={recipient || dmEvent?.senderDisplayName || dmEvent?.senderHandle || undefined}
               platform={dmEvent?.platform ?? null}
               canEditLeads={hasPermission(PERMISSIONS.EDIT_LEADS)}
+              stopped={Boolean(stopped)}
             />
           </div>
         )}
+    </>
+  );
+  if (!ck)
+    return open ? (
+      <WorkDialog title={recipient || t("Conversation")} onClose={() => onOpenChange(false)}>
+        {body}
+      </WorkDialog>
+    ) : null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl rounded-2xl bg-card flex flex-col h-[88dvh] p-0 gap-0 overflow-hidden">
+        {/* ── Fixed header ── */}
+        <DialogHeader className="px-4 pe-12 pt-4 pb-2 border-b shrink-0">
+          <DialogTitle className="flex items-center gap-2">
+            <MessageCircle className="h-4 w-4" />
+            <span className="min-w-0 text-start">
+              <bdi className="block truncate">{recipient || t("Conversation")}</bdi>
+              <span className="mt-1 block text-xs font-medium text-muted-foreground">
+                {leadSource(ck.platform === "instagram" ? "Instagram" : "Facebook", locale)}
+                {" · "}{t(ck.conversationKind === "dm" ? "LeadSendAs" : "InboxPublic")}
+              </span>
+            </span>
+          </DialogTitle>
+          <div className="flex items-center flex-wrap gap-x-4 text-xs">
+          {external && ck.conversationKind === "dm" && <a className="inline-flex min-h-7 items-center gap-1 text-muted-foreground hover:underline" href={external} target="_blank" rel="noopener noreferrer">
+            {t("OpenInbox")} <ExternalLink className="size-3"/>
+          </a>}
+          {leadHref && (
+            <Link href={leadHref} className="inline-flex min-h-7 items-center gap-1 self-start text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300">
+              {t(creatingLead ? "ChatCreateLead" : "InboxLead")} <ExternalLink className="size-3"/>
+            </Link>
+          )}
+          </div>
+        </DialogHeader>
+        {body}
       </DialogContent>
     </Dialog>
   );

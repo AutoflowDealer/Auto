@@ -831,7 +831,7 @@ export interface MobileVehicleRelationExpense {
   vendor?: string;
   payerName?: string | null;
   notes?: string;
-  amount: number;
+  amount?: number;
 }
 
 export interface MobileVehicleRelationTask {
@@ -857,12 +857,12 @@ export interface MobileVehicleRelationWorkOrder {
   _id: string;
   title: string;
   status: "OPEN" | "IN_PROGRESS" | "COMPLETED";
-  totalCost: number;
+  totalCost?: number;
   tasks: Array<{
     id: string;
     description: string;
-    partsCost: number;
-    laborCost: number;
+    partsCost?: number;
+    laborCost?: number;
     mechanicName?: string;
     completed: boolean;
   }>;

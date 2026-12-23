@@ -188,6 +188,7 @@ export const financingIntakeTables = {
     createdAt: v.number(),
   })
     .index("by_org", ["orgId"])
+    .index("by_org_createdBy", ["orgId", "createdBy"])
     .index("by_customer", ["customerId"])
     .index("by_vehicle", ["vehicleId"])
     .index("by_status", ["status"])

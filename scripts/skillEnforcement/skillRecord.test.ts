@@ -3,20 +3,34 @@
  * made from session transcripts, not typed text. Each refusal cell has a
  * matching pass cell.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants } from "node:buffer";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { evaluate } from "./prSkillEvidence.mjs";
-import { buildRecord, redact, run, secretIn } from "./skillRecord.mjs";
+import { buildRecord, linesOf, readRecords, redact, run, secretIn } from "./skillRecord.mjs";
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
 import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
+// The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
+const refused = vi.hoisted(() => ({ code: "" }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const openSync = (file: string, flags: string) => {
+    if (refused.code && file.endsWith(`${SESSION}.jsonl`)) throw Object.assign(new Error(refused.code), { code: refused.code });
+    return actual.openSync(file, flags);
+  };
+  return { ...actual, default: { ...actual, openSync }, openSync };
+});
+afterEach(() => {
+  refused.code = "";
+});
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", text }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
 const join = (...parts: string[]) => parts.join("\n");
 const simplified = join(simplifyCall("s1", "2026-12-23T01:00:00.000Z"), agentCall("a1", "m1", "Reuse: no findings."), agentCall("a2", "m1", "Efficiency: no changes needed."));
@@ -274,6 +288,69 @@ describe("the command", () => {
     expect(run(["--write", body], io)).toBe(0);
     expect(out.join("\n")).toContain(`- tdd | session ${SESSION} | agent a9 | call c1 |`);
     expect(run(["--verify", "--body", body], io)).toBe(0);
+  });
+  test("finds a session whose project folder is a link to another folder", () => {
+    const { io, body } = setup(session());
+    renameSync(path.join(dir, "projects", "any-folder-name"), path.join(dir, "elsewhere"));
+    symlinkSync(path.join(dir, "elsewhere"), path.join(dir, "projects", "any-folder-name"), "junction");
+    expect(run(["--write", body], io)).toBe(0);
+  });
+  test("a session file that is a link to nothing does not hide the subagents' files", () => {
+    const { io, body } = setup(session());
+    const main = path.join(dir, "projects", "any-folder-name", `${SESSION}.jsonl`);
+    rmSync(main);
+    symlinkSync(path.join(dir, "gone"), main, "junction");
+    expect(run(["--write", body], io)).toBe(0);
+  });
+  // A transcript that is there but cannot be read may hold the run that the record must show.
+  test.each([
+    ["the session's file", "", `${SESSION}.jsonl`, "EISDIR"],
+    ["a subagent's file", path.join(SESSION, "subagents"), "agent-b1.jsonl", "EISDIR"],
+  ])("%s that cannot be read stops the command", (_name, folder, file, code) => {
+    const { io, body } = setup(session());
+    const transcript = path.join(dir, "projects", "any-folder-name", folder, file);
+    rmSync(transcript, { force: true });
+    mkdirSync(transcript);
+    expect(() => run(["--write", body], io)).toThrow(code);
+  });
+  test("a listed subagent file that is a link to nothing stops the command", () => {
+    const { io, body } = setup(session());
+    run(["--write", body], io);
+    symlinkSync(path.join(dir, "gone"), path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-b1.jsonl"), "junction");
+    expect(() => run(["--write", body], io)).toThrow("ENOENT");
+    expect(() => run(["--verify", "--body", body], io)).toThrow("ENOENT");
+  });
+  test.each(["EACCES", "EPERM"])("a transcript that the system refuses to open with %s stops the command", (code) => {
+    const { io, body } = setup(session());
+    refused.code = code;
+    expect(() => run(["--write", body], io)).toThrow(code);
+  });
+  test("what a session writes during the git lookups does not change its record", () => {
+    const { io, body } = setup(session());
+    const transcript = path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-a9.jsonl");
+    const [started, launched] = skillRun("tdd", "c7").split("\n");
+    const git = (...args: string[]) => {
+      if (args[0] === "cat-file") appendFileSync(transcript, `\n${started}\n${launched}`);
+      return io.git(...args);
+    };
+    expect(run(["--write", body], { ...io, git })).toBe(0);
+  });
+  test("reads a transcript that is longer than the longest string Node can hold", () => {
+    const { io, body } = setup("");
+    const transcript = path.join(dir, "projects", "any-folder-name", `${SESSION}.jsonl`);
+    const line = `${JSON.stringify({ type: "progress", data: "x".repeat(4_000_000) })}\n`;
+    for (let written = 0; written <= constants.MAX_STRING_LENGTH; written += line.length) appendFileSync(transcript, line);
+    appendFileSync(transcript, session());
+    expect(run(["--write", body], io)).toBe(0);
+    expect(run(["--verify", "--body", body], io)).toBe(0);
+  }, 120_000); // It writes 540 MB and reads them twice: 4 s here, against the default limit of 5 s.
+  test("a character that two reads split is read whole", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "record-"));
+    const file = path.join(dir, "transcript.jsonl");
+    // Lines of 3,501 bytes and characters of 2 and 3 bytes, so that reads of any even size end inside lines and characters.
+    const expected = [...Array.from({ length: 3000 }, (_, i) => `${"\u0633\u20ac".repeat(700)}${i % 10}`), "", "the last line, without a line end"];
+    writeFileSync(file, expected.join("\n"));
+    expect([...linesOf(file)]).toEqual(expected);
   });
   test("a body file that does not exist yet is created, and another read error stands", () => {
     const { io, body } = setup(session());

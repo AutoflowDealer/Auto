@@ -1,0 +1,66 @@
+{
+  "id": "custom-role-without-view-permission-is-refused-on-team-and-customers",
+  "domain": "screen",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "CUSTOM",
+        "org": "A"
+      },
+      "action": "teamScreen.open",
+      "input": {
+        "renderer": "jsdom",
+        "baseTemplate": "SALES",
+        "withheldPermission": "view:users"
+      }
+    },
+    {
+      "actor": {
+        "role": "CUSTOM",
+        "org": "A"
+      },
+      "action": "customersScreen.open",
+      "input": {
+        "renderer": "jsdom",
+        "baseTemplate": "SALES",
+        "withheldPermission": "view:customers"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "accessDenied.shownOnBothScreens",
+      "value": true
+    },
+    {
+      "observable": "protectedSubscription.mountCount",
+      "value": 0
+    },
+    {
+      "observable": "render.errorCount",
+      "value": 0
+    }
+  ],
+  "impl": {
+    "file": "components/auth/ProtectedPageSubscriptions.test.tsx",
+    "testName": "a custom role without view:users or view:customers is refused by Team and Customers before protected subscriptions mount"
+  },
+  "bugRef": {
+    "key": "SCRUM-860",
+    "failingFirst": "437b9a5c0bfad73e20da5b57afedd3fffb633bc3"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "audit",
+    "runId": "scrum860-static-review-62974400c",
+    "firstSeen": "2026-12-23"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "6d1245418becc247b59b3dcd0cb531d6ba74d75475b74c9d1746db81f480da65"
+}
