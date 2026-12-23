@@ -34,6 +34,7 @@ import {
   useGenericError,
 } from "./modules/moduleShared";
 import { useStyles } from "./modules/moduleStyles";
+import { ExpenseTotalRow, RelationAmount, WorkTaskCost } from "./VehicleRelationAmounts";
 
 const PERMISSION = {
   viewInfo: "view:vehicle_info",
@@ -631,7 +632,6 @@ function VehicleDetailContent({
 
   const galleryUrls = (vehicle.imageUrls ?? []).filter((url): url is string => Boolean(url));
   const loadingLabel = locale === "ar" ? "جاري التحميل..." : "Loading...";
-  const totalExpenses = (relations?.expenses ?? []).reduce((sum, expense) => sum + expense.amount, 0);
   const customerOptions = (customersPage?.page ?? []).map((customer) => ({
     label: `${customer.firstName} ${customer.lastName}`,
     value: customer._id,
@@ -858,7 +858,7 @@ function VehicleDetailContent({
                   <View key={expense._id} style={styles.detailRecordRow}>
                     <View style={styles.detailRowSplit}>
                       <Text style={styles.detailAmountText}>{expense.title}</Text>
-                      <Text style={styles.detailAmountText}>{money(expense.amount, locale)}</Text>
+                      <RelationAmount value={expense.amount} />
                     </View>
                     <View style={styles.detailRowSplit}>
                       <Text style={styles.recordMeta}>
@@ -874,10 +874,7 @@ function VehicleDetailContent({
                     {expense.notes ? <Text style={styles.recordMeta}>{expense.notes}</Text> : null}
                   </View>
                 ))}
-                <View style={styles.detailTotalRow}>
-                  <Text style={styles.detailAmountText}>{locale === "ar" ? "إجمالي المصاريف" : "Total expenses"}</Text>
-                  <Text style={styles.detailAmountText}>{money(totalExpenses, locale)}</Text>
-                </View>
+                <ExpenseTotalRow expenses={relations.expenses} />
               </>
             )}
           </View>
@@ -961,14 +958,15 @@ function VehicleDetailContent({
                   </View>
                   {order.tasks.map((workTask) => (
                     <Text key={workTask.id} style={styles.recordMeta}>
-                      {workTask.completed ? "✓" : "○"} {workTask.description} · {money(workTask.partsCost + workTask.laborCost, locale)}
+                      {workTask.completed ? "✓" : "○"} {workTask.description}
+                      <WorkTaskCost partsCost={workTask.partsCost} laborCost={workTask.laborCost} />
                     </Text>
                   ))}
                   <View style={styles.detailRowSplit}>
                     <Text style={styles.recordMeta}>
                       {order.tasks.length} {locale === "ar" ? "مهمة" : order.tasks.length === 1 ? "task" : "tasks"}
                     </Text>
-                    <Text style={styles.detailAmountText}>{money(order.totalCost, locale)}</Text>
+                    <RelationAmount value={order.totalCost} />
                   </View>
                 </View>
               ))
