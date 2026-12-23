@@ -74,7 +74,7 @@ plan job and the publishing job do not start, so the rest is skipped.
 - A closed or merged pull request whose head is still that commit is not
   superseded. Its swarm runs as it does today, because a merge does not wait for
   the swarm and its evidence is still wanted.
-- An error, a status other than 200, a full page, a link to another page, a
+- An error, a status other than 200, a full page, any page link, a
   malformed entry or an empty list is not "superseded". The job continues as
   today and fails if the identity is missing.
 - No record is written for the old head, so an earlier success can stay there.

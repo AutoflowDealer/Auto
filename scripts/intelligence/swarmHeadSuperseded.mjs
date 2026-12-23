@@ -46,7 +46,8 @@ async function findSuperseded({ env, fetchImpl, readFile }) {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     },
   );
-  if (response.status !== 200 || /rel="?next"?/u.test(response.headers.get("link") ?? ""))
+  // GitHub sends a Link header only when the listing has more than one page.
+  if (response.status !== 200 || response.headers.get("link") !== null)
     throw new Error("GitHub did not give the whole listing.");
   return isHeadSuperseded({
     repository,
