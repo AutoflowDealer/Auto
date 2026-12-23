@@ -28,6 +28,7 @@ describe("mergeRate", () => {
     ["GitHub's title", 'Revert "feat: one" (#3)', ""],
     ["a conventional title", "revert: feat one (#3)", ""],
     ["a conventional title with a scope", "revert(sales)!: feat one (#3)", ""],
+    ["the PR title in a merge commit", "Merge pull request #3 from owner/branch", "Revert the build file to the cloud build"],
     ["another title that names a commit of main", "fix: put it back (#3)", `This reverts commit ${"b".repeat(40)}.`],
   ])("counts a revert by %s", (_name, subject, body) => {
     const rate = mergeRate([
@@ -40,7 +41,7 @@ describe("mergeRate", () => {
   it.each([
     ["a branch that reverted its own commit", "feat: two (#4)", `This reverts commit ${"c".repeat(40)}.`],
     ["a title that only starts alike", "Reverted cheque screen keeps its filter (#4)", ""],
-    ["a title without git's or the conventional form", "Revert branch experiment (#4)", `This reverts commit ${"c".repeat(40)}.`],
+    ["a revert title whose commit never reached main", 'Revert "experiment" (#4)', `This reverts commit ${"c".repeat(40)}.`],
     ["a mention inside a sentence", "docs: incident (#4)", `The old text said: This reverts commit ${"b".repeat(40)}.`],
   ])("does not count %s", (_name, subject, body) => {
     const rate = mergeRate([
@@ -81,6 +82,7 @@ describe("readMain", () => {
     git(source, "commit", "-q", "--allow-empty", "-m", "feat: one (#1)");
     git(source, "commit", "-q", "--allow-empty", "-m", "feat: two (#2)", "-m", "the body");
     git(source, "branch", "origin/main");
+    git(source, "branch", "refs/remotes/origin/main");
     expect(() => readMain(source)).toThrow();
 
     const url = pathToFileURL(source).href;

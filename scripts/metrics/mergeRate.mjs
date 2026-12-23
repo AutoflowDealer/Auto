@@ -9,8 +9,6 @@ export const TARGET_PER_DAY = 80;
 const DAY_MS = 86_400_000;
 /** GitHub's subjects for a squash merge and for a merge commit. */
 const PR_SUBJECT = /\(#\d+\)$|^Merge pull request #\d+ from /;
-/** GitHub's revert title and the conventional one, not every title that starts with the word. */
-const REVERT_SUBJECT = /^(?:Revert "|revert(?:\([^)]*\))?!?: )/i;
 
 /** @typedef {{ sha: string, date: string, subject: string, body: string }} Commit */
 
@@ -21,8 +19,9 @@ export function readMain(cwd) {
   if (git("rev-parse", "--is-shallow-repository").trim() !== "false") {
     throw new Error("This clone has no full history, so the count would be too low. Run: git fetch --unshallow origin");
   }
-  // The full name, because a local branch can also be called origin/main.
-  const log = git("log", "refs/remotes/origin/main", "--first-parent", "--format=%H%x1f%cI%x1f%s%x1f%b%x1e");
+  // The exact ref, because a local branch can have the same name.
+  const tip = git("show-ref", "--verify", "--hash", "refs/remotes/origin/main").trim();
+  const log = git("log", tip,"--first-parent", "--format=%H%x1f%cI%x1f%s%x1f%b%x1e");
   return log.split("\x1e").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
     const [sha, date, subject, body = ""] = entry.split("\x1f");
     return { sha, date, subject, body };
@@ -31,12 +30,14 @@ export function readMain(cwd) {
 
 /**
  * A squash commit also carries the messages of its branch, and a branch can revert its own commits.
- * So git's own line counts only when the commit it names is on main.
+ * So when git's own lines name the commits, one of them must be on main. Otherwise the PR title decides;
+ * a merge commit has it at the start of the body.
  * @param {Commit} commit @param {Set<string>} mainShas
  */
-function isRevert(commit, mainShas) {
-  if (REVERT_SUBJECT.test(commit.subject)) return true;
-  return [...commit.body.matchAll(/^This reverts commit ([0-9a-f]{40})\b/gm)].some(([, sha]) => mainShas.has(sha));
+function isRevert({ subject, body }, mainShas) {
+  const named = [...body.matchAll(/^This reverts commit ([0-9a-f]{40})\b/gm)];
+  if (named.length > 0) return named.some(([, sha]) => mainShas.has(sha));
+  return /^revert\b/i.test(subject.startsWith("Merge pull request #") ? body : subject);
 }
 
 /** The last `days` complete UTC days, oldest first. @param {Commit[]} commits @param {number} days @param {Date} now */
