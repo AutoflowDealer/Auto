@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { canChangeBehaviour, hunksOf, isProductionCode, overlayPlugin, prove, withoutHunk } from "./proveRed.mjs";
+import { canChangeBehaviour, hunksOf, isProductionCode, overlayPlugin, prove, runLimited, withoutHunk } from "./proveRed.mjs";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -28,7 +28,7 @@ function fakeGit(args: string[]): string {
 
 /** Green with no substitution, and for a substituted file whose text `breaks` rejects the run goes red. */
 function fakeRun(breaks: (content: string) => boolean) {
-  return (_root: string, _tests: string[], overlayPath?: string) => {
+  return async (_root: string, _tests: string[], overlayPath?: string) => {
     if (!overlayPath) return true;
     const { content, marker } = JSON.parse(fs.readFileSync(overlayPath, "utf8"));
     fs.writeFileSync(marker, "loaded");
@@ -55,17 +55,39 @@ describe("proveRed", () => {
     expect(changes(3, "export const A = () => <p className=\"new\">{total}</p>;")).toBe(true);
   });
 
-  it("names only the hunk whose removal leaves the changed tests green", () => {
+  it("names only the hunk whose removal leaves the changed tests green", async () => {
     const root = tempRoot({ "a.ts": "start();\nconst limit = 2;\nend();\n" });
-    const report = prove({ root, base: "origin/main", git: fakeGit, run: fakeRun((content) => content.includes("limit = 1")) });
+    const report = await prove({ root, base: "origin/main", git: fakeGit, run: fakeRun((content) => content.includes("limit = 1")) });
     expect(report).toEqual(["UNPROVEN: a.ts:3 (tests stay green without this change)", "checked 2 hunk(s), 1 without proof"]);
   });
 
-  it("says nothing was loaded instead of claiming a result, and refuses to report over failing tests", () => {
+  it("says nothing was loaded instead of claiming a result, and refuses to report over failing tests", async () => {
     const root = tempRoot({ "a.ts": "start();\nconst limit = 2;\nend();\n" });
-    expect(prove({ root, base: "origin/main", git: fakeGit, run: () => true })[0]).toContain("not loaded: a.ts:2");
-    expect(() => prove({ root, base: "origin/main", git: fakeGit, run: () => false })).toThrow(/fail with the change in place/);
+    expect((await prove({ root, base: "origin/main", git: fakeGit, run: async () => true }))[0]).toContain("not loaded: a.ts:2");
+    await expect(prove({ root, base: "origin/main", git: fakeGit, run: async () => false })).rejects.toThrow(/fail with the change in place/);
   });
+
+  it("does not run a comment-only or a non-compiling hunk, and counts a time-out apart", async () => {
+    const root = tempRoot({ "a.ts": "// new\nif (on) {\n  go();\n}\n" });
+    const diff = "@@ -1 +1 @@\n-// old\n+// new\n@@ -2,0 +2 @@\n+if (on) {\n@@ -3 +3 @@\n-  stop();\n+  go();\n";
+    const git = (args: string[]) => (args.includes("-U0") ? diff : fakeGit(args));
+    const report = await prove({ root, base: "origin/main", git, run: async (_r: string, _t: string[], overlay?: string) => (overlay ? "timeout" : true) });
+    expect(report).toEqual([
+      "not loaded: a.ts:2 (the file does not compile with only this hunk put back)",
+      "checked 2 hunk(s), 1 without proof; 1 timed out (counted as proven)",
+    ]);
+  });
+
+  it("kills a looping command and its child processes at the time limit", async () => {
+    const root = tempRoot({});
+    const pidFile = path.join(root, "pid");
+    const loop = "for(;;){}";
+    const parent = `const c=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(loop)}]);require("node:fs").writeFileSync(${JSON.stringify(pidFile)},String(c.pid));${loop}`;
+    expect(await runLimited(process.execPath, ["-e", parent], {}, 3000)).toBe("timeout");
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    await expect.poll(() => { try { process.kill(pid, 0); return "alive"; } catch { return "dead"; } }).toBe("dead");
+    expect(await runLimited(process.execPath, ["-e", "process.exit(3)"], {}, 30_000)).toBe(3);
+  }, 60_000);
 
   it("serves the substituted text for that file only, and records that it was asked", () => {
     const root = tempRoot({});

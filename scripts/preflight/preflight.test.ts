@@ -226,6 +226,16 @@ describe("runPreflight", () => {
     expect(byId(h, "tests").status).toBe("PASS");
   });
 
+  it("--tests reports unproven hunks from stdout however much stderr follows, and FAILs when it could not check", async () => {
+    const stdout = "UNPROVEN: convex/deals.ts:3 (tests stay green without this change)\nchecked 1 hunk(s), 1 without proof\n";
+    const stderr = "warning: LF will be replaced by CRLF\n".repeat(40);
+    const changed: Array<[string, string]> = [["M", "convex/deals.test.ts"]];
+    const reported = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout, stderr } } }), "prove-red");
+    expect(reported).toMatchObject({ status: "PASS", detail: "checked 1 hunk(s), 1 without proof", warnings: [stdout.split("\n")[0]] });
+    const failed = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 1, stdout: "not checked: x", stderr: "" } } }), "prove-red");
+    expect(failed).toMatchObject({ status: "FAIL", detail: "not checked: x" });
+  });
+
   it("--tests with no changed test file is NOT APPLICABLE with the reason", async () => {
     const h = await run({ changed: [["M", "convex/deals.ts"]], tests: true });
     expect(byId(h, "tests").status).toBe("NOT APPLICABLE");

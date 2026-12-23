@@ -7,11 +7,10 @@
  *
  * A hunk that only changes types, comments, `className` or `style` is not checked.
  *
- * It is a report, not a gate: it exits 1 only when it could not check. A hunk that does not compile on its own turns the
- * tests red and so counts as proven; a test that reads source files from disk is not affected by the hook (reported as
- * "not loaded").
+ * It is a report, not a gate: it exits 1 only when it could not check. A hunk that does not compile on its own is not
+ * run, and a test that reads source files from disk is not affected by the hook (both reported as "not loaded").
  */
-import { spawnSync, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, setPriority, tmpdir } from "node:os";
 import path from "node:path";
@@ -21,6 +20,7 @@ import ts from "typescript";
 import { newCodeDiffArgs } from "./diffRanges.mjs";
 
 export const MAX_HUNKS = 20;
+const CONTROL_TIMEOUT_MS = 10 * 60_000;
 const CODE = /\.(?:ts|tsx|mjs|js|jsx)$/;
 const NOT_PRODUCTION = /\.test\.|\.d\.ts$|^(?:test-utils|e2e|playwright|apps|packages|docs)\/|(?:^|\/)(?:_generated|__tests__|__fixtures__)\//;
 export const isProductionCode = (file) => CODE.test(file) && !NOT_PRODUCTION.test(file);
@@ -81,16 +81,43 @@ export function overlayPlugin(overlayPath) {
   };
 }
 
-function runTests(root, tests, overlayPath) {
-  const args = ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", ...tests.map((t) => `./${t}`)];
-  const env = { ...process.env, PROVE_RED_OVERLAY: overlayPath ?? "" };
-  const r = spawnSync(process.execPath, args, { cwd: root, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (r.error || typeof r.status !== "number") throw new Error(`vitest did not finish: ${r.error?.message ?? r.signal}`);
-  return r.status === 0;
+/**
+ * Run a command with a time limit. Old code put back can loop for ever, so on time-out the whole process tree is killed
+ * (Vitest's workers are child processes).
+ * @returns {Promise<number | "timeout">} the exit status, or "timeout"
+ */
+export function runLimited(command, args, options, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const posix = process.platform !== "win32";
+    const child = spawn(command, args, { ...options, stdio: "ignore", detached: posix });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (posix) process.kill(-child.pid, "SIGKILL");
+      else spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+    }, timeoutMs);
+    child.on("error", reject);
+    child.on("exit", (status, signal) => {
+      clearTimeout(timer);
+      if (timedOut) resolve("timeout");
+      else if (typeof status === "number") resolve(status);
+      else reject(new Error(`vitest did not finish: ${signal}`));
+    });
+  });
 }
 
-/** @returns {string[]} one line per hunk that no changed test proves, then a summary line */
-export function prove({ root, base, git, run = runTests }) {
+async function runTests(root, tests, overlayPath, timeoutMs) {
+  const args = ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", ...tests.map((t) => `./${t}`)];
+  const env = { ...process.env, PROVE_RED_OVERLAY: overlayPath ?? "" };
+  const status = await runLimited(process.execPath, args, { cwd: root, env }, timeoutMs);
+  return status === "timeout" ? status : status === 0;
+}
+
+const compiles = (fileName, code) =>
+  ts.transpileModule(code, { fileName, reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.ESNext } }).diagnostics?.length === 0;
+
+/** @returns {Promise<string[]>} one line per hunk that no changed test proves, then a summary line */
+export async function prove({ root, base, git, run = runTests }) {
   const mergeBase = git(["merge-base", "HEAD", base]).trim();
   const changed = git(["diff", "--name-status", "--no-renames", "-z", mergeBase]).split("\0").filter(Boolean);
   const files = [];
@@ -102,25 +129,35 @@ export function prove({ root, base, git, run = runTests }) {
     return hunksOf(git(newCodeDiffArgs(mergeBase, file))).filter((hunk) => canChangeBehaviour(file, current, hunk)).map((hunk) => ({ file, hunk }));
   });
   if (tests.length === 0 || targets.length === 0) return [`nothing to check: ${tests.length} changed test file(s), ${targets.length} changed hunk(s)`];
-  if (!run(root, tests)) throw new Error("the changed tests fail with the change in place; make them pass first");
+  const started = Date.now();
+  if ((await run(root, tests, undefined, CONTROL_TIMEOUT_MS)) !== true) throw new Error("the changed tests fail with the change in place; make them pass first");
+  // A hunk whose old text runs far longer than the control was noticed by the tests (as mutation tools count it).
+  const timeoutMs = Math.max(60_000, 3 * (Date.now() - started));
 
   const report = [];
+  let timedOut = 0;
   const scratch = mkdtempSync(path.join(tmpdir(), "prove-red-"));
   try {
     for (const [i, { file, hunk }] of targets.slice(0, MAX_HUNKS).entries()) {
       const marker = path.join(scratch, `${i}.loaded`);
       const overlayPath = path.join(scratch, `${i}.json`);
       const content = withoutHunk(readFileSync(path.join(root, file), "utf8"), hunk);
+      if (!compiles(file, content)) {
+        report.push(`not loaded: ${file}:${hunk.start} (the file does not compile with only this hunk put back)`);
+        continue;
+      }
       writeFileSync(overlayPath, JSON.stringify({ file: path.join(root, file), content, marker }));
-      const green = run(root, tests, overlayPath);
-      if (!existsSync(marker) && green) report.push(`not loaded: ${file}:${hunk.start} (no changed test imports this file)`);
+      const green = await run(root, tests, overlayPath, timeoutMs);
+      if (green === "timeout") timedOut++;
+      else if (!existsSync(marker) && green) report.push(`not loaded: ${file}:${hunk.start} (no changed test imports this file)`);
       else if (green) report.push(`UNPROVEN: ${file}:${hunk.start} (tests stay green without this change)`);
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
   const skipped = targets.length - MAX_HUNKS;
-  const rest = skipped > 0 ? `; ${skipped} hunk(s) NOT checked (limit ${MAX_HUNKS})` : "";
+  const slow = timedOut ? `; ${timedOut} timed out (counted as proven)` : "";
+  const rest = slow + (skipped > 0 ? `; ${skipped} hunk(s) NOT checked (limit ${MAX_HUNKS})` : "");
   return [...report, `checked ${Math.min(targets.length, MAX_HUNKS)} hunk(s), ${report.length} without proof${rest}`];
 }
 
@@ -130,7 +167,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
   try {
-    for (const line of prove({ root, base: values.base, git })) console.log(line);
+    for (const line of await prove({ root, base: values.base, git })) console.log(line);
   } catch (error) {
     console.log(`not checked: ${error instanceof Error ? error.message : "unknown error"}`);
     process.exitCode = 1;

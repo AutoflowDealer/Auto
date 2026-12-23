@@ -277,7 +277,8 @@ function proveRedStep({ deps, root, cls, options, mergeBase, node }) {
   const args = ["scripts/preflight/proveRed.mjs", "--base", mergeBase];
   const r = execute(deps, { id, command: node, args, cwd: root });
   if (!r.ok) return { id, status: "FAIL", detail: r.text, fix: [`node ${args.join(" ")}`] };
-  const lines = r.text.split("\n");
+  // stdout only: git writes warnings to stderr, and the combined tail would push the findings out.
+  const lines = (r.stdout ?? "").trim().split(/\r?\n/);
   return { id, status: "PASS", detail: lines.at(-1) ?? "", fix: [], warnings: lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l)) };
 }
 
