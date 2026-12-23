@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MessagesPageClient } from "@/components/messages/MessagesPageClient";
-import { forgetUnsent } from "@/components/messages/unsentMessages";
+import { changeBox, forgetUnsent } from "@/components/messages/unsentMessages";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
@@ -133,6 +133,22 @@ test("what is new is counted for the chats shown here only, since older ones may
   unmount();
   state.answers["directMessages:listConversations"] = [chat("c1")];
   mount();
+  expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
+});
+
+test("a chat with something new is shown even when it is an older one, and the count is of what is shown", () => {
+  state.answers["directMessages:listConversations"] = [
+    ...Array.from({ length: 9 }, (_, index) => chat(`read${index}`)),
+    chat("old", { hasUnread: true }),
+  ];
+  mount();
+  const rows = within(screen.getByRole("list", { name: "Chats" })).getAllByRole("listitem");
+  expect(rows.map((row) => within(row).getByRole("link").getAttribute("href")?.split("chat=")[1])).toEqual([
+    ...Array.from({ length: 8 }, (_, index) => `read${index}`), "old",
+  ]);
+  expect(screen.getByText("1 of these chats has something new")).toBeTruthy();
+
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Last of read1" } });
   expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
 });
 
@@ -398,6 +414,11 @@ test("the browser asks before the tab closes while something written is not sent
   expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
   fireEvent.change(text, { target: { value: "" } });
   expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(true);
+
+  // A chosen car with no words yet is also something to lose.
+  const attached = { record: { kind: "vehicle", id: "v1" as Id<"vehicles"> }, name: "2021 Hyundai Tucson" } as const;
+  act(() => changeBox("me:org1", "c1", (box) => ({ ...box, draft: { body: "", attached } })));
+  expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false);
 });
 
 test("signing out forgets what was not sent", async () => {
