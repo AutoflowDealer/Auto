@@ -5,6 +5,7 @@ import type { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
+import { formatChequeFace } from "@/lib/reviewedCheque";
 
 export type SaleInvoiceCheque = FunctionReturnType<typeof api.collections.listSaleCustomerCheques>["page"][number];
 
@@ -35,7 +36,7 @@ export function DealInvoiceChequeRow({
   return (
     <li className="flex flex-wrap items-center gap-2 rounded-md border p-2">
       <span><bdi dir="ltr">{cheque.bank} #{cheque.chequeNumber}</bdi></span>
-      <bdi dir="ltr" className="tabular-nums">{formatMoneyDisplay(cheque.amount, currency, locale)}</bdi>
+      <bdi dir="ltr" className="tabular-nums">{formatChequeFace(cheque.face, locale) ?? formatMoneyDisplay(cheque.amount, currency, locale)}</bdi>
       <span>{t(held ? "DealReceiptChequeHeld" : "DealReceiptChequeDeposited")}</span>
       {saleStatus === "CANCELLED" && (
         <span className="text-muted-foreground">

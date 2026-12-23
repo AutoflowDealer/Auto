@@ -1,5 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
-import { reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
+import { isChangedSinceReview, reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -283,7 +283,8 @@ export function useDealDisbursementActions({
   async function confirmFinanceReceipt(
     expectedDisbursementMinor: number | undefined,
   ) {
-    if (!expectedDisbursementMinor) return;
+    // SCRUM-974: a window opened on two cheques names neither, so it sends nothing.
+    if (!expectedDisbursementMinor || confirmCheque?.kind === "MANY") return;
     // The bank this request is for, fixed at click time. Absent
     // for CASH; a bank receipt cannot be sent without one.
     const bankAccountId =
@@ -348,11 +349,8 @@ export function useDealDisbursementActions({
             disbursedAmountMinor: expectedDisbursementMinor,
             idempotencyKey: disbursementKey,
             // The version the dialog observed: the server refuses a
-            // confirm whose version it has since moved past. Sent ONLY
-            // above 1: the frontend deploys on merge but the Convex
-            // backend deploys by hand, and Convex rejects an undeclared
-            // argument, so a v1 confirm must look exactly like the old
-            // call. The server already refuses an omitted value at v2+.
+            // confirm whose version it has since moved past. Sent only
+            // above 1: the server already refuses an omitted value at v2+.
             ...(observedVersion > 1
               ? { expectedDisbursementVersion: observedVersion }
               : {}),
@@ -399,7 +397,7 @@ export function useDealDisbursementActions({
       const isStale = refusedCode === "FINANCE_CONFIRM_STALE_REQUEST";
       const current = confirmObservedVersionRef.current === observedVersion;
       // SCRUM-974: a cheque that moved since review closes the dialog too, so that it is reviewed again.
-      if ((isStale || refusedCode === "CHEQUE_CHANGED_SINCE_REVIEW") && current) {
+      if ((isStale || isChangedSinceReview(error)) && current) {
         confirmDisbursementKeyRef.current = null;
         // The dialog was prepared against a version that is gone:
         // reopening it observes the current one.

@@ -5,6 +5,7 @@
 import { chequeFace, type LiveChequeView } from "@/convex/utils/fcCheque";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { isConvexError } from "@/lib/errors";
+import { formatMoneyDisplay, moneyDisplayScale, type MoneyLocale } from "@/lib/moneyDisplay";
 
 export type { LiveChequeView };
 
@@ -24,9 +25,31 @@ export function reviewedNamedCheque(live: LiveChequeView | undefined, chequeId: 
   return live?.kind === "ONE" && live.id === chequeId ? reviewedOne(live) : {};
 }
 
-/** For a list row, which the viewer reads with its amount. */
-export function reviewedChequeRow(cheque: Pick<Doc<"postDatedCheques">, "status" | "amountMinor" | "currency">) {
-  return { expectedStatus: cheque.status, expectedFace: chequeFace(cheque) };
+type Face = ReturnType<typeof chequeFace>;
+type StoredCheque = Pick<Doc<"postDatedCheques">, "status" | "amountMinor" | "currency">;
+
+/** For a list row that carries its face, which the viewer reads with its amount. */
+export function reviewedFaceRow(row: { status: Doc<"postDatedCheques">["status"]; face: Face }) {
+  return { expectedStatus: row.status, expectedFace: row.face };
+}
+
+/** For a list row that carries the stored cheque. */
+export function reviewedChequeRow(cheque: StoredCheque) {
+  return reviewedFaceRow({ status: cheque.status, face: chequeFace(cheque) });
+}
+
+/**
+ * The face as a person reads it, so that what is shown is what is sent. `null` when none is recorded, or when the
+ * record names no currency to read it in; the caller then shows what it showed before.
+ */
+export function formatChequeFace(face: Face, locale: MoneyLocale): string | null {
+  if (!face?.currency) return null;
+  return formatMoneyDisplay(face.amountMinor / 10 ** moneyDisplayScale(face.currency), face.currency, locale);
+}
+
+/** `formatChequeFace` for a list row that carries the stored cheque. */
+export function formatStoredChequeFace(cheque: StoredCheque, locale: MoneyLocale): string | null {
+  return formatChequeFace(chequeFace(cheque), locale);
 }
 
 export function isChangedSinceReview(error: unknown): boolean {

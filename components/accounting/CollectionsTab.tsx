@@ -58,7 +58,7 @@ import { InstallmentCalendar } from "./collections/InstallmentCalendar";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { isConvexError } from "@/lib/errors";
-import { collectionActionErrorMessage, reviewedChequeRow, toastChequeActionError } from "./collections/collectionActionErrorMessage";
+import { collectionActionErrorMessage, formatStoredChequeFace, reviewedChequeRow, toastChequeActionError } from "./collections/collectionActionErrorMessage";
 import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
 import { MoneySurfaceErrorBoundary } from "./MoneySurfaceErrorBoundary";
 import { isClearedChequeReturnDisabled } from "@/convex/utils/postDeliveryDoorContainment";
@@ -429,7 +429,7 @@ export function CollectionsTab() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="text-right font-semibold">{formatCurrency(cheque.amount)}</TableCell>
+                      <TableCell className="text-right font-semibold">{formatStoredChequeFace(cheque, locale) ?? formatCurrency(cheque.amount)}</TableCell>
                       <TableCell className="text-right">
                         {canManage && (
                           <ChequeRowActions

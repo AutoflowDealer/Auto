@@ -86,6 +86,18 @@ describe("Collections, Cheques tab: each action sends the row that was reviewed 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   };
 
+  test("a row shows the face it sends, and the amount only when no face is recorded", async () => {
+    stubs.paginated.set("collections:listCheques", [
+      { ...row("HELD"), amount: 17000 },
+      cheque({ _id: "c2", chequeNumber: "004513", amount: 9000 }),
+    ]);
+    await openChequesTab();
+    const cells = (number: string) => screen.getByText(number).closest("tr")!.textContent;
+    expect(cells("004512")).toContain("20,000 JOD");
+    expect(cells("004512")).not.toContain("17000 JOD");
+    expect(cells("004513")).toContain("9000 JOD");
+  });
+
   test("deposit sends the row's status and face", async () => {
     const send = vi.fn().mockResolvedValue(null);
     stubs.mutations.set("collections:depositCheque", send);

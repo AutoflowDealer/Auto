@@ -91,11 +91,22 @@ describe("confirm the finance company's payment", () => {
     expect(await confirmSends({ kind: "NONE" })).toEqual([{ expectedChequeId: null }]);
   });
 
-  test("confirm names no cheque when the deal has two or the viewer is shown none", async () => {
-    expect(await confirmSends({ kind: "MANY" })).toEqual([{}]);
-    mocks.send.mockClear();
+  test("confirm names no cheque when the viewer is shown none", async () => {
     expect(await confirmSends({ kind: "HIDDEN" })).toEqual([{}]);
   });
+
+  test("confirm sends nothing from a window opened on two cheques, even after one of them is returned", async () => {
+    const d = mount({ kind: "MANY" });
+    d.open();
+    d.rerender({ live: one() });
+    await d.submit();
+    expect(d.sent()).toEqual([]);
+    d.close();
+    d.open();
+    await d.submit();
+    expect(d.sent().map(reviewedOf)).toEqual([REVIEWED]);
+  });
+
   test("what was reviewed is what is sent, though the cheque moved under the open dialog", async () => {
     const d = mount(one());
     d.open();
@@ -158,10 +169,32 @@ describe("the confirmation dialog", () => {
         t={t} onOpenChange={() => {}} onConfirm={() => {}} />,
     );
 
-  test("names the cheque", () => {
+  const shown = () => screen.getByTestId("disbursement-cheque").textContent;
+  const confirmButton = () => screen.getByRole("button", { name: "ConfirmReceipt" }) as HTMLButtonElement;
+
+  test("names the cheque by bank, number and face", () => {
     dialog(one());
-    expect(screen.getByTestId("disbursement-cheque").textContent).toContain("Arab Bank");
-    expect(screen.getByTestId("disbursement-cheque").textContent).toContain("004512");
+    expect(shown()).toContain("Arab Bank");
+    expect(shown()).toContain("004512");
+    expect(shown()).toContain("DisbursementChequeFace 12,500 JOD");
+  });
+
+  test("says that no face was recorded", () => {
+    dialog(one({ face: null }));
+    expect(shown()).toContain("DisbursementChequeFace DisbursementChequeFaceNotRecorded");
+  });
+
+  test("shows no face line to a viewer who is not shown the face", () => {
+    dialog(one({ face: "NOT_SHOWN" }));
+    expect(shown()).not.toContain("DisbursementChequeFace");
+  });
+
+  test("cannot be confirmed while it shows two cheques, and can when the viewer is shown none", () => {
+    const view = dialog({ kind: "MANY" });
+    expect(confirmButton().disabled).toBe(true);
+    view.unmount();
+    dialog({ kind: "HIDDEN" });
+    expect(confirmButton().disabled).toBe(false);
   });
 
   test("with two live cheques says to return one in Collections", () => {
@@ -223,6 +256,23 @@ describe("attest and correct from the cheque panel", () => {
     view.rerender(<Harness live={one({ id: "cheque-B" as never })} />);
     await confirm();
     expect(sentTo("applications:correctExpectedPayment").map(reviewedOf)).toEqual([REVIEWED]);
+  });
+
+  test("a correction opened on two cheques says why it cannot be sent, and stays so after one is returned", async () => {
+    const view = render(<Harness live={{ kind: "MANY" }} />);
+    openCorrect();
+    view.rerender(<Harness live={one()} />);
+    expect(screen.getByRole("dialog").textContent).toContain("FcCorrectManyCheques");
+    expect((screen.getByRole("button", { name: "Confirm" }) as HTMLButtonElement).disabled).toBe(true);
+    await confirm();
+    expect(sentTo("applications:correctExpectedPayment")).toEqual([]);
+  });
+
+  test("attest is still sent from a window on two cheques, because it names its cheque", async () => {
+    render(<Harness live={{ kind: "MANY" }} />);
+    openAttest();
+    await confirm();
+    expect(sentTo("applications:attestChequeFace")).toHaveLength(1);
   });
 
   test("a cheque that changed since review closes the dialog and says so", async () => {

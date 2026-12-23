@@ -161,7 +161,11 @@ export function FcChequePanel({
     setError(null);
   };
 
+  // A correction names no cheque, so a window opened on two of them cannot send it. Attestation names its own.
+  const blockedByTwoCheques = dialog === "correct" && reviewedLive?.kind === "MANY";
+
   const submit = async () => {
+    if (blockedByTwoCheques) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -311,6 +315,11 @@ export function FcChequePanel({
               />
             </div>
           )}
+          {blockedByTwoCheques && (
+            <p role="alert" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+              {t("FcCorrectManyCheques")}
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-sm font-medium text-destructive">
               {error}
@@ -331,7 +340,7 @@ export function FcChequePanel({
               className="h-11 sm:h-9"
               disabled={
                 submitting ||
-                (dialog === "attest" ? !attestValid : !correctValid)
+                (dialog === "attest" ? !attestValid : !correctValid || blockedByTwoCheques)
               }
               onClick={() => void submit()}
             >

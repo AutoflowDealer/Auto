@@ -19,11 +19,9 @@ import { Label } from "@/components/ui/label";
 import { ReceiptBankSelect, useReceiptBankOptions } from "@/components/accounting/ReceiptBankSelect";
 import { ClearChequeBankDialog } from "@/components/accounting/ClearChequeBankDialog";
 import { DealInvoiceChequeRow, type SaleInvoiceCheque } from "./DealInvoiceChequeRow";
+import { reviewedFaceRow } from "@/lib/reviewedCheque";
 import { DealPendingInvoiceReceipts, type PendingReceiptNotice } from "./DealPendingInvoiceReceipts";
 import { DealInvoiceChequeEntry } from "./DealInvoiceChequeEntry";
-
-/** SCRUM-974: the row as it was when the button was pressed is what the server compares. */
-const reviewedRow = (cheque: SaleInvoiceCheque) => ({ expectedStatus: cheque.status, expectedFace: cheque.face });
 
 type ReceiptMethod = "CASH" | "BANK_TRANSFER";
 type PaymentAttempt = {
@@ -256,7 +254,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
     if (!invoiceCoversCheque(cheque.amount)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await depositCheque({ orgId, chequeId: cheque.chequeId, ...reviewedRow(cheque) });
+      await depositCheque({ orgId, chequeId: cheque.chequeId, ...reviewedFaceRow(cheque) });
       setNotice(t("DealReceiptChequeDepositNotice"));
     } catch (error_) {
       showFailure(error_, "DealReceiptChequeActionFailed");
@@ -422,7 +420,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
         {body}
         <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.chequeId ?? null}
           chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""}
-          reviewed={clearTarget ? reviewedRow(clearTarget) : undefined} onClose={() => setClearTarget(null)}
+          reviewed={clearTarget ? reviewedFaceRow(clearTarget) : undefined} onClose={() => setClearTarget(null)}
           onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <output className="block text-sm">{notice}</output>}

@@ -337,6 +337,17 @@ describe("DealInvoiceReceiptsPanel under the SCRUM-724 pilot switches", () => {
   });
 });
 
+describe("DealInvoiceReceiptsPanel: the cheque row shows what it sends (SCRUM-974)", () => {
+  test("shows the recorded face, not the display amount", () => {
+    stubs.status = baseStatus(DOORS_OPEN);
+    stubs.cheques = [{ ...heldCheque, amount: 17, face: { amountMinor: 30_000, currency: "JOD" } }];
+    renderPanel();
+    const row = screen.getByText("Arab Bank #1").closest("li")!;
+    expect(row.textContent).toContain("30 JOD");
+    expect(row.textContent).not.toContain("17 JOD");
+  });
+});
+
 describe("DealInvoiceReceiptsPanel by role", () => {
   test("VIEW_FINANCE without MANAGE_FINANCE: sees the balances, no money actions and no disabled-reason notes", () => {
     stubs.permissions = new Set(["view:finance"]);
