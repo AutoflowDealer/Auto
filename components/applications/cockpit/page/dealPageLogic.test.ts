@@ -6,6 +6,7 @@ import { api } from "@/convex/_generated/api";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
 import type { DealCockpitData } from "../DealStagePresentation";
+import type { WorkflowAction } from "../DealWorkflowAction";
 
 const reads = vi.hoisted(() => ({ answer: undefined as unknown }));
 vi.mock("convex/react", () => ({
@@ -18,7 +19,7 @@ import { banksOf, useSideRead } from "../useSideRead";
 import { coveredChecks, handoverAnswer, waitingTurn, type WaitingOn } from "./dealHandoverAnswer";
 import { dealJourney } from "./dealPageJourney";
 import { dealMoneyView, dealProfit } from "./dealPageMoney";
-import { financierTurn, reasonTurn } from "./dealStepWords";
+import { financierTurn, reasonTurn, stepWords } from "./dealStepWords";
 import { useDealPageDecision, type DealDecision, type DealDecisionRead } from "./useDealPageDecision";
 
 const t = (key: string): string => (dictionaries.en as Record<string, string>)[key] ?? key;
@@ -33,9 +34,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const answered = (now: DealDecision["now"], blockers: DealDecision["blockers"] = []): DealDecisionRead => ({
+const answered = (
+  now: DealDecision["now"],
+  blockers: DealDecision["blockers"] = [],
+  mode: DealDecision["mode"] = "ACTIVE",
+): DealDecisionRead => ({
   state: "ANSWERED",
-  decision: { now, blockers, also: [] } as unknown as DealDecision,
+  decision: { mode, now, blockers, also: [] } as unknown as DealDecision,
 });
 
 describe("whether the car may leave", () => {
@@ -44,6 +49,20 @@ describe("whether the car may leave", () => {
     expect(handoverAnswer(undefined)).toEqual({ kind: "NOT_COVERED" });
     expect(handoverAnswer({ state: "ANSWERED", decision: null })).toEqual({ kind: "NOT_COVERED" });
     expect(handoverAnswer(answered({ kind: "DO", action: "SEND" }))).toEqual({ kind: "NOT_COVERED" });
+  });
+
+  test.each(["STOPPED", "UNWINDING", "FINISHED"] as const)("a %s deal is never ready", (mode) => {
+    expect(handoverAnswer(answered({ kind: "DO", action: "HAND_OVER" }, [], mode))).toEqual({ kind: "NOT_COVERED" });
+  });
+
+  test("the handover step on its own does not say that the car is ready", () => {
+    const action = { actionKey: "RegisterHandoverAction", unavailableReasonKey: "HandoverBlockedNeedsApproval" } as WorkflowAction;
+    const words = stepWords({ action, deal: financed, summary: undefined, money, stageTitle: "", t });
+    expect(words).toEqual({
+      title: "Hand the car over to the customer",
+      why: "Record the handover when the customer takes the keys.",
+      label: "Record handover",
+    });
   });
 
   test("a read that failed or has not arrived is unchecked, never ready", () => {
@@ -158,6 +177,41 @@ describe("money", () => {
     };
     const result = view(overview(undefined, { financier: { receivedMinor: null, fundedPortionMinor: null, ...summary } }));
     expect(result.state === "READY" && result.cells.find((cell) => cell.id === "financier")?.value).toEqual({ amount: "JOD 900" });
+  });
+});
+
+describe("what the finance company pays, and how final the profit is", () => {
+  const cellOf = (id: string, read: Parameters<typeof dealProfit>[1], finished = false) => {
+    const result = dealMoneyView({
+      deal: financed, overview: read, overviewFailed: false, denominationUnusable: false, finished, money, t,
+    });
+    return result.state === "READY" ? result.cells.find((cell) => cell.id === id) : undefined;
+  };
+  const financier = (state: "NONE_DIRECT_ROUTE" | "NOT_YET_RECEIVABLE", approved: number | null) =>
+    cellOf("financier", overview(undefined, {
+      approvedPurchaseAmountMinor: approved,
+      financier: { outstanding: { state }, receivedMinor: null, fundedPortionMinor: 70 },
+    }));
+
+  test("the company pays the whole approved value, not only the part it financed", () => {
+    expect(financier("NONE_DIRECT_ROUTE", 100)).toMatchObject({ value: { amount: "JOD 100" }, note: "Pays the car’s owner" });
+    expect(financier("NOT_YET_RECEIVABLE", 100)).toMatchObject({ value: { amount: "JOD 100" }, note: "The value it approved" });
+  });
+
+  test("the financed part never stands in for an approved value nobody served", () => {
+    expect(financier("NONE_DIRECT_ROUTE", null)?.value).toEqual({ word: "Pays the car’s owner" });
+    expect(financier("NOT_YET_RECEIVABLE", null)?.value).toEqual({ word: "Unknown" });
+  });
+
+  test.each([
+    ["ACCOUNTING_RESULT", undefined, true, "DealPageProfitFinal"],
+    ["ACCOUNTING_RESULT", undefined, false, "DealPageProfitEstimate"],
+    ["MANAGEMENT_ESTIMATE", "ESTIMATED_AWAITING_SETTLEMENT", true, "DealPageProfitEstimate"],
+    ["MANAGEMENT_ESTIMATE", "ACTUAL_UNPOSTABLE", true, "ProfitActualUnpostable"],
+    ["MANAGEMENT_ESTIMATE", "ACTUAL_UNPOSTABLE", false, "ProfitActualUnpostable"],
+  ])("a %s %s profit on a deal whose finished is %s says %s", (basis, classification, finished, note) => {
+    const read = overview({ available: true, amountMinor: 40, basis, classification, lines: [] });
+    expect(cellOf("profit", read, finished)?.note).toBe(t(note));
   });
 });
 

@@ -84,6 +84,10 @@ export function stepWords({ action, deal, summary, money, stageTitle, t }: Reado
   t: T;
 }>): { title: string; why: string | undefined; label: string } {
   const family = `DealPageDo_${action.actionKey}`;
+  // Its own words say that the car is ready. Only the server's answer may say that (`handoverAnswer`), never a step.
+  if (action.actionKey === "RegisterHandoverAction") {
+    return { title: t("DealPageHandoverPlainTitle"), why: t("DealPageHandoverPlainWhy"), label: t(`${family}_do`) };
+  }
   const own = isCashDeal(deal) && known(t, `${family}_cash_title`) ? `${family}_cash` : family;
   const amount = money ? stepAmount(action.actionKey, deal, summary) : null;
   const withAmount = amount !== null && amount > 0 && money ? known(t, `${family}_amount_title`) : undefined;

@@ -107,8 +107,8 @@ export function handoverAnswer(read: DealDecisionRead | undefined): HandoverAnsw
   if (!read) return { kind: "NOT_COVERED" };
   if (read.state !== "ANSWERED") return { kind: "UNCHECKED", because: read.state };
   if (!read.decision) return { kind: "NOT_COVERED" };
-  const { now, blockers } = read.decision;
-  if (now.kind === "NOT_COVERED" || now.action !== "HAND_OVER") return { kind: "NOT_COVERED" };
+  const { mode, now, blockers } = read.decision;
+  if (mode !== "ACTIVE" || now.kind === "NOT_COVERED" || now.action !== "HAND_OVER") return { kind: "NOT_COVERED" };
   if (now.kind === "UNKNOWN") return { kind: "UNKNOWN" };
   if (now.kind === "WAIT") return { kind: "STOPPED", waitingOn: now.waitingOn, stops: blockers };
   // The two halves of one answer disagree: do not call it ready.

@@ -91,9 +91,9 @@ function customerCells({ deal, money, t }: Context, summary: FinancialSummaryDat
 }
 
 function financierCell({ deal, money, t }: Context, summary: FinancialSummaryData): MoneyCell {
-  const { outstanding, receivedMinor, fundedPortionMinor } = summary.financier;
-  // What the company itself pays. The approved value also holds the customer's first payment.
-  const pays = fundedPortionMinor ?? summary.approvedPurchaseAmountMinor;
+  const { outstanding, receivedMinor } = summary.financier;
+  // The company pays the whole approved value, the first payment it was sent included. The financed part is a breakdown.
+  const approved = summary.approvedPurchaseAmountMinor;
   const label = t("DealPageFinancier");
   const cell = (value: MoneyCell["value"], note?: string): MoneyCell => ({ id: "financier", label, value, note });
   if (deal.status === "REJECTED") return cell({ word: t("DealPageFinancierRejected") }, t("DealPageNoFinancing"));
@@ -116,14 +116,11 @@ function financierCell({ deal, money, t }: Context, summary: FinancialSummaryDat
     case "ESTIMATED_PRE_RECEIVABLE":
       return cell({ amount: money(outstanding.amountMinor) }, t("DealPagePaysAfterClose"));
     case "NONE_DIRECT_ROUTE":
-      return pays === null
+      return approved === null
         ? cell({ word: t("DealPagePaysOwner") })
-        : cell({ amount: money(pays) }, t("DealPagePaysOwner"));
+        : cell({ amount: money(approved) }, t("DealPagePaysOwner"));
     case "NOT_YET_RECEIVABLE":
-      if (fundedPortionMinor !== null) return cell({ amount: money(fundedPortionMinor) }, t("DealPageHasNotPaid"));
-      if (summary.approvedPurchaseAmountMinor !== null) {
-        return cell({ amount: money(summary.approvedPurchaseAmountMinor) }, t("DealPageApprovedValue"));
-      }
+      if (approved !== null) return cell({ amount: money(approved) }, t("DealPageApprovedValue"));
       return isAwaitingApproval(deal)
         ? cell({ word: t("DealPageNotApprovedYet") }, t("DealPageWaitingAnswer"))
         : cell({ word: t("DealPageUnknown") });
@@ -191,12 +188,16 @@ function profitCell({ deal, money, t }: Context, profit: DealProfitView, finishe
       note: t("DealPageProfitUnknownWhy"),
     };
   }
-  const estimated = profit.basis === "MANAGEMENT_ESTIMATE" && profit.classification !== "ACTUAL_UNPOSTABLE";
+  const managed = profit.basis === "MANAGEMENT_ESTIMATE";
+  // No journal will ever stand behind an unpostable figure, so it is never called final.
+  const settled = managed && profit.classification === "ACTUAL_UNPOSTABLE"
+    ? "ProfitActualUnpostable"
+    : finished && !managed ? "DealPageProfitFinal" : "DealPageProfitEstimate";
   return {
     id: "profit",
     label: t(profit.amountMinor < 0 ? "DealPageLoss" : "DealPageProfit"),
     value: { amount: money(Math.abs(profit.amountMinor)) },
-    note: t(finished && !estimated ? "DealPageProfitFinal" : "DealPageProfitEstimate"),
+    note: t(settled),
   };
 }
 
