@@ -101,14 +101,35 @@ export function runLimited(command, args, options, timeoutMs) {
     const posix = process.platform !== "win32";
     const child = spawn(command, args, { ...options, stdio: "ignore", detached: posix });
     let timedOut = false;
+    const killTree = () => {
+      if (!posix) return void spawnSync(TASKKILL, ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error; // ESRCH: the group has already gone
+      }
+    };
+    // A detached group does not receive the terminal's Ctrl+C, so pass it on, then let it stop this process too.
+    const interrupted = (signal) => {
+      killTree();
+      process.kill(process.pid, signal);
+    };
+    const signals = ["SIGINT", "SIGTERM"];
+    for (const signal of signals) process.once(signal, interrupted);
     const timer = setTimeout(() => {
       timedOut = true;
-      if (posix) process.kill(-child.pid, "SIGKILL");
-      else spawnSync(TASKKILL, ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+      killTree();
     }, timeoutMs);
-    child.on("error", reject);
-    child.on("exit", (status, signal) => {
+    const finished = () => {
       clearTimeout(timer);
+      for (const signal of signals) process.off(signal, interrupted);
+    };
+    child.on("error", (error) => {
+      finished();
+      reject(error);
+    });
+    child.on("exit", (status, signal) => {
+      finished();
       if (timedOut) resolve("timeout");
       else if (typeof status === "number") resolve(status);
       else reject(new Error(`vitest did not finish: ${signal}`));
@@ -116,11 +137,37 @@ export function runLimited(command, args, options, timeoutMs) {
   });
 }
 
+const reportOf = (overlayPath) => `${overlayPath}.report.json`;
+
+/**
+ * The run must not write into the worktree: no results cache, and no snapshot is created or updated even when the
+ * caller's shell sets `UPDATE_SNAPSHOT`.
+ */
+export function vitestCommand(root, tests, overlayPath, inherited = process.env) {
+  const report = overlayPath ? ["--reporter=json", `--outputFile=${reportOf(overlayPath)}`] : [];
+  return {
+    args: ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", "--bail=1", "--no-cache", ...report, ...tests.map((t) => `./${t}`)],
+    env: { ...inherited, PROVE_RED_OVERLAY: overlayPath ?? "", UPDATE_SNAPSHOT: "none" },
+  };
+}
+
+/** @returns {boolean | "broke"} true when green; false when a test failed; "broke" when the run is red and none did */
+export function verdictOf(status, reportPath) {
+  if (status === 0) return true;
+  try {
+    return JSON.parse(readFileSync(reportPath, "utf8")).numFailedTests > 0 ? false : "broke";
+  } catch (error) {
+    if (error.code === "ENOENT") return "broke"; // the run died before writing its report
+    throw error;
+  }
+}
+
 async function runTests(root, tests, overlayPath, timeoutMs) {
-  const args = ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", "--bail=1", ...tests.map((t) => `./${t}`)];
-  const env = { ...process.env, PROVE_RED_OVERLAY: overlayPath ?? "" };
+  const { args, env } = vitestCommand(root, tests, overlayPath);
   const status = await runLimited(process.execPath, args, { cwd: root, env }, timeoutMs);
-  return status === "timeout" ? status : status === 0;
+  if (status === "timeout") return status;
+  // The control run has no substitution and no report: it is only green or not.
+  return overlayPath ? verdictOf(status, reportOf(overlayPath)) : status === 0;
 }
 
 /** @returns {Promise<string[]>} one line per hunk that no changed test proves, then a summary line */
@@ -143,6 +190,7 @@ export async function prove({ root, base, git, run = runTests }) {
 
   const report = [];
   let timedOut = 0;
+  let notRun = 0;
   const scratch = mkdtempSync(path.join(tmpdir(), "prove-red-"));
   try {
     for (const [i, { file, hunk }] of targets.slice(0, MAX_HUNKS).entries()) {
@@ -151,12 +199,14 @@ export async function prove({ root, base, git, run = runTests }) {
       const content = withoutHunk(readFileSync(path.join(root, file), "utf8"), hunk);
       if (!compiles(file, content)) {
         report.push(`not loaded: ${file}:${hunk.start} (the file does not compile with only this hunk put back)`);
+        notRun++;
         continue;
       }
       writeFileSync(overlayPath, JSON.stringify({ file: path.join(root, file), content, marker }));
       const green = await run(root, tests, overlayPath, timeoutMs);
       if (green === "timeout") timedOut++;
-      else if (!existsSync(marker) && green) report.push(`not loaded: ${file}:${hunk.start} (no changed test imports this file)`);
+      else if (!existsSync(marker) && green === true) report.push(`not loaded: ${file}:${hunk.start} (no changed test imports this file)`);
+      else if (green === "broke") report.push(`UNPROVEN: ${file}:${hunk.start} (no test failed: the run broke before a test could judge this change)`);
       else if (green) report.push(`UNPROVEN: ${file}:${hunk.start} (tests stay green without this change)`);
     }
   } finally {
@@ -164,8 +214,9 @@ export async function prove({ root, base, git, run = runTests }) {
   }
   const skipped = targets.length - MAX_HUNKS;
   const slow = timedOut ? `; ${timedOut} timed out (counted as proven)` : "";
-  const rest = slow + (skipped > 0 ? `; ${skipped} hunk(s) NOT checked (limit ${MAX_HUNKS})` : "");
-  return [...report, `checked ${Math.min(targets.length, MAX_HUNKS)} hunk(s), ${report.length} without proof${rest}`];
+  const listed = notRun ? `; ${notRun} not run (listed above)` : "";
+  const rest = listed + slow + (skipped > 0 ? `; ${skipped} hunk(s) NOT checked (limit ${MAX_HUNKS})` : "");
+  return [...report, `checked ${Math.min(targets.length, MAX_HUNKS) - notRun} hunk(s), ${report.length - notRun} without proof${rest}`];
 }
 
 if (isRunDirectly(import.meta.url)) {

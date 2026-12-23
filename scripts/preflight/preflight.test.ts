@@ -236,6 +236,14 @@ describe("runPreflight", () => {
     expect(failed).toMatchObject({ status: "FAIL", detail: "not checked: x" });
   });
 
+  it("never calls a prove-red run that checked nothing a PASS", async () => {
+    const changed: Array<[string, string]> = [["M", "convex/deals.ts"], ["A", "convex/deals.test.ts"]];
+    const step = async (stdout: string) => byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout } } }), "prove-red");
+    expect((await step("")).status).toBe("FAIL");
+    const nothing = "nothing to check: 1 changed test file(s), 0 changed hunk(s)";
+    expect(await step(nothing)).toMatchObject({ status: "NOT APPLICABLE", detail: nothing });
+  });
+
   it("--tests with no changed test file is NOT APPLICABLE with the reason", async () => {
     const h = await run({ changed: [["M", "convex/deals.ts"]], tests: true });
     expect(byId(h, "tests").status).toBe("NOT APPLICABLE");

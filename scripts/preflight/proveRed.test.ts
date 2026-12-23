@@ -3,8 +3,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { canChangeBehaviour, hunksOf, isProductionCode, overlayPlugin, prove, runLimited, withoutHunk } from "./proveRed.mjs";
+import { canChangeBehaviour, hunksOf, isProductionCode, overlayPlugin, prove, runLimited, verdictOf, vitestCommand, withoutHunk } from "./proveRed.mjs";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -76,7 +78,7 @@ describe("proveRed", () => {
     const report = await prove({ root, base: "origin/main", git, run: async (_r: string, _t: string[], overlay?: string) => (overlay ? "timeout" : true) });
     expect(report).toEqual([
       "not loaded: a.ts:2 (the file does not compile with only this hunk put back)",
-      "checked 2 hunk(s), 1 without proof; 1 timed out (counted as proven)",
+      "checked 1 hunk(s), 0 without proof; 1 not run (listed above); 1 timed out (counted as proven)",
     ]);
   });
 
@@ -89,6 +91,46 @@ describe("proveRed", () => {
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
     await expect.poll(() => { try { process.kill(pid, 0); return "alive"; } catch { return "dead"; } }).toBe("dead");
     expect(await runLimited(process.execPath, ["-e", "process.exit(3)"], {}, 30_000)).toBe(3);
+  }, 60_000);
+
+  it("never lets a run update snapshots or write a results cache into the worktree", () => {
+    const { args, env } = vitestCommand("/r", ["a.test.ts"], "/s/0.json", { ...process.env, UPDATE_SNAPSHOT: "all" });
+    expect(env.UPDATE_SNAPSHOT).toBe("none");
+    expect(args).toContain("--no-cache");
+  });
+
+  it("counts a red run as proof only when a test failed", async () => {
+    const root = tempRoot({ "a.ts": "start();\nconst limit = 2;\nend();\n", "failed.json": '{"numFailedTests":1}', "broke.json": '{"numFailedTests":0}' });
+    expect(verdictOf(0, path.join(root, "none.json"))).toBe(true);
+    expect(verdictOf(1, path.join(root, "failed.json"))).toBe(false);
+    expect(verdictOf(1, path.join(root, "broke.json"))).toBe("broke");
+    expect(verdictOf(1, path.join(root, "none.json"))).toBe("broke");
+    const report = await prove({ root, base: "origin/main", git: fakeGit, run: async (_r: string, _t: string[], overlay?: string) => (overlay ? "broke" : true) });
+    expect(report[0]).toBe("UNPROVEN: a.ts:2 (no test failed: the run broke before a test could judge this change)");
+  });
+
+  it("kills the command's processes when the run is interrupted", async () => {
+    const root = tempRoot({});
+    const pidFile = path.join(root, "pid");
+    const loop = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)},String(process.pid));for(;;){}`;
+    const script = path.join(root, "interrupted.mjs");
+    const moduleUrl = pathToFileURL(path.resolve("scripts/preflight/proveRed.mjs")).href;
+    fs.writeFileSync(script, [
+      `import fs from "node:fs";`,
+      `import { runLimited } from ${JSON.stringify(moduleUrl)};`,
+      `setInterval(() => { if (fs.existsSync(${JSON.stringify(pidFile)})) process.emit("SIGINT", "SIGINT"); }, 200);`,
+      `console.log(await runLimited(process.execPath, ["-e", ${JSON.stringify(loop)}], {}, 8000));`,
+      `process.exit(0);`,
+    ].join("\n"));
+    let output: string;
+    try {
+      output = execFileSync(process.execPath, [script], { encoding: "utf8", stdio: "pipe", timeout: 40_000 });
+    } catch (error) {
+      output = String((error as { stdout?: string }).stdout ?? "");
+    }
+    expect(output).not.toContain("timeout");
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    await expect.poll(() => { try { process.kill(pid, 0); return "alive"; } catch { return "dead"; } }).toBe("dead");
   }, 60_000);
 
   it("serves the substituted text for that file only, and records that it was asked", () => {

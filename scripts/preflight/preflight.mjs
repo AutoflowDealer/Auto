@@ -275,7 +275,10 @@ function proveRedStep({ deps, root, cls, options, mergeBase, node }) {
   // stdout first, pass or fail: git writes warnings to stderr, and the combined tail would push the findings or the reason out.
   if (!r.ok) return { id, status: "FAIL", detail: r.stdout?.trim() || r.text, fix: [`node ${args.join(" ")}`] };
   const lines = (r.stdout ?? "").trim().split(/\r?\n/);
-  return { id, status: "PASS", detail: lines.at(-1) ?? "", fix: [], warnings: lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l)) };
+  const summary = lines.at(-1);
+  if (!summary) return { id, status: "FAIL", detail: "no report was printed", fix: [`node ${args.join(" ")}`] };
+  if (summary.startsWith("nothing to check:")) return notApplicable(id, summary);
+  return { id, status: "PASS", detail: summary, fix: [], warnings: lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l)) };
 }
 
 const STEPS = [
