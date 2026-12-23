@@ -5,7 +5,6 @@ import { mayReadFinanceEconomics } from "../../utils/financeApplicationProjectio
 import { throwAppError } from "../../utils/errors";
 import { type DepositTreatment } from "../../utils/depositHelpers";
 import { type DepositMethod } from "../../utils/depositRecording";
-import { assertQuoteEconomicsMatchFrozen } from "../../utils/quoteEconomicsAnchor";
 import {
   assertActorMayCompleteConsignedSale,
   completeSale,
@@ -18,23 +17,17 @@ import {
 import {
   resolveFinancedSalePlan,
   financedSaleRecognitionDate,
-  closingRefusalError,
 } from "../../utils/financedSaleRecognition";
 import {
   DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED,
   refuseDepositOtherTreatment,
 } from "../../utils/depositOtherContainment";
-import { redactClosingReason } from "../../../lib/closingReadinessReasonCodes";
-import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import { isCashCompletion } from "../../utils/cashCompletionTerms";
 import { assertCashMovementPeriodOpen, cashSaleRecognitionDate } from "../../utils/cashSaleRecognition";
 import { manualPayerOf } from "../../utils/manualFinancePayer";
-import { closeWorkflowRefusals } from "./closeRefusals";
+import { closeDealRefusals, closeWorkflowRefusals } from "./closeRefusals";
 import { throwFirstRefusal } from "./refusals";
 import { QuoteMode } from "./quoteIntake";
-import { assertRequiredApplicationDocumentsComplete } from "./statusRefusals";
-import { closingReadinessInputsOrRefusal } from "./closingReadiness";
-import { settlementPayerForApplication } from "./settlementRouting";
 import { recordFinancedClosing } from "./finalizationPosting";
 import { type TenantAuthContext } from "../../utils/tenancy";
 
@@ -115,108 +108,9 @@ export async function executeFinalizeDeal(
     return app.finalizedSaleId;
   await throwFirstRefusal(closeWorkflowRefusals(ctx, app));
 
-  // The last step in the ordering Codex traced, and the one that creates
-  // a SALE. A deal whose denomination cannot be established must not be
-  // turned into money here either — otherwise every guard upstream is
-  // just a longer road to the same wrong figure.
-  //
-  // The same derivation the deal screen's readiness query uses, so the two
-  // cannot disagree about the denomination: an unsupported one, or a pin
-  // that has drifted from the org's current currency, is refused here,
-  // before the sale exists (SCRUM-241).
-  const inputs = await closingReadinessInputsOrRefusal(
-    ctx,
-    app,
-    "finalizing this deal",
-  );
-  if (!inputs.ok)
-    throw closingRefusalError(
-      redactClosingReason(inputs.refusal, mayReadMoney, "WITHHELD_UNAVAILABLE"),
-    );
-  const readinessInputs = inputs.inputs;
-
-  // On a consigned car financed by an external company, the route decides
-  // opposite balance sheets from the same sale — a payable to the supplier
-  // for his whole entitlement, or a claim on him for the margin. An absent
-  // route reads as THROUGH_DEALERSHIP, which is the right reading for
-  // history but a dangerous default for a NEW deal: forgetting to choose
-  // posts one of the two silently.
-  //
-  // Scoped to the population where the question is both meaningful and
-  // new — consigned vehicle, external financier. Dealer-owned stock has no
-  // supplier, and a deal with no finance company cannot take the direct
-  // route at all. Nothing already CLOSED is touched, so no history is
-  // restated; an in-flight deal is asked the question once.
-  //
-  // "External financier" is the quote MODE, not `companyId`. A
-  // MANUAL_FINANCE_COMPANY deal structurally cannot carry a `companyId`
-  // (`convex/quotes.ts` rejects one on every mode but CONFIGURED), so
-  // gating on it meant an ordinary "other finance option" deal was never
-  // asked the question and defaulted through the dealership — booking a
-  // customer receivable and a supplier payable on a deal where the
-  // financier paid the supplier directly.
-  //
-  // LEASE is asked too, even though it cannot answer DIRECT: being unable
-  // to record the right answer is not a reason to silently post the wrong
-  // one, and the refusal names why.
-  {
-    const vehicle = await ctx.db.get(app.vehicleId);
-    const payer = await settlementPayerForApplication(ctx, app);
-    if (
-      vehicle &&
-      isConsignedAgentSale(vehicle) &&
-      payer.external &&
-      app.supplierSettlementRoute === undefined
-    ) {
-      throw new ConvexError(
-        `This car belongs to ${vehicle.sourcedFromName ?? "the supplier"} and the deal is financed, so who the finance company pays decides whether the dealership owes him his entitlement or holds a claim on him for its margin. Record the settlement route before finalizing.`,
-      );
-    }
-
-    // On the direct route the approved amount IS the settlement, so it is
-    // not optional here.
-    //
-    // `assertDealerEconomicsReady` lets a deal with no recorded
-    // quotation through untouched, which is right for a legacy deal
-    // settling through the dealership and wrong for this one: the direct
-    // route is only ever reachable with an external financier paying the
-    // supplier (`setSupplierSettlementRoute` refuses otherwise), and the
-    // amount they pay him is the approval. Without it `completeSale` would
-    // fall back to the sale price and open a supplier debt for money that
-    // never reached him — the exact defect this redesign closes, reached
-    // through a legacy door. A guard whose evidence is missing refuses.
-    if (
-      app.supplierSettlementRoute === "DIRECT_TO_SUPPLIER" &&
-      app.approvedDealerPurchaseAmountMinor === undefined
-    ) {
-      throw new ConvexError(
-        `On this deal the finance company pays ${vehicle?.sourcedFromName ?? "the supplier"} directly, so what it approved is the amount he actually receives — and the dealership's claim on him is measured from it. That approved purchase amount is not recorded on this deal. Record it before finalizing.`,
-      );
-    }
-  }
-
-  const quote = await ctx.db.get(app.quoteId);
-  if (!quote || quote.orgId !== args.orgId)
-    throw new ConvexError("Quote not found");
-  if (
-    quote.customerId !== app.customerId ||
-    quote.vehicleId !== app.vehicleId
-  ) {
-    throw new ConvexError(
-      "Application quote does not match the application customer and vehicle.",
-    );
-  }
-  if (quote.companyId && quote.companyId !== app.companyId) {
-    throw new ConvexError(
-      "Application finance company does not match the quote.",
-    );
-  }
-  // SCRUM-528. The sale below is built from the quote's economics, so they must still agree
-  // with the pricing frozen on this application (before any write).
+  const { readinessInputs, quote } = await throwFirstRefusal(closeDealRefusals(ctx, { app, mayReadMoney }));
   const quoteMode: QuoteMode | undefined =
     app.quoteModeAtSubmission ?? quote.mode;
-  assertQuoteEconomicsMatchFrozen(app, quote, quoteMode);
-  await assertRequiredApplicationDocumentsComplete(ctx, app, quote);
 
   // SCRUM-195 M3, DOOR 4. COMPLETION-TIME OWNERSHIP IS NOT REDUNDANT
   // HERE, AND IT IS NOT THIS FUNCTION'S TO IMPLEMENT.
