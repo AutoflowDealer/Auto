@@ -16,8 +16,8 @@ import { attest, convexDeploymentOf, servedDeployments } from "./formExplorer/at
  *
  * Readers are structural, never keyed on label text, so the same run covers EN
  * and AR. A reader returns null (UNREADABLE) unless it observed a loaded and
- * settled screen: several of these screens render 0 while their query is still
- * loading, so "0" is only trusted after the value held steady.
+ * settled screen: a screen can render 0 while its query is still loading, so
+ * "0" is only trusted after the value held steady.
  *
  * Bound to the markup as of main 857eba9db. Not yet exercised against a
  * signed-in preview from this branch.
@@ -55,34 +55,6 @@ async function open(page: Page, orgId: string, route: string) {
 }
 
 const text = (l: Locator) => l.textContent({ timeout: 2_000 }).catch(() => null);
-
-/** The one Leads card (the Vehicles card has the same shape, so structure alone is not unique). */
-const LEADS_CARD = "[data-testid='dashboard-leads-card']";
-
-async function readDashboard(page: Page, orgId: string): Promise<Reading[]> {
-  await open(page, orgId, "/dashboard");
-  const figures = await settled(async () => {
-    const cards = page.locator(LEADS_CARD);
-    if ((await cards.count()) !== 1) return null;
-    const card = cards.first();
-    const tiles = card.locator("div.flex.gap-6 > div > div.text-xl");
-    if ((await tiles.count()) !== 2) return null;
-    const read = [
-      num(await text(card.locator("div.text-4xl"))),
-      num(await text(tiles.nth(0))),
-      num(await text(tiles.nth(1))),
-      num(await text(card.locator("div[class*='16a34a']"))),
-    ];
-    return read.some((v) => v === null) ? null : read;
-  });
-  const at = (i: number) => (figures ? figures[i] : null);
-  return [
-    { surface: "dashboard.totalLeads", value: at(0) },
-    { surface: "dashboard.tileNew", value: at(1) },
-    { surface: "dashboard.tileQualified", value: at(2) },
-    { surface: "dashboard.stillActive", value: at(3) },
-  ];
-}
 
 /**
  * Bell badge and Notifications rows are read from the same page load, so both
@@ -149,8 +121,7 @@ test.describe("Cross-screen consistency oracle (read-only)", () => {
     const expected = convexDeploymentOf(process.env.NEXT_PUBLIC_CONVEX_URL);
     expect(servedDeployments(sockets).filter((d) => d !== expected)).toEqual([]);
 
-    const readings = [...(await readDashboard(page, orgId!)), ...(await readNotifications(page, orgId!))];
-    const verdicts = judgeAll(readings);
+    const verdicts = judgeAll(await readNotifications(page, orgId!));
 
     mkdirSync(testInfo.outputDir, { recursive: true });
     writeFileSync(

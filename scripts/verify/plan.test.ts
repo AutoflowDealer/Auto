@@ -20,7 +20,8 @@ const routes = (result: ReturnType<typeof plan>) => [...new Set(result.cells.map
 
 describe("verify plan", () => {
   test("a change inside one screen's sources selects that screen in every role, language and viewport", () => {
-    const result = plan("components/accounting/CostAccessNote.tsx");
+    // A file only one screen imports: `CostAccessNote` is also on the Reports screen.
+    const result = plan("components/accounting/FixedAssetsTab.tsx");
     expect(result.scope).toBe("SELECTED");
     expect(routes(result)).toEqual(["/[orgId]/accounting"]);
     expect(result.cells).toHaveLength(6 * 2 * 2);
