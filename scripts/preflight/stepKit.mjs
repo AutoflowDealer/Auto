@@ -50,7 +50,7 @@ export function combinedTail(o) {
 /**
  * Run one command; map every outcome to PASS/FAIL. A spawn error or a missing exit status is "cannot run", a FAIL.
  * @param {KitDeps} deps @param {RunSpec} spec
- * @returns {{ ok: boolean, cannotRun: boolean, status: number | null, text: string }}
+ * @returns {{ ok: boolean, cannotRun: boolean, status: number | null, text: string, stdout?: string }}
  */
 export function execute(deps, spec) {
   const outcome = deps.run(spec);
@@ -58,7 +58,7 @@ export function execute(deps, spec) {
     const why = outcome.error?.message ?? "no exit status (killed by a signal?)";
     return { ok: false, cannotRun: true, status: null, text: `cannot run \`${spec.command} ${spec.args.join(" ")}\`: ${why}` };
   }
-  return { ok: outcome.status === 0, cannotRun: false, status: outcome.status, text: combinedTail(outcome) };
+  return { ok: outcome.status === 0, cannotRun: false, status: outcome.status, text: combinedTail(outcome), stdout: outcome.stdout ?? "" };
 }
 
 /** @param {KitDeps} deps @param {string} root @param {string[]} rels */
