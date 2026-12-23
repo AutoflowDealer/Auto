@@ -38,6 +38,7 @@ import { manualJournalScreenEn, manualJournalScreenAr } from "./domains/manualJo
 import { cashBalanceApprovalErrorsEn, cashBalanceApprovalErrorsAr } from "./domains/cashBalanceApprovalErrors";
 import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance";
 import { adsEn, adsAr } from "./domains/ads";
+import { tasksEn, tasksAr } from "./domains/tasks";
 
 export type Locale = "en" | "ar";
 
@@ -82,6 +83,7 @@ const en = {
   ...cashBalanceApprovalErrorsEn,
   ...cashDealBalanceEn,
   ...adsEn,
+  ...tasksEn,
 };
 
 /**
@@ -145,6 +147,7 @@ const ar: Record<keyof typeof en, string> = {
   ...cashBalanceApprovalErrorsAr,
   ...cashDealBalanceAr,
   ...adsAr,
+  ...tasksAr,
 };
 
 export const dictionaries = {

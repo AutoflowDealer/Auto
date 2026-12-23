@@ -75,6 +75,7 @@
     "playwright/role-audit/readiness.ts",
     "playwright/role-audit/scroll.ts",
     "playwright/role-audit/roles.spec.ts",
+    "playwright/role-audit/cell.ts",
     "playwright/tests/audit-role-access.spec.ts"
   ]
 }

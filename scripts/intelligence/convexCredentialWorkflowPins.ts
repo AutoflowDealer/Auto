@@ -110,7 +110,10 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // permissions are unchanged.
     // Previous pin d3fdaa32ecd1da4412a636bf8d0a2b36636fafb13ff96ed0aaa41a947e4bad8d.
     // Previous pin d8fdcec7304c4c8e92da8251f220bd57914b78064148445dcd42dd9c1834cae6 (verify's if was conditional).
-    "c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1",
+    // SCRUM-1178: the role jobs seed the explorer's cash and financed deals on their own local
+    // backend (same step and env) and the audit opens them. No new secret, trigger, grant or checkout.
+    // Previous pin c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1.
+    "dc5adc275d7ce07641f776c394325b62bbb5771cece2cf6ea67aa3d5a0f1a11e",
   "hunt-preview.yml":
     "cd526cad1f393adedc440a324e436b67e18804a7846df626f37c27b91f02f0ee",
   "prune-convex-previews.yml":

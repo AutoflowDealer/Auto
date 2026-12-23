@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { dateInputToUtcMs, todayDateInput } from "@/lib/dateInput";
+import { formatChequeFace, type LiveChequeView } from "@/lib/reviewedCheque";
+import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
   Dialog,
   DialogContent,
@@ -78,6 +80,8 @@ type DisbursementConfirmationDialogProps = {
     /** The deal's finance-company receivable is missing, so the eligible currency is unknown. */
     receivableMissing?: boolean;
   };
+  /** SCRUM-520/974, DEALERSHIP mode: the cheque being confirmed, as it was when the dialog opened. */
+  cheque?: LiveChequeView;
   t: (key: string) => string;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -95,10 +99,12 @@ export function DisbursementConfirmationDialog({
   defaultAmountMajor,
   withTrigger = true,
   bank,
+  cheque,
   t,
   onOpenChange,
   onConfirm,
 }: Readonly<DisbursementConfirmationDialogProps>) {
+  const { locale } = useLanguage();
   const [amount, setAmount] = useState("");
   const [reference, setReference] = useState("");
   const [paidOn, setPaidOn] = useState("");
@@ -223,6 +229,22 @@ export function DisbursementConfirmationDialog({
                 </dl>
               )}
             </div>
+            {cheque?.kind === "ONE" && (
+              <p className="text-sm" data-testid="disbursement-cheque">
+                {t("DisbursementCheque")} <bdi>{cheque.bank}</bdi> <bdi dir="ltr">#{cheque.chequeNumber}</bdi>
+                {cheque.face !== "NOT_SHOWN" && (
+                  <span className="block">
+                    {t("DisbursementChequeFace")}{" "}
+                    <bdi>{formatChequeFace(cheque.face, locale) ?? t("DisbursementChequeFaceNotRecorded")}</bdi>
+                  </span>
+                )}
+              </p>
+            )}
+            {cheque?.kind === "MANY" && (
+              <p className="text-sm text-amber-700 dark:text-amber-300" data-testid="disbursement-cheque">
+                {t("DisbursementManyCheques")}
+              </p>
+            )}
             {needsBank && (
               <div className="space-y-1.5">
                 <Select
@@ -357,6 +379,7 @@ export function DisbursementConfirmationDialog({
             disabled={
               submitting ||
               (!isReceipt && !(Number(amount) > 0)) ||
+              (isReceipt && cheque?.kind === "MANY") ||
               (needsBank && (noEligibleBank || bankListUnavailable || bank.value === ""))
             }
             variant={isReceipt ? "default" : "outline"}
