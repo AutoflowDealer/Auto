@@ -338,6 +338,12 @@ describe("vehicle facts", () => {
     expect(row.sentenceKeys).toContain("specs");
     expect(row.replyText?.includes("passed inspection")).toBe(passed);
     expect(row.vehicleFacts?.inspectionPassed).toBe(passed);
+    // Built from the stored row: the details sentence must state exactly what was kept.
+    const stored = row.vehicleFacts;
+    const clause = stored?.inspectionPassed ? ", and it has passed inspection" : "";
+    expect(row.replyText).toContain(
+      `Its details: ${stored?.mileage?.toLocaleString("en-US")} km, ${stored?.color}, ${stored?.transmission} transmission${clause}.`
+    );
   });
 
   const SEEDED_FACTS = { status: "AVAILABLE", mileage: 1200, color: "Black", transmission: "Automatic", inspectionPassed: false };
