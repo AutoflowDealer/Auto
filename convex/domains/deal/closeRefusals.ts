@@ -9,7 +9,7 @@
  */
 import { ConvexError, type Value } from "convex/values";
 import { type QueryCtx } from "../../_generated/server";
-import { type Doc } from "../../_generated/dataModel";
+import { type Doc, type Id } from "../../_generated/dataModel";
 import {
   closingReadinessRefusalOf,
   redactClosingReason,
@@ -17,7 +17,9 @@ import {
 } from "../../../lib/closingReadinessReasonCodes";
 import { isCashCompletion } from "../../utils/cashCompletionTerms";
 import { assertCashMovementPeriodOpen, cashSaleRecognitionDate } from "../../utils/cashSaleRecognition";
+import { applicationCashTerms } from "../../utils/cashBalanceApproval";
 import { assertOperatedDealMode } from "../../utils/dealModes";
+import { allocatedDepositForVehicle } from "../../utils/depositAllocation";
 import { assertNoPendingDepositRequest } from "../../utils/depositRequestGuards";
 import { throwAppError } from "../../utils/errors";
 import { liveChequesForApplication } from "../../utils/fcCheque";
@@ -29,7 +31,11 @@ import {
   resolveFinancedSalePlan,
 } from "../../utils/financedSaleRecognition";
 import { isForwardPlan } from "../../utils/financedSalePostingPlan";
+import { toMinorUnits } from "../../utils/money";
+import { getOrgCurrency } from "../../accounting/workflowHooks";
+import { PERMISSIONS, isSystemOwnerRole } from "../../utils/permissions";
 import { assertQuoteEconomicsMatchFrozen } from "../../utils/quoteEconomicsAnchor";
+import { assertActorMayCompleteConsignedSale, UNAPPLIED_DEPOSIT_MESSAGE } from "../../utils/saleCompletion";
 import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import { closingReadinessInputsOrRefusal } from "./closingReadiness";
 import { type QuoteMode } from "./quoteIntake";
@@ -379,6 +385,64 @@ export async function* closePlanRefusals(
 
   if (forward || closedPeriod || "error" in dated) return null;
   return { financedSalePlan, cashSale, saleDate: dated.value };
+}
+
+/** Whether the command's door lets this person close this deal: the permission, and cost access on a sourced car. */
+export async function mayCloseDeal(
+  ctx: QueryCtx,
+  { app, role, userId }: { app: Doc<"financeApplications">; role: Doc<"roles">; userId: Id<"users"> },
+): Promise<boolean> {
+  if (!isSystemOwnerRole(role) && !role.permissions.includes(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT)) return false;
+  const refused = await refusalError(() =>
+    assertActorMayCompleteConsignedSale(ctx, { orgId: app.orgId, actorId: userId, vehicleIds: [app.vehicleId] }),
+  );
+  return refused === null;
+}
+
+export type CloseBlocker = { code: CloseRefusalCode | "DEPOSIT_TREATMENT_REQUIRED"; error: ConvexError<Value> };
+
+/** Every entry of one list, and what it hands back. */
+async function readAll<Facts>(refusals: AsyncGenerator<CloseRefusal, Facts>) {
+  const entries: CloseRefusal[] = [];
+  let step = await refusals.next();
+  for (; !step.done; step = await refusals.next()) entries.push(step.value);
+  return { entries, facts: step.value };
+}
+
+/**
+ * With no treatment stated, `completeSale` asks for one when a cash deal holds more deposit on the car than it bills.
+ * `null`: cash terms that cannot be worked out for another reason, so nothing can be said.
+ */
+async function treatmentBlockers(
+  ctx: QueryCtx,
+  app: Doc<"financeApplications">,
+  quote: Doc<"quotes">,
+): Promise<CloseBlocker[] | null> {
+  if ((await applicationCashTerms(ctx, app)).kind !== "UNDECIDABLE") return [];
+  const currency = await getOrgCurrency(ctx, app.orgId);
+  const held = await allocatedDepositForVehicle(ctx, { quoteId: quote._id, vehicleId: app.vehicleId, currency });
+  if (held.kind === "NOT_ALLOCATED" || held.allocatedMinor <= toMinorUnits(quote.vehiclePrice, currency)) return null;
+  return [{ code: "DEPOSIT_TREATMENT_REQUIRED", error: new ConvexError(UNAPPLIED_DEPOSIT_MESSAGE) }];
+}
+
+/**
+ * What the close would refuse for this deal, as the page asks it: no deposit treatment stated. The lists run in the
+ * command's order, each only when the one before it is clear. `[]` means only `completeSale` is left to refuse;
+ * `null` means it cannot be said. Evidence that cannot be read is thrown.
+ */
+export async function closeBlockers(
+  ctx: QueryCtx,
+  { app, mayReadMoney, now }: { app: Doc<"financeApplications">; mayReadMoney: boolean; now: number },
+): Promise<CloseBlocker[] | null> {
+  const workflow = await readAll(closeWorkflowRefusals(ctx, app));
+  if (workflow.entries.length > 0) return workflow.entries;
+  const deal = await readAll(closeDealRefusals(ctx, { app, mayReadMoney }));
+  if (!deal.facts || deal.entries.length > 0) return deal.entries;
+  const plan = await readAll(
+    closePlanRefusals(ctx, { app, facts: deal.facts, depositTreatment: undefined, mayReadMoney, now }),
+  );
+  if (!plan.facts || plan.entries.length > 0) return plan.entries;
+  return plan.facts.cashSale ? await treatmentBlockers(ctx, app, deal.facts.quote) : [];
 }
 
 /** Whether the deal's own workflow allows the close. */

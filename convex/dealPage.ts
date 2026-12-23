@@ -1,21 +1,26 @@
 /**
  * What the deal page should offer next, decided on the server (SCRUM-1206,
- * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval, the required papers and
- * the handover are answered so far; every other situation is `NOT_COVERED` and the current page still answers for it.
+ * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval, the required papers,
+ * the handover and the close are answered so far; every other situation is `NOT_COVERED` and the current page still
+ * answers for it.
  *
- * Read only, and it returns codes and states: no amount, name, reference or free text.
+ * Read only. It returns codes and states, and for the close the text the command itself would show this person.
  */
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  closeBlockers,
   handoverFitnessRefusals,
   handoverMoneyRefusals,
   isBeforeApproval,
+  mayCloseDeal,
+  offersPapers,
   otherAction,
   papersStepAnswer,
   readCockpitWorkflow,
   statusStepAnswer,
+  type CloseBlocker,
   type HandoverRefusalCode,
   type StatusViewer,
 } from "./domains/deal";
@@ -23,6 +28,7 @@ import { applicationCashTerms, approvalVerdict } from "./utils/cashBalanceApprov
 import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
 import { pendingDepositRequestsForQuote } from "./utils/depositRequestGuards";
+import { mayReadFinanceEconomics } from "./utils/financeApplicationProjection";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
 import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
@@ -50,8 +56,13 @@ const blocker = v.union(
 );
 const action = v.union(
   v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"),
-  v.literal("COMPLETE_PAPERS"),
+  v.literal("COMPLETE_PAPERS"), v.literal("CLOSE"),
 );
+const closeBlocker = v.object({
+  code: v.string(),
+  message: v.string(),
+  params: v.optional(v.record(v.string(), v.union(v.string(), v.number()))),
+});
 /** One shape per kind, so that an impossible combination does not type-check. */
 const nowValidator = v.union(
   /** `waitingOn` here: the finance company decides, and this person may record its answer. */
@@ -65,9 +76,12 @@ const decisionValidator = v.object({
   mode,
   journey: v.array(v.object({ step: journeyStep, state: stepState })),
   now: nowValidator,
+  /** The blockers as codes, for every step but the close. */
   blockers: v.array(blocker),
   /** Other actions this person can take now. */
   also: v.array(otherAction),
+  /** The close's blockers, answered for the close only: the command's own text, redacted for this person. */
+  closeBlockers: v.optional(v.array(closeBlocker)),
 });
 
 type Now = typeof nowValidator.type;
@@ -197,6 +211,47 @@ async function cashTermsUnanswered(ctx: QueryCtx, app: Doc<"financeApplications"
   return (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE";
 }
 
+/** A blocker's code and the text the command would show this person, redacted as the command redacts it. */
+function shownBlocker({ code, error }: CloseBlocker): typeof closeBlocker.type {
+  const data = error.data;
+  if (typeof data === "string") return { code, message: data };
+  const { message, params } = data as { message: string; params?: typeof closeBlocker.type.params };
+  return params === undefined ? { code, message } : { code, message, params };
+}
+
+/** Whom the first thing stopping the close waits on, and since when. */
+async function closeWaitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: CloseBlocker["code"]) {
+  if (code === "DEPOSIT_REQUEST_WAITING") return await waitingForOrDefault(ctx, app, code);
+  const waitingOn = code === "DOCUMENTS_OUTSTANDING" ? "CUSTOMER" as const : "ACCOUNTING" as const;
+  return { waitingOn, since: null };
+}
+
+async function closeAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, { role, user }: StatusViewer["actor"]) {
+  const step = { action: "CLOSE" as const };
+  const answer = (now: Now, shownBlockers: (typeof closeBlocker.type)[] = []) =>
+    ({ now, blockers: [], closeBlockers: shownBlockers });
+  try {
+    // As at handover: someone who may not close gets one fixed answer and no refusal is evaluated for them.
+    if (!(await mayCloseDeal(ctx, { app, role, userId: user._id }))) {
+      return answer({ ...step, kind: "WAIT", waitingOn: "ACCOUNTING", since: null });
+    }
+    const found = await closeBlockers(ctx, { app, mayReadMoney: mayReadFinanceEconomics(role), now: Date.now() });
+    if (found === null) return answer({ ...step, kind: "UNKNOWN" });
+    if (found.length === 0) return answer({ ...step, kind: "DO" });
+    const wait = await closeWaitingFor(ctx, app, found[0].code);
+    return answer({ ...step, kind: "WAIT", ...wait }, found.map(shownBlocker));
+  } catch (error) {
+    console.error(error);
+    return answer({ ...step, kind: "UNKNOWN" });
+  }
+}
+
+/** The handover and the expected payment are recorded on an approved deal, so the close is the step. */
+function closeIsNext(app: Doc<"financeApplications">) {
+  return app.status === "APPROVED" && app.vehicleHandoverAt !== undefined &&
+    app.expectedPaymentMethod !== undefined && app.expectedPaymentDate !== undefined;
+}
+
 async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, role: Doc<"roles">) {
   const step = { action: "HAND_OVER" as const };
   // Someone who may not hand over gets one fixed answer and nothing is evaluated for them: a list of only the
@@ -229,6 +284,11 @@ const isLive = (stages: DealStage[], keys: readonly DealStageKey[]) =>
 /** The step of an active deal, from whichever of its parts is answered so far. */
 async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]) {
   const { status } = app;
+  // First, ahead of the papers: with the handover recorded the close command is where an outstanding paper is refused.
+  if (closeIsNext(app)) {
+    const papers = isLive(stages, ["DELIVERY_ACTIONS"]) && (await offersPapers(ctx, app, actor.role));
+    return { ...(await closeAnswer(ctx, app, actor)), also: papers ? ["COMPLETE_PAPERS" as const] : [] };
+  }
   if (status === "APPROVED" && isLive(stages, ["HANDOVER"])) {
     return { ...(await handoverAnswer(ctx, app, actor.role)), also: [] };
   }

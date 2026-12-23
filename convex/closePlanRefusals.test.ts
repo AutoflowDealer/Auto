@@ -4,14 +4,13 @@
  * command threw before the move. Evidence boundary: convex-test only, not the Convex runtime and not production data.
  */
 import { describe, expect, test, vi } from "vitest";
-import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
-import { registerRateLimiter } from "../test-utils/convexTest";
+import { cashCloseDeal, DAY, financedCloseDeal, type FinancedCloseDeal } from "../test-utils/closeDealFixtures";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
-import { payForwardAsOwner, readyDeal, seedFinancedDealership } from "../test-utils/financedDealFixture";
+import type { Deal } from "../test-utils/dealPageDecisionFixture";
+import { payForwardAsOwner } from "../test-utils/financedDealFixture";
 import { finalizeReads, perTable } from "../test-utils/finalizeReads";
 import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { closeDealRefusals, closePlanRefusals, type CloseRefusal } from "./domains/deal/closeRefusals";
 import { throwFirstRefusal } from "./domains/deal/refusals";
 import schema from "./schema";
@@ -26,10 +25,7 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const MODULES = import.meta.glob("./**/*.ts");
-const PERMS = ["view:sales", "create:sales", "view:finance_applications", "view:vehicles"];
-const CLOSER = ["view:sales", "view:finance_applications", "confirm:finance_disbursement"];
 const ALL_TABLES = Object.keys(schema.tables);
-const DAY = 86_400_000;
 const FUTURE = Date.now() + DAY / 24;
 
 const NO_COSTS = {
@@ -49,65 +45,9 @@ const NOT_PAST = `This deal's recorded handover time (${FUTURE}) is not a real p
 const PERIOD_CLOSED =
   "The deposit's refund or forfeiture is dated today, and today has no open accounting period, so it cannot be recorded. Open or reopen the current period before finalizing.";
 
-interface Deal {
-  t: Awaited<ReturnType<typeof seedCashApplicationDeal>>["t"];
-  orgId: Id<"organizations">;
-  applicationId: Id<"financeApplications">;
-  owner: Awaited<ReturnType<typeof seedCashApplicationDeal>>["owner"]["as"];
-}
-
-/** A financed deal that closes unless the forward is left unpaid. */
-async function deal(tag: string, forward: "PAID" | "UNPAID" = "PAID") {
-  const s = await seedFinancedDealership(tag.replaceAll(" ", "_"), {
-    modules: MODULES, ownerPerms: PERMS, label: "S1206p", vinPrefix: "VIN1206P",
-    actors: { closer: CLOSER, accountant: [...CLOSER, "view:finance"] },
-  });
-  registerRateLimiter(s.t);
-  const { applicationId, quoteId } = await readyDeal(s);
-  if (forward === "PAID") await payForwardAsOwner(s, applicationId);
-  return {
-    t: s.t as unknown as Deal["t"], orgId: s.orgId, applicationId, quoteId, vehicleId: s.vehicleId,
-    owner: s.owner.as as unknown as Deal["owner"],
-    closer: s.actors.closer.as as unknown as Deal["owner"],
-    accountant: s.actors.accountant.as as unknown as Deal["owner"],
-  };
-}
-type Financed = Awaited<ReturnType<typeof deal>>;
-
-/**
- * A cash deal that refunds or forfeits its held quote deposit: opening deposits pay the invoice, the handover is in an
- * earlier open period, and today's period is as given.
- */
-async function cashReleaseDeal(tag: string, today: "OPEN" | "CLOSED") {
-  const s = await seedCashApplicationDeal(tag, MODULES);
-  const handoverAt = Date.now() - 30 * DAY;
-  const ids = { orgId: s.orgId, applicationId: s.applicationId };
-  await s.t.run(async (ctx) => {
-    for (const amount of [15_000, 5_000]) {
-      await ctx.db.insert("deposits", {
-        orgId: s.orgId, customerId: s.customerId, amount, amountMinor: amount * 1000, currency: "JOD", status: "HELD",
-        holdActive: false, usesVehicleHoldRows: false, origin: "OPENING", openingDepositKind: "RESERVATION",
-        createdBy: s.owner.userId, createdAt: Date.now(),
-      });
-    }
-    await ctx.db.patch(s.depositId!, { createdBy: s.salesperson.userId });
-    await ctx.db.patch(s.applicationId, {
-      expectedPaymentDate: Date.now() + DAY, expectedPaymentMethod: "CASH", vehicleHandoverAt: Date.now(),
-    });
-  });
-  const expectedVersion = await s.salesperson.as.mutation(api.cashDealCloseout.declareNoCosts, ids);
-  await s.approver.as.mutation(api.cashDealCloseout.confirmNoCosts, { ...ids, expectedVersion });
-  await s.t.run(async (ctx) => {
-    await ctx.db.patch(s.applicationId, { vehicleHandoverAt: handoverAt });
-    const later = (await ctx.db.query("accountingPeriods").first())!;
-    await ctx.db.patch(later._id, { startDate: handoverAt + DAY, periodNumber: 2, status: today });
-    await ctx.db.insert("accountingPeriods", {
-      orgId: s.orgId, startDate: handoverAt - 10 * DAY, endDate: handoverAt + DAY - 1, fiscalYear: later.fiscalYear,
-      periodNumber: 1, status: "OPEN", createdAt: Date.now(),
-    });
-  });
-  return { t: s.t, ...ids, owner: s.owner.as, handoverAt };
-}
+const deal = (tag: string, forward?: "PAID" | "UNPAID") => financedCloseDeal(MODULES, tag, forward);
+type Financed = FinancedCloseDeal;
+const cashReleaseDeal = (tag: string, today: "OPEN" | "CLOSED") => cashCloseDeal(MODULES, tag, today);
 
 const patch = (d: Pick<Deal, "t" | "applicationId">, fields: Record<string, unknown>) =>
   d.t.run((ctx) => ctx.db.patch(d.applicationId, fields));

@@ -2,6 +2,10 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 the deal page query answers the close
+
+Read side only: `closeRefusals.ts` adds `closeBlockers` and `mayCloseDeal`, which walk the three lists for `dealPage.decision`, and `domains/deal/index.ts` exports them and `offersPapers`. The lists the command reads are unchanged. Previous postimages: closeRefusals.ts 19291 bytes, sha256 555f21437561f9768f4bb40cdb6011f37e4fbe2c12c826d1ece609b647b679f3; index.ts 2810 bytes, sha256 649095a4f0d1174b479059b005a66afd98c0091d4ef1c97f39790f5e12bfab2c. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 one source for the other actions
 
 No behaviour change: `convex/domains/deal/index.ts` additionally exports the `otherAction` validator, which `dealPage.decision` uses for `also`. Previous postimage: 2797 bytes, sha256 ef0d0d0e31d4a588ad904b9847399d8a23040bf41084a13146d4c2e0f3355aed. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.

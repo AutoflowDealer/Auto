@@ -79,8 +79,8 @@ export const PINS = [
   },
   {
     file: "convex/domains/deal/closeRefusals.ts",
-    bytes: 19291,
-    sha256: "555f21437561f9768f4bb40cdb6011f37e4fbe2c12c826d1ece609b647b679f3",
+    bytes: 22711,
+    sha256: "43e436b061d56940fc2a6e5371c5b193732f624a7b1f9e2c1913d2bbad93bd05",
   },
   {
     file: "convex/domains/deal/financeReceipt.ts",
@@ -119,8 +119,8 @@ export const PINS = [
   },
   {
     file: "convex/domains/deal/index.ts",
-    bytes: 2810,
-    sha256: "649095a4f0d1174b479059b005a66afd98c0091d4ef1c97f39790f5e12bfab2c",
+    bytes: 2906,
+    sha256: "f6069ff6992da3aaf9eddc286f7dfa2fb4c38e001f62ba5d8964494e82d9db0c",
   },
   {
     file: "convex/domains/deal/quoteIntake.ts",
