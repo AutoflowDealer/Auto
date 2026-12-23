@@ -197,6 +197,14 @@ describe("the open quotes board", () => {
     expect((await s.open()).rows).toMatchObject([{ step, waitingOn: "US" }]);
   });
 
+  test("gives a consigned and an ordinary car the same step without the vehicles permission", async () => {
+    const s = await seed();
+    await s.member("no-cars", ["view:customers", "view:sales"], s.a.orgId);
+    await s.quote({ status: "ACCEPTED", vehicleId: await s.car({ sourceType: "SOURCED" }) });
+    await s.quote({ status: "ACCEPTED" });
+    expect((await s.open("no-cars")).rows.map((row) => row.step)).toEqual(["MAKE_DEAL", "MAKE_DEAL"]);
+  });
+
   test("a pending deposit request comes first, even on a retired deal mode", async () => {
     const s = await seed();
     const id = await s.quote({ status: "ACCEPTED", mode: "LEASE" });

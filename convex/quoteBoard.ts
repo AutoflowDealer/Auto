@@ -142,9 +142,10 @@ function refuses(guard: () => void) {
 
 /**
  * Whether every car of the quote can still be offered, and whether a cash deal refuses the quote for
- * its lines or cars. Undefined when a car could not be read.
+ * its lines or cars. Undefined when a car could not be read. That a car is consigned is used only for a
+ * person who may see vehicles, because the step would tell it.
  */
-async function carsOf(ctx: QueryCtx, quote: Doc<"quotes">) {
+async function carsOf(ctx: QueryCtx, quote: Doc<"quotes">, showCar: boolean) {
   const ids = new Set([quote.vehicleId, ...(quote.vehicleItems ?? []).map((item) => item.vehicleId)]);
   // A cash deal is opened for exactly one line (`quoteIntake`).
   let cashDealRefused = quote.vehicleItems !== undefined && quote.vehicleItems.length !== 1;
@@ -152,7 +153,7 @@ async function carsOf(ctx: QueryCtx, quote: Doc<"quotes">) {
     if (!(await hasReadHeadroom(ctx))) return undefined;
     const car = sameOrgOrNull(await ctx.db.get(id), quote.orgId);
     if (!car || refuses(() => assertQuotableVehicle(car))) return { carsLive: false, cashDealRefused };
-    cashDealRefused ||= refuses(() => refuseCashDealOnSourcedVehicle(true, [car]));
+    cashDealRefused ||= showCar && refuses(() => refuseCashDealOnSourcedVehicle(true, [car]));
   }
   return { carsLive: true, cashDealRefused };
 }
@@ -184,12 +185,8 @@ async function card(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">, sh
   return { fields, read: customer !== undefined && vehicle !== undefined };
 }
 
-const BOARD_PERMISSIONS = [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_CUSTOMERS];
-
-async function viewer(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const { user, role } = await requireTenantAuth(ctx, orgId, BOARD_PERMISSIONS);
-  return { user, showCar: isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES) };
-}
+const seesVehicles = (role: Doc<"roles">) =>
+  isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES);
 
 /** The quote's row when it is open, null when it has ended, undefined when it could not be read. */
 async function openRowOf(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">, showCar: boolean) {
@@ -197,7 +194,7 @@ async function openRowOf(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users"
   if (!links) return undefined;
   if (quoteState(quote, links).state !== "OPEN") return null;
   const request = await depositRequestOf(ctx, quote);
-  const cars = await carsOf(ctx, quote);
+  const cars = await carsOf(ctx, quote, showCar);
   if (!request || !cars) return undefined;
   const state = quoteState(quote, { ...links, ...request, ...cars });
   if (state.state !== "OPEN") return null;
@@ -217,7 +214,8 @@ export const open = query({
   }),
   handler: async (ctx, args) => {
     try {
-      const { user, showCar } = await viewer(ctx, args.orgId);
+      const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_CUSTOMERS]);
+      const showCar = seesVehicles(role);
       const currency = await getOrgCurrency(ctx, args.orgId);
       const read = await readBoundedStream(ctx, quotesOf(ctx, args.orgId, args.mine ? user._id : undefined), BOARD_QUOTES);
       let complete = !read.outOfHeadroom && read.docs.length <= BOARD_QUOTES;
@@ -260,7 +258,8 @@ export const older = query({
   }),
   handler: async (ctx, args) => {
     try {
-      const { user, showCar } = await viewer(ctx, args.orgId);
+      const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_CUSTOMERS]);
+      const showCar = seesVehicles(role);
       const currency = await getOrgCurrency(ctx, args.orgId);
       const { cursor, numItems } = args.paginationOpts;
       const result = await quotesOf(ctx, args.orgId, args.mine ? user._id : undefined).paginate({
