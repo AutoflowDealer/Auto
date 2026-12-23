@@ -51,7 +51,18 @@ export const AUTH_HELPER_CONTRACTS: readonly { file: string; name: string; hash:
   {
     "file": "convex/utils/tenancy.ts",
     "name": "enforceImpersonationGrant",
-    "hash": "f9996eb8d69ef8134916dcbcbf113974e3dc9fe4b47be6d176f82f43ca1c6d66",
+    "hash": "f02849fdd272416fc014006854ff7a9031b34947c639535423ba95c063c1ba3a",
+    "killRows": [
+      "missing-query",
+      "revoked-query",
+      "boundary-mutation",
+      "live-mutation"
+    ]
+  },
+  {
+    "file": "convex/utils/tenancy.ts",
+    "name": "isGrantOpen",
+    "hash": "5d9893af5334ad8851f1e3b8b1b705137c0b9d11aad6574b98fffe6a8d44ca87",
     "killRows": [
       "missing-query",
       "revoked-query",
