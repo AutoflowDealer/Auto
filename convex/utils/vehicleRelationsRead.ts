@@ -2,6 +2,47 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { projectSaleRow } from "./saleRowProjection";
 import { ConvexError } from "convex/values";
+import { isSystemOwnerRole, PERMISSIONS } from "./permissions";
+import { canReadVehicleCost } from "./vehicleCostVisibility";
+
+/**
+ * SCRUM-1242: money on a car's expense and work order rows, following the rule of the screens that own
+ * them: `expenses.list` / `expenses.totalExpensesByVehicle` (`view:expenses` and `view:cost_price`)
+ * and `workOrders.list` (`view:cost_price`). The row is served either way; a withheld amount is ABSENT.
+ *
+ * Total over the stored expense row, so a new schema field is a type error until it is classified.
+ */
+const EXPENSE_READ_TIER = {
+  _id: "OPEN", _creationTime: "OPEN", orgId: "OPEN", branchId: "OPEN", vehicleId: "OPEN",
+  title: "OPEN", date: "OPEN", category: "OPEN", isPrepaid: "OPEN", amortizationMonths: "OPEN",
+  amortizationStartDate: "OPEN", status: "OPEN", idempotencyKey: "OPEN", paymentMethod: "OPEN",
+  bankAccountId: "OPEN", vendor: "OPEN", vendorSupplierId: "OPEN", costBearerSupplierId: "OPEN",
+  payerId: "OPEN", notes: "OPEN", accountingTreatment: "OPEN", reversedAt: "OPEN", costBearer: "OPEN",
+  isDeleted: "OPEN", deletedAt: "OPEN", deletedBy: "OPEN",
+  amount: "MONEY", taxAmount: "MONEY", capitalizedAmount: "MONEY",
+} as const satisfies Record<keyof Doc<"expenses">, "OPEN" | "MONEY">;
+
+type ExpenseMoneyField = "amount" | "taxAmount" | "capitalizedAmount";
+type ExpenseRow = Omit<Doc<"expenses">, ExpenseMoneyField> & Partial<Pick<Doc<"expenses">, ExpenseMoneyField>>;
+
+function projectExpenseRow(expense: Doc<"expenses">, showMoney: boolean): ExpenseRow {
+  if (showMoney) return expense;
+  return Object.fromEntries(
+    Object.entries(expense).filter(([key]) => EXPENSE_READ_TIER[key as keyof Doc<"expenses">] === "OPEN"),
+  ) as ExpenseRow;
+}
+
+type WorkOrderTask = Doc<"workOrders">["tasks"][number];
+type WorkOrderRow = Omit<Doc<"workOrders">, "totalCost" | "tasks"> & {
+  totalCost?: number;
+  tasks: Array<Omit<WorkOrderTask, "partsCost" | "laborCost"> & { partsCost?: number; laborCost?: number }>;
+};
+
+function projectWorkOrderRow(workOrder: Doc<"workOrders">, showCost: boolean): WorkOrderRow {
+  if (showCost) return workOrder;
+  const { totalCost: _totalCost, tasks, ...rest } = workOrder;
+  return { ...rest, tasks: tasks.map(({ partsCost: _partsCost, laborCost: _laborCost, ...task }) => task) };
+}
 
 export async function readVehicleRelations(
   ctx: QueryCtx,
@@ -62,11 +103,14 @@ export async function readVehicleRelations(
     .filter((q) => q.neq(q.field("isDeleted"), true))
     .take(200);
 
+  const showCost = canReadVehicleCost(role);
+  const showExpenseMoney = showCost && (isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_EXPENSES));
+
   const enrichedExpenses = await Promise.all(
     expenses.map(async (exp) => {
       const payer = exp.payerId ? await ctx.db.get(exp.payerId) : null;
       return {
-        ...exp,
+        ...projectExpenseRow(exp, showExpenseMoney),
         payerName: payer && "name" in payer ? payer.name : null,
         status: exp.status || "PAID",
       };
@@ -119,7 +163,9 @@ export async function readVehicleRelations(
     expenses: enrichedExpenses.sort((a, b) => b.date - a.date),
     tasks: enrichedTasks.sort((a, b) => a.dueDate - b.dueDate),
     testDrives: enrichedTestDrives.sort((a, b) => b.startTime - a.startTime),
-    workOrders: workOrders.sort((a, b) => b._creationTime - a._creationTime),
+    workOrders: workOrders
+      .sort((a, b) => b._creationTime - a._creationTime)
+      .map((workOrder) => projectWorkOrderRow(workOrder, showCost)),
   };
 }
 
