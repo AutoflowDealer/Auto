@@ -29,7 +29,7 @@ async function setupDm() {
     otherUserId: bobId,
   });
 
-  return { orgId, conversationId, asAlice, asBob };
+  return { t, orgId, aliceId, bobId, conversationId, asAlice, asBob };
 }
 
 type DmTestContext = Awaited<ReturnType<typeof setupDm>>;
@@ -86,6 +86,26 @@ describe("directMessages receipts", () => {
     const conversations = await asBob.query(api.directMessages.listConversations, { orgId });
     expect(conversations[0]?.hasUnread).toBe(false);
     expect(conversations[0]?.lastDeliveredAt).toBe(0);
+  });
+});
+
+describe("directMessages unread badge", () => {
+  test("counts a new conversation in an org that already has more than a hundred", async () => {
+    const { t, orgId, aliceId, bobId, asBob } = await setupDm();
+    await t.run(async (ctx) => {
+      const row = { orgId, type: "GROUP" as const, createdBy: aliceId };
+      for (let i = 0; i < 100; i++) {
+        await ctx.db.insert("dmConversations", { ...row, memberIds: [aliceId], lastMessageAt: i });
+      }
+      await ctx.db.insert("dmConversations", {
+        ...row,
+        memberIds: [aliceId, bobId],
+        lastMessageAt: Date.now(),
+        lastMessageSenderId: aliceId,
+      });
+    });
+
+    expect(await asBob.query(api.directMessages.getUnreadCount, { orgId })).toBe(1);
   });
 });
 
