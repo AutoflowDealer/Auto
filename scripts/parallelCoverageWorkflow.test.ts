@@ -298,9 +298,11 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-step-"));
     try {
       fs.writeFileSync(path.join(work, "step.sh"), script);
-      const result = spawnSync(BASH, ["-e", "step.sh"],{ cwd: work, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "summary.md", ...env } });
+      // The runner creates the summary file before a step starts.
       const summary = path.join(work, "summary.md");
-      return { status: result.status, summary: fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : "" };
+      fs.writeFileSync(summary, "");
+      const result = spawnSync(BASH, ["-e", "step.sh"], { cwd: work, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "summary.md", ...env } });
+      return { status: result.status, summary: fs.readFileSync(summary, "utf8") };
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
