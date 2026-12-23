@@ -27,6 +27,7 @@ import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { SocialDmReplyBar } from "./SocialDmReplyBar";
 import { SocialFbThread } from "./SocialFbThread";
 import { SocialVehicleLinker, type VehicleSuggestion } from "./SocialVehicleLinker";
+import { buildPostUrl } from "./socialPostUrl";
 
 /** Identifies a specific conversation thread in the Social Inbox. */
 export type ConversationKey = {
@@ -56,26 +57,6 @@ interface SocialConversationDialogProps {
   customerId?: Id<"customers"> | null;
   /** Why nothing more may be sent from this chat. What was typed stays, to be copied. */
   stopped?: string;
-}
-
-function buildPostUrl(
-  platform: "instagram" | "facebook",
-  kind: "comment" | "dm",
-  postId: string | undefined | null,
-  senderHandle: string | undefined | null
-): string | null {
-  if (kind === "dm") {
-    return platform === "facebook"
-      ? "https://www.facebook.com/messages/"
-      : "https://www.instagram.com/direct/inbox/";
-  }
-  if (platform === "facebook" && postId) {
-    return `https://www.facebook.com/${postId}`;
-  }
-  if (platform === "instagram" && senderHandle) {
-    return `https://www.instagram.com/${senderHandle}/`;
-  }
-  return null;
 }
 
 export function SocialConversationDialog({

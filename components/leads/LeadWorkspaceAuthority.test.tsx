@@ -308,6 +308,42 @@ test.each([
   expect(sentNames()).toEqual([write]);
 });
 
+/** A call was recorded, and its task to call again was refused. */
+async function refusedFollowUp() {
+  state.answers["leads:get"] = theLead({ stage: "NEW" });
+  const view = render(page());
+  press("Record what happened");
+  fireEvent.click(dialog().getByRole("radio", { name: "We spoke" }));
+  fireEvent.click(dialog().getByRole("radio", { name: "Tomorrow" }));
+  refuseOnce("tasks:create");
+  press("Record", dialog());
+  await waitFor(() => expect(dialog().getByRole("status")).toBeTruthy());
+  state.sent = [];
+  return view;
+}
+
+test("a refused follow-up can be dropped, and the note is not written again", async () => {
+  await refusedFollowUp();
+  // What was saved is locked; what was refused is not.
+  expect(dialog().getByRole("radio", { name: "We spoke" }).matches(":disabled")).toBe(true);
+  fireEvent.click(dialog().getByRole("radio", { name: "No" }));
+  press("Try the rest again", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(sentNames()).toEqual([]);
+});
+
+test("a second try at a follow-up uses the day chosen now and the lead as it is now", async () => {
+  const view = await refusedFollowUp();
+  changed(view, theLead({ customerId: "c2", assignedUserId: "me", assignedUser: { _id: "me", name: "Rami" } }));
+  fireEvent.click(dialog().getByRole("radio", { name: "In a week" }));
+  press("Try the rest again", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(sentNames()).toEqual(["tasks:create"]);
+  const { assignedTo, customerId, dueDate } = state.sent[0].args as { assignedTo: string; customerId: string; dueDate: number };
+  expect({ assignedTo, customerId }).toEqual({ assignedTo: "me", customerId: "c2" });
+  expect(dueDate - Date.now()).toBeGreaterThan(5 * DAY);
+});
+
 test("when the stage fails after a drive time was set, the form stays and a second try adds no second task", async () => {
   state.answers["leads:get"] = theLead({ stage: "NEW" });
   render(page());

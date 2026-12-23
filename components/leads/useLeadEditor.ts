@@ -43,8 +43,10 @@ export type NewLead = Readonly<{
   notes?: string;
 }>;
 export type FollowUp = Readonly<{ title: string; dueDate: number; assignedTo: Id<"users"> }>;
-/** What was saved of a record and what was not: the words for it, and a second try that does only the rest. */
-export type Left = Readonly<{ said: string; retry: () => Promise<boolean> }>;
+/** What was saved of a record and what was not: the words for it, which parts, and a second try that does only the rest. */
+export type Left = Readonly<{ said: string; missing: readonly string[]; retry: () => Promise<boolean> }>;
+export const STAGE_LEFT = "ProspectStageNotMoved";
+export const TASK_LEFT = "ProspectTaskNotAdded";
 type OnLeft = (left: Left) => void;
 /** A write that follows the first one. `missing` names it when the words for the whole do not. */
 type FollowStep = Readonly<{ run: () => Promise<unknown>; missing?: string }>;
@@ -152,11 +154,24 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
       toast.success(t(done));
       return true;
     }
-    const said = [saved, ...left.flatMap(({ missing }) => missing ?? [])].map((key) => t(key)).join(" ");
+    const missing = left.flatMap((step) => step.missing ?? []);
+    const said = [saved, ...missing].map((key) => t(key)).join(" ");
     toast.warning(said);
-    onLeft({ said, retry: () => andThen(left, done, saved, onLeft) });
+    onLeft({ said, missing, retry: () => andThen(left, done, saved, onLeft) });
     return false;
   }
+
+  /** What follows the note of a call. The dialog asks again for this part alone, with a task that was changed. */
+  const finishLog = (lead: Lead, moves: boolean, next: FollowUp | null, onLeft: OnLeft) =>
+    andThen(
+      [
+        ...(moves ? [{ run: () => moveOn(lead, "CONTACTED"), missing: STAGE_LEFT }] : []),
+        ...(next ? [{ run: () => taskFor(lead, next), missing: TASK_LEFT }] : []),
+      ],
+      next ? "ProspectSaidLoggedNext" : "ProspectSaidLogged",
+      "ProspectSaidLoggedPart",
+      onLeft,
+    );
 
   return {
     /**
@@ -225,16 +240,9 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
         toast.error(refusalText(error, t));
         return false;
       }
-      return andThen(
-        [
-          ...(spoke ? [{ run: () => moveOn(lead, "CONTACTED"), missing: "ProspectStageNotMoved" }] : []),
-          ...(next ? [{ run: () => taskFor(lead, next), missing: "ProspectTaskNotAdded" }] : []),
-        ],
-        next ? "ProspectSaidLoggedNext" : "ProspectSaidLogged",
-        "ProspectSaidLoggedPart",
-        onLeft,
-      );
+      return finishLog(lead, spoke, next, onLeft);
     },
+    finishLog,
     /** A test drive is a task at its time, and the lead stands at "test drive" unless it is already further. */
     async drive(lead: Lead, task: FollowUp, canEdit: boolean, onLeft: OnLeft): Promise<boolean> {
       try {

@@ -1,29 +1,24 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
-import { ChoiceField, NoteField, SelectField, WhenFields } from "@/components/tasks/TaskFields";
+import { ChoiceField, SelectField } from "@/components/tasks/TaskFields";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
-import { daysLater, firstInstantOf, instantOf, nextHour, wallTimeOf } from "@/components/tasks/taskDays";
-import { whenProblem } from "@/components/tasks/taskWords";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { AddLeadDialog, EditLeadDialog } from "./LeadDialog";
 import { namesOf, Who } from "./LeadDialogAbout";
-import { LeadCarField,sellersKnown, Team, type Person } from "./LeadFields";
+import { LeadCarField, sellersKnown, Team, type Person } from "./LeadFields";
 import type { LeadStage } from "./LeadStage";
+import { DriveDialog, LogDialog, NoteDialog, TimedDialog, type OneLead, type Shared } from "./LeadWorkDialogs";
 import { SocialConversationDialog } from "./SocialConversationDialog";
 import { isClosed, isolated, LOST_REASONS, type Lead, type LostReason } from "./leadView";
-import type { CurrentLead, FollowUp, LeadEditor, Left } from "./useLeadEditor";
-import { useDealerClock, type LeadPage } from "./useLeadReads";
 
 export type OpenLeadDialog =
   | { kind: "add"; customerId?: Id<"customers"> }
   | { kind: "edit" | "car" | "log" | "drive" | "task" | "note" | "reopen" | "remove" | "chat"; lead: Lead }
   | { kind: "give" | "stage" | "lost"; leads: readonly Lead[] };
 
-type Shared = Readonly<{ page: LeadPage; editor: LeadEditor; current: CurrentLead; onClose: () => void }>;
-type OneLead = Shared & Readonly<{ lead: Lead }>;
 type SomeLeads = Shared & Readonly<{ leads: readonly Lead[] }>;
 
 function StageDialog({ leads, page, editor, current, onClose }: SomeLeads) {
@@ -167,154 +162,14 @@ function CarDialog({ lead, page, editor, onClose }: OneLead) {
   );
 }
 
-function NoteDialog({ lead, page, editor, onClose }: OneLead) {
-  const { t } = page.said;
-  const [note, setNote] = useState("");
-  const [tried, setTried] = useState(false);
-  const wrong = noteProblem(note, t);
-  async function submit() {
-    setTried(true);
-    return wrong === undefined && editor.note(lead, note.trim());
-  }
-  return (
-    <WorkDialog title={t("ProspectNoteTitle")} about={<Who leads={[lead]} page={page} />} note={t("ProspectNoteNote")} ok={t("WorkSave")} onSubmit={submit} onClose={onClose}>
-      <NoteField label={t("ProspectNoteWhat")} value={note} onChange={setNote} error={tried ? wrong : undefined} />
-    </WorkDialog>
-  );
-}
-
-/** The server's limit (MAX_NOTE_LENGTH in convex/utils/leadActivity.ts). */
-const NOTE_LENGTH = 2000;
-function noteProblem(note: string, t: (key: string) => string): string | undefined {
-  if (!note.trim()) return t("ProspectNeedNote");
-  return note.trim().length > NOTE_LENGTH ? interpolate(t("ProspectNoteTooLong"), { n: NOTE_LENGTH }) : undefined;
-}
-
-const NEXT_DAYS = { no: null, tomorrow: 1, week: 7 } as const;
-const MORNING = "10:00";
-
-/** The fields of a record. Once a part of it is saved they stay as entered, under what is still missing. */
-function Entered({ left, children }: Readonly<{ left: Left | null; children: ReactNode }>) {
-  return (
-    <>
-      {left && (
-        <p role="status" className="rounded-xl bg-(--show-panel) px-4 py-3 font-bold sm:col-span-full">
-          {left.said}
-        </p>
-      )}
-      <fieldset disabled={Boolean(left)} className="contents">
-        {children}
-      </fieldset>
-    </>
-  );
-}
-
-/** What came of a call or a visit, and when to speak again. */
-function LogDialog({ lead, page, editor, onClose }: OneLead) {
-  const { access, said } = page;
-  const { t } = said;
-  const timeZone = useDealerClock(page);
-  const [spoke, setSpoke] = useState<"yes" | "no" | null>(null);
-  const [note, setNote] = useState("");
-  const [next, setNext] = useState<keyof typeof NEXT_DAYS>("no");
-  const [tried, setTried] = useState(false);
-  const [left, setLeft] = useState<Left | null>(null);
-  async function submit() {
-    if (left) return left.retry();
-    setTried(true);
-    if (!spoke || note.trim().length > NOTE_LENGTH) return false;
-    const what = t(spoke === "yes" ? "ProspectLogSpoke" : "ProspectLogNoAnswer");
-    const days = NEXT_DAYS[next];
-    const again: FollowUp | null =
-      days === null || !timeZone
-        ? null
-        : {
-            title: interpolate(t("ProspectCallTask"), { name: lead.name || t("UnknownCustomer") }),
-            dueDate: firstInstantOf(daysLater({ date: wallTimeOf(Date.now(), timeZone).date, time: MORNING }, days), timeZone),
-            assignedTo: lead.seller?.id ?? access.me,
-          };
-    return editor.log(lead, note.trim() ? `${what}: ${note.trim()}` : what, spoke === "yes", again, setLeft);
-  }
-  return (
-    <WorkDialog title={t("ProspectLogTitle")} about={<Who leads={[lead]} page={page} />} ok={t(left ? "ProspectTryRest" : "ProspectRecord")} onSubmit={submit} onClose={onClose}>
-      <Entered left={left}>
-      <ChoiceField
-        wide
-        label={t("ProspectLogResult")}
-        value={spoke}
-        onChange={setSpoke}
-        options={[
-          ["yes", t("ProspectLogSpoke")],
-          ["no", t("ProspectLogNoAnswer")],
-        ]}
-        error={tried && !spoke ? t("ProspectNeedResult") : undefined}
-      />
-      <NoteField optional label={t("ProspectLogWhat")} value={note} onChange={setNote} error={tried && note.trim() ? noteProblem(note, t) : undefined} />
-      {access.addTasks && timeZone && (
-        <ChoiceField
-          wide
-          label={t("ProspectLogAgain")}
-          value={next}
-          onChange={setNext}
-          options={[
-            ["no", t("WorkNo")],
-            ["tomorrow", t("WorkTomorrow")],
-            ["week", t("WorkFollowWeek")],
-          ]}
-        />
-      )}
-      </Entered>
-    </WorkDialog>
-  );
-}
-
-function DriveDialog({ lead, page, editor, onClose, timeZone }: OneLead & { timeZone: string }) {
-  const { orgId, access, said } = page;
-  const { t } = said;
-  const [when, setWhen] = useState(() => nextHour(Date.now(), timeZone));
-  const [seller, setSeller] = useState<string>(lead.seller?.id ?? access.me);
-  const [tried, setTried] = useState(false);
-  const [left, setLeft] = useState<Left | null>(null);
-  const dueDate = instantOf(when, timeZone);
-  const me: Person = { id: access.me, name: t("WorkMe") };
-  const known = [me, ...sellersKnown(lead).filter(({ id }) => id !== access.me)];
-  async function submit(people: readonly Person[]) {
-    if (left) return left.retry();
-    setTried(true);
-    const assignedTo = people.find(({ id }) => id === seller)?.id;
-    if (dueDate === null || !assignedTo) return false;
-    const title = interpolate(t("ProspectDriveTask"), { name: lead.name || t("UnknownCustomer") });
-    return editor.drive(lead, { title, dueDate, assignedTo }, access.edit, setLeft);
-  }
-  return (
-    <Team orgId={orgId} access={access} known={known}>
-      {(people, failed) => (
-        <WorkDialog title={t("ProspectDriveTitle")} about={<Who leads={[lead]} page={page} />} note={t("ProspectDriveNote")} ok={t(left ? "ProspectTryRest" : "ProspectDriveOk")} onSubmit={() => submit(people)} onClose={onClose}>
-          <Entered left={left}>
-            <WhenFields value={when} onChange={setWhen} error={tried && dueDate === null ? whenProblem(said, when) : undefined} />
-            <SelectField wide label={t("ProspectDriveWho")} value={seller} onChange={setSeller} options={people.map(({ id, name }) => [id, name] as const)} />
-            {failed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{t("WorkPeopleFailed")}</p>}
-          </Entered>
-        </WorkDialog>
-      )}
-    </Team>
-  );
-}
-
-/** A day and a time need the dealership's clock. */
-function TimedDialog({ page, onClose, children }: Pick<Shared, "page" | "onClose"> & { children: (timeZone: string) => ReactNode }) {
-  const { t } = page.said;
-  const timeZone = useDealerClock(page);
-  return timeZone ? children(timeZone) : <WorkDialog title={t("ProspectClockTitle")} note={t("ProspectClockNote")} onClose={onClose} />;
-}
-
 /**
  * Why nothing more may be sent from a chat that is open. It stays with the person it was opened for, and
  * so does what was typed: a reply written to one customer never goes to the next one.
  */
 function chatStopped(opened: Lead, live: Lead | null | undefined, t: (key: string) => string): string | undefined {
   if (live === null) return t("ProspectChatGone");
-  if (!live || live.customerId === opened.customerId) return undefined;
+  if (live === undefined) return t("ProspectChatUnchecked");
+  if (live.customerId === opened.customerId) return undefined;
   return interpolate(t("ProspectChatCustomerChanged"), { name: isolated(live.name || t("UnknownCustomer")) });
 }
 

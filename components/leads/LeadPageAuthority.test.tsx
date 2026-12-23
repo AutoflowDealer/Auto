@@ -124,6 +124,16 @@ test("the page starts with whose turn it is, who has waited longest, and one way
   expect(state.asked).toContain("socialInbox:listEventsForCustomer");
 });
 
+test("a chat stops when its lead leaves a list that is not fully read", () => {
+  state.status = "CanLoadMore";
+  const view = render(page());
+  press(/Reply to .*Omar/);
+  expect(dialog().queryByText(/We could not check this lead/)).toBeNull();
+  state.leads = state.leads.filter(({ _id }) => _id !== "Omar");
+  view.rerender(page());
+  expect(dialog().getByText(/We could not check this lead/)).toBeTruthy();
+});
+
 test("the rows follow the same order: waiting, new, not updated, moving", () => {
   state.leads.push(lead("Moving"));
   render(page());
