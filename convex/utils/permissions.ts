@@ -238,6 +238,11 @@ function holdsTheFrozenOwnerSet(permissions: readonly string[]): boolean {
   return PRE_413_OWNER_FALLBACK_PERMISSIONS.every((permission) => permissionSet.has(permission));
 }
 
+/** Who is shown finance figures, a cheque's face among them. */
+export function canViewFinance(role: RoleLike): boolean {
+  return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
+}
+
 /**
  * OWNER is a system role, not a mutable display-name convention. The fallback
  * keeps old seeded OWNER rows working until the backfill marks them explicitly.
