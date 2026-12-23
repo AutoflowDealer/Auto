@@ -86,7 +86,7 @@ function CarField({ orgId, chosen, onChoose }: {
  * A new task, or what a task says and who does it. Its time is changed on its own, with a reason, and so is
  * whether it is finished. The task's link to a customer or car this person may not see is left as it is.
  */
-export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, onClose }: Readonly<{
+export function TaskDialog({ orgId, task: given, me, timeZone, access, onAdd, onEdit, onClose }: Readonly<{
   orgId: OrgId;
   task?: Task;
   me: Id<"users">;
@@ -98,6 +98,8 @@ export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, o
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
+  // The task as the dialog opened with it: the page's own copy changes when a colleague saves.
+  const [task] = useState(given);
   const [title, setTitle] = useState(task?.title ?? "");
   const [note, setNote] = useState(task?.description ?? "");
   const [who, setWho] = useState<string>(task?.assignedTo ?? me);

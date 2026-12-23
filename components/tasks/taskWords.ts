@@ -47,14 +47,13 @@ export type Headline = {
 
 /**
  * What is needed now and from whom. `first` is the earliest open task among the pages read so far.
- * That there are none is said only when every page was read and the counts agree.
+ * Without a `first` every page was read: the page does not ask while there are rows left to load.
  */
 export function headline(
   said: Said,
   scope: Scope,
   { timeZone, late, days, later }: DueSummary,
   first: Task | undefined,
-  allRead: boolean,
 ): Headline {
   const { t } = said;
   const whose = scope === "mine" ? "Mine" : "Team";
@@ -82,9 +81,7 @@ export function headline(
   if (when) return { turn, calm: true, sentence: t(`WorkHead${whose}Next`), values: { when } };
   if (later.count > 0)
     return { turn, calm: true, sentence: t(`WorkHead${whose}Later`), values: { later: tasksText(said, "WorkTasks", later) } };
-  return allRead
-    ? { turn, calm: true, none: true, sentence: t(`WorkHead${whose}None`), values: {} }
-    : { turn, calm: true, sentence: t(`WorkHead${whose}Clear`), values: {} };
+  return { turn, calm: true, none: true, sentence: t(`WorkHead${whose}None`), values: {} };
 }
 
 /** The server's log lines (convex/tasks.ts) that say more than who did it and when. */

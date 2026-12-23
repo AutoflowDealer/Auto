@@ -12,6 +12,8 @@ import type { Scope } from "@/components/tasks/taskWords";
 import { useOpenDialog, useTaskChanges, type TaskAccess } from "@/components/tasks/useTaskQueue";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useOrgSettings } from "@/hooks/useOrgSettings";
+import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS as P } from "@/lib/permissions";
 
 export default function TasksPage() {
@@ -59,7 +61,12 @@ function Board({ orgId, me, access }: { orgId: Id<"organizations">; me: Id<"user
   const [now] = useState(() => Date.now());
   const { dialog, open, close } = useOpenDialog();
   const changes = useTaskChanges(orgId);
-  const say: BoardProps["say"] = (timeZone, dayStart = now) => ({ t, locale, timeZone, today: dayStart });
+  // The dealership's clock, in this order: what the board's own read said, what a read here said before, and the
+  // settings the dashboard already loads, by the server's rule. Those are null for someone who may not see them.
+  const settings = useOrgSettings();
+  const [saidBefore, setSaidBefore] = useState<string | null>(null);
+  const clock = saidBefore ?? (settings ? resolveOrgTimeZone(settings.timezone) : null);
+  const say: BoardProps["say"] = (timeZone, dayStart = now) => ({ t, locale, timeZone: timeZone ?? clock, today: dayStart });
   const board: BoardProps = {
     orgId,
     me,
@@ -67,6 +74,7 @@ function Board({ orgId, me, access }: { orgId: Id<"organizations">; me: Id<"user
     onScope: setScope,
     context: { orgId, access, open },
     say,
+    onTimeZone: setSaidBefore,
     dialogs: (said) =>
       dialog && (
         <TaskDialogs dialog={dialog} orgId={orgId} me={me} said={said} access={access} changes={changes} onClose={close} />
