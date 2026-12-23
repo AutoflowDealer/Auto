@@ -165,6 +165,7 @@ import type * as commissionHolds from "../commissionHolds.js";
 import type * as commitments from "../commitments.js";
 import type * as constants from "../constants.js";
 import type * as crons from "../crons.js";
+import type * as customerFacts from "../customerFacts.js";
 import type * as customerFinanceCompanyPayments from "../customerFinanceCompanyPayments.js";
 import type * as customers from "../customers.js";
 import type * as dashboard from "../dashboard.js";
@@ -612,6 +613,7 @@ import type * as utils_payroll_selfBeneficiary from "../utils/payroll/selfBenefi
 import type * as utils_payrollRunGuards from "../utils/payrollRunGuards.js";
 import type * as utils_payrollSourceLedger from "../utils/payrollSourceLedger.js";
 import type * as utils_permissions from "../utils/permissions.js";
+import type * as utils_phoneForms from "../utils/phoneForms.js";
 import type * as utils_pilotSwitches from "../utils/pilotSwitches.js";
 import type * as utils_postCutoverCorrectionPayload from "../utils/postCutoverCorrectionPayload.js";
 import type * as utils_postDeliveryDoorContainment from "../utils/postDeliveryDoorContainment.js";
@@ -656,6 +658,7 @@ import type * as utils_receiptVoidEligibility from "../utils/receiptVoidEligibil
 import type * as utils_receiptVoidMessages from "../utils/receiptVoidMessages.js";
 import type * as utils_receiptVoidPlanning from "../utils/receiptVoidPlanning.js";
 import type * as utils_receivableDocumentWriter from "../utils/receivableDocumentWriter.js";
+import type * as utils_receivableOwed from "../utils/receivableOwed.js";
 import type * as utils_reportDealFigures from "../utils/reportDealFigures.js";
 import type * as utils_reportFigures from "../utils/reportFigures.js";
 import type * as utils_reportPreSystemResult from "../utils/reportPreSystemResult.js";
@@ -949,6 +952,7 @@ declare const fullApi: ApiFromModules<{
   commitments: typeof commitments;
   constants: typeof constants;
   crons: typeof crons;
+  customerFacts: typeof customerFacts;
   customerFinanceCompanyPayments: typeof customerFinanceCompanyPayments;
   customers: typeof customers;
   dashboard: typeof dashboard;
@@ -1396,6 +1400,7 @@ declare const fullApi: ApiFromModules<{
   "utils/payrollRunGuards": typeof utils_payrollRunGuards;
   "utils/payrollSourceLedger": typeof utils_payrollSourceLedger;
   "utils/permissions": typeof utils_permissions;
+  "utils/phoneForms": typeof utils_phoneForms;
   "utils/pilotSwitches": typeof utils_pilotSwitches;
   "utils/postCutoverCorrectionPayload": typeof utils_postCutoverCorrectionPayload;
   "utils/postDeliveryDoorContainment": typeof utils_postDeliveryDoorContainment;
@@ -1440,6 +1445,7 @@ declare const fullApi: ApiFromModules<{
   "utils/receiptVoidMessages": typeof utils_receiptVoidMessages;
   "utils/receiptVoidPlanning": typeof utils_receiptVoidPlanning;
   "utils/receivableDocumentWriter": typeof utils_receivableDocumentWriter;
+  "utils/receivableOwed": typeof utils_receivableOwed;
   "utils/reportDealFigures": typeof utils_reportDealFigures;
   "utils/reportFigures": typeof utils_reportFigures;
   "utils/reportPreSystemResult": typeof utils_reportPreSystemResult;
