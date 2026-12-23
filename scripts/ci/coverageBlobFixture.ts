@@ -59,12 +59,12 @@ export function testFile(filepath = "/fixture/fixture.test.ts"): Json {
 export const fixtureEnvironment = (): Json => ({ "": { external: [], environments: { ssr: { idTable: [], modules: [] } } } });
 
 /** The report array, the installed version, one test file, no errors, one covered file. */
-export function leaveBlob(args: readonly string[], status: number | null): void {
+export function leaveBlob(args: readonly string[], status: number | null, coverage: Json = fixtureCoverage()): void {
   const arg = args.find((candidate) => candidate.startsWith("--outputFile.blob="));
   if (!arg || status !== 0) return;
   const file = arg.slice("--outputFile.blob=".length);
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, flatten([vitestVersion(), [testFile()], [], fixtureCoverage(), 1, fixtureEnvironment()]));
+  writeFileSync(file, flatten([vitestVersion(), [testFile()], [], coverage, 1, fixtureEnvironment()]));
 }
 
 /** One file with `hits.length` statements, one function and one two-way branch. */

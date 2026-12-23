@@ -13,7 +13,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readCoverageInclude } from "./ci/coverageScopes.mjs";
+import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
+import { expectedVitestCensus } from "./ci/vitestCensusFixture";
 
 const childBoundary = vi.hoisted(() => ({
   calls: [] as Array<{ file: string; args: string[]; options: Record<string, unknown>; async?: boolean }>,
@@ -126,45 +127,6 @@ const EXPECTED_VITEST_EXCLUDE = [
   ".claude/**",
   "**/.claude/**",
 ] as const;
-
-/**
- * Independent census based on vitest.config.ts include/exclude policy.
- * This deliberately does NOT reuse the runner's collector or excludedDirs, so
- * changing the runner to skip another directory makes this assertion fail.
- */
-function expectedVitestCensus(
-  directory = process.cwd(),
-  relative = "",
-): string[] {
-  const excludedByVitest = new Set([
-    "node_modules",
-    ".next",
-    "out",
-    "build",
-    "apps",
-    "packages",
-    ".claude",
-    // Repository metadata is not test source even though Vitest's glob engine
-    // ignores it implicitly.
-    ".git",
-  ]);
-  const files: string[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (excludedByVitest.has(entry.name)) continue;
-      files.push(
-        ...expectedVitestCensus(
-          path.join(directory, entry.name),
-          relative ? `${relative}/${entry.name}` : entry.name,
-        ),
-      );
-      continue;
-    }
-    if (!entry.isFile() || !/\.test\.tsx?$/.test(entry.name)) continue;
-    files.push(relative ? `${relative}/${entry.name}` : entry.name);
-  }
-  return files.sort();
-}
 
 const WORKLOAD = JSON.parse(readFileSync(path.join(process.cwd(), "scripts", "coverageWorkload.json"), "utf8")) as {
   defaultFileSeconds: number;
@@ -575,7 +537,7 @@ describe("runVitestCoverageShards", () => {
         sliced.push(...calls.map(rawArgs).filter((args) => !args.some((arg) => /unit-batch-\d+\.json$/.test(arg))));
       }
       // SCRUM-1151: in run phase a Sonar process also includes the unit report's files; nothing else differs.
-      const listed = new Set(readCoverageInclude(path.join(process.cwd(), "vitest.config.ts")).map((file) => `--coverage.include=${file}`));
+      const listed = new Set(COVERAGE_INCLUDE.map((file) => `--coverage.include=${file}`));
       const key = (args: string[]) => JSON.stringify(args.filter((arg) => !listed.has(arg)));
       expect(sliced.map(key).sort()).toEqual(fullWork.map(key).sort());
       expect(new Set(sliced.map(key)).size).toBe(sliced.length);

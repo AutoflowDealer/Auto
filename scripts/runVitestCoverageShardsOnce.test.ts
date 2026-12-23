@@ -4,10 +4,13 @@
  * processes replaced; each mocked process leaves a real-format blob.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import config from "../vitest.config";
+import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
+import { expectedVitestCensus } from "./ci/vitestCensusFixture";
 
 const childBoundary = vi.hoisted(() => ({
   calls: [] as string[][],
@@ -65,13 +68,8 @@ const testFilesOf = (args: string[]) => args.slice(1, args.indexOf("--reporter=b
 
 /** A blob whose process measured these repo files (absolute keys, as V8 reports them). */
 async function blobWriter(filesFor: (args: string[]) => string[]) {
-  const { blobText, fileCoverage, mapOf } = await import("./ci/coverageBlobFixture");
-  return (args: string[]) => {
-    const output = args.find((arg) => arg.startsWith("--outputFile.blob="))?.slice("--outputFile.blob=".length);
-    if (!output) return;
-    mkdirSync(path.dirname(output), { recursive: true });
-    writeFileSync(output, blobText(mapOf(...filesFor(args).map((file) => fileCoverage(inRoot(file), [1], 1, [1, 1])))));
-  };
+  const { fileCoverage, leaveBlob, mapOf } = await import("./ci/coverageBlobFixture");
+  return (args: string[]) => leaveBlob(args, 0, mapOf(...filesFor(args).map((file) => fileCoverage(inRoot(file), [1], 1, [1, 1]))));
 }
 
 beforeEach(async () => {
@@ -98,16 +96,6 @@ function workflowSliceModes(): string[] {
   return [...(step?.run ?? "").matchAll(/node scripts\/runVitestCoverageShards\.mjs (\w+)/g)].map((match) => match[1]);
 }
 
-/** Every test file the repository's Vitest config selects, independently of the runner's collector. */
-function census(directory = process.cwd(), relative = ""): string[] {
-  const skipped = new Set(["node_modules", ".next", "out", "build", "apps", "packages", ".claude", ".git"]);
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const name = relative ? `${relative}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return skipped.has(entry.name) ? [] : census(path.join(directory, entry.name), name);
-    return /\.test\.tsx?$/.test(entry.name) ? [name] : [];
-  });
-}
-
 describe("coverage run phase runs every test once", () => {
   test("over all slices, each census file and the authority suite reach exactly one Vitest process", async () => {
     const modes = workflowSliceModes();
@@ -117,7 +105,7 @@ describe("coverage run phase runs every test once", () => {
       for (const mode of modes) await run(mode, { AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/${slices}` });
     }
     const passed = childBoundary.calls.filter(isVitestRun).flatMap(testFilesOf);
-    const expected = census().sort();
+    const expected = expectedVitestCensus();
     expect(expected).toContain(AUTHORITY);
     const repeated = passed.filter((file, index) => passed.indexOf(file) !== index);
     expect(repeated.slice(0, 5), `${repeated.length} files ran more than once`).toEqual([]);
@@ -152,8 +140,7 @@ const realisticWriter = () => blobWriter((args) => (args.some(isUnitBatch) ? [LI
 
 describe("run phase: arguments and slice maps", () => {
   test("unit units keep zero thresholds only; Sonar units add every listed unit file to the Sonar scope", async () => {
-    const { readCoverageInclude } = await import("./ci/coverageScopes.mjs");
-    const listed = readCoverageInclude(inRoot("vitest.config.ts")).map((file) => `--coverage.include=${file}`);
+    const listed = COVERAGE_INCLUDE.map((file) => `--coverage.include=${file}`);
     const env = smallEnv();
     for (const slice of ["1/2", "2/2"]) await run("once", { ...env, AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: slice });
     const calls = childBoundary.calls.filter(isVitestRun);
@@ -243,37 +230,13 @@ describe("run phase: arguments and slice maps", () => {
 });
 
 describe("coverage scopes", () => {
-  const read = async (body: string) => {
-    const { readCoverageInclude } = await import("./ci/coverageScopes.mjs");
-    const directory = mkdtempSync(path.join(os.tmpdir(), "autoflow-coverage-config-"));
-    scratch.push(directory);
-    const file = path.join(directory, "vitest.config.ts");
-    writeFileSync(file, `export default { test: { include: ["**/*.test.ts"], ${body} } };\n`);
-    return readCoverageInclude(file);
-  };
-
-  test("reads the coverage list, not the test globs, past comments", async () => {
-    await expect(read('coverage: { // include: ["no"]\n include: [\n "lib/a.ts", // why\n \'convex/b.ts\',\n ], thresholds: { lines: 90 } }')).resolves.toEqual([
-      "lib/a.ts",
-      "convex/b.ts",
-    ]);
-  });
-
-  test.each([
-    ["no coverage block", "setupFiles: []", "found 0"],
-    ["two coverage blocks", 'coverage: { include: ["a.ts"] }, x: { coverage: {} }', "found 2"],
-    ["no include", "coverage: { all: true }", "found 0"],
-    ["two includes", 'coverage: { include: ["a.ts"], include: ["b.ts"] }', "found 2"],
-    ["an empty list", "coverage: { include: [] }", "is empty"],
-    ["a glob", 'coverage: { include: ["lib/**/*.ts"] }', "not a quoted, literal"],
-    ["a variable", "coverage: { include: [FILE] }", "not a quoted, literal"],
-    ["a path outside the repository", 'coverage: { include: ["../a.ts"] }', "not a quoted, literal"],
-    ["a list that is not a literal", "coverage: { include: FILES }", "not a plain array literal"],
-    ["a list that is extended", 'coverage: { include: ["a.ts"].concat(MORE) }', "not a plain array literal"],
-    ["a spread", 'coverage: { include: ["a.ts"], ...shared }', "spread"],
-    ["a duplicate", 'coverage: { include: ["a.ts", "a.ts"] }', "twice"],
-  ])("refuses %s", async (_name, body, message) => {
-    await expect(read(body)).rejects.toThrow(message);
+  test("the config Vitest loads takes the runner's list, and every entry is one existing repo-relative file", () => {
+    expect(config.test?.coverage?.include).toBe(COVERAGE_INCLUDE);
+    expect(new Set(COVERAGE_INCLUDE).size).toBe(COVERAGE_INCLUDE.length);
+    const tracked = COVERAGE_INCLUDE.filter(
+      (file) => /^[\w-]+(\/[\w-]+)*(\.[\w-]+)+$/.test(file) && statSync(inRoot(file), { throwIfNoEntry: false })?.isFile(),
+    );
+    expect(tracked).toEqual(COVERAGE_INCLUDE);
   });
 
   test("reads Windows and POSIX coverage keys as repo-relative paths", async () => {

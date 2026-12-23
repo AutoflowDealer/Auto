@@ -1,8 +1,9 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
-import { checkThresholds, mergeSliceMaps, readThresholds, writeReports, writeSliceMap } from "./ci/coverageMaps.mjs";
-import { readCoverageInclude, sonarReportFiles, unitReportFiles } from "./ci/coverageScopes.mjs";
+import { checkThresholds, mergeSliceMaps, readThresholds, writeReports, writeSliceMaps } from "./ci/coverageMaps.mjs";
+import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
+import { reportUnits, sonarIncludeArgs, sonarReportFiles, unitReportFiles } from "./ci/coverageScopes.mjs";
 import { assertVitestAccepts } from "./ci/vitestGate.mjs";
 import { runIdentity } from "./ci/runIdentity.mjs";
 import { assignSlices, isExclusiveUnit, onceUnitsFor, unitsFor } from "./coverageSlicePlan.mjs";
@@ -97,16 +98,7 @@ const thresholdZeroArgs = [
 ];
 
 const sonarCoverageArgs = [
-  "--coverage.include=convex/**/*.ts",
-  "--coverage.include=scripts/**/*.ts",
-  "--coverage.include=scripts/**/*.mjs",
-  // CI helpers (.cjs) under scripts/ are exercised by suites in scripts/, so
-  // they are measured rather than left outside the report (SCRUM-293).
-  "--coverage.include=scripts/**/*.cjs",
-  // SCRUM-426 guardrail checker and SCRUM-1151 lint rules are release tooling with their own suites. Only these two
-  // quality/ directories: the trusted LCOV validator (scripts/validateLcovSources.cjs, from main) refuses any other.
-  "--coverage.include=quality/guardrails/**/*.mjs",
-  "--coverage.include=quality/eslint/**/*.mjs",
+  ...sonarIncludeArgs,
   "--coverage.exclude=convex/_generated/**",
   "--coverage.exclude=**/*.test.ts",
   // node:test files (scripts/contractSkew/baselineIdentity.test.mjs) are test code, classified so in sonar-project.properties (SCRUM-866).
@@ -378,7 +370,7 @@ const census = unitTestCensus();
 assertWorkloadNamesRealFiles(census);
 const plan = slicePlan(census);
 // A slice runs every unit; the unit report merges all of them, the Sonar report only the Sonar units.
-const modeUnits = mode === "sonar" || phase === "all" ? plan.units.filter((unit) => unit.mode === mode) : plan.units;
+const modeUnits = phase === "all" ? plan.units.filter((unit) => unit.mode === mode) : reportUnits(mode, plan.units);
 
 // SCRUM-752: how many batch processes a slice runs at once. 1 (the default)
 // is the original strictly serial runner. Each batch keeps --maxWorkers=1, its
@@ -413,7 +405,7 @@ if (phase === "run") {
 
 // The run phase's Sonar processes also measure the unit report's files. CLI
 // includes replace the config list, so each of those files is named again.
-const unitInclude = phase === "run" ? readCoverageInclude(path.join(root, "vitest.config.ts")) : [];
+const unitInclude = phase === "run" ? COVERAGE_INCLUDE : [];
 const sonarUnitArgs = [...sonarCoverageArgs, ...unitInclude.map((file) => `--coverage.include=${file}`)];
 const coverageArgs = (unit) => (unit.mode === "unit" ? thresholdZeroArgs : sonarUnitArgs);
 const batchLabel = (unit) => (unit.mode === "unit" ? "Coverage batch" : "Sonar coverage batch");
@@ -473,10 +465,12 @@ async function runBatchPool(batches, total) {
 }
 
 if (phase !== "merge") {
-  const numbered = modeUnits.filter((unit) => !unit.authority);
-  const total = numbered.length;
+  const total = modeUnits.filter((unit) => !unit.authority).length;
   const batches = [];
+  // Batches are numbered over the whole plan, so a slice prints the same numbers as a full run.
+  let number = 0;
   for (const unit of modeUnits) {
+    if (!unit.authority) number += 1;
     if (phase === "run" && plan.owner.get(unit) !== sliceIndex) continue;
     if (unit.authority) {
       // Negative control for the coverage pipeline itself: the release-critical
@@ -496,7 +490,7 @@ if (phase !== "merge") {
       ], [], unit);
       continue;
     }
-    batches.push({ index: numbered.indexOf(unit) + 1, unit });
+    batches.push({ index: number, unit });
   }
   if (concurrency === 1) {
     for (const { index, unit } of batches) {
@@ -529,23 +523,21 @@ if (phase === "run") {
   const slice = `${sliceIndex}/${sliceCount}`;
   if (mine.length > 0) assertVitestAccepts({ root, blobDir, label: `slice ${slice}` });
   const reports = [
-    { report: "unit", units: mine, includes: unitReportFiles(root, unitInclude) },
-    { report: "sonar", units: mine.filter((unit) => unit.mode === "sonar"), includes: sonarReportFiles(root) },
-  ];
-  for (const { report, units, includes } of reports) {
-    const written = writeSliceMap({
-      mode: report,
-      slice: sliceIndex,
-      sliceCount,
-      blobDir,
-      expectedBlobs: mine.map((unit) => unit.blob),
-      mapBlobs: units.map((unit) => unit.blob),
-      includes,
-      mapDir,
-      run: runIdentity(process.env),
-    });
+    { mode: "unit", includes: unitReportFiles(root, unitInclude) },
+    { mode: "sonar", includes: sonarReportFiles(root) },
+  ].map((report) => ({ ...report, mapBlobs: reportUnits(report.mode, mine).map((unit) => unit.blob) }));
+  const maps = writeSliceMaps({
+    slice: sliceIndex,
+    sliceCount,
+    blobDir,
+    expectedBlobs: mine.map((unit) => unit.blob),
+    reports,
+    mapDir,
+    run: runIdentity(process.env),
+  });
+  for (const written of maps) {
     process.stdout.write(
-      `Coverage slice ${slice} (${report}) merged ${written.units} blobs into ${path.relative(root, written.output)} ` +
+      `Coverage slice ${slice} (${written.mode}) merged ${written.units} blobs into ${path.relative(root, written.output)} ` +
         `(${written.files} files); the final merge runs in the aggregator.\n`,
     );
   }

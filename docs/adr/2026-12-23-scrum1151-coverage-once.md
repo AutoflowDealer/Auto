@@ -31,7 +31,7 @@ In the `run` phase one invocation runs each test file once.
 - The `merge` phase, the artifact names and layout, the thresholds, the 24 slices and the required checks do not change.
 - The `all` phase (`pnpm test:coverage`, `pnpm test:coverage:sonar`) keeps its two separate local runs.
 
-The 17 paths are read from `vitest.config.ts`. A glob, a missing list or anything else the reader does not understand stops the run, as `readThresholds` does. A second list in the runner could drift from the config without a failure.
+The 17 paths live in `scripts/ci/coverageInclude.mjs`, which `vitest.config.ts` and the runner both import. There is one list, so the runner cannot drift from the config, and a change to it is a change under `scripts/ci/`, which runs the full suite.
 
 ## Invariants
 
