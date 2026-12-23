@@ -1,5 +1,6 @@
 import { convexTestWithComponents } from "../test-utils/convexTest";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import * as headroom from "./utils/transactionReadHeadroom";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -250,6 +251,28 @@ describe("leadReplies.waiting", () => {
 
     expect(result.complete).toBe(false);
     expect(result.leads.map((row) => row.leadId)).toEqual([leadId]);
+  }, 60_000);
+
+  test("stops before the read limit on large leads and says it is incomplete", async () => {
+    const seeded = await setup(["view:leads"], { transactionLimits: true });
+    const { t, orgId, customerId } = seeded;
+    // 16 MB of leads, more than one query may read.
+    const notes = "x".repeat(800_000);
+    for (let index = 0; index < 20; index++) {
+      await t.run((ctx) => ctx.db.insert("leads", { orgId, customerId, source: "x", stage: "NEW", notes }));
+    }
+
+    const spy = vi.spyOn(headroom, "readBoundedStream");
+    try {
+      expect((await waiting(seeded)).complete).toBe(false);
+      // The leads themselves are read under the budget: some are taken, not all.
+      const leadRead = await spy.mock.results[0].value;
+      expect(leadRead.outOfHeadroom).toBe(true);
+      expect(leadRead.docs.length).toBeGreaterThan(0);
+      expect(leadRead.docs.length).toBeLessThan(21);
+    } finally {
+      spy.mockRestore();
+    }
   }, 60_000);
 
   test("reads 200 customers,the most recently worked first, and says when there are more", async () => {

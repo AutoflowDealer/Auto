@@ -78,6 +78,15 @@ function membershipOf(ctx: MutationCtx, orgId: Id<"organizations">, userId: Id<"
     .unique();
 }
 
+/** For someone with no membership here: a membership anywhere means another organisation's person. */
+async function worksElsewhere(ctx: MutationCtx, userId: Id<"users">) {
+  const any = await ctx.db
+    .query("memberships")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .first();
+  return any !== null;
+}
+
 /** False for a deleted or disabled account, whose memberships are kept (users.deleteUser). */
 async function canSignIn(ctx: MutationCtx, userId: Id<"users">) {
   const account = await ctx.db.get(userId);
@@ -124,17 +133,25 @@ export const bringBack = mutation({
   args: {
     orgId: v.id("organizations"),
     leadId: v.id("leads"),
+    /** What the caller saw: a removed lead to restore, or a lost lead to reopen. */
+    action: v.union(v.literal("restore"), v.literal("reopen")),
     assignedUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
     const { user, lead } = await loadLeadForChange(ctx, args.orgId, args.leadId);
-    // Removal comes first: a removed lost lead returns as lost, and only the next call reopens it.
-    const reopen = !lead.isDeleted && lead.stage === "LOST";
-    if (!lead.isDeleted && !reopen) throw new ConvexError("This lead is already on the list.");
+    // The caller names the step, so a repeat from a stale screen cannot go on to the next one:
+    // a removed lost lead is restored as lost, and reopening it is its own call.
+    const reopen = args.action === "reopen";
+    if (reopen) {
+      if (lead.isDeleted) throw new ConvexError("This lead was removed. Restore it first.");
+      if (lead.stage !== "LOST") throw new ConvexError("This lead is not lost.");
+    } else {
+      // Undoing a removal takes the same authority as removing.
+      await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_LEADS]);
+      if (!lead.isDeleted) throw new ConvexError("This lead is already on the list.");
+    }
     // A closed lead keeps its salesperson and car, for the reports.
     const open = reopen || (lead.stage !== "WON" && lead.stage !== "LOST");
-    // Undoing a removal takes the same authority as removing.
-    if (lead.isDeleted) await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_LEADS]);
 
     const customer = await ctx.db.get(lead.customerId);
     if (!customer || customer.orgId !== args.orgId || customer.isDeleted) {
@@ -145,6 +162,9 @@ export const bringBack = mutation({
     }
 
     const { assignedUserId } = args;
+    if (!open && assignedUserId && assignedUserId !== lead.assignedUserId) {
+      throw new ConvexError("A closed lead keeps its salesperson.");
+    }
     if (assignedUserId) {
       await requireOrgMember(ctx, args.orgId, assignedUserId);
       if (!(await canSignIn(ctx, assignedUserId))) {
@@ -153,17 +173,19 @@ export const bringBack = mutation({
     }
     const newAssigneeId = assignedUserId !== lead.assignedUserId ? assignedUserId : undefined;
 
-    // An open lead must not come back pointing at someone who left or a car that was removed.
+    // Another organisation's salesperson or car never comes back. An open lead also
+    // drops someone who left and a car that was removed.
     const previousId = lead.assignedUserId;
     const previous = previousId ? await membershipOf(ctx, args.orgId, previousId) : null;
-    const assigneeGone =
-      open &&
-      !assignedUserId &&
-      previousId !== undefined &&
-      (!previous || Boolean(previous.offboardingStatus) || !(await canSignIn(ctx, previousId)));
+    let assigneeGone = false;
+    if (!assignedUserId && previousId) {
+      assigneeGone =
+        (!previous && (await worksElsewhere(ctx, previousId))) ||
+        (open && (!previous || Boolean(previous.offboardingStatus) || !(await canSignIn(ctx, previousId))));
+    }
     const car = lead.vehicleId ? await ctx.db.get(lead.vehicleId) : null;
     const ownCar = car?.orgId === args.orgId ? car : null;
-    const carRemoved = open && lead.vehicleId !== undefined && (!ownCar || ownCar.isDeleted);
+    const carRemoved = lead.vehicleId !== undefined && (!ownCar || (open && ownCar.isDeleted));
 
     const patch = {
       ...(reopen ? { stage: "CONTACTED" as const, lostReason: undefined, lostAt: undefined } : {}),

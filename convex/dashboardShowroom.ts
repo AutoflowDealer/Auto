@@ -283,7 +283,7 @@ export const waitingDeals = query({
   },
 });
 
-export async function activeLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
+async function activeLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
   const rows: Doc<"leads">[] = [];
   let complete = true;
   for (const stage of ACTIVE_LEAD_STAGES) {

@@ -17,7 +17,8 @@
 3. The list reads chats by customer: the 200 customers whose leads were most
    recently worked, and the 20 newest messages of each platform for each, so at
    most 8,400 messages in one read. It also stops before Convex's per-query read
-   limit (`convex/utils/transactionReadHeadroom.ts`) and says `complete: false`. A lead
+   limit (`convex/utils/transactionReadHeadroom.ts`), for the open leads as for the
+   messages, and says `complete: false`. A lead
    whose customer has more says `capped: true`, and its counts are a lower bound.
    Past 200 customers, past the open-lead cap, or when the messages read hold no
    text but more exist, the answer says `complete: false`.
@@ -29,11 +30,14 @@
    and car. A lead whose customer was removed cannot be brought back.
 6. A lost lead that comes back is `CONTACTED`: an earlier stage such as
    `RESERVED` may no longer be true. A removed lead comes back at its own stage.
-   A removed `LOST` lead comes back `LOST`, with its reason and time; reopening it
-   is a second step. A salesperson who left or whose account was deleted, and a car
-   that was removed, are cleared only from a lead that comes back to an open stage,
-   and the history records it. The history names a salesperson or car only when it
-   belongs to this organisation.
+   The caller says which step it wants, `restore` or `reopen`, and is refused if the
+   lead is no longer in that state. A removed `LOST` lead is restored as `LOST`,
+   with its reason and time; reopening it is a second step. Another organisation's
+   salesperson or car is cleared at every stage. A salesperson who left or whose
+   account was deleted, and a car that was removed, are cleared only from a lead
+   that comes back to an open stage. A lead that comes back closed keeps its
+   salesperson and cannot be given another. The history records what was cleared,
+   and names a salesperson or car only when it belongs to this organisation.
 
 ## Who may do what
 
