@@ -1,7 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
-import { counted } from "@/components/dashboard/showroom/wording";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import { ChoiceField, NoteField, SelectField, WhenFields } from "@/components/tasks/TaskFields";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
@@ -10,7 +9,8 @@ import { daysLater, firstInstantOf, instantOf, nextHour, wallTimeOf } from "@/co
 import { whenProblem } from "@/components/tasks/taskWords";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { AddLeadDialog, EditLeadDialog } from "./LeadDialog";
-import { LeadCarField, sellersKnown, Team, type Person } from "./LeadFields";
+import { namesOf, Who } from "./LeadDialogAbout";
+import { LeadCarField,sellersKnown, Team, type Person } from "./LeadFields";
 import type { LeadStage } from "./LeadStage";
 import { SocialConversationDialog } from "./SocialConversationDialog";
 import { isClosed, isolated, LOST_REASONS, type Lead, type LostReason } from "./leadView";
@@ -25,35 +25,6 @@ export type OpenLeadDialog =
 type Shared = Readonly<{ page: LeadPage; editor: LeadEditor; current: CurrentLead; onClose: () => void }>;
 type OneLead = Shared & Readonly<{ lead: Lead }>;
 type SomeLeads = Shared & Readonly<{ leads: readonly Lead[] }>;
-
-/** Past this many, the rest of the names become a number. */
-const NAMED = 6;
-
-function namesOf(leads: readonly Lead[], { said }: LeadPage) {
-  const names = leads.slice(0, NAMED).map((lead) => isolated(lead.name || said.t("UnknownCustomer")));
-  const more = leads.length > NAMED ? ` ${counted(said, "ProspectAndMore", leads.length - NAMED)}` : "";
-  return names.join(said.locale === "ar" ? "، " : ", ") + more;
-}
-
-/** Who a dialog is about: one person and their car, or several names. */
-function Who({ leads, page }: Readonly<{ leads: readonly Lead[]; page: LeadPage }>) {
-  const { said } = page;
-  const [first] = leads;
-  if (leads.length === 1)
-    return (
-      <>
-        {/* The line follows the page; only the name inside it follows its own letters. */}
-        <b className="block"><bdi>{first.name || said.t("UnknownCustomer")}</bdi></b>
-        {first.car && <span className="block text-sm text-muted-foreground"><bdi>{first.car.name}</bdi></span>}
-      </>
-    );
-  return (
-    <>
-      <b className="block">{counted(said, "ProspectPeople", leads.length)}</b>
-      <span className="text-sm text-muted-foreground">{namesOf(leads, page)}</span>
-    </>
-  );
-}
 
 function StageDialog({ leads, page, editor, current, onClose }: SomeLeads) {
   const { t, stageName } = page.said;
