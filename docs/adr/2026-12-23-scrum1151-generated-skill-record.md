@@ -20,7 +20,8 @@ It does not recognise other secrets. It counts a skill only when:
 
 - the call succeeded at or after the branch's first reflog entry
 - the loaded text is the `SKILL.md` of `origin/main` or of the recorded commit, followed by nothing but the harness's
-  arguments, from a folder that is not personal
+  arguments, from a folder that is not personal. When a repeated call only says that the skill was loaded earlier, the
+  text of the latest earlier call of that name in the same transcript is judged
 - a tool call of the same transcript names a folder with this worktree's name, so that another lane of the session does
   not count
 
