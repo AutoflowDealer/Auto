@@ -3,7 +3,7 @@
  * The permission that lets a person decide a kind lives on that kind's spec, and `approvalFeed.ts` is the only
  * reader of it, so the list, the count and the history cannot disagree about who sees what.
  */
-import { v, type Infer } from "convex/values";
+import { v, type Infer, type ObjectType } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import type { Permission } from "./permissions";
@@ -46,7 +46,7 @@ export const approvalDetails = {
   /** What exists on the row and was kept from this person, so a screen can say so. */
   withheld: v.optional(v.array(v.union(v.literal("PROFIT"), v.literal("COST"), v.literal("FIGURES")))),
 };
-export type ApprovalDetails = Infer<ReturnType<typeof v.object<typeof approvalDetails>>>;
+export type ApprovalDetails = ObjectType<typeof approvalDetails>;
 
 export type ApprovalEntry = {
   id: string;
