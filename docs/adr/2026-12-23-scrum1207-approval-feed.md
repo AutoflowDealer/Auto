@@ -31,7 +31,11 @@ later change with its own cursor and outcome design.
 | No costs on a cash deal | `financeApplications` | APPROVED, declared, not confirmed, and `requireNoCosts` passes | approve:requests, not impersonated | salesperson (owner excepted), or an own deal he holds custody on; a custodian of another's deal is not asked | everything but the deal number and the declaration version |
 | Cash drawer | `cashierReconciliations` | SUBMITTED | approve:requests | cashier | the figures and note: view:finance |
 | Manual journal | `manualJournalDrafts` | PENDING_APPROVAL | manage:finance, not impersonated, accounting plan | creator | amount and currency when the draft has no valid saved currency |
-| Payroll run | `payrollRuns` | DRAFT, NEEDS_REAPPROVAL | manage:payroll | a non-owner paid by the run | total and reason: view:payroll |
+| Payroll run | `payrollRuns` | DRAFT, NEEDS_REAPPROVAL | manage:payroll | a non-owner paid by the run | reason: view:payroll |
+
+A payroll run is listed without a total for everyone. Approval works the pay out again, so the stored total can differ
+from what approving records. A car edit is marked `approvalBlocked` when it changes who owns the car, which approval
+refuses, and when its two costs disagree. Only a person who may see costs is told about the second.
 
 Who asked and since when is shown for every kind, including the drawer and "no costs", whose live queues show less.
 

@@ -180,8 +180,16 @@ describe("who sees which kind", () => {
     expect(by.PROFIT).toMatchObject({ requestedProfit: 200, minimumProfit: 500 });
     expect(by.VEHICLE_EDIT).toMatchObject({ purchaseCost: 9_000 });
     expect(by.CASH_DRAWER).toMatchObject({ expectedCash: 100, countedCash: 90, difference: -10, reason: "ten short" });
-    expect(by.PAYROLL).toMatchObject({ amount: 1_800 });
     expect(items.every((i) => i.withheld === undefined)).toBe(true);
+  });
+
+  test.each(["DRAFT", "NEEDS_REAPPROVAL"] as const)("a %s payroll run shows no total, since approval works it out again", async (status) => {
+    const w = await seed();
+    const runId = (await add(w, "PAYROLL")) as Id<"payrollRuns">;
+    await w.t.run((ctx) => ctx.db.patch(runId, { status, reapprovalReason: "an advance was paid" }));
+    const [item] = (await waiting(w, w.owner)).items;
+    expect(item).toMatchObject({ subject: "12/2026", requestType: status, reason: "an advance was paid" });
+    expect(item).not.toHaveProperty("amount");
   });
 
   test("another dealership's rows never appear, and its members are refused", async () => {
@@ -344,7 +352,6 @@ describe("a vehicle request's cost", () => {
   test.each([
     ["a consignment car's new supplier cost", consigned, { sourceCost: 8_000 }, 8_000],
     ["the same cost in both fields", consigned, { sourceCost: 8_000, purchasePrice: 8_000 }, 8_000],
-    ["an owned car made consignment", owned, { sourceType: "SOURCED", sourceCost: 8_000 }, 8_000],
     ["an owned car's new price", owned, { purchasePrice: 9_000 }, 9_000],
     ["a consignment car's unchanged cost", consigned, { sourceType: "SOURCED", sourceCost: 9_500, notes: "n" }, undefined],
     ["an owned car's unchanged price", owned, { purchasePrice: 9_500, notes: "n" }, undefined],
@@ -357,23 +364,27 @@ describe("a vehicle request's cost", () => {
     expect(item).not.toHaveProperty("approvalBlocked");
   });
 
-  test("an edit whose two costs disagree shows neither and cannot be approved", async () => {
+  test.each([
+    ["whose two costs disagree", consigned, both],
+    ["that changes who owns the car, which approval refuses", owned, { sourceType: "SOURCED", sourceCost: 8_000 }],
+  ] as const)("an edit %s shows no cost and cannot be approved", async (_name, stored, payload) => {
     const w = await seed();
-    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, consigned));
-    await ask(w, "UPDATE", both);
+    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, stored));
+    await ask(w, "UPDATE", payload);
     const [item] = (await waiting(w, w.owner)).items;
     expect(item).toMatchObject({ approvalBlocked: true });
     expect(item).not.toHaveProperty("purchaseCost");
   });
 
-  test("a stored cost stays hidden from a role that may not see costs", async () => {
+  test("a role that may not see costs learns neither the cost nor that two costs disagree", async () => {
     const w = await seed();
     const editor = await w.actor("Editor", [P.EDIT_VEHICLES]);
-    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, { ...owned, sourceCost: 7_000 }));
-    await ask(w, "UPDATE", { sourceType: "SOURCED" });
+    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, consigned));
+    await ask(w, "UPDATE", { purchasePrice: 9_000 });
     const [item] = (await waiting(w, editor)).items;
-    expect(item.kind).toBe("VEHICLE_EDIT");
+    expect(item).toMatchObject({ kind: "VEHICLE_EDIT", withheld: ["COST"] });
     expect(item).not.toHaveProperty("purchaseCost");
+    expect(item).not.toHaveProperty("approvalBlocked");
   });
 });
 
