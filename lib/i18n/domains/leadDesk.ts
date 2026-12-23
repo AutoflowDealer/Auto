@@ -219,7 +219,7 @@ const leadDeskMessages = defineBilingualMessages({
   ProspectDriveTask: ["Test drive with {name}", "تجربة قيادة مع {name}"],
   ProspectClockTitle: ["The time cannot be set now", "ما بنقدر نحدد وقت هلأ"],
   ProspectClockNote: ["We could not read the dealership's time zone. Close this and try again in a moment.", "ما قدرنا نعرف توقيت المعرض. سكّر وجرّب بعد شوي."],
-  ProspectNoClockTask: ["We could not read the dealership's time zone. Try again in a moment, or choose No.", "ما قدرنا نعرف توقيت المعرض. جرّب بعد شوي، أو اختار لا."],
+  ProspectNoClockTask: ["We could not read the dealership's time zone. Try again in a moment, or choose No.", "ما قدرنا نعرف توقيت المعرض. جرّب بعد شوي، أو اختار «لأ»."],
   ProspectNoteTitle: ["A note for the team", "ملاحظة للفريق"],
   ProspectNoteNote: ["The customer does not see it, and it cannot be changed later.", "العميل ما بيشوفها، وما بتتغيّر بعدين."],
   ProspectNoteWhat: ["The note", "الملاحظة"],
