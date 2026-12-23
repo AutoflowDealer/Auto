@@ -769,7 +769,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no browser scenario opens the vehicle picker, which shows selling prices"
+          "gap": "no browser scenario opens the vehicle picker, which lists each car by year, make, model and VIN"
         }
       ]
     },
