@@ -143,6 +143,11 @@
   "reason": "platform AI draft switch and provider key store"
  },
  {
+  "door": "aiAdmin.setOrgLeadAgentShadow",
+  "class": "NON_FINANCIAL",
+  "reason": "platform switch for the lead agent's shadow mode; writes only an aiOrgSettings row, sends nothing"
+ },
+ {
   "door": "aiDrafts.requestDraft",
   "class": "NON_FINANCIAL",
   "reason": "staff-requested reply draft; writes only an aiDrafts row, sends nothing"
@@ -2219,6 +2224,11 @@
  },
  {
   "door": "notifications.archive",
+  "class": "NON_FINANCIAL",
+  "reason": "notification state"
+ },
+ {
+  "door": "notifications.archiveRead",
   "class": "NON_FINANCIAL",
   "reason": "notification state"
  },

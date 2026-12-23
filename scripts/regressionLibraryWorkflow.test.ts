@@ -150,8 +150,8 @@ describe("SCRUM-761 regression library workflow: the whole job is pinned", () =>
         run: [
           "set -uo pipefail",
           "status=0",
-          "PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/tests.json pnpm exec playwright test --reporter=json || status=1",
           "CROSS_SCREEN_ORACLE=1 PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/scenarios.json pnpm exec playwright test -c playwright.scenarios.config.ts --reporter=json || status=1",
+          "PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/tests.json pnpm exec playwright test --reporter=json || status=1",
           "PLAYWRIGHT_JSON_OUTPUT_NAME=regression-reports/opening-proof.json pnpm exec playwright test -c playwright.opening-proof.config.ts --reporter=json || status=1",
           'exit "$status"',
           "",
@@ -236,6 +236,17 @@ describe("SCRUM-761 regression library workflow: the whole job is pinned", () =>
     expect(browser).toBeGreaterThan(mark);
     for (const step of steps.slice(mark, browser + 1)) expect(step.if).toBeUndefined();
     expect(at(`${LOCAL_BACKEND} verify`)).toBeGreaterThan(browser);
+  });
+
+  test("the scenario explorers run before the full suite", () => {
+    const run = (workflow.jobs["regression-library"]?.steps ?? []).find((item) => item.id === "browser")?.run ?? "";
+    const scenarios = run.indexOf("regression-reports/scenarios.json");
+    const full = run.indexOf("regression-reports/tests.json");
+    expect(scenarios, "the browser step must run the scenarios config").toBeGreaterThanOrEqual(0);
+    expect(
+      scenarios,
+      "run the scenarios config before the full suite: its supplier-identity journeys add QA seat memberships, and the explorer attestation then refuses",
+    ).toBeLessThan(full);
   });
 
   test("no Convex cloud preview, preview credential or lifecycle script anywhere in the file", () => {

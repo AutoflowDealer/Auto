@@ -71,6 +71,8 @@ export const PURGE_IMPACT_MAP: Readonly<Record<string, PurgeImpactClass>> = {
   // SCRUM-1039: a user id and the user's own message plus a proposed expense form; no ledger id.
   aiAssistantProposals: "NOT_APPLICABLE",
   aiOrgSettings: "NOT_APPLICABLE",
+  // SCRUM-1181: a customer id, a vehicle's name as text and the text the lead agent would have sent; no ledger id.
+  leadAgentShadowReplies: "NOT_APPLICABLE",
   aiProviderKeys: "NOT_APPLICABLE",
   aiSettings: "NOT_APPLICABLE",
   applicationDocuments: "REFUSE_IF_REFERENCED",
@@ -391,10 +393,15 @@ export const PURGE_SCANNED_BY_GET: ReadonlySet<string> = new Set(["organizations
 
 /**
  * A reference into a purgeable table from a table the manifest neither scans nor reads by id must be listed here
- * with the reason it is safe, or the census fails. Empty today: after round 1 every table that holds such a
+ * with the reason it is safe, or the census fails. Every other table that holds such a
  * reference is scanned (the schema walk in `scripts/purgeImpactMapCensus.test.ts` proves it, key = `table.path->target`).
  */
-export const PURGE_REFERENCE_COVERAGE: Readonly<Record<string, string>> = {};
+export const PURGE_REFERENCE_COVERAGE: Readonly<Record<string, string>> = {
+  // SCRUM-1207: a team message may point at a deal. It is chat history, not financial evidence: after a purge the
+  // only reader (utils/messageView.ts) finds no row and returns the message with no record.
+  "dmMessages.record.id->sales": "Optional pointer from chat history; the reader drops it when the deal is gone.",
+  "dmMessages.record.id->financeApplications": "Optional pointer from chat history; the reader drops it when the deal is gone.",
+};
 
 /** Classes whose rows may be purged: a reference INTO one of them is what the survivor scan exists to find. */
 export const PURGE_TARGET_CLASSES: ReadonlySet<PurgeImpactClass> = new Set<PurgeImpactClass>([

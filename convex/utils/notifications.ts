@@ -9,9 +9,17 @@ import { notificationDataForRole, withoutAmount } from "./roleLimitedFields";
 interface DispatchOpts {
   link?: string;
   relatedTaskId?: Id<"tasks">;
+  /** The record the recipient is asked to settle; see `askedRecordId` in convex/notifications.ts. */
+  relatedRequestId?: Doc<"notifications">["relatedRequestId"];
   /** What a fan-out already read about this recipient. Without it, dispatch reads it, and only for an amount. */
   recipient?: Recipient;
 }
+
+/** Options of a vehicle approval notice: where it is settled, and which request it asks about. */
+export const toApprove = (orgId: Id<"organizations">, relatedRequestId: DispatchOpts["relatedRequestId"]) => ({
+  link: `/${orgId}/vehicles?approvals=true`,
+  relatedRequestId,
+});
 
 interface Recipient {
   role: Doc<"roles"> | null;
@@ -90,6 +98,7 @@ export async function dispatch(
     isRead: false,
     link: opts.link,
     relatedTaskId: opts.relatedTaskId,
+    relatedRequestId: opts.relatedRequestId,
   });
 
   const user = await ctx.db.get(userId);
