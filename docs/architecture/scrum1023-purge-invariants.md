@@ -468,6 +468,11 @@ Produced by `scripts/purgeOutboundEdges.ts` from `schema.tables` (`allReferences
 | journalLines (LEDGER) | salespersonId | users (KEEP) | DESCRIPTIVE |
 | journalLines (LEDGER) | vehicleId | vehicles (REFUSE_IF_REFERENCED) | DESCRIPTIVE |
 | notifications (DERIVED) | orgId | organizations (KEEP) | DESCRIPTIVE |
+| notifications (DERIVED) | relatedRequestId | profitApprovalRequests (NOT_APPLICABLE) | DESCRIPTIVE |
+| notifications (DERIVED) | relatedRequestId | collectionApprovalRequests (NOT_APPLICABLE) | DESCRIPTIVE |
+| notifications (DERIVED) | relatedRequestId | depositRequests (REFUSE_IF_REFERENCED) | DESCRIPTIVE |
+| notifications (DERIVED) | relatedRequestId | vehicleStatusRequests (NOT_APPLICABLE) | DESCRIPTIVE |
+| notifications (DERIVED) | relatedRequestId | vehicleEdits (NOT_APPLICABLE) | DESCRIPTIVE |
 | notifications (DERIVED) | relatedTaskId | tasks (REFUSE_IF_REFERENCED) | DESCRIPTIVE |
 | notifications (DERIVED) | userId | users (KEEP) | DESCRIPTIVE |
 | paymentAllocations (STRUCTURAL) | createdBy | users (KEEP) | DESCRIPTIVE |

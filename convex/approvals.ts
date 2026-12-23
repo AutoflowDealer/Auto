@@ -157,7 +157,7 @@ export const requestProfitApproval = mutation({
       args.orgId,
       "approval.requested",
       { actorName, saleLabel },
-      { link: `/${args.orgId}/approvals` }
+      { link: `/${args.orgId}/approvals`, relatedRequestId: requestId }
     );
 
     return requestId;

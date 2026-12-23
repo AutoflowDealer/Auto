@@ -119,7 +119,7 @@ export async function requestApprovalHandler(
   await notifyManagers(ctx, args.orgId, "collection.approval_requested", {
     actorName,
     amount: String(args.requestedAmount ?? receivable.outstandingAmount),
-  }, { link: `/${args.orgId}/accounting` });
+  }, { link: `/${args.orgId}/accounting`, relatedRequestId: requestId });
 
   return requestId;
 }
