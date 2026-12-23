@@ -28,6 +28,7 @@
  *   typecheck          the `typecheck:convex`, `typecheck` and `typecheck:contract-skew` scripts of package.json, always (CI runs
  *                      them unconditionally), as `node node_modules/typescript/bin/tsc` with each script's own arguments
  *   tests              vitest run ./<changed test files> --maxWorkers=1 (only with --tests)
+ *   prove-red          ./proveRed.mjs: names each changed hunk the changed tests do not prove (only with --tests; report only)
  *
  * Nothing here starts pnpm, so `node scripts/preflight/preflight.mjs` works where `pnpm` must not run (an agent worktree whose
  * node_modules is a junction).
@@ -41,7 +42,7 @@ import { checkApiDts } from "./apiDtsCheck.mjs";
 import { assertSafeRevision, resolveGit } from "../contractSkew/gitExecutable.mjs";
 import { picomatchBackportStep } from "./securitySteps.mjs";
 import { inventoriesStep, sonarLintStep } from "./sonarSteps.mjs";
-import { NODE_HEAP_FLAG, commandCheck, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
+import { NODE_HEAP_FLAG, commandCheck, execute, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** The reviewed revision CI passes to the baseline evidence check (.github/workflows/test.yml). */
@@ -268,6 +269,18 @@ function testsStep({ deps, root, cls, options, node }) {
   return r.status === "PASS" ? { ...r, detail: `${cls.testFiles.length} test file(s) passed` } : r;
 }
 
+/** A report, not a gate: its findings are warnings; only "could not check" fails. @param {Ctx} ctx @returns {Partial} */
+function proveRedStep({ deps, root, cls, options, mergeBase, node }) {
+  const id = "prove-red";
+  if (!options.tests) return notApplicable(id, "pass --tests to check that changed tests fail without the change");
+  if (cls.testFiles.length === 0) return notApplicable(id, "no changed *.test.ts / *.test.tsx file");
+  const args = ["scripts/preflight/proveRed.mjs", "--base", mergeBase];
+  const r = execute(deps, { id, command: node, args, cwd: root });
+  if (!r.ok) return { id, status: "FAIL", detail: r.text, fix: [`node ${args.join(" ")}`] };
+  const lines = r.text.split("\n");
+  return { id, status: "PASS", detail: lines.at(-1) ?? "", fix: [], warnings: lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l)) };
+}
+
 const STEPS = [
   { id: "api-dts", title: "convex/_generated/api.d.ts matches the generator", run: apiDtsStep },
   { id: "guardrails", title: "quality guardrails (trusted target baseline)", run: guardrailsStep },
@@ -279,6 +292,7 @@ const STEPS = [
   { id: "inventories", title: "registry tests (inventories, reference coverage, permission matrix, source pins)", run: inventoriesStep },
   { id: "typecheck", title: "typecheck", run: typecheckStep },
   { id: "tests", title: "vitest on changed test files", run: testsStep },
+  { id: "prove-red", title: "changed tests fail without the change (report)", run: proveRedStep },
 ];
 
 /** @param {Deps} deps @param {string} base @param {(line: string) => void} log */
