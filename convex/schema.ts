@@ -251,6 +251,7 @@ export default defineSchema({
   aiProviderKeys: aiTables.aiProviderKeys,
   aiDrafts: aiTables.aiDrafts,
   aiAssistantProposals: aiTables.aiAssistantProposals,
+  leadAgentShadowReplies: aiTables.leadAgentShadowReplies,
   metaAdAccounts: adsTables.metaAdAccounts,
   adCampaigns: adsTables.adCampaigns,
   adInsightsDaily: adsTables.adInsightsDaily,
