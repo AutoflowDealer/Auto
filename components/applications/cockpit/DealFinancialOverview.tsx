@@ -32,8 +32,16 @@ export function DealFinancialOverview({
   summary,
   money,
   setOffMinor = null,
+  showProfit = true,
   t,
-}: Readonly<{ summary: FinancialSummaryData; money: Formatter; setOffMinor?: number | null; t: T }>) {
+}: Readonly<{
+  summary: FinancialSummaryData;
+  money: Formatter;
+  setOffMinor?: number | null;
+  /** False for someone who may not see the profit or the car's cost: those rows are left out, not emptied. */
+  showProfit?: boolean;
+  t: T;
+}>) {
   const cur = summary.currency;
   // SCRUM-1068 D11: part of the purchase amount was settled by set-off (no cash); the received note says so,
   // its amount isolated left to right like every figure on the screen.
@@ -322,8 +330,10 @@ export function DealFinancialOverview({
           }
           emphasis
         />
-        <Fact testId="overview-supplier" label={t("OverviewSupplierDue")} value={supplierValue} note={supplierNote} />
-        <Fact
+        {(showProfit || supplierValue !== null) && (
+          <Fact testId="overview-supplier" label={t("OverviewSupplierDue")} value={supplierValue} note={supplierNote} />
+        )}
+        {showProfit && <Fact
           testId="overview-net-profit"
           label={
             summary.profit.available && summary.profit.amountMinor < 0
@@ -336,7 +346,7 @@ export function DealFinancialOverview({
           tone={summary.profit.available ? (summary.profit.amountMinor < 0 ? "loss" : summary.profit.amountMinor > 0 ? "profit" : undefined) : undefined}
           note={summary.profit.available ? undefined : t("ProfitNotCalculable")}
           emphasis
-        />
+        />}
       </dl>
     </section>
   );

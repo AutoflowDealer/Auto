@@ -13,6 +13,7 @@ export function DealMoneyRecord({
   denominationUnusable,
   handoverEvidence,
   hasHandoverCosts,
+  showProfit = true,
   money,
   summaryMoney,
   overview,
@@ -26,6 +27,8 @@ export function DealMoneyRecord({
     denominationUnusable: boolean;
     handoverEvidence: HandoverEvidence | null | undefined;
     hasHandoverCosts: boolean;
+    /** False for someone who may not see the profit: no line of it is drawn, not even to say it is withheld. */
+    showProfit?: boolean;
     summaryMoney: MoneyPanelProps["summary"]["moneyIn"];
     onSettleSupplier: (() => void) | undefined;
     supplierGuidance: string | undefined;
@@ -109,6 +112,7 @@ export function DealMoneyRecord({
                   }
                 : null
             }
+            showProfit={showProfit}
             customerInvoice={deal.money.customerInvoice}
             renderCommissions={renderCommissions}
             t={t}

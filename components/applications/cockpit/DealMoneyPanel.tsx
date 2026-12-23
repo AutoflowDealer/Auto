@@ -223,9 +223,12 @@ export function DealMoneyPanel({
   parties,
   overview,
   customerInvoice,
+  showProfit = true,
   renderCommissions,
   t,
 }: Readonly<{
+  /** False for someone who may not see the profit: no line of it is drawn, not even to say it is withheld. */
+  showProfit?: boolean;
   money: (minor: number) => string;
   /** The employee commissions row, supplied by the container that holds the permissions. */
   renderCommissions?: DealCommissionsSlot;
@@ -324,8 +327,8 @@ export function DealMoneyPanel({
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        {headline}
-        {renderCommissions?.({
+        {showProfit && headline}
+        {showProfit && renderCommissions?.({
           profitMinor:
             typeof canonicalProfit !== "string" &&
             canonicalProfit.available &&
@@ -340,11 +343,13 @@ export function DealMoneyPanel({
             summary={overview.data.financialSummary}
             money={overview.moneyIn}
             setOffMinor={overview.setOffMinor}
+            showProfit={showProfit}
             t={t}
           />
         )}
         {/* One fact per served line of the deal itself, then one per party the server names. */}
-        {typeof canonicalProfit !== "string" &&
+        {showProfit &&
+          typeof canonicalProfit !== "string" &&
           !overview?.data?.financialSummary && (
             <DealSummaryFacts
               profit={canonicalProfit}
@@ -376,7 +381,7 @@ export function DealMoneyPanel({
           </div>
         )}
         <CustomerInvoiceFact invoice={customerInvoice} money={money} t={t} />
-        {typeof canonicalProfit !== "string" && (
+        {showProfit && typeof canonicalProfit !== "string" && (
           <ProfitBreakdown
             profit={canonicalProfit}
             money={money}
