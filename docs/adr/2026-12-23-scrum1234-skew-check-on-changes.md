@@ -49,7 +49,8 @@ reported as a pass.
 | Incomplete coverage only from the deployed spec, in files the change does not edit | Warns that those calls were not checked |
 | Tooling failure (1), usage error (2), unknown code, unreadable report, empty diff | Fails |
 | Calls the deployed backend refuses (7, 5) | Warns. `main` and the release decide |
-| No usable live spec (3), or a deploy that starts during the run after comparisons that completed | Warns that nothing was checked |
+| No usable live spec (3) | Warns that nothing was checked |
+| A deploy starts during the run, or the check for one fails | A failed comparison and coverage that the checked-out code causes still fail. Every other result becomes a warning that nothing was checked |
 
 ## Limits
 
@@ -88,7 +89,8 @@ reported as a pass.
   reports more drift fails this check until the baseline covers it.
 - The step checks for a new deploy once, after both comparisons. After a deploy
   during the run, `prVerdict.mjs` withdraws the verdict only when both
-  comparisons gave usable reports. A failed comparison stays a failure.
+  comparisons gave usable reports. A failed comparison stays a failure, and so
+  does incomplete coverage that the checked-out code causes.
 - A call to a function that is not deployed yet is a proven break (7), not an
   unproven path. Its baseline entry is checked only after the deploy.
 - With no usable live spec (no release, expired artifact, deploy in progress),

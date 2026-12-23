@@ -55,16 +55,11 @@ function driftOf(report) {
 
 /**
  * @param {string} messages  why coverage is incomplete
- * @param {unknown} reasons  `coverageReasons` of the report
+ * @param {import("./coverageAccounting.mjs").ReasonCall[]} calls  those that only the deployed spec leaves unchecked
  * @param {Set<string>} changed
  * @param {{ failures: string[], warnings: string[] }} findings  added to
  */
-function judgeCoverage(messages, reasons, changed, { failures, warnings }) {
-  const calls = callsOnlyTheDeployedSpecExplains(reasons);
-  if (!calls) {
-    failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${messages}`);
-    return;
-  }
+function judgeUncheckedCalls(messages, calls, changed, { failures, warnings }) {
   const edited = calls.filter((call) => changed.has(call.file));
   if (!edited.length) {
     warnings.push(
@@ -132,7 +127,7 @@ export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseRe
   if (exitCode === 2) return fail("The comparison was started wrongly (exit 2, usage error).");
   if (exitCode === 3) {
     warnings.push(
-      "No comparison with the deployed backend was completed (exit 3): no usable live spec, a deploy during the run, or a crash in the comparator. " +
+      "No comparison with the deployed backend was completed (exit 3): no usable live spec, or a crash in the comparator. " +
         "Read the log above. In each case nothing was checked, so this does not show that the change is safe."
     );
     return verdict();
@@ -157,19 +152,25 @@ export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseRe
         `Drift in this tree: ${drift.join("; ")}`
     );
   }
-  // A deploy withdraws what the comparisons say about the live spec. It does not excuse one that failed, so this comes
-  // after the checks that both of them completed.
+  // Exit 7 and 5 outrank these in cli.mjs, so the causes are read whatever the exit code.
+  if (exitCode === 6 || causes.unscannedClientFiles > 0) failures.push("COVERAGE GAP: a client file that calls Convex is in no scanned surface.");
+  const incomplete = exitCode === 9 || causes.coverageIncomplete.length > 0;
+  const messages = causes.coverageIncomplete.join("; ");
+  const uncheckedCalls = incomplete ? callsOnlyTheDeployedSpecExplains(report.coverageReasons) : [];
+  if (!uncheckedCalls) failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${messages}`);
+
+  // A deploy withdraws what the comparisons say about the live spec. It excuses neither a comparison that failed nor a
+  // coverage failure of the checked-out code, so this comes after both.
   if (withdrawn) {
-    if (!failures.length) warnings.push("A deploy started while the comparisons ran, so nothing was checked. This does not show that the change is safe.");
+    if (!failures.length) {
+      warnings.push(
+        "A deploy started while the comparisons ran, or the check for one failed, so nothing was checked. This does not show that the change is safe."
+      );
+    }
     return verdict();
   }
 
-  // Exit 7 and 5 outrank these in cli.mjs, so the causes are read whatever the exit code.
-  if (exitCode === 6 || causes.unscannedClientFiles > 0) failures.push("COVERAGE GAP: a client file that calls Convex is in no scanned surface.");
-  const changed = new Set(changedFiles);
-  if (exitCode === 9 || causes.coverageIncomplete.length > 0) {
-    judgeCoverage(causes.coverageIncomplete.join("; "), report.coverageReasons, changed, { failures, warnings });
-  }
+  if (uncheckedCalls?.length) judgeUncheckedCalls(messages, uncheckedCalls, new Set(changedFiles), { failures, warnings });
   if (base) attributeDrift(drift, base, { failures, warnings });
 
   if (causes.provenBreaks > 0 || causes.standingDefects > 0 || exitCode === 7 || exitCode === 5) {

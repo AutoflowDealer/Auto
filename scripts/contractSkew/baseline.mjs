@@ -38,9 +38,11 @@ const KINDS = new Set(["SHAPE_UNKNOWN", "TYPE_UNKNOWN"]);
 const describe = (entry) =>
   `${entry.surface}:${entry.file} ${entry.callSiteId} ${entry.functionId} ${entry.contractPath} [${entry.kind}]`;
 
-const stateOf = (state) => (state ? `${state.cause} [${state.fingerprint}] x${state.multiplicity}` : "nothing");
+const stateOf = (state) =>
+  state ? `${JSON.stringify(state.cause)} [${JSON.stringify(state.fingerprint)}] x${state.multiplicity}` : "nothing";
 // prVerdict.mjs takes equal messages of two trees for the same difference. So a message says all that was reviewed and
-// all that is found now: otherwise a change could replace one difference at a call with another one unseen.
+// all that is found now, with both texts quoted so that two states never read the same: otherwise a change could
+// replace one difference at a call with another one unseen.
 const statesOf = (entry, current) => `reviewed: ${stateOf(entry)}; now: ${stateOf(current)}`;
 
 /**

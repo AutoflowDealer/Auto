@@ -82,12 +82,15 @@ describe("exit codes and refusals", () => {
     expect(result.warnings.join("\n")).not.toContain("PASS");
   });
   // A deploy that starts during the comparisons withdraws what they say about the spec, not that one of them failed.
+  // Nor does it withdraw a coverage failure of the checked-out code, which no spec changes.
   const withdrawn = (exitCode: number, report: unknown, baseExitCode = Number.NaN, baseReport: unknown = null) =>
     prVerdict({ exitCode, report, changedFiles: unrelated, baseExitCode, baseReport, withdrawn: true });
+  const uncovered = (...kinds: string[]) =>
+    reportOf([], { coverageIncomplete: ["a call was not accounted for"] }, kinds.map((kind) => ({ kind, calls: [{ file: unrelated[0], line: 1 }] })));
   test.each([
     ["a clean comparison", withdrawn(0, reportOf([]))],
     ["drift with a usable base", withdrawn(10, reportOf([first]), 0, reportOf([]))],
-    ["incomplete coverage", withdrawn(9, reportOf([], { coverageIncomplete: ["a call was not accounted for"] }))],
+    ["coverage that only the deployed spec leaves incomplete", withdrawn(9, uncovered("deployed-validator-gap"))],
     ["a proven break", withdrawn(7, reportOf([], { provenBreaks: 1 }))],
   ])("a deploy during the run withdraws %s: a warning that nothing was checked", (_name, result) => {
     expect(result).toMatchObject({ status: "WARNING", failures: [] });
@@ -102,6 +105,10 @@ describe("exit codes and refusals", () => {
     ["a tooling failure", withdrawn(1, null), "exit 1"],
     ["a usage error", withdrawn(2, null), "exit 2"],
     ["a killed comparator", withdrawn(137, null), "does not know"],
+    ["a client file that no surface scans", withdrawn(6, reportOf([])), "COVERAGE GAP"],
+    ["an unscanned client file behind a proven break", withdrawn(7, reportOf([], { provenBreaks: 1, unscannedClientFiles: 1 })), "COVERAGE GAP"],
+    ["an unresolved call", withdrawn(9, uncovered("unresolved-call-sites")), "a call was not accounted for"],
+    ["a census gap next to a gap in the deployed spec", withdrawn(9, uncovered("deployed-validator-gap", "census-gaps")), "a call was not accounted for"],
   ])("a deploy during the run does not hide %s", (_name, result, message) => {
     expect(result.status).toBe("FAIL");
     expect(result.failures.join("\n")).toContain(message);
@@ -265,6 +272,12 @@ describe("real comparisons of a change and its base", { timeout: 240_000 }, () =
     ["the contract changes under an expired entry", ["string", (e) => ({ ...e, expires: expiredOn })], ["any", (e) => ({ ...e, expires: expiredOn })]],
     ["the review changes under an expired entry", ["string", (e) => ({ ...e, expires: expiredOn })], ["string", (e) => ({ ...e, expires: expiredOn, fingerprint: "wrong" })]],
     ["the contract changes under a wrong multiplicity", ["string", (e) => ({ ...e, multiplicity: 2 })], ["string", (e) => ({ ...e, multiplicity: 2, cause: "stale" })]],
+    ["only the reviewed count changes", ["string", (e) => ({ ...e, multiplicity: 2 })], ["string", (e) => ({ ...e, multiplicity: 3 })]],
+    [
+      "text moves from the reviewed cause to the fingerprint",
+      ["string", (e) => ({ ...e, cause: "memo [first", fingerprint: "second" })],
+      ["string", (e) => ({ ...e, cause: "memo", fingerprint: "first [second" })],
+    ],
   ])("on a call that already drifts: %s", (_name, ...sides) => {
     const reviewed = reviewedId();
     const [base, head] = sides.map(([payload, entry]) => compare(payload, entry ? [entry(reviewed)] : [], { deployed: orgsId }));
