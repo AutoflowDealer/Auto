@@ -532,11 +532,11 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
         reason: "The trusted workflow or triggering execution has been superseded or cannot be verified.",
       };
     // A green consumer requires its full-suite job AND successful preflight.
+    // Admission has no preflight run to judge, so a pending suite says it is waiting.
     if (plan.inScope && event.workflow_run?.conclusion !== "success")
-      verdict = {
-        conclusion: "failure",
-        reason: "The secret-free PR preflight did not succeed.",
-      };
+      verdict = { conclusion: "failure", reason: awaitingSuite && !event.workflow_run
+        ? "The authenticated suite has no result yet. This check stays failed until it does."
+        : "The secret-free PR preflight did not succeed." };
   } catch {
     // Error objects may contain token-bearing requests or candidate text.
     console.error(
