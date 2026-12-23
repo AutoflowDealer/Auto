@@ -1,7 +1,7 @@
 /**
  * SCRUM-1207 approvals feed: what every kind of request shares. Read-only; nothing here decides a request.
  * The permission that lets a person decide a kind lives on that kind's spec, and `approvalFeed.ts` is the only
- * reader of it, so the list, the count and the history cannot disagree about who sees what.
+ * reader of it, so the list and the count cannot disagree about who sees what.
  */
 import { v, type Infer, type ObjectType } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -25,8 +25,9 @@ export const approvalDetails = {
   vehicleLabel: v.optional(v.string()),
   vehicleId: v.optional(v.id("vehicles")),
   applicationId: v.optional(v.id("financeApplications")),
+  /** The `expectedVersion` that confirming a no-cost closeout takes. */
+  declarationVersion: v.optional(v.number()),
   reason: v.optional(v.string()),
-  decisionNote: v.optional(v.string()),
   /** Major units of `currency`: what is being asked for. */
   amount: v.optional(v.number()),
   currency: v.optional(v.string()),
@@ -41,9 +42,9 @@ export const approvalDetails = {
   newDueDate: v.optional(v.number()),
   promisedDate: v.optional(v.number()),
   businessDate: v.optional(v.number()),
-  /** Approving is refused right now (a pilot switch, or the car is gone). Refusing still works. */
+  /** Approving is refused right now (a pilot switch, the car is gone, no recorded currency). Refusing still works. */
   approvalBlocked: v.optional(v.boolean()),
-  /** What exists on the row and was kept from this person, so a screen can say so. */
+  /** What exists on the row and was not given to this person, so a screen can say so. */
   withheld: v.optional(v.array(v.union(v.literal("PROFIT"), v.literal("COST"), v.literal("FIGURES")))),
 };
 export type ApprovalDetails = ObjectType<typeof approvalDetails>;
@@ -54,9 +55,7 @@ export type ApprovalEntry = {
   askedBy?: Id<"users">;
   /** The mutation refuses this person on their own request. */
   waitsForOther?: boolean;
-  decidedAt?: number;
-  decidedBy?: Id<"users">;
-  refused?: boolean;
+  /** Loaded for the list only; the count never calls it. */
   details: () => Promise<ApprovalDetails>;
 };
 
@@ -68,9 +67,11 @@ export type ApprovalEnv = {
   isOwner: boolean;
   has: (permission: Permission) => boolean;
   currency: () => Promise<string>;
+  /** A member of this dealership only. */
   userName: (userId: Id<"users">) => Promise<string | undefined>;
   vehicle: (vehicleId: Id<"vehicles">) => Promise<Doc<"vehicles"> | null>;
-  customerName: (customerId: Id<"customers">) => Promise<string | undefined>;
+  /** The id and name of a customer of this dealership, or neither. */
+  customer: (customerId: Id<"customers">) => Promise<{ customerId?: Id<"customers">; customerName?: string }>;
 };
 
 export type ApprovalKindSpec = {
@@ -82,25 +83,21 @@ export type ApprovalKindSpec = {
   plan?: PlanGate;
   /** Oldest first, at most `take`; `more` says the list was cut. */
   waiting: (env: ApprovalEnv, take: number) => Promise<{ entries: ApprovalEntry[]; more: boolean }>;
-  /** Newest decision first, decided before `before`. A row with no decision time is never returned. */
-  decided:(env: ApprovalEnv, before: number, take: number) => Promise<ApprovalEntry[]>;
 };
 
-/** The usual kind: an index read per state, then one entry per row. */
-export function tableKind<Row>(spec: Omit<ApprovalKindSpec, "waiting" | "decided"> & {
+/** The usual kind: an index read, then one entry per row. `null`: the mutation would take neither answer. */
+export function tableKind<Row>(spec: Omit<ApprovalKindSpec, "waiting"> & {
   waitingRows: (env: ApprovalEnv, take: number) => Promise<Row[]>;
-  decidedRows:(env: ApprovalEnv, before: number, take: number) => Promise<Row[]>;
-  entry: (env: ApprovalEnv, row: Row) => ApprovalEntry | Promise<ApprovalEntry>;
+  entry: (env: ApprovalEnv, row: Row) => ApprovalEntry | null | Promise<ApprovalEntry | null>;
 }): ApprovalKindSpec {
-  const { waitingRows, decidedRows, entry, ...rest } = spec;
+  const { waitingRows, entry, ...rest } = spec;
   return {
     ...rest,
     waiting: async (env, take) => {
       const rows = await waitingRows(env, take + 1);
-      return { entries: await Promise.all(rows.slice(0, take).map(async (row) => entry(env, row))), more: rows.length > take };
+      const entries = await Promise.all(rows.slice(0, take).map(async (row) => entry(env, row)));
+      return { entries: entries.filter((found): found is ApprovalEntry => found !== null), more: rows.length > take };
     },
-    decided: async (env, before, take) =>
-      Promise.all((await decidedRows(env, before, take)).map(async (row) => entry(env, row))),
   };
 }
 

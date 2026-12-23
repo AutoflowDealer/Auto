@@ -37,7 +37,6 @@ export const depositCommitmentTables = {
     confirmedDepositId: v.optional(v.id("deposits")),
   })
     .index("by_org_status", ["orgId", "status"])
-    .index("by_org_resolvedAt", ["orgId", "resolvedAt"])
     .index("by_quote_status", ["quoteId", "status"])
     .index("by_quote", ["quoteId"]),
 

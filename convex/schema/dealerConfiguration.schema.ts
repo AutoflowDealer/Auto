@@ -276,7 +276,6 @@ export const dealerConfigurationTables = {
     // are fat (`wizardSnapshot` carries the whole sale wizard). Bound in the
     // index instead.
     .index("by_org_status", ["orgId", "status"])
-    .index("by_org_respondedAt", ["orgId", "respondedAt"])
     // SCRUM-100. `orgId` FIRST is the tenant boundary, not an optimisation:
     // `by_salesperson` alone keys on a global user id, so a salesperson who
     // belongs to two dealerships read both. Putting orgId in the access path

@@ -17,7 +17,8 @@ async function isOpenCashDeal(ctx: MutationCtx | QueryCtx, app: Doc<"financeAppl
   return cashCloseoutApplies(app, { settlesDirect, mode });
 }
 
-async function requireNoCosts(ctx: MutationCtx, app: Doc<"financeApplications">) {
+/** The deal's eligibility for a no-cost closeout; `confirmNoCosts` and the approvals feed share it. */
+export async function requireNoCosts(ctx: MutationCtx | QueryCtx, app: Doc<"financeApplications">) {
   if (!(await isOpenCashDeal(ctx, app))) {
     throw new ConvexError("No-cost declarations are only available for eligible cash deals.");
   }
@@ -32,7 +33,18 @@ async function requireNoCosts(ctx: MutationCtx, app: Doc<"financeApplications">)
   return custody;
 }
 
-function isCustodian(
+/** Owner ruling c26609: the system OWNER may confirm his own no-cost closeout on a CASH deal, never impersonated. */
+export async function confirmationStanding(
+  ctx: MutationCtx | QueryCtx,
+  app: Doc<"financeApplications">,
+  actor: { userId: Id<"users">; isSystemOwner: boolean; impersonated: boolean },
+) {
+  const own = actor.userId === app.salespersonId;
+  const ownerSelf = own && !actor.impersonated && actor.isSystemOwner && (await dealModeOf(ctx, app)) === "CASH";
+  return { own, ownerSelf };
+}
+
+export function isCustodian(
   app: Doc<"financeApplications">,
   custody: ReadonlyArray<Doc<"financeDealCustody">>,
   userId: Id<"users">,
@@ -53,7 +65,7 @@ export function currentNoCostDeclaration(app: Doc<"financeApplications">) {
     ? declaration : null;
 }
 
-export async function noCostAction(
+async function noCostAction(
   ctx: QueryCtx,
   app: Doc<"financeApplications">,
   actor: { userId: Id<"users">; canCreate: boolean; canApprove: boolean },
@@ -164,9 +176,9 @@ export const confirmNoCosts = mutation({
   handler: async (ctx, { orgId, applicationId, expectedVersion }) => {
     const { user, membership, role } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.APPROVE_REQUESTS]);
     const app = await requireOwnedRow(ctx, orgId, "financeApplications", applicationId);
-    // Owner ruling c26609: the system OWNER may confirm his own no-cost closeout on a CASH deal, never impersonated.
-    const own = user._id === app.salespersonId;
-    const ownerSelf = own && !membership.impersonationGrantId && isSystemOwnerRole(role) && (await dealModeOf(ctx, app)) === "CASH";
+    const { own, ownerSelf } = await confirmationStanding(ctx, app, {
+      userId: user._id, isSystemOwner: isSystemOwnerRole(role), impersonated: membership.impersonationGrantId !== undefined,
+    });
     if (membership.impersonationGrantId || (own && !ownerSelf)) {
       throw new ConvexError("An independent approver must confirm this deal's costs.");
     }

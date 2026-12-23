@@ -242,7 +242,6 @@ export const collectionsTables = {
     .index("by_org", ["orgId"])
     .index("by_org_businessDate", ["orgId", "businessDate"])
     .index("by_org_status", ["orgId", "status"])
-    .index("by_org_reviewedAt", ["orgId", "reviewedAt"])
     .index("by_org_cashier", ["orgId", "cashierId"]),
 
   collectionApprovalRequests: defineTable({
@@ -279,7 +278,6 @@ export const collectionsTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_status", ["orgId", "status"])
-    .index("by_org_decidedAt", ["orgId", "decidedAt"])
     .index("by_receivable", ["receivableId"])
     .index("by_requestedBy", ["requestedBy"])
     .index("by_org_customer", ["orgId", "customerId"]),

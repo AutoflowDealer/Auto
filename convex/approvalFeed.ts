@@ -1,16 +1,16 @@
 /**
- * SCRUM-1207: the approvals page in one feed, one count and one history. Read-only: every decision still goes
- * through the kind's own mutation, which re-judges everything.
+ * SCRUM-1207: the approvals page in one feed and one count. Read-only: every decision still goes through the
+ * kind's own mutation, which re-judges everything.
  */
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
+import { getOrgCurrency } from "./accounting/workflowHooks";
 import { MONEY_KINDS } from "./utils/approvalKindsMoney";
 import { SHOWROOM_KINDS } from "./utils/approvalKindsSales";
 import {
-  approvalDetails, approvalKind, type ApprovalEntry, type ApprovalEnv, type ApprovalKind, type ApprovalKindSpec,
+  approvalDetails, approvalKind, type ApprovalEnv, type ApprovalKind, type ApprovalKindSpec,
 } from "./utils/approvalShared";
-import { getOrgCurrency } from "./accounting/workflowHooks";
 import { isSystemOwnerRole } from "./utils/permissions";
 import { hasPlanFeature } from "./utils/subscriptionFeatures";
 import { requireTenantAuth } from "./utils/tenancy";
@@ -18,8 +18,6 @@ import { requireTenantAuth } from "./utils/tenancy";
 /** Waiting rows one call reads in all, shared evenly between the kinds the person decides. */
 const WAITING_ROWS = 200;
 const WAITING_KIND_MAX = 100;
-const DECIDED_DEFAULT = 20;
-const DECIDED_MAX = 30;
 
 function once<K, T>(load: (key: K) => Promise<T>): (key: K) => Promise<T> {
   const seen = new Map<K, Promise<T>>();
@@ -30,7 +28,7 @@ function once<K, T>(load: (key: K) => Promise<T>): (key: K) => Promise<T> {
   };
 }
 
-/** The one place that says which kinds a person decides: the list, the count and the history all start here. */
+/** The one place that says which kinds a person decides: the list and the count both start here. */
 async function openDesk(ctx: QueryCtx, orgId: Id<"organizations">) {
   const { user, membership, role } = await requireTenantAuth(ctx, orgId);
   const isOwner = isSystemOwnerRole(role);
@@ -41,17 +39,21 @@ async function openDesk(ctx: QueryCtx, orgId: Id<"organizations">) {
     userId: user._id,
     has: (permission) => isOwner || role.permissions.includes(permission),
     currency: () => currency(null),
+    // As in cashBalanceViews: only a member of this organisation is named, and never by email.
     userName: once(async (userId) => {
-      const found = await ctx.db.get(userId);
-      return found?.name ?? found?.email;
+      const member = await ctx.db.query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId)).first();
+      return member ? (await ctx.db.get(userId))?.name : undefined;
     }),
     vehicle: once(async (vehicleId) => {
       const found = await ctx.db.get(vehicleId);
       return found?.orgId === orgId ? found : null;
     }),
-    customerName: once(async (customerId) => {
+    customer: once(async (customerId) => {
       const found = await ctx.db.get(customerId);
-      return found?.orgId === orgId ? `${found.firstName} ${found.lastName}`.trim() : undefined;
+      return found?.orgId === orgId
+        ? { customerId, customerName: `${found.firstName} ${found.lastName}`.trim() }
+        : {};
     }),
   };
   const kinds: ApprovalKindSpec[] = [];
@@ -63,127 +65,86 @@ async function openDesk(ctx: QueryCtx, orgId: Id<"organizations">) {
   return { env, kinds };
 }
 
-/** One kind that cannot be read is named; the others still answer. */
-async function readKinds<T>(kinds: ApprovalKindSpec[], read: (spec: ApprovalKindSpec) => Promise<T>) {
+/** Runs one step per kind. A kind that fails is named and the others still answer. */
+async function perKind<In extends { kind: ApprovalKind }, Out>(inputs: In[], run: (input: In) => Promise<Out>) {
   const unreadKinds: ApprovalKind[] = [];
-  const results = await Promise.all(kinds.map(async (spec) => {
+  const results = await Promise.all(inputs.map(async (input) => {
     try {
-      return [{ kind: spec.kind, value: await read(spec) }];
+      return [{ kind: input.kind, value: await run(input) }];
     } catch (error) {
-      console.error(`[approvalFeed] ${spec.kind} could not be read`, error);
-      unreadKinds.push(spec.kind);
+      console.error(`[approvalFeed] ${input.kind} could not be read`, error);
+      unreadKinds.push(input.kind);
       return [];
     }
   }));
   return { results: results.flat(), unreadKinds };
 }
 
+/** Rows and who may decide them. No names, cars or customers: the count stops here. */
 async function readWaiting(ctx: QueryCtx, orgId: Id<"organizations">) {
   const { env, kinds } = await openDesk(ctx, orgId);
   const share = Math.min(WAITING_KIND_MAX, Math.floor(WAITING_ROWS / Math.max(1, kinds.length)));
-  const { results, unreadKinds } = await readKinds(kinds, (spec) => spec.waiting(env, share));
-  const entries = results
-    .flatMap(({ kind, value }) => value.entries.map((entry) => ({ kind, entry })))
-    .sort((a, b) => a.entry.askedAt - b.entry.askedAt);
+  const { results, unreadKinds } = await perKind(kinds, (spec) => spec.waiting(env, share));
   const cappedKinds = results.filter(({ value }) => value.more).map(({ kind }) => kind);
-  return { env, entries, cappedKinds, unreadKinds };
+  return { env, results, cappedKinds, unreadKinds };
 }
 
-async function present(env: ApprovalEnv, kind: ApprovalKind, entry: ApprovalEntry) {
-  return {
-    ...(await entry.details()),
-    kind,
-    id: entry.id,
-    askedAt: entry.askedAt,
-    askedByName: entry.askedBy ? await env.userName(entry.askedBy) : undefined,
-  };
-}
-
-const itemFields = {
+const item = v.object({
   ...approvalDetails,
   kind: approvalKind,
   /** The id the kind's own mutation takes. */
   id: v.string(),
   askedAt: v.number(),
   askedByName: v.optional(v.string()),
-};
+  /** The person asked, or is otherwise refused on this one by the mutation. */
+  waitsForOther: v.boolean(),
+});
 
 export const waiting = query({
   args: { orgId: v.id("organizations") },
   returns: v.object({
-    /** Oldest first. `waitsForOther`: the person asked and may not decide. */
-    items: v.array(v.object({ ...itemFields, waitsForOther: v.boolean() })),
+    /** Oldest first. */
+    items: v.array(item),
     /** Kinds with more waiting than was read. */
     cappedKinds: v.array(approvalKind),
     unreadKinds: v.array(approvalKind),
   }),
   handler: async (ctx, { orgId }) => {
-    const { env, entries, cappedKinds, unreadKinds } = await readWaiting(ctx, orgId);
-    const items = await Promise.all(entries.map(async ({ kind, entry }) => ({
-      ...(await present(env, kind, entry)),
+    const read = await readWaiting(ctx, orgId);
+    const shown = await perKind(read.results, ({ kind, value }) => Promise.all(value.entries.map(async (entry) => ({
+      ...(await entry.details()),
+      kind,
+      id: entry.id,
+      askedAt: entry.askedAt,
+      askedByName: entry.askedBy ? await read.env.userName(entry.askedBy) : undefined,
       waitsForOther: entry.waitsForOther === true,
-    })));
-    return { items, cappedKinds, unreadKinds };
+    }))));
+    return {
+      items: shown.results.flatMap(({ value }) => value).sort((a, b) => a.askedAt - b.askedAt),
+      cappedKinds: read.cappedKinds,
+      unreadKinds: [...read.unreadKinds, ...shown.unreadKinds],
+    };
   },
 });
 
 export const waitingCount = query({
   args: { orgId: v.id("organizations") },
   returns: v.object({
-    /** Requests this person can decide, among those read. */
+    /**
+     * Requests this person can answer, among those read. It includes those that can only be refused right now
+     * (`approvalBlocked` in `waiting`): refusing them is still their decision.
+     */
     count: v.number(),
     /** A kind was cut, so there may be more than `count`. */
     more: v.boolean(),
     unread: v.boolean(),
   }),
   handler: async (ctx, { orgId }) => {
-    const { entries, cappedKinds, unreadKinds } = await readWaiting(ctx, orgId);
+    const { results, cappedKinds, unreadKinds } = await readWaiting(ctx, orgId);
     return {
-      count: entries.filter(({ entry }) => !entry.waitsForOther).length,
+      count: results.reduce((sum, { value }) => sum + value.entries.filter((entry) => !entry.waitsForOther).length, 0),
       more: cappedKinds.length > 0,
       unread: unreadKinds.length > 0,
     };
-  },
-});
-
-export const decided = query({
-  args: {
-    orgId: v.id("organizations"),
-    /** The `since` of the page before, for older decisions. */
-    before: v.optional(v.number()),
-    limit: v.optional(v.number()),
-  },
-  returns: v.object({
-    /** Newest decision first. */
-    items: v.array(v.object({
-      ...itemFields,
-      decidedAt: v.number(),
-      decidedByName: v.optional(v.string()),
-      outcome: v.union(v.literal("APPROVED"), v.literal("REFUSED")),
-    })),
-    more: v.boolean(),
-    /** Every decision that carries a time, from this one on, is listed. Rows without a time are never listed. */
-    since: v.union(v.number(), v.null()),
-    unreadKinds: v.array(approvalKind),
-  }),
-  handler: async (ctx, args) => {
-    const { env, kinds } = await openDesk(ctx, args.orgId);
-    const asked = Number.isFinite(args.limit) ? Math.floor(args.limit!) : DECIDED_DEFAULT;
-    const limit = Math.min(DECIDED_MAX, Math.max(1, asked));
-    const before = Number.isFinite(args.before) ? args.before! : Number.MAX_SAFE_INTEGER;
-    const { results, unreadKinds } = await readKinds(kinds, (spec) => spec.decided(env, before, limit + 1));
-    const all = results
-      .flatMap(({ kind, value }) => value.map((entry) => ({ kind, entry })))
-      .sort((a, b) => b.entry.decidedAt! - a.entry.decidedAt!);
-    // The cursor is a time, so decisions made at the same instant stay on one page.
-    let end = Math.min(limit, all.length);
-    while (end > 0 && end < all.length && all[end].entry.decidedAt === all[end - 1].entry.decidedAt) end++;
-    const items = await Promise.all(all.slice(0, end).map(async ({ kind, entry }) => ({
-      ...(await present(env, kind, entry)),
-      decidedAt: entry.decidedAt!,
-      decidedByName: entry.decidedBy ? await env.userName(entry.decidedBy) : undefined,
-      outcome: entry.refused ? ("REFUSED" as const) : ("APPROVED" as const),
-    })));
-    return { items, more: all.length > end, since: items.at(-1)?.decidedAt ?? null, unreadKinds };
   },
 });

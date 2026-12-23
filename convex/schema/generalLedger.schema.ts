@@ -339,7 +339,6 @@ export const generalLedgerTables = {
     reversalRequestId: v.optional(v.id("manualJournalReversalRequests")),
   })
     .index("by_org_status", ["orgId", "status"])
-    .index("by_org_decidedAt", ["orgId", "decidedAt"])
     .index("by_org_time", ["orgId", "createdAt"])
     .index("by_org_idempotency", ["orgId", "idempotencyKey"]),
 

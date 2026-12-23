@@ -1,5 +1,5 @@
 /**
- * SCRUM-1207 approvals page, server part. One feed, one count, one history, read-only.
+ * SCRUM-1207 approvals page, server part. One feed and one count, read-only.
  * ADR: docs/adr/2026-12-23-scrum1207-approval-feed.md.
  *
  * Schema validation is off here only so a row can point at a parent that this suite never reads
@@ -18,6 +18,17 @@ vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }), check: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }) },
   checkTenantWriteLimit: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }),
 }));
+/** An amount of 666 minor units cannot be shown, to make one item's details fail. */
+vi.mock("./utils/money", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./utils/money")>();
+  return {
+    ...real,
+    fromMinorUnits: (minor: number, currency: string) => {
+      if (minor === 666) throw new Error("unreadable amount");
+      return real.fromMinorUnits(minor, currency);
+    },
+  };
+});
 
 const MODULES = import.meta.glob("./**/*.*s");
 const LOOSE = Object.assign(Object.create(Object.getPrototypeOf(schema)), schema, { schemaValidation: false }) as typeof schema;
@@ -48,69 +59,54 @@ type Kind =
   | "PROFIT" | "DEPOSIT" | "VEHICLE_EDIT" | "VEHICLE_STATUS" | "REFUND" | "COLLECTION"
   | "CASH_BALANCE" | "NO_COSTS" | "CASH_DRAWER" | "MANUAL_JOURNAL" | "PAYROLL";
 
-/** One row of each kind. `at` is the time it was asked; `decided` turns it into a row that was decided at that time. */
-type Opts = { by?: Id<"users">; at?: number; decided?: number; refused?: boolean };
-const ADD: Record<Kind, (w: World, o: Required<Pick<Opts, "by" | "at">> & Opts) => Promise<unknown>> = {
+/** One waiting row of each kind. `at` is the time it was asked. */
+type Opts = { by?: Id<"users">; at?: number };
+const ADD: Record<Kind, (w: World, o: Required<Opts>) => Promise<unknown>> = {
   PROFIT: (w, o) => w.put("profitApprovalRequests", {
     orgId: w.orgId, vehicleId: w.vehicleId, salespersonId: o.by, requestedProfit: 200, minimumProfit: 500,
-    salePriceMinor: 9_900_000, listPriceMinor: 10_400_000, currency: "JOD", createdAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "PENDING",
-    ...(o.decided ? { respondedAt: o.decided, approvedBy: w.owner.userId, notes: "seen" } : {}),
+    salePriceMinor: 9_900_000, listPriceMinor: 10_400_000, currency: "JOD", createdAt: o.at, status: "PENDING",
   } as Row<"profitApprovalRequests">),
   DEPOSIT: (w, o) => w.put("depositRequests", {
     orgId: w.orgId, quoteId: nowhere("quotes"), customerId: w.customerId, vehicleId: w.vehicleId, amount: 300,
     amountMinor: 300_000, currency: "JOD", note: "transfer", requestedBy: o.by, requestedAt: o.at, idempotencyKey: `d${o.at}`,
-    status: o.decided ? (o.refused ? "REJECTED" : "CONFIRMED") : "PENDING",
-    ...(o.decided ? { resolvedAt: o.decided, resolvedBy: w.owner.userId, resolutionReason: "seen" } : {}),
+    status: "PENDING",
   }),
   VEHICLE_EDIT: (w, o) => w.put("vehicleEdits", {
     orgId: w.orgId, vehicleId: w.vehicleId, requestedBy: o.by, type: "UPDATE",
     payload: { mileage: 148_000, sellingPrice: 10_000, purchasePrice: 9_000, notes: "typed wrong" }, createdAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "PENDING",
-    ...(o.decided ? { resolvedAt: o.decided, resolvedBy: w.owner.userId } : {}),
+    status: "PENDING",
   }),
   VEHICLE_STATUS: (w, o) => w.put("vehicleStatusRequests", {
     orgId: w.orgId, vehicleId: w.vehicleId, requestedBy: o.by, requestedStatus: "ARCHIVED", notes: "old", createdAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "PENDING",
-    ...(o.decided ? { resolvedAt: o.decided, resolvedBy: w.owner.userId } : {}),
+    status: "PENDING",
   }),
   REFUND: (w, o) => w.put("retainedCreditRefundRequests", {
     orgId: w.orgId, receiptMovementId: nowhere("receiptMovements"), positionId: nowhere("receiptRetainedPositions"),
     customerId: w.customerId, currency: "JOD", amountMinor: 200_000, method: "CASH", reason: "paid too much",
-    requestedBy: o.by, createdAt: o.at, updatedAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "PENDING",
-    ...(o.decided ? { decidedAt: o.decided, decidedBy: w.owner.userId } : {}),
+    requestedBy: o.by, createdAt: o.at, updatedAt: o.at, status: "PENDING",
   }),
-  COLLECTION: (w, o) => w.put("collectionApprovalRequests", {
-    orgId: w.orgId, receivableId: nowhere("receivables"), customerId: w.customerId, requestedBy: o.by, requestType: "RESCHEDULE",
-    requestedDueDate: 5_000, reason: "salary day", createdAt: o.at, updatedAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "PENDING",
-    ...(o.decided ? { decidedAt: o.decided, decidedBy: w.owner.userId } : {}),
+  COLLECTION: async (w, o) => w.put("collectionApprovalRequests", {
+    orgId: w.orgId, receivableId: await w.put("receivables", { orgId: w.orgId } as Row<"receivables">),
+    customerId: w.customerId, requestedBy: o.by, requestType: "RESCHEDULE",
+    requestedDueDate: 5_000, reason: "salary day", createdAt: o.at, updatedAt: o.at, status: "PENDING",
   }),
   CASH_BALANCE: async (w, o) => w.put("cashSaleBalanceApprovals", {
-    // A real application id: the answer's validator checks it. CANCELLED keeps it out of the "no costs" kind.
+    // A real application of this dealership. CANCELLED keeps it out of the "no costs" kind.
     orgId: w.orgId, subjectKind: "APPLICATION",
     applicationId: await w.put("financeApplications", { orgId: w.orgId, salespersonId: o.by, status: "CANCELLED" } as Row<"financeApplications">),
     quoteId: nowhere("quotes"),
     customerId: w.customerId, vehicleId: w.vehicleId, currency: "JOD", invoiceMinor: 8_000_000, quoteDepositMinor: 0,
     openingDepositMinor: 0, appliedMinor: 1_000_000, balanceMinor: 7_000_000, promisedDate: 9_000, termsFingerprint: "f",
-    reason: "travelling", requestedBy: o.by, requestedAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "PENDING",
-    ...(o.decided ? { decidedAt: o.decided, decidedBy: w.owner.userId } : {}),
+    reason: "travelling", requestedBy: o.by, requestedAt: o.at, status: "PENDING",
   } as Row<"cashSaleBalanceApprovals">),
   NO_COSTS: (w, o) => w.put("financeApplications", {
     orgId: w.orgId, quoteId: nowhere("quotes"), customerId: w.customerId, vehicleId: w.vehicleId, salespersonId: o.by,
     status: "APPROVED", quoteModeAtSubmission: "CASH", createdAt: o.at, updatedAt: o.at,
-    cashNoCostCloseout: {
-      version: 1, declaredBy: o.by, declaredAt: o.at,
-      ...(o.decided ? { confirmation: { by: w.owner.userId, at: o.decided } } : {}),
-    },
+    cashNoCostCloseout: { version: 3, declaredBy: o.by, declaredAt: o.at },
   } as Row<"financeApplications">),
   CASH_DRAWER: (w, o) => w.put("cashierReconciliations", {
     orgId: w.orgId, cashierId: o.by, businessDate: 1_000, expectedCash: 100, countedCash: 90, difference: -10,
-    notes: "ten short", createdAt: o.at, updatedAt: o.at,
-    status: o.decided ? (o.refused ? "REJECTED" : "APPROVED") : "SUBMITTED",
-    ...(o.decided ? { reviewedAt: o.decided, reviewedBy: w.owner.userId } : {}),
+    notes: "ten short", createdAt: o.at, updatedAt: o.at, status: "SUBMITTED",
   }),
   MANUAL_JOURNAL: (w, o) => w.put("manualJournalDrafts", {
     orgId: w.orgId, memo: "correction", currency: "JOD", idempotencyKey: `j${o.at}`, createdBy: o.by, createdAt: o.at,
@@ -118,17 +114,14 @@ const ADD: Record<Kind, (w: World, o: Required<Pick<Opts, "by" | "at">> & Opts) 
       { accountId: nowhere("chartOfAccounts"), debitMinor: 5_000, creditMinor: 0 },
       { accountId: nowhere("chartOfAccounts"), debitMinor: 0, creditMinor: 5_000 },
     ],
-    status: o.decided ? (o.refused ? "REJECTED" : "POSTED") : "PENDING_APPROVAL",
-    ...(o.decided ? { decidedAt: o.decided, reviewedBy: w.owner.userId } : {}),
+    status: "PENDING_APPROVAL",
   }),
   PAYROLL: (w, o) => w.put("payrollRuns", {
     orgId: w.orgId, periodYear: 2026, periodMonth: 12, currency: "JOD", totalGrossMinor: 2_000_000, totalNetMinor: 1_800_000,
-    createdBy: o.by, createdAt: o.at, updatedAt: o.at,
-    status: o.decided ? "APPROVED" : "DRAFT",
-    ...(o.decided ? { approvedAt: o.decided, approvedBy: w.owner.userId } : {}),
+    createdBy: o.by, createdAt: o.at, updatedAt: o.at, status: "DRAFT",
   } as Row<"payrollRuns">),
 };
-const add = (w: World, kind: Kind, o: Opts = {}) => ADD[kind](w, { ...o, by: o.by ?? w.asker.userId, at: o.at ?? 1_000 });
+const add = (w: World, kind: Kind, o: Opts = {}) => ADD[kind](w, { by: o.by ?? w.asker.userId, at: o.at ?? 1_000 });
 
 const KINDS = Object.keys(ADD) as Kind[];
 const DECIDER: Record<Kind, Permission> = {
@@ -140,19 +133,17 @@ const DECIDER: Record<Kind, Permission> = {
 
 const waiting = (w: World, as: Actor) => as.as.query(api.approvalFeed.waiting, { orgId: w.orgId });
 const count = (w: World, as: Actor) => as.as.query(api.approvalFeed.waitingCount, { orgId: w.orgId });
-const decided = (w: World, as: Actor, args: { before?: number; limit?: number } = {}) =>
-  as.as.query(api.approvalFeed.decided, { orgId: w.orgId, ...args });
 
 /** What a decider who holds nothing but the deciding permission is shown, and what is kept from them. */
 const PLAIN: Record<Kind, { shows: Record<string, unknown>; absent: string[]; withheld?: string[] }> = {
-  PROFIT: { shows: { amount: 9_900 },absent: ["requestedProfit", "minimumProfit"], withheld: ["PROFIT"] },
+  PROFIT: { shows: { amount: 9_900 }, absent: ["requestedProfit", "minimumProfit"], withheld: ["PROFIT"] },
   DEPOSIT: { shows: { amount: 300, reason: "transfer" }, absent: [] },
   VEHICLE_EDIT: { shows: { amount: 10_000, reason: "typed wrong" }, absent: ["purchaseCost"], withheld: ["COST"] },
   VEHICLE_STATUS: { shows: { requestType: "ARCHIVED", reason: "old" }, absent: ["amount"] },
-  REFUND: { shows: { amount: 200, reason: "paid too much" }, absent: [] },
+  REFUND: { shows: { amount: 200, reason: "paid too much", approvalBlocked: true }, absent: [] },
   COLLECTION: { shows: { newDueDate: 5_000, reason: "salary day", requestType: "RESCHEDULE" }, absent: [] },
   CASH_BALANCE: { shows: { amount: 7_000, invoiceAmount: 8_000, paidAmount: 1_000, reason: "travelling" }, absent: [] },
-  NO_COSTS: { shows: {}, absent: ["amount", "vehicleLabel", "customerName"] },
+  NO_COSTS: { shows: { declarationVersion: 3 }, absent: ["amount", "vehicleLabel", "customerName"] },
   CASH_DRAWER: { shows: {}, absent: ["amount", "expectedCash", "countedCash", "difference", "reason"], withheld: ["FIGURES"] },
   MANUAL_JOURNAL: { shows: { amount: 5, reason: "correction" }, absent: [] },
   PAYROLL: { shows: {}, absent: ["amount"], withheld: ["FIGURES"] },
@@ -179,17 +170,6 @@ describe("who sees which kind", () => {
     const other = await w.actor("Other", others);
     expect((await waiting(w, other)).items.map((i) => i.kind)).not.toContain(kind);
     expect((await count(w, other)).count).toBe(0);
-    expect((await decided(w, other)).items).toEqual([]);
-  });
-
-  test.each(KINDS)("%s: the decided row follows the same withholding", async (kind) => {
-    const w = await seed();
-    await add(w, kind, { decided: 2_000 });
-    const decider = await w.actor("Decider", [DECIDER[kind]]);
-    const [item] = (await decided(w, decider)).items;
-    expect(item).toMatchObject({ kind, outcome: "APPROVED", decidedAt: 2_000, decidedByName: "OWNER" });
-    for (const field of PLAIN[kind].absent) expect(item).not.toHaveProperty(field);
-    expect(item.withheld).toEqual(PLAIN[kind].withheld);
   });
 
   test("view permissions open what they open", async () => {
@@ -226,6 +206,111 @@ describe("who sees which kind", () => {
   });
 });
 
+describe("names and ids stay inside the dealership", () => {
+  test("a requester with no membership here is not named, and an email is never shown", async () => {
+    const w = await seed("a");
+    const other = await seed("b", w.t);
+    await add(w, "DEPOSIT", { by: other.asker.userId, at: 1 });
+    const nameless = await w.put("users", { clerkId: "n", email: "nameless@example.com" } as Row<"users">);
+    await w.put("memberships", { orgId: w.orgId, userId: nameless, roleId: nowhere("roles") });
+    await add(w, "DEPOSIT", { by: nameless, at: 2 });
+    const { items } = await waiting(w, w.owner);
+    expect(items).toHaveLength(2);
+    for (const item of items) expect(item).not.toHaveProperty("askedByName");
+  });
+
+  test("a customer of another dealership gives no name and no id", async () => {
+    const w = await seed("a");
+    const other = await seed("b", w.t);
+    const theirs = { ...w, customerId: other.customerId };
+    for (const kind of ["DEPOSIT", "REFUND", "COLLECTION", "CASH_BALANCE"] as const) await add(theirs, kind);
+    const { items } = await waiting(w, w.owner);
+    expect(items).toHaveLength(4);
+    for (const item of items) {
+      expect(item).not.toHaveProperty("customerId");
+      expect(item).not.toHaveProperty("customerName");
+    }
+  });
+});
+
+describe("only what the mutation would take", () => {
+  test.each(["missing", "of another dealership"])("a cash balance whose application is %s is not offered or counted", async (how) => {
+    const w = await seed("a");
+    const other = await seed("b", w.t);
+    await add(w, "CASH_BALANCE");
+    await w.t.run(async (ctx) => {
+      const app = (await ctx.db.query("financeApplications").first())!;
+      if (how === "missing") await ctx.db.delete(app._id);
+      else await ctx.db.patch(app._id, { orgId: other.orgId });
+    });
+    expect((await waiting(w, w.owner)).items).toEqual([]);
+    expect((await count(w, w.owner)).count).toBe(0);
+  });
+
+  test("the owner decides his own cash balance", async () => {
+    const w = await seed();
+    await add(w, "CASH_BALANCE", { by: w.owner.userId });
+    expect((await waiting(w, w.owner)).items).toMatchObject([{ waitsForOther: false }]);
+  });
+
+  test.each([
+    ["no custody", false],
+    ["custody planned for him", true],
+  ])("the owner's own no-cost closeout with %s matches what confirming does", async (_name, holdsIt) => {
+    const w = await seed();
+    const applicationId = (await add(w, "NO_COSTS", { by: w.owner.userId })) as Id<"financeApplications">;
+    if (holdsIt) {
+      await w.t.run((ctx) => ctx.db.patch(applicationId, { plannedCustody: { userId: w.owner.userId } as never }));
+      // Planning custody voids an earlier declaration, so he declares again with the plan in place.
+      await w.t.run((ctx) => ctx.db.patch(applicationId, {
+        cashNoCostCloseout: { version: 3, declaredBy: w.owner.userId, declaredAt: 1_000 },
+      }));
+    }
+    expect((await waiting(w, w.owner)).items).toMatchObject([{ waitsForOther: holdsIt }]);
+    expect((await count(w, w.owner)).count).toBe(holdsIt ? 0 : 1);
+    const confirm = w.owner.as.mutation(api.cashDealCloseout.confirmNoCosts, { orgId: w.orgId, applicationId, expectedVersion: 3 });
+    if (holdsIt) await expect(confirm).rejects.toThrow("independent approver");
+    else await expect(confirm).resolves.toBe(3);
+  });
+
+  test("a declaration older than a hundred undeclared deals is still found, with nothing said to be cut", async () => {
+    const w = await seed();
+    await add(w, "NO_COSTS");
+    await w.t.run(async (ctx) => {
+      for (let n = 0; n < 101; n++) {
+        await ctx.db.insert("financeApplications", { orgId: w.orgId, status: "APPROVED", createdAt: n } as never);
+      }
+    });
+    const answer = await waiting(w, w.owner);
+    expect(answer.items.map((i) => i.kind)).toEqual(["NO_COSTS"]);
+    expect(answer.cappedKinds).toEqual([]);
+  });
+
+  test("a payslip far down a large run still makes it someone else's", async () => {
+    const w = await seed();
+    const decider = await w.actor("Payroll", [P.MANAGE_PAYROLL]);
+    const runId = (await add(w, "PAYROLL")) as Id<"payrollRuns">;
+    await w.t.run(async (ctx) => {
+      for (let n = 0; n < 600; n++) {
+        await ctx.db.insert("payrollItems", { orgId: w.orgId, runId, userId: w.asker.userId } as never);
+      }
+      await ctx.db.insert("payrollItems", { orgId: w.orgId, runId, userId: decider.userId } as never);
+    });
+    expect((await waiting(w, decider)).items).toMatchObject([{ waitsForOther: true }]);
+    expect((await count(w, decider)).count).toBe(0);
+  });
+
+  test.each([undefined, "jod", "XXX"])("a manual entry saved with currency %s shows no amount", async (currency) => {
+    const w = await seed();
+    const draftId = (await add(w, "MANUAL_JOURNAL")) as Id<"manualJournalDrafts">;
+    await w.t.run((ctx) => ctx.db.patch(draftId, { currency }));
+    const [item] = (await waiting(w, w.owner)).items;
+    expect(item).toMatchObject({ withheld: ["FIGURES"], approvalBlocked: true, reason: "correction" });
+    expect(item).not.toHaveProperty("amount");
+    expect(item).not.toHaveProperty("currency");
+  });
+});
+
 describe("the person's own request", () => {
   const OWN: Kind[] = ["REFUND", "COLLECTION", "CASH_BALANCE", "NO_COSTS", "CASH_DRAWER", "MANUAL_JOURNAL"];
   test.each(OWN)("%s: shown as waiting for someone else and not counted", async (kind) => {
@@ -242,15 +327,6 @@ describe("the person's own request", () => {
     for (const kind of ["PROFIT", "DEPOSIT", "VEHICLE_EDIT", "VEHICLE_STATUS"] as const) await add(w, kind, { by: decider.userId });
     expect((await count(w, decider)).count).toBe(4);
   });
-
-  test("a non-owner paid by a payroll run waits for someone else", async () => {
-    const w = await seed();
-    const decider = await w.actor("Payroll", [P.MANAGE_PAYROLL]);
-    const runId = (await add(w, "PAYROLL")) as Id<"payrollRuns">;
-    await w.put("payrollItems", { orgId: w.orgId, runId, userId: decider.userId } as Row<"payrollItems">);
-    expect((await waiting(w, decider)).items).toMatchObject([{ waitsForOther: true }]);
-    expect((await count(w, decider)).count).toBe(0);
-  });
 });
 
 describe("one list, one count", () => {
@@ -258,7 +334,6 @@ describe("one list, one count", () => {
     const w = await seed();
     expect(await waiting(w, w.owner)).toMatchObject({ items: [], cappedKinds: [], unreadKinds: [] });
     expect(await count(w, w.owner)).toEqual({ count: 0, more: false, unread: false });
-    expect(await decided(w, w.owner)).toEqual({ items: [], more: false, since: null, unreadKinds: [] });
   });
 
   test("oldest first across kinds, and the count is the length of the decidable list", async () => {
@@ -281,33 +356,15 @@ describe("one list, one count", () => {
     expect(answer.cappedKinds).toEqual(["DEPOSIT"]);
     expect(await count(w, accountant)).toEqual({ count: 100, more: true, unread: false });
   });
-});
 
-describe("decided lately", () => {
-  test("newest first by decision time across kinds, paged, rows without a decision time left out", async () => {
+  test("details that cannot be loaded make their kind unread; the rest still answer, and the count needs none", async () => {
     const w = await seed();
-    await add(w, "PROFIT", { decided: 30, at: 1 });
-    await add(w, "DEPOSIT", { decided: 50, at: 2, refused: true });
-    await add(w, "COLLECTION", { decided: 40, at: 3 });
-    // A withdrawn profit request is REJECTED with no decision time: nobody decided it.
-    await w.put("profitApprovalRequests", {
-      orgId: w.orgId, vehicleId: w.vehicleId, salespersonId: w.asker.userId, status: "REJECTED", createdAt: 4,
-    } as Row<"profitApprovalRequests">);
-    const first = await decided(w, w.owner, { limit: 2 });
-    expect(first.items.map((i) => [i.kind, i.decidedAt, i.outcome])).toEqual([
-      ["DEPOSIT", 50, "REFUSED"], ["COLLECTION", 40, "APPROVED"],
-    ]);
-    expect(first).toMatchObject({ more: true, since: 40 });
-    const rest = await decided(w, w.owner, { limit: 2, before: 40 });
-    expect(rest.items.map((i) => i.kind)).toEqual(["PROFIT"]);
-    expect(rest).toMatchObject({ more: false, since: 30 });
-  });
-
-  test("decisions made at the same instant are not split across pages", async () => {
-    const w = await seed();
-    for (let n = 0; n < 3; n++) await add(w, "DEPOSIT", { decided: 10, at: n + 1 });
-    const page = await decided(w, w.owner, { limit: 2 });
-    expect(page.items).toHaveLength(3);
-    expect(page.more).toBe(false);
+    await add(w, "DEPOSIT");
+    const refundId = (await add(w, "REFUND")) as Id<"retainedCreditRefundRequests">;
+    await w.t.run((ctx) => ctx.db.patch(refundId, { amountMinor: 666 }));
+    const answer = await waiting(w, w.owner);
+    expect(answer.items.map((i) => i.kind)).toEqual(["DEPOSIT"]);
+    expect(answer.unreadKinds).toEqual(["REFUND"]);
+    expect(await count(w, w.owner)).toEqual({ count: 2, more: false, unread: false });
   });
 });
