@@ -149,7 +149,7 @@ export const dueSummary = query({
       const startOf = dayStarts(await getOrgTimeZone(ctx, orgId), args.asOf);
       const starts = [0, 1, 2, 3, 4, 5, 6, 7].map(startOf);
 
-      const rowsDue = (isDeleted: false | undefined, from: number, before?: number) => {
+      const rowsDue = (isDeleted: false | undefined, limit: number, from: number, before?: number) => {
         const range = assignedTo
           ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_deleted_due", (q) => {
               const due = q
@@ -164,13 +164,13 @@ export const dueSummary = query({
               const due = q.eq("orgId", orgId).eq("status", "PENDING").eq("isDeleted", isDeleted).gte("dueDate", from);
               return before === undefined ? due : due.lt("dueDate", before);
             });
-        return range.take(COUNT_LIMIT + 1);
+        return range.take(limit);
       };
+      // The second range reads only what the first left, so one count never reads more than 501 rows.
       const count = async (from: number, before?: number) => {
-        const [unmarked, restored] = await Promise.all([
-          rowsDue(undefined, from, before),
-          rowsDue(false, from, before),
-        ]);
+        const unmarked = await rowsDue(undefined, COUNT_LIMIT + 1, from, before);
+        const left = COUNT_LIMIT + 1 - unmarked.length;
+        const restored = left > 0 ? await rowsDue(false, left, from, before) : [];
         const live = unmarked.length + restored.length;
         return { count: Math.min(live, COUNT_LIMIT), capped: live > COUNT_LIMIT };
       };

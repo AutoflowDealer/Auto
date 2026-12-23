@@ -88,8 +88,9 @@ describe("tasks.dueSummary", () => {
     const other = await s.tenant("samer", ALL, s.a.orgId);
     await s.add({});
     await s.add({ assignedTo: other.userId }, 2);
+    await s.add({ assignedTo: other.userId, isDeleted: false }); // restored
     const mine = await s.alice.query(api.tasks.dueSummary, { orgId: s.a.orgId, asOf: AS_OF, assignedTo: other.userId });
-    expect(mine.days[0].count).toBe(2);
+    expect(mine.days[0].count).toBe(3);
   });
 
   test("says a count is incomplete above 500 and still counts the other buckets", async () => {
@@ -269,7 +270,7 @@ describe("finished tasks", () => {
     await s.add({ status: "COMPLETED", closedAt: TODAY }, 100);
     const atLimit = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
     expect([atLimit.rows.length, atLimit.capped]).toEqual([100, false]);
-    await s.add({ status: "COMPLETED", closedAt: TODAY });
+    await s.add({ status: "COMPLETED", closedAt: TODAY, isDeleted: false }); // restored rows share the cap
     const over = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
     expect([over.rows.length, over.capped]).toEqual([100, true]);
   });
