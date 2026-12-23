@@ -55,20 +55,25 @@ export function waitingRequests({ said, access }: LotPage, read: LotRequestsRead
   return [...statuses, ...edits].sort((a, b) => a.at - b.at);
 }
 
+type FailedProps = Readonly<{ t: (key: string) => string; retry: () => void; className?: string }>;
+
+function RequestsFailed({ t, retry, className }: FailedProps) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-x-4 gap-y-3", className)}>
+      <p className="font-bold">{t("LotRequestsFailed")}</p>
+      <button type="button" onClick={retry} className={outlineButton}>
+        {t("WorkRetry")}
+      </button>
+    </div>
+  );
+}
+
 /** What waits for this person's answer, over everything else on the page. Nothing is shown when nothing waits. */
 export function LotRequests({ q }: Readonly<{ q: LotQueue }>) {
   const { said } = q.page;
   const { t } = said;
-  if (q.requests?.state === "failed") {
-    return (
-      <div role="alert" className={cn(panel, "flex flex-wrap items-center gap-x-4 gap-y-3 px-[18px] py-4 @min-[640px]:px-8")}>
-        <p className="font-bold">{t("LotRequestsFailed")}</p>
-        <button type="button" onClick={q.requests.retry} className={outlineButton}>
-          {t("WorkRetry")}
-        </button>
-      </div>
-    );
-  }
+  if (q.requests?.state === "failed")
+    return <RequestsFailed t={t} retry={q.requests.retry} className={cn(panel, "px-[18px] py-4 @min-[640px]:px-8")} />;
   const waiting = waitingRequests(q.page, q.requests);
   if (waiting.length === 0) return null;
   // "and 1 more" would take the room of the one it hides.
@@ -102,11 +107,13 @@ function RequestList({ q, changes }: Readonly<{ q: LotQueue; changes: LotChanges
   const { orgId, said } = q.page;
   const { t } = said;
   const waiting = waitingRequests(q.page, q.requests);
-  const [answering, setAnswering] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Readonly<Record<string, OwnershipDraft>>>({});
   const asksOwner = waiting.some((one) => one.kind === "edit" && createNeedsOwner(one.request));
   // The banks are offered only where somebody has to say how the car was paid for.
   const bankOptions = useQuery(api.vehicles.listAcquisitionBankOptions, asksOwner ? { orgId, purpose: "EDIT" } : "skip");
+  // The list can stop being readable while it is open. Only a list that was read and is empty is all answered.
+  if (q.requests?.state === "failed") return <RequestsFailed t={t} retry={q.requests.retry} />;
+  if (q.requests?.state === "loading") return <p role="status">{t("Loading")}</p>;
   if (waiting.length === 0) return <p className="font-bold">{t("LotAllAnswered")}</p>;
   return (
     <ul className="-mt-2">
@@ -116,12 +123,10 @@ function RequestList({ q, changes }: Readonly<{ q: LotQueue; changes: LotChanges
         const draft = drafts[key] ?? EMPTY_OWNERSHIP_DRAFT;
         const decision = needsOwner ? buildOwnershipDecision(draft) : null;
         async function answer(status: Answer) {
-          setAnswering(key);
           // Who owns the car goes with an approval only. A refusal needs no such answer.
           await (one.kind === "status"
             ? changes.answerStatus(one.request, status)
             : changes.answerEdit(one.request, status, status === "APPROVED" ? (decision ?? undefined) : undefined));
-          setAnswering(null);
         }
         return (
           <li key={key} className="border-b py-5 last:border-b-0">
@@ -150,7 +155,7 @@ function RequestList({ q, changes }: Readonly<{ q: LotQueue; changes: LotChanges
             <div className="mt-3 flex flex-wrap gap-2.5">
               <button
                 type="button"
-                disabled={answering !== null || (needsOwner && !decision)}
+                disabled={changes.answering || (needsOwner && !decision)}
                 aria-label={interpolate(t("LotApproveThis"), { request: text.line })}
                 onClick={() => answer("APPROVED")}
                 className={cn(outlineButton, "gap-2 border-foreground disabled:opacity-60")}
@@ -160,7 +165,7 @@ function RequestList({ q, changes }: Readonly<{ q: LotQueue; changes: LotChanges
               </button>
               <button
                 type="button"
-                disabled={answering !== null}
+                disabled={changes.answering}
                 aria-label={interpolate(t("LotRejectThis"), { request: text.line })}
                 onClick={() => answer("REJECTED")}
                 className={cn(outlineButton, "disabled:opacity-60")}

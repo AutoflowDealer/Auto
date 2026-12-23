@@ -166,9 +166,15 @@ export function editRequestText(said: LotSaid, request: EditRequest, access: Pic
   const car = carText(said, vehicle, "sentence");
   const asked = payload.sellingPrice;
   if (vehicle && asked != null && asked !== vehicle.sellingPrice) {
+    // An approval applies the whole request, so what comes along with the price is said too.
+    const { sellingPrice: _price,...rest } = payload;
+    const others = changedFields(said, { ...request, payload: rest }, access);
     return {
       line: interpolate(t(asked < vehicle.sellingPrice ? "LotAskLower" : "LotAskRaise"), { who, car, price: money(said, asked) }),
-      about: [interpolate(t("LotPriceNow"), { price: money(said, vehicle.sellingPrice) })],
+      about: [
+        interpolate(t("LotPriceNow"), { price: money(said, vehicle.sellingPrice) }),
+        ...(others.length > 0 ? [interpolate(t("LotAlsoChanges"), { fields: listed(said, others) })] : []),
+      ],
     };
   }
   const fields = changedFields(said, request, access);

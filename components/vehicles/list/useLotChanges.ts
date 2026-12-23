@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -17,6 +18,7 @@ export function useLotChanges({ orgId, access, said: { t } }: LotPage) {
   const createStatusRequest = useMutation(api.vehicleRequests.create);
   const resolveStatusRequest = useMutation(api.vehicleRequests.resolve);
   const resolveEditRequest = useMutation(api.vehicleEdits.resolve);
+  const [answering, setAnswering] = useState(false);
 
   async function saved(work: Promise<unknown>, done: string, wrong: (error: unknown) => string = getErrorMessage): Promise<boolean> {
     try {
@@ -39,7 +41,16 @@ export function useLotChanges({ orgId, access, said: { t } }: LotPage) {
     await createStatusRequest({ orgId, vehicleId, requestedStatus: status, notes });
   }
 
+  /** One answer at a time. This outlives the dialog, so closing it does not free the buttons of an answer on its way. */
+  async function whileAnswering(work: Promise<boolean>) {
+    setAnswering(true);
+    await work;
+    setAnswering(false);
+  }
+
   return {
+    answering,
+
     archive: (car: LotCar) => saved(removeVehicle({ orgId, vehicleId: car._id }), "VehicleRemoved"),
 
     /** Returns the cars that were not changed. With several, the ones that worked are not sent twice. */
@@ -61,14 +72,18 @@ export function useLotChanges({ orgId, access, said: { t } }: LotPage) {
     },
 
     answerStatus: (request: StatusRequest, status: Answer) =>
-      saved(resolveStatusRequest({ orgId, requestId: request._id, status }), status === "APPROVED" ? "LotApproved" : "LotRejected"),
+      whileAnswering(
+        saved(resolveStatusRequest({ orgId, requestId: request._id, status }), status === "APPROVED" ? "LotApproved" : "LotRejected"),
+      ),
 
     answerEdit: (request: EditRequest, status: Answer, ownership?: OwnershipDecision) =>
-      saved(
-        resolveEditRequest({ orgId, requestId: request._id, status, ...(ownership ? { ownership } : {}) }),
-        status === "APPROVED" ? "LotApproved" : "LotRejected",
-        // Some refusals carry a code with a text of its own, such as a cost that is already in the books.
-        (error) => getLocalizedErrorMessage(error, t),
+      whileAnswering(
+        saved(
+          resolveEditRequest({ orgId, requestId: request._id, status, ...(ownership ? { ownership } : {}) }),
+          status === "APPROVED" ? "LotApproved" : "LotRejected",
+          // Some refusals carry a code with a text of its own, such as a cost that is already in the books.
+          (error) => getLocalizedErrorMessage(error, t),
+        ),
       ),
   };
 }
