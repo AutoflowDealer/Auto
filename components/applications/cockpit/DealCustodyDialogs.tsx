@@ -23,7 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { DirectPaymentBankOptions } from "./handoverCosts/types";
+import { CustodyBankAlerts, type DirectPaymentBankOptions } from "./CustodyBankAlerts";
 
 /**
  * The dialogs behind the custody panel's money actions. Each collects ONE
@@ -266,9 +266,7 @@ export function CustodyMovementDialog({
                 <option value="">{t(bankOptions ? (receivingBank ? "ReceiptSelectBank" : "DirectPaymentBankChoose") : "CashDrawerLoadingBanks")}</option>
                 {(bankOptions?.banks ?? []).map((bank) => <option key={bank._id} value={bank._id}>{bank.name} ({bank.currency})</option>)}
               </select>
-              {bankOptions?.truncated && <p role="alert" className="text-xs text-destructive">{t(receivingBank ? "ReceiptTooManyBanks" : "DirectPaymentTooManyBanks")}</p>}
-              {bankOptions?.failed && <p role="alert" className="text-sm text-destructive">{t("DealPageBanksFailed")}</p>}
-              {bankOptions && !bankOptions.failed && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-destructive">{t(receivingBank ? "ReceiptNoBank" : "DirectPaymentNoBank")}</p>}
+              <CustodyBankAlerts options={bankOptions} receivingBank={receivingBank} t={t} />
             </div>
           )}
 

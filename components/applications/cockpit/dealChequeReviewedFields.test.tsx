@@ -26,6 +26,9 @@ vi.mock("convex/react", async () => {
   return {
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) => (args: Args) => mocks.send(getFunctionName(ref), args),
     useQuery: () => ({ needsBank: false }),
+    // The bank list is read through `useQueries`; a skipped read is an empty request.
+    useQueries: (requests: Record<string, unknown>) =>
+      Object.fromEntries(Object.keys(requests).map((key) => [key, { needsBank: false }])),
   };
 });
 vi.mock("@/components/ui/sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));

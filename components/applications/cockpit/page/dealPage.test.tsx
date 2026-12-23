@@ -343,16 +343,19 @@ describe("where the money is", () => {
     expect(cell.textContent).not.toMatch(/(^|\D)0(\D|$)/);
   });
 
-  test("before the close, the finance company's figure is what it will pay, and the approved value only without one", () => {
-    const financier = (fundedPortionMinor: number | null) => overviewOf({
-      approvedPurchaseAmountMinor: 9_000_000,
-      financier: { receivedMinor: null, fundedPortionMinor, outstanding: { state: "NOT_YET_RECEIVABLE", amountMinor: null, basis: null } },
+  test("before the close, the finance company's figure is the whole approved value, never only the financed part", () => {
+    page({
+      financialOverview: loaded(overviewOf({
+        approvedPurchaseAmountMinor: 9_000_000,
+        financier: {
+          receivedMinor: null, fundedPortionMinor: 8_100_000,
+          outstanding: { state: "NOT_YET_RECEIVABLE", amountMinor: null, basis: null },
+        },
+      })),
     });
-    page({ financialOverview: loaded(financier(8_100_000)) });
-    expect(screen.getByTestId("deal-money-financier").textContent).toMatch(/8,100.*لسا ما دفعت/);
-    cleanup();
-    page({ financialOverview: loaded(financier(null)) });
-    expect(screen.getByTestId("deal-money-financier").textContent).toMatch(/9,000.*القيمة اللي وافقت عليها/);
+    const financier = screen.getByTestId("deal-money-financier").textContent;
+    expect(financier).toMatch(/9,000.*القيمة اللي وافقت عليها/);
+    expect(financier).not.toContain("8,100");
   });
 
   test("figures that failed to load say so, and the rest of the page works", () => {
@@ -429,7 +432,12 @@ describe("a deal that is not going forward", () => {
     const deal = financedDeal({ status: "CLOSED", stages: stagesAt(null) });
     const profit = deal.money?.profit;
     page({ deal, financialOverview: loaded(overviewOf({ profit: profit as never })) });
-    expect(panel().textContent).toMatch(/كل الفلوس وصلت، والربح 1,350/);
+    // The books do not hold this figure yet, so it is a line that says so and never the headline.
+    expect(panel().textContent).toContain("الربح: 1,350 د.أ (تقديري لحد القبض)");
+    expect(panel().textContent).not.toContain("والربح 1,350");
+    cleanup();
+    page({ deal, financialOverview: loaded(overviewOf({ profit: { ...profit, basis: "ACCOUNTING_RESULT" } as never })) });
+    expect(panel().textContent).toContain("كل الفلوس وصلت، والربح 1,350");
     cleanup();
     page({ deal, financialOverview: loaded(overviewOf({ profit: { available: false, reason: "CostAccessRequired" } })) });
     expect(panel().textContent).toContain("كل شي خلص، والفلوس وصلت");

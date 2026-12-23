@@ -62,8 +62,7 @@ vi.mock("@/components/ui/sonner", () => ({
 }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
-  useQuery: () => undefined,
-  useQueries: () => ({}),
+  useQuery: () => undefined, useQueries: () => ({}),
 }));
 
 import { DealCockpitView } from "./DealCockpit";
@@ -341,9 +340,8 @@ describe("the card is not behind the money gate", () => {
   test("renders for a caller with no money block at all", () => {
     renderCockpit(wiring());
 
-    // The money section is withheld...
     expect(screen.queryByTestId("deal-section-money")).toBeNull();
-    // ...and the recorder is still there, because MANAGER holds
+    // The money section is withheld and the recorder is still there, because MANAGER holds
     // `approve:finance_application` and not `view:finance`.
     expect(screen.getByText("FinanceDecisionHeading")).toBeTruthy();
     expect(cardButton("RecordQuotationAction")).toBeTruthy();
@@ -1776,7 +1774,7 @@ describe("the stage the rail names carries its own action", () => {
     const onStart = vi.fn();
     renderAwaitingHandover({ onStart });
 
-    const action = cardButton("RegisterHandoverAction");
+    const action = cardButton("DealPageDo_RegisterHandoverAction_do");
     expect(action).toBeTruthy();
     fireEvent.click(action!);
     expect(onStart).toHaveBeenCalled();
@@ -1787,7 +1785,7 @@ describe("the stage the rail names carries its own action", () => {
 
     // The defect this issue exists to remove: a named step with no button and
     // no reason. The button is correctly withheld; the reason must be there.
-    expect(cardButton("RegisterHandoverAction")).toBeUndefined();
+    expect(cardButton("DealPageDo_RegisterHandoverAction_do")).toBeUndefined();
     expect(screen.getByText("HandoverNeedsPermission")).toBeTruthy();
   });
 
@@ -1805,7 +1803,7 @@ describe("the stage the rail names carries its own action", () => {
         onRecordSupplierReceipt={async () => {}}
       />
     );
-    expect(cardButton("RegisterHandoverAction")).toBeUndefined();
+    expect(cardButton("DealPageDo_RegisterHandoverAction_do")).toBeUndefined();
   });
 });
 

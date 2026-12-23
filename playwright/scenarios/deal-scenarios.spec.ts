@@ -2,8 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
 import type { Id } from "../../convex/_generated/dataModel";
 import { APPROVER_AUTH_FILE, authenticatedConvexClient, resolveOrgId, testDataSuffix } from "../utils";
-import { ensureFinanceCompany } from "../fixtures/financedDeal";
-import { exactlyOneOf, openDealSections } from "../fixtures/dealPageEither";
+import { ensureFinanceCompany, expectNoForwardAction } from "../fixtures/financedDeal";
 import {
   type DepositTreatment,
   type FinancedScenario,
@@ -757,10 +756,7 @@ test.describe("financed deals, start to finish, checked through the ledger", () 
             recordForward(managerPage, s.forwardMethod!),
           );
         } else {
-          await openDealSections(managerPage);
-          await expect(
-            managerPage.getByRole("button", { name: exactlyOneOf("Record payment to the finance company", "Record transfer") }),
-          ).toHaveCount(0);
+          await expectNoForwardAction(managerPage);
         }
 
         // SCRUM-411 P2-01: pay the current deposit/contribution before finalizing.

@@ -271,6 +271,7 @@ export function costsOf(state: keyof typeof COST_STATES): Costs {
     },
     denomination: { code: "JOD" },
     money: inJod,
+    scaleOf: () => 3,
   } as unknown as Costs;
 }
 

@@ -317,7 +317,8 @@ describe("the headline figure", () => {
 
     expect(screen.queryByText("LossEstimated")).toBeNull();
     expect(screen.getAllByText("LossActual")).toHaveLength(1);
-    expect(screen.getByText("ProfitActualUnpostable")).toBeTruthy();
+    // Said in the money cells and again with the figures in their section: both call it actual.
+    expect(screen.getAllByText("ProfitActualUnpostable")).toHaveLength(2);
   });
 });
 

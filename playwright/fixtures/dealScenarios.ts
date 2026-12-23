@@ -294,8 +294,7 @@ export async function recordQuotationAmount(page: Page, dealUrl: string, amount:
 
 export async function recordApproved(managerPage: Page, dealUrl: string, amount: number, s: Pick<FinancedScenario, "company" | "downPayment">): Promise<void> {
   await managerPage.goto(dealUrl);
-  await dismissOverlays(managerPage); await hideFloatingButtons(managerPage);
-  await openDealSections(managerPage);
+  await dismissOverlays(managerPage); await hideFloatingButtons(managerPage); await openDealSections(managerPage);
   await managerPage.getByRole("button", { name: "Record approved amount" }).click();
   const dialog = managerPage.getByRole("dialog");
   await dialog.locator("#approved-purchase-amount").fill(String(amount));

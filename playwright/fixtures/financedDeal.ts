@@ -12,7 +12,8 @@ import {
   resolveOrgId,
   testDataSuffix,
 } from "../utils";
-import { exactlyOneOf, openDealSections, sectionHeadings } from "./dealPageEither";
+import { exactlyOneOf, openDealDetails, openDealSections } from "./dealPageEither";
+export { openDealDetails };
 import { openPeriodCovering, type DisplayedPeriodRow } from "./periodCoverage";
 import { utcMonthPeriodsCovering, type UtcMonthPeriod } from "./utcMonthPeriod";
 
@@ -390,6 +391,12 @@ export async function approveCreditDecision(
   await expect.poll(async () => (await client.query(api.applications.get, route))?.status).toBe("APPROVED");
 }
 
+/** A deal that owes the finance company nothing offers no payment to it, on the page or in a section. */
+export async function expectNoForwardAction(page: Page): Promise<void> {
+  await openDealSections(page);
+  await expect(page.getByRole("button", { name: exactlyOneOf("Record payment to the finance company", "Record transfer") })).toHaveCount(0);
+}
+
 /** Records what the dealership SENT the finance company, from the deal cockpit. */
 export async function recordQuotation(page: Page, dealUrl: string, locale: Locale = "en"): Promise<void> {
   const copy = getDictionary(locale);
@@ -484,26 +491,6 @@ export async function buildDealWithRecordedEconomics(
   await recordApprovedAmount(managerPage, dealUrl);
 
   return dealUrl;
-}
-
-/**
- * Open every section of the deal page.
- *
- * The sections start closed (`hidden`, not unmounted), so a spec that reads a
- * figure or presses a button in one opens it first, as an operator would.
- * Idempotent: it only clicks sections that are closed.
- */
-export async function openDealDetails(page: Page): Promise<void> {
-  // The page before the sections folded the same panels behind one toggle.
-  const toggle = page.getByTestId("deal-details-toggle");
-  await expect(toggle.or(sectionHeadings(page)).first()).toBeVisible();
-  if ((await toggle.count()) > 0) {
-    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    return;
-  }
-  const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
-  while ((await closed.count()) > 0) await closed.first().click();
 }
 
 /** Record a finance-company confirmation as the manager before registering handover. */

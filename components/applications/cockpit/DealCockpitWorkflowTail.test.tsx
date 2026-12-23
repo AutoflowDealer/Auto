@@ -17,6 +17,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderOpened as render } from "./page/__fixtures__/openDealPage";
+import { APP, cockpit, stages } from "./page/__fixtures__/workflowTailDeal";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", async () => {
@@ -111,67 +112,11 @@ const WITHHELD_COSTS_CLOSABLE_EN = (dictionaries.en as Record<string, string>).C
 const { queryResults, permissions, mutationCalls, mutationFailures } = stubs;
 
 const ORG = "org1" as Id<"organizations">;
-const APP = "app_2048" as Id<"financeApplications">;
 
 const COCKPIT_QUERY = "dealWorkspace:financedDealCockpit";
 const HANDOVER_MUTATION = "applications:registerVehicleHandover";
 const EXPECTED_PAYMENT_MUTATION = "applications:registerExpectedPayment";
 const FINALIZE_MUTATION = "applications:finalizeDeal";
-
-/**
- * The rail as the server draws it at each point in the tail.
- *
- * Written as the real five-state shape rather than a two-state stand-in: the
- * step after handover is a BLOCKED settlement stage, and an action attached to a
- * stage the rail reports as merely PENDING would never render.
- */
-function stages(point: "AWAITING_HANDOVER" | "AFTER_HANDOVER") {
-  return point === "AWAITING_HANDOVER"
-    ? [
-        { key: "APPROVED_PURCHASE", state: "COMPLETE" },
-        { key: "DELIVERY_ACTIONS", state: "COMPLETE" },
-        { key: "HANDOVER", state: "CURRENT" },
-        { key: "SETTLEMENT", state: "PENDING" },
-      ]
-    : [
-        { key: "APPROVED_PURCHASE", state: "COMPLETE" },
-        { key: "DELIVERY_ACTIONS", state: "COMPLETE" },
-        { key: "HANDOVER", state: "COMPLETE" },
-        { key: "SETTLEMENT", state: "BLOCKED", blocker: "AwaitingSettlement" },
-      ];
-}
-
-function cockpit(overrides: Record<string, unknown> = {}) {
-  return {
-    dealKind: "FINANCED",
-    dealRef: APP,
-    applicationId: APP,
-    saleId: null,
-    canonicalSaleId: null,
-    status: "APPROVED",
-    createdAt: Date.UTC(2026, 6, 28),
-    updatedAt: Date.UTC(2026, 7, 9),
-    customer: { id: "c1", name: "سامر الخطيب", phone: "0790112233" },
-    vehicle: {
-      id: "v1",
-      label: "Volkswagen e-Golf 2020",
-      vin: "WVWZZZAUZLW901234",
-      consigned: false,
-      supplierName: "",
-    },
-    salespersonName: "ليث العمري",
-    financeCompanyName: "شركة التمويل الوطني",
-    settlementAdviceRequiresReconciliation: false,
-    settlementAdviceDiscrepancy: null,
-    expectedPaymentRegistered: false,
-    supplierSettlementRouteRequired: false,
-    stages: stages("AWAITING_HANDOVER"),
-    documents: [],
-    timeline: [],
-    money: null,
-    ...overrides,
-  };
-}
 
 afterEach(() => {
   cleanup();

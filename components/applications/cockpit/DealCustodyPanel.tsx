@@ -19,7 +19,6 @@ import {
   type CustodyMember,
   type CustodyMovementValues,
 } from "./DealCustodyDialogs";
-import type { DirectPaymentBankOptions } from "./handoverCosts/types";
 
 /**
  * عهدة الموظف — cash handed to an employee to pay a deal's handover costs,
@@ -112,14 +111,12 @@ export type CustodyMovementRef = Readonly<{
  */
 export type DealCustodyActions = Readonly<{
   /**
-   * Org members the plan or an issuance may name; `undefined` while the
-   * candidate read is loading. The plan and issue doors stay shut until it
-   * has answered — an empty picker is a dead end, not a choice.
+   * Org members the plan or an issuance may name; `undefined` while loading, and the plan and issue
+   * doors stay shut until it answers. `membersFailed` says the read failed instead of looking busy.
    */
   members: ReadonlyArray<CustodyMember> | undefined;
-  /** That read failed: the doors stay shut, and the section says so instead of looking busy. */
   membersFailed?: boolean;
-  bankOptions?: DirectPaymentBankOptions;
+  bankOptions?: Parameters<typeof CustodyMovementDialog>[0]["bankOptions"];
   /** Live employee-paid lines with an actual, not yet charged to any record. */
   eligibleFees: ReadonlyArray<CustodyEligibleFee>;
   scaleOf: (currency: string) => number;

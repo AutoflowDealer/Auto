@@ -1,5 +1,5 @@
 import { getDictionary, type Locale } from "../../lib/i18n/dictionaries";
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /*
  * The trusted rehearsal runs main's harness against the branch it tests, so these find a control on the deal page with
@@ -23,6 +23,26 @@ export const sectionHeadings = (page: Page): Locator => page.locator('[data-test
 /** Opens every closed section. A page without sections is left as it is. */
 export async function openDealSections(page: Page): Promise<void> {
   await page.getByTestId("deal-steps").or(page.getByTestId("deal-stage-rail")).first().waitFor({ state: "attached" });
+  const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
+}
+
+/**
+ * Open every section of the deal page.
+ *
+ * The sections start closed (`hidden`, not unmounted), so a spec that reads a
+ * figure or presses a button in one opens it first, as an operator would.
+ * Idempotent: it only clicks sections that are closed.
+ */
+export async function openDealDetails(page: Page): Promise<void> {
+  // The page before the sections folded the same panels behind one toggle.
+  const toggle = page.getByTestId("deal-details-toggle");
+  await expect(toggle.or(sectionHeadings(page)).first()).toBeVisible();
+  if ((await toggle.count()) > 0) {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    return;
+  }
   const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
   while ((await closed.count()) > 0) await closed.first().click();
 }
