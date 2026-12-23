@@ -10,7 +10,8 @@
  *
  * Run in the directory that holds the three files named below:
  *   node scripts/contractSkew/prVerdict.mjs --has-drift
- *   node scripts/contractSkew/prVerdict.mjs --exit-code <cli exit> [--base-exit-code <cli exit on the base>]
+ *   node scripts/contractSkew/prVerdict.mjs --exit-code <cli exit> [--base-exit-code <cli exit on the base>] [--withdrawn]
+ * `--withdrawn` says that a deploy started while the comparisons ran.
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -80,19 +81,10 @@ function judgeCoverage(messages, reasons, changed, { failures, warnings }) {
 
 /**
  * @param {string[]} drift  the drift messages of this tree
- * @param {number} baseExitCode
- * @param {any} baseReport
+ * @param {string[]} base  the drift messages of the base
  * @param {{ failures: string[], warnings: string[] }} findings  added to
  */
-function attributeDrift(drift, baseExitCode, baseReport, { failures, warnings }) {
-  const base = BASE_CODES.has(baseExitCode) ? driftOf(baseReport) : null;
-  if (!base) {
-    failures.push(
-      `Evidence drift could not be attributed: the comparison of the base gave no usable report (exit ${baseExitCode}). ` +
-        `Drift in this tree: ${drift.join("; ")}`
-    );
-    return;
-  }
+function attributeDrift(drift, base, { failures, warnings }) {
   // How often the base reports each message and this tree has not yet matched it.
   /** @type {Map<string, number>} */
   const unmatched = new Map();
@@ -113,11 +105,12 @@ function attributeDrift(drift, baseExitCode, baseReport, { failures, warnings })
 
 /**
  * @typedef {{ status: "PASS" | "WARNING" | "FAIL", failures: string[], warnings: string[] }} Verdict
- * @param {{ exitCode: number, report: any, changedFiles: string[], baseExitCode: number, baseReport: any }} input
- * A report is null when it could not be read; `baseExitCode` is NaN when the base was not compared.
+ * @param {{ exitCode: number, report: any, changedFiles: string[], baseExitCode: number, baseReport: any, withdrawn?: boolean }} input
+ * A report is null when it could not be read; `baseExitCode` is NaN when the base was not compared. `withdrawn` says
+ * that a deploy started while the comparisons ran.
  * @returns {Verdict}
  */
-export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseReport }) {
+export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseReport, withdrawn = false }) {
   /** @type {string[]} */
   const failures = [];
   /** @type {string[]} */
@@ -156,6 +149,20 @@ export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseRe
   ) {
     return fail(`The comparison report is missing or unreadable (exit ${exitCode}).`);
   }
+  if (exitCode === 10 && !drift.length) return fail("The comparison reported evidence drift but the report lists none.");
+  const base = BASE_CODES.has(baseExitCode) ? driftOf(baseReport) : null;
+  if (drift.length && !base) {
+    failures.push(
+      `Evidence drift could not be attributed: the comparison of the base gave no usable report (exit ${baseExitCode}). ` +
+        `Drift in this tree: ${drift.join("; ")}`
+    );
+  }
+  // A deploy withdraws what the comparisons say about the live spec. It does not excuse one that failed, so this comes
+  // after the checks that both of them completed.
+  if (withdrawn) {
+    if (!failures.length) warnings.push("A deploy started while the comparisons ran, so nothing was checked. This does not show that the change is safe.");
+    return verdict();
+  }
 
   // Exit 7 and 5 outrank these in cli.mjs, so the causes are read whatever the exit code.
   if (exitCode === 6 || causes.unscannedClientFiles > 0) failures.push("COVERAGE GAP: a client file that calls Convex is in no scanned surface.");
@@ -163,9 +170,7 @@ export function prVerdict({ exitCode, report, changedFiles, baseExitCode, baseRe
   if (exitCode === 9 || causes.coverageIncomplete.length > 0) {
     judgeCoverage(causes.coverageIncomplete.join("; "), report.coverageReasons, changed, { failures, warnings });
   }
-  if (exitCode === 10 && drift.length === 0) failures.push("The comparison reported evidence drift but the report lists none.");
-
-  if (drift.length) attributeDrift(drift, baseExitCode, baseReport, { failures, warnings });
+  if (base) attributeDrift(drift, base, { failures, warnings });
 
   if (causes.provenBreaks > 0 || causes.standingDefects > 0 || exitCode === 7 || exitCode === 5) {
     warnings.push(
@@ -193,7 +198,12 @@ const codeOf = (text) => (/^\d+$/.test(text ?? "") ? Number(text) : Number.NaN);
 function main(argv) {
   const { values } = parseArgs({
     args: argv,
-    options: { "exit-code": { type: "string" }, "base-exit-code": { type: "string" }, "has-drift": { type: "boolean" } },
+    options: {
+      "exit-code": { type: "string" },
+      "base-exit-code": { type: "string" },
+      withdrawn: { type: "boolean" },
+      "has-drift": { type: "boolean" },
+    },
   });
   // Tells the workflow whether the base has to be compared.
   if (values["has-drift"]) {
@@ -206,6 +216,7 @@ function main(argv) {
     changedFiles: readFileSync(CHANGED, "utf8").split("\0").filter(Boolean),
     baseExitCode: codeOf(values["base-exit-code"]),
     baseReport: readReport(BASE_REPORT),
+    withdrawn: values.withdrawn,
   });
   // A workflow command ends at the line break, so each message is one line.
   const line = (/** @type {string} */ message) => message.replace(/[\r\n]+/g, " ");

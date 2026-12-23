@@ -238,7 +238,7 @@ describe("type-check compares the change's calls with the deployed backend", () 
         `git() { echo "git $*" >> "$ROOT/calls"; case "$1" in rev-parse) echo "base-of-$3" ;; worktree) mkdir -p "$4" ;; *) printf 'a.ts\\0'; return ${options.diff ?? 0} ;; esac; }`,
         `pnpm() { echo "pnpm $*" >> "$ROOT/calls"; return ${options.install ?? 0}; }`,
         `node() { case "$*" in *recheck) echo recheck >> "$ROOT/calls"; return ${options.recheck ?? 0} ;; *--has-drift) return ${options.drift ?? 1} ;; *prVerdict.mjs*) echo "verdict $*" >> "$ROOT/calls"; return ${options.verdict ?? 0} ;; esac`,
-        `  if [ "$PWD" = "$ROOT" ]; then echo "compare $*" >> "$ROOT/calls"; echo COMPARATOR; return ${options.cli ?? 0}; fi`,
+        `  if [ "$PWD" = "$ROOT" ]; then echo "compare $*" >> "$ROOT/calls"; echo COMPARATOR; echo '::error::from the change'; return ${options.cli ?? 0}; fi`,
         `  echo "compare-base $*" >> "$ROOT/calls"; echo '::error::from the base'; echo BASE > skew-report.json; return ${options.baseCli ?? 0}; }`,
         step().run ?? "",
       ].join("\n")
@@ -318,18 +318,24 @@ describe("type-check compares the change's calls with the deployed backend", () 
   test("the verdict's refusal fails the step", () => {
     expect(shell({ cli: 10, verdict: 1 }).status).toBe(1);
   });
-  test("a withdrawn comparison is judged as unavailable and its log is not printed", () => {
-    const r = shell({ cli: 7, recheck: 3, drift: 0 });
-    expect(r.calls).toContain("--exit-code 3 ");
-    expect(r.log).not.toContain("COMPARATOR");
+  test.each([
+    ["a finding", { cli: 7 }, "--exit-code 7 --base-exit-code "],
+    ["a failed comparator", { cli: 1 }, "--exit-code 1 --base-exit-code "],
+    ["a failed base install", { cli: 10, drift: 0, install: 1 }, "--exit-code 10 --base-exit-code 1"],
+    ["a failed base comparison", { cli: 10, drift: 0, baseCli: 1 }, "--exit-code 10 --base-exit-code 1"],
+  ])("a withdrawal after %s hands the verdict both codes and the withdrawal", (_name, stubs, codes) => {
+    expect(shell({ ...stubs, recheck: 3 }).calls).toContain(`${codes} --withdrawn\n`);
+  });
+  test("the log of the comparison is printed without annotations", () => {
+    const r = shell({ cli: 7 });
+    expect(r.log).toContain("COMPARATOR");
+    expect(r.log).toContain("comparator ::error::from the change");
+    expect(r.calls).not.toContain("--withdrawn");
   });
   test("a deploy that starts during the base comparison is still seen", () => {
     const calls = shell({ cli: 10, drift: 0, baseCli: 10 }).calls.split("\n");
     expect(calls.filter((line) => line === "recheck")).toHaveLength(1);
     expect(calls.indexOf("recheck")).toBeGreaterThan(calls.findIndex((line) => line.startsWith("compare-base ")));
-  });
-  test.each([1, 2, 137])("a withdrawal does not turn a comparator failure (exit %i) into a warning", (code) => {
-    expect(shell({ cli: code, recheck: 3 }).calls).toContain(`--exit-code ${code} `);
   });
   test("a failed download leaves no partial evidence", () => {
     expect(shell({ outcome: "failure", cli: 3 }).kept).toBe(false);

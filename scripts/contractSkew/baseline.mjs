@@ -38,6 +38,11 @@ const KINDS = new Set(["SHAPE_UNKNOWN", "TYPE_UNKNOWN"]);
 const describe = (entry) =>
   `${entry.surface}:${entry.file} ${entry.callSiteId} ${entry.functionId} ${entry.contractPath} [${entry.kind}]`;
 
+const stateOf = (state) => (state ? `${state.cause} [${state.fingerprint}] x${state.multiplicity}` : "nothing");
+// prVerdict.mjs takes equal messages of two trees for the same difference. So a message says all that was reviewed and
+// all that is found now: otherwise a change could replace one difference at a call with another one unseen.
+const statesOf = (entry, current) => `reviewed: ${stateOf(entry)}; now: ${stateOf(current)}`;
+
 /**
  * normalised identifier -> entry, over every named function, not just public
  * ones: a function turning internal must CHANGE the fingerprint rather than
@@ -186,31 +191,24 @@ export function evaluateBaseline(unproven, loaded, now = new Date()) {
   let matched = 0;
 
   for (const [key, entry] of valid) {
-    if (entry.expires < today) {
-      problems.push(`expired baseline entry (expired ${entry.expires}, ${entry.issue}): ${describe(entry)}`);
-      continue;
-    }
     const current = found.get(key);
-    if (!current) {
-      problems.push(`baseline entry is no longer reported (fixed, moved or removed) - delete it after review: ${describe(entry)}`);
-      continue;
+    const report = (problem) => problems.push(`${problem}: ${describe(entry)}; ${statesOf(entry, current)}`);
+    if (entry.expires < today) {
+      report(`expired baseline entry (expired ${entry.expires}, ${entry.issue})`);
+    } else if (!current) {
+      report("baseline entry is no longer reported (fixed, moved or removed) - delete it after review");
+    } else if (current.fingerprint !== entry.fingerprint || current.cause !== entry.cause) {
+      report("contract changed under a baselined path - the review no longer applies");
+    } else if (current.multiplicity !== entry.multiplicity) {
+      report(`multiplicity changed (${entry.multiplicity} reviewed, ${current.multiplicity} now)`);
+    } else {
+      matched++;
     }
-    if (current.fingerprint !== entry.fingerprint || current.cause !== entry.cause) {
-      // prVerdict.mjs compares these messages between two trees, so the message says what the finding is now.
-      const now = `now: ${current.cause} [${current.fingerprint}]`;
-      problems.push(`contract changed under a baselined path - the review no longer applies: ${describe(entry)}; ${now}`);
-      continue;
-    }
-    if (current.multiplicity !== entry.multiplicity) {
-      problems.push(
-        `multiplicity changed (${entry.multiplicity} reviewed, ${current.multiplicity} now): ${describe(entry)}`
-      );
-      continue;
-    }
-    matched++;
   }
   for (const [key, current] of found) {
-    if (!valid.has(key)) problems.push(`new unproven path with no baseline entry: ${describe(current)}`);
+    if (!valid.has(key)) {
+      problems.push(`new unproven path with no baseline entry: ${describe(current)}; ${statesOf(undefined, current)}`);
+    }
   }
   return { drift: problems.length > 0, problems, matched };
 }

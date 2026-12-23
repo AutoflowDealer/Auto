@@ -683,20 +683,15 @@ jobs:
 
         # A deploy may have started while the comparisons ran, so this comes
         # after both of them.
-        withdrawn=false
+        verdict_args=(--exit-code "$code" --base-exit-code "$base_code")
         if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
-          # Only a verdict about the spec is withdrawn. A comparator that failed
-          # (1, 2, or a killed process) stays a failure.
-          case "$code" in
-            0|5|6|7|9|10) code=3; withdrawn=true ;;
-            *) ;;
-          esac
+          verdict_args+=(--withdrawn)
         fi
         # The comparator annotates every finding on the whole client. Only the
         # verdict below may annotate this change.
-        if [ "$withdrawn" = false ]; then sed 's/^::/comparator ::/' comparator.log; fi
+        sed 's/^::/comparator ::/' comparator.log
         set -e
-        node scripts/contractSkew/prVerdict.mjs --exit-code "$code" --base-exit-code "$base_code"
+        node scripts/contractSkew/prVerdict.mjs "${verdict_args[@]}"
 
   # `pnpm build` ran nowhere in this workflow until now. It happens inside
   # playwright.yml (via playwright.config.ts's webServer) and twice more in

@@ -49,7 +49,7 @@ reported as a pass.
 | Incomplete coverage only from the deployed spec, in files the change does not edit | Warns that those calls were not checked |
 | Tooling failure (1), usage error (2), unknown code, unreadable report, empty diff | Fails |
 | Calls the deployed backend refuses (7, 5) | Warns. `main` and the release decide |
-| No usable live spec, or a verdict withdrawn by a deploy (3) | Warns that nothing was checked |
+| No usable live spec (3), or a deploy that starts during the run after comparisons that completed | Warns that nothing was checked |
 
 ## Limits
 
@@ -68,10 +68,10 @@ reported as a pass.
   `type-check` is red.
 - Exit 3 also covers a crash inside the comparator. It only warns, so a change
   that crashes the detector passes this step. The detector's tests are the guard.
-- A drift message names the client file, call site, function, path and kind. When
-  the contract under a baselined path changed, it also names the cause and
-  fingerprint found now, so a change that makes an existing difference worse has
-  a new message and fails.
+- A drift message names the client file, call site, function, path and kind, and
+  the cause, fingerprint and count that were reviewed and that are found now. So
+  a change that replaces one difference at a call with another has a new message
+  and fails. It also fails when it corrects only part of a wrong entry.
 - Where the base's baseline cannot be loaded, that one message hides all other
   drift of the base. A change that leaves the baseline unloadable only warns. A
   change that repairs it gets the hidden drift as new messages, and fails.
@@ -87,8 +87,8 @@ reported as a pass.
 - The base comparison runs the base's detector. A change to the detector that
   reports more drift fails this check until the baseline covers it.
 - The step checks for a new deploy once, after both comparisons. After a deploy
-  during the run, only a verdict about the spec (0, 5, 6, 7, 9,
-  10) is withdrawn. A failed comparator stays a failure.
+  during the run, `prVerdict.mjs` withdraws the verdict only when both
+  comparisons gave usable reports. A failed comparison stays a failure.
 - A call to a function that is not deployed yet is a proven break (7), not an
   unproven path. Its baseline entry is checked only after the deploy.
 - With no usable live spec (no release, expired artifact, deploy in progress),
