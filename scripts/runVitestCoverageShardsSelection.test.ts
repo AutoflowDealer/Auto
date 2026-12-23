@@ -1,12 +1,13 @@
 /**
  * SCRUM-1149 phase 2(d): with AUTOFLOW_UNIT_SELECTION set, the run and merge phases plan their work units from the
  * selected files only. The runner is imported in-process with its child processes replaced; each mocked process
- * leaves a real-format blob (the harness of runVitestCoverageShardsOnce.test.ts).
+ * leaves a real-format blob (scripts/ci/coverageRunnerHarness.ts).
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileCoverage } from "./ci/coverageBlobFixture";
+import * as harness from "./ci/coverageRunnerHarness";
 import { compareKeys } from "./coverageSlicePlan.mjs";
 
 const childBoundary = vi.hoisted(() => ({
@@ -15,56 +16,17 @@ const childBoundary = vi.hoisted(() => ({
   leave: (() => {}) as (args: string[]) => void,
 }));
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  const interceptedSpawnSync = (_file: string, args: readonly string[]) => {
-    childBoundary.calls.push(args.slice(1));
-    childBoundary.leave(args.slice(1));
-    return { status: 0, signal: null };
-  };
-  return {
-    ...actual,
-    default: { ...actual, spawnSync: interceptedSpawnSync },
-    spawnSync: interceptedSpawnSync,
-  };
-});
+vi.mock("node:child_process", async (importOriginal) =>
+  (await import("./ci/coverageRunnerHarness")).interceptedChildProcess(await importOriginal(), childBoundary),
+);
 
-const AUTHORITY = "convex/unifiedDealFeeAuthority.test.ts";
-const CENSUS = ["convex/d.test.ts", "convex/e.test.ts", "lib/a.test.ts", "lib/b.test.ts", "lib/c.test.ts"];
-const DIRECTORIES = { blobs: ".vitest-reports-selection-test", coverage: ".coverage-selection-test", maps: ".coverage-maps-selection-test" };
-const KEYS = [
-  "AUTOFLOW_UNIT_SELECTION",
-  "VITEST_SONAR_BATCH_SIZE",
-  "VITEST_COVERAGE_BATCH_SIZE",
-  "VITEST_COVERAGE_CONCURRENCY",
-  "AUTOFLOW_COVERAGE_WORKLOAD",
-  "AUTOFLOW_COVERAGE_TIMINGS",
-  "AUTOFLOW_COVERAGE_DISCOVERY_ROOT",
-  "AUTOFLOW_COVERAGE_PHASE",
-  "AUTOFLOW_COVERAGE_SLICE",
-  "AUTOFLOW_COVERAGE_SLICE_COUNT",
-  "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
-];
-const ORIGINAL_ENV = { ...process.env };
-const ORIGINAL_ARGV = [...process.argv];
-const scratch: string[] = [];
+const { AUTHORITY, CENSUS, inRoot } = harness;
+const DIRECTORIES = harness.runnerDirectories("selection");
 let stdout = "";
 let stderr = "";
 
-async function run(mode: string, env: Record<string, string>) {
-  for (const key of KEYS) delete process.env[key];
-  process.env.AUTOFLOW_COVERAGE_BLOB_DIR = DIRECTORIES.blobs;
-  process.env.AUTOFLOW_COVERAGE_MAP_DIR = DIRECTORIES.maps;
-  process.env.AUTOFLOW_COVERAGE_REPORTS_DIR = DIRECTORIES.coverage;
-  // Read only when no GITHUB_* identity is set, so the run/merge binding works outside CI too.
-  process.env.AUTOFLOW_COVERAGE_LOCAL_IDENTITY = "1";
-  Object.assign(process.env, env);
-  process.argv = ["node", "scripts/runVitestCoverageShards.mjs", mode];
-  vi.resetModules();
-  return await import("./runVitestCoverageShards.mjs");
-}
-
-const inRoot = (file: string) => path.join(process.cwd(), ...file.split("/"));
+const run = (mode: string, env: Record<string, string>) => harness.runCoverageRunner(DIRECTORIES, mode, env);
+const runAllSlices = (env: Record<string, string>) => harness.runAllSlices(DIRECTORIES, env);
 const testFilesRun = () =>
   childBoundary.calls
     .filter((args) => args[0] === "run")
@@ -72,14 +34,11 @@ const testFilesRun = () =>
     .sort(compareKeys);
 
 /** Every process measures one file of both reports; `hits` 0 puts it under every repository threshold. */
-async function blobWriter(hits: number) {
-  const { fileCoverage, leaveBlob, mapOf } = await import("./ci/coverageBlobFixture");
-  return (args: string[]) => leaveBlob(args, 0, mapOf(fileCoverage(inRoot("convex/orgSettings.ts"), [hits])));
-}
+const writer = (hits: number) => harness.blobWriter(() => [fileCoverage(inRoot("convex/orgSettings.ts"), [hits])]);
 
-beforeEach(async () => {
+beforeEach(() => {
   childBoundary.calls.length = 0;
-  childBoundary.leave = await blobWriter(1);
+  childBoundary.leave = writer(1);
   stdout = "";
   stderr = "";
   vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => ((stdout += String(chunk)), true)) as never);
@@ -89,23 +48,11 @@ beforeEach(async () => {
   }) as never);
 });
 
-afterEach(() => {
-  process.argv = [...ORIGINAL_ARGV];
-  for (const key of Object.keys(process.env)) if (!(key in ORIGINAL_ENV)) delete process.env[key];
-  Object.assign(process.env, ORIGINAL_ENV);
-  for (const directory of Object.values(DIRECTORIES)) rmSync(path.join(process.cwd(), directory), { recursive: true, force: true });
-  for (const directory of scratch.splice(0)) rmSync(directory, { recursive: true, force: true });
-  vi.restoreAllMocks();
-});
+afterEach(() => harness.restoreRunnerProcess(DIRECTORIES));
 
 /** A small census, and a plan file when `selected` is given: the environment of one runner invocation. */
-function environment(selected?: string[], sliceCount = 2): Record<string, string> {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "autoflow-coverage-selection-"));
-  scratch.push(directory);
-  for (const file of CENSUS) {
-    mkdirSync(path.join(directory, path.dirname(file)), { recursive: true });
-    writeFileSync(path.join(directory, file), "");
-  }
+function environment(selected?: string[], planned: Record<string, unknown> = { sliceCount: 2 }): Record<string, string> {
+  const directory = harness.discoveryRoot();
   const env: Record<string, string> = {
     AUTOFLOW_COVERAGE_DISCOVERY_ROOT: directory,
     VITEST_COVERAGE_BATCH_SIZE: "1",
@@ -113,7 +60,7 @@ function environment(selected?: string[], sliceCount = 2): Record<string, string
   };
   if (selected) {
     const plan = path.join(directory, "plan.json");
-    writeFileSync(plan, JSON.stringify({ mode: "affected", selected, sliceCount }));
+    writeFileSync(plan, JSON.stringify({ mode: "affected", selected, ...planned }));
     env.AUTOFLOW_UNIT_SELECTION = plan;
   }
   return env;
@@ -121,19 +68,6 @@ function environment(selected?: string[], sliceCount = 2): Record<string, string
 
 const runSlice = (env: Record<string, string>, spec: string) =>
   run("once", { ...env, AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: spec });
-
-/** Runs every slice and lays the slice maps out as the downloaded artifacts lie: one directory per slice. */
-async function runAllSlices(env: Record<string, string>, slices = 2) {
-  for (let slice = 1; slice <= slices; slice += 1) {
-    await runSlice(env, `${slice}/${slices}`);
-    for (const mode of ["unit", "sonar"]) {
-      const target = inRoot(`${DIRECTORIES.maps}/coverage-maps-${slice}/${mode}`);
-      mkdirSync(target, { recursive: true });
-      renameSync(inRoot(`${DIRECTORIES.maps}/${mode}/slice-${slice}.json`), path.join(target, `slice-${slice}.json`));
-    }
-  }
-  for (const mode of ["unit", "sonar"]) rmSync(inRoot(`${DIRECTORIES.maps}/${mode}`), { recursive: true });
-}
 
 const merge = (mode: string, env: Record<string, string>, slices = 2) =>
   run(mode, {
@@ -208,6 +142,14 @@ describe("run and merge with an affected selection", () => {
     expect(childBoundary.calls).toEqual([]);
   });
 
+  test.each([
+    ["no slice count", {}],
+    ["its slice count in text", { sliceCount: "2" }],
+  ])("a plan with %s is refused before any subprocess", async (_name, planned) => {
+    await expect(runSlice(environment(["lib/a.test.ts"], planned), "1/2")).rejects.toThrow("declares 2 slices but the unit selection plans");
+    expect(childBoundary.calls).toEqual([]);
+  });
+
   test("an unknown path is refused before any subprocess", async () => {
     await expect(runSlice(environment(["lib/zz.test.ts"]), "1/2")).rejects.toThrow("not test files of this tree: lib/zz.test.ts");
     expect(childBoundary.calls).toEqual([]);
@@ -226,7 +168,7 @@ describe("run and merge with an affected selection", () => {
 
 describe("repository thresholds", () => {
   test("the unit merge of a selection does not enforce them and says so", async () => {
-    childBoundary.leave = await blobWriter(0);
+    childBoundary.leave = writer(0);
     const env = environment(["lib/a.test.ts"]);
     await runAllSlices(env);
     await merge("unit", env);
@@ -235,7 +177,7 @@ describe("repository thresholds", () => {
   });
 
   test("the unit merge of the full census still enforces them", async () => {
-    childBoundary.leave = await blobWriter(0);
+    childBoundary.leave = writer(0);
     const env = environment();
     await runAllSlices(env);
     await expect(merge("unit", env)).rejects.toThrow("process.exit 1");

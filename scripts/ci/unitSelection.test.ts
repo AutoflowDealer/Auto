@@ -46,10 +46,6 @@ describe("readUnitSelection", () => {
     expect(read({ ...valid, selected: [AUTHORITY] })).toMatchObject({ selected: [], sliceCount: 3 });
   });
 
-  test.each([2, 24])("accepts the slice count %i", (sliceCount) => {
-    expect(read({ ...valid, sliceCount }).sliceCount).toBe(sliceCount);
-  });
-
   test("a file that cannot be read is refused", () => {
     expect(() => readUnitSelection(path.join(os.tmpdir(), "autoflow-no-such-plan.json"), CENSUS, AUTHORITY)).toThrow(/unit selection.*cannot be read/);
   });
@@ -68,11 +64,6 @@ describe("readUnitSelection", () => {
     ["a duplicate", { ...valid, selected: ["lib/a.test.ts", "lib/a.test.ts"] }, /more than once: lib\/a\.test\.ts/],
     ["a duplicate authority entry", { ...valid, selected: [AUTHORITY, AUTHORITY] }, /more than once/],
     ["a path outside the census", { ...valid, selected: ["lib/a.test.ts", "lib/zz.test.ts"] }, /not test files of this tree: lib\/zz\.test\.ts/],
-    ["no slice count", { mode: "affected", selected: ["lib/a.test.ts"] }, /sliceCount must be an integer from 2 to 24/],
-    ["one slice", { ...valid, sliceCount: 1 }, /sliceCount must be/],
-    ["25 slices", { ...valid, sliceCount: 25 }, /sliceCount must be/],
-    ["a fractional slice count", { ...valid, sliceCount: 2.5 }, /sliceCount must be/],
-    ["a slice count in text", { ...valid, sliceCount: "3" }, /sliceCount must be/],
   ])("refuses %s", (_name, plan, message) => {
     expect(() => read(plan)).toThrow(message);
   });

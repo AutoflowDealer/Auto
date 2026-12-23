@@ -131,17 +131,13 @@ describe("a slice map is bound to the unit selection its slice planned from", ()
   });
 
   test.each([
-    ["another selection", selected, other, `recorded selection ${selected.selection}, expected ${other.selection}`],
-    ["a selection the merge does not have", selected, A, `recorded selection ${selected.selection}, expected none`],
-    ["no selection while the merge has one", A, selected, `recorded selection none, expected ${selected.selection}`],
-  ])("a slice written with %s is refused", (_name, wrote, merging, named) => {
+    ["another selection", selected, other, other.selection],
+    ["a selection the merge does not have", selected, A, "none"],
+    ["no selection while the merge has one", A, selected, selected.selection],
+  ])("a slice written with %s is refused", (_name, wrote, merging, expected) => {
     const mine = download(wrote);
     expect(() => merge(mine, merging)).toThrow(REFUSED);
-    expect(() => merge(mine, merging)).toThrow(named);
-  });
-
-  test("with no selection on either side the refusal does not speak of one", () => {
-    expect(() => merge(download({ ...A, runId: "2002" }), A)).toThrow(/A map from another run, commit, mode or slice is refused\.$/);
+    expect(() => merge(mine, merging)).toThrow(`unit selection ${expected}, `);
   });
 });
 

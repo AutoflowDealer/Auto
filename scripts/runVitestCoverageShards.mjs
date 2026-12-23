@@ -6,7 +6,7 @@ import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
 import { reportUnits, sonarIncludeArgs, sonarReportFiles, unitReportFiles } from "./ci/coverageScopes.mjs";
 import { assertVitestAccepts } from "./ci/vitestGate.mjs";
 import { runIdentity } from "./ci/runIdentity.mjs";
-import { MAX_SLICES, readUnitSelection } from "./ci/unitSelection.mjs";
+import { readUnitSelection } from "./ci/unitSelection.mjs";
 import { assignSlices, isExclusiveUnit, onceUnitsFor, unitsFor } from "./coverageSlicePlan.mjs";
 
 const mode = process.argv[2];
@@ -41,6 +41,9 @@ const sliceSpec = process.env.AUTOFLOW_COVERAGE_SLICE;
 if ((phase === "run") !== (sliceSpec !== undefined)) {
   throw new Error("AUTOFLOW_COVERAGE_SLICE is required with, and only with, AUTOFLOW_COVERAGE_PHASE=run.");
 }
+// SCRUM-1149: 24, up from 16, for the 24-slice matrix of the Tests workflow (the
+// Team plan allows 60 concurrent jobs).
+const MAX_SLICES = 24;
 let sliceIndex = 1;
 let sliceCount = 1;
 if (phase === "merge") {
