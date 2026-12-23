@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AuditEvidenceError, captureAuditProcess, gpgArgumentPath, importAuditRecipient, packageAuditEvidence, publicAuditSummary, roleRegressionOutcome, runRoleAudit, trustedPlaywrightFiles, withEvidenceCleanup } from "./pilotRoleAuditEvidence.mjs";
+import { AuditEvidenceError, captureAuditProcess, gpgArgumentPath, importAuditRecipient, packageAuditEvidence, roleRegressionOutcome, runRoleAudit, trustedPlaywrightFiles, withEvidenceCleanup } from "./pilotRoleAuditEvidence.mjs";
 import { SCREEN_AUDIT_ROUTES } from "../playwright/fixtures/screenAuditRoutes";
+import { controlImage, dealCellKeys, isolationAttempts, sha, writeDealCells } from "./pilotRoleAuditTestFixtures";
 
 // One disposable, synthetic recipient. Never use these test keys for real data.
 // No key or recovery copy survives the suite, and nothing enters the user keyring.
@@ -20,7 +21,6 @@ const publicKey = path.join(root, "test-recipient.asc");
 const passphrase = path.join(root, "synthetic-passphrase");
 const resultsRoot = path.join(root, "captures");
 const privateLog = path.join(root, "private-browser.log");
-const sha = "1".repeat(40);
 const canary = "Synthetic.QA@EXAMPLE.INVALID";
 let fingerprint = "";
 let image: Buffer;
@@ -78,10 +78,7 @@ beforeAll(async () => {
   expect(fingerprint).toMatch(/^[A-F0-9]{40}$/);
   runGpg(["--quick-add-key", fingerprint, "rsa3072", "encr", "1d"]);
   runGpg(["--armor", "--output", publicKey, "--export", fingerprint]);
-  // Unit CI needs no browser install. The explicit local visual control supplies
-  // the real browser canary PNG; both inputs exercise identical archive I/O.
-  image = process.env.PILOT_EVIDENCE_CONTROL_IMAGE ? readFileSync(process.env.PILOT_EVIDENCE_CONTROL_IMAGE)
-    : Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=", "base64");
+  image = controlImage();
   const cell = path.join(resultsRoot, "team-en-desktop");
   mkdirSync(cell);
   writeFileSync(path.join(cell, "role-locale-route.png"), image);
@@ -243,21 +240,6 @@ test("invalid publication context cannot enter the public fallback summary", asy
 test("an expired encryption key is unavailable", async () => {
   await expect(importAuditRecipient({ gpgBinary: gpg, keyHome: path.join(root, "expired-check"), publicKey, fingerprint,
     now: Date.now() + 3 * 24 * 60 * 60 * 1000 })).rejects.toThrow("RECIPIENT_UNAVAILABLE");
-});
-
-test("isolation image presence cannot accept non-PNG bytes as a valid image", async () => {
-  const directory = path.join(root, "invalid-isolation-image"); mkdirSync(directory);
-  const attempts = ["A to B", "B to A"].flatMap((direction) => ["foreign organization read", "foreign customer read", "foreign row under own org",
-    "foreign organization update", "foreign customer delete", "foreign row delete under own org"].map((operation) => ({ direction, operation, outcome: "REFUSED" })));
-  const json = path.join(directory, "tenant-boundary.json");
-  writeFileSync(json, JSON.stringify({ sha, auditedRoleBeforeIsolation: "OWNER", actualProbeRoles: { A: "OWNER", B: "OWNER" }, stateUnchanged: true, attempts }));
-  const files = [json];
-  for (const direction of ["A-to-B", "B-to-A"]) for (const locale of ["en", "ar"]) for (const viewport of ["desktop", "phone"]) {
-    const file = path.join(directory, `${direction}-${locale}-${viewport}.png`);
-    writeFileSync(file, image); files.push(file);
-  }
-  writeFileSync(files.at(-1)!, "not a PNG image despite its filename");
-  await expect(publicAuditSummary(files, "OWNER", sha)).rejects.toThrow("INVALID_IMAGE");
 });
 
 test("packaging failure refuses without a plaintext or completed cipher artifact", async () => {
@@ -752,10 +734,9 @@ test.each([
     writeFileSync(path.join(cell, "role-cell.json"), JSON.stringify({ sha, route, locale, viewport: { name: viewport },
       role: { roleName: "OWNER" }, observed: "MATCHED", expected: "ALLOWED_ROUTE", requestedPath: `/${route}`, expectedPath: `/${route}`, observedPath: `/${route}` }));
   }
-  if (!candidate) writeDealCells(captures, dealCellKeys.slice(0, deals));
+  if (!candidate) writeDealCells(captures, dealCellKeys.slice(0, deals), image);
   const isolation = path.join(captures, "isolation"); mkdirSync(isolation);
-  const attempts = ["A to B", "B to A"].flatMap((direction) => ["foreign organization read", "foreign customer read", "foreign row under own org",
-    "foreign organization update", "foreign customer delete", "foreign row delete under own org"].map((operation) => ({ direction, operation, outcome: "REFUSED" })));
+  const attempts = isolationAttempts();
   writeFileSync(path.join(isolation, "tenant-boundary.json"), JSON.stringify({ sha, auditedRoleBeforeIsolation: "OWNER",
     actualProbeRoles: { A: "OWNER", B: "OWNER" }, stateUnchanged: true, attempts }));
   for (const direction of ["A-to-B", "B-to-A"]) for (const locale of ["en", "ar"]) for (const viewport of ["desktop", "phone"]) {
@@ -842,62 +823,6 @@ test.each([
   await expect(runRoleAudit({ env: auditTestEnvironment("trustedRoleCI", { ...candidateRunEnvironment, ...extra, RUNNER_TEMP: root }) }))
     .rejects.toThrow("INVALID_CONTEXT");
   expect(readdirSync(root).sort()).toEqual(before);
-});
-
-// SCRUM-1178: the two seeded deals x two locales x two viewports, published apart from the route cells.
-const dealCellKeys = ["cash", "financed"].flatMap(kind => ["en", "ar"].flatMap(locale =>
-  ["desktop", "phone"].map(viewport => ({ kind, locale, viewport }))));
-
-function writeDealCells(directory: string, keys: typeof dealCellKeys): string[] {
-  return keys.flatMap(({ kind, locale, viewport }) => {
-    const cell = path.join(directory, `deal-${kind}-${locale}-${viewport}`);
-    mkdirSync(cell, { recursive: true });
-    const screenshot = path.join(cell, "role-locale-route.png");
-    writeFileSync(screenshot, image);
-    const json = path.join(cell, "deal-cell.json");
-    const dealPath = `/synthetic-private-org/sales/synthetic-private-${kind}/deal`;
-    writeFileSync(json, JSON.stringify({ sha, kind, locale, viewport: { name: viewport }, role: { roleName: "OWNER" },
-      observed: "MATCHED", expected: "ALLOWED_ROUTE", requestedPath: dealPath, expectedPath: dealPath, observedPath: dealPath }));
-    return [screenshot, json];
-  });
-}
-
-test("all eight deal cells are published as fixed labels only, apart from the route cells", async () => {
-  const files = writeDealCells(path.join(root, "deal-cells-all"), dealCellKeys);
-  const summary = await publicAuditSummary(files, "OWNER", sha);
-  expect(summary).toMatchObject({ expectedDealCells: 8, observedDealCells: 8, dealCellsMeasurement: "PASS",
-    expectedCells: 144, observedCells: 0, cells: [] });
-  expect(summary.dealCells).toEqual(expect.arrayContaining(dealCellKeys.map(key => ({ ...key, access: "ALLOWED_ROUTE" }))));
-  expect(summary.dealCells).toHaveLength(8);
-  expect(JSON.stringify(summary)).not.toContain("synthetic-private");
-});
-
-test("a missing deal cell is unavailable, never a pass", async () => {
-  const files = writeDealCells(path.join(root, "deal-cells-seven"), dealCellKeys.slice(1));
-  expect(await publicAuditSummary(files, "OWNER", sha))
-    .toMatchObject({ expectedDealCells: 8, observedDealCells: 7, dealCellsMeasurement: "UNAVAILABLE" });
-  expect(await publicAuditSummary([], "OWNER", sha))
-    .toMatchObject({ expectedDealCells: 8, observedDealCells: 0, dealCells: [], dealCellsMeasurement: "UNAVAILABLE" });
-});
-
-test("a run with no seeded deals says deal cells are not part of it", async () => {
-  expect(await publicAuditSummary([], "OWNER", sha, { dealsInRun: false }))
-    .toMatchObject({ expectedDealCells: 0, observedDealCells: 0, dealCells: [], dealCellsMeasurement: "NOT_PART_OF_RUN" });
-});
-
-test.each(["duplicate", "wrong role", "wrong address"] as const)("a %s deal cell is refused", async (kind) => {
-  const directory = path.join(root, `deal-cells-${kind.replace(" ", "-")}`);
-  const files = writeDealCells(directory, dealCellKeys.slice(0, 1));
-  const original = JSON.parse(readFileSync(files[1]!, "utf8"));
-  if (kind === "duplicate") files.push(...writeDealCells(path.join(directory, "again"), dealCellKeys.slice(0, 1)));
-  else writeFileSync(files[1]!, JSON.stringify(kind === "wrong role"
-    ? { ...original, role: { roleName: "SALES" } } : { ...original, observedPath: "/elsewhere" }));
-  await expect(publicAuditSummary(files, "OWNER", sha)).rejects.toThrow("INVALID_CELL");
-});
-
-test("a deal cell without its screenshot is refused", async () => {
-  const files = writeDealCells(path.join(root, "deal-cells-no-image"), dealCellKeys.slice(0, 1));
-  await expect(publicAuditSummary(files.slice(1), "OWNER", sha)).rejects.toThrow("MISSING_IMAGE");
 });
 
 test("an unqualified native binary refuses before creating preflight files", async () => {
