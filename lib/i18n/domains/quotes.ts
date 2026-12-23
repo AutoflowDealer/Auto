@@ -165,6 +165,14 @@ const quotesMessages = defineBilingualMessages({
     "No quotation is recorded with the application. Add it from the deal's page.",
     "ما رح ينحفظ عرض سعر لشركة التمويل مع الطلب. ضيفه من صفحة الصفقة.",
   ],
+  QuoStartNotCalculated: [
+    "AutoFlow could not calculate the quotation to the finance company. The application starts without it, and you add it from the deal's page.",
+    "ما قدر النظام يحسب عرض السعر لشركة التمويل. الطلب بيبدأ بدونه، وبتضيفه من صفحة الصفقة.",
+  ],
+  QuoMoved: [
+    "Someone changed this quote in the meantime, so nothing was saved. Close this and look at it again.",
+    "حدا غيّر هالعرض بهالأثناء، فما انحفظ شي. سكّر هالنافذة وشوفه من جديد.",
+  ],
   QuoStartFigureLoading: ["Calculating the quotation to the finance company…", "عم نحسب عرض السعر لشركة التمويل…"],
   QuoStartFigureFailed: [
     "We could not check the quotation to the finance company, so nothing was started. Close this and try again.",
@@ -202,6 +210,10 @@ const quotesMessages = defineBilingualMessages({
     "العرض اللي ما خلص بينحذف وما بيرجع. العروض الجاهزة ما بيصير عليها شي.",
   ],
   QuoDeleteOk: ["Delete it", "احذفها"],
+  QuoDraftMoved: [
+    "The draft changed in the meantime, so it was not deleted. Close this and look at it again.",
+    "المسودة تغيّرت بهالأثناء، فما انحذفت. سكّر هالنافذة وشوفها من جديد.",
+  ],
   QuoSaidDeleted: ["The draft was deleted.", "انحذفت المسودة."],
   QuoAskedManager: ["What you asked the manager", "طلباتك من المدير"],
   QuoAskedFailed: ["We could not check what you asked the manager.", "ما قدرنا نتأكد من طلباتك من المدير."],
@@ -233,9 +245,9 @@ const quotesMessages = defineBilingualMessages({
   QuoEndAPPLICATION_ENDED: ["Its application ended", "الطلب تبعه انتهى"],
   QuoOpenDeal: ["Open the deal", "افتح الصفقة"],
   QuoNewForCustomer: ["New quote", "عرض جديد إله"],
-  QuoSoldCars: ["Last cars sold", "آخر سيارات انباعت"],
-  QuoSoldFailed: ["The cars sold could not be loaded.", "ما قدرنا نجيب السيارات اللي انباعت."],
-  QuoSoldNone: ["No car is recorded as sold.", "ما في سيارة مسجّلة إنها انباعت."],
+  QuoSoldCars: ["Last sales", "آخر البيعات"],
+  QuoSoldFailed: ["The sales could not be loaded.", "ما قدرنا نجيب البيعات."],
+  QuoSoldNone: ["No sale is recorded yet.", "لسا ما في ولا بيعة مسجّلة."],
   QuoSoldBy: ["Sold by {name}", "باعها {name}"],
   QuoSeeSale: ["See how it went", "شوف كيف مشيت"],
   QuoAllSales: ["All the sales", "كل المبيعات"],

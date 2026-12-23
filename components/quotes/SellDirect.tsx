@@ -23,19 +23,26 @@ type Props = Readonly<{
   onClose: () => void;
 }>;
 
+function idsIn(key: string): string[] {
+  const out: string[] = [];
+  for (const id of key.split(",")) if (id) out.push(id);
+  return out;
+}
+
 function useCars(orgId: Id<"organizations">, ids: readonly Id<"vehicles">[]): Vehicle[] | undefined {
   const key = ids.join();
+  const wanted = useMemo(() => idsIn(key), [key]);
   const queries = useMemo(
     (): RequestForQueries =>
       Object.fromEntries(
-        key.split(",").filter(Boolean).map((vehicleId) => [vehicleId, { query: api.vehicles.get, args: { orgId, vehicleId } }]),
+        wanted.map((vehicleId, index) => [`car${index}`, { query: api.vehicles.get, args: { orgId, vehicleId: vehicleId as Id<"vehicles"> } }]),
       ),
-    [orgId, key],
+    [orgId, wanted],
   );
   const results: Record<string, Vehicle | Error | undefined> = useQueries(queries);
   const cars: Vehicle[] = [];
-  for (const id of ids) {
-    const car = results[id];
+  for (let index = 0; index < ids.length; index++) {
+    const car = results[`car${index}`];
     // To the boundary, which offers another try: a sale is not recorded beside a car that could not be read.
     if (car instanceof Error) throw car;
     if (car) cars.push(car);

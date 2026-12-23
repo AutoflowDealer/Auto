@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueries, type RequestForQueries } from "convex/react";
+import { useConvex, useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { outlineButton } from "@/components/page-kit/styles";
 import { applicationDealHref } from "@/components/sales/wizard/steps/OpenCashDealAction";
@@ -37,6 +37,26 @@ export function Refusal({ children }: Readonly<{ children: string | null }>) {
   );
 }
 
+/** Thrown, in words for the screen, when what the dialog asked about is no longer so. */
+export class Moved extends Error {}
+
+/** Whether the quote is still where the row that opened the dialog showed it. */
+function unmoved(step: OpenQuote["step"], now: Pick<FunctionReturnType<typeof api.quotes.get>, "status" | "supersededAt">) {
+  if (now.supersededAt !== undefined) return false;
+  if (step === "SEND") return now.status === "DRAFT";
+  if (step === "CUSTOMER_ANSWER") return now.status === "SHARED";
+  return now.status !== "EXPIRED";
+}
+
+/** Reads the quote again just before it is answered, so a colleague's answer is not written over. */
+function useUnmoved({ orgId, quote, context }: Pick<Props, "orgId" | "quote" | "context">) {
+  const convex = useConvex();
+  return async () => {
+    const now = await convex.query(api.quotes.get, { orgId, quoteId: quote.quoteId });
+    if (!unmoved(quote.step, now)) throw new Moved(context.wording.t("QuoMoved"));
+  };
+}
+
 /** Runs one write; its refusal stays on screen and the dialog stays open. */
 export function useAnswer(t: Wording["t"]) {
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -46,7 +66,7 @@ export function useAnswer(t: Wording["t"]) {
       await write();
       return true;
     } catch (error) {
-      setRefusal(getLocalizedErrorMessage(error, t));
+      setRefusal(error instanceof Moved ? error.message : getLocalizedErrorMessage(error, t));
       return false;
     }
   };
@@ -76,6 +96,7 @@ function AnswerDialog({ kind, orgId, quote, context, onClose }: Props & { kind: 
   const update = useMutation(api.quotes.updateQuoteStatus);
   const { refusal, attempt } = useAnswer(t);
   const { status, title, note, ok, said } = ANSWERS[kind];
+  const checkUnmoved = useUnmoved({ orgId, quote, context });
   return (
     <WorkDialog
       title={t(title)}
@@ -84,6 +105,7 @@ function AnswerDialog({ kind, orgId, quote, context, onClose }: Props & { kind: 
       ok={t(ok)}
       onSubmit={() =>
         attempt(async () => {
+          await checkUnmoved();
           await update({ orgId, quoteId: quote.quoteId, status });
           toast.success(t(said));
         })
@@ -126,6 +148,7 @@ function SendDialog({ orgId, quote, context, onClose }: Props) {
   const update = useMutation(api.quotes.updateQuoteStatus);
   const { refusal, attempt } = useAnswer(t);
   const file = context.access.vehicles && quote.customerId !== undefined;
+  const checkUnmoved = useUnmoved({ orgId, quote, context });
   const first = quote.step === "SEND";
   const tools = (
     <div className="flex flex-wrap items-center gap-2.5 sm:col-span-2">
@@ -144,6 +167,7 @@ function SendDialog({ orgId, quote, context, onClose }: Props) {
         first
           ? () =>
               attempt(async () => {
+                await checkUnmoved();
                 await update({ orgId, quoteId: quote.quoteId, status: "SHARED" });
                 toast.success(t("QuoSaidSent"));
               })
@@ -184,9 +208,13 @@ function DealDialog({ orgId, quote, context, onClose }: Props) {
 
 type Quotation = FunctionReturnType<typeof api.financingEconomics.previewCreationQuotation>;
 
+/** The server's answers that mean there is no figure to record; any other means it could not be calculated. */
+const NO_FIGURE: ReadonlySet<string> = new Set(["NOT_AUTHORIZED", "NOT_CONFIGURED_COMPANY", "NO_TARGET_RECORDED"]);
+
 /**
- * The figure recorded with the application is shown before it is agreed to. While it is unknown there
- * is no button: "could not check" must never start an application as if there were no figure.
+ * The figure recorded with the application is shown before it is agreed to. While the server's answer is
+ * not here there is no button. A figure it could not calculate does not stop the application, as in the
+ * sales wizard, but the dialog says that this is why there is none.
  */
 function StartDialog({ orgId, quote, context, onClose }: Props) {
   const { t, locale } = context.wording;
@@ -207,7 +235,7 @@ function StartDialog({ orgId, quote, context, onClose }: Props) {
   let figure: ReactNode;
   if (quotation === undefined) figure = <p role="status">{t("QuoStartFigureLoading")}</p>;
   else if (!known) figure = <p role="alert" className="font-bold">{t("QuoStartFigureFailed")}</p>;
-  else if (!read.available) figure = <p>{t("QuoStartNoFigure")}</p>;
+  else if (!read.available) figure = <p>{t(NO_FIGURE.has(read.reason) ? "QuoStartNoFigure" : "QuoStartNotCalculated")}</p>;
   else
     figure = (
       <p>

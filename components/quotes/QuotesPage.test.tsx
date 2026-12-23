@@ -47,7 +47,7 @@ vi.mock("convex/react", async () => {
       const rows = orThrow(read(ref, args)) as unknown[] | undefined;
       return { results: rows ?? [], status: rows ? "Exhausted" : "LoadingFirstPage", loadMore: () => {} };
     },
-    useConvex: () => ({ query: async () => null }),
+    useConvex: () => ({ query: async (ref: never, args: never) => orThrow(read(ref, args)) }),
     useMutation: (ref: never) => async (args: Record<string, unknown>) => {
       const name = getFunctionName(ref);
       state.sent.push({ name, args });
@@ -114,6 +114,9 @@ const older = (rows: string[], facts: object = {}) => ({
   })),
   ...facts,
 });
+const SOLD = [
+  { _id: "s1", vehicleSummary: "2018 Kia", customerName: "Buyer", salespersonName: "Rami", salePrice: 8_000, saleDate: NOW - 2 * DAY },
+];
 const NOTHING_NEEDED = "Nothing is needed from us now";
 const askedFor = (name: string) => state.asked.filter((one) => one.name === name).at(-1)?.args;
 const press = (name: string | RegExp, inside: HTMLElement = document.body) =>
@@ -133,6 +136,7 @@ beforeEach(() => {
       "wizardDrafts:getMyDraft": null,
       "approvals:listMyPendingApprovals": [],
       "quoteBoard:open": board(ROWS),
+      "quotes:get": ({ quoteId }: { quoteId: string }) => ({ status: quoteId === "send" ? "DRAFT" : "SHARED" }),
       "customers:get": { _id: "c1", firstName: "Sample", lastName: "Buyer", phone: "+962790000000" },
       "sales:list": [],
     },
@@ -275,6 +279,42 @@ describe("the next step", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  test.each([
+    ["Customer agreed: 2020 Kia Rio wait", "wait", "Yes, the customer agreed", { status: "EXPIRED" }],
+    ["Customer agreed: 2020 Kia Rio wait", "wait", "Yes, the customer agreed", { status: "SHARED", supersededAt: NOW }],
+    ["Send it: 2020 Kia Rio send", "send", "I sent it", { status: "ACCEPTED" }],
+  ])("a colleague's answer is not written over: %s", async (button, id, ok, now) => {
+    render(<SalesHomePage />);
+    press(button, item(id));
+    state.answers["quotes:get"] = now;
+    await act(async () => press(ok, dialog()));
+    expect(state.sent).toEqual([]);
+    expect(within(dialog()).getByRole("alert").textContent).toContain("Someone changed this quote");
+  });
+
+  test("a quote that could not be read again is not answered", async () => {
+    render(<SalesHomePage />);
+    press("Customer agreed: 2020 Kia Rio wait", item("wait"));
+    state.answers["quotes:get"] = new Error("x");
+    await act(async () => press("Yes, the customer agreed", dialog()));
+    expect(state.sent).toEqual([]);
+    expect(within(dialog()).getByRole("alert").textContent).not.toBe("");
+  });
+
+  test.each([
+    ["NO_TARGET_RECORDED", "No quotation is recorded"],
+    ["RULES_UNAVAILABLE", "AutoFlow could not calculate the quotation"],
+  ])("without a figure (%s) the application may start, and the dialog says why there is none", async (reason, says) => {
+    state.answers["quoteBoard:open"] = board([quote("fin", "START_APPLICATION", { financed: true })]);
+    state.answers["financingEconomics:previewCreationQuotation"] = { available: false, reason };
+    render(<SalesHomePage />);
+    press(/^Start the application/, item("fin"));
+    expect(dialog().textContent).toContain(says);
+    await act(async () => press("Start the application", dialog()));
+    expect(state.sent).toHaveLength(1);
+    expect(state.sent[0].args.confirmedCalculatedQuotationMinor).toBeUndefined();
+  });
+
   test("sending again changes nothing about the quote", () => {
     render(<SalesHomePage />);
     press(/^2020 Kia Rio wait/);
@@ -399,6 +439,18 @@ describe("a new sale", () => {
     });
   });
 
+  test("a draft that is not the one asked about is not deleted", async () => {
+    const draft = { _id: "d1", paymentType: "CASH", currentStep: 2, wizardData: {}, savedAt: NOW - DAY };
+    state.answers["wizardDrafts:getMyDraft"] = draft;
+    const view = render(<SalesHomePage />);
+    press("Delete the draft");
+    state.answers["wizardDrafts:getMyDraft"] = { ...draft, savedAt: NOW };
+    view.rerender(<SalesHomePage />);
+    await act(async () => press("Delete it", dialog()));
+    expect(state.sent).toEqual([]);
+    expect(within(dialog()).getByRole("alert").textContent).toContain("it was not deleted");
+  });
+
   test("a request to the manager is withdrawn only after a question, and an approved one cannot be", async () => {
     const request = { _id: "a1", vehicleId: "v1", vehicleSummary: "2020 Kia Rio", requestedProfit: 400, status: "PENDING" };
     state.answers["approvals:listMyPendingApprovals"] = [request, { ...request, _id: "a2", vehicleSummary: "Car two", status: "APPROVED" }];
@@ -413,12 +465,22 @@ describe("a new sale", () => {
 
 describe("what is over", () => {
   test("the cars sold are read only when they are wanted, and open their trail", () => {
-    state.answers["sales:list"] = [{ _id: "s1", vehicleSummary: "2018 Kia", customerName: "Buyer", salespersonName: "Rami", salePrice: 8_000 }];
+    state.answers["sales:list"] = SOLD;
     render(<SalesHomePage />);
     expect(askedFor("sales:list")).toBeUndefined();
-    press("Last cars sold");
+    press("Last sales");
+    expect(screen.getByText("20/12/2026")).toBeTruthy();
     press("See how it went: 2018 Kia");
     expect(screen.getByText("trail of s1")).toBeTruthy();
+  });
+
+  test("without the permission to see cars a sale is named by its customer", () => {
+    state.permissions = ["view:sales", "view:customers"];
+    state.answers["sales:list"] = SOLD;
+    render(<SalesHomePage />);
+    press("Last sales");
+    expect(screen.getByRole("button", { name: "See how it went: Buyer" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("2018 Kia");
   });
 
   test("a notification opens its sale", () => {

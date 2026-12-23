@@ -184,7 +184,13 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
               </div>
             )}
             <div>
-              <LastSales orgId={orgId} t={t} price={(amount) => money.format(amount)} onOpen={setTrail} />
+              <LastSales
+                orgId={orgId}
+                wording={wording}
+                cars={access.vehicles}
+                price={(amount) => money.format(amount)}
+                onOpen={setTrail}
+              />
               {access.customers && (
                 <Link prefetch={false} href={`/${orgId}/sales?view=old`} className={cn(quietLink, "mt-3")}>
                   {t("QuoOlder")}
@@ -195,7 +201,7 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
         )}
       </PageFrame>
       {dialog && <QuoteDialogs dialog={dialog} orgId={orgId} context={context} onClose={() => setDialog(null)} />}
-      {question && <SaleQuestionDialog question={question} orgId={orgId} t={t} onClose={() => setQuestion(null)} />}
+      {question && <SaleQuestionDialog question={question} current={sale.draft} orgId={orgId} t={t} onClose={() => setQuestion(null)} />}
       <SaleTrailDialog saleId={trail} open={!!trail} onOpenChange={(open) => !open && setTrail(null)} />
       {paper.paper}
     </>

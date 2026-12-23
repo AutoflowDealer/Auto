@@ -161,7 +161,7 @@ export function QuoteRow({ quote, context }: Readonly<{ quote: OpenQuote; contex
           aria-expanded={shown}
           aria-controls={id}
           onClick={() => setShown(!shown)}
-          className="group flex min-h-11 min-w-0 flex-[1_1_340px] items-start gap-2 rounded-lg text-start [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--show-accent-text)"
+          className="group flex min-h-11 min-w-0 flex-[1_1_400px] items-start gap-2 rounded-lg text-start [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--show-accent-text)"
         >
           <Card
             quote={quote}

@@ -10,7 +10,7 @@ import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
-import { Refusal, useAnswer } from "./QuoteDialogs";
+import { Moved, Refusal, useAnswer } from "./QuoteDialogs";
 import { daysSince } from "./quoteWords";
 
 export type Draft = NonNullable<FunctionReturnType<typeof api.wizardDrafts.getMyDraft>>;
@@ -18,7 +18,7 @@ export type Approvals = FunctionReturnType<typeof api.approvals.listMyPendingApp
 export type Approval = Approvals[number];
 
 /** Asked before something this person made is gone. */
-export type SaleQuestion = { kind: "draft" } | { kind: "request"; request: Approval };
+export type SaleQuestion = { kind: "draft"; draft: Draft } | { kind: "request"; request: Approval };
 
 function Line({ title, children, actions }: { title: ReactNode; children: ReactNode; actions: ReactNode }) {
   return (
@@ -54,7 +54,7 @@ export function UnfinishedSale({ draft, wording, now, onResume, onAsk }: Readonl
             <button type="button" onClick={() => onResume(draft)} className={outlineButton}>
               {t("QuoCarryOn")}
             </button>
-            <button type="button" aria-haspopup="dialog" onClick={() => onAsk({ kind: "draft" })} className={quietLink}>
+            <button type="button" aria-haspopup="dialog" onClick={() => onAsk({ kind: "draft", draft })} className={quietLink}>
               {t("QuoDeleteDraft")}
             </button>
           </>
@@ -129,8 +129,10 @@ export function AskedManager({ orgId, wording, price, onResume, onAsk }: Readonl
   );
 }
 
-export function SaleQuestionDialog({ question, orgId, t, onClose }: Readonly<{
+export function SaleQuestionDialog({ question, current, orgId, t, onClose }: Readonly<{
   question: SaleQuestion;
+  /** The draft as it is now. There is one for each person, so a new one takes the place of the one asked about. */
+  current: Draft | null | undefined;
   orgId: Id<"organizations">;
   t: Wording["t"];
   onClose: () => void;
@@ -147,8 +149,10 @@ export function SaleQuestionDialog({ question, orgId, t, onClose }: Readonly<{
       ok={t(draft ? "QuoDeleteOk" : "QuoWithdraw")}
       onSubmit={() =>
         attempt(async () => {
-          if (question.kind === "draft") await clearDraft({ orgId });
-          else await withdraw({ orgId, requestId: question.request._id });
+          if (question.kind === "draft") {
+            if (current?._id !== question.draft._id || current.savedAt !== question.draft.savedAt) throw new Moved(t("QuoDraftMoved"));
+            await clearDraft({ orgId });
+          } else await withdraw({ orgId, requestId: question.request._id });
           toast.success(t(draft ? "QuoSaidDeleted" : "QuoSaidWithdrawn"));
         })
       }
