@@ -31,7 +31,7 @@ vi.mock("convex/react", async () => {
     const answer = state.answers[name];
     if (typeof answer !== "function") return answer;
     // The real client gives back the same object until the server sends another.
-    const key = name + JSON.stringify(args);
+    const key = JSON.stringify([name, args, state.permissions]);
     if (!state.given.has(key)) state.given.set(key, answer(args));
     return state.given.get(key);
   };
@@ -265,7 +265,7 @@ describe("the next step", () => {
   });
 
   test.each([
-    ["He agreed: 2020 Kia Rio wait", "wait", "Yes, he agreed", "ACCEPTED"],
+    ["Customer agreed: 2020 Kia Rio wait", "wait", "Yes, the customer agreed", "ACCEPTED"],
     ["Send it: 2020 Kia Rio send", "send", "I sent it", "SHARED"],
   ])("%s", async (button, id, ok, status) => {
     render(<SalesHomePage />);
@@ -321,7 +321,7 @@ describe("the next step", () => {
 
   test.each([["changes", board([])], ["fails", new Error("x")]])("the question stays when the list behind it %s", (_, answer) => {
     const view = render(<SalesHomePage />);
-    press("He agreed: 2020 Kia Rio wait", item("wait"));
+    press("Customer agreed: 2020 Kia Rio wait", item("wait"));
     state.answers["quoteBoard:open"] = answer;
     view.rerender(<SalesHomePage />);
     expect(dialog().textContent).toContain("Did the customer agree?");
@@ -458,7 +458,7 @@ describe("what is over", () => {
     state.answers["quoteBoard:older"] = page;
     render(<SalesHomePage />);
     expect(screen.getByRole("link", { name: /^Open the deal/ }).getAttribute("href")).toBe("/org1/sales/s1/deal");
-    expect(screen.getByRole("link", { name: /^New quote for him/ }).getAttribute("href")).toBe("/org1/sales?customerId=c-b");
+    expect(screen.getByRole("link", { name: /^New quote/ }).getAttribute("href")).toBe("/org1/sales?customerId=c-b");
   });
 });
 

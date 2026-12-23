@@ -22,7 +22,7 @@ function Pictures({ rows }: { rows: Board["rows"] }) {
   return (
     <div
       aria-hidden
-      className="mb-5 flex max-h-9 flex-wrap items-end gap-x-3 overflow-hidden [--car-surface:var(--show-panel)]"
+      className="mb-5 flex max-h-9 flex-wrap items-end gap-3 overflow-hidden [--car-surface:var(--show-panel)]"
     >
       {[...ours, ...others].slice(0, PICTURED).map((row) => (
         <span key={row.quoteId} className="w-16 pb-1">

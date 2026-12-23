@@ -9,10 +9,9 @@ import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { supportedCurrencyScale } from "@/convex/utils/money";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { getLocalizedErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { formatExactMinorAmount, moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 import { buildWhatsAppDeepLink } from "@/lib/whatsappDeepLink";
 import type { Wording } from "@/components/dashboard/showroom/wording";
@@ -190,9 +189,8 @@ type Quotation = FunctionReturnType<typeof api.financingEconomics.previewCreatio
  * is no button: "could not check" must never start an application as if there were no figure.
  */
 function StartDialog({ orgId, quote, context, onClose }: Props) {
-  const { t } = context.wording;
+  const { t, locale } = context.wording;
   const router = useRouter();
-  const money = useMoneyDisplay();
   const create = useMutation(api.applications.createFromQuote);
   const { refusal, attempt } = useAnswer(t);
   const { quoteId } = quote;
@@ -202,20 +200,22 @@ function StartDialog({ orgId, quote, context, onClose }: Props) {
   );
   const quotation: Quotation | Error | undefined = useQueries(queries).quotation;
   const read = quotation instanceof Error ? undefined : quotation;
-  const scale = read?.available ? supportedCurrencyScale(read.currency) : null;
-  // A figure in a currency that cannot be written out cannot be agreed to either.
-  const known = read !== undefined && (!read.available || scale !== null);
+  const amount = read?.available ? formatExactMinorAmount(read.submittedQuotationMinor, read.currency) : null;
+  // A dash stands for a figure that cannot be written out, and that cannot be agreed to either.
+  const known = read !== undefined && amount !== "—";
 
   let figure: ReactNode;
   if (quotation === undefined) figure = <p role="status">{t("QuoStartFigureLoading")}</p>;
   else if (!known) figure = <p role="alert" className="font-bold">{t("QuoStartFigureFailed")}</p>;
-  else if (!read.available || scale === null) figure = <p>{t("QuoStartNoFigure")}</p>;
+  else if (!read.available) figure = <p>{t("QuoStartNoFigure")}</p>;
   else
     figure = (
       <p>
         {t("QuoStartFigure")}:{" "}
         <b>
-          <bdi>{money.format(read.submittedQuotationMinor / 10 ** scale, read.currency, scale)}</bdi>
+          <bdi>
+            {amount} {moneyDisplayLabel(read.currency, locale)}
+          </bdi>
         </b>
         <span className="block text-sm text-muted-foreground">{t("QuoStartFigureNote")}</span>
       </p>
