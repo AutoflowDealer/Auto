@@ -1147,11 +1147,7 @@ async function resolveQuoteReservationDeposits(
       // recorded on consigned sales so an auditor can see which of several
       // possible dispositions applied; on owned stock APPLIED has only ever
       // meant one thing, so nothing is recorded and old rows stay comparable.
-      return await applyHeldDeposits(
-        ctx,
-        opts,
-        isSourced ? "APPLY_TO_DEALER_AMOUNT" : undefined
-      );
+      return await applyHeldDeposits(ctx, opts, isSourced ? "APPLY_TO_DEALER_AMOUNT" : undefined);
     }
     throw new ConvexError(UNAPPLIED_DEPOSIT_MESSAGE);
   }
