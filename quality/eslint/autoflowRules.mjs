@@ -205,13 +205,15 @@ const noCheckThenUseFile = {
         if (!name || !first || (!FILE_CHECKS.has(name) && !FILE_USES.has(name))) return;
         const target = context.sourceCode.getText(first);
         const checked = scopes.at(-1);
-        // The message names the first check: it is the one a reader sees first.
-        if (FILE_CHECKS.has(name)) checked.set(target, checked.get(target) ?? name);
-        else if (checked.has(target)) {
-          const check = checked.get(target);
+        // The message names the first check, the one a reader sees first, and remembers any lstat.
+        if (FILE_CHECKS.has(name)) {
+          const seen = checked.get(target) ?? { check: name };
+          checked.set(target, name.startsWith("lstat") ? { ...seen, lstat: name } : seen);
+        } else if (checked.has(target)) {
+          const { check, lstat } = checked.get(target);
           // lstat refuses a symlink; a plain open follows one, so the fix has to keep the refusal.
-          const link = check.startsWith("lstat")
-            ? ` \`${check}\` refuses a symlink, so keep that: \`openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))\` and treat \`error.code === "ELOOP"\` as refused.`
+          const link = lstat
+            ? ` \`${lstat}\` refuses a symlink, so keep that: \`openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))\` and treat \`error.code === "ELOOP"\` as refused.`
             : "";
           context.report({ node, messageId: "race", data: { check, use: name, target, link } });
         }

@@ -150,6 +150,9 @@ describe("autoflow/no-check-then-use-file", () => {
     // lstat refuses a link; the named fix must not turn that into reading through it.
     expect(found[0]).toContain("O_NOFOLLOW");
     expect((await messages("const h = (p) => existsSync(p) && readFileSync(p);\n"))[0]).not.toContain("O_NOFOLLOW");
+    // PR 1073 checked existence first; the later lstat still has to shape the fix.
+    const both = await messages("const k = (p) => existsSync(p) && lstatSync(p).isFile() ? readFileSync(p) : null;\n");
+    expect(both[0]).toContain("`lstatSync` refuses a symlink");
     const record = 'function g(o, r) { writeFileSync(o.write, r(existsSync(o.write) ? readFileSync(o.write, "utf8") : "")); }\n';
     expect(await messages(record)).toHaveLength(1);
   }, TIMEOUT);
