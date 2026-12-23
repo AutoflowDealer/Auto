@@ -4,6 +4,7 @@ import { convexTestWithComponents } from "../test-utils/convexTest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { PERMISSIONS } from "./utils/permissions";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -12,7 +13,7 @@ vi.mock("./rateLimit", () => ({
 
 type Row = { type?: string; isRead?: boolean; isArchived?: boolean; relatedRequestId?: Id<"vehicleStatusRequests">; relatedTaskId?: Id<"tasks"> };
 
-async function setup(permissions: string[] = ["edit:vehicles", "view:tasks"]) {
+async function setup(permissions: string[] = ["edit:vehicles", "view:tasks", "edit:tasks"]) {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   const ids = await t.run(async (ctx) => {
     const orgId = await ctx.db.insert("organizations", { name: "Org", createdAt: 1 });
@@ -119,6 +120,101 @@ describe("needsAction", () => {
   });
 });
 
+describe("what the reader is handed", () => {
+  test("someone who may see tasks but not edit them is not asked to act on one", async () => {
+    const s = await setup(["view:tasks"]);
+    await s.notify({ type: "task.assigned", relatedTaskId: await s.task() });
+    expect((await s.page())[0]).not.toHaveProperty("needsAction");
+  });
+
+  test("neither the bell nor the page carries the request id", async () => {
+    const s = await setup();
+    await s.notify({ type: ASK, relatedRequestId: await s.request("PENDING") });
+    const [fromPage] = await s.page();
+    const [fromBell] = await s.as.query(api.notifications.list, { orgId: s.orgId });
+    expect(fromPage).toMatchObject({ type: ASK, needsAction: true });
+    for (const row of [fromPage, fromBell]) expect(row).not.toHaveProperty("relatedRequestId");
+  });
+
+  test("archived rows ask nothing", async () => {
+    const s = await setup();
+    await s.notify({ type: ASK, relatedRequestId: await s.request("PENDING"), isArchived: true });
+    const [row] = await s.page(true);
+    expect(row).not.toHaveProperty("needsAction");
+    expect(row).not.toHaveProperty("relatedRequestId");
+  });
+});
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+/** A waiting record of the given table, raised by somebody else. */
+function waiting(s: Setup, table: "profitApprovalRequests" | "collectionApprovalRequests" | "depositRequests" | "vehicleEdits") {
+  return s.t.run(async (ctx) => {
+    const base = { orgId: s.orgId, status: "PENDING" as const };
+    const customerId = await ctx.db.insert("customers", { orgId: s.orgId, firstName: "A", lastName: "B", createdAt: 1 });
+    if (table === "vehicleEdits") {
+      return await ctx.db.insert(table, { ...base, requestedBy: s.otherUserId, type: "UPDATE", payload: {}, createdAt: 1 });
+    }
+    if (table === "profitApprovalRequests") {
+      return await ctx.db.insert(table, {
+        ...base, vehicleId: s.vehicleId, requestedProfit: 1, minimumProfit: 2, salespersonId: s.otherUserId, createdAt: 1,
+      });
+    }
+    if (table === "collectionApprovalRequests") {
+      const receivableId = await ctx.db.insert("receivables", {
+        orgId: s.orgId, customerId, sourceType: "RESERVATION_PAYMENT", title: "R", originalAmount: 1,
+        outstandingAmount: 1, status: "OPEN", dueDate: 1, createdBy: s.userId, createdAt: 1, updatedAt: 1,
+      } as never);
+      return await ctx.db.insert(table, {
+        ...base, receivableId, customerId, requestedBy: s.otherUserId, requestType: "RESCHEDULE",
+        reason: "x", createdAt: 1, updatedAt: 1,
+      });
+    }
+    const quoteId = await ctx.db.insert("quotes", {
+      orgId: s.orgId, customerId, vehicleId: s.vehicleId, vehiclePrice: 1, downPayment: 0, termMonths: 0,
+      status: "ACCEPTED", createdBy: s.otherUserId, createdAt: 1,
+    });
+    return await ctx.db.insert("depositRequests", {
+      ...base, quoteId, customerId, vehicleId: s.vehicleId, amount: 1, amountMinor: 1000, currency: "JOD",
+      requestedBy: s.otherUserId, requestedAt: 1, idempotencyKey: "k",
+    });
+  });
+}
+
+const asks = (s: Setup, type: string): Promise<Row> => {
+  if (type.startsWith("task.")) return s.task().then((relatedTaskId) => ({ type, relatedTaskId }));
+  const record = type === ASK ? s.request("PENDING")
+    : type === "approval.requested" ? waiting(s, "profitApprovalRequests")
+    : type === "collection.approval_requested" ? waiting(s, "collectionApprovalRequests")
+    : type === "depositRequest.created" ? waiting(s, "depositRequests")
+    : waiting(s, "vehicleEdits");
+  return record.then((id) => ({ type, relatedRequestId: id as Row["relatedRequestId"] }));
+};
+
+describe("each asking type needs its own permission", () => {
+  test.each([
+    ["approval.requested", ["approve:requests"]],
+    ["collection.approval_requested", ["approve:requests"]],
+    ["depositRequest.created", ["confirm:finance_disbursement"]],
+    [ASK, ["edit:vehicles"]],
+    ["vehicle.create_requested", ["edit:vehicles"]],
+    ["vehicle.update_requested", ["edit:vehicles"]],
+    ["task.assigned", ["view:tasks", "edit:tasks"]],
+    ["task.due_soon", ["view:tasks", "edit:tasks"]],
+  ])("%s is asked with %j and with nothing short of it", async (type, needed) => {
+    const readWith = async (permissions: string[]) => {
+      const s = await setup(permissions);
+      await s.notify(await asks(s, type));
+      return (await s.page())[0];
+    };
+    expect(await readWith(needed)).toMatchObject({ type, needsAction: true });
+    for (const missing of needed) {
+      const others = Object.values(PERMISSIONS).filter((permission) => permission !== missing);
+      expect(await readWith(others), `without ${missing}`).not.toHaveProperty("needsAction");
+    }
+  });
+});
+
 describe("the request mutations record which request they ask about", () => {
   test("a manager is asked to act on each one", async () => {
     const s = await setup(["manage:users", "approve:requests", "edit:vehicles", "manage:finance"]);
@@ -184,6 +280,18 @@ describe("archiveRead", () => {
     await s.t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await s.page()).toHaveLength(0);
     expect(await s.page(true)).not.toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  test("an unread row beyond the first batch stays where it is", async () => {
+    vi.useFakeTimers();
+    const s = await setup();
+    for (let i = 0; i < 500; i++) await s.notify({ isRead: true });
+    const unread = await s.notify({});
+    await s.notify({ isRead: true });
+    await s.as.mutation(api.notifications.archiveRead, { orgId: s.orgId });
+    await s.t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect((await s.page()).map((row) => row._id)).toEqual([unread]);
     vi.useRealTimers();
   });
 

@@ -28,9 +28,14 @@ export const list = query({
     return notifications
       .filter((n) => !n.isArchived)
       .slice(0, 50)
-      .map((n) => ({ ...n, data: notificationDataForRole(n.type, n.data, role) }));
+      .map((n) => served(n, role));
   },
 });
+
+/** A row as its reader is handed it: no request reference, and no amount the role may not see. */
+function served<T extends Doc<"notifications">>(n: T, role: Doc<"roles">) {
+  return { ...n, relatedRequestId: undefined, data: notificationDataForRole(n.type, n.data, role) };
+}
 
 /**
  * Ceiling on the rows the bell badge will read.
@@ -93,22 +98,23 @@ export const unreadCount = query({
 });
 
 /**
- * The notifications that ask their reader for something, and the permission it takes to settle it
- * (the one the settling mutation requires). See docs/adr/2026-12-22-scrum1207-notification-asks-for-action.md.
+ * The notifications that ask their reader for something, and every permission it takes to see the
+ * record and settle it. See docs/adr/2026-12-22-scrum1207-notification-asks-for-action.md.
  */
-const ASKS: Partial<Record<string, { table: AskedTable; permission: Permission; ownRequestExcluded?: true }>> = {
-  "approval.requested": { table: "profitApprovalRequests", permission: PERMISSIONS.APPROVE_REQUESTS },
+const TASK_ASK = { table: "tasks", permissions: [PERMISSIONS.VIEW_TASKS, PERMISSIONS.EDIT_TASKS] } as const;
+const ASKS: Partial<Record<string, { table: AskedTable; permissions: readonly Permission[]; ownRequestExcluded?: true }>> = {
+  "approval.requested": { table: "profitApprovalRequests", permissions: [PERMISSIONS.APPROVE_REQUESTS] },
   "collection.approval_requested": {
     table: "collectionApprovalRequests",
-    permission: PERMISSIONS.APPROVE_REQUESTS,
+    permissions: [PERMISSIONS.APPROVE_REQUESTS],
     ownRequestExcluded: true,
   },
-  "depositRequest.created": { table: "depositRequests", permission: PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT },
-  "vehicle.status_request_created": { table: "vehicleStatusRequests", permission: PERMISSIONS.EDIT_VEHICLES },
-  "vehicle.create_requested": { table: "vehicleEdits", permission: PERMISSIONS.EDIT_VEHICLES },
-  "vehicle.update_requested": { table: "vehicleEdits", permission: PERMISSIONS.EDIT_VEHICLES },
-  "task.assigned": { table: "tasks", permission: PERMISSIONS.VIEW_TASKS },
-  "task.due_soon": { table: "tasks", permission: PERMISSIONS.VIEW_TASKS },
+  "depositRequest.created": { table: "depositRequests", permissions: [PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT] },
+  "vehicle.status_request_created": { table: "vehicleStatusRequests", permissions: [PERMISSIONS.EDIT_VEHICLES] },
+  "vehicle.create_requested": { table: "vehicleEdits", permissions: [PERMISSIONS.EDIT_VEHICLES] },
+  "vehicle.update_requested": { table: "vehicleEdits", permissions: [PERMISSIONS.EDIT_VEHICLES] },
+  "task.assigned": TASK_ASK,
+  "task.due_soon": TASK_ASK,
 };
 
 type AskedTable =
@@ -142,7 +148,8 @@ async function withNeedsAction(
   return await Promise.all(
     rows.map(async (row) => {
       const ask = ASKS[row.type ?? ""];
-      if (!ask || !(isSystemOwnerRole(role) || role.permissions.includes(ask.permission))) return row;
+      if (!ask) return row;
+      if (!isSystemOwnerRole(role) && !ask.permissions.every((p) => role.permissions.includes(p))) return row;
       const id = ctx.db.normalizeId(ask.table, row.relatedRequestId ?? row.relatedTaskId ?? "");
       if (!id) return row;
       const pending = records.get(id) ?? ctx.db.get(id);
@@ -193,8 +200,9 @@ export const listPage = query({
           );
 
     const result = await baseQuery.order("desc").paginate(args.paginationOpts);
-    const page = await withNeedsAction(ctx, args.orgId, user._id, role, result.page);
-    return { ...result, page: page.map((n) => ({ ...n, data: notificationDataForRole(n.type, n.data, role) })) };
+    // Archived rows are history: nothing on them is asked, so no record is read for them.
+    const page = wantArchived ? result.page : await withNeedsAction(ctx, args.orgId, user._id, role, result.page);
+    return { ...result, page: page.map((n) => served(n, role)) };
   },
 });
 

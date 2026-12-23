@@ -21,7 +21,7 @@ and the reader could settle it now. Deciding it reads the record and hands none 
 | `collection.approval_requested` | the request is `PENDING` and someone else raised it | `approve:requests` |
 | `depositRequest.created` | the request is `PENDING` | `confirm:finance_disbursement` |
 | `vehicle.status_request_created`, `vehicle.create_requested`, `vehicle.update_requested` | the request is `PENDING` | `edit:vehicles` |
-| `task.assigned`, `task.due_soon` | the task is `PENDING`, not removed, and assigned to the reader | `view:tasks` |
+| `task.assigned`, `task.due_soon` | the task is `PENDING`, not removed, and assigned to the reader | `view:tasks` and `edit:tasks` |
 
 A system owner holds every permission. The field is absent, not `false`, when the reader lacks the
 permission, when the record is another organization's, when the row predates the reference (except
@@ -30,6 +30,7 @@ tasks, whose reference already existed) and on every row that only informs. A de
 
 ## Consequences
 
-The bell query (`notifications.list`) is unchanged, so no extra reads run in every open window. The
-page reads at most one record per asking row, once per distinct record. The stored sentence of an old
-notification is not changed by this decision.
+Neither query hands out `relatedRequestId`. The bell query (`notifications.list`) reads nothing more,
+so no extra reads run in every open window. The page reads at most one record per asking row, once per
+distinct record, and none for archived rows, which carry no `needsAction`. The stored sentence of an
+old notification is not changed by this decision.
