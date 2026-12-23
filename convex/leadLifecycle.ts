@@ -16,14 +16,13 @@ import { leadLostReason } from "./schema/customerPipeline.schema";
 
 const NOT_FOUND = "Lead not found in this organization.";
 
+/** Call after the handler's own permission check. */
 async function loadLeadForChange(ctx: MutationCtx, orgId: Id<"organizations">, leadId: Id<"leads">) {
-  const { user } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.EDIT_LEADS]);
   const limit = await checkTenantWriteLimit(ctx, "create", orgId);
   if (!limit.ok) {
     throw new ConvexError(`Rate limit exceeded. Try again in ${Math.ceil(limit.retryAfter / 1000)}s`);
   }
-  const lead = await requireOwnedRow(ctx, orgId, "leads", leadId, NOT_FOUND);
-  return { user, lead };
+  return requireOwnedRow(ctx, orgId, "leads", leadId, NOT_FOUND);
 }
 
 async function notifyLeadChanged(
@@ -96,7 +95,8 @@ async function canSignIn(ctx: MutationCtx, userId: Id<"users">) {
 export const markLost = mutation({
   args: { orgId: v.id("organizations"), leadId: v.id("leads"), reason: leadLostReason },
   handler: async (ctx, args) => {
-    const { user, lead } = await loadLeadForChange(ctx, args.orgId, args.leadId);
+    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_LEADS]);
+    const lead = await loadLeadForChange(ctx, args.orgId, args.leadId);
     if (lead.isDeleted) throw new ConvexError(NOT_FOUND);
     if (lead.stage === "WON") throw new ConvexError("This lead already bought.");
 
@@ -138,7 +138,8 @@ export const bringBack = mutation({
     assignedUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const { user, lead } = await loadLeadForChange(ctx, args.orgId, args.leadId);
+    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_LEADS]);
+    const lead = await loadLeadForChange(ctx, args.orgId, args.leadId);
     // The caller names the step, so a repeat from a stale screen cannot go on to the next one:
     // a removed lost lead is restored as lost, and reopening it is its own call.
     const reopen = args.action === "reopen";
