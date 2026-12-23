@@ -44,7 +44,8 @@ const pairKey = (table: string, path: string, target: string) => `${table}.${pat
  * hard-dereferenced must be an edge, or be safe only because the suspension
  * preflight blocks every non-internal caller, and the reason must say so.
  */
-const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {  "commitmentRoots.lineageRootId->commitmentRoots": "Optional same-table immutable lineage, no ordering can protect self references. Reset removes all roots while suspended.",
+const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {
+  "commitmentRoots.lineageRootId->commitmentRoots": "Optional same-table immutable lineage, no ordering can protect self references. Reset removes all roots while suspended.",
   "commitmentRoots.restoredFromRootId->commitmentRoots": "Optional same-table predecessor; all roots are deleted, no new authority is granted by this reference.",
   "commitmentRoots.originReservationId->vehicleReservations": "Historical optional origin. Reservations drain first, so expiry has no source rows to act on before claims/roots drain.",
   "vehicleCommitmentClaims.restoredFromClaimId->vehicleCommitmentClaims": "Optional same-table predecessor lineage; all claims drain before roots.",
@@ -122,8 +123,10 @@ const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {  "commitmentRoots.l
  * ⚠️ OPEN DECISION (SCRUM-546, owner ruling c21566: document only). Surviving
  * references that the reset leaves pointing at deleted reset-scoped rows, or
  * that a reset-scoped table holds to a table the reset does not clear. None of
- * these is endorsed; listing them stops the set growing silently.
+ * these is endorsed; listing them stops the set growing silently. The list is
+ * KNOWN_SURVIVING_REFERENCES in convex/utils/orgResetReferences.ts.
  */
+
 /**
  * SCRUM-1207: pointers from history the reset keeps to rows it deletes (see the header). Optional only,
  * and no money, status or permission decision may read one. Readers, all of which take a missing row:

@@ -391,7 +391,7 @@ export const PURGE_SCANNED_BY_GET: ReadonlySet<string> = new Set(["organizations
 
 /**
  * A reference into a purgeable table from a table the manifest neither scans nor reads by id must be listed here
- * with the reason it is safe, or the census fails. Empty today: after round 1 every table that holds such a
+ * with the reason it is safe, or the census fails. Every other table that holds such a
  * reference is scanned (the schema walk in `scripts/purgeImpactMapCensus.test.ts` proves it, key = `table.path->target`).
  */
 export const PURGE_REFERENCE_COVERAGE: Readonly<Record<string, string>> = {
