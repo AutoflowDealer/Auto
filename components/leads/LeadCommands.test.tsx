@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, afterEach, test, expect, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
+import { toast } from "@/components/ui/sonner";
 import { SocialConversationDialog } from "./SocialConversationDialog";
 
 const fixture = vi.hoisted(() => ({
@@ -15,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   write: vi.fn(),
   read: vi.fn(),
   platform: "instagram",
+  events: null as Record<string, unknown>[] | null,
 }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -35,7 +37,7 @@ vi.mock("convex/react", async () => {
         case "aiDrafts:getDraft":
           return { status: "ready", text: "Hello" };
         case "socialInbox:listEventsForCustomer":
-          return ["dm", "comment"].map((kind) => ({
+          return fixture.events ?? ["dm", "comment"].map((kind) => ({
             _id: kind,
             platform: fixture.platform,
             kind,
@@ -69,6 +71,7 @@ beforeEach(() => {
   fixture.write.mockResolvedValue({ draftId: "draft1" });
   fixture.permissions = new Set(["view:leads", "edit:leads", "approve:requests"]);
   fixture.platform = "instagram";
+  fixture.events = null;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -166,4 +169,50 @@ test("someone who may only look reads the chat and is offered nothing the server
   const asked = fixture.read.mock.calls.map(([name]) => name);
   expect(asked).not.toContain("vehicles:listAll");
   expect(asked).not.toContain("aiDrafts:getAvailability");
+});
+const comment = (id: string, more: Record<string, unknown> = {}) => ({
+  _id: id,
+  platform: "instagram",
+  kind: "comment",
+  text: id,
+  senderDisplayName: id,
+  _creationTime: 1,
+  ...more,
+});
+const dialogNow = () => (
+  <SocialConversationDialog open customerId={customerId} onOpenChange={vi.fn()} />
+);
+test("what was typed while a public reply was on its way stays when the comment turns replied", async () => {
+  let arrived = () => {};
+  fixture.write.mockImplementationOnce(
+    () => new Promise<void>((done) => (arrived = done)),
+  );
+  fixture.events = [comment("A")];
+  const view = render(dialogNow());
+  change(screen.getByPlaceholderText("WriteAReply"), "Thanks");
+  fireEvent.click(screen.getByRole("button", { name: /LeadPublic/ }));
+  change(screen.getByPlaceholderText("WriteAReply"), "And one more thing");
+  fixture.events = [comment("A", { manualRepliedAt: 2, manualReplyText: "Thanks" })];
+  view.rerender(dialogNow());
+  arrived();
+  await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  expect(
+    screen.getByPlaceholderText<HTMLInputElement>("WriteAReply").value,
+  ).toBe("And one more thing");
+});
+test("a reply on its way cannot be sent again by starting another one", () => {
+  fixture.write.mockImplementation(() => new Promise(() => {}));
+  fixture.events = [comment("A"), comment("B")];
+  conversation();
+  const [boxA, boxB] = screen.getAllByPlaceholderText("WriteAReply");
+  const [sendA, sendB] = screen.getAllByRole<HTMLButtonElement>("button", {
+    name: /LeadPublic/,
+  });
+  change(boxA, "To A");
+  fireEvent.click(sendA);
+  change(boxB, "To B");
+  fireEvent.click(sendB);
+  expect(sendA.disabled).toBe(true);
+  fireEvent.click(sendA);
+  expect(fixture.write).toHaveBeenCalledTimes(2);
 });

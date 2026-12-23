@@ -159,14 +159,15 @@ export function SocialConversationDialog({
   const setConversationVehicle = useMutation(api.socialInbox.setConversationVehicle);
 
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [busyEventId, setBusyEventId] = useState<string | null>(null);
+  /** Every reply still on its way: a second one does not free the first. */
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [linkingVehicle, setLinkingVehicle] = useState(false);
 
   const handleReply = async (event: { _id: string; platform: "instagram" | "facebook" }) => {
     if (!activeOrgId || stopped) return;
     const message = (replyDrafts[event._id] ?? "").trim();
     if (!message) return;
-    setBusyEventId(event._id);
+    setBusyIds((prev) => new Set(prev).add(event._id));
     try {
       if (event.platform === "facebook") {
         await replyToFacebookComment({
@@ -187,7 +188,7 @@ export function SocialConversationDialog({
     } catch (error) {
       toast.error(getCodedErrorMessage(error,t)??t("LeadSaveError"));
     } finally {
-      setBusyEventId(null);
+      setBusyIds((prev) => new Set([...prev].filter((id) => id !== event._id)));
     }
   };
 
@@ -346,8 +347,8 @@ export function SocialConversationDialog({
                       </div>
                     )}
 
-                    {/* Inline reply composer — comments only, until a human has replied */}
-                    {!manualReplied && event.kind === "comment" && mayReply && (
+                    {/* Inline reply composer — comments only, until a human has replied; a draft keeps it */}
+                    {(!manualReplied || replyDrafts[event._id]) &&event.kind === "comment" && mayReply && (
                       <div className="flex justify-start">
                         <div className="group/reply w-full flex flex-col items-stretch gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2">
                           {ck && <ReplyDestination platform={event.platform}/>}
@@ -362,7 +363,7 @@ export function SocialConversationDialog({
                             variant="outline"
                             size="sm"
                             aria-label={event.senderDisplayName?undefined:t("WriteAReply")} className={ck && !replyDrafts[event._id] ? "hidden group-focus-within/reply:flex min-h-10 h-auto whitespace-normal" : "min-h-10 h-auto whitespace-normal"}
-                            disabled={Boolean(stopped) || busyEventId === event._id || !(replyDrafts[event._id] ?? "").trim()}
+                            disabled={Boolean(stopped) || busyIds.has(event._id) || !(replyDrafts[event._id] ?? "").trim()}
                             onClick={() => handleReply(event)}
                           >
                             <Send className="h-3.5 w-3.5" />{t(ck?"ChatPublic":"LeadPublic")} · {t("LeadSendTo")} <bdi>{event.senderDisplayName || event.senderHandle || t("Customer")}</bdi>
