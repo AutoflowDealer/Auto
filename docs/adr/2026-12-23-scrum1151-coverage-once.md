@@ -29,6 +29,7 @@ In the `run` phase one invocation runs each test file once.
 - All other files run in unit batches with the unit scope, as before.
 - Each slice still writes two slice maps. The unit map holds the 17 files from all of the slice's processes. The Sonar map holds the files of the Sonar scope from the Sonar processes only.
 - The `merge` phase, the artifact names and layout, the thresholds, the 24 slices and the required checks do not change.
+- Slice 1 still runs the authority suite once more on its own, before the coverage run (`pnpm test:unified-deal-authority` in `test.yml`). That release-critical step is older than this change and stays.
 - The `all` phase (`pnpm test:coverage`, `pnpm test:coverage:sonar`) keeps its two separate local runs.
 
 The 17 paths live in `scripts/ci/coverageInclude.mjs`, which `vitest.config.ts` and the runner both import. There is one list, so the runner cannot drift from the config, and a change to it is a change under `scripts/ci/`, which runs the full suite.

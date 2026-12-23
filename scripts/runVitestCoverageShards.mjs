@@ -467,7 +467,7 @@ async function runBatchPool(batches, total) {
 if (phase !== "merge") {
   const total = modeUnits.filter((unit) => !unit.authority).length;
   const batches = [];
-  // Batches are numbered over the whole plan, so a slice prints the same numbers as a full run.
+  // Batches are numbered over the whole plan, so a number names the same batch in every slice's log.
   let number = 0;
   for (const unit of modeUnits) {
     if (!unit.authority) number += 1;

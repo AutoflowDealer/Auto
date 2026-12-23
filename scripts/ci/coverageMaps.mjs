@@ -248,9 +248,9 @@ function addUnit({ includes, files, unitRecords }, name, { coverage, testFiles, 
   unitRecords.push({ blob: name, testFiles, testFilePaths, coverageFiles: paths.length, sha256: unitStreamHash(stream, testFilePaths) });
 }
 
-/** The single-report form of `writeSliceMaps`: the map holds `mapBlobs` (default: all), and of each the included files. */
-export function writeSliceMap({ mode, mapBlobs = undefined, includes = () => true, ...options }) {
-  return writeSliceMaps({ ...options, reports: [{ mode, mapBlobs: mapBlobs ?? options.expectedBlobs, includes }] })[0];
+/** `writeSliceMaps` for one report that holds every file of every blob. */
+export function writeSliceMap({ mode, ...options }) {
+  return writeSliceMaps({ ...options, reports: [{ mode, mapBlobs: options.expectedBlobs, includes: () => true }] })[0];
 }
 
 // Decodes this slice's blobs, each once and one at a time, and writes per report `{ mode, mapBlobs, includes }` the
