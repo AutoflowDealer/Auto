@@ -112,7 +112,7 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
 
   state.role = "RECEPTION";
   state.values.set("orgLeadSources:listForLeads", [{ _id: "source-a", label: "Synthetic configured channel" }]);
-  for (const name of ["customers:selectorOptions", "vehicles:selectorOptions", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
+  for (const name of ["customers:selectorOptions", "vehicles:selectorOptions", "vehicles:listAll", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
   const addLead = () => {
     mount(<LeadsPage />);
     fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" }));

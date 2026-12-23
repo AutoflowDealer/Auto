@@ -98,6 +98,8 @@ beforeEach(() => {
   state.waiting = { complete: true, leads: [waits("Anas", 1), waits("Omar", 3)] };
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  // jsdom has no CSS.escape; every browser the page supports does.
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
   vi.spyOn(console, "error").mockImplementation(() => {});
   Element.prototype.scrollIntoView = () => {};
 });
@@ -197,6 +199,7 @@ test("several are changed with one write each, and one the server refused keeps 
   for (const name of ["Choose Anas", "Choose Omar"]) fireEvent.click(screen.getByRole("checkbox", { name }));
   press("Will not buy");
   press("Record", dialog());
+  await dialog().findByRole("button", { name: "Record" });
   expect(state.sent).toEqual([]);
   expect(dialog().getByRole("alert").textContent).toBe("Choose a reason.");
 
@@ -204,10 +207,12 @@ test("several are changed with one write each, and one the server refused keeps 
   fireEvent.click(dialog().getByRole("radio", { name: "Stopped replying" }));
   press("Record", dialog());
   await waitFor(() => expect(state.said).toEqual(["1 was not changed. This lead already bought."]));
-  expect(state.sent.map(({ args }) => args)).toEqual([
+  // One write each; which goes first means nothing.
+  expect(state.sent).toHaveLength(2);
+  expect(state.sent.map(({ args }) => args)).toEqual(expect.arrayContaining([
     { orgId: "org1", leadId: "Omar", reason: "STOPPED_REPLYING" },
     { orgId: "org1", leadId: "Anas", reason: "STOPPED_REPLYING" },
-  ]);
+  ]));
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
@@ -215,9 +220,10 @@ test("a row a filter hides is no longer among those to change", () => {
   render(page());
   press("Choose several");
   fireEvent.click(screen.getByRole("checkbox", { name: "Choose Anas" }));
-  expect(screen.getByText("1 person")).toBeTruthy();
+  const chosen = () => screen.queryByText("1 person", { selector: "[role=status]" });
+  expect(chosen()).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Omar" } });
-  expect(screen.queryByText("1 person")).toBeNull();
+  expect(chosen()).toBeNull();
   expect(screen.queryByRole("button", { name: "Will not buy" })).toBeNull();
 });
 

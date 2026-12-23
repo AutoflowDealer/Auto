@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import DashboardPage from "@/app/(dashboard)/[orgId]/dashboard/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
@@ -150,8 +150,10 @@ test("the quiet leads link shows only quiet leads and keeps loading until none c
   state.permissions = ["view:leads"];
   state.pages["leads:list"] = { results: [lead("Fresh Lead", 1), lead("Silent Lead", 30)], status: "CanLoadMore" };
   open(LeadsPage, showroomLinks.quietLeads("org-a"));
-  expect(screen.getAllByText("Silent Lead").length).toBeGreaterThan(0);
-  expect(screen.queryByText("Fresh Lead")).toBeNull();
+  // The panel on top still counts everyone; the list under it is what the link narrows.
+  const list = within(screen.getByRole("region", { name: "Everyone who has not bought yet" }));
+  expect(list.getByText("Silent Lead")).toBeTruthy();
+  expect(list.queryByText("Fresh Lead")).toBeNull();
   expect(state.loadMore).toEqual([100]);
 });
 

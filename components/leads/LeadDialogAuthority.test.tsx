@@ -105,6 +105,7 @@ test("someone new is put on file once, also when the lead has to be tried again"
   show();
   press("Not on file? Write the name");
   press("Add");
+  await screen.findByRole("button", { name: "Add" });
   expect(screen.getAllByRole("alert").length).toBe(3);
   write("First name", "Sara");
   write("Last name", "Ali");
