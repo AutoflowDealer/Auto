@@ -4,12 +4,12 @@
  * matching pass cell.
  */
 import { constants } from "node:buffer";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { evaluate } from "./prSkillEvidence.mjs";
-import { buildRecord, linesOf, redact, run, secretIn } from "./skillRecord.mjs";
+import { buildRecord, linesOf, readRecords, redact, run, secretIn } from "./skillRecord.mjs";
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
@@ -17,7 +17,7 @@ import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, 
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", lines: text.split("\n") }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
 const join = (...parts: string[]) => parts.join("\n");
 const simplified = join(simplifyCall("s1", "2026-12-23T01:00:00.000Z"), agentCall("a1", "m1", "Reuse: no findings."), agentCall("a2", "m1", "Efficiency: no changes needed."));
@@ -276,9 +276,32 @@ describe("the command", () => {
     expect(out.join("\n")).toContain(`- tdd | session ${SESSION} | agent a9 | call c1 |`);
     expect(run(["--verify", "--body", body], io)).toBe(0);
   });
+  test("finds a session whose project folder is a link to another folder", () => {
+    const { io, body } = setup(session());
+    renameSync(path.join(dir, "projects", "any-folder-name"), path.join(dir, "elsewhere"));
+    symlinkSync(path.join(dir, "elsewhere"), path.join(dir, "projects", "any-folder-name"), "junction");
+    expect(run(["--write", body], io)).toBe(0);
+  });
+  test("a session file that is a link to nothing does not hide the subagents' files", () => {
+    const { io, body } = setup(session());
+    const main = path.join(dir, "projects", "any-folder-name", `${SESSION}.jsonl`);
+    rmSync(main);
+    symlinkSync(path.join(dir, "gone"), main, "junction");
+    expect(run(["--write", body], io)).toBe(0);
+  });
+  test("what a session writes during the git lookups does not change its record", () => {
+    const { io, body } = setup(session());
+    const transcript = path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-a9.jsonl");
+    const [started, launched] = skillRun("tdd", "c7").split("\n");
+    const git = (...args: string[]) => {
+      if (args[0] === "cat-file") appendFileSync(transcript, `\n${started}\n${launched}`);
+      return io.git(...args);
+    };
+    expect(run(["--write", body], { ...io, git })).toBe(0);
+  });
   test("reads a transcript that is longer than the longest string Node can hold", () => {
     const { io, body } = setup("");
-    const transcript = path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-a9.jsonl");
+    const transcript = path.join(dir, "projects", "any-folder-name", `${SESSION}.jsonl`);
     const line = `${JSON.stringify({ type: "progress", data: "x".repeat(4_000_000) })}\n`;
     for (let written = 0; written <= constants.MAX_STRING_LENGTH; written += line.length) appendFileSync(transcript, line);
     appendFileSync(transcript, session());

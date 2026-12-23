@@ -92,7 +92,7 @@ export function* linesOf(file) {
 }
 
 /** The records that carry the conversation: user and assistant messages, and queued notifications. */
-function readRecords(lines) {
+export function readRecords(lines) {
   const records = [];
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -233,8 +233,7 @@ function runOf(start, context) {
 }
 
 /** Every qualifying run in one transcript; none when `folder` is given and no tool call names it. */
-function runsIn({ session, agent, lines }, { skillBodies, personalDirs, folder }) {
-  const records = readRecords(lines);
+function runsIn({ session, agent, records }, { skillBodies, personalDirs, folder }) {
   const { calls, starts } = skillStarts(records);
   // The folder as a whole path segment: "auto-x" is not "auto-x-2".
   const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
@@ -274,23 +273,30 @@ export function buildRecord(input) {
   };
 }
 
-/** The session's own file and its subagents' files, found by id in any project folder. */
+/** A transcript's records, or null when there is none here to read. That can only leave runs out of a record, never add one. */
+function recordsAt(file) {
+  try {
+    return readRecords(linesOf(file));
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error.code)) return null;
+    throw error;
+  }
+}
+
+/** The session's own file and its subagents' files, found by id in any project folder and read at once. */
 function findTranscripts(configDir, session) {
   if (!SESSION_ID.test(session)) throw new Refusal(`"${session}" is not a session id.`);
   const projects = path.join(configDir, "projects");
   const found = [];
-  for (const entry of existsSync(projects) ? readdirSync(projects, { withFileTypes: true }) : []) {
-    if (!entry.isDirectory()) continue;
-    const folder = path.join(projects, entry.name);
-    const main = readdirSync(folder).find((name) => name === `${session}.jsonl`);
-    if (main) found.push({ session, agent: "-", lines: linesOf(path.join(folder, main)) });
-    const agents = path.join(folder, session, "subagents");
+  for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
+    found.push({ session, agent: "-", records: recordsAt(path.join(projects, folder, `${session}.jsonl`)) });
+    const agents = path.join(projects, folder, session, "subagents");
     for (const name of existsSync(agents) ? readdirSync(agents, { recursive: true }) : []) {
       const agent = path.basename(name).match(/^agent-([\w-]+)\.jsonl$/)?.[1];
-      if (agent) found.push({ session, agent, lines: linesOf(path.join(agents, name)) });
+      if (agent) found.push({ session, agent, records: recordsAt(path.join(agents, name)) });
     }
   }
-  return found;
+  return found.filter((transcript) => transcript.records);
 }
 
 const withoutFrontmatter = (text) => text.replaceAll("\r", "").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
