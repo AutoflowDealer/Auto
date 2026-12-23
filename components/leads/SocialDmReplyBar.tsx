@@ -29,6 +29,8 @@ export interface SocialDmReplyBarProps {
   platform: Platform | null;
   /** Lead-edit permission. Without it the AI availability query is never subscribed to. */
   canEditLeads: boolean;
+  /** Nothing may be sent from here any more; what was typed stays in the box to be copied. */
+  stopped?: boolean;
 }
 
 /** The box holds text inserted from this draft (possibly edited since). */
@@ -68,6 +70,7 @@ export function SocialDmReplyBar({
   recipient,
   compact = false,
   inbox = false,
+  stopped = false,
 }: Readonly<SocialDmReplyBarProps>) {
   const { t, locale } = useLanguage();
   const labelId = useId();
@@ -81,6 +84,8 @@ export function SocialDmReplyBar({
 
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  // State shows the sending; only a ref is already set when a second Enter comes before React renders.
+  const onItsWay = useRef(false);
   const aiDraft = useAiDraft({
     inbox,
     orgId,
@@ -93,8 +98,9 @@ export function SocialDmReplyBar({
   });
   const { aiEnabled, boxIsFree, pending, note, originDraftId } = aiDraft;
   async function handleSend() {
-    if (!platform) return;
+    if (!platform || stopped || onItsWay.current) return;
     if (!text.trim()) return;
+    onItsWay.current = true;
     const args = {
       orgId,
       customerId,
@@ -109,11 +115,13 @@ export function SocialDmReplyBar({
         await sendInstagramDirectMessage(args);
       }
       aiDraft.forgetDraft();
-      setText("");
+      // Only the sent message leaves the box: what was typed meanwhile is the next one.
+      setText((now) => (now === args.message ? "" : now));
       toast.success(t("MessageSentSuccess"));
     } catch (error) {
       toast.error(getCodedErrorMessage(error, t) ?? t("LeadSaveError"));
     } finally {
+      onItsWay.current = false;
       setSending(false);
     }
   }
@@ -171,7 +179,7 @@ export function SocialDmReplyBar({
               ? "h-11 gap-1.5 rounded-full border px-4 text-sm font-bold"
               : "h-9 gap-1 rounded-xl bg-indigo-500/10 px-3 text-xs text-indigo-700 dark:text-indigo-200"
           }
-          disabled={pending || sending || !boxIsFree}
+          disabled={pending || sending || stopped || !boxIsFree}
           aria-busy={pending}
           title={!boxIsFree ? t("SocialAiDraftClearToSuggest") : undefined}
           onClick={() => {
@@ -285,7 +293,7 @@ export function SocialDmReplyBar({
                 : "min-h-10 h-auto max-w-full whitespace-normal rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
             }
             aria-label={recipient ? undefined : t("SendMessage")}
-            disabled={sending || !text.trim()}
+            disabled={sending || stopped || !text.trim()}
             onClick={() => void handleSend()}
           >
             {sending ? (
