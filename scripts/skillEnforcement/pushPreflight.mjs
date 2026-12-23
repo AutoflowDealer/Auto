@@ -13,9 +13,10 @@ const SENDS_NOTHING = new Set(["-n", "--dry-run", "-h", "--help"]);
 
 // A word the shell passes on as written (https://www.gnu.org/software/bash/manual/html_node/Quoting.html), a redirection with
 // its target, any number of both, and the one accepted command: `[cd <path> &&] git [-C <path>] [-c <key=value>] push ...`.
-const WORD = String.raw`(?:"(?:\\[^"$\x60\\\n]|[^"$\x60\\\n])*"|'[^'\n]*'|[^\s"'$\x60#;&|()<>\\*?])+`;
-const REDIRECT = String.raw`(?:&>>?|\d*(?:>>|>\||>&|<&|>|<))[ \t]*${WORD}`;
-const REST = String.raw`(?:[ \t]*${REDIRECT}|[ \t]+${WORD})*`;
+const WORD = String.raw`(?:"(?:\\[^"$\x60\\\n]|[^"$\x60\\\n])*"|'[^'\n]*'|[^\s"'$\x60#;&|()<>\\*?[])+`;
+// Digits are a file descriptor only as a whole word before `<` or `>`. One reading each keeps the match from backtracking.
+const REDIRECT = String.raw`(?:&>>?|(?:(?<=[ \t])\d+)?(?:>>|>\||>&|<&|>|<))[ \t]*${WORD}`;
+const REST = String.raw`(?:[ \t]*${REDIRECT}|[ \t]+(?!\d+[<>])${WORD})*`;
 const PLAIN_PUSH = new RegExp(
   String.raw`^(?:cd[ \t]+(${WORD})[ \t]*&&[ \t]*)?git((?:[ \t]+-[Cc][ \t]+${WORD})*)[ \t]+push(${REST})(?:[ \t]*\|[ \t]*(?:tail|head|grep)${REST})?$`,
 );
@@ -30,8 +31,10 @@ function plainPush(command) {
   if (/(?:^|\s)~|\{[^\s}]*(?:,|\.\.)/.test(text.replace(/"[^"]*"|'[^']*'/g, "_"))) return null;
   const found = PLAIN_PUSH.exec(text);
   if (!found) return null;
-  const options = words(found[2]);
-  const dirs = [...words(found[1]), ...options.filter((_word, i) => i % 2 && options[i - 1] === "-C")];
+  const [cd, options] = [words(found[1]), words(found[2])];
+  // With CDPATH set, Bash may enter another checkout for a relative `cd` target not starting with `.` or `..`.
+  if (process.env.CDPATH && cd.some((d) => !path.isAbsolute(fromShell(d)) && !/^\.\.?(\/|$)/.test(d))) return null;
+  const dirs = [...cd, ...options.filter((_word, i) => i % 2 && options[i - 1] === "-C")];
   return { dirs, args: words(found[3]) };
 }
 

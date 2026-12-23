@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { classifyPaths } from "./policy.mjs";
 import { pushPreflightProblem } from "./pushPreflight.mjs";
@@ -272,6 +273,8 @@ describe("refused without a record: every form a review got through or tried", (
     "git commit -am x && git push",
     'git -C "$REPO" push',
     "cd . && git status && git push",
+    // A glob: beside `repo1`, the shell passes `repo1` for `repo[1]`.
+    "git -C repo[1] push",
   ])("a passing record does not help, and the refusal says what to do: %j", (command) => {
     const dir = repo();
     record(dir);
@@ -295,11 +298,44 @@ describe("allowed forms: judged by the record", () => {
     ["a credential helper", () => "git -c credential.helper='!gh auth git-credential' push origin HEAD"],
     ["a line continuation", () => "git push \\\n  origin HEAD"],
     ["an upstream ref", () => "git push origin @{u}"],
+    ["a quoted bracket", (d) => (mkdirSync(path.join(d, "a[1]"), { recursive: true }), 'git -C "a[1]" push')],
+    ["digits at the end of a word", () => "git push origin a2>x"],
+    ["a descriptor after a ref", () => "git push origin HEAD 2>x"],
   ])("%s", (_name, command) => {
     const dir = repo();
     expect(needsPreflight(dir, command(dir)), "without a record").toBe(true);
     record(dir);
     expect(needsPreflight(dir, command(dir)), "with a record").toBe(false);
+  });
+});
+
+describe("CDPATH can take a relative cd into another checkout", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("such a cd is not plain; one that starts with . or / is", () => {
+    const dir = repo();
+    record(dir);
+    mkdirSync(path.join(dir, "lib"), { recursive: true });
+    vi.stubEnv("CDPATH", "");
+    expect(reason(dir, "cd lib && git push")).toBe("");
+    vi.stubEnv("CDPATH", tmpdir());
+    expect(reason(dir, "cd lib && git push")).toMatch(OWN_COMMAND);
+    // Bash searches CDPATH for `.name` too; only `.` and `..` skip it.
+    expect(reason(dir, "cd .lib && git push")).toMatch(OWN_COMMAND);
+    expect(reason(dir, "cd ./lib && git push")).toBe("");
+    expect(reason(dir, `cd "${shellPath(dir)}" && git push`)).not.toMatch(OWN_COMMAND);
+  });
+});
+
+describe("many redirections", () => {
+  // Backtracking that grows with each redirection would never finish; the limit is far above what a loaded machine needs.
+  test.each<[string, string, RegExp]>([
+    ["a plain push", "", /^null$/],
+    ["a command that is not one", "; true", OWN_COMMAND],
+  ])("60 of them are read at once: %s", (_name, tail, expected) => {
+    const command = `git push --dry-run${" 2>&1".repeat(60)}${tail}`;
+    const run = () => String(pushPreflightProblem(command, [{ step: "push", unknown: false }], tmpdir(), null));
+    expect(runInNewContext("run()", { run }, { timeout: 30_000 })).toMatch(expected);
   });
 });
 
