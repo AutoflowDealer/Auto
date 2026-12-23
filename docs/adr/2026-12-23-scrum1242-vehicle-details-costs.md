@@ -18,6 +18,12 @@ that every public function checks access itself.
 
 The system owner reads all of them. Calling `getRelations` still needs `view:vehicles`.
 
+Each figure follows the screen that owns it, and no reader of that screen loses it here. Completing a work order records
+an expense for the same total and links the two. A role with `view:cost_price` and without `view:expenses` therefore
+sees that total as the work order's cost, exactly as `workOrders.list` already gives it, link included. The expense row
+still omits its amount. Whether a repair cost should also need `view:expenses` is a rule for the work order screen and
+is not changed here.
+
 `EXPENSE_READ_TIER`, `WORK_ORDER_READ_TIER` and `WORK_ORDER_TASK_READ_TIER` are allowlists over the stored rows, so a new field on an expense, a work order or a work order task is a type error until it is classified.
 
 ## Roles
@@ -25,11 +31,12 @@ The system owner reads all of them. Calling `getRelations` still needs `view:veh
 | Role | Expense amounts | Work order costs |
 |---|---|---|
 | System owner | yes | yes |
-| Default ADMIN, MANAGER, ACCOUNTANT, SENIOR_ACCOUNTANT | yes | yes |
+| Default MANAGER, ACCOUNTANT, SENIOR_ACCOUNTANT | yes | yes |
 | Custom role with `view:cost_price`, without `view:expenses` | no | yes |
 | Custom role without `view:cost_price` | no | no |
 | Default SALES, RECEPTION | no | no |
-| Member of another organization | refused | refused |
+| Member of another organization, asking for this one | refused | refused |
+| Member of another organization, asking for their own with this car's id | no rows | no rows |
 
 A stored role keeps the permissions it was saved with; the table rows for default roles describe the shipped templates.
 
