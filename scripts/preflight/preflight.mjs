@@ -277,8 +277,9 @@ function proveRedStep({ deps, root, cls, options, mergeBase, node }) {
   const lines = (r.stdout ?? "").trim().split(/\r?\n/);
   const summary = lines.at(-1);
   if (!summary) return { id, status: "FAIL", detail: "no report was printed", fix: [`node ${args.join(" ")}`] };
-  if (/^(?:nothing to check:|checked 0 hunk\(s\))/.test(summary)) return notApplicable(id, summary);
-  return { id, status: "PASS", detail: summary, fix: [], warnings: lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l)) };
+  const warnings = lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l));
+  if (/^(?:nothing to check:|checked 0 hunk\(s\))/.test(summary)) return { ...notApplicable(id, summary), warnings };
+  return { id, status: "PASS", detail: summary, fix: [], warnings };
 }
 
 const STEPS = [

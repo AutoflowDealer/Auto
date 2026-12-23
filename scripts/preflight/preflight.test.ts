@@ -242,8 +242,8 @@ describe("runPreflight", () => {
     expect((await step("")).status).toBe("FAIL");
     const nothing = "nothing to check: 1 changed test file(s), 0 changed hunk(s)";
     expect(await step(nothing)).toMatchObject({ status: "NOT APPLICABLE", detail: nothing });
-    const noneRan = "checked 0 hunk(s), 0 without proof; 2 not run (listed above)";
-    expect(await step(noneRan)).toMatchObject({ status: "NOT APPLICABLE", detail: noneRan });
+    const [skipped, noneRan] = ["not loaded: convex/deals.ts:2 (does not compile)", "checked 0 hunk(s), 0 without proof; 1 not run (listed above)"];
+    expect(await step(`${skipped}\n${noneRan}`)).toMatchObject({ status: "NOT APPLICABLE", detail: noneRan, warnings: [skipped] });
   });
 
   it("--tests with no changed test file is NOT APPLICABLE with the reason", async () => {

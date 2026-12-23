@@ -96,8 +96,7 @@ describe("proveRed", () => {
   it("never lets a run update snapshots or write a results cache into the worktree", () => {
     const { args, env } = vitestCommand("/r", ["a.test.ts"], "/s/0.json", { ...process.env, UPDATE_SNAPSHOT: "all" });
     expect(env.UPDATE_SNAPSHOT).toBe("none");
-    expect(args).toContain("--no-cache");
-  });
+    expect(args).toContain("--no-cache");  });
 
   it("counts a red run as proof only when a test failed", async () => {
     const root = tempRoot({ "a.ts": "start();\nconst limit = 2;\nend();\n", "failed.json": '{"numFailedTests":1}', "broke.json": '{"numFailedTests":0}' });
@@ -112,14 +111,15 @@ describe("proveRed", () => {
   it("kills the command's processes when the run is interrupted", async () => {
     const root = tempRoot({});
     const pidFile = path.join(root, "pid");
-    const loop = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)},String(process.pid));for(;;){}`;
+    // Idle past the 8 s limit, but with its own end in case nothing kills it.
+    const idle = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setTimeout(()=>{},30000)`;
     const script = path.join(root, "interrupted.mjs");
     const moduleUrl = pathToFileURL(path.resolve("scripts/preflight/proveRed.mjs")).href;
     fs.writeFileSync(script, [
       `import fs from "node:fs";`,
       `import { runLimited } from ${JSON.stringify(moduleUrl)};`,
       `setInterval(() => { if (fs.existsSync(${JSON.stringify(pidFile)})) process.emit("SIGINT", "SIGINT"); }, 200);`,
-      `console.log(await runLimited(process.execPath, ["-e", ${JSON.stringify(loop)}], {}, 8000));`,
+      `console.log(await runLimited(process.execPath, ["-e", ${JSON.stringify(idle)}], {}, 8000));`,
       `process.exit(0);`,
     ].join("\n"));
     let output: string;

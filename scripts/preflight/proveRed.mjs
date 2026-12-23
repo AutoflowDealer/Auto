@@ -146,7 +146,7 @@ const reportOf = (overlayPath) => `${overlayPath}.report.json`;
 export function vitestCommand(root, tests, overlayPath, inherited = process.env) {
   const report = overlayPath ? ["--reporter=json", `--outputFile=${reportOf(overlayPath)}`] : [];
   return {
-    args: ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", "--bail=1", "--no-cache", ...report, ...tests.map((t) => `./${t}`)],
+    args: ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", "--bail=1", "--no-cache",...report, ...tests.map((t) => `./${t}`)],
     env: { ...inherited, PROVE_RED_OVERLAY: overlayPath ?? "", UPDATE_SNAPSHOT: "none" },
   };
 }
