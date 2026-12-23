@@ -17,7 +17,7 @@ was marked as read or delivered too.
 1. A member's list and unread count are built from that member's conversations, whatever other people's conversations do.
 2. A number that could be short is not called exact.
 3. A mark made with a seen message does not cover a later message, and a mark never moves back. Two messages sent in the same
-   millisecond are the exception for the unread badge: seeing the first can clear it for both. The receipts stay correct.
+   millisecond are the exception for the unread badge: seeing the first can clear it for both.
 
 ## Who may see what
 
@@ -42,10 +42,10 @@ Tests, in `convex/directMessagesList.test.ts`:
   and nothing takes a person out of a conversation, so no new index and no backfill are needed. A feature that takes a person
   out must delete that row too. A row counts only if its conversation lists the person and belongs to the dealership asked
   for (test: "newest activity comes first, other dealerships and rows without membership stay out").
-- At most 300 rows are read, across the member's dealerships. Reading also stops near the transaction read limit. In both
+- At most 300 rows are used, across the member's dealerships. Going through them also stops near the transaction read limit. In both
   cases the dealership's newest 100 conversations are read as well, so a chat with recent activity is still first among those
-  read, `unreadIsExact` is
-  false and the count is a lower bound. Tests: "past the read limit the count is not called exact and the newest activity is
+  read, `hasMore` is true, `unreadIsExact` is false and the count is a lower bound. `hasMore` can therefore stay true at a
+  `limit` of 300, where asking for more shows nothing new, so the page stops there. Tests: "past the read limit the count is not called exact and the newest activity is
   still first"; "with no read headroom left the list is not called complete and still has the newest chats".
 - `listConversations` (up to 100) and `getUnreadCount` keep their arguments and shapes, so neither says when the count is a
   lower bound. `listMyConversations` adds the number to show (`limit`, 50 by default, at most 300), `hasMore`, `unreadCount`

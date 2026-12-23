@@ -182,7 +182,10 @@ describe("chat list by membership", () => {
     await t.run((ctx) => ctx.db.insert("users", { clerkId: "eve", email: "eve@test.com" }));
     const asEve = t.withIdentity({ subject: "eve", clerkId: "eve" });
 
-    await expect(asEve.query(api.directMessages.listMyConversations, { orgId: org.orgId })).rejects.toThrow();
+    const { listMyConversations, listConversations, getUnreadCount } = api.directMessages;
+    for (const list of [listMyConversations, listConversations, getUnreadCount]) {
+      await expect(asEve.query(list, { orgId: org.orgId })).rejects.toThrow();
+    }
   });
 });
 
