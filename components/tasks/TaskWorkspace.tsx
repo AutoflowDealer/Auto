@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { usePaginatedQuery } from "convex/react";
 import { ChevronDown } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -29,11 +29,19 @@ export type BoardProps = Readonly<{
   scope: Scope;
   onScope: (scope: Scope) => void;
   context: Omit<RowContext, "named" | "said">;
-  /** The words and the dealership's clock, once the server has said which one it is and when today started there. */
+  /** The words and the dealership's clock: the one this board's read said, or else one known from elsewhere. */
   say: (timeZone: string | null, dayStart?: number) => Said;
+  /** Keeps a clock a read said, for when the other board's read fails. */
+  onTimeZone: (timeZone: string) => void;
   /** The open dialog, on the same clock as the page it was opened from. */
   dialogs: (said: Said) => ReactNode;
 }>;
+
+function useKeptTimeZone(timeZone: string | null, onTimeZone: BoardProps["onTimeZone"]) {
+  useEffect(() => {
+    if (timeZone) onTimeZone(timeZone);
+  }, [timeZone, onTimeZone]);
+}
 
 function ScopeSwitch({ scope, onScope, t }: Pick<BoardProps, "scope" | "onScope"> & Pick<Said, "t">) {
   return (
@@ -130,17 +138,16 @@ function Week({ due: { days, timeZone }, said }: { due: DueSummary; said: Said }
 }
 
 /** What is needed now, whose turn it is, and the one task to start with. */
-function Status({ due, first, allRead, scope, onScope, context }: {
+function Status({ due, first, scope, onScope, context }: {
   due: DueSummary;
   first: Task | undefined;
-  allRead: boolean;
   scope: Scope;
   onScope: (scope: Scope) => void;
   context: RowContext;
 }) {
   const { said, access, open, orgId } = context;
   const { t } = said;
-  const { turn, calm, none, sentence, values } = headline(said, scope, due, first, allRead);
+  const { turn, calm, none, sentence, values } = headline(said, scope, due, first);
   const facts = first && [first.customerName, first.vehicleName, first.description].filter(Boolean);
   return (
     <StatusPanel id="work-status" turn={turn} calm={calm} sentence={sentence} values={values}>
@@ -311,9 +318,10 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
 }
 
 /** Open tasks: what is needed now, then every one of them by day. */
-export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dialogs }: BoardProps) {
+export function OpenTasks({ orgId, me, scope, onScope, context: given, say, onTimeZone, dialogs }: BoardProps) {
   const assignedTo = scope === "mine" ? me : undefined;
   const { read: due, timeZone } = useDueSummary({ orgId, assignedTo });
+  useKeptTimeZone(timeZone, onTimeZone);
   const { results, status, loadMore } = usePaginatedQuery(
     api.tasks.list,
     { orgId, assignedTo, status: "PENDING", byDue: true },
@@ -334,7 +342,7 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dial
         note={t(scope === "mine" ? "WorkIntroMine" : "WorkIntroTeam")}
         action={
           given.access.create &&
-          timeZone && (
+          said.timeZone && (
             <button
               type="button"
               aria-haspopup="dialog"
@@ -352,9 +360,15 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dial
         <BoardSkeleton label={t("WorkLoading")} />
       ) : (
         <>
-          {known && (
-            <Status due={known} first={first} allRead={allRead} scope={scope} onScope={onScope} context={context} />
-          )}
+          {/* That a day is free is said once a row or the end of the list bears the counts out. */}
+          {known &&
+            (first || allRead || waiting ? (
+              <Status due={known} first={first} scope={scope} onScope={onScope} context={context} />
+            ) : (
+              <StatusPanel id="work-status" sentence={t("WorkHeadUnread")}>
+                <p className="text-muted-foreground">{t("WorkUnreadNote")}</p>
+              </StatusPanel>
+            ))}
           {due.state === "refreshing" && (
             <StatusPanel id="work-status" sentence={t("WorkHeadRefreshing")}>
               {first && <p className="text-muted-foreground">{t("WorkUnknownNote")}</p>}
@@ -392,8 +406,9 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dial
 }
 
 /** Tasks finished or dropped lately, each with its day, and the way to put one back. */
-export function FinishedTasks({ orgId, me, scope, onScope, context: given, say, dialogs }: BoardProps) {
+export function FinishedTasks({ orgId, me, scope, onScope, context: given, say, onTimeZone, dialogs }: BoardProps) {
   const { read, timeZone } = useFinishedTasks({ orgId, assignedTo: scope === "mine" ? me : undefined });
+  useKeptTimeZone(timeZone, onTimeZone);
   const said = say(timeZone);
   const { t } = said;
   const context: RowContext = { ...given, said, named: scope === "team" };

@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   undo: null as null | (() => void),
   locale: "en" as "en" | "ar",
   paging: "Exhausted",
+  loadMore: () => {},
 }));
 
 vi.mock("convex/react", async () => {
@@ -42,7 +43,7 @@ vi.mock("convex/react", async () => {
       Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => [key, read(query, args)])),
     usePaginatedQuery: (ref: never, args: never) => {
       const rows = orThrow(read(ref, args)) as unknown[] | undefined;
-      return { results: rows ?? [], status: rows ? state.paging : "LoadingFirstPage", loadMore: () => {} };
+      return { results: rows ?? [], status: rows ? state.paging : "LoadingFirstPage", loadMore: () => state.loadMore() };
     },
     useMutation: (ref: never) => async (args: Record<string, unknown>) => {
       const name = getFunctionName(ref);
@@ -340,13 +341,55 @@ test("when the row that opened a dialog is gone, the focus goes to the page's he
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
 });
 
-test("counts that could not be read are said, and the tasks still show without days", () => {
+/** The page's controls that need the dealership's clock. */
+function clockControls() {
+  const seen = ["New task", "Print the list"].filter((name) => screen.queryByRole("button", { name }));
+  press(/^Task noon/);
+  if (screen.queryByRole("button", { name: "Change the time" })) seen.push("Change the time");
+  press("Done: Task noon");
+  if (screen.queryByText("Follow up again?")) seen.push("Follow-up");
+  press("Go back", screen.getByRole("dialog"));
+  return seen;
+}
+const ALL_CONTROLS = ["New task", "Print the list", "Change the time", "Follow-up"];
+
+test("when only the counts failed, the dealership's settings give the clock and every action stays", async () => {
   state.answers["tasks:dueSummary"] = new Error("too slow");
+  state.answers["orgSettings:get"] = { timezone: "America/New_York" };
+  render(<TasksPage />);
+  expect(screen.getByRole("heading", { name: "We could not tell what is late and what is due today." })).toBeTruthy();
+  expect(row("Task noon").textContent).toContain("04:00");
+  expect(clockControls()).toEqual(ALL_CONTROLS);
+
+  press("New task");
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("What has to be done?"), { target: { value: "Call" } });
+  fireEvent.change(within(dialog).getByLabelText("Which day?"), { target: { value: "2026-12-24" } });
+  fireEvent.change(within(dialog).getByLabelText("What time?"), { target: { value: "10:00" } });
+  press("Add the task", dialog);
+  await waitFor(() => expect(state.sent).toHaveLength(1));
+  expect(state.sent[0].args.dueDate).toBe(Date.UTC(2026, 11, 24, 15));
+});
+
+test("when only the counts failed, the clock the finished list said is used by someone who cannot see the settings", () => {
+  state.answers["tasks:dueSummary"] = new Error("too slow");
+  state.answers["orgSettings:get"] = null;
+  state.answers["tasks:finished"] = finishedOnes;
+  state.view = "done";
+  const page = render(<TasksPage />);
+  state.view = null;
+  page.rerender(<TasksPage />);
+  expect(clockControls()).toEqual(ALL_CONTROLS);
+});
+
+test("when nothing said the dealership's clock, no time is shown or asked for", () => {
+  state.answers["tasks:dueSummary"] = new Error("too slow");
+  state.answers["orgSettings:get"] = null;
   render(<TasksPage />);
   expect(screen.getByRole("heading", { name: "We could not tell what is late and what is due today." })).toBeTruthy();
   expect(screen.getByText("Task noon")).toBeTruthy();
   expect(screen.queryByRole("region", { name: /^Today/ })).toBeNull();
-  // The dealership's clock comes with the counts, so nothing says a time or asks for one without it.
+  // The browser's own clock is never taken for the dealership's.
   expect(row("Task noon").textContent).not.toMatch(/\d\d:\d\d/);
   expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
   press(/^Task noon/);
@@ -373,10 +416,18 @@ test("no open tasks is said only when every page was read and the counts agree",
   state.answers["tasks:dueSummary"] = summary(0, []);
   state.paging = "CanLoadMore";
   const unread = render(<TasksPage />);
-  expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "You have nothing today." })).toBeTruthy();
-  expect(screen.queryByText(none)).toBeNull();
+  expect(screen.getByRole("heading", { name: "There is more of the list to load." })).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/You have|Nothing is needed|Free/);
+  state.loadMore = () => {
+    state.answers["tasks:list"] = [tomorrow];
+    state.answers["tasks:dueSummary"] = summary(0, [0, 1]);
+  };
+  press("Show more");
+  unread.rerender(<TasksPage />);
+  expect(screen.getByText("Task tomorrow")).toBeTruthy();
   unread.unmount();
+  state.loadMore = () => {};
+  state.answers["tasks:list"] = [];
 
   state.paging = "Exhausted";
   state.answers["tasks:dueSummary"] = summary(0, [], TODAY, 3);

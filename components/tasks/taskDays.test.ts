@@ -23,8 +23,8 @@ const said = (locale: "ar" | "en"): Said => ({
   timeZone: AMMAN,
   today: at("2026-12-22"),
 });
-const say = (locale: "ar" | "en", scope: Scope, due: DueSummary, first?: Task, allRead = true) => {
-  const { turn, calm, sentence, values } = headline(said(locale), scope, due, first, allRead);
+const say = (locale: "ar" | "en", scope: Scope, due: DueSummary, first?: Task) => {
+  const { turn, calm, sentence, values } = headline(said(locale), scope, due, first);
   return { turn: turn.replace(/[\u2068\u2069]/g, ""), calm, text: sentence.replace(/\{(\w+)\}/g, (_, key: string) => values[key]) };
 };
 
@@ -96,7 +96,6 @@ test("nothing today says when the next one is, and nothing at all says so", () =
     "The team has nothing today. The next task is [on 5 January 2027].",
   );
   expect(say("en", "mine", summary({})).text).toBe("You have no open tasks.");
-  expect(say("ar", "team", summary({}), undefined, false).text).toBe("ما على الفريق شي اليوم.");
   expect(say("ar", "mine", summary({ later: 2 })).text).toBe("ما عندك شي اليوم. عندك [مهمتين] بعد السبع أيام الجاية.");
 });
 
