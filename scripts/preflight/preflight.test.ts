@@ -393,7 +393,7 @@ describe("typecheck runs the installed TypeScript with node, with package.json's
     expect(h.calls.find((c) => c.id === "typecheck-root")?.args).toEqual([HEAP, TSC, "-p", "tsconfig.app.json", "--noEmit"]);
   });
 
-  it.each(["tsc --noEmit && node x.js", "next build", "vue-tsc --noEmit", 'tsc -p "a b.json"', "tsc --noEmit | cat", ""])(
+  it.each(["tsc --noEmit && node x.js", "next build", "vue-tsc --noEmit", 'tsc -p "a b.json"', "tsc --noEmit | cat", "tsc --noEmit\u00a0--version", ""])(
     "FAILS, never skips, a script that is not one plain tsc command (%j), and still runs the other two", async (command) => {
       const h = await run({ changed: [["M", "lib/a.ts"]], readText: withScripts({ typecheck: command }) });
       const r = byId(h, "typecheck");

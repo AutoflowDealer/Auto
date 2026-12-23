@@ -32,6 +32,9 @@ export function pinnedFilesIn(source, table, sourcePath) {
   const entries = (body.match(/\{/g) ?? []).length;
   if (pinned.length === 0) throw new Error(`${table} in ${sourcePath} lists no files`);
   if (pinned.length !== entries) throw new Error(`${table} in ${sourcePath} has ${entries} entries but ${pinned.length} parsable files`);
+  // An entry that is not written in place (a name, a spread) cannot be read here, so it must not be dropped.
+  const other = body.replaceAll(/\{[^{}]*\}/g, "").replaceAll(/\/\/.*|\/\*[\s\S]*?\*\//g, "").replaceAll(/[\s,]/g, "");
+  if (other !== "") throw new Error(`${table} in ${sourcePath} has an entry that is not written in place: ${other.slice(0, 60)}`);
   return pinned;
 }
 
