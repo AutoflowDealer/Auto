@@ -481,10 +481,11 @@ export async function runGuardrails({ cwd, env = process.env, base, log = () => 
   return { baseRef, baseCommit, bootstrap, errors, notices, advisories: ratchets.advisories, ratchets: ratchets.totals, countPins: countPins.totals, measured };
 }
 
-export async function writeBaseline(cwd, sourceRef, baseRef) {
+/** Reads the same base commit as the check, so a branch behind the target writes a baseline it accepts. */
+export async function writeBaseline(cwd, sourceRef, base) {
   const sourceCommit = resolveCommit(cwd, sourceRef);
   const config = parseConfig(readFileSync(path.join(cwd, CONFIG_PATH), "utf8"), CONFIG_PATH);
-  const baseCommit = resolveCommit(cwd, baseRef);
+  const { ref: baseRef, commit: baseCommit } = resolveTrustedBase(cwd, process.env, base);
   const tBaseline = readAtCommit(cwd, baseCommit, BASELINE_PATH);
   const trusted = tBaseline === null ? null : parseBaseline(tBaseline, `target ${BASELINE_PATH}`);
   // The checker's options: always the target's (see runGuardrails).
@@ -505,12 +506,7 @@ async function main() {
   const cwd = gitText(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
   const base = argValue(args, "--base");
   if (args.includes("--write-baseline")) {
-    // The same commit the check reads, so a branch behind the target writes a baseline it accepts.
-    const baseline = await writeBaseline(
-      cwd,
-      argValue(args, "--source") ?? "HEAD",
-      resolveTrustedBase(cwd, process.env, base).commit,
-    );
+    const baseline = await writeBaseline(cwd, argValue(args, "--source") ?? "HEAD", base);
     console.log(
       `wrote ${BASELINE_PATH}: ${Object.keys(baseline.sizeCeilings).length} size ceilings, ` +
         `${baseline.importGrandfather.length} grandfathered imports @ ${baseline.sourceCommit}`,
