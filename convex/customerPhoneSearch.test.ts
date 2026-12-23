@@ -51,6 +51,21 @@ describe("what the search found before still comes first", () => {
     }
   });
 
+  test("a match already found does not spend the last place on itself", async () => {
+    const s = await seed();
+    const second = await s.t.run(async (ctx) => {
+      const base = { orgId: s.orgId, firstName: "A", lastName: "K" };
+      const typed = "0791112233";
+      await ctx.db.insert("customers", { ...base, phone: "00962791112233", nationalId: typed });
+      const other = await ctx.db.insert("customers", { ...base, phone: "00962791112233" });
+      for (let i = 0; i < 48; i++) await ctx.db.insert("customers", { ...base, nationalId: typed });
+      return other;
+    });
+    const found = await s.alice.query(api.customers.search, { orgId: s.orgId, search: "0791112233" });
+    expect(found.map((c) => c._id)).toContain(second);
+    expect(found).toHaveLength(50); // guardrail-4-fixture: the picker's cap, filled by the fixture
+  });
+
   test("the extra spellings never push out an exact match at the cap", async () => {
     const s = await seed();
     const extra = await s.t.run(async (ctx) => {
@@ -61,8 +76,8 @@ describe("what the search found before still comes first", () => {
       return other;
     });
     const found = await s.alice.query(api.customers.search, { orgId: s.orgId, search: "0791112233" });
-    expect(found).toHaveLength(50);
-    expect(found.map((c) => c._id)).not.toContain(extra);
+    expect(found).toHaveLength(50); // guardrail-4-fixture: the picker's cap, filled by the fixture
+expect(found.map((c) => c._id)).not.toContain(extra);
   });
 });
 

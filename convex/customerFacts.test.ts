@@ -78,7 +78,8 @@ describe("what a customer owes", () => {
     let owed = 0;
     for (const [i, id] of people.entries()) {
       for (const status of ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED", "PAID", "CANCELLED", "REFUNDED"] as const) {
-        await s.debt(id, { status, outstandingAmount: 10 * (i + 1) + 0.125 });
+        // A refunded row that still holds money makes the figure incomplete: customerFactsAuthority.test.ts.
+        await s.debt(id, { status, outstandingAmount: status === "REFUNDED" ? 0 : 10 * (i + 1) + 0.125 });
       }
       const [row] = (await s.list([id])).rows;
       expect(row.owed).toMatchObject({ count: 4, complete: true });
@@ -154,8 +155,7 @@ describe("a customer's deals", () => {
     const page = await s.one(id);
     expect(page.deals!.complete).toBe(true);
     expect(page.deals!.rows.filter((row) => row.open).map((row) => row.id).sort()).toEqual([applicationId, cash].sort());
-    expect(page.deals!.rows).toHaveLength(5);
-  });
+    expect(page.deals!.rows).toHaveLength(5);  });
 
   test("is absent without view:sales", async () => {
     const s = await seed();
@@ -193,10 +193,8 @@ describe("the doors", () => {
 
   test("count the live customers for the top of the list", async () => {
     const s = await seed();
-    expect((await s.totals()).customers).toBe(0);
-    for (const phone of ["0791000001", "0791000002"]) {
+    expect((await s.totals()).customers).toBe(0);    for (const phone of ["0791000001", "0791000002"]) {
       await s.as("alice").mutation(api.customers.create, { orgId: s.a.orgId, firstName: "A", lastName: "K", phone });
     }
-    expect((await s.totals()).customers).toBe(2);
-  });
+    expect((await s.totals()).customers).toBe(2);  });
 });

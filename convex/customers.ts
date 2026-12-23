@@ -13,7 +13,7 @@ import { checkTenantWriteLimit } from "./rateLimit";
 import { validateInput } from "./utils/validation";
 import { CreateCustomerSchema, UpdateCustomerSchema } from "./validations/customers";
 import { normalizePhone, namesSimilar } from "./utils/dedup";
-import { phoneForms } from "./utils/phoneForms";
+import { addOtherPhoneForms, exactPhoneLookups } from "./utils/customerPhoneLookups";
 import { assertNoHeldOpeningDeposits } from "./utils/openingRefundAuthority";
 
 const CUSTOMER_SELECTOR_LIMIT = 50;
@@ -88,7 +88,6 @@ async function collectCustomerMatches(
 
   if (searchTerm.length >= 2 && matchesById.size < CUSTOMER_SELECTOR_LIMIT) {
     const trimmed = searchTerm.trim();
-    const normalizedPhoneSearch = normalizePhone(searchTerm);
     const lowerSearch = trimmed.toLowerCase();
 
     // 1. Exact and normalized lookups on indexed fields (bounded, O(1) indexed queries)
@@ -123,45 +122,7 @@ async function collectCustomerMatches(
         .take(CUSTOMER_SELECTOR_LIMIT)
     );
 
-    // Phone lookup via by_org_phone index (raw and normalized)
-    exactLookups.push(
-      ctx.db
-        .query("customers")
-        .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", trimmed))
-        .filter((q) => q.neq(q.field("isDeleted"), true))
-        .take(CUSTOMER_SELECTOR_LIMIT)
-    );
-    if (normalizedPhoneSearch && normalizedPhoneSearch !== trimmed) {
-      exactLookups.push(
-        ctx.db
-          .query("customers")
-          .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", normalizedPhoneSearch))
-          .filter((q) => q.neq(q.field("isDeleted"), true))
-          .take(CUSTOMER_SELECTOR_LIMIT)
-      );
-    }
-    const digitsOnly = trimmed.replace(/\D/g, "");
-    if (digitsOnly.length >= 9) {
-      if (digitsOnly.startsWith("962") && digitsOnly.length === 12) {
-        const localFormat = `0${digitsOnly.slice(3)}`;
-        exactLookups.push(
-          ctx.db
-            .query("customers")
-            .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", localFormat))
-            .filter((q) => q.neq(q.field("isDeleted"), true))
-            .take(CUSTOMER_SELECTOR_LIMIT)
-        );
-      } else if (digitsOnly.startsWith("07") && digitsOnly.length === 10) {
-        const intlFormat = `+962${digitsOnly.slice(1)}`;
-        exactLookups.push(
-          ctx.db
-            .query("customers")
-            .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", intlFormat))
-            .filter((q) => q.neq(q.field("isDeleted"), true))
-            .take(CUSTOMER_SELECTOR_LIMIT)
-        );
-      }
-    }
+    exactLookups.push(...exactPhoneLookups(ctx, orgId, searchTerm, CUSTOMER_SELECTOR_LIMIT));
 
     const exactBatches = await Promise.all(exactLookups);
     for (const batch of exactBatches) {
@@ -201,17 +162,8 @@ async function collectCustomerMatches(
       }
     }
 
-    // Last, so they never push out a match the searches above found: the other ways a Jordanian
-    // mobile may have been stored.
-    for (const phone of phoneForms(trimmed)) {
-      if (matchesById.size >= CUSTOMER_SELECTOR_LIMIT) break;
-      const stored = await ctx.db
-        .query("customers")
-        .withIndex("by_org_phone", (q) => q.eq("orgId", orgId).eq("phone", phone))
-        .filter((q) => q.neq(q.field("isDeleted"), true))
-        .take(CUSTOMER_SELECTOR_LIMIT - matchesById.size);
-      stored.forEach(addMatch);
-    }
+    // Last, so they never push out a match the searches above found.
+    await addOtherPhoneForms(ctx, orgId, searchTerm, matchesById, CUSTOMER_SELECTOR_LIMIT);
   }
 
   return Array.from(matchesById.values());

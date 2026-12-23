@@ -426,6 +426,7 @@ import type * as utils_customerDebts from "../utils/customerDebts.js";
 import type * as utils_customerDepositProjection from "../utils/customerDepositProjection.js";
 import type * as utils_customerFinanceCompanyPayments from "../utils/customerFinanceCompanyPayments.js";
 import type * as utils_customerInvoiceObligation from "../utils/customerInvoiceObligation.js";
+import type * as utils_customerPhoneLookups from "../utils/customerPhoneLookups.js";
 import type * as utils_dashboardExpenseSummary from "../utils/dashboardExpenseSummary.js";
 import type * as utils_dealCommissionLineReads from "../utils/dealCommissionLineReads.js";
 import type * as utils_dealCommissionLines from "../utils/dealCommissionLines.js";
@@ -1215,6 +1216,7 @@ declare const fullApi: ApiFromModules<{
   "utils/customerDepositProjection": typeof utils_customerDepositProjection;
   "utils/customerFinanceCompanyPayments": typeof utils_customerFinanceCompanyPayments;
   "utils/customerInvoiceObligation": typeof utils_customerInvoiceObligation;
+  "utils/customerPhoneLookups": typeof utils_customerPhoneLookups;
   "utils/dashboardExpenseSummary": typeof utils_dashboardExpenseSummary;
   "utils/dealCommissionLineReads": typeof utils_dealCommissionLineReads;
   "utils/dealCommissionLines": typeof utils_dealCommissionLines;

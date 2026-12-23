@@ -2,7 +2,30 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { IN_FLIGHT_FINANCE_STATUSES } from "./financeStatuses";
-import { readBoundedStream } from "./transactionReadHeadroom";
+import { sameOrgOrNull } from "./tenancy";
+import { hasReadHeadroom, readBoundedStream } from "./transactionReadHeadroom";
+
+/** A car's name, only if it is this organisation's. `read` is false when there was no room to look it up. */
+export async function readVehicleName(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  vehicleId: Id<"vehicles"> | undefined
+) {
+  if (!vehicleId) return { vehicle: null, read: true };
+  if (!(await hasReadHeadroom(ctx))) return { vehicle: null, read: false };
+  const car = sameOrgOrNull(await ctx.db.get(vehicleId), orgId);
+  return { vehicle: car ? `${car.year} ${car.make} ${car.model}` : null, read: true };
+}
+
+export async function describeDeal(ctx: QueryCtx, orgId: Id<"organizations">, deal: Deal) {
+  const { kind, row, open, vehicleIds } = deal;
+  const { vehicle, read } = await readVehicleName(ctx, orgId, row.vehicleId);
+  const moreVehicles = vehicleIds.size - 1;
+  return {
+    read,
+    shown: { kind, id: row._id, status: row.status, open, vehicle, moreVehicles, dealNumber: row.dealNumber },
+  };
+}
 
 /** The customer's newest sales, deleted ones included: an invoice can outlive its sale row's listing. */
 export async function readCustomerSales(
@@ -45,7 +68,9 @@ export async function readCustomerDeals(
     keyByApplication.set(row._id, key);
     if (deals.has(key)) continue;
     const open = IN_FLIGHT_FINANCE_STATUSES.includes(row.status);
-    deals.set(key, { kind: "APPLICATION", row, open, vehicleIds: new Set([row.vehicleId]) });
+    // `vehicleItems` is absent on a one-car application.
+    const cars = row.vehicleItems?.map((item) => item.vehicleId) ?? [row.vehicleId];
+    deals.set(key, { kind: "APPLICATION", row, open, vehicleIds: new Set(cars) });
   }
   for (const row of sales.sales) {
     if (row.isDeleted) continue;

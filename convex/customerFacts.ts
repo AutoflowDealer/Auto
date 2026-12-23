@@ -7,19 +7,20 @@
  * `asOf` says which of the dealership's days is asked about. A screen passes a value that stays the
  * same all day (not `Date.now()` on each render) and moves it on at the dealership's midnight.
  */
-import { v, ConvexError, type Infer } from "convex/values";
+import { v, ConvexError } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { customersByOrg } from "./aggregates";
-import { readCustomerDeals, readCustomerSales, type Deal } from "./utils/customerDeals";
+import { describeDeal, readCustomerDeals, readCustomerSales, readVehicleName } from "./utils/customerDeals";
 import {
-  oncePerDebt, readCollectionDebts, readCustomerInvoiceDebts, readOrgInvoiceDebts, type Debt,
+  oncePerDebt, readCollectionDebts, readCustomerDebts, readOrgInvoiceDebts, type Debt,
 } from "./utils/customerDebts";
 import { getOrgTimeZone, orgDayCalendarKeyRange } from "./utils/orgBusinessDay";
 import { PERMISSIONS, type Permission, isSystemOwnerRole } from "./utils/permissions";
 import { isLate, sumOwed, type Today } from "./utils/receivableOwed";
 import { requireTenantAuth, sameOrgOrNull } from "./utils/tenancy";
+import { hasReadHeadroom } from "./utils/transactionReadHeadroom";
 
 /** Customers one list call answers for: a screen page. */
 const LIST_LIMIT = 50;
@@ -72,30 +73,11 @@ async function liveCustomer(ctx: QueryCtx, orgId: Id<"organizations">, customerI
   return customer && !customer.isDeleted ? customer : null;
 }
 
-async function vehicleName(ctx: QueryCtx, orgId: Id<"organizations">, vehicleId: Id<"vehicles"> | undefined) {
-  const vehicle = vehicleId ? sameOrgOrNull(await ctx.db.get(vehicleId), orgId) : null;
-  return vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : null;
-}
-
-async function customerDebts(
-  ctx: QueryCtx,
-  orgId: Id<"organizations">,
-  customerId: Id<"customers">,
-  sales: { sales: Doc<"sales">[]; complete: boolean }
-) {
-  const rows = await readCollectionDebts(ctx, orgId, CUSTOMER_DEBTS, customerId);
-  const invoices = await readCustomerInvoiceDebts(ctx, orgId, customerId, sales.sales);
-  return {
-    debts: oncePerDebt(rows.debts, invoices.debts),
-    complete: rows.complete && invoices.complete && sales.complete,
-  };
-}
-
-async function describeDeal(ctx: QueryCtx, orgId: Id<"organizations">, deal: Deal): Promise<Infer<typeof dealRow>> {
-  const { kind, row, open, vehicleIds } = deal;
-  const vehicle = await vehicleName(ctx, orgId, row.vehicleId);
-  const moreVehicles = vehicleIds.size - 1;
-  return { kind, id: row._id, status: row.status, open, vehicle, moreVehicles, dealNumber: row.dealNumber };
+/** A customer there was no room to look up: nothing of theirs was read. */
+function unread(customerId: Id<"customers">, mayOwed: boolean, mayDeals: boolean) {
+  const owed = { amount: 0, late: 0, count: 0, collections: 0, invoices: 0, complete: false };
+  const deal = { open: null, more: 0, complete: false };
+  return { customerId, ...(mayOwed && { owed }), ...(mayDeals && { deal }) };
 }
 
 /** For a page of the list: what each customer owes and their newest open deal. */
@@ -125,6 +107,10 @@ export const forList = query({
       const rows = [];
       // One customer at a time: the read budget is one for the whole call.
       for (const customerId of new Set(args.customerIds)) {
+        if (!(await hasReadHeadroom(ctx))) {
+          rows.push(unread(customerId, mayOwed, mayDeals));
+          continue;
+        }
         if (!(await liveCustomer(ctx, args.orgId, customerId))) continue;
         const sales =
           mayOwed || mayDeals
@@ -132,15 +118,17 @@ export const forList = query({
             : { sales: [], complete: true };
         let owed;
         if (mayOwed) {
-          const read = await customerDebts(ctx, args.orgId, customerId, sales);
-          owed = { ...sumOwed(read.debts, today, currency), complete: read.complete };
+          const budget = { limit: CUSTOMER_DEBTS, currency };
+          const read = await readCustomerDebts(ctx, args.orgId, customerId, sales, budget);
+          owed ={ ...sumOwed(read.debts, today, currency), complete: read.complete };
         }
         let deal;
         if (mayDeals) {
           const { deals, complete } = await readCustomerDeals(ctx, args.orgId, customerId, LIST_DEALS, sales);
           const open = deals.filter((one) => one.open);
           const newest = open.length ? await describeDeal(ctx, args.orgId, open[0]) : null;
-          deal = { open: newest, more: Math.max(open.length - 1, 0), complete };
+          const more = Math.max(open.length - 1, 0);
+          deal = { open: newest?.shown ?? null, more, complete: complete && newest?.read !== false };
         }
         rows.push({ customerId, ...(owed && { owed }), ...(deal && { deal }) });
       }
@@ -194,22 +182,30 @@ export const forCustomer = query({
       let owed;
       if (mayOwed) {
         const today = await orgToday(ctx, args.orgId, args.asOf);
-        const read = await customerDebts(ctx, args.orgId, args.customerId, sales);
+        const budget = { limit: CUSTOMER_DEBTS, currency };
+        const read = await readCustomerDebts(ctx, args.orgId, args.customerId, sales, budget);
+        let { complete } = read;
         const items = [];
         for (const debt of [...read.debts].sort((a, b) => a.dueDate - b.dueDate)) {
           const { customerId: _customerId, saleId: _saleId, vehicleId, amount, ...shown } = debt;
-          const vehicle = await vehicleName(ctx, args.orgId, vehicleId);
-          items.push({ ...shown, outstandingAmount: amount, late: isLate(debt.dueDate, today), vehicle });
+          const car = await readVehicleName(ctx, args.orgId, vehicleId);
+          complete &&= car.read;
+          items.push({ ...shown, outstandingAmount: amount, late: isLate(debt.dueDate, today), vehicle: car.vehicle });
         }
-        owed = { ...sumOwed(read.debts, today, currency), complete: read.complete, items };
+        owed = { ...sumOwed(read.debts, today, currency), complete, items };
       }
 
       let deals;
       if (mayDeals) {
         const read = await readCustomerDeals(ctx, args.orgId, args.customerId, PAGE_DEALS, sales);
         const rows = [];
-        for (const deal of read.deals) rows.push(await describeDeal(ctx, args.orgId, deal));
-        deals = { rows, complete: read.complete };
+        let { complete } = read;
+        for (const deal of read.deals) {
+          const described = await describeDeal(ctx, args.orgId, deal);
+          complete &&= described.read;
+          rows.push(described.shown);
+        }
+        deals = { rows, complete };
       }
       return { currency, ...(owed && { owed }), ...(deals && { deals }) };
     } catch (error) {
@@ -245,8 +241,8 @@ export const totals = query({
 
       const today = await orgToday(ctx, args.orgId, args.asOf);
       const rows = await readCollectionDebts(ctx, args.orgId, ORG_DEBTS);
-      const invoices = await readOrgInvoiceDebts(ctx, args.orgId, ORG_DEBTS);
-      const debts = oncePerDebt(rows.debts, invoices.debts);
+      const invoices = await readOrgInvoiceDebts(ctx, args.orgId, ORG_DEBTS, currency);
+      const { debts, agreed } = oncePerDebt(rows.debts, invoices.debts, currency);
 
       const byCustomer = new Map<Id<"customers">, Debt[]>();
       for (const debt of debts) {
@@ -258,15 +254,18 @@ export const totals = query({
         .map(([customerId, theirs]) => ({ customerId, ...sumOwed(theirs, today, currency) }))
         .sort((a, b) => b.late - a.late || b.amount - a.amount);
       const top = [];
+      let named = true;
       for (const { customerId, amount, late } of ranked) {
         if (top.length === TOP_OWING) break;
+        named = await hasReadHeadroom(ctx);
+        if (!named) break;
         // Another organisation's customer is neither named nor identified. A deleted one of ours still owes.
         const customer = sameOrgOrNull(await ctx.db.get(customerId), args.orgId);
         if (customer) top.push({ customerId, name: `${customer.firstName} ${customer.lastName}`, amount, late });
       }
       const owing = {
         ...sumOwed(debts, today, currency),
-        complete: rows.complete && invoices.complete,
+        complete: named && agreed && rows.complete && invoices.complete,
         customers: ranked.length,
         top,
       };

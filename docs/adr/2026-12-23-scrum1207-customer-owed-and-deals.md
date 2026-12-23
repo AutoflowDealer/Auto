@@ -4,7 +4,7 @@ Status: accepted (coordinator rulings of 2026-12-23). Risk: MEDIUM (read only; m
 
 ## Invariant
 
-A customer's owed is every amount the customer still owes on the books, each debt once: the open collections rows plus the open balances of their sale invoices. A person without the permission for a fact gets no field for it, never a zero, and a figure that was not read in full says `complete: false`.
+A customer's owed is what the books can show they still owe on open collections rows and on the invoices of their sales, each debt once. A person without the permission for a fact gets no field for it, never a zero, and a figure that was not read in full says `complete: false`.
 
 ## The money rule
 
@@ -19,9 +19,24 @@ Owed is returned as a total and its two parts.
 ### One debt is never in both parts
 
 - A collections row can no longer name a sale: the writers refuse it (`assertNoSaleIdOnNewReceivable`).
-- An old row that still names a sale stands for that sale's invoice; the invoice is left out.
+- The open invoice is the books' authority. An old row that names the sale of an open invoice of the same customer is left out and the invoice counts; if the two amounts differ, the figure is `complete: false`. A row that names another customer's sale hides nothing.
 - A collections row's own canonical mirror has `sourceType "legacy_receivable"`, which the invoice part does not read.
-- A finance company's share is a different document (`payerType FINANCE_COMPANY`, `sourceType financeApplications`) and is never counted as the customer's.
+- A finance company's share is a different document (`payerType FINANCE_COMPANY`, `sourceType finance_application`) and is never counted as the customer's.
+- Only an allocation of the dealership, in the invoice's currency, pays an invoice.
+
+### What `complete: false` can mean
+
+The amount shown is what could be added honestly, and is not the whole figure when:
+
+- a cap was passed or the transaction had no room left (debts, sales, invoices, allocations, a customer or a car);
+- an invoice is in another currency than the dealership's: it is not summed;
+- an invoice has more than 200 allocations: it gives no amount;
+- an old row marked `REFUNDED` still shows money open: whether it is owed cannot be told, so it is not added;
+- an old row and the invoice of the same sale disagree.
+
+### Not counted
+
+A standalone older receivable document that belongs to no sale (the former `subledger.createReceivable`) is not counted and does not mark the figure incomplete.
 
 ## Who sees what
 
