@@ -1,6 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { isSystemOwnerRole, PERMISSIONS } from "./permissions";
+import { canViewFinance } from "./permissions";
 import { preSystemResult } from "./preSystemRecognitionProof";
 
 /**
@@ -36,7 +36,7 @@ export type ReportPreSystemRead = { kind: "WITHHELD" } | { kind: "ROWS"; rows: L
 
 /** The recognition's own readers need finance view; the report already requires cost view and view:reports. */
 export function mayReadReportPreSystemResult(role: Doc<"roles">): boolean {
-  return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
+  return canViewFinance(role);
 }
 
 /**

@@ -1,0 +1,60 @@
+{
+  "id": "a-face-attested-since-the-review-refuses-the-deposit",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.attestChequeFace",
+      "input": {
+        "faceAmount": "12500.000"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.depositCheque",
+      "input": {
+        "expectedStatus": "HELD",
+        "expectedFace": null
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.outcome",
+      "value": "ACCEPTED"
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "a face attested since the review refuses the deposit of the finance cheque"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "bb823448c626e72369de86547c72210ab57cb16b30b733dafb6968edbee93af0"
+}

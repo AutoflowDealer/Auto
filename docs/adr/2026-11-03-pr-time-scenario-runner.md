@@ -142,3 +142,42 @@ uses Playwright's multiple-config and `PLAYWRIGHT_JSON_OUTPUT_NAME` JSON reporte
   unchanged.
 - Tests cover a passing report, an absent report, a report missing the bound test, a failing test, and the
   fail-closed required-report rule, plus the workflow pins.
+
+## Addendum 2026-12-22 (SCRUM-1215): which base a tested merge has
+
+An event's `base.sha` stays where it was when `main` moves on, while GitHub builds the merge ref on the newer `main`.
+The local producer and the completion compared the two and refused, so the bound scenarios got no verdict.
+
+**Accepted:** the base is the first parent of the tested merge, when all of these hold: the merge has exactly two
+parents and the second is the pull request head; the first is an ancestor of `main`, fetched at that moment; the
+event's `base.sha` is an ancestor of the first parent. A Git error or a missing commit refuses.
+`scripts/regression/scenarioTestedBase.mjs` is the one place that decides this. The producer records the base in its
+evidence, and the completion derives it again and refuses on a difference.
+
+**Shallow history:** Playwright 1.61.1 runs `git fetch origin <base> --depth=1` in CI to collect a diff, so the
+producer's full checkout is shallow by the time the scenarios run. The rule completes it with `--unshallow` on its
+fetch of `main`. A history that is still shallow after that fetch refuses, because cut parents prove no ancestry.
+
+**Why this is safe:** the tree is this head merged into a later state of the same protected branch. Scenario records,
+rulings and the changed-file list are read at that base, so changes already on `main` are not counted as the pull
+request's own. The browser receipt no longer compares `pull.base.sha`; it still requires the merge's parents.
+
+`main` may also have moved past the completion's own workflow commit when GitHub rebuilds the merge. The completion
+therefore checks that base against the `main` it has just fetched, not against its workflow commit. The checkout it
+runs from must still be the workflow commit, and the base is only read as data.
+
+**Not changed here:** a verification that fails before its first write ends the job and writes no check, as on
+`main` before this change. Publishing a refusal for that case is a follow-up.
+
+**Grafts:** the ancestry reads turn off replace refs and graft files, so neither can change what a parent is.
+
+**Accepted limit:** a run that tested an earlier merge can be credited to the current one if its report claims the
+current one. The report comes from the pull request's own code; an author who forges that label can forge the results
+too, with or without this rule. An honest producer reports the merge it tested, and the completion refuses it
+(`scenarioCompletionCli.test.ts`, "refuses the evidence an honest producer recorded for an earlier merge").
+
+**Observed, not guaranteed:** in five open pull requests (1072, 1078, 1079, 1080, 1081) the producer run's
+`pull_requests[].base.sha` equalled the pull request API's `base.sha`, four of them with a merge built on a newer
+`main`. The completion's run matching relies on that equality.
+
+The older-base bootstrap jobs still use the event's base; they do not run once the base has the completion controller.

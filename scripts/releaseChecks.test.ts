@@ -14,8 +14,9 @@
  */
 import { describe, expect, test } from "vitest";
 import { readCheckResults } from "./releaseChecks.mjs";
+import { evaluateRequiredChecks } from "./releaseGuard";
 
-type Run = { id?: number; name: string; app?: { slug: string }; status: string; conclusion: string | null };
+type Run = { id?: number; name: string; app?: { slug: string }; check_suite?: { id: number }; status: string; conclusion: string | null };
 
 const run = (name: string, over: Partial<Run> = {}): Run => ({
   name,
@@ -33,6 +34,8 @@ const run = (name: string, over: Partial<Run> = {}): Run => ({
  */
 function fakeApi(options: {
   runs: Run[];
+  /** The list as GitHub holds it by the time page 2 or later is asked for. */
+  runsAfterPage1?: Run[];
   statuses?: { context: string; state: string }[];
   reportedTotal?: number;
   failCheckRuns?: number;
@@ -61,9 +64,10 @@ function fakeApi(options: {
       // invisible. A mock that is more generous than the service it stands in
       // for tests nothing.
       const perPage = Number(query?.per_page ?? 30);
+      const runs = page > 1 ? options.runsAfterPage1 ?? options.runs : options.runs;
       const visibleRuns = query?.filter === "all"
-        ? options.runs
-        : options.runs.filter((r, index) => !options.runs.some((later, next) =>
+        ? runs
+        : runs.filter((r, index) => !runs.some((later, next) =>
           next > index && later.name === r.name && later.app?.slug === r.app?.slug));
       const slice = visibleRuns.slice((page - 1) * perPage, page * perPage);
       return {
@@ -277,5 +281,74 @@ describe("results carry the producer that makes them identifiable", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect((result.results ?? [])[0]).toMatchObject({ name: "Vercel", conclusion: "pending" });
+  });
+});
+
+describe("a check run listed on two pages", () => {
+  // Measured live: the list is newest first, so a run created between two page
+  // requests pushes the last row of page 1 onto page 2.
+  const lint = run("lint", { id: 7 });
+  const fillers = Array.from({ length: 99 }, (_, i) => run(`filler-${i}`, { id: 100 + i }));
+  const newRun = run("newly-started", { id: 999 });
+
+  async function lintVerdict(page2First: Run, page1Last: Run = lint) {
+    const { api } = fakeApi({ runs: [...fillers, page1Last], runsAfterPage1: [newRun, ...fillers, page2First] });
+    const read = await readCheckResults(api, "a".repeat(40));
+    expect(read.ok).toBe(true);
+    const results = read.results ?? [];
+    return {
+      lintResults: results.filter((r) => r.name === "lint"),
+      verdict: evaluateRequiredChecks({
+        required: [{ producer: "github-actions", name: "lint" }],
+        results,
+        waivers: [],
+        now: new Date("2026-12-22T00:00:00Z"),
+      }),
+    };
+  }
+
+  test("is counted once", async () => {
+    const { lintResults, verdict } = await lintVerdict(lint);
+
+    expect(verdict.failures).toEqual([]);
+    expect(verdict.ok).toBe(true);
+    expect(lintResults).toHaveLength(1);
+  });
+
+  test.each([
+    { conclusion: "failure" },
+    { status: "in_progress", conclusion: null },
+    { check_suite: { id: 2 } },
+  ])("still refuses when the same id comes back changed: %j", async (change) => {
+    const { verdict } = await lintVerdict({ ...lint, ...change });
+
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures.join()).toMatch(/2 results share that producer and name/);
+  });
+
+  test("two different ids with one producer and name still refuse, both green", async () => {
+    const { verdict } = await lintVerdict({ ...lint, id: 8 });
+
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures.join()).toMatch(/2 results share that producer and name/);
+  });
+
+  test("rows without an id are never treated as repeats", async () => {
+    const noId = run("lint");
+    const { verdict } = await lintVerdict(noId, noId);
+
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures.join()).toMatch(/2 results share that producer and name/);
+  });
+
+  test("a full page that holds a repeat does not end the walk", async () => {
+    const older = Array.from({ length: 100 }, (_, i) => run(`older-${i}`, { id: 2000 + i }));
+    const runs = [...fillers, lint, ...older];
+    const { api } = fakeApi({ runs, runsAfterPage1: [newRun, ...runs] });
+
+    const result = await readCheckResults(api, "a".repeat(40));
+
+    expect(result.ok).toBe(true);
+    expect((result.results ?? []).some((r) => r.name === "older-99")).toBe(true);
   });
 });

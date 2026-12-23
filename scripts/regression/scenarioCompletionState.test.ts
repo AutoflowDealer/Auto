@@ -36,7 +36,7 @@ function harness() {
     if (!responses.has(route)) throw new Error(`Unexpected API route: ${route}`);
     return structuredClone(responses.get(route));
   });
-  const read = (options: { includeBrowser?: boolean } = {}) => readScenarioCompletionState({ api, repositoryId, prNumber, ...options });
+  const read = (options: { includeBrowser?: boolean } = {}) => readScenarioCompletionState({ api, repositoryId, prNumber, resolveBase: () => baseSha, ...options });
   return { api, responses, read };
 }
 

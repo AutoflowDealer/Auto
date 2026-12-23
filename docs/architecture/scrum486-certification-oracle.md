@@ -2432,3 +2432,34 @@ Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `comp
 | Marketing tab before both connection reads answer (component `VehicleMarketingTab.test.tsx`) | loading, never "not connected" | `says loading while %s` |
 
 Harness evidence only (convex-test and jsdom): no production or real-backend certification.
+
+## SCRUM-974 reviewed cheque (PR B and B2) refusals
+
+Every test is in `convex/chequeReviewedState.test.ts`. Rows are serial `convex-test` checks, not platform or production certification. Scenario records name the row in `matrixRow`.
+
+### SCRUM974-reviewed-cheque
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Deposit, return or replace from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "a stale screen is refused by deposit, return and replace, and nothing is written" |
+| Clear from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW` | "is refused when the reviewed status moved, and applies when it matches" |
+| Face attested since the review | The deposit is refused | "a face attested since the review refuses the deposit of the finance cheque" |
+| Attest from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW` | "is refused when the reviewed status or face differs" |
+| Return a deleted cleared cheque | Refused; an earlier success still replays | "refuses a deleted cheque, and still replays an earlier success" |
+| Give back or replace a deleted customer cheque (SCRUM-518) | `CHEQUE_NOT_FOUND`, nothing written | "a deleted customer cheque refuses give back and replace, and nothing is written" |
+| Confirm a swapped or changed finance cheque | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "is refused when the cheque was swapped, or the reviewed state differs" |
+| Correct the expected payment after a swap | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "is refused when the cheque was swapped or moved since the review" |
+| Correct while two cheques are held | `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, nothing written | "refuses when a second live HELD cheque would be cancelled unseen" |
+| Status or face with no named cheque | `VALIDATION_FAILED`, nothing written | "a status or face with no named cheque is refused as invalid by confirm and correct" |
+| Another organization's row on the deal | Never served, named or changed | "another organization's cheque on the deal is not served and does not count for the command" |
+
+### SCRUM974-withheld-face
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Confirm holder without finance access reads the deal | The cheque with `face: "NOT_SHOWN"` | "a confirm holder without finance access is served the cheque with its face not shown" |
+| That caller sends a right face, a wrong face or `null` | The same `CHEQUE_FACE_NOT_SHOWN`, nothing written | "a face sent by someone who is not shown it is refused alike, whether right, wrong or none" |
+| Every other command that takes a face | `CHEQUE_FACE_NOT_SHOWN`, nothing written | "no door that takes a face accepts one from a caller who is not shown it" |
+| `"NOT_SHOWN"` sent back | Rejected by the argument validator | "the not-shown marker cannot be sent back as a face" |
+| Exact or altered retry of confirm or clear after finance access is removed | `CHEQUE_FACE_NOT_SHOWN` for the same face, another face and `null`; nothing written | "a retry after finance access is revoked is refused the same way by confirm and clear, and writes nothing" |
+| System owner whose role lacks an explicit `view:finance` | Shown the face; a sent face is compared | "a system owner without an explicit view:finance is shown the face and may send it" |

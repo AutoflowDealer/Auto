@@ -53,7 +53,7 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 ## PR B as built (backend)
 
 - **Face proof.** A type-checker enumeration of every `db.patch`/`db.replace` call found one post-insert writer of `amountMinor`/`currency` (`executeAttestChequeFace`, which refuses when a face exists), and no writer that clears it or returns a row to `HELD`. The admin raw editor excludes the table. No revision counter.
-- One helper in `utils/fcCheque.ts`. Deposit, return, replace and attest compare straight after the row, organisation and deleted checks; clear compares inside its idempotent body; confirm compares after the already-confirmed refusal, so a swapped cheque is reported as a change.
+- The helpers are in `utils/fcCheque.ts`. Deposit, return, replace and attest compare straight after the row, organisation and deleted checks; clear compares inside its idempotent body; confirm compares after the already-confirmed refusal, so a swapped cheque is reported as a change.
 - On confirm and correct, status and face are compared only for a named cheque: sent without `expectedChequeId`, or with `null`, the call is refused as invalid (`VALIDATION_FAILED`).
 - Replace runs the reviewed-state check first, before the SCRUM-1195 duplicate check: a stale screen is reported as stale whatever the new bank and number are.
 - Read side for PR C: the deal cockpit serves `fcCheque.live` as `NONE`, `ONE` (id, status, face), `MANY`, or `HIDDEN` for a viewer without finance access, from the same live-row rule the commands compare against and the cheques the cockpit already reads. `listSaleCustomerCheques` rows carry `face`.
@@ -61,6 +61,27 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 - `expectedPaymentCorrectable` is false while two cheques are held, by the same predicate the command refuses on. Returning one in Collections brings the action back.
 - `returnClearedCheque` takes no reviewed state: it acts only on a `CLEARED` row and keeps its own chain checks.
 - Correct refuses two live `HELD` rows with `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, for every caller.
+
+## PR B2: the confirm-only role
+
+**Invariant.** Whoever may open the deal and confirm its disbursement is served enough to name the cheque they confirm, and never an amount they may not see.
+
+`CONFIRM_FINANCE_DISBURSEMENT` without `VIEW_FINANCE` is the default MANAGER role. After PR B that role was served `HIDDEN`, so its screen could name no cheque.
+
+**Served shape.** `fcCheque.live` is `HIDDEN` only for a viewer with neither permission. `ONE` carries `id`, `status`, `bank`, `chequeNumber` (SCRUM-520: the dialog names the paper) and `face`: the face, `null` when none is recorded, or `"NOT_SHOWN"`. The other candidate was a `faceShown` flag beside an optional face; it permits a hidden face that is still present and lets a client read an absent face as none recorded.
+
+**Attack on the design.**
+- *Guessing through a refusal.* A face sent by a caller without `VIEW_FINANCE` would be compared, and accept or refuse would answer the guess. Every compare now takes the caller's role as a required argument, decides finance visibility itself (`canViewFinance`, `utils/permissions.ts`) and refuses `CHEQUE_FACE_NOT_SHOWN` before it looks at the row, with the same answer for a right face, a wrong one and `null`. This covers deposit, clear, return, replace, attest, correct and confirm; a census test reads every public function's `exportArgs()` and fails when one takes `expectedFace` without a case here.
+- *Replaying a key.* Confirm and clear answer an exact retry from the stored fingerprint, which holds `expectedFace`, without reaching the compare. The function that builds the reviewed fingerprint takes the role and refuses there, so after finance access is removed a retry with the same face, another face or `null` gets the same refusal, and no idempotent command can fingerprint a face without the guard.
+- *Echoing the marker.* `"NOT_SHOWN"` is not a valid `expectedFace`: the argument validator rejects it. It is never read as `null`.
+- *Confirm's own amount rules.* The confirm holder is already served `financeReceiptDueMinor`, the amount they send. The existing face-equals-receipt rule still tells them whether the face matches that figure, as a fixed message with no number. Unchanged here.
+
+**What PR D will require from this role.** `expectedChequeId` and `expectedStatus`, never `expectedFace`. A face is required only from a caller who holds `VIEW_FINANCE`.
+
+**Not covered.** A custom role with `CONFIRM_FINANCE_DISBURSEMENT` and without `VIEW_SALES` cannot open the cockpit, so it is served no cheque. This is older than this change, and such a role cannot open the deal page where the confirm button is. Once PR D requires `expectedChequeId`, such a role can no longer confirm by calling the API directly.
+
+**Where the new refusal can be seen.** Only when finance access is removed while a dialog holding a face is open; it has English and Arabic text. The `VALIDATION_FAILED` refusal for a status or face sent with no named cheque is not reachable from a screen (screens send all of them or none), so it keeps its English text; a dictionary entry for that shared code would replace the messages of every other use of it.
+
 ## Rollout
 
 The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.
