@@ -233,7 +233,7 @@ function StartDialog({ orgId, quote, context, onClose }: Props) {
                 const application = await create({
                   orgId,
                   quoteId,
-                  ...(read.available && { confirmedCalculatedQuotationMinor: read.submittedQuotationMinor }),
+                  confirmedCalculatedQuotationMinor: read.available ? read.submittedQuotationMinor : undefined,
                 });
                 toast.success(t("QuoSaidStarted"));
                 router.push(applicationDealHref(orgId, application));
