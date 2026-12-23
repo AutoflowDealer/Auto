@@ -21,7 +21,7 @@ Judging whether a reply answers the message needs the customer's message. Today 
 | Operation | Who | What it does |
 |---|---|---|
 | Read a dealership's AI settings | super admin | Also returns the shadow switch, which reads as off when it was never set |
-| List shadow replies | super admin | One dealership, newest first, in pages of 50. Refreshing an open list can make a page longer, so the server also stops reading at 100 rows, whatever the caller sends. An optional filter shows only unrated replies or only one verdict |
+| List shadow replies | super admin | One dealership, newest first, at most 50 for a fresh page. An optional filter shows only unrated replies or only one verdict |
 | Rate a shadow reply | super admin | Stores one verdict, who gave it and when. A new verdict replaces the old one, and each change is audited |
 
 There are three verdicts:
@@ -37,6 +37,8 @@ Each listed reply shows the time, platform, customer name, car label, what the m
 - **Return the customer's message in the list.** Rejected. It would give super admins standing access to every message the agent answers, without the reason and time limit of an impersonation session. It needs its own owner ruling.
 - **Let dealership staff rate.** Rejected for now. The agent is not yet a dealership feature, and a new permission would have to be added to every role.
 - **A free-text note with each verdict.** Rejected. A note could hold customer details, and the go-live decision needs only the verdict.
+
+- **Limit a pinned page to a fixed number of rows.** Rejected. When a request carries an end cursor, or Convex refreshes an open page, Convex reads the whole range and ignores `maximumRowsRead`, so that pages have no gaps ([source](https://github.com/get-convex/convex-backend/blob/72ce13c379fe6dbdfc305bc8ad699c5663c68c2a/crates/database/src/query/index_range.rs#L168-L170)). Refusing end cursors would break page splitting in the Convex client. Only a super admin can send one, and they may read all of those rows. Convex's transaction limits still apply.
 
 ## Consequences
 
