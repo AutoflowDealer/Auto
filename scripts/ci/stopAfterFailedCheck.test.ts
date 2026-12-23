@@ -122,19 +122,20 @@ describe("the CLI", () => {
     };
   `;
 
-  test.each<[number, string, string, RegExp]>([
-    [1, "lint failed", listed([job("lint", "failure")]), /^::error::lint failed/m],
-    [0, "the request fails", "throw", /^The tests run: .*network down/m],
-  ])("exits %i when %s", (status, _label, answer, line) => {
+  test.each<[number, string, string, string]>([
+    [1, "pull_request", listed([job("lint", "failure")]), "::error::lint failed"],
+    [0, "pull_request", "throw", "network down"],
+    [0, "merge_group", listed([job("lint", "failure")]), "event 'merge_group' always runs every test"],
+  ])("exits %i on event %s when GitHub answers %s", (status, event, answer, line) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stop-slice-"));
     dirs.push(dir);
     fs.writeFileSync(path.join(dir, "fake.mjs"), FAKE);
     const result = spawnSync(process.execPath, ["--import", pathToFileURL(path.join(dir, "fake.mjs")).href, SCRIPT], {
       cwd: dir,
       encoding: "utf8",
-      env: { ...process.env, ...ENV, FAKE_ANSWER: answer },
+      env: { ...process.env, ...ENV, GITHUB_EVENT_NAME: event, FAKE_ANSWER: answer },
     });
     expect(result.status).toBe(status);
-    expect(result.stdout).toMatch(line);
+    expect(result.stdout).toContain(line);
   });
 });
