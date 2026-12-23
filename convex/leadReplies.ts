@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { LEAD_STAGES } from "./constants";
-import { ACTIVE_LEADS_CAP } from "./dashboardShowroom";
+import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
@@ -77,6 +77,19 @@ const lastWorked =(lead: Doc<"leads">) => lead.updatedAt ?? lead._creationTime;
  */
 export const waiting = query({
   args: { orgId: v.id("organizations") },
+  returns: v.object({
+    leads: v.array(
+      v.object({
+        leadId: v.id("leads"),
+        assignedUserId: v.union(v.id("users"), v.null()),
+        lastMessageAt: v.number(),
+        unansweredCount: v.number(),
+        waitingSince: v.union(v.number(), v.null()),
+        capped: v.boolean(),
+      })
+    ),
+    complete: v.boolean(),
+  }),
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
 

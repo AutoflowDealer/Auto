@@ -38,36 +38,25 @@ async function notifyLeadChanged(
   }
 }
 
+const stands = (sale: Doc<"sales">) => !sale.isDeleted && sale.status !== "CANCELLED";
+
 /** A sale that is not cancelled: the lead's own, or one of its customer and car that names no lead. */
 async function hasSale(ctx: MutationCtx, lead: Doc<"leads">) {
-  const own = await ctx.db
-    .query("sales")
-    .withIndex("by_lead", (q) => q.eq("leadId", lead._id))
-    .filter((q) =>
-      q.and(
-        q.eq(q.field("orgId"), lead.orgId),
-        q.neq(q.field("isDeleted"), true),
-        q.neq(q.field("status"), "CANCELLED")
-      )
-    )
-    .first();
-  if (own) return true;
+  // Read one at a time, stopping at the first that counts: one lead's or one customer's sales.
+  const own = ctx.db.query("sales").withIndex("by_lead", (q) => q.eq("leadId", lead._id));
+  for await (const sale of own) {
+    if (sale.orgId === lead.orgId && stands(sale)) return true;
+  }
   if (!lead.vehicleId) return false;
 
   // Same fallback as `leads.getLinkedSale`, for sales recorded without a lead.
-  const unlinked = await ctx.db
+  const unlinked = ctx.db
     .query("sales")
-    .withIndex("by_org_customer", (q) => q.eq("orgId", lead.orgId).eq("customerId", lead.customerId))
-    .filter((q) =>
-      q.and(
-        q.eq(q.field("leadId"), undefined),
-        q.eq(q.field("vehicleId"), lead.vehicleId),
-        q.neq(q.field("isDeleted"), true),
-        q.neq(q.field("status"), "CANCELLED")
-      )
-    )
-    .first();
-  return unlinked !== null;
+    .withIndex("by_org_customer", (q) => q.eq("orgId", lead.orgId).eq("customerId", lead.customerId));
+  for await (const sale of unlinked) {
+    if (sale.leadId === undefined && sale.vehicleId === lead.vehicleId && stands(sale)) return true;
+  }
+  return false;
 }
 
 function membershipOf(ctx: MutationCtx, orgId: Id<"organizations">, userId: Id<"users">) {
@@ -94,6 +83,7 @@ async function canSignIn(ctx: MutationCtx, userId: Id<"users">) {
 
 export const markLost = mutation({
   args: { orgId: v.id("organizations"), leadId: v.id("leads"), reason: leadLostReason },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_LEADS]);
     const lead = await loadLeadForChange(ctx, args.orgId, args.leadId);
@@ -102,7 +92,7 @@ export const markLost = mutation({
 
     const now = Date.now();
     const alreadyLost = lead.stage === "LOST";
-    if (alreadyLost && lead.lostReason === args.reason) return;
+    if (alreadyLost && lead.lostReason === args.reason) return null;
     await ctx.db.patch(lead._id, {
       stage: "LOST",
       lostReason: args.reason,
@@ -126,6 +116,7 @@ export const markLost = mutation({
           }),
     });
     await notifyLeadChanged(ctx, lead);
+    return null;
   },
 });
 
@@ -137,6 +128,7 @@ export const bringBack = mutation({
     action: v.union(v.literal("restore"), v.literal("reopen")),
     assignedUserId: v.optional(v.id("users")),
   },
+  returns: v.null(),
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_LEADS]);
     const lead = await loadLeadForChange(ctx, args.orgId, args.leadId);
@@ -238,5 +230,6 @@ export const bringBack = mutation({
       updatedBy: user._id,
     });
     await notifyLeadChanged(ctx, lead, newAssigneeId);
+    return null;
   },
 });

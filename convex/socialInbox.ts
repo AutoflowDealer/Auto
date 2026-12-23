@@ -7,7 +7,7 @@ import { Doc, Id } from "./_generated/dataModel";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { suggestVehiclesFromText } from "./utils/vehicleTextMatch";
-import { recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
+import { attachVehicleToLead } from "./utils/leadStageHelpers";
 import { requireFeature } from "./subscriptions";
 import {
   facebookEventsByOrg,
@@ -752,7 +752,7 @@ export const setConversationVehicle = socialBulkMutation({
     conversationPostId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
     await requireFeature(ctx, args.orgId, "socialInbox");
 
     // The vehicle id comes straight from the caller and gets stamped onto
@@ -813,22 +813,7 @@ export const setConversationVehicle = socialBulkMutation({
     const allLeadIds = new Set(
       [...igToUpdate, ...fbToUpdate].filter((e) => e.leadId).map((e) => e.leadId as Id<"leads">)
     );
-    await Promise.all(
-      Array.from(allLeadIds).map(async (leadId) => {
-        const lead = await ctx.db.get(leadId);
-        if (lead && !lead.vehicleId) {
-          await ctx.db.patch(leadId, { vehicleId: args.vehicleId, updatedAt: Date.now(), updatedBy: user._id });
-          await recordLeadActivity(ctx, {
-            orgId: lead.orgId,
-            leadId,
-            action: "UPDATED",
-            actorLabel: "Social inbox vehicle match",
-            field: "vehicleId",
-            toValue: await describeLeadFieldValue(ctx, "vehicleId", args.vehicleId),
-          });
-        }
-      })
-    );
+    await Promise.all(Array.from(allLeadIds, (leadId) => attachVehicleToLead(ctx, leadId, args.vehicleId)));
   },
 });
 

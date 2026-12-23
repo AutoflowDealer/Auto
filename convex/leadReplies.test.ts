@@ -293,7 +293,7 @@ describe("leadReplies.waiting", () => {
     const result = await waiting(seeded);
 
     expect(result.complete).toBe(false);
-    expect(result.leads).toHaveLength(200);
+    expect(result.leads).toHaveLength(200); // guardrail-4-fixture: the read cap on customers this test seeds past
     expect(result.leads.map((row) => row.leadId)).not.toContain(leadId);
   }, 60_000);
 });
