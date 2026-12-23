@@ -99,6 +99,11 @@ const PROFIT_BLOCKED_REASON: Record<
   FinancedDirectUnverified: "ProfitFinancedDirectUnverified",
 };
 
+/** The words for why a profit is not shown, shared so the two deal pages cannot drift. */
+export function profitBlockedReasonKey(reason: keyof typeof PROFIT_BLOCKED_REASON): string {
+  return PROFIT_BLOCKED_REASON[reason];
+}
+
 /** A recorded figure as the server projects it, with the denomination it served. */
 type ServedEvidence = {
   approvedPurchaseAmountMinor: number | null;

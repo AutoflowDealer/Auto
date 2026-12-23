@@ -151,10 +151,10 @@ describe("money", () => {
     ]);
   });
 
-  test("a failed, loading or hidden read shows no figures", () => {
+  test("a failed, loading or withheld read shows no figures", () => {
     expect(view(undefined, financed, true)).toEqual({ state: "FAILED" });
     expect(view({ loading: true } as Parameters<typeof dealProfit>[1])).toEqual({ state: "LOADING" });
-    expect(view(undefined, { ...financed, money: null } as DealCockpitData)).toEqual({ state: "HIDDEN" });
+    expect(view(undefined, { ...financed, money: null } as DealCockpitData)).toEqual({ state: "WITHHELD", invoiceOpen: false });
   });
 
   test("the finance company owes the amount the server sent", () => {

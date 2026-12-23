@@ -1,6 +1,6 @@
 import type { DealCockpitViewProps } from "../DealCockpitViewProps";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
-import type { HeadlineProfit } from "../DealProfitPresentation";
+import { profitBlockedReasonKey, type HeadlineProfit } from "../DealProfitPresentation";
 import type { DealCockpitData } from "../DealStagePresentation";
 import { isAwaitingApproval, isCashDeal, isDealClosed } from "./dealPageJourney";
 import { fill, isolated, toName, type T } from "./dealPageText";
@@ -16,8 +16,10 @@ export type MoneyCell = Readonly<{
 }>;
 
 export type MoneyView =
-  /** This person may not see the deal's money, so the page does not mention it. */
+  /** There is no figure to draw and nothing to say about it. */
   | Readonly<{ state: "HIDDEN" }>
+  /** This person may not see the deal's money, and is told so. An open invoice is a state, not a figure (SCRUM-571). */
+  | Readonly<{ state: "WITHHELD"; invoiceOpen: boolean }>
   | Readonly<{ state: "LOADING" | "FAILED" | "UNUSABLE" }>
   | Readonly<{ state: "READY"; cells: readonly MoneyCell[] }>;
 
@@ -41,6 +43,23 @@ export function dealProfit(
   }
   if (!profit || (!profit.available && WITHHELD_REASONS.has(profit.reason))) return "WITHHELD";
   return profit;
+}
+
+/**
+ * Why this person is shown no profit, as a translation key. Nothing while the profit is shown, loading, or unread
+ * because the overview failed: a failure is not a refusal.
+ */
+export function withheldProfitReason(
+  deal: DealCockpitData,
+  overview: DealCockpitViewProps["financialOverview"],
+): string | undefined {
+  if (dealProfit(deal, overview) !== "WITHHELD") return undefined;
+  if (deal.applicationId !== null && overview?.data === undefined) return undefined;
+  let profit: HeadlineProfit | undefined = overview?.data?.financialSummary?.profit;
+  if (deal.applicationId === null) {
+    profit = deal.money && "managementNetProfit" in deal.money ? deal.money.managementNetProfit : undefined;
+  }
+  return profitBlockedReasonKey(profit && !profit.available ? profit.reason : "ManagementNetUnavailable");
 }
 
 const isStopped = ({ status }: DealCockpitData) => status === "REJECTED" || status === "CANCELLED";
@@ -176,6 +195,14 @@ function otherCells({ deal, money, t }: Context): MoneyCell[] {
   return cells;
 }
 
+type AvailableProfit = Extract<HeadlineProfit, { available: true }>;
+
+/** What a profit figure stands on. No journal will ever stand behind an unpostable one, so it is never called final. */
+export function profitStanding(profit: AvailableProfit, finished: boolean) {
+  if (profit.basis !== "MANAGEMENT_ESTIMATE") return finished ? "DealPageProfitFinal" : "DealPageProfitEstimate";
+  return profit.classification === "ACTUAL_UNPOSTABLE" ? "ProfitActualUnpostable" : "DealPageProfitEstimate";
+}
+
 function profitCell({ deal, money, t }: Context, profit: DealProfitView, finished: boolean): MoneyCell | null {
   if (typeof profit === "string") return null;
   if (!profit.available) {
@@ -188,16 +215,11 @@ function profitCell({ deal, money, t }: Context, profit: DealProfitView, finishe
       note: t("DealPageProfitUnknownWhy"),
     };
   }
-  const managed = profit.basis === "MANAGEMENT_ESTIMATE";
-  // No journal will ever stand behind an unpostable figure, so it is never called final.
-  const settled = managed && profit.classification === "ACTUAL_UNPOSTABLE"
-    ? "ProfitActualUnpostable"
-    : finished && !managed ? "DealPageProfitFinal" : "DealPageProfitEstimate";
   return {
     id: "profit",
     label: t(profit.amountMinor < 0 ? "DealPageLoss" : "DealPageProfit"),
     value: { amount: money(Math.abs(profit.amountMinor)) },
-    note: t(settled),
+    note: t(profitStanding(profit, finished)),
   };
 }
 
@@ -211,7 +233,7 @@ export function dealMoneyView({ deal, overview, overviewFailed, denominationUnus
   }>): MoneyView {
   // Said before permission is looked at: it carries no figure, and it explains why there are none.
   if (denominationUnusable) return { state: "UNUSABLE" };
-  if (deal.money === null) return { state: "HIDDEN" };
+  if (deal.money === null) return { state: "WITHHELD", invoiceOpen: deal.customerInvoiceState === "OPEN" };
   if (deal.applicationId !== null) {
     if (overviewFailed) return { state: "FAILED" };
     if (overview?.loading) return { state: "LOADING" };
