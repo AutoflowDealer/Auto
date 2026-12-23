@@ -12,7 +12,7 @@ const WORKFLOW_PATH = ".github/workflows/test.yml";
 const PAGE_SIZE = 100;
 const MAX_JOB_PAGES = 5;
 
-/** True when `run` is not a successful merge-queue run of test.yml on this commit of this repository. */
+/** True when `run` is a successful merge-queue run of test.yml on this commit of this repository. */
 function isQueueRun(run, repo, sha) {
   const own = (candidate) => candidate?.full_name?.toLowerCase() === repo.toLowerCase();
   return (

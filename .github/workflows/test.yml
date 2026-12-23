@@ -328,11 +328,9 @@ jobs:
             echo "::error::queue-reuse is only for a push to main with skipped slices (event '$GITHUB_EVENT_NAME', ref '$GITHUB_REF', slices '$SLICES_RESULT')."
             exit 1
           fi
-        else
-          if [ "$SLICES_RESULT" != "success" ]; then
-            echo "::error::Coverage slices concluded '$SLICES_RESULT'; every slice must succeed."
-            exit 1
-          fi
+        elif [ "$SLICES_RESULT" != "success" ]; then
+          echo "::error::Coverage slices concluded '$SLICES_RESULT'; every slice must succeed."
+          exit 1
         fi
         case "$PLAN_MODE" in
           full|docs-only|queue-reuse) ;;

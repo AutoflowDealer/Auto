@@ -8,6 +8,9 @@
  *              path the allow-list does not name, a file status other than
  *              added/modified/deleted, an unreadable or empty change list, no
  *              reusable base coverage.
+ *
+ * A push to main has one more answer, `queue-reuse`, decided in
+ * selectUnitTests.mjs (docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md).
  */
 
 /** @typedef {{ status?: string, path: string, oldMode?: string, newMode?: string }} ChangedFile  git raw-diff status letter, path and the two file modes */

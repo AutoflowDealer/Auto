@@ -54,7 +54,7 @@ const gh = (runId = 5) => ([url]: string[]): GhResponse =>
     : { workflow_runs: [{ id: runId, head_sha: "", head_branch: "main", conclusion: "success" }] };
 
 describe("decide", () => {
-  test("a push is always the full suite", async () => {
+  test("a push that is not a first attempt on main is the full suite", async () => {
     const { root } = mergeRepo({ "lib/commission.ts": "export const a = 2;\n" });
     expect((await decide({ root, event: "push", repo: "o/r" })).mode).toBe("full");
   });

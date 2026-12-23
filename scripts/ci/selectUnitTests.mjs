@@ -183,7 +183,7 @@ export async function decide({ root, event, repo, ref, runAttempt, sha, gh = ghJ
   if (event !== "pull_request") {
     const decision = event === "push" && ref === "refs/heads/main" && runAttempt === "1"
       ? await decidePush({ repo, sha, gh })
-      : { mode: /** @type {const} */ ("full"), reason: `event '${event}' always runs the full suite` };
+      : { mode: /** @type {const} */ ("full"), reason: `event '${event}' (ref '${ref ?? ""}', attempt '${runAttempt ?? ""}') runs the full suite` };
     return await withAffected(decision, extra, { root, event, changed: [] });
   }
   // The checkout is the PR merge commit: first parent = the base it was merged

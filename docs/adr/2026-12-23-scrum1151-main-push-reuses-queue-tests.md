@@ -23,7 +23,7 @@ Any doubt means the full suite. A doubt found after the slices were skipped mean
    - the run is completed with the conclusion `success`
    - the latest attempt has one `unit-and-integration` job and 24 slice jobs, all concluded `success`
    - it has one unexpired `coverage-report` artifact.
-3. In this mode the slice job is skipped as a job, so it takes no runner. The required `unit-and-integration` job still runs. It accepts skipped slices only when the event is `push` and the mode is `queue-reuse`; in every other case each slice must succeed.
+3. In this mode the slice job is skipped as a job, so it takes no runner. The required `unit-and-integration` job still runs. It accepts skipped slices only when the event is `push`, the ref is `refs/heads/main` and the mode is `queue-reuse`; in every other case each slice must succeed.
 4. `unit-and-integration` downloads the queue run's `coverage-report`. Before it stamps the report, it checks the queue run's own provenance: same SHA, run id, workflow and repository, event `merge_group`, mode `full`, and matching byte length and SHA-256 of `lcov.info`. A mismatch fails the check.
 5. It then uploads the report as this run's `coverage-report`, with this run's identity and `mode`, `reusedFromSha` and `reusedFromRunId`. Sonar Main and the docs-only path keep reading a push run on main. Their admission rules do not change.
 6. "Re-run all jobs" is attempt 2 or later, so it always runs the full suite. That is the way out when a reuse fails. "Re-run failed jobs" keeps the old plan.
@@ -33,6 +33,8 @@ Any doubt means the full suite. A doubt found after the slices were skipped mean
 - The other jobs of `Tests` (type-check, convex-backend, lint, production-build, mobile-and-shared, dealer-worker, dependency-audit, secret-scan) still run on the push. Together they use about 16 runner-minutes. Making them wait for the plan would add a skipped-job path to eight required checks for little gain.
 - The queue and pull requests run what they ran before.
 - The release guard still reads only the push run's results and drops the queue's (`2026-12-16-merge-queue-readiness.md`, decision 5). A lone queue result still counts for nothing.
+
+This record replaces two older sentences that say a push to main always runs the full suite: decision 1 of `2026-12-16-merge-queue-readiness.md`, and decision 7 with section 6 of `2026-12-17-scrum1149-affected-unit-tests.md`.
 
 ## What the release evidence now means
 
