@@ -166,7 +166,11 @@ export function SocialDmReplyBar({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-9 gap-1 rounded-xl bg-indigo-500/10 px-3 text-xs text-indigo-700 dark:text-indigo-200"
+          className={
+            compact
+              ? "h-11 gap-1.5 rounded-full border px-4 text-sm font-bold"
+              : "h-9 gap-1 rounded-xl bg-indigo-500/10 px-3 text-xs text-indigo-700 dark:text-indigo-200"
+          }
           disabled={pending || sending || !boxIsFree}
           aria-busy={pending}
           title={!boxIsFree ? t("SocialAiDraftClearToSuggest") : undefined}
@@ -248,7 +252,9 @@ export function SocialDmReplyBar({
                   : "h-10 min-h-10 min-w-0 flex-1 resize-none bg-card"
               : expanded
                 ? "min-h-12 min-w-[min(100%,13rem)] flex-1 resize-none bg-background field-sizing-content"
-                : "h-10 min-h-10 resize-none rounded-xl border-indigo-500/30 bg-indigo-500/5"
+                : compact
+                  ? "h-11 min-h-11 resize-none rounded-xl bg-background py-2.5"
+                  : "h-10 min-h-10 resize-none rounded-xl border-indigo-500/30 bg-indigo-500/5"
           }
         />
         {inbox && aiDraft.preview && (
@@ -273,7 +279,11 @@ export function SocialDmReplyBar({
         {(inbox || expanded) && (
           <Button
             size="sm"
-            className="min-h-10 h-auto max-w-full whitespace-normal rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
+            className={
+              compact
+                ? "min-h-11 h-auto max-w-full whitespace-normal rounded-full px-5 font-bold"
+                : "min-h-10 h-auto max-w-full whitespace-normal rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
+            }
             aria-label={recipient ? undefined : t("SendMessage")}
             disabled={sending || !text.trim()}
             onClick={() => void handleSend()}

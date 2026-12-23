@@ -137,7 +137,8 @@ export function ChoiceField<T extends string>({ label, value, onChange, options,
         {options.map(([id, text]) => (
           <label
             key={id}
-            className="flex min-h-11 min-w-20 flex-1 cursor-pointer items-center justify-center rounded-xl border border-input px-3 py-2 text-center font-semibold transition-colors hover:border-foreground has-checked:border-foreground has-checked:bg-foreground has-checked:text-(--show-page) has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--show-accent-text)"
+            // Never narrower than its longest word: the next answer moves to a new line instead.
+            className="flex min-h-11 min-w-min flex-[1_1_5rem] cursor-pointer [overflow-wrap:break-word] items-center justify-center rounded-xl border border-input px-3 py-2 text-center font-semibold transition-colors hover:border-foreground has-checked:border-foreground has-checked:bg-foreground has-checked:text-(--show-page) has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--show-accent-text)"
           >
             <input type="radio" name={name} value={id} checked={value === id} onChange={() => onChange(id)} className="sr-only" />
             {text}
@@ -245,7 +246,8 @@ export function FindField({ label, required, error, wide, placeholder, chosen, o
           <input
             {...wired}
             type="search"
-            dir="auto"
+            // "auto" reads an empty field as left to right and puts the Arabic hint on the wrong side.
+            dir={typed ? "auto" : undefined}
             autoComplete="off"
             value={typed}
             placeholder={placeholder}
@@ -271,8 +273,8 @@ export function FindField({ label, required, error, wide, placeholder, chosen, o
                       onClick={() => onChoose(match)}
                       className="min-h-11 w-full rounded-xl bg-(--show-panel) px-3.5 py-1.5 text-start leading-snug hover:bg-accent focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
                     >
-                      <bdi className="block font-bold">{match.name}</bdi>
-                      {match.detail && <bdi className="block text-sm text-muted-foreground">{match.detail}</bdi>}
+                      <b className="block"><bdi>{match.name}</bdi></b>
+                      {match.detail && <span className="block text-sm text-muted-foreground"><bdi>{match.detail}</bdi></span>}
                     </button>
                   </li>
                 ))}

@@ -37,8 +37,9 @@ function Who({ leads, page: { said } }: Readonly<{ leads: readonly Lead[]; page:
   if (leads.length === 1)
     return (
       <>
-        <bdi className="block font-bold">{nameOf(first)}</bdi>
-        {first.car && <bdi className="block text-sm text-muted-foreground">{first.car.name}</bdi>}
+        {/* The line follows the page; only the name inside it follows its own letters. */}
+        <b className="block"><bdi>{nameOf(first)}</bdi></b>
+        {first.car && <span className="block text-sm text-muted-foreground"><bdi>{first.car.name}</bdi></span>}
       </>
     );
   return (

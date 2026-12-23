@@ -183,7 +183,7 @@ export function LeadDetails({ context, detail, messages, history, relations }: R
                 const count = ofLead(data.quotes).length;
                 return count > 0 ? counted(said, "ProspectQuoteCount", count) : t("ProspectNoQuotes");
               })
-            : ""
+            : t("ProspectTasksHidden")
         }
       >
         {relations && (
