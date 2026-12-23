@@ -85,6 +85,8 @@ const decisionValidator = v.object({
 });
 
 type Now = typeof nowValidator.type;
+/** Named, so that every caller sees `closeBlockers` whichever step answers. */
+type StepAnswer = Omit<typeof decisionValidator.type, "mode" | "journey">;
 type StepState = typeof stepState.type;
 
 /** The page's steps as groups of rail stages. The close has no rail stage; it is read from the recorded close. */
@@ -282,7 +284,7 @@ const isLive = (stages: DealStage[], keys: readonly DealStageKey[]) =>
   stages.some((stage) => keys.includes(stage.key) && isCurrent(stage));
 
 /** The step of an active deal, from whichever of its parts is answered so far. */
-async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]) {
+async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]): Promise<StepAnswer> {
   const { status } = app;
   // First, ahead of the papers: with the handover recorded the close command is where an outstanding paper is refused.
   if (closeIsNext(app)) {
@@ -302,7 +304,7 @@ async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages:
   return NOT_COVERED;
 }
 
-const NOT_COVERED = { now: { kind: "NOT_COVERED" } satisfies Now, blockers: [], also: [] };
+const NOT_COVERED: StepAnswer = { now: { kind: "NOT_COVERED" }, blockers: [], also: [] };
 
 export const decision = query({
   args: {
