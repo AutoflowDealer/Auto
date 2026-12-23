@@ -188,7 +188,7 @@ const noCheckThenUseFile = {
       race:
         "Drop the `{{check}}({{target}})` check before `{{use}}`: the file can change in between, and CodeQL (js/file-system-race) refuses it on the PR. " +
         'Call `{{use}}` once inside try/catch and treat `error.code === "ENOENT"` as missing (a directory throws "EISDIR"); ' +
-        'to create only when absent, write with `{ flag: "wx" }`; to inspect the file and then read it, `openSync` once and use `fstatSync` and `readFileSync` on that descriptor.',
+        'to create only when absent, write with `{ flag: "wx" }`; to inspect the file and then read it, `openSync` once and use `fstatSync` and `readFileSync` on that descriptor.{{link}}',
     },
   },
   create(context) {
@@ -207,7 +207,14 @@ const noCheckThenUseFile = {
         const checked = scopes.at(-1);
         // The message names the first check: it is the one a reader sees first.
         if (FILE_CHECKS.has(name)) checked.set(target, checked.get(target) ?? name);
-        else if (checked.has(target)) context.report({ node, messageId: "race", data: { check: checked.get(target), use: name, target } });
+        else if (checked.has(target)) {
+          const check = checked.get(target);
+          // lstat refuses a symlink; a plain open follows one, so the fix has to keep the refusal.
+          const link = check.startsWith("lstat")
+            ? ` \`${check}\` refuses a symlink, so keep that: \`openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))\` and treat \`error.code === "ELOOP"\` as refused.`
+            : "";
+          context.report({ node, messageId: "race", data: { check, use: name, target, link } });
+        }
       },
     };
   },

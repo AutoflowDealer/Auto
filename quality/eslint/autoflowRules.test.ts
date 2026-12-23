@@ -143,9 +143,13 @@ describe("autoflow/no-check-then-use-file", () => {
     expect(found[0]).toContain('"ENOENT"');
   }, TIMEOUT);
 
-  test("rejects the two reads of PR 1073 and the conditional read of PR 1107", async () => {
+  test("rejects the lstat read of PR 1073 and the conditional read of PR 1107", async () => {
     const staged = "function f(p) { const s = lstatSync(p); if (!s.isFile()) throw new Error(); return readFileSync(p); }\n";
-    expect(await messages(staged)).toHaveLength(1);
+    const found = await messages(staged);
+    expect(found).toHaveLength(1);
+    // lstat refuses a link; the named fix must not turn that into reading through it.
+    expect(found[0]).toContain("O_NOFOLLOW");
+    expect((await messages("const h = (p) => existsSync(p) && readFileSync(p);\n"))[0]).not.toContain("O_NOFOLLOW");
     const record = 'function g(o, r) { writeFileSync(o.write, r(existsSync(o.write) ? readFileSync(o.write, "utf8") : "")); }\n';
     expect(await messages(record)).toHaveLength(1);
   }, TIMEOUT);
