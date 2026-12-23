@@ -158,7 +158,7 @@ Design for affected mode:
 3. Repository thresholds (90/85/75/90 on 17 files in `vitest.config.ts`) are NOT enforced in affected mode, because a subset cannot reproduce them; they stay enforced on `full`. The merge queue run enforces them before merge.
 4. `coverage-provenance.json` gets `mode: "affected"`, `selectedFiles`, `reusedFromSha`, `reusedFromRunId`, and the step summary says so (same pattern as docs-only).
 5. If no base `coverage-report` is found: `full`.
-6. Risk: `Tests` has `concurrency: cancel-in-progress: true` keyed on `github.ref`, so a push run on main is cancelled by the next push. Measured: of the last 40 main push runs 33 succeeded, 4 failed, 2 were cancelled, 1 was in progress. At 80 merges a day (one per 18 min) a 30-minute push run would be cancelled most of the time and base coverage would rarely exist. Fix: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, plus take the nearest ancestor with a coverage artifact (stale base records for unchanged files only affect the displayed overall coverage, not the new-code gate; the overlay step drops any path that no longer exists).
+6. Risk: `Tests` has `concurrency: cancel-in-progress: true` keyed on `github.ref`, so a push run on main is cancelled by the next push. Measured: of the last 40 main push runs 33 succeeded, 4 failed, 2 were cancelled, 1 was in progress. At 80 merges a day (one per 18 min) a 30-minute push run would be cancelled most of the time and base coverage would rarely exist. Fix: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, plus take the nearest ancestor with a coverage artifact (stale base records for unchanged files only affect the displayed overall coverage, not the new-code gate; the overlay step drops any path that no longer exists). Replaced on 2026-12-23 by "Phase 2(e) as built": only the report of the exact base commit counts, and without it the run is `full`.
 
 Single-pass experiment (does the second pass have to exist?). Measured locally, vitest 4.1.9, three tests (`convex/orgSettings*.test.ts`), one run with the union coverage scope, blob written, then merged twice:
 
@@ -404,3 +404,20 @@ The planner does not write this file yet: `unit-plan.affected.json` nests the li
 The tests replace the child processes and use real-format blobs. One local run on Windows used real Vitest processes: two selected files in two slices, then the unit merge and the Sonar merge. Each slice ran only its own files, 179 tests in all with the authority suite, and both merges succeeded.
 
 Not verified: a run in GitHub Actions with a selection.
+
+## Phase 2(e) as built: the coverage overlay
+
+`scripts/ci/overlayAffectedCoverage.mjs` turns the partial report of an affected run into the report that Sonar reads. No workflow calls it yet.
+
+- **Which record wins.** A file that the pull request changed or added gets the affected run's record. Every other file keeps the base record. A deleted file, and the old name of a renamed file, has no record.
+- **The base is the exact base commit.** Section 4, item 6 allowed the nearest ancestor. An ancestor's report describes other code: a file that main changed in between would carry stale line numbers. The docs-only path already asks for the exact commit. Without that report the run is `full`.
+- **The base report must prove itself.** Its manifest must name the base commit, a whole-tree mode, and the size and SHA-256 of the file. A base in `affected` mode is refused.
+- **Lost coverage stops the step.** If the base covers a changed file that still exists and the affected run has no record of it, the step fails and names the file.
+- **A failure writes nothing.** The script computes and checks the whole result before the first write.
+
+Checked by hand: a real partial report laid over the real report of main commit `ff59392cc` (1,304 records) gave 1,299 records, and `validateLcovSources` accepted them.
+
+Left for the workflow change:
+
+- `apps/mobile` and `packages/shared` coverage comes from other jobs. The affected path must append it before the overlay, as `full` does. Otherwise a change there fails with lost coverage.
+- `coverage-summary.json` and the HTML report still describe the subset. The workflow must not present them as the coverage of the tree.
