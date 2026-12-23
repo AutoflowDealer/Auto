@@ -7,6 +7,7 @@ import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { resolveScenarioCompletionContext } from "./scenarioCompletionContext.mjs";
 import { readScenarioCompletionCandidate, readScenarioCompletionState } from "./scenarioCompletionState.mjs";
 import { createScenarioCompletionApi } from "./scenarioCompletionTransport.mjs";
+import { readTestedBase } from "./scenarioTestedBase.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const POSITIVE_ID = /^[1-9][0-9]{0,14}$/u;
@@ -24,16 +25,37 @@ function environment(env) {
   return { repository, repositoryId };
 }
 
-/** The worktree is the protected base; candidate files remain unexecuted Git objects. */
+function fetchScenarioMerge(root, prNumber) {
+  execFileSync(resolveTrustedGitExecutable(), ["fetch", "--no-tags", "origin", `+refs/pull/${prNumber}/merge:refs/autoflow/scenario-merge`], {
+    cwd: root, timeout: 60_000, stdio: "pipe",
+  });
+}
+
+/** The tested merge's base from Git, read once per merge: main only moves forward. */
+function testedBaseReader(root, prNumber) {
+  const known = new Map();
+  return identity => {
+    const key = JSON.stringify(identity);
+    if (!known.has(key)) {
+      fetchScenarioMerge(root, prNumber);
+      known.set(key, readTestedBase(root, identity));
+    }
+    return known.get(key);
+  };
+}
+
+/**
+ * The worktree is the protected base; candidate files remain unexecuted Git objects. readTestedBase has
+ * proved that base is on main, which may have moved past the workflow commit.
+ */
 async function withBaseCheckout(root, candidate, workflowSha, operation) {
   const git = (...args) => execFileSync(resolveTrustedGitExecutable(), args, {
     cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
   }).trim();
-  git("fetch", "--no-tags", "origin", `refs/pull/${candidate.prNumber}/merge:refs/autoflow/scenario-merge`);
+  fetchScenarioMerge(root, candidate.prNumber);
   if (git("rev-parse", "HEAD") !== workflowSha || git("rev-parse", "refs/autoflow/scenario-merge") !== candidate.testedSha) {
     throw new Error("SCENARIO_COMPLETION_CONTEXT_CHANGED");
   }
-  git("merge-base", "--is-ancestor", candidate.baseSha, workflowSha);
   try {
     git("cat-file", "-e", `${candidate.baseSha}:scripts/regression/scenarioCompletionCli.mjs`);
     git("cat-file", "-e", `${candidate.baseSha}:scripts/regression/scenarioCompletionCheckUrl.mjs`);
@@ -67,7 +89,8 @@ export async function runScenarioCompletionCommand({ root, args, env, transport,
     return result;
   }
   if (args[0] !== "verify" || !POSITIVE_ID.test(env.SCENARIO_PR_NUMBER ?? "")) throw new Error("SCENARIO_COMPLETION_MODE_INVALID");
-  const stateArgs = { api: connection.api, repositoryId, prNumber: Number(env.SCENARIO_PR_NUMBER) };
+  const prNumber = Number(env.SCENARIO_PR_NUMBER);
+  const stateArgs = { api: connection.api, repositoryId, prNumber, resolveBase: testedBaseReader(root, prNumber) };
   const { candidate } = readScenarioCompletionCandidate(stateArgs);
   const assertSameMerge = current => {
     if (["baseSha", "headSha", "testedSha"].some(key => current[key] !== candidate[key])) {

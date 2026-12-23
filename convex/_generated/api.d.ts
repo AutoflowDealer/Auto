@@ -208,6 +208,9 @@ import type * as domains_ai_expenseProposalValidators from "../domains/ai/expens
 import type * as domains_ai_index from "../domains/ai/index.js";
 import type * as domains_ai_keyCrypto from "../domains/ai/keyCrypto.js";
 import type * as domains_ai_keyStore from "../domains/ai/keyStore.js";
+import type * as domains_ai_leadAgent_decideLeadReply from "../domains/ai/leadAgent/decideLeadReply.js";
+import type * as domains_ai_leadAgent_leadReading from "../domains/ai/leadAgent/leadReading.js";
+import type * as domains_ai_leadAgent_replySentences from "../domains/ai/leadAgent/replySentences.js";
 import type * as domains_ai_provider from "../domains/ai/provider.js";
 import type * as domains_ai_settings from "../domains/ai/settings.js";
 import type * as domains_deal_applicationReads from "../domains/deal/applicationReads.js";
@@ -215,6 +218,7 @@ import type * as domains_deal_applicationStatus from "../domains/deal/applicatio
 import type * as domains_deal_cancelCashReceiptCredit from "../domains/deal/cancelCashReceiptCredit.js";
 import type * as domains_deal_cancellation from "../domains/deal/cancellation.js";
 import type * as domains_deal_cancellationTeardown from "../domains/deal/cancellationTeardown.js";
+import type * as domains_deal_closeRefusals from "../domains/deal/closeRefusals.js";
 import type * as domains_deal_closingReadiness from "../domains/deal/closingReadiness.js";
 import type * as domains_deal_cockpitMoney from "../domains/deal/cockpitMoney.js";
 import type * as domains_deal_cockpitProjection from "../domains/deal/cockpitProjection.js";
@@ -222,6 +226,7 @@ import type * as domains_deal_cockpitSetOffRequest from "../domains/deal/cockpit
 import type * as domains_deal_cockpitSettlement from "../domains/deal/cockpitSettlement.js";
 import type * as domains_deal_cockpitWorkflow from "../domains/deal/cockpitWorkflow.js";
 import type * as domains_deal_dealDeposits from "../domains/deal/dealDeposits.js";
+import type * as domains_deal_dealPageStatusStep from "../domains/deal/dealPageStatusStep.js";
 import type * as domains_deal_expectedPayment from "../domains/deal/expectedPayment.js";
 import type * as domains_deal_finalizationPosting from "../domains/deal/finalizationPosting.js";
 import type * as domains_deal_finalizeDeal from "../domains/deal/finalizeDeal.js";
@@ -988,6 +993,9 @@ declare const fullApi: ApiFromModules<{
   "domains/ai/index": typeof domains_ai_index;
   "domains/ai/keyCrypto": typeof domains_ai_keyCrypto;
   "domains/ai/keyStore": typeof domains_ai_keyStore;
+  "domains/ai/leadAgent/decideLeadReply": typeof domains_ai_leadAgent_decideLeadReply;
+  "domains/ai/leadAgent/leadReading": typeof domains_ai_leadAgent_leadReading;
+  "domains/ai/leadAgent/replySentences": typeof domains_ai_leadAgent_replySentences;
   "domains/ai/provider": typeof domains_ai_provider;
   "domains/ai/settings": typeof domains_ai_settings;
   "domains/deal/applicationReads": typeof domains_deal_applicationReads;
@@ -995,6 +1003,7 @@ declare const fullApi: ApiFromModules<{
   "domains/deal/cancelCashReceiptCredit": typeof domains_deal_cancelCashReceiptCredit;
   "domains/deal/cancellation": typeof domains_deal_cancellation;
   "domains/deal/cancellationTeardown": typeof domains_deal_cancellationTeardown;
+  "domains/deal/closeRefusals": typeof domains_deal_closeRefusals;
   "domains/deal/closingReadiness": typeof domains_deal_closingReadiness;
   "domains/deal/cockpitMoney": typeof domains_deal_cockpitMoney;
   "domains/deal/cockpitProjection": typeof domains_deal_cockpitProjection;
@@ -1002,6 +1011,7 @@ declare const fullApi: ApiFromModules<{
   "domains/deal/cockpitSettlement": typeof domains_deal_cockpitSettlement;
   "domains/deal/cockpitWorkflow": typeof domains_deal_cockpitWorkflow;
   "domains/deal/dealDeposits": typeof domains_deal_dealDeposits;
+  "domains/deal/dealPageStatusStep": typeof domains_deal_dealPageStatusStep;
   "domains/deal/expectedPayment": typeof domains_deal_expectedPayment;
   "domains/deal/finalizationPosting": typeof domains_deal_finalizationPosting;
   "domains/deal/finalizeDeal": typeof domains_deal_finalizeDeal;

@@ -46,6 +46,12 @@ function receiptFixture() {
 }
 
 describe("protected browser receipt provenance", () => {
+  it("verifies a merge built on a newer main than the pull request still names", () => {
+    const fixture = receiptFixture();
+    fixture.pull.base.sha = "c".repeat(40);
+    expect(verifyTrustedBrowserReceipt(fixture)).toBe(true);
+  });
+
   it("verifies the successful exact attempt even when GitHub omits the workflow run's PR list", () => {
     expect(verifyTrustedBrowserReceipt(receiptFixture())).toBe(true);
   });
@@ -67,6 +73,10 @@ describe("protected browser receipt provenance", () => {
     ["a pull request retargeted away from main", ({ pull }) => { pull.base.ref = "release"; }],
     ["a superseded live merge ref", ({ mergeRef }) => { mergeRef.object.sha = "c".repeat(40); }],
     ["a changed base parent", ({ merge }) => { merge.parents[0].sha = "c".repeat(40); }],
+    ["a receipt for another base, whatever the pull request says", (fixture) => {
+      fixture.expected = { ...fixture.expected, baseSha: "c".repeat(40) };
+      fixture.pull.base.sha = "c".repeat(40);
+    }],
     ["a different tested merge inside the evidence", ({ evidence }) => { evidence.testedSha = "c".repeat(40); }],
   ];
 

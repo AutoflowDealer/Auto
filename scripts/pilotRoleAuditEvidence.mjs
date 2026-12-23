@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { finished, pipeline } from "node:stream/promises";
 import { createRequire } from "node:module";
+import { once } from "node:events";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SCREEN_AUDIT_ROUTES } from "../playwright/fixtures/screenAuditRoutes.ts";
@@ -412,12 +413,32 @@ export async function importAuditRecipient({ gpgBinary, keyHome, publicKey, fing
   return { homeArgument, encryptionFingerprint };
 }
 
-/** @param {import("node:child_process").ChildProcess} child */
-function completed(child) {
-  return new Promise((resolve, reject) => {
-    child.once("error", () => reject(new AuditEvidenceError("ENCRYPTION_FAILED")));
-    child.once("close", (code) => code === 0 ? resolve(undefined) : reject(new AuditEvidenceError("ENCRYPTION_FAILED")));
-  });
+/** @param {import("node:child_process").ChildProcess} child Rejects on a spawn error too. */
+async function succeeded(child) { if ((await once(child, "close"))[0] !== 0) throw new AuditEvidenceError("ENCRYPTION_FAILED"); }
+/** Tar streamed into GPG for the recipient only, or no archive. @param {{tarBinary: string, gpgBinary: string, directory: string,
+ * entries: string[], destination: string, homeArgument: string, encryptionFingerprint: string, diagnostics?: import("node:stream").Writable}} options */
+export async function encryptAuditArchive({ tarBinary, gpgBinary, directory, entries, destination, homeArgument, encryptionFingerprint, diagnostics }) {
+  const stderr = diagnostics ? "pipe" : "ignore";
+  const tar = spawn(tarBinary, ["-cf", "-", "-C", directory, ...entries], { stdio: ["ignore", "pipe", stderr], timeout: 120_000, windowsHide: true });
+  const gpg = spawn(gpgBinary, ["--homedir", homeArgument, "--batch", "--no-tty", "--trust-model", "always",
+    "--recipient", `${encryptionFingerprint}!`, "--cipher-algo", "AES256", "--output", gpgArgumentPath(gpgBinary, destination), "--encrypt"],
+  { stdio: ["pipe", "ignore", stderr], timeout: 120_000, windowsHide: true });
+  if (diagnostics) for (const child of [tar, gpg]) child.stderr?.pipe(diagnostics, { end: false });
+  try {
+    if (!tar.stdout || !gpg.stdin) throw new AuditEvidenceError("ENCRYPTION_FAILED");
+    await Promise.all([succeeded(tar), succeeded(gpg), pipeline(tar.stdout, gpg.stdin)]);
+    if ((await regularFile(destination)).size === 0) throw new AuditEvidenceError("ENCRYPTION_FAILED");
+  } catch {
+    tar.kill(); gpg.kill();
+    await fs.rm(destination, { force: true });
+    throw new AuditEvidenceError("ENCRYPTION_FAILED");
+  }
+}
+
+/** @param {string} gpgBinary @param {string} homeArgument Stops the agent of one disposable key home. */
+export function stopGpgAgent(gpgBinary, homeArgument) {
+  const gpgconf = path.join(path.dirname(gpgBinary), process.platform === "win32" ? "gpgconf.exe" : "gpgconf");
+  spawnSync(gpgconf, ["--homedir", homeArgument, "--kill", "all"], { timeout: 10_000, windowsHide: true, stdio: "ignore" });
 }
 
 /** Archive only copies made by this invocation, streaming directly into GPG.
@@ -536,24 +557,9 @@ export async function packageAuditEvidence({ resultsRoot, privateLog, publicRoot
       diagnostic: { logTruncated, captureInventoryAccepted: !validationError, refusal: validationError?.message ?? null } }), { mode: 0o600 });
     await fs.mkdir(publication, { mode: 0o700 });
     const diagnostics = createWriteStream(path.join(staging, "encryption.log"), { mode: 0o600 });
-    const tar = spawn(tarBinary, ["-cf", "-", "-C", archiveRoot, "captures", "browser.log", "manifest.json",
-      ...(roleReportBytes ? ["role-results.json"] : [])],
-      { stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, windowsHide: true });
-    const gpg = spawn(gpgBinary, ["--homedir", keyHomeArgument, "--batch", "--no-tty", "--trust-model", "always",
-      "--recipient", `${recipient.encryptionFingerprint}!`, "--cipher-algo", "AES256", "--output", gpgArgumentPath(gpgBinary, ciphertext), "--encrypt"],
-    { stdio: ["pipe", "ignore", "pipe"], timeout: 120_000, windowsHide: true });
-    tar.stderr?.pipe(diagnostics, { end: false });
-    gpg.stderr?.pipe(diagnostics, { end: false });
-    await withEvidenceCleanup(async () => {
-     try {
-      if (!tar.stdout || !gpg.stdin) throw new AuditEvidenceError("ENCRYPTION_FAILED");
-      await Promise.all([completed(tar), completed(gpg), pipeline(tar.stdout, gpg.stdin)]);
-     } catch {
-      tar.kill(); gpg.kill();
-      throw new AuditEvidenceError("ENCRYPTION_FAILED");
-     }
-    }, async () => { diagnostics.end(); await finished(diagnostics); });
-    if ((await regularFile(ciphertext)).size === 0) throw new AuditEvidenceError("ENCRYPTION_FAILED");
+    await withEvidenceCleanup(() => encryptAuditArchive({ tarBinary, gpgBinary, directory: archiveRoot,
+      entries: ["captures", "browser.log", "manifest.json", ...(roleReportBytes ? ["role-results.json"] : [])],
+      destination: ciphertext, ...recipient, diagnostics }), async () => { diagnostics.end(); await finished(diagnostics); });
     const cipherHash = createHash("sha256");
     for await (const chunk of createReadStream(ciphertext)) cipherHash.update(chunk);
     summary = { ...summary, ciphertextSha256: cipherHash.digest("hex") };
@@ -574,10 +580,7 @@ export async function packageAuditEvidence({ resultsRoot, privateLog, publicRoot
     throw error instanceof AuditEvidenceError ? error : new AuditEvidenceError("EVIDENCE_UNAVAILABLE");
    }
   }, async () => {
-    if (keyHomeArgument) {
-      const gpgconf = path.join(path.dirname(gpgBinary), process.platform === "win32" ? "gpgconf.exe" : "gpgconf");
-      spawnSync(gpgconf, ["--homedir", keyHomeArgument, "--kill", "all"], { timeout: 10_000, windowsHide: true, stdio: "ignore" });
-    }
+    if (keyHomeArgument) stopGpgAgent(gpgBinary, keyHomeArgument);
     // This is the private staging directory this function itself just created.
     await removePrivateDirectory(staging, path.dirname(output), ".role-evidence-private-");
   });
@@ -598,7 +601,7 @@ export function captureAuditProcess({ command, args, cwd, logFile, env, timeout 
 /** The committed recipient is public data; its fingerprint is independently
  * compared with owner-held custody during source review. No private key in CI.
  */
-const recipientSchema = z.object({ fingerprint: z.string().regex(FINGERPRINT),
+export const recipientSchema = z.object({ fingerprint: z.string().regex(FINGERPRINT),
   publicKey: z.string().startsWith("-----BEGIN PGP PUBLIC KEY BLOCK-----").max(64 * 1024) }).strict();
 
 function candidateAuditEnvironment(env) {
@@ -669,10 +672,7 @@ export async function runRoleAudit({ cwd = process.cwd(), env = process.env, bro
       roleReportFile, runContext, repoRoot: cwd, trustedFiles });
     return summary;
   }, async () => {
-    if (homeArgument) {
-      const gpgconf = path.join(path.dirname(gpgBinary), process.platform === "win32" ? "gpgconf.exe" : "gpgconf");
-      spawnSync(gpgconf, ["--homedir", homeArgument, "--kill", "all"], { timeout: 10_000, windowsHide: true, stdio: "ignore" });
-    }
+    if (homeArgument) stopGpgAgent(gpgBinary, homeArgument);
     await removePrivateDirectory(invocationRoot, runnerTemp, ".role-evidence-invocation-");
   });
 }
