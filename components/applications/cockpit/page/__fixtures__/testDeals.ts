@@ -1,5 +1,6 @@
 import type { Id } from "@/convex/_generated/dataModel";
 import { DEAL_STAGE_ORDER, type FinancedDealStageKey } from "@/convex/utils/financingEconomics";
+import { formatMinorAmount } from "@/lib/moneyDisplay";
 import type { DealCockpitViewProps } from "../../DealCockpitViewProps";
 import type { ClosingReadinessView } from "../../DealClosingReadinessList";
 import type { FinancedDealOverviewData, FinancialSummaryData } from "../../DealFinancialOverview";
@@ -237,7 +238,7 @@ const costLine = (feeType: string, description: string, actual: number | undefin
   handoverPayment: actual === undefined ? "NO_ACTUAL" : "PAID_DIRECT",
 });
 export const inJod = (minor: number, currency = "JOD") =>
-  `${(minor / JOD).toLocaleString("en-US")} ${currency === "JOD" ? "د.أ" : currency}`;
+  `${formatMinorAmount(minor, JOD)} ${currency === "JOD" ? "د.أ" : currency}`;
 
 /** What the costs come to, recorded and still expected, as the server adds them up. */
 const COST_STATES = {
