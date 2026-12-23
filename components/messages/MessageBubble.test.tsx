@@ -137,6 +137,11 @@ it("shows an Arabic staff time without English suffixes",()=>{
  expect(container.querySelector("bdi[dir=ltr]")?.textContent).toBe("16:05")
 })
 
+it("shows what a message carries under its text", () => {
+  const { getByText } = renderBubble(Date.now(), { record: <a href="/car">Tucson</a> });
+  expect(getByText("Tucson").previousElementSibling?.tagName).toBe("P");
+});
+
 it.each(["seen","delivered","sent"])("prints %s without interaction on the latest outgoing bubble",status=>{
  const {getByText}=renderBubble(Date.now(),{status,latestOutgoing:true})
  expect(getByText("MessagesStatus"+status[0].toUpperCase()+status.slice(1))).toBeTruthy()

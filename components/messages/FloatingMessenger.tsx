@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -274,6 +275,14 @@ function FloatingMessengerInner({ orgId }: Props) {
             onStart={setDialogMode}
             onSelect={handleSelectConversation}
           />
+          <Link
+            prefetch={false}
+            href={`/${orgId}/messages`}
+            onClick={closeList}
+            className="shrink-0 border-t p-3 text-center text-sm font-semibold hover:bg-muted"
+          >
+            {t("TalkOpenPage")}
+          </Link>
         </div>
       )}
       {/* ── Mobile: full-screen chat sheet ───────────────────────────────────── */}
@@ -291,7 +300,6 @@ function FloatingMessengerInner({ orgId }: Props) {
       {dialogMode && (
         <NewConversationDialog
           orgId={orgId}
-          open={true}
           mode={dialogMode}
           onClose={() => setDialogMode(null)}
           onConversationCreated={(id) => {

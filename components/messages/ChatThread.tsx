@@ -10,6 +10,7 @@ import { StaffComposer } from "./StaffComposer";
 import { toast } from "@/components/ui/sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { MessageBubble } from "./MessageBubble";
+import { RecordLink } from "./RecordLink";
 import { useChatAutoScroll } from "./useChatAutoScroll";
 import { playSound } from "@/lib/messageSounds";
 import { cn } from "@/lib/utils";
@@ -268,6 +269,7 @@ export function ChatThread({
                 latestOutgoing={isMine && latestOutgoingId === msg._id}
                 showAvatar={showAvatar}
                 isGroup={!isDm}
+                record={msg.record && <RecordLink orgId={conversation.orgId} record={msg.record} />}
               />
             );
           })}

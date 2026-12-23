@@ -185,8 +185,9 @@ const SHOWN_MATCHES = 5;
 const TYPING_PAUSE_MS = 250;
 
 /** Finds one record by name: what is typed is looked up by the server, and the choice stays in view. */
-export function FindField({ label, placeholder, chosen, onChoose, asked, onAsk, found }: Readonly<{
+export function FindField({ label, required, placeholder, chosen, onChoose, asked, onAsk, found }: Readonly<{
   label: string;
+  required?: boolean;
   placeholder: string;
   chosen: Match | null;
   onChoose: (match: Match | null) => void;
@@ -225,7 +226,7 @@ export function FindField({ label, placeholder, chosen, onChoose, asked, onAsk, 
       </div>
     );
   return (
-    <Field label={label} optional>
+    <Field label={label} optional={!required}>
       {(wired) => (
         <>
           <input

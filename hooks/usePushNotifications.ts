@@ -5,7 +5,8 @@ import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
 
-export type PushSupportState = "unsupported" | "no-vapid-key" | "default" | "granted" | "denied";
+/** `checking` until the browser has been asked, which happens after the first render. */
+export type PushSupportState = "checking" | "unsupported" | "no-vapid-key" | "default" | "granted" | "denied";
 
 /** VAPID public keys are base64url; pushManager.subscribe() needs raw bytes. */
 function urlBase64ToUint8Array(base64Url: string): Uint8Array {
@@ -23,7 +24,9 @@ function urlBase64ToUint8Array(base64Url: string): Uint8Array {
  * permission prompts that aren't tied to a user gesture.
  */
 export function usePushNotifications(orgId: Id<"organizations"> | null) {
-  const [state, setState] = useState<PushSupportState>("unsupported");
+  const [state, setState] = useState<PushSupportState>("checking");
+  // Being allowed to notify is not being signed up: turning it off here leaves the permission as it is.
+  const [on, setOn] = useState<boolean | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   const subscribeMutation = useMutation(api.pushSubscriptions.subscribe);
@@ -33,7 +36,7 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
 
   // Deliberately deferred to an effect rather than computed during render:
   // browser/Notification support can't be evaluated during SSR, so the
-  // "unsupported" default must render first and this syncs the real value in
+  // "checking" default must render first and this syncs the real value in
   // after mount — computing it inline would produce a client/server mismatch.
   useEffect(() => {
     const supported =
@@ -48,7 +51,8 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
     } else if (!vapidPublicKey) {
       next = "no-vapid-key";
     } else {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      // Without the worker nothing can arrive, whatever the permission says.
+      navigator.serviceWorker.register("/sw.js").catch(() => setState("unsupported"));
       next = Notification.permission === "granted" ? "granted" : Notification.permission === "denied" ? "denied" : "default";
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -82,8 +86,9 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
     (async () => {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
+      setOn(subscription !== null);
       if (subscription) await syncSubscription(subscription);
-    })();
+    })().catch(console.error);
   }, [state, orgId, syncSubscription]);
 
   const enable = useCallback(async () => {
@@ -103,6 +108,7 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
         }));
 
       await syncSubscription(subscription);
+      setOn(true);
     } finally {
       setBusy(false);
     }
@@ -118,10 +124,11 @@ export function usePushNotifications(orgId: Id<"organizations"> | null) {
         await unsubscribeMutation({ orgId, endpoint: subscription.endpoint });
         await subscription.unsubscribe();
       }
+      setOn(false);
     } finally {
       setBusy(false);
     }
   }, [orgId, unsubscribeMutation]);
 
-  return { state, busy, enable, disable };
+  return { state, on, busy, enable, disable };
 }

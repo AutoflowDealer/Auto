@@ -1,227 +1,190 @@
 "use client";
-
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
-import { Id } from "@/convex/_generated/dataModel";
+import type { Id } from "@/convex/_generated/dataModel";
+import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { TextField } from "@/components/tasks/TaskFields";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
-import { Check, X } from "lucide-react";
+import { getCodedErrorMessage } from "@/lib/errors";
+import { cn } from "@/lib/utils";
 
-interface Props {
-  orgId: Id<"organizations">;
-  open: boolean;
-  mode: "dm" | "group";
-  onClose: () => void;
-  onConversationCreated: (id: Id<"dmConversations">) => void;
+type OrgId = Id<"organizations">;
+type Person = NonNullable<FunctionReturnType<typeof api.directMessages.getOrgMembers>[number]>;
+
+/** Shown at once. With more than these, a name can be typed; the rest come with it or with the last line. */
+const SHOWN_PEOPLE = 8;
+const personRow =
+  "flex min-h-11 w-full items-center gap-3 rounded-xl bg-(--show-panel) px-3.5 py-2 text-start leading-snug [overflow-wrap:anywhere]";
+
+function PersonText({ person }: { person: Person }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <bdi className="block font-bold">{person.name}</bdi>
+      {person.roleName && <bdi className="block text-sm text-muted-foreground">{person.roleName}</bdi>}
+    </span>
+  );
 }
 
-export function NewConversationDialog({
-  orgId,
-  open,
-  mode,
-  onClose,
-  onConversationCreated,
-}: Props) {
+/** The team without this person: pressing one starts a chat, ticking several makes a group. */
+function People({ orgId, chosen, busy, onPress }: Readonly<{
+  orgId: OrgId;
+  /** For a group. Without it a press is the whole answer. */
+  chosen?: readonly Id<"users">[];
+  busy?: boolean;
+  onPress: (id: Id<"users">) => void;
+}>) {
   const { t } = useLanguage();
-  const members = useQuery(api.directMessages.getOrgMembers, { orgId });
-  const getOrCreateDm = useMutation(api.directMessages.getOrCreateDm);
-  const createGroup = useMutation(api.directMessages.createGroup);
-
-  const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Id<"users">[]>([]);
-  const [groupName, setGroupName] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  type OrgMember = {
-    _id: Id<"users">;
-    name?: string;
-    email: string;
-    imageUrl?: string;
-    roleName?: string;
-  } | null;
-  const filtered = (members ?? ([] as OrgMember[])).filter(
-    (m: OrgMember) =>
-      m &&
-      (m.name?.toLowerCase().includes(search.toLowerCase()) ||
-        m.email?.toLowerCase().includes(search.toLowerCase())),
+  const people = useQuery(api.directMessages.getOrgMembers, { orgId })?.flatMap((person) => (person ? [person] : []));
+  const [words, setWords] = useState("");
+  if (!people) return <p role="status">{t("Loading")}</p>;
+  if (people.length === 0) return <p>{t("TalkNobody")}</p>;
+  const term = words.trim().toLocaleLowerCase();
+  const matching = people.filter(
+    ({ name, email }) => !term || name.toLocaleLowerCase().includes(term) || email.toLocaleLowerCase().includes(term),
   );
-
-  function toggle(uid: Id<"users">) {
-    if (mode === "dm") {
-      setSelected([uid]);
-    } else {
-      setSelected((prev) =>
-        prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid],
-      );
-    }
-  }
-
-  async function handleCreate() {
-    if (selected.length === 0) return;
-    setLoading(true);
-    try {
-      if (mode === "dm") {
-        const id = await getOrCreateDm({ orgId, otherUserId: selected[0] });
-        onConversationCreated(id);
-      } else {
-        if (!groupName.trim()) return;
-        const id = await createGroup({
-          orgId,
-          name: groupName.trim(),
-          memberIds: selected,
-        });
-        onConversationCreated(id);
-      }
-      setSelected([]);
-      setGroupName("");
-      setSearch("");
-      onClose();
-    } catch {
-      toast.error(t("InboxOperationFailed"));
-    } finally {
-      setLoading(false);
-    }
-  }
-
+  // Those already in the group stay in view, whatever is typed.
+  const shown = [
+    ...people.filter(({ _id }) => chosen?.includes(_id)),
+    ...matching.filter(({ _id }) => !chosen?.includes(_id)).slice(0, SHOWN_PEOPLE),
+  ];
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {mode === "dm"
-              ? t("MessagesNewConversationTitle")
-              : t("MessagesNewGroupTitle")}
-          </DialogTitle>
-          <p className="text-sm text-muted-foreground">{t("InboxOnly")}</p>
-        </DialogHeader>
-
-        <div className="space-y-3">
-          {mode === "group" && (
-            <Input
-              aria-label={t("MessagesGroupNamePlaceholder")}
-              required
-              placeholder={t("MessagesGroupNamePlaceholder")}
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-            />
-          )}
-
-          {selected.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {selected.map((uid) => {
-                const m = (members ?? ([] as OrgMember[])).find(
-                  (x: OrgMember) => x?._id === uid,
-                );
-                return (
-                  <Badge key={uid} variant="secondary" className="gap-1 pe-1">
-                    {m?.name ?? "…"}
-                    <button
-                      aria-label={
-                        t("InboxRemove") + " " + (m?.name || m?.email)
-                      }
-                      onClick={() =>
-                        mode === "dm" ? setSelected([]) : toggle(uid)
-                      }
-                      className="p-1.5 hover:text-red-500 transition-colors"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </Badge>
-                );
-              })}
-            </div>
-          )}
-
-          <Input
-            aria-label={t("InboxPeople")}
-            placeholder={t("InboxPeople")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-
-          <div className="max-h-60 overflow-y-auto space-y-1">
-            {!filtered.length && (
-              <p
-                role="status"
-                className="p-4 text-center text-sm text-muted-foreground"
+    <div className="space-y-2">
+      {people.length > SHOWN_PEOPLE && (
+        <input
+          type="search"
+          dir="auto"
+          aria-label={t("TalkFindPerson")}
+          placeholder={t("TalkFindPerson")}
+          value={words}
+          onChange={(event) => setWords(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
+          className="min-h-11 w-full rounded-xl border border-input bg-(--show-page) px-3.5 py-2 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+        />
+      )}
+      <p role="status" className="text-muted-foreground">
+        {matching.length === 0 && t("TalkNoPerson")}
+      </p>
+      <ul className="grid gap-1.5">
+        {shown.map((person) => (
+          <li key={person._id}>
+            {chosen ? (
+              <label className={cn(personRow, "cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-(--show-accent-text)")}>
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(person._id)}
+                  onChange={() => onPress(person._id)}
+                  className="size-5 shrink-0 accent-(--show-button)"
+                />
+                <PersonText person={person} />
+              </label>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onPress(person._id)}
+                className={cn(personRow, "hover:bg-accent focus-visible:outline-2 focus-visible:outline-(--show-accent-text)")}
               >
-                {t(members ? "InboxNoMembers" : "Loading")}
-              </p>
+                <PersonText person={person} />
+              </button>
             )}
-            {filtered.map((m: OrgMember) => {
-              if (!m) return null;
-              const isSelected = selected.includes(m._id);
-              return (
-                <button
-                  aria-pressed={isSelected}
-                  key={m._id}
-                  onClick={() => toggle(m._id)}
-                  className={cn(
-                    "w-full flex items-center gap-3 px-3 py-2 rounded-lg text-start transition-colors",
-                    isSelected
-                      ? "bg-primary/10 text-primary"
-                      : "hover:bg-muted",
-                  )}
-                >
-                  <Avatar className="h-8 w-8 shrink-0">
-                    {m.imageUrl && <AvatarImage src={m.imageUrl} />}
-                    <AvatarFallback className="text-xs bg-muted">
-                      {(m.name ?? m.email).slice(0, 2).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">
-                      <bdi>{m.name ?? m.email}</bdi>
-                    </p>
-                    {m.name && (
-                      <p className="truncate text-xs text-muted-foreground">
-                        <bdi dir="ltr">{m.email}</bdi>
-                      </p>
-                    )}
-                    {m.roleName && (
-                      <p className="text-xs text-muted-foreground truncate">
-                        {m.roleName}
-                      </p>
-                    )}
-                  </div>
-                  {isSelected && (
-                    <Check className="h-4 w-4 shrink-0 text-primary" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex gap-2 pt-1">
-            <Button variant="outline" className="flex-1" onClick={onClose}>
-              {t("MessagesCancel")}
-            </Button>
-            <Button
-              className="flex-1 bg-indigo-600 text-white hover:bg-indigo-700"
-              disabled={
-                selected.length === 0 ||
-                (mode === "group" && !groupName.trim()) ||
-                loading
-              }
-              onClick={handleCreate}
-            >
-              {t(mode === "dm" ? "InboxStart" : "InboxNewGroup")}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+          </li>
+        ))}
+      </ul>
+      {matching.filter(({ _id }) => !chosen?.includes(_id)).length > SHOWN_PEOPLE && (
+        <p className="text-sm text-muted-foreground">{t("WorkMoreMatches")}</p>
+      )}
+    </div>
   );
+}
+
+type Props = Readonly<{
+  orgId: OrgId;
+  onClose: () => void;
+  onConversationCreated: (id: Id<"dmConversations">) => void;
+}>;
+
+/** Runs `make`, opens what it made, and says when it was not saved. */
+function useStart({ onClose, onConversationCreated }: Pick<Props, "onClose" | "onConversationCreated">) {
+  const { t } = useLanguage();
+  return async (make: () => Promise<Id<"dmConversations">>): Promise<boolean> => {
+    try {
+      const id = await make();
+      onClose();
+      onConversationCreated(id);
+      return true;
+    } catch (error) {
+      toast.error(getCodedErrorMessage(error, t) ?? t("WorkSaveFailed"));
+      return false;
+    }
+  };
+}
+
+function ChatDialog(props: Props) {
+  const { orgId, onClose } = props;
+  const { t } = useLanguage();
+  const start = useStart(props);
+  const getOrCreateDm = useMutation(api.directMessages.getOrCreateDm);
+  const [busy, setBusy] = useState(false);
+  async function talkTo(otherUserId: Id<"users">) {
+    setBusy(true);
+    if (!(await start(() => getOrCreateDm({ orgId, otherUserId })))) setBusy(false);
+  }
+  return (
+    <WorkDialog title={t("TalkWithWhom")} onClose={onClose}>
+      <LoadBoundary failed={t("TalkPeopleFailed")}>
+        <People orgId={orgId} busy={busy} onPress={talkTo} />
+      </LoadBoundary>
+    </WorkDialog>
+  );
+}
+
+function GroupDialog(props: Props) {
+  const { orgId, onClose } = props;
+  const { t } = useLanguage();
+  const start = useStart(props);
+  const createGroup = useMutation(api.directMessages.createGroup);
+  const [name, setName] = useState("");
+  const [chosen, setChosen] = useState<Id<"users">[]>([]);
+  const [tried, setTried] = useState(false);
+  const problem = useId();
+  const tooFew = chosen.length < 2;
+  async function submit() {
+    setTried(true);
+    if (!name.trim() || tooFew) return false;
+    return start(() => createGroup({ orgId, name: name.trim(), memberIds: chosen }));
+  }
+  return (
+    <WorkDialog title={t("TalkNewGroup")} ok={t("TalkMakeGroup")} onSubmit={submit} onClose={onClose}>
+      <TextField
+        wide
+        label={t("TalkGroupName")}
+        value={name}
+        onChange={setName}
+        error={tried && !name.trim() ? t("TalkNeedName") : undefined}
+      />
+      <fieldset aria-describedby={problem} className="min-w-0 sm:col-span-full">
+        <legend className="mb-1.5 font-bold">{t("TalkGroupWho")}</legend>
+        <p id={problem} className={cn("mb-1.5 text-[0.9375rem]", tried && tooFew ? "font-bold text-(--show-accent-text)" : "text-muted-foreground")}>
+          {t(tried && tooFew ? "TalkNeedTwo" : "TalkGroupNote")}
+        </p>
+        <LoadBoundary failed={t("TalkPeopleFailed")}>
+          <People
+            orgId={orgId}
+            chosen={chosen}
+            onPress={(id) => setChosen((now) => (now.includes(id) ? now.filter((one) => one !== id) : [...now, id]))}
+          />
+        </LoadBoundary>
+      </fieldset>
+    </WorkDialog>
+  );
+}
+
+export function NewConversationDialog({ mode, ...props }: Props & Readonly<{ mode: "dm" | "group" }>) {
+  return mode === "dm" ? <ChatDialog {...props} /> : <GroupDialog {...props} />;
 }

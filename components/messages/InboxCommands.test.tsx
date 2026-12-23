@@ -195,7 +195,6 @@ it.each(["dm", "group"] as const)(
   async (mode) => {
     render(
       <NewConversationDialog
-        open
         mode={mode}
         orgId={orgId}
         onClose={vi.fn()}
@@ -205,13 +204,11 @@ it.each(["dm", "group"] as const)(
     fireEvent.click(screen.getByText("Sam"));
     if (mode === "group") {
       fireEvent.click(screen.getByText("Tala"));
-      fireEvent.change(screen.getByLabelText("MessagesGroupNamePlaceholder"), {
+      fireEvent.change(screen.getByLabelText("TalkGroupName"), {
         target: { value: "  Team  " },
       });
+      fireEvent.click(screen.getByText("TalkMakeGroup"));
     }
-    fireEvent.click(
-      screen.getByText(mode === "group" ? "InboxNewGroup" : "InboxStart"),
-    );
     await waitFor(() =>
       expect(mock.write.mock.calls).toEqual([
         mode === "group"
