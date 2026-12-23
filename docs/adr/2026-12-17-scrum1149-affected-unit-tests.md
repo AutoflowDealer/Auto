@@ -387,3 +387,17 @@ With the switch off, `selectUnitTests.mjs` statically imports only Node built-in
 ### Review round 7 (PR 1031): the required plan is written once
 
 The boundary is exact. REQUIRED (propagates, as on origin/main): the plan file write and the `$GITHUB_OUTPUT` append in `writeRequired`. BEST EFFORT, everything after: the shadow report, the summary. The report no longer overwrites `unit-plan.json`; it goes to its own file `unit-plan.affected.json` (the required plan plus an `affected` key), which the shadow-gated upload step ships together with the plan and `affected-shadow-check` reads. A failed write of that file is a `::warning`; nothing is restored or rewritten, because no required job reads `unit-plan.json` (the slices and the aggregator read only the job outputs). A fixture test makes every write after the required ones throw ENOSPC and requires the same plan and outputs and a normal exit for unset, empty, off, shadow and on.
+
+## Phase 2(d) as built: the runner accepts a selection
+
+`scripts/runVitestCoverageShards.mjs` reads the plan file named by `AUTOFLOW_UNIT_SELECTION`: `{ "mode": "affected", "selected": [paths], "sliceCount": n }`. No workflow sets the variable yet, so every run is still the full suite. With the variable unset or empty the runner plans, runs and merges exactly as before.
+
+- **Phases.** Only the `run` and `merge` phases accept a selection. The `all` phase refuses it, because a local full run must stay a full run.
+- **Every doubt stops the run.** The runner refuses an unreadable file, invalid JSON, another mode, an empty list, a repeated path, a path that is not a test file of this tree, and a slice count outside 2 to 24 or different from the one the job declares. It never continues with a smaller set or with the full set, because either could hide a wrong plan.
+- **The authority suite always runs.** `convex/unifiedDealFeeAuthority.test.ts` is its own work unit, whether or not the plan names it.
+- **A slice map belongs to one selection.** The slice records the SHA-256 of its selected files in the identity from `scripts/ci/runIdentity.mjs`, and the merge requires its own. Blob names are only numbers, so without this a slice and the merge could read two different plans of the same size and still merge.
+- **Thresholds.** The unit merge does not check the repository coverage thresholds for a selection and prints that it did not (section 4, item 3). The full run in the merge queue checks them before the merge.
+
+The slice count formula of section 5 is not in the code yet. It comes with the workflow change that computes the plan.
+
+Not verified: a run in GitHub Actions with a selection, and a selection with real Vitest processes. The tests replace the child processes and use real-format blobs.
