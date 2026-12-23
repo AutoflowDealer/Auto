@@ -224,8 +224,10 @@ describe("SCRUM-928 report matches the deal page", () => {
     const performance = await s.asUser.query(api.reports.getSalespersonPerformance, { orgId: s.orgId, startDate: DATE, endDate: DATE });
     await s.t.run((ctx) => ctx.db.patch(s.roleId, { permissions: ALL_PERMISSIONS }));
     const withFinance = await s.report();
-    // The working (profitLines) carries finance-only amounts and stays behind view:finance (reports.financeWall.test.ts).
-    const { commissionBase: _commissionBase, consignedSupplierConcessionMinor: _concession, profitLines: _lines, ...financeRow } = withFinance!.sales[0];
+    // The working (profitLines) and the frozen net revenue stay behind view:finance (reports.financeWall.test.ts).
+    const { commissionBase: _commissionBase, consignedSupplierConcessionMinor: _concession, profitLines: _lines, financedNetRevenue: _netRevenue, ...financeRow } = withFinance!.sales[0];
+    expect(withFinance!.sales[0]).toHaveProperty("financedNetRevenue");
+    expect(report!.sales[0]).not.toHaveProperty("financedNetRevenue");
     // SCRUM-997: the only other difference is the pre-system figure, withheld without view:finance.
     expect(withFinance!.preSystemResult).toEqual({ status: "NONE" });
     expect(report).toEqual({ ...withFinance, sales: [financeRow], preSystemResult: { status: "WITHHELD" } });
@@ -251,7 +253,9 @@ describe("SCRUM-928 report matches the deal page", () => {
     const ownerReport = await s.report();
     const managerReport = await asManager.query(api.reports.getSalesAndProfitReport, args);
     expect(managerReport!.sales[0]).toMatchObject({ salePrice: 12100, netProfit: before, netProfitAfterCommissions: net });
-    const { commissionBase: _commissionBase, consignedSupplierConcessionMinor: _concession, profitLines: _lines, ...ownerRow } = ownerReport!.sales[0];
+    const { commissionBase: _commissionBase, consignedSupplierConcessionMinor: _concession, profitLines: _lines, financedNetRevenue: _netRevenue, ...ownerRow } = ownerReport!.sales[0];
+    expect("financedNetRevenue" in ownerReport!.sales[0]).toBe(!cash);
+    expect(managerReport!.sales[0]).not.toHaveProperty("financedNetRevenue");
     expect(ownerReport!.preSystemResult).toEqual({ status: "NONE" });
     expect(managerReport).toEqual({ ...ownerReport, sales: [ownerRow], preSystemResult: { status: "WITHHELD" } });
     const ownerPerformance = await s.asUser.query(api.reports.getSalespersonPerformance, args);
