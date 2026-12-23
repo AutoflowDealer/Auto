@@ -689,9 +689,12 @@
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "convex/aiDrafts.ts",
         "convex/customers.ts",
+        "convex/dashboardShowroom.ts",
         "convex/facebookEngagement.ts",
         "convex/instagramEngagement.ts",
         "convex/leadActivities.ts",
+        "convex/leadLifecycle.ts",
+        "convex/leadReplies.ts",
         "convex/leads.ts",
         "convex/memberships.ts",
         "convex/orgCustomFields.ts",
@@ -700,6 +703,7 @@
         "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/socialInbox.ts",
+        "convex/tasks.ts",
         "convex/vehicles.ts"
       ],
       "entryPoints": [
@@ -750,7 +754,7 @@
         {
           "covers": "access",
           "file": "components/leads/LeadPageAuthority.test.tsx",
-          "testName": "a lead reader without create authority sees the list without an Add Lead action"
+          "testName": "someone who may only look sees the team's leads, no way to change them, and asks for nothing guarded"
         },
         {
           "covers": "render",
@@ -1384,14 +1388,23 @@
         "components/leads/leadDates.ts",
         "components/leads/leadDisplay.ts",
         "components/leads/useLeadQueue.ts",
-        "components/leads/useStageChange.ts",
         "convex/aiDrafts.ts",
+        "convex/customers.ts",
+        "convex/dashboardShowroom.ts",
         "convex/facebookEngagement.ts",
         "convex/instagramEngagement.ts",
+        "convex/leadActivities.ts",
+        "convex/leadLifecycle.ts",
+        "convex/leadReplies.ts",
+        "convex/leads.ts",
         "convex/memberships.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgPipelineStages.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/socialInbox.ts",
         "convex/socialInboxBackfill.ts",
+        "convex/tasks.ts",
         "convex/vehicles.ts"
       ],
       "entryPoints": [
