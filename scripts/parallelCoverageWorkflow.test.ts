@@ -87,15 +87,11 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
     expect(merge.env?.VITEST_COVERAGE_CONCURRENCY).toBeUndefined();
   });
 
-  test("slices keep separate unit and Sonar blob directories; the aggregator merges both modes from the slice maps", () => {
+  test("a slice runs the coverage runner once; the aggregator merges both modes from the slice maps", () => {
     const run = step(slices, "Run unit + integration tests with coverage").run ?? "";
     const merge = step(aggregator, "Merge coverage from every slice");
-    expect(run).toContain(
-      "AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/unit node scripts/runVitestCoverageShards.mjs unit",
-    );
-    expect(run).toContain(
-      "AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/sonar node scripts/runVitestCoverageShards.mjs sonar",
-    );
+    expect(run).toContain("AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs node scripts/runVitestCoverageShards.mjs once");
+    expect(run.match(/runVitestCoverageShards\.mjs/g)).toHaveLength(1);
     // SCRUM-1149: the aggregator reads no blob directory at all.
     expect(merge.run).toContain("node scripts/runVitestCoverageShards.mjs unit");
     expect(merge.run).toContain("node scripts/runVitestCoverageShards.mjs sonar");

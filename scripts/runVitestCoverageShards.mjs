@@ -2,13 +2,14 @@ import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "no
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { checkThresholds, mergeSliceMaps, readThresholds, writeReports, writeSliceMap } from "./ci/coverageMaps.mjs";
+import { readCoverageInclude, sonarReportFiles, unitReportFiles } from "./ci/coverageScopes.mjs";
 import { assertVitestAccepts } from "./ci/vitestGate.mjs";
 import { runIdentity } from "./ci/runIdentity.mjs";
-import { assignSlices, isExclusiveUnit, unitsFor } from "./coverageSlicePlan.mjs";
+import { assignSlices, isExclusiveUnit, onceUnitsFor, unitsFor } from "./coverageSlicePlan.mjs";
 
 const mode = process.argv[2];
-if (mode !== "unit" && mode !== "sonar") {
-  throw new Error('Usage: node scripts/runVitestCoverageShards.mjs <unit|sonar>');
+if (mode !== "unit" && mode !== "sonar" && mode !== "once") {
+  throw new Error('Usage: node scripts/runVitestCoverageShards.mjs <unit|sonar|once>');
 }
 
 // The full unit suite is process-isolated in small batches: even 16 Vitest
@@ -23,8 +24,8 @@ if (mode !== "unit" && mode !== "sonar") {
 // the unit batches, from the same census filtered the way Vitest filters
 // `vitest run convex scripts` (see sonarCensus below).
 // CI parallelism (SCRUM-359). "all" is the original single-process pipeline.
-// "run" executes only this slice's share of the SAME work units (authority
-// control, unit batches or Sonar shards) and writes blobs without merging.
+// "run" (mode "once", SCRUM-1151) executes this slice's share of units that run
+// every test file once, and writes the unit and the Sonar slice map from them.
 // "merge" runs no tests (SCRUM-1149): each slice has already written its blobs' shapes and hit vectors
 // (scripts/ci/coverageMaps.mjs), and the merge refuses
 // unless exactly the slice maps of the plan are present, then merges those maps,
@@ -58,6 +59,14 @@ if (phase === "run") {
   if (!(sliceCount >= 2 && sliceCount <= MAX_SLICES && sliceIndex >= 1 && sliceIndex <= sliceCount)) {
     throw new Error(`AUTOFLOW_COVERAGE_SLICE must be <index>/<count> with 1 <= index <= count and 2 <= count <= ${MAX_SLICES}.`);
   }
+}
+
+if ((phase === "run") !== (mode === "once")) {
+  throw new Error(
+    phase === "run"
+      ? `AUTOFLOW_COVERAGE_PHASE=run takes the mode "once", not "${mode}": every test file runs once and both slice maps come from it.`
+      : `Mode "once" needs AUTOFLOW_COVERAGE_PHASE=run; phase "${phase}" takes unit or sonar.`,
+  );
 }
 
 const root = process.cwd();
@@ -132,7 +141,7 @@ function recordTiming(unit, started, status, executionConcurrency = concurrency)
   appendFileSync(
     timingsFile,
     `${JSON.stringify({
-      mode,
+      mode: unit.mode,
       unit: unit.blob,
       slice: phase === "run" ? `${sliceIndex}/${sliceCount}` : "all",
       files: unit.files,
@@ -323,21 +332,28 @@ function assertWorkloadNamesRealFiles(testFiles) {
   }
 }
 
-function workUnits(forMode, testFiles) {
-  // 16, not 32, for Sonar: a 32-file batch of cheap-looking suites ran 638 s alone in one
-  // lane (run 41584728669), longer than every other batch in its slice.
-  // Smaller batches keep any one process short enough to balance; the cost is
-  // one more process start (`processSeconds.sonar`) per extra batch.
-  const batchSize =
-    forMode === "unit"
-      ? boundedInteger("VITEST_COVERAGE_BATCH_SIZE", "8", 1, 16)
-      : boundedInteger("VITEST_SONAR_BATCH_SIZE", "16", 1, 64);
-  const files = forMode === "unit" ? testFiles : sonarCensus(testFiles);
-  return unitsFor({ mode: forMode, files, batchSize, workload, authorityTest, authorityBlob });
+// 16, not 32, for Sonar: a 32-file batch of cheap-looking suites ran 638 s alone in one
+// lane (run 41584728669), longer than every other batch in its slice.
+// Smaller batches keep any one process short enough to balance; the cost is
+// one more process start (`processSeconds.sonar`) per extra batch.
+const batchSizeFor = (forMode) =>
+  forMode === "unit"
+    ? boundedInteger("VITEST_COVERAGE_BATCH_SIZE", "8", 1, 16)
+    : boundedInteger("VITEST_SONAR_BATCH_SIZE", "16", 1, 64);
+function workUnits(testFiles) {
+  const shared = { workload, authorityTest, authorityBlob };
+  if (phase !== "all") {
+    const batchSizes = { unit: batchSizeFor("unit"), sonar: batchSizeFor("sonar") };
+    return onceUnitsFor({ ...shared, files: testFiles, sonarFiles: sonarCensus(testFiles), batchSizes });
+  }
+  return ["unit", "sonar"].flatMap((forMode) => {
+    const files = forMode === "unit" ? testFiles : sonarCensus(testFiles);
+    return unitsFor({ ...shared, mode: forMode, files, batchSize: batchSizeFor(forMode) });
+  });
 }
 // Slice assignment (both modes at once, exclusive units first) lives in coverageSlicePlan.mjs.
 function slicePlan(testFiles) {
-  const units = [...workUnits("unit", testFiles), ...workUnits("sonar", testFiles)];
+  const units = workUnits(testFiles);
   return { units, ...assignSlices(units, sliceCount) };
 }
 
@@ -361,7 +377,8 @@ const mergeReporterArgs = mergeReporters.map((name) => `--coverage.reporter=${na
 const census = unitTestCensus();
 assertWorkloadNamesRealFiles(census);
 const plan = slicePlan(census);
-const modeUnits = plan.units.filter((unit) => unit.mode === mode);
+// A slice runs every unit; the unit report merges all of them, the Sonar report only the Sonar units.
+const modeUnits = mode === "sonar" || phase === "all" ? plan.units.filter((unit) => unit.mode === mode) : plan.units;
 
 // SCRUM-752: how many batch processes a slice runs at once. 1 (the default)
 // is the original strictly serial runner. Each batch keeps --maxWorkers=1, its
@@ -394,6 +411,13 @@ if (phase === "run") {
   );
 }
 
+// The run phase's Sonar processes also measure the unit report's files. CLI
+// includes replace the config list, so each of those files is named again.
+const unitInclude = phase === "run" ? readCoverageInclude(path.join(root, "vitest.config.ts")) : [];
+const sonarUnitArgs = [...sonarCoverageArgs, ...unitInclude.map((file) => `--coverage.include=${file}`)];
+const coverageArgs = (unit) => (unit.mode === "unit" ? thresholdZeroArgs : sonarUnitArgs);
+const batchLabel = (unit) => (unit.mode === "unit" ? "Coverage batch" : "Sonar coverage batch");
+
 const batchArgs = (unit, reportsArg) => [
   "run",
   ...unit.files,
@@ -401,7 +425,7 @@ const batchArgs = (unit, reportsArg) => [
   ...sharedCoverageArgs,
   reportsArg,
   ...runReporterArgs,
-  ...(mode === "sonar" ? sonarCoverageArgs : thresholdZeroArgs),
+  ...coverageArgs(unit),
 ];
 
 // Vitest cleans its reports directory before every covered run and keeps its
@@ -411,10 +435,10 @@ const batchArgs = (unit, reportsArg) => [
 const unitReportsArg = (unit) =>
   `--coverage.reportsDirectory=${path.join(coverageDir, "units", unit.blob.replace(/\.json$/, ""))}`;
 
-async function runBatchPool(batches, total, label) {
+async function runBatchPool(batches, total) {
   const exclusiveBatches = batches.filter(({ unit }) => isExclusiveUnit(unit));
   for (const { index, unit } of exclusiveBatches) {
-    process.stdout.write(`Running exclusively: ${label} ${index}/${total}: ${unit.files.join(" ")}\n`);
+    process.stdout.write(`Running exclusively: ${batchLabel(unit)} ${index}/${total}: ${unit.files.join(" ")}\n`);
     runVitest(batchArgs(unit, unitReportsArg(unit)), unit.files, unit, 1);
   }
 
@@ -428,7 +452,7 @@ async function runBatchPool(batches, total, label) {
     while (queue.length > 0 && failures.length === 0) {
       const { index, unit } = queue.shift();
       const result = await runVitestBuffered(
-        `${label} ${index}/${total}: ${unit.files.join(" ")}`,
+        `${batchLabel(unit)} ${index}/${total}: ${unit.files.join(" ")}`,
         batchArgs(unit, unitReportsArg(unit)),
         unit,
       );
@@ -449,10 +473,10 @@ async function runBatchPool(batches, total, label) {
 }
 
 if (phase !== "merge") {
-  const total = modeUnits.length - 1;
-  const label = mode === "unit" ? "Coverage batch" : "Sonar coverage batch";
+  const numbered = modeUnits.filter((unit) => !unit.authority);
+  const total = numbered.length;
   const batches = [];
-  for (const [index, unit] of modeUnits.entries()) {
+  for (const unit of modeUnits) {
     if (phase === "run" && plan.owner.get(unit) !== sliceIndex) continue;
     if (unit.authority) {
       // Negative control for the coverage pipeline itself: the release-critical
@@ -468,19 +492,19 @@ if (phase !== "merge") {
         coverageReportsArg,
         "--maxWorkers=1",
         ...runReporterArgs,
-        ...(mode === "sonar" ? sonarCoverageArgs : thresholdZeroArgs),
+        ...coverageArgs(unit),
       ], [], unit);
       continue;
     }
-    batches.push({ index, unit });
+    batches.push({ index: numbered.indexOf(unit) + 1, unit });
   }
   if (concurrency === 1) {
     for (const { index, unit } of batches) {
-      process.stdout.write(`${label} ${index}/${total}: ${unit.files.join(" ")}\n`);
+      process.stdout.write(`${batchLabel(unit)} ${index}/${total}: ${unit.files.join(" ")}\n`);
       runVitest(batchArgs(unit, coverageReportsArg), unit.files, unit);
     }
   } else {
-    await runBatchPool(batches, total, label);
+    await runBatchPool(batches, total);
   }
 }
 
@@ -502,20 +526,29 @@ const configuredMergeReporters = ["text", "lcov", "html", "json-summary"];
 if (phase === "run") {
   // SCRUM-1149: Vitest's own `--merge-reports` must accept this slice's blobs (the gate) before they become a slice map; the blobs stay here.
   const mine = modeUnits.filter((unit) => plan.owner.get(unit) === sliceIndex);
-  if (mine.length > 0) assertVitestAccepts({ root, blobDir, label: `slice ${sliceIndex}/${sliceCount} (${mode})` });
-  const written = writeSliceMap({
-    mode,
-    slice: sliceIndex,
-    sliceCount,
-    blobDir,
-    expectedBlobs: mine.map((unit) => unit.blob),
-    mapDir,
-    run: runIdentity(process.env),
-  });
-  process.stdout.write(
-    `Coverage slice ${sliceIndex}/${sliceCount} (${mode}) merged ${written.units} blobs into ${path.relative(root, written.output)} ` +
-      `(${written.files} files); the final merge runs in the aggregator.\n`,
-  );
+  const slice = `${sliceIndex}/${sliceCount}`;
+  if (mine.length > 0) assertVitestAccepts({ root, blobDir, label: `slice ${slice}` });
+  const reports = [
+    { report: "unit", units: mine, includes: unitReportFiles(root, unitInclude) },
+    { report: "sonar", units: mine.filter((unit) => unit.mode === "sonar"), includes: sonarReportFiles(root) },
+  ];
+  for (const { report, units, includes } of reports) {
+    const written = writeSliceMap({
+      mode: report,
+      slice: sliceIndex,
+      sliceCount,
+      blobDir,
+      expectedBlobs: mine.map((unit) => unit.blob),
+      mapBlobs: units.map((unit) => unit.blob),
+      includes,
+      mapDir,
+      run: runIdentity(process.env),
+    });
+    process.stdout.write(
+      `Coverage slice ${slice} (${report}) merged ${written.units} blobs into ${path.relative(root, written.output)} ` +
+        `(${written.files} files); the final merge runs in the aggregator.\n`,
+    );
+  }
 } else if (phase === "merge") {
   const unitsBySlice = new Map();
   for (const unit of modeUnits) {

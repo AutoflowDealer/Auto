@@ -95,3 +95,22 @@ export function unitsFor({ mode, files, batchSize, workload, authorityTest, auth
   });
   return units;
 }
+
+/**
+ * SCRUM-1151: CI's run and merge phases run every test file once: unit-mode
+ * batches over the census files the Sonar census does not hold, plus the Sonar
+ * units, whose authority unit is the only one.
+ */
+export function onceUnitsFor({ files, sonarFiles, batchSizes, ...plan }) {
+  const inSonar = new Set(sonarFiles);
+  const own = files.filter((file) => !inSonar.has(file));
+  const units = [
+    ...unitsFor({ ...plan, mode: "unit", files: own, batchSize: batchSizes.unit }).filter((unit) => !unit.authority),
+    ...unitsFor({ ...plan, mode: "sonar", files: sonarFiles, batchSize: batchSizes.sonar }),
+  ];
+  const planned = units.flatMap((unit) => unit.files).sort();
+  if (JSON.stringify(planned) !== JSON.stringify([...files, plan.authorityTest].sort())) {
+    throw new Error("Coverage units do not run every test file exactly once.");
+  }
+  return units;
+}

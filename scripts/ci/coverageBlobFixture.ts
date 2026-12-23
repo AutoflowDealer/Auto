@@ -36,10 +36,14 @@ export function flatten(root: unknown): string {
 
 const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } };
 
-/** One well-formed, fully covered file: a blob whose process ran tests must measure at least one file. */
-export const fixtureCoverage = () => ({
-  "/fixture/a.ts": { path: "/fixture/a.ts", statementMap: { "0": loc }, fnMap: {}, branchMap: {}, s: { "0": 1 }, f: {}, b: {} },
-});
+/**
+ * One well-formed, fully covered file: a blob whose process ran tests must measure at least one file.
+ * It lies in both the unit and the Sonar scope, so either slice map keeps it (SCRUM-1151).
+ */
+export const fixtureCoverage = () => {
+  const file = path.join(process.cwd(), "convex", "orgSettings.ts");
+  return { [file]: { path: file, statementMap: { "0": loc }, fnMap: {}, branchMap: {}, s: { "0": 1 }, f: {}, b: {} } };
+};
 
 export type Json = Record<string, unknown>;
 

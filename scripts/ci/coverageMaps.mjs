@@ -225,12 +225,13 @@ export const unitStreamHash = (stream, testFilePaths) => sha256(JSON.stringify({
  * Slice side: decodes this slice's blobs for one mode and writes the per-file
  * shapes and per-blob hit vectors (no merging; see above). `expectedBlobs` is
  * the exact list of blobs this slice owns; the blob directory must hold those
- * and nothing else. Each unit is recorded with the number of test files it ran,
+ * and nothing else. The map holds the `mapBlobs` of those, and of each only the
+ * files `includes` accepts. Each unit is recorded with the number of test files it ran,
  * the number of coverage files it contributed and a hash of its records. A unit
  * that contributed no coverage file is refused: a process that ran tests must
  * measure files.
  */
-export function writeSliceMap({ mode, slice, sliceCount, blobDir, expectedBlobs, mapDir, run }) {
+export function writeSliceMap({ mode, slice, sliceCount, blobDir, expectedBlobs, mapBlobs = expectedBlobs, includes = () => true, mapDir, run }) {
   let present = [];
   try {
     present = readdirSync(blobDir).sort(compareKeys);
@@ -244,11 +245,10 @@ export function writeSliceMap({ mode, slice, sliceCount, blobDir, expectedBlobs,
         `Found: ${present.join(", ") || "none"}.`,
     );
   }
-  const files = new Map();
-  const unitRecords = [];
-  for (const name of expected) {
+  const [files, unitRecords, units] = [new Map(), [], [...mapBlobs].sort(compareKeys)];
+  for (const name of units) {
     const { coverage, testFiles, testFilePaths } = readBlobCoverage(readFileSync(path.join(blobDir, name), "utf8"), { file: name });
-    const paths = Object.keys(coverage).sort(compareKeys);
+    const paths = Object.keys(coverage).filter((file) => includes(file)).sort(compareKeys);
     if (paths.length === 0) {
       throw new Error(`${name}: the process ran ${testFiles} test file(s) and contributed no coverage file; refusing a silent empty unit.`);
     }
@@ -272,8 +272,8 @@ export function writeSliceMap({ mode, slice, sliceCount, blobDir, expectedBlobs,
   const data = Object.fromEntries([...files.keys()].sort(compareKeys).map((file) => [file, files.get(file)]));
   const output = sliceMapPath(mapDir, mode, slice);
   mkdirSync(path.dirname(output), { recursive: true });
-  writeFileSync(output, encodeSliceMap({ mode, slice, sliceCount, units: expected, unitRecords, data, run }));
-  return { output, units: expected.length, files: files.size };
+  writeFileSync(output, encodeSliceMap({ mode, slice, sliceCount, units, unitRecords, data, run }));
+  return { output, units: units.length, files: files.size };
 }
 /** Every file and directory under `directory`, relative and `/`-separated; symlinks and other types are listed as such. */
 function treeEntries(directory) {
