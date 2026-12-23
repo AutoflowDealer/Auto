@@ -78,6 +78,7 @@ export function DealTransferConfirmations({
           amountLabel={disbursement.financeCompany.amountLabel}
           setOff={disbursement.financeCompany.setOff}
           bank={disbursement.financeCompany.bank}
+          cheque={disbursement.financeCompany.cheque}
           t={t}
           onOpenChange={disbursement.financeCompany.onOpenChange}
           onConfirm={disbursement.financeCompany.onConfirm}
