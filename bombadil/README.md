@@ -116,8 +116,8 @@ application page only redirects to the sale. The runner takes that file as `--de
 or belongs to another organisation, every role is CANNOT_RUN. There is no run without the deals.
 
 When it runs on push. A started run is left to finish when the next change merges, and only the newest waiting run
-follows it. So under frequent merges some commits get no run of their own: a red run points at every change since the
-last finished run, not only at its own commit.
+follows it. So under frequent merges some commits get no run of their own. A red run may come from any change since the
+last finished run, or from an older defect that earlier random runs did not reach.
 
 How a role is set up. The job gives each role its own disposable local Convex backend, moves the approver seat to
 the role with `scripts/e2ePreviewBootstrap.mjs --set-role approver <ROLE>`, and attests the seat with
