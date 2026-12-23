@@ -49,6 +49,7 @@ report that shows the deal's net revenue reads that same figure.
    the figures agree.
 7. **Direct route.** The general evidence rule does not apply to it. With an excess, the guard itself requires posted
    deposit receipts of this deal (`readPostedQuoteDepositMinor`) that equal both P and the held rows the sale consumes.
+   It also refuses while a payment confirmed to the finance company is neither voided nor superseded, or the payment list is over its read limit, so that the proven money stays P on either route.
 
 A manual finance company stays out: its amount above the sale price already posts through K (ADR 2026-11-30, decision 7).
 

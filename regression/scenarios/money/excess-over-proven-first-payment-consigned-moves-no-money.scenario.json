@@ -1,6 +1,6 @@
 {
   "id": "excess-over-proven-first-payment-consigned-moves-no-money",
-  "fingerprint": "a8c4ad8d163496651028b58cabfd26451777efa5e1232cec63463ac3142d4621",
+  "fingerprint": "e4ed533f1a91765fab60068614994670deb49cc5474929d748cf00bb68923950",
   "domain": "money",
   "level": "backend",
   "status": "active",
@@ -11,8 +11,8 @@
   },
   "steps": [
     {
-      "actor": { "role": "owner", "org": "A" },
-      "action": "firstPaymentEvidence.approveCorrection",
+      "actor": { "role": "approver", "org": "A" },
+      "action": "requestFirstPaymentEvidenceCorrection",
       "input": {
         "sourceType": "SOURCED",
         "firstPaymentMinor": 1500000,
@@ -22,6 +22,11 @@
         "approvedMinor": 10000000,
         "approvedFinancingMinor": 9200000
       }
+    },
+    {
+      "actor": { "role": "verifier", "org": "A" },
+      "action": "approveFirstPaymentEvidenceCorrection",
+      "input": {}
     },
     {
       "actor": { "role": "owner", "org": "A" },

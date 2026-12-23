@@ -1,0 +1,69 @@
+{
+  "id": "excess-direct-deal-paid-to-finance-company-moves-no-money",
+  "fingerprint": "0e076e2bfe28291d87c091c8ee451c3e016140afd51efc0bc38ce303ac5b2c52",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1229-consigned-excess",
+    "firstSeen": "2026-12-23"
+  },
+  "steps": [
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "customerFinanceCompanyPayments.confirmFirstPayment",
+      "input": {
+        "sourceType": "SOURCED",
+        "route": "THROUGH_DEALERSHIP",
+        "firstPaymentMinor": 1740000,
+        "heldDepositMinor": 1240000,
+        "lenderReceiptMinor": 500000,
+        "approvedMinor": 12500000,
+        "approvedFinancingMinor": 11000000
+      }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.setSupplierSettlementRoute",
+      "input": { "route": "DIRECT_TO_SUPPLIER" }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "deposits.create",
+      "input": { "amountMinor": 500000 }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.registerVehicleHandover",
+      "input": {}
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "financeCompanyForward.recordFinanceCompanyForward",
+      "input": {}
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.finalizeDeal",
+      "input": {}
+    }
+  ],
+  "expected": [
+    { "observable": "handover.refusal.code", "value": "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE" },
+    { "observable": "forward.refusal.code", "value": "EXCESS_FIRST_PAYMENT_UNPROVEN" },
+    { "observable": "finalize.refusal.code", "value": "EXCESS_FIRST_PAYMENT_UNPROVEN" },
+    { "observable": "rowsWritten", "value": 0 }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1229#c27606",
+      "digest": "7671193b2d67f99d1e0b989d9e941d8694a91d75d22ae6f87693d50d8fa3cd37"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum1229ConsignedExcess.test.ts",
+    "testName": "H = P plus a confirmed payment to the company moves no money until the payment is taken back"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg"
+}

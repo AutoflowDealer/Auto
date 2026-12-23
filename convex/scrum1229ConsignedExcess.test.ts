@@ -12,12 +12,12 @@ import { describe, expect, test, vi } from "vitest";
 import { finalizeAsOwner, refusalDataOf } from "../test-utils/financedDealFixture";
 import {
   A, COST, E, P, appOf, balances, confirmDisbursement, excessDeal as sharedExcessDeal, expectLiteralRows,
-  forwardArgs, labelledRows, readAll, row, writes, type ApprovedDeal, type DealOptions, type Seeded,
+  forwardArgs, labelledRows, readAll, readyToFinalize, row, writes, type ApprovedDeal, type DealOptions, type Seeded,
 } from "../test-utils/approvalExcessFixture";
 import { registerHandover } from "../test-utils/convexTest";
 import { setOwnerAutomaticCommission } from "../test-utils/autoMemberCommission";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -147,6 +147,85 @@ describe("SCRUM-1229 direct to the supplier", () => {
       readiness: "EXCESS_FIRST_PAYMENT_UNPROVEN",
     });
     expect(await writes(s)).toEqual(before);
+  });
+});
+
+describe("SCRUM-1229 a direct deal with money also proven as paid to the finance company", () => {
+  test("H = P plus a confirmed payment to the company moves no money until the payment is taken back", async () => {
+    // 1,240,000 held and 500,000 paid to the company, then the route changes and 500,000 more is held:
+    // H = P = 1,740,000 but 2,240,000 is proven, so paying H - E would give the company 2,000,000, not A - F.
+    const { s, applicationId, quoteId } = await excessDeal("direct-paid-company", {
+      heldMinor: 1_240_000, directMinor: 500_000, handover: "none",
+    });
+    const target = { orgId: s.orgId, applicationId };
+    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { ...target, route: "DIRECT_TO_SUPPLIER" });
+    await s.owner.as.mutation(api.deposits.create, {
+      orgId: s.orgId, quoteId, amount: 500, method: "CASH", idempotencyKey: "s1229-second-deposit",
+    });
+
+    const beforeHandover = await writes(s);
+    // The handover serves one code for every excess refusal: the reason is a finance fact.
+    expect((await refusalDataOf(registerHandover(s.owner.as, api, s.orgId, applicationId)))?.code)
+      .toBe("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE");
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toBeUndefined();
+    expect(await writes(s)).toEqual(beforeHandover);
+    // A second receipt cannot be added once the route is direct.
+    await expect(s.approver.as.mutation(api.customerFinanceCompanyPayments.confirmFirstPayment, {
+      ...target, amountMinor: 100_000, paidAt: Date.now(), reference: "Late receipt", kind: "RECEIPT",
+      idempotencyKey: "s1229-late",
+    })).rejects.toThrow(/first-payment balance/);
+
+    // Reach the later doors as a deal handed over before the guard would.
+    await s.t.run((ctx) => ctx.db.patch(applicationId, { approvalExcessMinor: 0 }));
+    await registerHandover(s.owner.as, api, s.orgId, applicationId);
+    await s.t.run((ctx) => ctx.db.patch(applicationId, { approvalExcessMinor: E }));
+    await readyToFinalize(s, applicationId, "direct-paid-company");
+    const before = await writes(s);
+    expect(await doors(s, applicationId, 2_000_000)).toEqual({
+      forward: "EXCESS_FIRST_PAYMENT_UNPROVEN",
+      finalize: "EXCESS_FIRST_PAYMENT_UNPROVEN",
+      readiness: "EXCESS_FIRST_PAYMENT_UNPROVEN",
+    });
+    expect(await writes(s)).toEqual(before);
+
+    const { records } = await s.approver.as.query(api.customerFinanceCompanyPayments.firstPayment, target);
+    await s.approver.as.mutation(api.customerFinanceCompanyPayments.voidFirstPayment, {
+      ...target, paymentId: records[0]._id, reason: "Not paid to the finance company.",
+    });
+    await forward(s, applicationId, 1_500_000);
+    await finalizeAsOwner(s, applicationId, { payForward: false });
+    expect(await balances(s)).toEqual({
+      "1100": P, "1110": -1_500_000, "1240": 3_500_000, "4170": -3_740_000,
+    });
+  });
+
+  test("a withdrawn or superseded payment to the company is not proof, a current gap payment is", async () => {
+    const { s, applicationId } = await excessDeal("direct-rows", { route: "DIRECT_TO_SUPPLIER", handover: "none" });
+    const readiness = async () => (await s.owner.as.query(
+      api.applications.getClosingReadiness, { orgId: s.orgId, applicationId },
+    ))?.unavailableReasonCode;
+    const insert = (over: Partial<Doc<"customerFinanceCompanyPayments">>) => s.t.run((ctx) =>
+      ctx.db.insert("customerFinanceCompanyPayments", {
+        orgId: s.orgId, applicationId, status: "CONFIRMED", amountMinor: 100_000, currency: "JOD",
+        paidAt: Date.now(), reference: "Row", confirmedBy: s.approver.userId, confirmedAt: Date.now(), ...over,
+      }));
+    const clean = await readiness();
+    expect(clean).not.toBe("EXCESS_FIRST_PAYMENT_UNPROVEN");
+
+    // Superseded: another quote's first payment, and a gap payment of a withdrawn agreement.
+    await insert({ firstPayment: { kind: "RECEIPT", attribution: "superseded" } });
+    await insert({ agreementResolvedAt: 1 });
+    expect(await readiness()).toBe(clean);
+
+    await s.t.run((ctx) => ctx.db.patch(applicationId, { gapResolvedAt: 2 }));
+    const gapRow = await insert({ agreementResolvedAt: 2 });
+    expect(await readiness()).toBe("EXCESS_FIRST_PAYMENT_UNPROVEN");
+    await s.t.run((ctx) => ctx.db.patch(gapRow, { status: "VOIDED" }));
+    expect(await readiness()).not.toBe("EXCESS_FIRST_PAYMENT_UNPROVEN");
+
+    // A list longer than it can be read proves nothing.
+    for (let i = 0; i < 50; i++) await insert({ status: "VOIDED" });
+    expect(await readiness()).toBe("EXCESS_FIRST_PAYMENT_UNPROVEN");
   });
 });
 

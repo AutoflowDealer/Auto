@@ -2,6 +2,12 @@ import { type Doc } from "../_generated/dataModel";
 import { type MutationCtx, type QueryCtx } from "../_generated/server";
 import { reasonOf, type ClosingReadinessReason } from "../../lib/closingReadinessReasonCodes";
 import {
+  isCurrentAgreementPayment,
+  loadCustomerFinanceCompanyPayments,
+  MAX_CUSTOMER_FINANCE_COMPANY_PAYMENT_ROWS,
+} from "./customerFinanceCompanyPayments";
+import {
+  firstPaymentAttribution,
   MAX_QUOTE_DEPOSITS,
   readDeliveredFirstPaymentEvidence,
   readPostedQuoteDepositMinor,
@@ -102,6 +108,26 @@ async function isWhollyReceipted(
 }
 
 /**
+ * A route switched to direct keeps what was already confirmed as paid to the finance company, so held = P alone
+ * would let more than P be proven. Counts every confirmed payment that is not superseded: a first payment of the
+ * quote, customer and company the deal holds now, or a gap payment of its current agreement. A list over its
+ * limit counts as one.
+ */
+async function hasConfirmedCompanyPayment(
+  ctx: QueryCtx | MutationCtx,
+  app: Doc<"financeApplications">,
+): Promise<boolean> {
+  const rows = await loadCustomerFinanceCompanyPayments(ctx, app.orgId, app._id);
+  if (rows.length > MAX_CUSTOMER_FINANCE_COMPANY_PAYMENT_ROWS) return true;
+  const attribution = firstPaymentAttribution(app);
+  return rows.some(
+    (row) =>
+      row.status === "CONFIRMED" &&
+      (row.firstPayment ? row.firstPayment.attribution === attribution : isCurrentAgreementPayment(row, app)),
+  );
+}
+
+/**
  * Why a deal whose approval carries an excess cannot be posted or paid forward, or `null` when it can (and
  * always `null` for a deal with no excess, so every other deal is untouched). Reads only; call it before any
  * write. The held rows and the first-payment proof are read the way `resolveFinancedSalePlan` reads them.
@@ -133,7 +159,12 @@ export async function approvalExcessRefusal(
 
   let directMinor = 0;
   if (opts.settlesDirect) {
-    if (!(await isWhollyReceipted(ctx, app, opts.currency, heldMinor, firstPaymentMinor))) return FIRST_PAYMENT_UNPROVEN;
+    if (
+      !(await isWhollyReceipted(ctx, app, opts.currency, heldMinor, firstPaymentMinor)) ||
+      (await hasConfirmedCompanyPayment(ctx, app))
+    ) {
+      return FIRST_PAYMENT_UNPROVEN;
+    }
   } else {
     const proven = await provenDirectThroughDealership(ctx, app, opts, heldMinor, firstPaymentMinor);
     if (proven === null) return FIRST_PAYMENT_UNPROVEN;
