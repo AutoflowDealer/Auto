@@ -21,10 +21,20 @@ const queueRun = (over: Row = {}): Row => ({
   head_branch: `gh-readonly-queue/main/pr-1-${"b".repeat(40)}`,
   status: "completed",
   conclusion: "success",
+  run_attempt: 1,
   ...over,
 });
 
-const job = (name: string, conclusion = "success"): Row => ({ name, conclusion });
+/** The minute each attempt's aggregator job runs in. */
+const at = (attempt: number, second = 0) => `2026-12-23T1${attempt}:00:${String(second).padStart(2, "0")}Z`;
+const job = (name: string, conclusion = "success", attempt = 1, ranIn = attempt): Row => ({
+  name,
+  conclusion,
+  status: "completed",
+  run_attempt: attempt,
+  started_at: at(ranIn),
+  completed_at: at(ranIn, 50),
+});
 const slice = (n: number, conclusion?: string) => job(`unit-and-integration slice ${n}/${SLICE_COUNT}`, conclusion);
 /** 45 jobs, the aggregator and the last slices beyond the first page of 30 the API gives by default. */
 const goodJobs = (): Row[] => [
@@ -32,12 +42,13 @@ const goodJobs = (): Row[] => [
   ...Array.from({ length: SLICE_COUNT }, (_, i) => slice(i + 1)),
   job("unit-and-integration"),
 ];
-const artifact = (over: Row = {}): Row => ({ name: "coverage-report", expired: false, ...over });
+const artifact = (over: Row = {}): Row => ({ id: 555, name: "coverage-report", expired: false, size_in_bytes: 10, created_at: at(1, 30), ...over });
 
-type World = { runs?: Row[]; jobs?: Row[]; artifacts?: Row[] };
+/** `jobs` is what `filter=latest` answers; `everyAttempt` what `filter=all` answers. */
+type World = { runs?: Row[]; jobs?: Row[]; everyAttempt?: Row[]; artifacts?: Row[]; totals?: { runs?: number; jobs?: number; artifacts?: number } };
 
 /** A fake GitHub that pages the job list like the real one does (`per_page`, `page`). */
-function github({ runs = [queueRun()], jobs = goodJobs(), artifacts = [artifact()] }: World = {}) {
+function github({ runs = [queueRun()], jobs = goodJobs(), everyAttempt = jobs, artifacts = [artifact()], totals = {} }: World = {}) {
   const urls: string[] = [];
   const gh = ([url]: string[]) => {
     urls.push(url);
@@ -45,10 +56,11 @@ function github({ runs = [queueRun()], jobs = goodJobs(), artifacts = [artifact(
     if (url.includes("/jobs")) {
       const size = Number(query.get("per_page"));
       const start = (Number(query.get("page")) - 1) * size;
-      return { total_count: jobs.length, jobs: jobs.slice(start, start + size) };
+      const listed = query.get("filter") === "all" ? everyAttempt : jobs;
+      return { total_count: totals.jobs ?? listed.length, jobs: listed.slice(start, start + size) };
     }
-    if (url.includes("/artifacts")) return { artifacts };
-    return { workflow_runs: runs };
+    if (url.includes("/artifacts")) return { total_count: totals.artifacts ?? artifacts.length, artifacts };
+    return { total_count: totals.runs ?? runs.length, workflow_runs: runs };
   };
   return { gh, urls };
 }
@@ -56,21 +68,44 @@ function github({ runs = [queueRun()], jobs = goodJobs(), artifacts = [artifact(
 const find = (world?: World) => findQueueTestsRun({ repo: REPO, sha: SHA, gh: github(world).gh });
 
 describe("findQueueTestsRun", () => {
-  test("returns the one queue run that meets every condition", async () => {
-    expect(await find()).toEqual({ runId: "77" });
+  const FOUND = { runId: "77", artifactId: "555", attempt: "1" };
+
+  test("returns the one queue run that meets every condition, with the report's id and attempt", async () => {
+    expect(await find()).toEqual(FOUND);
   });
 
-  test("asks for merge_group runs of test.yml on that commit, the latest jobs and the coverage-report", async () => {
+  test("asks for merge_group runs of test.yml on that commit, the latest jobs, every attempt's jobs and the coverage-report", async () => {
     const { gh, urls } = github();
     await findQueueTestsRun({ repo: REPO, sha: SHA, gh });
     expect(urls[0]).toContain(`repos/${REPO}/actions/workflows/test.yml/runs?head_sha=${SHA}&event=merge_group&per_page=100`);
-    expect(urls.filter((u) => u.includes("/jobs")).every((u) => u.includes("/runs/77/jobs?filter=latest&per_page=100"))).toBe(true);
+    expect(urls.filter((u) => u.includes("/jobs")).map((u) => u.split("/runs/")[1])).toEqual(["77/jobs?filter=latest&per_page=100&page=1", "77/jobs?filter=all&per_page=100&page=1"]);
     expect(urls.at(-1)).toContain("/runs/77/artifacts?name=coverage-report&per_page=100");
   });
 
   test("reads every page of the job list", async () => {
     const jobs = [...Array.from({ length: 130 }, (_, i) => job(`filler-${i}`)), ...goodJobs()];
-    expect(await find({ jobs })).toEqual({ runId: "77" });
+    expect(await find({ jobs })).toEqual(FOUND);
+  });
+
+  /** Attempt 1's aggregator failed after uploading; "Re-run failed jobs" passed it in attempt 2. */
+  const rerunAfterFailure = (): World => {
+    const jobs = [...goodJobs().filter((j) => j.name !== "unit-and-integration"), job("unit-and-integration", "success", 2)];
+    return { runs: [queueRun({ run_attempt: 2 })], jobs, everyAttempt: [...jobs, job("unit-and-integration", "failure", 1)] };
+  };
+
+  test("refuses when the only live report is the failed attempt's", async () => {
+    expect(await find({ ...rerunAfterFailure(), artifacts: [artifact({ created_at: at(1, 30) })] })).toEqual({ refusal: expect.stringContaining("coverage-report") });
+  });
+
+  test("picks the successful attempt's report when another of the same name is live", async () => {
+    const artifacts = [artifact({ id: 444, created_at: at(1, 30) }), artifact({ id: 666, created_at: at(2, 30) })];
+    expect(await find({ ...rerunAfterFailure(), artifacts })).toEqual({ runId: "77", artifactId: "666", attempt: "2" });
+  });
+
+  test("accepts a passed job that \"Re-run failed jobs\" copied into attempt 2, with the attempt it really ran in", async () => {
+    const jobs = goodJobs().map((j) => ({ ...j, run_attempt: 2 }));
+    const everyAttempt = [...jobs, ...goodJobs()];
+    expect(await find({ runs: [queueRun({ run_attempt: 2 })], jobs, everyAttempt })).toEqual(FOUND);
   });
 
   const without = (name: string) => goodJobs().filter((j) => j.name !== name);
@@ -102,7 +137,15 @@ describe("findQueueTestsRun", () => {
     ["no coverage-report artifact", { artifacts: [] }],
     ["an expired artifact", { artifacts: [artifact({ expired: true })] }],
     ["an artifact with another name", { artifacts: [artifact({ name: "coverage-maps-1" })] }],
-    ["two unexpired artifacts", { artifacts: [artifact(), artifact()] }],
+    ["two unexpired artifacts from the same job", { artifacts: [artifact(), artifact({ id: 556 })] }],
+    ["an artifact that does not say it is unexpired", { artifacts: [artifact({ expired: undefined })] }],
+    ["an artifact created outside the job's window", { artifacts: [artifact({ created_at: at(1, 51) })] }],
+    ["an artifact without an id", { artifacts: [artifact({ id: undefined })] }],
+    ["an aggregator job without a window", { jobs: swap("unit-and-integration", { ...job("unit-and-integration"), started_at: null }) }],
+    ["a run without an attempt number", { runs: [queueRun({ run_attempt: undefined })] }],
+    ["a short run page with a larger total", { totals: { runs: 2 } }],
+    ["a short job page with a larger total", { totals: { jobs: 46 } }],
+    ["a short artifact page with a larger total", { totals: { artifacts: 2 } }],
     ["an artifact list that fills its page", { artifacts: [artifact(), ...Array.from({ length: 99 }, () => artifact({ expired: true }))] }],
   ])("refuses %s", async (_label, world) => {
     expect(await find(world)).toEqual({ refusal: expect.any(String) });
@@ -122,7 +165,7 @@ describe("decide on a push", () => {
     decide({ root: process.cwd(), event: "push", repo: REPO, sha: SHA, ref: "refs/heads/main", runAttempt: "1", gh: github().gh, ...over });
 
   test("a first-attempt push to main with a proven queue run is queue-reuse and names that run", async () => {
-    expect(await push()).toMatchObject({ mode: "queue-reuse", baseRunId: "77", baseSha: SHA });
+    expect(await push()).toMatchObject({ mode: "queue-reuse", baseRunId: "77", baseArtifactId: "555", baseAttempt: "1", baseSha: SHA });
   });
 
   test.each([
@@ -154,5 +197,11 @@ describe("decide on a push", () => {
     const decision = await push({ gh: github({ artifacts: [] }).gh });
     expect(decision).toMatchObject({ mode: "full", reason: expect.stringContaining("coverage-report") });
     expect(decision.baseRunId).toBeUndefined();
+  });
+
+  test.each(["77/../../../../user", "77?x=1", 1.5, 0, null])("a run id of %s in an answer is the full suite, and never enters a request", async (id) => {
+    const { gh, urls } = github({ runs: [queueRun({ id })] });
+    expect(await push({ gh })).toMatchObject({ mode: "full", reason: expect.stringContaining("positive integer") });
+    expect(urls).toHaveLength(1);
   });
 });

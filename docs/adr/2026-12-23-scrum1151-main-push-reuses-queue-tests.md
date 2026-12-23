@@ -22,9 +22,11 @@ Any doubt means the full suite. A doubt found after the slices were skipped mean
    - the head SHA is the pushed SHA, and the branch starts with `gh-readonly-queue/main/`
    - the run is completed with the conclusion `success`
    - the latest attempt has one `unit-and-integration` job and 24 slice jobs, all concluded `success`
-   - it has one unexpired `coverage-report` artifact.
+   - exactly one live `coverage-report` artifact (`expired` is `false`) was created between the start and the end of that successful `unit-and-integration` job. The plan records the artifact id and the run attempt in which the job really ran: "Re-run failed jobs" copies a passed job into the new attempt with the same times, so it is the earliest attempt that holds them.
+
+   A run, job or artifact list that is shorter than its `total_count`, or that fills its page, is not trusted.
 3. In this mode the slice job is skipped as a job, so it takes no runner. The required `unit-and-integration` job still runs. It accepts skipped slices only when the event is `push`, the ref is `refs/heads/main` and the mode is `queue-reuse`; in every other case each slice must succeed.
-4. `unit-and-integration` downloads the queue run's `coverage-report`. Before it stamps the report, it checks the queue run's own provenance: same SHA, run id, workflow and repository, event `merge_group`, mode `full`, and matching byte length and SHA-256 of `lcov.info`. A mismatch fails the check.
+4. `unit-and-integration` downloads that one report by artifact id, never by name, so a report from a failed attempt or one uploaded after the plan cannot take its place. It refuses a missing artifact id, because the download action would then take every artifact. Before it stamps the report, it checks the queue run's own provenance: same SHA, run id, run attempt, workflow and repository, event `merge_group`, mode `full`, and matching byte length and SHA-256 of `lcov.info`. A mismatch fails the check.
 5. It then uploads the report as this run's `coverage-report`, with this run's identity and `mode`, `reusedFromSha` and `reusedFromRunId`. Sonar Main and the docs-only path keep reading a push run on main. Their admission rules do not change.
 6. "Re-run all jobs" is attempt 2 or later, so it always runs the full suite. That is the way out when a reuse fails. "Re-run failed jobs" keeps the old plan.
 

@@ -168,7 +168,8 @@ async function decidePush({ repo, sha, gh }) {
   try {
     const found = await findQueueTestsRun({ repo, sha, gh });
     if (!found.runId) return full(found.refusal);
-    return { mode: "queue-reuse", reason: `merge-queue run ${found.runId} passed every unit test on this commit`, baseRunId: found.runId, baseSha: sha };
+    const { runId: baseRunId, artifactId: baseArtifactId, attempt: baseAttempt } = found;
+    return { mode: "queue-reuse", reason: `merge-queue run ${baseRunId} passed every unit test on this commit`, baseRunId, baseArtifactId, baseAttempt, baseSha: sha };
   } catch (error) {
     return full(`the merge-queue lookup failed: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -262,7 +263,7 @@ export async function main(args, env, cwd) {
     // One string, appended once, with the latch set first: a partial failure can never be followed by a second block.
     outputsWritten = true;
     if (env.GITHUB_OUTPUT) {
-      const block = `mode=${required.mode}\nreason=${reason}\nbase_run_id=${required.baseRunId ?? ""}\nbase_sha=${required.baseSha ?? ""}\naffected_switch=${affectedSwitch}\n`;
+      const block = `mode=${required.mode}\nreason=${reason}\nbase_run_id=${required.baseRunId ?? ""}\nbase_sha=${required.baseSha ?? ""}\nbase_artifact_id=${required.baseArtifactId ?? ""}\nbase_attempt=${required.baseAttempt ?? ""}\naffected_switch=${affectedSwitch}\n`;
       appendFileSync(env.GITHUB_OUTPUT, block);
     }
   };

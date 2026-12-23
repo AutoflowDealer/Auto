@@ -35,6 +35,7 @@ const workflow = parseYaml(
 ) as { jobs: Record<string, Job> };
 const slices = workflow.jobs["unit-and-integration-slice"];
 const aggregator = workflow.jobs["unit-and-integration"];
+const BASH = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
 
 function step(job: Job, name: string): Step {
   const found = job.steps.find((candidate) => candidate.name === name);
@@ -225,17 +226,34 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(plan.steps.some((candidate) => /pnpm/.test(`${candidate.run ?? ""}${candidate.uses ?? ""}`))).toBe(false);
   });
   const reused = "env.PLAN_MODE == 'docs-only' || env.PLAN_MODE == 'queue-reuse'";
-  const DOWNLOAD = "Re-use another run's coverage report (docs-only, queue-reuse)";
+  const DOWNLOAD = "Re-use another run's coverage report (docs-only)";
   const STAMP = "Re-stamp the re-used coverage for this run (docs-only, queue-reuse)";
+
+  const QUEUED = "Download the queue run's coverage report by artifact id (queue-reuse)";
+  const ADMIT = "Require a looked-up queue artifact before download (queue-reuse)";
 
   test("docs-only and queue-reuse re-use another run's coverage and re-stamp it for this run", () => {
     const reuse = step(aggregator, DOWNLOAD);
-    expect(reuse.if).toBe(reused);
+    expect(reuse.if).toBe("env.PLAN_MODE == 'docs-only'");
     expect(reuse.with?.name).toBe("coverage-report");
     expect(reuse.with?.["run-id"]).toBe("${{ needs.unit-plan.outputs.base_run_id }}");
+    const queued = step(aggregator, QUEUED);
+    expect(queued.if).toBe("env.PLAN_MODE == 'queue-reuse'");
+    expect(queued.with).toEqual({
+      "artifact-ids": "${{ needs.unit-plan.outputs.base_artifact_id }}",
+      path: "coverage",
+      "merge-multiple": true,
+      "github-token": "${{ github.token }}",
+      "run-id": "${{ needs.unit-plan.outputs.base_run_id }}",
+    });
+    expect(queued.uses).toBe(reuse.uses);
+    for (const output of ["base_artifact_id", "base_attempt"]) {
+      expect((plan as unknown as { outputs: Record<string, string> }).outputs[output]).toBe(`\${{ steps.select.outputs.${output} }}`);
+    }
     expect(aggregator.permissions?.actions).toBe("read");
     const stamp = step(aggregator, STAMP);
-    expect(stamp.run).toContain('scripts/ci/restampReusedCoverage.mjs coverage "$BASE_SHA" "$BASE_RUN_ID" "$PLAN_MODE"');
+    expect(stamp.env?.BASE_ATTEMPT).toBe("${{ needs.unit-plan.outputs.base_attempt }}");
+    expect(stamp.run).toContain('scripts/ci/restampReusedCoverage.mjs coverage "$BASE_SHA" "$BASE_RUN_ID" "$PLAN_MODE" "$BASE_ATTEMPT"');
     expect(step(aggregator, "Record the tested merge for trusted Sonar").if).toContain("env.PLAN_MODE == 'full'");
     expect(step(aggregator, "Upload coverage report").if).toContain("steps.slices.outcome == 'success'");
   });
@@ -272,8 +290,46 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(banner.if).toBe("always()");
     expect(banner.run ?? "").toContain("GITHUB_STEP_SUMMARY");
     expect(banner.run ?? "").toContain("no unit test ran");
-    expect(banner.run ?? "").toMatch(/queue-reuse\)\s+echo "[^\n]*no unit test ran in this run[^\n]*merge-queue run \$\{BASE_RUN_ID\}[^\n]*\$\{RUNS_URL\}\/\$\{BASE_RUN_ID\}/);
+    expect(banner.run ?? "").toMatch(/queue-reuse\)\s+echo "[^\n]*no unit test slice ran in this run[^\n]*merge-queue run \$\{BASE_RUN_ID\}[^\n]*\$\{RUNS_URL\}\/\$\{BASE_RUN_ID\}/);
   });
+
+  /** Runs one workflow step's script under bash and returns its status and job summary. */
+  function runStep(script: string, env: Record<string, string>) {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "workflow-step-"));
+    try {
+      fs.writeFileSync(path.join(work, "step.sh"), script);
+      const result = spawnSync(BASH, ["-e", "step.sh"],{ cwd: work, encoding: "utf8", env: { ...process.env, GITHUB_STEP_SUMMARY: "summary.md", ...env } });
+      const summary = path.join(work, "summary.md");
+      return { status: result.status, summary: fs.existsSync(summary) ? fs.readFileSync(summary, "utf8") : "" };
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  }
+
+  test("an artifact id, run id or attempt that is not a positive integer stops the queue download", () => {
+    const admit = step(aggregator, ADMIT);
+    expect(admit.if).toBe("env.PLAN_MODE == 'queue-reuse'");
+    const names = aggregator.steps.map((candidate) => candidate.name);
+    expect(names.indexOf(ADMIT)).toBeLessThan(names.indexOf(QUEUED));
+    const good = { ARTIFACT_ID: "555", RUN_ID: "77", ATTEMPT: "1" };
+    expect(runStep(admit.run as string, good).status).toBe(0);
+    for (const field of Object.keys(good)) {
+      for (const value of ["", "0", "5,6"]) {
+        expect(runStep(admit.run as string, { ...good, [field]: value }).status, `${field}=${value}`).toBe(1);
+      }
+    }
+  });
+
+  test.each(["docs-only", "queue-reuse"])("the %s summary claims a re-stamp only when that step succeeded", (mode) => {
+    const banner = step(aggregator, "State which tests this run covered");
+    expect(banner.env?.RESTAMP_OUTCOME).toBe("${{ steps.restamp.outcome }}");
+    const say = (outcome: string) => runStep(banner.run as string, { PLAN_RESULT: "success", PLAN_MODE: mode, RESTAMP_OUTCOME: outcome }).summary;
+    expect(say("success")).toContain("was re-stamped");
+    for (const outcome of ["failure", "skipped", ""]) {
+      expect(say(outcome), outcome).not.toContain("was re-stamped");
+      expect(say(outcome), outcome).toContain("NOT re-stamped");
+    }
+  }, 60_000);
 
   test("every required check name other than the slices is unchanged and still a job of this workflow", () => {
     for (const job of ["unit-and-integration", "type-check", "convex-backend", "lint", "secret-scan", "dealer-worker", "production-build", "mobile-and-shared", "dependency-audit"]) {
@@ -310,8 +366,7 @@ describe("a push to main re-uses the merge queue's result (ADR 2026-12-23)", () 
         )
         .join("\n");
       fs.writeFileSync(path.join(work, "table.sh"), script);
-      const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
-      const result = spawnSync(bash, ["table.sh"], { cwd: work, encoding: "utf8" });
+      const result = spawnSync(BASH, ["table.sh"],{ cwd: work, encoding: "utf8" });
       const statuses = result.stdout.trim().split("\n");
       expect(statuses).toHaveLength(rows.length);
       const accepted = rows.filter((_row, index) => statuses[index] === "0");

@@ -135,7 +135,9 @@ describe("shadow code can never change a required plan", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "selector-copy-"));
     roots.push(dir);
     fs.mkdirSync(path.join(dir, "scripts", "ci"), { recursive: true });
-    fs.copyFileSync(path.join(SCRIPTS, "trustedGit.mjs"), path.join(dir, "scripts", "trustedGit.mjs"));
+    for (const name of ["trustedGit.mjs", "validateSonarMainCoverage.mjs", "repoIdentity.mjs", "validateLcovSources.cjs"]) {
+      fs.copyFileSync(path.join(SCRIPTS, name), path.join(dir, "scripts", name));
+    }
     for (const name of ["selectUnitTests.mjs", "queueTestsRun.mjs", "unitTestSelection.mjs", "affectedPlan.mjs", "affectedSelection.mjs", "affectedGraph.mjs", "affectedShadowChild.mjs"]) {
       fs.copyFileSync(path.join(SCRIPTS, "ci", name), path.join(dir, "scripts", "ci", name));
     }
@@ -177,7 +179,11 @@ describe("shadow code can never change a required plan", () => {
     expect(source.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/\bimport\s*\(/);
     const specifiers = [...source.matchAll(/^import [^;]*? from "([^"]+)";/gm)].map((m) => m[1]);
     expect(specifiers.filter((s) => !s.startsWith("node:")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(["../trustedGit.mjs", "./queueTestsRun.mjs", "./unitTestSelection.mjs"]);
-    expect(fs.readFileSync(path.join(path.resolve(__dirname), "queueTestsRun.mjs"), "utf8")).not.toMatch(/^import [^;]*? from "(?!node:)/m);
+    // queueTestsRun loads Sonar Main's artifact selection, and unit-plan installs nothing: that whole chain is built-ins only.
+    const loaded = ["queueTestsRun.mjs", "../validateSonarMainCoverage.mjs", "../repoIdentity.mjs", "../validateLcovSources.cjs"];
+    const bare = loaded.flatMap((file) => [...fs.readFileSync(path.join(path.resolve(__dirname), file), "utf8").matchAll(/(?:^import [^;]*? from |\brequire\()"([^"]+)"/gm)].map((m) => m[1]).filter((s) => !s.startsWith("node:")));
+    bare.sort((a, b) => a.localeCompare(b));
+    expect(bare).toEqual(["../validateSonarMainCoverage.mjs", "./repoIdentity.mjs", "./validateLcovSources.cjs"]);
     const selection = fs.readFileSync(path.join(path.resolve(__dirname), "unitTestSelection.mjs"), "utf8");
     expect(selection).not.toMatch(/^import /m);
   });

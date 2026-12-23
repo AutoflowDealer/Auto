@@ -150,6 +150,7 @@ describe("restamp in queue-reuse mode", () => {
   const queued = (over: Record<string, unknown> = {}) => ({
     sha: BASE,
     run_id: "77",
+    run_attempt: "2",
     workflow: "Tests",
     repository: "aalzriqat/Auto",
     event_name: "merge_group",
@@ -170,7 +171,11 @@ describe("restamp in queue-reuse mode", () => {
     }
     return { root, dir };
   };
-  const stamp = (dir: string) => restamp({ dir, baseSha: BASE, baseRunId: "77", env, mode: "queue-reuse" });
+  const stamp = (dir: string, baseAttempt = "2") => restamp({ dir, baseSha: BASE, baseRunId: "77", baseAttempt, env, mode: "queue-reuse" });
+
+  test.each(["", "0", "x"])("refuses %j as the expected attempt", (attempt) => {
+    expect(() => stamp(report(queued()).dir, attempt)).toThrow(/attempt/);
+  });
 
   test("stamps the report with this run's identity and where it came from, and Sonar Main's checks pass", () => {
     const { root, dir } = report(queued());
@@ -187,6 +192,8 @@ describe("restamp in queue-reuse mode", () => {
     ["a manifest that is null", "null"],
     ["another SHA", queued({ sha: MERGE })],
     ["another run id", queued({ run_id: "78" })],
+    ["another attempt's report", queued({ run_attempt: "1" })],
+    ["no attempt", queued({ run_attempt: undefined })],
     ["no run id", queued({ run_id: undefined })],
     ["another workflow", queued({ workflow: "Other" })],
     ["another repository", queued({ repository: "x/r" })],
@@ -204,13 +211,14 @@ describe("restamp in queue-reuse mode", () => {
 
   test("refuses a queue run of another commit than the pushed one", () => {
     const { dir } = report(queued({ sha: MERGE }));
-    expect(() => restamp({ dir, baseSha: MERGE, baseRunId: "77", env, mode: "queue-reuse" })).toThrow(/pushed commit/);
+    expect(() => restamp({ dir, baseSha: MERGE, baseRunId: "77", baseAttempt: "2", env, mode: "queue-reuse" })).toThrow(/pushed commit/);
   });
 
   test("the command line takes the mode, checks the queue run's manifest and refuses an unknown mode", () => {
     const out = { log: () => {}, error: () => {} };
-    expect(runCli([report(queued()).dir, BASE, "77", "queue-reuse"], env, out)).toBe(0);
-    expect(runCli([report(queued({ mode: "docs-only" })).dir, BASE, "77", "queue-reuse"], env, out)).toBe(1);
-    expect(runCli([report(queued()).dir, BASE, "77", "full"], env, out)).toBe(1);
+    expect(runCli([report(queued()).dir, BASE, "77", "queue-reuse", "2"], env, out)).toBe(0);
+    expect(runCli([report(queued()).dir, BASE, "77", "queue-reuse", "1"], env, out)).toBe(1);
+    expect(runCli([report(queued({ mode: "docs-only" })).dir, BASE, "77", "queue-reuse", "2"], env, out)).toBe(1);
+    expect(runCli([report(queued()).dir, BASE, "77", "full", "2"], env, out)).toBe(1);
   });
 });
