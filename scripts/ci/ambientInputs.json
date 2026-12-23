@@ -28,7 +28,9 @@
         "scripts/contractSkew/cliExit.test.ts",
         "scripts/contractSkew/clientCoverage.test.ts",
         "scripts/contractSkew/clientPaths.test.ts",
+        "scripts/contractSkew/coverageAccounting.test.ts",
         "scripts/contractSkew/nullNarrowing.test.ts",
+        "scripts/contractSkew/prVerdict.test.ts",
         "scripts/contractSkew/renderCurrentSpec.test.ts",
         "scripts/contractSkew/renewBaselineReviewed.test.ts",
         "scripts/contractSkew/transmissionReachability.test.ts"
