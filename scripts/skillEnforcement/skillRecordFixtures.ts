@@ -34,7 +34,7 @@ export function skillRun(skill: string, id: string, timestamp = AT,
 /** A tool call that works on a file, which ties a transcript to a worktree. */
 export const touches = (file: string) => lines(call(`read-${file.length}`, "msg-read", "Read", { file_path: file }, AT));
 
-export const simplifyCall =(id: string, timestamp = AT) => lines(
+export const simplifyCall = (id: string, timestamp = AT) => lines(
   call(id, `msg-${id}`, "Skill", { skill: "simplify" }, timestamp),
   result(id, "Launching skill: simplify", { commandName: "simplify", success: true }, false, timestamp),
 );

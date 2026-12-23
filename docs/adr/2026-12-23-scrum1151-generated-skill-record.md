@@ -24,8 +24,8 @@ The check, for a PR opened from `RECORD_REQUIRED_FROM` on, requires a line for e
 `generated-at` commit of the PR, the report text, and a `/simplify` time earlier than each signed seat report comment.
 The typed fields no longer count for such a PR. An older PR keeps them, and the certificate carry is unchanged.
 
-**The person who merges this sets `RECORD_REQUIRED_FROM` to the merge time.** Until then the new form is required of
-no PR.
+`RECORD_REQUIRED_FROM` is 2026-12-23 12:00 UTC, some hours after the expected merge, so that open work can finish in
+the old form.
 
 ## What CI cannot enforce
 

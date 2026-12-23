@@ -8,9 +8,9 @@
 
 /**
  * A PR opened from this time on must carry the record; an older one keeps the
- * typed fields. Set it to the merge time when merging. Until then it is inert.
+ * typed fields.
  */
-export const RECORD_REQUIRED_FROM = "9999-01-01T00:00:00Z";
+export const RECORD_REQUIRED_FROM = "2026-12-23T12:00:00Z";
 
 export const RECORD_START = "### Skill record";
 export const RECORD_END = "End of skill record";
