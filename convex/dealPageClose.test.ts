@@ -228,12 +228,8 @@ describe("cash deals", () => {
     { name: "larger than the bill", amount: 25_000, codes: ["DEPOSIT_TREATMENT_REQUIRED"] },
     { name: "within the bill", amount: undefined, codes: [] },
   ])("an old deal with no recorded mode and a deposit $name agrees with the command", async ({ amount, codes }) => {
-    const d = await cash(`cashold${codes.length}`);
-    await d.t.run(async (ctx) => {
-      await ctx.db.patch(d.applicationId, { quoteModeAtSubmission: undefined });
-      await ctx.db.patch(d.quoteId, { mode: undefined });
-      if (amount) await ctx.db.patch(d.depositId, { amount, amountMinor: amount * 1000 });
-    });
+    const d = await cashCloseDeal(MODULES, `cashold${codes.length}`, "OPEN", "UNRECORDED");
+    if (amount) await d.t.run((ctx) => ctx.db.patch(d.depositId, { amount, amountMinor: amount * 1000 }));
     const answer = (await decide(d as unknown as Deal))!;
     expect(answer.closeBlockers!.map((b) => b.code)).toEqual(codes);
     const said = await command(d, d.owner);
@@ -249,6 +245,19 @@ describe("when it cannot be said", () => {
     const answer = (await decide(d, d.owner))!;
     expect([answer.now, answer.closeBlockers]).toEqual([UNKNOWN, []]);
     expect(await command(d, d.owner)).toBe("Quote not found");
+  });
+
+  test("a cash deal whose deposit was never shared out between cars is UNKNOWN", async () => {
+    const d = await cashCloseDeal(MODULES, "unallocated");
+    await d.t.run(async (ctx) => {
+      const { vehicleId } = (await ctx.db.get(d.applicationId))!;
+      await ctx.db.insert("depositVehicleHolds", {
+        orgId: d.orgId, depositId: d.depositId, vehicleId, active: true, createdAt: Date.now(),
+      });
+    });
+    const answer = (await decide(d as unknown as Deal))!;
+    expect([answer.now, answer.closeBlockers]).toEqual([UNKNOWN, []]);
+    expect(await command(d, d.owner)).not.toBe("ACCEPTED");
   });
 
   test("a plain error is UNKNOWN, never ready", async () => {

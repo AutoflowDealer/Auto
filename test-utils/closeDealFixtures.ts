@@ -39,7 +39,7 @@ export type FinancedCloseDeal = Awaited<ReturnType<typeof financedCloseDeal>>;
  * A cash deal ready to close whose invoice the opening deposits can pay, so its held quote deposit can also be refunded
  * or forfeited. The handover is in an earlier open period; today's period is as given.
  */
-export async function cashCloseDeal(modules: Modules, tag: string, today: "OPEN" | "CLOSED" = "OPEN") {
+export async function cashCloseDeal(modules: Modules, tag: string, today: "OPEN" | "CLOSED" = "OPEN", mode?: "UNRECORDED") {
   const s = await seedCashApplicationDeal(tag, modules);
   const handoverAt = Date.now() - 30 * DAY;
   const ids = { orgId: s.orgId, applicationId: s.applicationId };
@@ -55,6 +55,11 @@ export async function cashCloseDeal(modules: Modules, tag: string, today: "OPEN"
     await ctx.db.patch(s.applicationId, {
       expectedPaymentDate: Date.now() + DAY, expectedPaymentMethod: "CASH", vehicleHandoverAt: Date.now(),
     });
+    // An old deal. Before the costs are confirmed, because a later change of the mode withdraws the confirmation.
+    if (mode === "UNRECORDED") {
+      await ctx.db.patch(s.applicationId, { quoteModeAtSubmission: undefined });
+      await ctx.db.patch(s.quoteId, { mode: undefined });
+    }
   });
   const expectedVersion = await s.salesperson.as.mutation(api.cashDealCloseout.declareNoCosts, ids);
   await s.approver.as.mutation(api.cashDealCloseout.confirmNoCosts, { ...ids, expectedVersion });
