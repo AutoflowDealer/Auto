@@ -292,6 +292,7 @@
     "scripts/pilotG8Coverage.test.ts",
     "scripts/pilotRoleAuditEvidence.test.ts",
     "scripts/pilotRoleAuditReporter.test.ts",
+    "scripts/pilotRoleAuditSummary.test.ts",
     "scripts/pilotRoleAuditWorkflow.test.ts",
     "scripts/playwrightImagePreflight.test.ts",
     "scripts/postcssSourceMapBoundary.test.ts",
