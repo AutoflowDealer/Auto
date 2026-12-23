@@ -1,0 +1,53 @@
+{
+  "id": "the-attestation-target-is-served-while-two-cheques-are-live",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "applications.dealCockpit",
+      "input": {}
+    },
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "applications.attestChequeFace",
+      "input": {
+        "expectedStatus": "HELD"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.fcCheque.live.kind",
+      "value": "MANY"
+    },
+    {
+      "observable": "step1.fcCheque.attestTarget.face",
+      "value": "NOT_SHOWN"
+    }
+  ],
+  "matrixRow": "SCRUM974-withheld-face",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "with two live cheques the target is still served, and its holder without finance access can attest it"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-23"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "5a9c70515989d40ab8946573e51269f52695f988cbc9d675166da667eba6bc04"
+}

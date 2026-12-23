@@ -2463,3 +2463,7 @@ Every test is in `convex/chequeReviewedState.test.ts`. Rows are serial `convex-t
 | `"NOT_SHOWN"` sent back | Rejected by the argument validator | "the not-shown marker cannot be sent back as a face" |
 | Exact or altered retry of confirm or clear after finance access is removed | `CHEQUE_FACE_NOT_SHOWN` for the same face, another face and `null`; nothing written | "a retry after finance access is revoked is refused the same way by confirm and clear, and writes nothing" |
 | System owner whose role lacks an explicit `view:finance` | Shown the face; a sent face is compared | "a system owner without an explicit view:finance is shown the face and may send it" |
+| `manage:finance` without `view:finance` reads a deal where only correct is available | The cheque with `face: "NOT_SHOWN"`, or `NONE` | "a finance manager without finance access is served the cheque while only correct is available" |
+| The same caller while neither attest nor correct is available | `HIDDEN`, no attestation target | "a finance manager without finance access is served nothing while neither attest nor correct is available" |
+| Two live cheques, one with no recorded face | `MANY`, and the attestation target's own state; the caller attests it | "with two live cheques the target is still served, and its holder without finance access can attest it" |
+| Another organization's member reads the deal | Nothing: `null` in their organization, `UNAUTHORIZED` in this one | "another organization's member is served nothing about the deal" |

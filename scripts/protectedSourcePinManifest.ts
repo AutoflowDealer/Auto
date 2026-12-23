@@ -44,8 +44,8 @@ export const PINS = [
   },
   {
     file: "convex/domains/deal/cockpitProjection.ts",
-    bytes: 22430,
-    sha256: "f6f6d4cd032717787da2e75fcfdc43841522c08755d139eb0525d36676d2a3aa",
+    bytes: 22819,
+    sha256: "bfc44e19335727f35056781dec59fd91bf9562bf56ed7c6b0d5ba6aa26f4ec8f",
   },
   {
     file: "convex/domains/deal/cockpitSettlement.ts",
