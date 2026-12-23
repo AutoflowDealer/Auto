@@ -17,7 +17,14 @@ const browser = { id: "supplier-p7-browser-ar", level: "browser", domain: "scree
   fingerprint: "e".repeat(64), sourceGlobs: ["screen.ts"],
   impl: { file: "playwright/tests/supplier-identity.spec.ts", testName: "supplier in Arabic" } };
 
-function fixture(adopted = true, protectedReplay = false) {
+function zipOne(directory: string, entry: string, filename: string) {
+  const windows = process.platform === "win32";
+  execFileSync(windows ? "C:/Windows/System32/tar.exe" : "/usr/bin/zip", [windows ? "-acf" : "-q", filename, entry],
+    { cwd: directory, timeout: 5_000 });
+  return readFileSync(filename);
+}
+
+function fixture({ adopted = true, protectedReplay = false, mainMoved = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "autoflow-completion-cli-"));
   const scratch = mkdtempSync(path.join(tmpdir(), "autoflow-completion-cli-"));
   directories.push(root, scratch);
@@ -25,9 +32,9 @@ function fixture(adopted = true, protectedReplay = false) {
   writeFileSync(config, "");
   const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: config };
   const git = (...args: string[]) => execFileSync(resolveTrustedGitExecutable(), args, {
-    cwd: root, env: gitEnv, encoding: "utf8", timeout: 5_000, stdio: "pipe",
+    cwd: root, env: gitEnv, encoding: "utf8", timeout: 60_000, stdio: "pipe",
   }).trim();
-  git("init", "-q", "--template=");
+  git("init", "-q", "--template=", "--initial-branch=main");
   git("config", "user.name", "Completion fixture");
   git("config", "user.email", "fixture@example.test");
   mkdirSync(path.join(root, "regression/scenarios"), { recursive: true });
@@ -45,7 +52,7 @@ function fixture(adopted = true, protectedReplay = false) {
   }
   git("add", ".");
   git("commit", "-qm", "protected base");
-  const baseSha = git("rev-parse", "HEAD");
+  const eventBaseSha = git("rev-parse", "HEAD");
   git("checkout", "-qb", "candidate");
   writeFileSync(path.join(root, "screen.ts"), "candidate\n");
   // Candidate source must remain a Git object, even when it offers an executable.
@@ -55,6 +62,14 @@ function fixture(adopted = true, protectedReplay = false) {
   git("add", ".");
   git("commit", "-qm", "candidate change");
   const headSha = git("rev-parse", "HEAD");
+  git("checkout", "-q", "main");
+  // Optionally main moves after the pull request opened: its event keeps naming the older base.
+  if (mainMoved) {
+    writeFileSync(path.join(root, "elsewhere.txt"), "merged by another pull request\n");
+    git("add", ".");
+    git("commit", "-qm", "main moves");
+  }
+  const baseSha = git("rev-parse", "HEAD");
   git("checkout", "-q", "--detach", baseSha);
   git("merge", "-q", "--no-ff", "--no-edit", headSha);
   const testedSha = git("rev-parse", "HEAD");
@@ -63,7 +78,7 @@ function fixture(adopted = true, protectedReplay = false) {
   git("remote", "add", "origin", root);
   const candidate = { repositoryId: 42, prNumber: 12, baseSha, headSha, testedSha, workflowRunId: 200, workflowAttempt: 2 };
   const pull = { number: 12, state: "open", draft: false,
-    base: { ref: "main", sha: baseSha, repo: { id: 42 } }, head: { sha: headSha, repo: { id: 42 } } };
+    base: { ref: "main", sha: eventBaseSha, repo: { id: 42 } }, head: { sha: headSha, repo: { id: 42 } } };
   const localRun = { id: 200, run_attempt: 2, workflow_id: 77, path: ".github/workflows/scenario-runner.yml",
     event: "pull_request", head_sha: headSha, head_repository: { id: 42 }, repository: { id: 42 },
     pull_requests: [{ number: 12, base: pull.base, head: pull.head }], status: "in_progress", conclusion: null as string | null };
@@ -104,11 +119,7 @@ function fixture(adopted = true, protectedReplay = false) {
     verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: protectedReplay ? [{ id: browser.id, code: "BROWSER_REPLAY_NOT_EXECUTED" }] : [],
   });
   writeFileSync(path.join(archiveDirectory, "scenario-evidence-1.json"), localRaw);
-  const archivePath = path.join(scratch, "evidence.zip");
-  const zip = process.platform === "win32" ? "C:/Windows/System32/tar.exe" : "/usr/bin/zip";
-  const zipFlag = process.platform === "win32" ? "-acf" : "-q";
-  execFileSync(zip, [zipFlag, archivePath, "scenario-evidence-1.json"], { cwd: archiveDirectory, timeout: 5_000 });
-  const archive = readFileSync(archivePath);
+  const archive = zipOne(archiveDirectory, "scenario-evidence-1.json", path.join(scratch, "evidence.zip"));
   const artifact = { id: 99, name: "pr-local-scenarios-200-2", expired: false,
     size_in_bytes: archive.length, digest: `sha256:${createHash("sha256").update(archive).digest("hex")}`,
     created_at: "2026-11-21T00:03:00Z", updated_at: "2026-11-21T00:03:01Z",
@@ -134,9 +145,7 @@ function fixture(adopted = true, protectedReplay = false) {
     writeFileSync(path.join(browserDirectory, "evidence.json"), JSON.stringify({ headSha, testedSha, controllerSha: baseSha,
       executedDefinitions: ["supplier-identity.spec.ts"],
       supplierArabicReplay: { id: browser.id, code: "PASS", producerRunId: "300", producerAttempt: "1" } }));
-    const filename = path.join(scratch, "browser.zip");
-    execFileSync(zip, [zipFlag, filename, "evidence.json"], { cwd: browserDirectory, timeout: 5_000 });
-    const bytes = readFileSync(filename);
+    const bytes = zipOne(browserDirectory, "evidence.json", path.join(scratch, "browser.zip"));
     archives.set(98, bytes);
     const browserArtifact = { id: 98, name: "trusted-g5-evidence-300-1", expired: false,
       size_in_bytes: bytes.length, digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
@@ -161,7 +170,7 @@ function fixture(adopted = true, protectedReplay = false) {
     GITHUB_EVENT_PATH: path.join(scratch, "event.json"), GITHUB_OUTPUT: path.join(scratch, "output") };
   const transport = { api, request, receipts: { api, downloadZip } };
   const log = vi.fn();
-  return { input: { root, args: ["verify"], env, transport, log }, candidate, pull, localRun, responses,
+  return { input: { root, args: ["verify"], env, transport, log }, candidate, eventBaseSha, scratchArchive: archiveDirectory, pull, localRun, responses,
     checks, request, downloadZip, git, scratch, log, check, publicationRoute };
 }
 
@@ -209,7 +218,7 @@ it("revokes success for a new source attempt without starting any tests", async 
 });
 
 it("keeps a prior base on its existing native certification gate", async () => {
-  const { input, checks, downloadZip } = fixture(false);
+  const { input, checks, downloadZip } = fixture({ adopted: false });
   await expect(runScenarioCompletionCommand(input)).resolves.toEqual({ kind: "legacy" });
   expect(checks).toEqual([]);
   expect(downloadZip).not.toHaveBeenCalled();
@@ -232,7 +241,7 @@ it("leaves the check blocking when a producer changes during archive verificatio
 });
 
 it("joins completed browser and local producers into the same exact-merge verdict", async () => {
-  const { input, localRun, checks, downloadZip } = fixture(true, true);
+  const { input, localRun, checks, downloadZip } = fixture({ protectedReplay: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success", counts: { selected: 2, passed: 2 } });
   expect(checks).toHaveLength(1);
@@ -241,7 +250,7 @@ it("joins completed browser and local producers into the same exact-merge verdic
 });
 
 it.each(["browser publication", "local run inventory"])("revokes prior success when the %s is unavailable", async source => {
-  const { input, localRun, checks, responses, candidate, publicationRoute, downloadZip } = fixture(true, true);
+  const { input, localRun, checks, responses, candidate, publicationRoute, downloadZip } = fixture({ protectedReplay: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success" });
   const missingRoute = source === "browser publication" ? publicationRoute :
@@ -256,7 +265,7 @@ it.each(["browser publication", "local run inventory"])("revokes prior success w
 });
 
 it("refuses stale receipt reads even when the initial and final live snapshots agree", async () => {
-  const { input, localRun, checks, check, publicationRoute } = fixture(true, true);
+  const { input, localRun, checks, check, publicationRoute } = fixture({ protectedReplay: true });
   Object.assign(localRun, { status: "completed", conclusion: "success" });
   const oldPublication = structuredClone(check);
   check.output.summary = "The current publication no longer proves this merge.";
@@ -269,10 +278,11 @@ it("refuses stale receipt reads even when the initial and final live snapshots a
 });
 
 it("refuses a moved merge ref before reading or executing candidate files", async () => {
-  const { input, candidate, git, checks } = fixture();
+  const { input, candidate, git, checks, downloadZip } = fixture();
   git("update-ref", "refs/pull/12/merge", candidate.headSha);
   await expect(runScenarioCompletionCommand(input)).rejects.toThrow("SCENARIO_COMPLETION_CONTEXT_CHANGED");
   expect(checks).toEqual([]);
+  expect(downloadZip).not.toHaveBeenCalled();
 });
 
 it("resolves admission from the live PR rather than trusting event identities", async () => {
@@ -291,4 +301,71 @@ it.each([
   const { input, request } = fixture();
   await expect(runScenarioCompletionCommand({ ...input, env: { ...input.env, [key]: value } })).rejects.toThrow("SCENARIO_COMPLETION_ENVIRONMENT_INVALID");
   expect(request).not.toHaveBeenCalled();
+});
+
+it("certifies a merge built on a newer main than the event's base, and names that base", async () => {
+  const { input, localRun, checks, candidate, eventBaseSha } = fixture({ mainMoved: true });
+  Object.assign(localRun, { status: "completed", conclusion: "success" });
+  expect(candidate.baseSha).not.toBe(eventBaseSha);
+  await expect(runScenarioCompletionCommand(input)).resolves.toMatchObject({ kind: "success" });
+  expect(checks).toHaveLength(1);
+  expect(checks[0]).toMatchObject({ conclusion: "success", output: { text: expect.stringContaining(`Base ${candidate.baseSha};`) } });
+});
+
+/** Replace the producer's archive with a correctly digested one that records another identity. */
+function republish(value: ReturnType<typeof fixture>, recorded: { baseSha?: string; testedSha?: string }) {
+  const raw = createLocalScenarioEvidence({ ...value.candidate, ...recorded }, {
+    selection: selectForPr([record], ["package.json", "screen.ts"]), issues: [],
+    verdicts: [{ id: record.id, code: "PASS" }], browserVerdicts: [],
+  });
+  writeFileSync(path.join(value.scratchArchive, "scenario-evidence-1.json"), raw);
+  const bytes = zipOne(value.scratchArchive, "scenario-evidence-1.json", path.join(value.scratch, "republished.zip"));
+  const artifact = value.responses.get("/actions/artifacts/99") as { digest: string; size_in_bytes: number };
+  artifact.digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  artifact.size_in_bytes = bytes.length;
+  value.downloadZip.mockImplementation(() => bytes);
+}
+
+it("refuses evidence whose producer recorded another base than the one derived from the merge", async () => {
+  const value = fixture({ mainMoved: true });
+  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
+  // The same tested merge, recorded with the stale base of the event.
+  republish(value, { baseSha: value.eventBaseSha });
+  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "failure", code: "SCENARIO_EVIDENCE_INVALID" });
+  expect(value.checks[0].conclusion).toBe("failure");
+});
+
+/** The merge ref now holds a merge whose first parent never reached main. */
+function offMain(value: ReturnType<typeof fixture>) {
+  const { git, candidate } = value;
+  const tree = git("rev-parse", `${candidate.baseSha}^{tree}`);
+  const stray = git("commit-tree", tree, "-p", candidate.baseSha, "-m", "never on main");
+  const tested = git("commit-tree", tree, "-p", stray, "-p", candidate.headSha, "-m", "tested on a stray base");
+  git("update-ref", "refs/pull/12/merge", tested);
+  value.responses.set("/git/ref/pull/12/merge", { ref: "refs/pull/12/merge", object: { type: "commit", sha: tested } });
+  value.responses.set(`/git/commits/${tested}`, { sha: tested, parents: [{ sha: stray }, { sha: candidate.headSha }] });
+}
+
+it("still fails, and writes no check, when the tested merge's first parent is not on main", async () => {
+  const value = fixture();
+  offMain(value);
+  await expect(runScenarioCompletionCommand(value.input)).rejects.toThrow("SCENARIO_TESTED_BASE_INVALID");
+  expect(value.request.mock.calls.filter(([method]) => method !== "GET")).toEqual([]);
+});
+
+it("certifies when main moved on after the controller started", async () => {
+  const value = fixture({ mainMoved: true });
+  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
+  value.git("checkout", "-q", "--detach", value.eventBaseSha);
+  value.input.env.GITHUB_WORKFLOW_SHA = value.eventBaseSha;
+  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "success" });
+});
+
+it("refuses the evidence an honest producer recorded for an earlier merge", async () => {
+  const value = fixture();
+  Object.assign(value.localRun, { status: "completed", conclusion: "success" });
+  const earlier = value.git("commit-tree", value.git("rev-parse", `${value.candidate.testedSha}^{tree}`),
+    "-p", value.candidate.baseSha, "-p", value.candidate.headSha, "-m", "earlier merge");
+  republish(value, { testedSha: earlier });
+  await expect(runScenarioCompletionCommand(value.input)).resolves.toMatchObject({ kind: "failure", code: "SCENARIO_EVIDENCE_INVALID" });
 });
