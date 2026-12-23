@@ -183,8 +183,6 @@ describe("cockpit label maps resolve through the dictionaries", () => {
           type.typeArguments?.[1]?.kind !== ts.SyntaxKind.StringKeyword) {
           return [];
         }
-        // DealStagePresentation also defines a map of CSS classes.
-        if (name.text === "STAGE_NODE_CLASS") return [];
         if (!initializer || !ts.isObjectLiteralExpression(initializer)) {
           throw new Error(`Expected a label map object for ${name.text}`);
         }
