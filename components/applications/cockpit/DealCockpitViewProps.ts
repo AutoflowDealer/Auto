@@ -1,4 +1,5 @@
 import type { DisbursementConfirmationDialog } from "../DisbursementConfirmationDialog";
+import type { FcChequePanelProps } from "./FcChequePanel";
 import type { ForwardCorrectionKind } from "../ForwardCorrectionDialog";
 import type {
   ForwardConfirmOutcome,
@@ -333,6 +334,7 @@ export type DealCockpitViewProps = Readonly<{
       setOff?: ComponentProps<typeof DisbursementConfirmationDialog>["setOff"];
       /** SCRUM-54: present while the receipt must name its bank (not CASH). */
       bank?: ComponentProps<typeof DisbursementConfirmationDialog>["bank"];
+      cheque?: ComponentProps<typeof DisbursementConfirmationDialog>["cheque"];
       onOpenChange: (open: boolean) => void;
       onConfirm: () => void | Promise<void>;
     };
@@ -528,8 +530,8 @@ export type DealCockpitViewProps = Readonly<{
   canRegisterPayment?: boolean;
   /** SCRUM-447: the finance-company cheque actions (MANAGE_FINANCE gates them via `canCorrectAdvice`). */
   fcCheque?: {
-    onAttest: (chequeId: string, faceAmount: string, note: string) => Promise<void>;
-    onCorrect: (reason: string) => Promise<void>;
+    onAttest: FcChequePanelProps["onAttest"];
+    onCorrect: FcChequePanelProps["onCorrect"];
   };
   /**
    * Whether this caller may record a supplier receipt (MANAGE_FINANCE — the

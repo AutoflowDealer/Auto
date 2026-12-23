@@ -119,6 +119,7 @@ export function DealPreRailNotices({
           chequePaymentRegistered={deal.chequePaymentRegistered}
           needsReRegistration={deal.expectedPaymentReRegistrable}
           t={t}
+          live={deal.fcCheque?.live}
           onAttest={fcCheque.onAttest}
           onCorrect={fcCheque.onCorrect}
           onRegister={onRegisterCheque}
