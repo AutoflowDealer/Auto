@@ -23,6 +23,7 @@ import { salesQuotationsEn, salesQuotationsAr } from "./sales/salesQuotations";
 import { dealCockpitEn, dealCockpitAr } from "./sales/dealCockpit";
 import { lenderDecisionEn, lenderDecisionAr, lenderEvidenceEn, lenderEvidenceAr } from "./sales/lenderDecision";
 import { dealDeliveryEn, dealDeliveryAr } from "./sales/dealDelivery";
+import { dealPageMessages } from "./sales/dealPage";
 
 // Keep each locale's spread order to preserve dictionary precedence.
 export const salesEn = {
@@ -56,6 +57,7 @@ export const salesEn = {
   ...lenderDecisionEn,
   ...dealDeliveryEn,
   ...lenderEvidenceEn,
+  ...dealPageMessages.en,
 };
 
 export const salesAr = {
@@ -89,4 +91,5 @@ export const salesAr = {
   ...lenderDecisionAr,
   ...dealDeliveryAr,
   ...lenderEvidenceAr,
+  ...dealPageMessages.ar,
 };
