@@ -12,6 +12,7 @@ import { profitStanding, type DealProfitView } from "./dealPageMoney";
 import { isCashDeal, isDealClosed } from "./dealPageJourney";
 import { fill, known, type T } from "./dealPageText";
 import { financierTurn, reasonText, reasonTurn, stepWords } from "./dealStepWords";
+import { checkDidNotFinish, papersStep, type Main } from "./nowPanelPapers";
 import type { DealSectionKey } from "./useDealSections";
 
 export type NowPanel = Readonly<{
@@ -63,7 +64,6 @@ export type NowPanelInput = Readonly<{
 }>;
 
 const PAPER_STAGES: ReadonlySet<string> = new Set(["APPLICATION", "CREDIT_DECISION", "DELIVERY_ACTIONS"]);
-type Main = Pick<NowPanel, "turn" | "title" | "why" | "main" | "second" | "denomination">;
 
 const list = (id: string, title: string, items: readonly MissingItem[]): MissingList[] =>
   items.length > 0 ? [{ id, title, items }] : [];
@@ -143,66 +143,6 @@ function remedyFor(code: StopCode, input: NowPanelInput): RowAction | undefined 
 
 /** A main button does the step. One that only shows a section would promise what nobody can do from there. */
 const doesTheStep = (action: RowAction | undefined) => (action?.opensOnly ? undefined : action);
-
-const checkDidNotFinish = ({ checkAgain, t }: NowPanelInput, title: string): Main => ({
-  turn: t("DealPageTurnUnsure"),
-  title: t(title),
-  why: [t("DealPageHandoverUnknownWhy")],
-  main: { label: t("DealPageCheckAgain"), onPress: checkAgain },
-});
-
-/**
- * The customer's documents, when the server's answer is about them. The button that does that step comes from the
- * server's `DO` only, so while the deal waits for its documents and the answer is loading or failed, it is not offered.
- * Nothing on a deal the server does not answer for, or at the handover without an answer: the other step shows.
- */
-function papersStep(input: NowPanelInput): Main | null {
-  const { papers, action, open, t } = input;
-  switch (papers.kind) {
-    case "DO": {
-      const own = action?.actionKey === "CompleteDocumentsAction" ? action : undefined;
-      // The page knows why this person cannot do it (the server does not look at the read): the other step says so.
-      if (own?.unavailableReasonKey !== undefined) return null;
-      const onPress = own?.onStart ?? open("papers");
-      return {
-        turn: t("DealPageTurnYou"),
-        title: t("DealPageDo_CompleteDocumentsAction_title"),
-        why: [t("DealPageDo_CompleteDocumentsAction_why")],
-        main: onPress && { label: t("DealPageDo_CompleteDocumentsAction_do"), onPress },
-      };
-    }
-    case "WAIT":
-      return {
-        turn: waitingTurn(t, papers.waitingOn),
-        title: t(papers.waitingOn === "DOCUMENT_VERIFIER" ? "DealPagePapersToCheckTitle" : "DealPageAt_DELIVERY_ACTIONS"),
-        why: [t("DealPageNothingFromYou")],
-      };
-    case "UNKNOWN":
-      return checkDidNotFinish(input, "DealPagePapersUnknownTitle");
-    case "CLOSE_HELD": {
-      const own = action?.actionKey === "CompleteDocumentsAction" ? action : undefined;
-      const onPress = papers.offerPapers && own?.unavailableReasonKey === undefined
-        ? own?.onStart ?? open("papers")
-        : undefined;
-      return {
-        turn: waitingTurn(t, papers.waitingOn),
-        title: t("DealPageCannotCloseYet"),
-        why: [t("DealPageStop_REQUIRED_DOCUMENTS_INCOMPLETE")],
-        main: onPress && { label: t("DealPageDo_CompleteDocumentsAction_do"), onPress },
-      };
-    }
-    case "CLOSE_UNKNOWN":
-      return checkDidNotFinish(input, "DealPageCloseUnknownTitle");
-    case "UNCHECKED":
-      // At the handover, `handoverStep` speaks for a missing answer.
-      if (input.live?.key !== "DELIVERY_ACTIONS") return null;
-      return papers.because === "LOADING"
-        ? { turn: t("DealPageTurnChecking"), title: t("DealPageAt_DELIVERY_ACTIONS"), why: [] }
-        : checkDidNotFinish(input, "DealPagePapersUnknownTitle");
-    case "NOT_COVERED":
-      return null;
-  }
-}
 
 /** The handover. The server's answer decides it; without one, the page never says that the car is ready. */
 function handoverStep(input: NowPanelInput): Main {
