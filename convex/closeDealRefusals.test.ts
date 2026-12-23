@@ -6,19 +6,17 @@
 import { describe, expect, test, vi } from "vitest";
 import { registerRateLimiter } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
+import { finalizeReads, perTable } from "../test-utils/finalizeReads";
 import { runDeal, seedDealershipWith } from "../test-utils/financedConsignedSettlementHarness";
 import { payForwardAsOwner, readyDeal, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { CASES, readyManualDeal, registerConvexModules, seedDealership } from "../test-utils/manualFinanceHarness";
 import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
 import { closeDealRefusals, closeWorkflowRefusals, type CloseRefusal } from "./domains/deal/closeRefusals";
-import { executeFinalizeDeal } from "./domains/deal/finalizeDeal";
 import schema from "./schema";
 import * as activeDocuments from "./utils/activeApplicationDocuments";
 import * as anchor from "./utils/quoteEconomicsAnchor";
-import { requireTenantAuth } from "./utils/tenancy";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -356,52 +354,18 @@ describe("dealer figures at the close", () => {
   });
 });
 
-/** Runs the command itself over a `db` that records what it reads, as `get <table>` / `query <table>`. */
-async function readsOf(d: Deal) {
-  return await d.s.owner.as.run(async (ctx) => {
-    const reads: string[] = [];
-    const db = new Proxy(ctx.db, {
-      get(target, property) {
-        const member: unknown = Reflect.get(target, property);
-        if (typeof member !== "function") return member;
-        return (...args: unknown[]) => {
-          if (property === "get") reads.push(`get ${String(args.at(-1)).replace(/^\d+/, "")}`);
-          if (property === "query") reads.push(`query ${String(args[0])}`);
-          return Reflect.apply(member, target, args);
-        };
-      },
-    });
-    const auth = await requireTenantAuth(ctx, d.orgId);
-    let refused = false;
-    try {
-      await executeFinalizeDeal(
-        { ...ctx, db } as unknown as MutationCtx,
-        { orgId: d.orgId, applicationId: d.applicationId, idempotencyKey: "s1206-reads" },
-        auth,
-        true,
-      );
-    } catch {
-      refused = true;
-    }
-    return { refused, reads };
-  });
-}
-
-const perTable = (reads: string[]) =>
-  reads.reduce<Record<string, number>>((counts, read) => ({ ...counts, [read]: (counts[read] ?? 0) + 1 }), {});
-
 describe("the command reads what it read before the move", () => {
   test.each(FAULTS)("refused: $name", async ({ name, apply }) => {
     const d = await deal(`reads_${name}`);
     await apply(d);
-    const { refused, reads } = await readsOf(d);
+    const { refused, reads } = await finalizeReads(d.s.owner.as, d);
     expect(refused).toBe(true);
     expect(reads).toEqual(REFUSED_READS[name]);
   });
 
   test("accepted", async () => {
     const d = await deal("reads_accepted");
-    const { refused, reads } = await readsOf(d);
+    const { refused, reads } = await finalizeReads(d.s.owner.as, d);
     expect(refused).toBe(false);
     expect(perTable(reads)).toEqual(ACCEPTED_READS);
   });

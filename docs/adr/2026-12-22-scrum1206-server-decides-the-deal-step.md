@@ -53,7 +53,12 @@ expected payment, registered cheque and dealer figures; a deal that is not appro
 `UNAVAILABLE` shortfall is recorded state the person can fix, so it is listed, as at handover. The later groups follow.
 
 The second group covers the closing inputs, supplier route, quote and documents, redacted per entry. A list stops at a
-quote that is not the application's, and a missing quote is thrown; the closing plan and what follows are not listed yet.
+quote that is not the application's, and a missing quote is thrown.
+
+The third group covers the closing plan, the unpaid forward, the recognition date and the period of a refund or
+forfeiture. `resolveFinancedSalePlan` throws the same kind of error for an unmet condition and for some evidence it
+cannot read; the command shows both to the person, so both are listed, under the readiness code where there is one and
+`CLOSING_PLAN_REFUSED` otherwise. A plain error is thrown. Nothing further is judged without a plan.
 
 A status change has three groups, because the permission checks sit between them: the transition itself, the rejection,
 and the approval. The rule on approving one's own deal belongs to the approval group, since it depends on the person and

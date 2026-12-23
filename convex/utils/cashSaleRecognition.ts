@@ -44,7 +44,7 @@ export function handoverRecognitionDate(handoverAt: number | undefined, finalize
  * judge. Closing readiness judges the same rule (`cashRecognitionReadiness`).
  */
 export async function cashSaleRecognitionDate(
-  ctx: MutationCtx,
+  ctx: QueryCtx | MutationCtx,
   app: Pick<Doc<"financeApplications">, "vehicleHandoverAt"> & { orgId: Id<"organizations"> },
   finalizedAt: number
 ): Promise<number> {
@@ -81,7 +81,7 @@ export async function cashRecognitionReadiness(
  * here, before the caller's first write, when that instant lies in no open accounting period: the release would otherwise be
  * written and only queued for the ledger. An org with no chart posts nothing, so there is no period to judge.
  */
-export async function assertCashMovementPeriodOpen(ctx: MutationCtx, orgId: Id<"organizations">, movementAt: number): Promise<void> {
+export async function assertCashMovementPeriodOpen(ctx: QueryCtx | MutationCtx,orgId: Id<"organizations">, movementAt: number): Promise<void> {
   if ((await isChartInitialized(ctx, orgId)) && (await getOpenPeriodForDate(ctx, orgId, movementAt)) === null) {
     throw new ConvexError(
       "The deposit's refund or forfeiture is dated today, and today has no open accounting period, so it cannot be recorded. Open or reopen the current period before finalizing."

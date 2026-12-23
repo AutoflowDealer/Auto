@@ -2,7 +2,6 @@ import { ConvexError } from "convex/values";
 import { type MutationCtx } from "../../_generated/server";
 import { type Id } from "../../_generated/dataModel";
 import { mayReadFinanceEconomics } from "../../utils/financeApplicationProjection";
-import { throwAppError } from "../../utils/errors";
 import { type DepositTreatment } from "../../utils/depositHelpers";
 import { type DepositMethod } from "../../utils/depositRecording";
 import {
@@ -11,23 +10,17 @@ import {
 } from "../../utils/saleCompletion";
 import { isForwardPlan } from "../../utils/financedSalePostingPlan";
 import {
-  deriveForwardState,
-  forwardFinalizeRefusal,
-} from "../../utils/financeCompanyForward";
-import {
-  resolveFinancedSalePlan,
-  financedSaleRecognitionDate,
-} from "../../utils/financedSaleRecognition";
-import {
   DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED,
   refuseDepositOtherTreatment,
 } from "../../utils/depositOtherContainment";
-import { isCashCompletion } from "../../utils/cashCompletionTerms";
-import { assertCashMovementPeriodOpen, cashSaleRecognitionDate } from "../../utils/cashSaleRecognition";
 import { manualPayerOf } from "../../utils/manualFinancePayer";
-import { closeDealRefusals, closeWorkflowRefusals } from "./closeRefusals";
+import {
+  closeDealRefusals,
+  closePlanRefusals,
+  closeSaleKind,
+  closeWorkflowRefusals,
+} from "./closeRefusals";
 import { throwFirstRefusal } from "./refusals";
-import { QuoteMode } from "./quoteIntake";
 import { recordFinancedClosing } from "./finalizationPosting";
 import { type TenantAuthContext } from "../../utils/tenancy";
 
@@ -108,9 +101,9 @@ export async function executeFinalizeDeal(
     return app.finalizedSaleId;
   await throwFirstRefusal(closeWorkflowRefusals(ctx, app));
 
-  const { readinessInputs, quote } = await throwFirstRefusal(closeDealRefusals(ctx, { app, mayReadMoney }));
-  const quoteMode: QuoteMode | undefined =
-    app.quoteModeAtSubmission ?? quote.mode;
+  const facts = await throwFirstRefusal(closeDealRefusals(ctx, { app, mayReadMoney }));
+  const { quote } = facts;
+  const { quoteMode, saleFinancingType } = closeSaleKind(app, quote);
 
   // SCRUM-195 M3, DOOR 4. COMPLETION-TIME OWNERSHIP IS NOT REDUNDANT
   // HERE, AND IT IS NOT THIS FUNCTION'S TO IMPLEMENT.
@@ -131,92 +124,18 @@ export async function executeFinalizeDeal(
   // `completeSale`'s shared boundary (SCRUM-260), against the price this
   // sale persists — `quote.vehiclePrice` below.
 
-  const financingType =
-    quoteMode === "LEASE"
-      ? "LEASE"
-      : quoteMode === "CONFIGURED_FINANCE_COMPANY" ||
-          quoteMode === "MANUAL_FINANCE_COMPANY" ||
-          quoteMode === "INTERNAL_INSTALLMENT"
-        ? "FINANCED"
-        : "CASH";
-
-  // The last refusals before the first write. Everything above has had its
-  // say, and nothing below can be undone by throwing: no sale row, no
-  // application patch, no receivable, no journal, no outbox entry.
-  //
-  // `resolveFinancedSalePlan` first re-runs the automatic closing-readiness
-  // evaluator (`evaluateClosingReadiness`, SCRUM-407) — the same one the
-  // deal screen shows — and refuses on the first unmet accounting
-  // condition: a known remittance, configured fees recorded, the custody
-  // family on the books and settled, reconciled costs, the legal invoice,
-  // and a financing reconciliation flag that has been reviewed
-  // (FINANCING_RECONCILED, SCRUM-420).
-  // The retired `CLASSIFIED` stamp is never read.
-  //
-  // How this financed sale will be recognised, frozen before anything is
-  // written and derived entirely from the record: the legal invoice the car
-  // was sold under, what the company will actually remit, and each cost it
-  // withholds at the account that cost's own treatment names.
-  //
-  // `undefined` for every deal this model does not cover — a cash sale, a
-  // deal with no named financier — and those post exactly as they always
-  // have. The direct route IS covered, by plan v3 only (no finance
-  // receivable opens: the company pays the supplier). When it DOES cover a deal and the plan cannot be
-  // derived, it throws here rather than returning nothing, so there is no
-  // path where a missing plan quietly falls back to the old posting.
-  const financedSalePlan = await resolveFinancedSalePlan(ctx, app, {
-    ...readinessInputs,
-    // The same disposition completion will act on, so the plan and the
-    // deposits it consumes cannot disagree about whether the money was
-    // applied to this purchase at all.
-    depositTreatment: args.depositResolution?.treatment,
-    mayReadMoney,
-  });
-
-  // SCRUM-411 P2-01. The deposit and the contribution are paid to the finance
-  // company BEFORE the sale, so the CURRENT amount must already be on the books
-  // against the exact plan about to be frozen. A payment recorded against other
-  // figures (the contribution, the deposit or the approved amount moved since)
-  // does not count. Refused here, before the first write.
-  if (financedSalePlan !== undefined && isForwardPlan(financedSalePlan)) {
-    const forwardRefusal = forwardFinalizeRefusal(
-      await deriveForwardState(ctx, app, {
-        dueMinor: financedSalePlan.forwardDueMinor,
-        fingerprint: financedSalePlan.fingerprint,
-      }),
-    );
-    if (forwardRefusal !== null)
-      throwAppError(forwardRefusal.code, forwardRefusal.message);
-  }
-
-  // The sale row's financingType; the settlementStatus below keys on it too.
-  const saleFinancingType =
-    quoteMode === undefined && app.companyId ? "FINANCED" : financingType;
-
-  // SCRUM-455: a cash application is recognised on its vehicle handover, judged
-  // (with the period that handover falls in) before the first write. Cash is
-  // decided by the predicate `completeSale` itself uses for the same question.
+  // The last refusals before the first write (`closePlanRefusals`). The plan,
+  // the cash decision and the sale date it judged are the ones written below.
   const finalizedAt = Date.now();
-  const cashSale = isCashCompletion({
-    financingType: saleFinancingType,
-    financedSalePlan,
-  });
-  const saleDate = cashSale
-    ? await cashSaleRecognitionDate(ctx, app, finalizedAt)
-    : financedSaleRecognitionDate(
-        app,
-        finalizedAt,
-        financedSalePlan?.version ?? 2,
-      );
-
-  // A deposit this finalize refunds or forfeits is dated now, so now must be in an open period: judged before the first write.
-  if (
-    cashSale &&
-    (args.depositResolution?.treatment === "REFUND_TO_CUSTOMER" ||
-      args.depositResolution?.treatment === "FORFEITED")
-  ) {
-    await assertCashMovementPeriodOpen(ctx, args.orgId, finalizedAt);
-  }
+  const { financedSalePlan, cashSale, saleDate } = await throwFirstRefusal(
+    closePlanRefusals(ctx, {
+      app,
+      facts,
+      depositTreatment: args.depositResolution?.treatment,
+      mayReadMoney,
+      now: finalizedAt,
+    }),
+  );
 
   const saleId = await completeSale(
     ctx,

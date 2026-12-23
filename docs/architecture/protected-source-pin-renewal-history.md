@@ -22,6 +22,10 @@ No behaviour change: `convex/domains/deal/index.ts` additionally exports the `ot
 
 No behaviour change in `statusRefusals.ts`: variables that hold a refusal are named so, and the own-deal test is one private function, `isRefusedOwnDeal`, with the same reads. Previous postimage: 10137 bytes, sha256 8d86af7424c364db7793cd11146295611d03e669942f48fdbe09e8335eb563a8. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
 
+## SCRUM-1206 the close's last refusals moved out of the finalize command
+
+The closing plan, the unpaid forward, the recognition date and the refund or forfeiture period moved from `finalizeDeal.ts` into `closePlanRefusals` in `closeRefusals.ts`, with the sale's kind (`closeSaleKind`). Order, error values, redaction and reads are unchanged; the finalize instant is now taken once before the plan and passed in. Previous postimages: finalizeDeal.ts 16796 bytes, sha256 797e4786f44d28b79564dd744d2365a8b315ca3c8c9b5fc4d1e92f6f869b9c6a; closeRefusals.ts 11716 bytes, sha256 8be20c779bfe6e28d55aee33ffeeb95795d79f44cb4db9d47ae0a835ebc23f20. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 the close's second refusal group moved out of the finalize command
 
 The checks from the closing inputs to the required documents moved from `finalizeDeal.ts` into `closeDealRefusals` in `closeRefusals.ts`; `throwFirstRefusal` in `refusals.ts` now also hands back what a list returns. Order, error values, redaction and reads are unchanged. Previous postimages: finalizeDeal.ts 22049 bytes, sha256 a27a7d1b054ff7f1a6b7e9ec290b2e9d40e5ce65bcc74dc7e047f1f9ab9f447b; closeRefusals.ts 4426 bytes, sha256 ca535e2ec615143d72a2da66c957122e91a1a99810dd030c35eda1fd86797cab; refusals.ts 982 bytes, sha256 2d523340d9fc5a095ae6d34a405deb678627238593cae87d90661d86d179e28e. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
