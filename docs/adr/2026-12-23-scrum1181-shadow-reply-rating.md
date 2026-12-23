@@ -21,7 +21,7 @@ Judging whether a reply answers the message needs the customer's message. Today 
 | Operation | Who | What it does |
 |---|---|---|
 | Read a dealership's AI settings | super admin | Also returns the shadow switch, which reads as off when it was never set |
-| List shadow replies | super admin | One dealership, newest first, at most 50 requested per page (Convex may return a longer page when it refreshes an open list). An optional filter shows only unrated replies or only one verdict |
+| List shadow replies | super admin | One dealership, newest first, in pages of 50. Refreshing an open list can make a page longer, so the server also stops reading at 100 rows, whatever the caller sends. An optional filter shows only unrated replies or only one verdict |
 | Rate a shadow reply | super admin | Stores one verdict, who gave it and when. A new verdict replaces the old one, and each change is audited |
 
 There are three verdicts:
