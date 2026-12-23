@@ -138,7 +138,7 @@ it("shows an Arabic staff time without English suffixes",()=>{
 })
 
 it("shows what a message carries under its text", () => {
-  const { getByText } = renderBubble(Date.now(), { record: <a href="/car">Tucson</a> });
+  const { getByText } = renderBubble(Date.now(), { record: <span>Tucson</span> });
   expect(getByText("Tucson").previousElementSibling?.tagName).toBe("P");
 });
 
