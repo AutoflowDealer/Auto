@@ -1,4 +1,6 @@
 # Does the code on `main` match the backend users are actually served by?
+# (test.yml's type-check job asks the same about a change before it merges:
+# docs/adr/2026-12-23-scrum1234-skew-check-on-changes.md.)
 #
 # SCRUM-177: #227 merged, Vercel published the frontend within minutes, the
 # Convex backend was never deployed, and both opening-balance entry paths were

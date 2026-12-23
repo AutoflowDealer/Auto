@@ -14,7 +14,7 @@ const SHA = "a".repeat(40);
 const ATTEMPT = { runId: 100, runAttempt: 2, startedAt: "2026-12-22T09:00:00Z", completedAt: "2026-12-22T11:00:00Z" };
 
 type Step = { "timeout-minutes"?: number; name?: string; id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean };
-type Workflow = { jobs: Record<string, { "timeout-minutes"?: number; environment?: string; permissions?: Record<string, string>; steps: Step[] }> };
+type Workflow = { jobs: Record<string, { "timeout-minutes"?: number; environment?: string; permissions?: Record<string, string>; "continue-on-error"?: boolean; steps: Step[] }> };
 const read = (name: string) => readFileSync(path.resolve(`.github/workflows/${name}`), "utf8");
 const named = (steps: Step[], name: string) => {
   const found = steps.filter((s) => s.name === name);
@@ -171,5 +171,99 @@ describe("the comparison step's real shell", { timeout: 60_000 }, () => {
   });
   test("a recheck that crashes is UNAVAILABLE too", () => {
     expect(run({ recheck: 1 })).toMatchObject({ status: 3, output: "code=3\n" });
+  });
+});
+
+// SCRUM-1234: the same comparison, on the change itself, inside the required type-check job.
+describe("type-check compares the change's calls with the deployed backend", () => {
+  const workflow = parseYaml(read("test.yml")) as Workflow;
+  const job = workflow.jobs["type-check"];
+  const step = () => named(job.steps, "Contract-skew evidence drift in this change");
+  const onEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+
+  test("its only extra permission reads Actions, and it holds no Convex credential", () => {
+    expect(job.permissions).toEqual({ contents: "read", actions: "read" });
+    expect(JSON.stringify(job)).not.toMatch(/secrets\.|CONVEX_/);
+    expect(job.environment).toBeUndefined();
+  });
+  test("it runs on pull requests and merge groups and takes the released evidence", () => {
+    const locate = named(job.steps, "Find the live spec of the last production release");
+    const download = named(job.steps, "Download the live spec of that release");
+    const published = named((parseYaml(read("contract-skew.yml")) as Workflow).jobs.detect.steps, "Download that release's live spec");
+    expect(locate.if).toBe(onEvents);
+    expect(locate.run).toBe("node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json");
+    expect([download.uses, download.with]).toEqual([published.uses, published.with]);
+    expect(step().if).toBe(onEvents);
+    expect(step().env).toEqual({
+      EXPECTED_INSTANCE: INSTANCE,
+      DEPLOYED_SHA: "${{ steps.deployed.outputs.sha }}",
+      DEPLOY_ATTEMPT: "${{ steps.deployed.outputs.attempt }}",
+      DOWNLOAD_OUTCOME: "${{ steps.download.outcome }}",
+      MERGE_GROUP_BASE_SHA: "${{ github.event.merge_group.base_sha }}",
+      GITHUB_TOKEN: "${{ github.token }}",
+    });
+    expect(step().run).not.toMatch(/--spec |--current|--allow-workstation|\$\{\{/);
+  });
+  test("its failure cannot be ignored", () => {
+    expect(step()["continue-on-error"]).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
+  });
+
+  const shell = (options: { event?: string; cli?: number; recheck?: number; verdict?: number; outcome?: string }) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "skew-pr-step-"));
+    mkdirSync(path.join(dir, "live-evidence"));
+    writeFileSync(path.join(dir, "live-evidence", "live-function-spec.json"), "{}");
+    writeFileSync(
+      path.join(dir, "step.sh"),
+      [
+        // `git` and `node` are the only programs the step starts.
+        `git() { echo "git $*" >> calls; case "$1" in rev-parse) echo "base-of-$3" ;; *) printf 'a.ts\\0' ;; esac; }`,
+        `node() { case "$1 $2" in *recheck) return ${options.recheck ?? 0} ;; *prVerdict.mjs*) echo "verdict $*" >> calls; return ${options.verdict ?? 0} ;; *) echo COMPARATOR; return ${options.cli ?? 0} ;; esac; }`,
+        step().run ?? "",
+      ].join("\n")
+    );
+    const r = spawnSync(BASH, ["-e", "step.sh"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: options.event ?? "pull_request",
+        MERGE_GROUP_BASE_SHA: options.event === "merge_group" ? SHA : "",
+        EXPECTED_INSTANCE: INSTANCE,
+        DEPLOYED_SHA: SHA,
+        DEPLOY_ATTEMPT: JSON.stringify(ATTEMPT),
+        DOWNLOAD_OUTCOME: options.outcome ?? "success",
+      },
+    });
+    return {
+      status: r.status,
+      log: r.stdout,
+      calls: readFileSync(path.join(dir, "calls"), "utf8"),
+      kept: existsSync(path.join(dir, "live-evidence", "live-function-spec.json")),
+    };
+  };
+
+  test("a pull request is compared with the base parent of its merge commit", () => {
+    const r = shell({ cli: 10 });
+    expect(r.calls).toContain("diff --no-renames --name-only -z base-of-HEAD^1 HEAD");
+    expect(r.calls).toContain("--exit-code 10 --report skew-report.json --changed changed-files.nul");
+  });
+  test("a merge group is compared with its base commit", () => {
+    expect(shell({ event: "merge_group" }).calls).toContain(`diff --no-renames --name-only -z ${SHA} HEAD`);
+  });
+  test("the verdict's refusal fails the step", () => {
+    expect(shell({ cli: 10, verdict: 1 }).status).toBe(1);
+  });
+  test("a withdrawn comparison is judged as unavailable and its log is not printed", () => {
+    const r = shell({ cli: 7, recheck: 3 });
+    expect(r.calls).toContain("--exit-code 3 ");
+    expect(r.log).not.toContain("COMPARATOR");
+  });
+  test.each([1, 2, 137])("a withdrawal does not turn a comparator failure (exit %i) into a warning", (code) => {
+    expect(shell({ cli: code, recheck: 3 }).calls).toContain(`--exit-code ${code} `);
+  });
+  test("a failed download leaves no partial evidence", () => {
+    expect(shell({ outcome: "failure", cli: 3 }).kept).toBe(false);
   });
 });

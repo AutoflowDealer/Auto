@@ -139,14 +139,25 @@ export function loadBaseline(directory) {
 }
 
 /**
+ * @typedef {{ kind: string, file?: string, callSiteId?: string, functionId?: string, contractPath?: string }} DriftDetail
  * @param {Array<Record<string, unknown>>} unproven  from unprovenFrom()
  * @param {{ ok: true, entries: any[] } | { ok: false, problem: string }} loaded  as loadBaseline returns it
  * @param {Date} [now]
- * @returns {{ drift: boolean, problems: string[], matched: number }}
+ * @returns {{ drift: boolean, problems: string[], matched: number, details: DriftDetail[] }}
+ *   `details[i]` is `problems[i]` as data (SCRUM-1234, prVerdict.mjs).
  */
 export function evaluateBaseline(unproven, loaded, now = new Date()) {
-  if (!loaded.ok) return { drift: true, problems: [loaded.problem], matched: 0 };
+  if (!loaded.ok) return { drift: true, problems: [loaded.problem], matched: 0, details: [{ kind: "untrusted-baseline" }] };
+  /** @type {string[]} */
   const problems = [];
+  /** @type {DriftDetail[]} */
+  const details = [];
+  /** @param {string} kind @param {string} message @param {Record<string, any>} [entry] */
+  const drifted = (kind, message, entry) => {
+    problems.push(message);
+    const { file, callSiteId, functionId, contractPath } = entry ?? {};
+    details.push({ kind, file, callSiteId, functionId, contractPath });
+  };
   const today = now.toISOString().slice(0, 10);
 
   /** @type {Map<string, Record<string, any>>} */
@@ -154,29 +165,29 @@ export function evaluateBaseline(unproven, loaded, now = new Date()) {
   loaded.entries.forEach((entry, index) => {
     const where = `entry #${index + 1}`;
     if (!entry || typeof entry !== "object") {
-      problems.push(`malformed baseline ${where}: not an object`);
+      drifted("malformed", `malformed baseline ${where}: not an object`);
       return;
     }
     const bad = REQUIRED_TEXT.filter((f) => typeof entry[f] !== "string" || entry[f].trim() === "");
     if (bad.length) {
-      problems.push(`malformed baseline ${where}: missing or empty ${bad.join(", ")}`);
+      drifted("malformed", `malformed baseline ${where}: missing or empty ${bad.join(", ")}`);
       return;
     }
     if (!KINDS.has(entry.kind)) {
-      problems.push(`malformed baseline ${where}: kind must be SHAPE_UNKNOWN or TYPE_UNKNOWN`);
+      drifted("malformed", `malformed baseline ${where}: kind must be SHAPE_UNKNOWN or TYPE_UNKNOWN`);
       return;
     }
     if (!Number.isInteger(entry.multiplicity) || entry.multiplicity < 1) {
-      problems.push(`malformed baseline ${where}: multiplicity must be a positive integer`);
+      drifted("malformed", `malformed baseline ${where}: multiplicity must be a positive integer`);
       return;
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.expires) || Number.isNaN(Date.parse(entry.expires))) {
-      problems.push(`malformed baseline ${where}: expires must be YYYY-MM-DD`);
+      drifted("malformed", `malformed baseline ${where}: expires must be YYYY-MM-DD`);
       return;
     }
     const key = identityOf(entry);
     if (valid.has(key)) {
-      problems.push(`duplicate baseline entry: ${describe(entry)}`);
+      drifted("duplicate", `duplicate baseline entry: ${describe(entry)}`, entry);
       return;
     }
     valid.set(key, entry);
@@ -187,28 +198,26 @@ export function evaluateBaseline(unproven, loaded, now = new Date()) {
 
   for (const [key, entry] of valid) {
     if (entry.expires < today) {
-      problems.push(`expired baseline entry (expired ${entry.expires}, ${entry.issue}): ${describe(entry)}`);
+      drifted("expired", `expired baseline entry (expired ${entry.expires}, ${entry.issue}): ${describe(entry)}`, entry);
       continue;
     }
     const current = found.get(key);
     if (!current) {
-      problems.push(`baseline entry is no longer reported (fixed, moved or removed) - delete it after review: ${describe(entry)}`);
+      drifted("stale", `baseline entry is no longer reported (fixed, moved or removed) - delete it after review: ${describe(entry)}`, entry);
       continue;
     }
     if (current.fingerprint !== entry.fingerprint || current.cause !== entry.cause) {
-      problems.push(`contract changed under a baselined path - the review no longer applies: ${describe(entry)}`);
+      drifted("contract-changed", `contract changed under a baselined path - the review no longer applies: ${describe(entry)}`, entry);
       continue;
     }
     if (current.multiplicity !== entry.multiplicity) {
-      problems.push(
-        `multiplicity changed (${entry.multiplicity} reviewed, ${current.multiplicity} now): ${describe(entry)}`
-      );
+      drifted("multiplicity", `multiplicity changed (${entry.multiplicity} reviewed, ${current.multiplicity} now): ${describe(entry)}`, entry);
       continue;
     }
     matched++;
   }
   for (const [key, current] of found) {
-    if (!valid.has(key)) problems.push(`new unproven path with no baseline entry: ${describe(current)}`);
+    if (!valid.has(key)) drifted("new", `new unproven path with no baseline entry: ${describe(current)}`, current);
   }
-  return { drift: problems.length > 0, problems, matched };
+  return { drift: problems.length > 0, problems, matched, details };
 }

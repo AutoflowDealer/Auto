@@ -534,6 +534,10 @@ jobs:
   # trusted Sonar PR Report workflow consumes it and owns scanner credentials.
   type-check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To read the last release's runs and its published live spec (SCRUM-1234).
+      actions: read
 
     steps:
     - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -588,6 +592,73 @@ jobs:
         args=()
         if [ -n "$PR_BASE_SHA" ]; then args+=(--pr-base "$PR_BASE_SHA"); fi
         node scripts/contractSkew/renewBaselineReviewed.mjs --reviewed c82890bd --check-evidence "${args[@]}"
+
+    # SCRUM-1234: the monitor's comparison (contract-skew.yml), on this change,
+    # so that evidence drift is refused before the merge and not found on main.
+    # Same live spec, from the last production release; no Convex credential.
+    - name: Find the live spec of the last production release
+      id: deployed
+      if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json
+
+    - name: Download the live spec of that release
+      id: download
+      if: ${{ steps.deployed.outputs.run_id != '' }}
+      # A failed download is judged by the next step, as "nothing was checked".
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: production-function-spec-${{ steps.deployed.outputs.run_id }}-${{ steps.deployed.outputs.run_attempt }}
+        path: live-evidence
+        run-id: ${{ steps.deployed.outputs.run_id }}
+        github-token: ${{ github.token }}
+
+    # prVerdict.mjs decides: it fails for drift in the files and baseline shards
+    # this change edits, and warns for what the change did not cause.
+    - name: Contract-skew evidence drift in this change
+      if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      timeout-minutes: 10
+      env:
+        EXPECTED_INSTANCE: autoflow-selfhosted
+        DEPLOYED_SHA: ${{ steps.deployed.outputs.sha }}
+        DEPLOY_ATTEMPT: ${{ steps.deployed.outputs.attempt }}
+        DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+          base="$MERGE_GROUP_BASE_SHA"
+        else
+          # The checkout is the PR merge commit; its first parent is the base.
+          git rev-parse --verify HEAD^2 > /dev/null
+          base="$(git rev-parse --verify HEAD^1)"
+        fi
+        # --no-renames lists a rename as both its old and its new path.
+        git diff --no-renames --name-only -z "$base" HEAD > changed-files.nul
+
+        # A transfer that did not succeed may have left part of a file.
+        if [ -n "$DEPLOY_ATTEMPT" ] && [ "$DOWNLOAD_OUTCOME" != "success" ]; then
+          rm -f live-evidence/live-function-spec.json
+        fi
+        args=(--mode production --json skew-report.json --live-evidence live-evidence/live-function-spec.json --expect-deployment "$EXPECTED_INSTANCE")
+        if [ -n "$DEPLOYED_SHA" ]; then args+=(--deployed-sha "$DEPLOYED_SHA"); fi
+        set +e
+        node scripts/contractSkew/cli.mjs "${args[@]}" > comparator.log 2>&1
+        code=$?
+        # A deploy may have started while the comparison ran.
+        withdrawn=false
+        if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
+          # Only a verdict about the spec is withdrawn. A comparator that failed
+          # (1, 2, or a killed process) stays a failure.
+          case "$code" in 0|5|6|7|9|10) code=3; withdrawn=true ;; esac
+        fi
+        # The comparator annotates every finding on the whole client. Only the
+        # verdict below may annotate this change.
+        if [ "$withdrawn" = false ]; then sed 's/^::/comparator ::/' comparator.log; fi
+        set -e
+        node scripts/contractSkew/prVerdict.mjs --exit-code "$code" --report skew-report.json --changed changed-files.nul
 
   # `pnpm build` ran nowhere in this workflow until now. It happens inside
   # playwright.yml (via playwright.config.ts's webServer) and twice more in

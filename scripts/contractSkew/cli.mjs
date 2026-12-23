@@ -863,7 +863,7 @@ const report = {
   // Every coverage gap, tagged with the spec it was found against (N-4).
   gaps: validatorGaps,
   unproven,
-  baseline: { path: baselinePath, matched: baselineState.matched, drift: baselineState.problems },
+  baseline: { path: baselinePath, matched: baselineState.matched, drift: baselineState.problems, details: baselineState.details },
   // Every cause present in this run, whatever single exit code the precedence
   // picks (D-26).
   causes: Object.fromEntries(causes.map((cause) => [cause.key, cause.value])),
