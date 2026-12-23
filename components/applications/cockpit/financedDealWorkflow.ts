@@ -148,8 +148,7 @@ export function buildFinancedDealWorkflow({
    * A NOT_APPLICABLE stage is never this one (SCRUM-446): the server does not
    * choose it as live, so a deal whose finance company pays nobody offers no
    * "confirm payment" action and no `DisbursementUnavailable` sentence to
-   * contradict a rail that says the step is not needed. The step's own words
-   * live in `DealStageView` (see `stageNotApplicableReasonKey`).
+   * contradict a step the server says is not needed.
    */
   const liveStage = deal?.stages.find(
     (stage) => stage.state === "CURRENT" || stage.state === "BLOCKED",

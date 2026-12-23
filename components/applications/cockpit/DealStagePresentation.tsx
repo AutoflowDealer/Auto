@@ -24,6 +24,25 @@ export function dealStatusLabelKey(status: string): string {
 }
 
 /**
+ * The status badge's words. Every application is created PENDING_DOCS, so on a
+ * deal the server proved needs no document (DELIVERY_ACTIONS NOT_APPLICABLE) it
+ * read "pending documents" for documents that do not exist (SCRUM-629 F-08).
+ * Display only: the stored status and its transitions are unchanged.
+ */
+export function dealStatusBadgeKey(
+  status: string,
+  stages: ReadonlyArray<Readonly<{ key: string; state: string }>>
+): string {
+  if (
+    status === "PENDING_DOCS" &&
+    stages.some((stage) => stage.key === "DELIVERY_ACTIONS" && stage.state === "NOT_APPLICABLE")
+  ) {
+    return "AppStatusSubmitted";
+  }
+  return dealStatusLabelKey(status);
+}
+
+/**
  * The cockpit's server-shaped read model, whichever query produced it.
  *
  * Pinned to the queries' return types rather than transcribed, so a field the

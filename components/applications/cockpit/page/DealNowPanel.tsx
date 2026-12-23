@@ -4,12 +4,26 @@ import { Check } from "lucide-react";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
-import { SettlementDenominationLine } from "../DealStageFocusRow";
+import type { SettlementDenominationDetail } from "../DealWorkflowAction";
 import type { MissingItem } from "./dealMissingItems";
 import type { NowPanel } from "./buildNowPanel";
 import type { T } from "./dealPageText";
 
 const bigButton = cn(mainButton, "min-h-[54px] w-full px-[30px] text-lg @min-[640px]:w-auto");
+
+/**
+ * "Recorded settlement: 15,625 USD · Organisation currency: JOD", with each
+ * money run isolated LTR so an RTL paragraph cannot reorder "15,625 USD" into
+ * "USD 15,625".
+ */
+function SettlementDenominationLine({ detail }: Readonly<{ detail: SettlementDenominationDetail }>) {
+  return (
+    <p className="text-sm" data-testid="settlement-denomination-detail">
+      {detail.recordedLabel}: <bdi dir="ltr">{detail.recordedAmount}</bdi> · {detail.orgLabel}:{" "}
+      <bdi dir="ltr">{detail.orgCurrency}</bdi>
+    </p>
+  );
+}
 
 /** Whose turn it is, one sentence, why, one main button, and what else is missing. */
 export function DealNowPanel({ panel, children, t }: Readonly<{

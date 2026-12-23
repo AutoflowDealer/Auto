@@ -21,11 +21,6 @@ export type {
   ActiveAppraisalProvider,
   FinanceDecisionWiring,
 } from "./DealCockpitViewProps";
-export {
-  StageFocusRow,
-  SettlementDenominationLine,
-  type SettlementDenominationDetail,
-} from "./DealStageFocusRow";
 import { useRecordedFeedback, type RecordedModel } from "./recordedFeedback";
 import { STAGE_PARAM, type StageDeepLink } from "./dealStepView";
 import { useFinancedDealLetterDecision } from "./useFinancedDealLetterDecision";
@@ -79,7 +74,7 @@ export function DealCockpitView(props: DealCockpitViewProps) {
 }
 
 export { useSaleDealPermissions } from "@/hooks/useSaleDealPermissions";
-export { dealStatusBadgeKey } from "./DealCockpitHeader";
+export { dealStatusBadgeKey } from "./DealStagePresentation";
 
 export type { DealCockpitData } from "./DealStagePresentation";
 
@@ -467,11 +462,6 @@ export function DealCockpit({
         stageDeepLink={stageDeepLink}
         backHref={`/${orgId}/deals`}
         financeDecision={financeDecision}
-        workbenchPending={
-          permissionsLoading ||
-          app === undefined ||
-          (canViewApplications && economics === undefined)
-        }
         financingPlan={
           financingPlan
             ? { facts: financingPlan, formatMajor: formatPlanMajor }

@@ -393,17 +393,6 @@ export type DealCockpitViewProps = Readonly<{
    */
   financeDecision?: FinanceDecisionWiring;
   /**
-   * True while the wiring above can still ARRIVE: permissions, the application
-   * or the economics query have not answered yet. The container computes it from
-   * those queries' real states. It is deliberately NOT derived from the stage:
-   * a caller who is never given a panel (no `view:finance_applications`, so the
-   * economics and closing queries are skipped for good) must not be told to wait
-   * for it. Pending keeps the record closed so it never flashes open and snaps
-   * shut when the step's panel lands; once it is false, a step with no panel
-   * of its own opens the record.
-   */
-  workbenchPending?: boolean;
-  /**
    * The customer's financing plan as the quote recorded it — financed deals
    * only, and only once `applications.get` has arrived. Read-only; separate
    * from the dealer economics in the money panel by design.
