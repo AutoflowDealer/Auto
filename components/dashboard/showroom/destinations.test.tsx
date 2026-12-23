@@ -173,16 +173,21 @@ test("the stock link lists the counted cars oldest first, consigned ones include
     ],
     status: "CanLoadMore",
   };
-  const { container } = open(VehiclesPage, showroomLinks.stock("org-a", 39));
+  const { container, redraw } = open(VehiclesPage, showroomLinks.stock("org-a", 39));
   const text = () => container.textContent ?? "";
-  expect(text()).toContain("39 days or more");
+  // Older pages come last and belong on top, so the rows wait for them.
+  // (This stand-in's `loadMore` is new on every render; the real one is stable and ignores a second call.)
+  expect([...new Set(state.loadMore)]).toEqual([100]);
+  expect(text()).not.toContain("Seventy");
+  state.pages["vehicles:list"].status = "Exhausted";
+  redraw();
+  expect(text()).toContain("Added 39 days ago or more");
   expect(text().indexOf("Seventy")).toBeGreaterThan(-1);
   expect(text().indexOf("Seventy")).toBeLessThan(text().indexOf("Forty"));
   expect(text()).not.toContain("Young");
-  expect(state.loadMore).toEqual([100]);
-  fireEvent.click(screen.getByRole("button", { name: "Clear age filter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show every age" }));
   expect(text()).toContain("Young");
-  expect(text()).not.toContain("39 days or more");
+  expect(text()).not.toContain("39 days ago or more");
 });
 
 test("lists still loading pages by themselves say so instead of none found", () => {
@@ -198,11 +203,11 @@ test("lists still loading pages by themselves say so instead of none found", () 
 
   state.pages["vehicles:list"] = { results: [vehicle("Young", 1)], status: "LoadingMore" };
   const vehicles = open(VehiclesPage, showroomLinks.stock("org-a", 39));
-  expect(screen.queryByText("No vehicles found.")).toBeNull();
+  expect(screen.queryByText("No car matches")).toBeNull();
   expect(screen.getByText("Loading inventory...")).toBeTruthy();
   state.pages["vehicles:list"].status = "Exhausted";
   vehicles.redraw();
-  expect(screen.getByText("No vehicles found.")).toBeTruthy();
+  expect(screen.getByText("No car matches")).toBeTruthy();
 });
 
 test("a saved view with a minimum age loads every page, as the link that made it does", () => {
@@ -218,23 +223,24 @@ test("a saved view with a minimum age loads every page, as the link that made it
   state.pages["vehicles:list"] = { results: [vehicle("Young", 10), vehicle("Forty", 40)], status: "CanLoadMore" };
   open(VehiclesPage, "/org-a/vehicles");
   expect(state.loadMore).toEqual([]);
-  const box = screen.getAllByRole("combobox").find((item) => item.textContent === "Saved Views" || item.textContent === "Saved views");
-  fireEvent.keyDown(box as HTMLElement, { key: "Enter" });
-  fireEvent.keyDown(screen.getByRole("option", { name: "Old stock" }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  fireEvent.change(screen.getByLabelText("Saved choices"), { target: { value: "old" } });
   expect(state.loadMore).toEqual([100]);
 });
 
 test("the age box names the link's own age, and picking another replaces it", () => {
-  Element.prototype.scrollIntoView = vi.fn();
   state.permissions = ["view:vehicles"];
   state.pages["vehicles:list"] = { results: [vehicle("Young", 10), vehicle("Forty", 40)], status: "Exhausted" };
   const { container } = open(VehiclesPage, showroomLinks.stock("org-a", 39));
-  const box = screen.getAllByRole("combobox").find((item) => item.textContent === "39 days or more");
-  fireEvent.keyDown(box as HTMLElement, { key: "Enter" });
-  fireEvent.keyDown(screen.getByRole("option", { name: "All Ages" }), { key: "Enter" });
-  expect(box?.textContent).toBe("All Ages");
+  // The number says how many of the hidden choices are in use: here the age.
+  fireEvent.click(screen.getByRole("button", { name: "More 1" }));
+  const box = screen.getByLabelText("How long since it was added") as HTMLSelectElement;
+  const chosen = () => box.selectedOptions[0]?.textContent;
+  expect(chosen()).toBe("Added 39 days ago or more");
+  fireEvent.change(box, { target: { value: "ALL" } });
+  expect(chosen()).toBe("Any time");
   expect(container.textContent).toContain("Young");
-  expect(container.textContent).not.toContain("39 days or more");
+  expect(container.textContent).not.toContain("39 days ago or more");
 });
 
 test.each([

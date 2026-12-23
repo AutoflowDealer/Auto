@@ -288,7 +288,7 @@ export async function createVehicle(
   const vin = testVin();
 
   await gotoOrgRoute(page, "vehicles");
-  await page.getByRole("button", { name: "Add Vehicle", exact: true }).click();
+  await page.getByRole("button", { name: "Add a car", exact: true }).click();
 
   const dialog = page.getByRole("dialog");
   await expect(
