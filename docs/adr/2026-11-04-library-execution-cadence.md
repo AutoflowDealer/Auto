@@ -67,6 +67,26 @@ and a red backend-backed config cannot suppress the later static visuals. This f
 [GitHub's status-function guidance](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions):
 an omitted status condition defaults to `success()`; `!cancelled()` permits independent work after failure.
 
+## Role audit in the library (SCRUM-1223)
+
+The records bound to `playwright/tests/audit-role-access.spec.ts` need one approver role per run. The library job now runs
+them itself, once for each of the six roles in `ROLE_AUDIT_ROLES`. It uses the same bootstrap `--set-role` command and the
+same `playwright.role-audit.config.ts` as `pilot-role-audit.yml`, and only the `role-regressions` and `pilot-g8-role-hunt`
+projects, which hold the seven tests.
+
+- **A second backend.** The role audit needs QA seats with exactly one membership, and the full suite adds memberships to
+  them. The job stops the first backend, then starts, deploys, marks, seeds, verifies and stops a fresh one. No attestation
+  or permission check changes. One fresh backend for each role would add five more deploys.
+- **One report for each role.** Playwright's `PLAYWRIGHT_JSON_OUTPUT_NAME`
+  ([JSON reporter](https://playwright.dev/docs/test-reporters#json-reporter)) names the file, and the judge takes it as
+  `role-audit-<ROLE>`. A record on the audit spec passes only if every role's own report passes it. A missing report or test,
+  a skip, a retry or a failure in one role fails the record. These reports are accepted only in the full tier, and a
+  missing one fails only the role records.
+- **A red role does not stop the others.** The step keeps the failure and exits with it. A red suite on the first backend
+  does not stop the role audit
+  ([status functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions)).
+- **Public output.** Playwright output and reports stay on the runner. The log names only a red role.
+
 ## Not done, stated plainly
 
 - **Never run in CI yet.** `workflow_dispatch` from a branch is refused by the main-only guard, so the first real run is
@@ -76,12 +96,11 @@ an omitted status condition defaults to `success()`; `!cancelled()` permits inde
   shared guard and covered by unit controls plus the existing bootstrap-target tests. No browser was run locally during
   remediation. The first full CI run must demonstrate all 12 explorer records and `CROSS_SCREEN_ORACLE=1` executing on
   the shared local backend; unit tests do not establish that browser result.
-- **Role-fixture records fail by design.** Records bound to `playwright/tests/audit-role-access.spec.ts` need the attested
-  exact-role runner (`pilot-role-audit.yml`, encrypted evidence). They have no report here and fail
-  `ROLE_AUDIT_EVIDENCE_NOT_JOINED` (7 records today) until that evidence is joined or those specs are folded into this
-  job. The code names the reason, so the failure is a recorded gap and not a mystery. It is not a skip, and the nightly
-  stays red until the SCRUM-761 follow-up lands. The 10 records bound to `role-access.visual.spec.ts` are not affected: the
-  static visual step runs them.
+- **The role audit has not run in this job.** No browser was run locally, because no Clerk secret is available there. The
+  first library run must show all six roles. Three things are unproven until then: the browser cases pass here; six roles can
+  share one backend (`pilot-role-audit.yml` gives each role a fresh one, and the role journeys add data); and the job stays
+  inside its time limit. The added time is an estimate of 25 to 40 minutes on a job that takes about 90. It comes from the
+  backend steps and the whole matrix step of one `pilot-role-audit.yml` run; no run has measured these cases alone.
 - **No legacy manual-journal seed.** `E2E_SEED_LEGACY_MANUAL_JOURNAL` (SCRUM-795) is requested only by `trusted-main-e2e.yml`;
   `legacyManualJournalSeedScope.test.ts` fails any other workflow that names it, and its allowlist is unchanged. The
   approve-door test in `accounting.spec.ts` is therefore not registered here. No library record binds that file today
