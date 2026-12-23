@@ -14,7 +14,7 @@
  *
  * Checks (id: what it reuses):
  *   api-dts            ./apiDtsCheck.mjs (offline emulation of the Convex generator; CI runs the real one)
- *   guardrails         node quality/guardrails/check.mjs --base <base>             (CI: "Guardrails")
+ *   guardrails         node quality/guardrails/check.mjs --base <merge base>       (CI: "Guardrails")
  *   baseline-evidence  node scripts/contractSkew/renewBaselineReviewed.mjs ...     (CI: "renewal evidence coverage")
  *   eslint             eslint on changed lintable files only                        (CI: `pnpm lint`, whole repo)
  *   sonar-lint         eslint --config eslint.preflight.config.mjs: the SonarCloud rule classes that failed our gate (SCRUM-1011).
@@ -22,10 +22,15 @@
  *                      ESLint is not Sonar: a pass here does not prove the Sonar gate passes (README, "Preflight").
  *   execution-pins     vitest run scripts/intelligence/supplierNavigationDoors.test.ts when a pinned execution input changed (CI: unit slices)
  *   picomatch-backport node scripts/security/verifyPicomatchBackport.mjs when a manifest, lockfile or backport changed (CI: dependency-audit)
- *   inventories        vitest run the registration-inventory tests (tenant write guard, pilot doors, economic command census)
- *                      when convex/ or one of those tests changed (CI: unit slices)
- *   typecheck          pnpm typecheck:convex, pnpm typecheck and pnpm typecheck:contract-skew, always (CI runs them unconditionally);
+ *   inventories        vitest run the registry tests (tenant write guard, pilot doors, economic command census, org reset and
+ *                      purge references, permission matrix, protected source pins) when convex/, one of those tests, a pinned
+ *                      file or the pin list changed (CI: unit slices)
+ *   typecheck          the `typecheck:convex`, `typecheck` and `typecheck:contract-skew` scripts of package.json, always (CI runs
+ *                      them unconditionally), as `node node_modules/typescript/bin/tsc` with each script's own arguments
  *   tests              vitest run ./<changed test files> --maxWorkers=1 (only with --tests)
+ *
+ * Nothing here starts pnpm, so `node scripts/preflight/preflight.mjs` works where `pnpm` must not run (an agent worktree whose
+ * node_modules is a junction).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -36,7 +41,7 @@ import { checkApiDts } from "./apiDtsCheck.mjs";
 import { assertSafeRevision, resolveGit } from "../contractSkew/gitExecutable.mjs";
 import { picomatchBackportStep } from "./securitySteps.mjs";
 import { inventoriesStep, sonarLintStep } from "./sonarSteps.mjs";
-import { PNPM_FIX, commandCheck, notApplicable } from "./stepKit.mjs";
+import { NODE_HEAP_FLAG, commandCheck, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** The reviewed revision CI passes to the baseline evidence check (.github/workflows/test.yml). */
@@ -135,11 +140,15 @@ function apiDtsStep({ deps, root, cls }) {
   };
 }
 
-/** @param {Ctx} ctx @returns {Partial} */
-function guardrailsStep({ deps, root, base, node }) {
-  const spec = { id: "guardrails", command: node, args: ["quality/guardrails/check.mjs", "--base", base], cwd: root };
+/**
+ * Compared with the merge base, not the base's tip: CI judges the merge commit, so what main removed or shrank since the branch
+ * point must not read as growth here. https://git-scm.com/docs/git-merge-base
+ * @param {Ctx} ctx @returns {Partial}
+ */
+function guardrailsStep({ deps, root, mergeBase, node }) {
+  const spec = { id: "guardrails", command: node, args: ["quality/guardrails/check.mjs", "--base", mergeBase], cwd: root };
   return commandCheck(deps, root, "guardrails", "", ["quality/guardrails/check.mjs"], [spec],
-    () => [`node quality/guardrails/check.mjs --base ${base}`, "fix what it lists (size, import-boundary or ratchet), then re-run"]);
+    () => [`node quality/guardrails/check.mjs --base ${mergeBase}`, "fix what it lists (size, import-boundary or ratchet), then re-run"]);
 }
 
 /** @param {Ctx} ctx @returns {Partial} */
@@ -173,31 +182,10 @@ function eslintStep({ deps, root, cls, node }) {
   return r.status === "PASS" ? { ...r, detail: `${cls.lintable.length} file(s) clean` } : r;
 }
 
-/**
- * The files the census pins, read from the census itself so a pin added there is covered without editing this script.
- * Anything it cannot parse throws (the caller reports a FAIL).
- * @param {string} source
- * @returns {string[]}
- */
-function parsePinnedFiles(source) {
-  const opening = /EXECUTION_INPUTS[^=]*=\s*\[/.exec(source);
-  if (!opening) throw new Error(`no EXECUTION_INPUTS table in ${PINS_SOURCE}`);
-  const rest = source.slice(opening.index + opening[0].length);
-  const end = rest.search(/\r?\n\];/);
-  if (end === -1) throw new Error(`the end of the EXECUTION_INPUTS table in ${PINS_SOURCE} was not found`);
-  const table = rest.slice(0, end);
-  // Quoted or unquoted `file` key; every `{` is one entry, and an entry without a parsable file fails closed.
-  const pinned = [...table.matchAll(/["']?\bfile["']?\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
-  const entries = (table.match(/\{/g) ?? []).length;
-  if (pinned.length === 0) throw new Error(`EXECUTION_INPUTS in ${PINS_SOURCE} lists no files`);
-  if (pinned.length !== entries) throw new Error(`EXECUTION_INPUTS in ${PINS_SOURCE} has ${entries} entries but ${pinned.length} parsable files`);
-  return pinned;
-}
-
 /** @param {Ctx} ctx @returns {Partial} */
 function pinsStep({ deps, root, cls, node }) {
   const id = "execution-pins";
-  const pinned = parsePinnedFiles(deps.readText(path.join(root, ...PINS_SOURCE.split("/"))));
+  const pinned = pinnedFilesIn(deps.readText(path.join(root, ...PINS_SOURCE.split("/"))), "EXECUTION_INPUTS", PINS_SOURCE);
   const hit = cls.paths.filter((p) => pinned.includes(p) || p.startsWith(PINS_CENSUS_DIR) || p === PINS_SUITE);
   if (hit.length === 0) return notApplicable(id, `no pinned execution input (${pinned.join(", ")}) or census file changed`);
   const args = ["node_modules/vitest/vitest.mjs", "run", "--maxWorkers=1", PINS_SUITE];
@@ -211,24 +199,52 @@ function pinsStep({ deps, root, cls, node }) {
 }
 
 const TYPECHECKS = [
-  { id: "typecheck-convex", script: "typecheck:convex", label: "pnpm typecheck:convex" },
-  { id: "typecheck-root", script: "typecheck", label: "pnpm typecheck (root)" },
-  { id: "typecheck-contract-skew", script: "typecheck:contract-skew", label: "pnpm typecheck:contract-skew" },
+  { id: "typecheck-convex", script: "typecheck:convex", label: "typecheck:convex" },
+  { id: "typecheck-root", script: "typecheck", label: "typecheck (root)" },
+  { id: "typecheck-contract-skew", script: "typecheck:contract-skew", label: "typecheck:contract-skew" },
 ];
+const TSC = "node_modules/typescript/bin/tsc";
+/** An argument no shell would read differently from a plain split on spaces (no quotes, operators, variables or globs). */
+const PLAIN_ARG = /^[\w./=-]+$/;
+
+/**
+ * The arguments of a package.json script that is exactly one `tsc` command, so this check cannot drift from the script.
+ * Anything else throws: it could not be run here the way `pnpm run` runs it.
+ * @param {Record<string, string | undefined>} scripts @param {string} name
+ * @returns {string[]}
+ */
+function tscArgsOf(scripts, name) {
+  const [program, ...args] = (scripts[name] ?? "").trim().split(/\s+/);
+  if (program !== "tsc" || !args.every((a) => PLAIN_ARG.test(a))) {
+    throw new Error(`package.json script "${name}" is ${JSON.stringify(scripts[name])}, not one plain \`tsc\` command; update scripts/preflight/preflight.mjs to run it`);
+  }
+  const hook = [`pre${name}`, `post${name}`].find((h) => scripts[h] !== undefined);
+  if (hook) throw new Error(`package.json has a "${hook}" script, which this check would not run; update scripts/preflight/preflight.mjs to run it`);
+  return args;
+}
 
 /**
  * Not selected by path: root tsconfig has resolveJsonModule/allowJs and imports reach convex/, test-utils/ and packages/, so any
  * file can change a typecheck result. CI runs all three unconditionally; so does this, except for a docs-only diff.
  * @param {Ctx} ctx @returns {Partial}
  */
-function typecheckStep({ deps, root, cls }) {
+function typecheckStep({ deps, root, cls, node }) {
   const id = "typecheck";
   if (cls.paths.length === 0) return notApplicable(id, "nothing changed against the base");
   if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or under docs/ and not code or JSON)");
+  const { scripts = {} } = JSON.parse(deps.readText(path.join(root, "package.json")));
   const failures = [];
   for (const t of TYPECHECKS) {
-    const spec = { id: t.id, command: "pnpm", args: ["run", t.script], cwd: root };
-    const r = commandCheck(deps, root, id, "", ["package.json"], [spec], () => [`pnpm ${t.script}`, "fix the type errors it lists"]);
+    let args;
+    try {
+      args = [NODE_HEAP_FLAG, TSC, ...tscArgsOf(scripts, t.script)];
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      failures.push({ script: t.script, r: { detail: `cannot run: ${why}`, fix: [why] } });
+      continue;
+    }
+    const spec = { id: t.id, command: node, args, cwd: root };
+    const r = commandCheck(deps, root, id, "", [TSC], [spec], () => [`node ${args.join(" ")}`, "fix the type errors it lists"]);
     if (r.status === "FAIL") failures.push({ script: t.script, r });
   }
   if (failures.length === 0) return { id, status: "PASS", detail: `ran ${TYPECHECKS.map((t) => t.label).join(", ")}`, fix: [] };
@@ -260,7 +276,7 @@ const STEPS = [
   { id: "sonar-lint", title: "Sonar rule classes (eslint-plugin-sonarjs) on changed files", run: sonarLintStep },
   { id: "execution-pins", title: "supplier-navigation execution-input pins", run: pinsStep },
   { id: "picomatch-backport", title: "picomatch backport audit (CI dependency-audit)", run: picomatchBackportStep },
-  { id: "inventories", title: "registration inventories (tenant guard, pilot doors, economic census)", run: inventoriesStep },
+  { id: "inventories", title: "registry tests (inventories, reference coverage, permission matrix, source pins)", run: inventoriesStep },
   { id: "typecheck", title: "typecheck", run: typecheckStep },
   { id: "tests", title: "vitest on changed test files", run: testsStep },
 ];
@@ -375,26 +391,14 @@ function formatLine(r) {
 }
 
 /**
- * pnpm is run only as `node <pnpm's own JS entry>`: under `pnpm preflight`, npm_execpath is that entry. No shell, no PATH lookup.
- * @param {Record<string, string | undefined>} env
- */
-function pnpmEntry(env) {
-  const entry = env.npm_execpath;
-  return entry && /^pnpm[^/\\]*\.[cm]?js$/i.test(path.basename(entry)) ? entry : undefined;
-}
-
-/**
- * @param {{ root: string, env?: Record<string, string | undefined>, execPath?: string, spawn?: (cmd: string, args: string[], opts: any) => RunOutcome }} input
+ * Every child is started directly: the command is an absolute path (this node), with no shell and no PATH lookup.
+ * @param {{ root: string, env?: Record<string, string | undefined>, spawn?: (cmd: string, args: string[], opts: any) => RunOutcome }} input
  * @returns {(spec: RunSpec) => RunOutcome}
  */
-export function makeRun({ root, env = process.env, execPath = process.execPath, spawn = spawnSync }) {
-  return (spec) => {
-    const options = { cwd: spec.cwd ?? root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: { ...env, FORCE_COLOR: "0", NO_COLOR: "1" } };
-    if (spec.command !== "pnpm") return spawn(spec.command, spec.args, options);
-    const entry = pnpmEntry(env);
-    if (!entry) return { status: null, error: new Error(`pnpm has no runnable JS entry here (npm_execpath is unset or not pnpm); ${PNPM_FIX}`) };
-    return spawn(execPath, [entry, ...spec.args], options);
-  };
+export function makeRun({ root, env = process.env, spawn = spawnSync }) {
+  return (spec) => spawn(spec.command, spec.args, {
+    cwd: spec.cwd ?? root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: { ...env, FORCE_COLOR: "0", NO_COLOR: "1" },
+  });
 }
 
 /**
@@ -432,7 +436,7 @@ function realDeps(root) {
   };
 }
 
-const USAGE = "usage: pnpm preflight [--tests] [--base <ref>]";
+const USAGE = "usage: pnpm preflight [--tests] [--base <ref>]   (or: node scripts/preflight/preflight.mjs, with the same options)";
 
 /**
  * @param {string[]} argv @param {string} [root] @param {Deps} [deps] injected in tests; the real tools otherwise

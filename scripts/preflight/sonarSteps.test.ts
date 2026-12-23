@@ -189,6 +189,10 @@ describe("SCRUM-1011 inventories step (registration inventories that CI runs as 
     expect([...files].sort((a, b) => a.localeCompare(b))).toEqual([
       "./scripts/economicCommandCensus.test.ts",
       "./scripts/economicCommandCensusDomainIndex.test.ts",
+      "./scripts/intelligence/permissionMatrix.test.ts",
+      "./scripts/orgFinancialResetReferenceCoverage.test.ts",
+      "./scripts/protectedSourcePins.test.ts",
+      "./scripts/purgeImpactMapCensus.test.ts",
       "./scripts/regression/pilotDoorInventory.test.ts",
       "./scripts/tenantWriteGuard.test.ts",
       "./scripts/tenantWriteGuardDelegation.test.ts",
@@ -199,6 +203,28 @@ describe("SCRUM-1011 inventories step (registration inventories that CI runs as 
   it("also runs when an inventory test itself changed", async () => {
     const h = await run({ changed: [["M", "scripts/regression/pilotDoorInventory.test.ts"]] });
     expect(h.calls.some((c) => c.id === "inventories")).toBe(true);
+  });
+
+  it.each([
+    "scripts/orgFinancialResetReferenceCoverage.test.ts",
+    "scripts/purgeImpactMapCensus.test.ts",
+    "scripts/intelligence/permissionMatrix.test.ts",
+    "scripts/protectedSourcePins.test.ts",
+  ])("runs when %s changed", async (p) => {
+    const h = await run({ changed: [["M", p]] });
+    expect(h.calls.find((c) => c.id === "inventories")?.args).toContain(`./${p}`);
+  });
+
+  it.each([["M", "lib/pinnedOutsideConvex.ts"], ["D", "lib/pinnedOutsideConvex.ts"], ["M", "scripts/protectedSourcePinManifest.ts"]])(
+    "runs when a protected source pin outside convex/, or the pin list, changed (%s %s)", async (s, p) => {
+      const h = await run({ changed: [[s, p]] });
+      expect(h.calls.find((c) => c.id === "inventories")?.args).toContain("./scripts/protectedSourcePins.test.ts");
+    });
+
+  it("FAILS, never skips, when the pin list cannot be read or parsed", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]], readText: () => "export const PINS = [" });
+    expect(byId(h, "inventories").status).toBe("FAIL");
+    expect(byId(h, "inventories").detail).toMatch(/cannot run.*PINS/is);
   });
 
   it("FAILS with the failing output and the command to re-run", async () => {
