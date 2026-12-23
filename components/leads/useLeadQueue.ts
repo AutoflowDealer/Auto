@@ -8,8 +8,8 @@ import { useStoredViewPreference } from "@/hooks/useStoredViewPreference";
 import { useTableControls } from "@/hooks/useTableControls";
 import type { OpenLeadDialog } from "./LeadDialogs";
 import { leadSource } from "./leadDisplay";
-import { groupLeads, isClosed, isQuiet, leadFromRow, waitsByLead, type Lead } from "./leadView";
-import { useLeadEditor, type LeadEditor } from "./useLeadEditor";
+import { groupLeads, isClosed, isQuiet, leadFromRow, waitsAreWhole, waitsByLead, type Lead } from "./leadView";
+import { useLeadEditor, type CurrentLead, type LeadEditor } from "./useLeadEditor";
 import { dataOf, useListReads, type LeadPage } from "./useLeadReads";
 
 const PAGE_SIZE = 100;
@@ -98,7 +98,8 @@ export function useLeadQueue(page: LeadPage) {
       return after;
     });
 
-  const editor = useLeadEditor(page);
+  const current: CurrentLead = (id) => loaded.find((lead) => lead.id === id) ?? (allRead ? null : undefined);
+  const editor = useLeadEditor(page, current);
   /** Once saved, the marks are done with. When some were refused they stay, for another try. */
   function together<Value>(change: (leads: readonly Lead[], value: Value) => Promise<boolean>) {
     return async (leads: readonly Lead[], value: Value) => {
@@ -114,14 +115,19 @@ export function useLeadQueue(page: LeadPage) {
     lose: together(editor.lose),
   };
 
-  const [dialog, setDialog] = useState<OpenLeadDialog | null>(() =>
-    forCustomer && access.create ? { kind: "add", customerId: forCustomer } : null,
-  );
+  const [dialog, setDialog] = useState<OpenLeadDialog | null>(null);
+  // Followed as it changes, so that a link used while this page is open opens the form too.
+  const [asked, setAsked] = useState<string | null>(null);
+  if (asked !== forCustomer) {
+    setAsked(forCustomer);
+    if (forCustomer && access.create) setDialog({ kind: "add", customerId: forCustomer });
+  }
   useEffect(() => {
     if (forCustomer) router.replace(`/${orgId}/leads`, { scroll: false });
   }, [forCustomer, orgId, router]);
 
   const highlighted = useHighlightRow({ rows: loaded, getId: ({ id }) => id, pagination: { status, loadMore, batchSize: PAGE_SIZE } });
+  const allWaitsRead = waitsAreWhole(dataOf(reads.waiting));
   const reading = status === "LoadingFirstPage" || reads.waiting.state === "loading" || reads.quiet.state === "loading";
 
   return {
@@ -134,8 +140,9 @@ export function useLeadQueue(page: LeadPage) {
     allRead,
     open,
     groups: groupLeads(open, waits, now),
-    /** How many of the open ones a choice would show. Only a whole list gives a number. */
-    countOf: (one: Show) => (allRead ? open.filter(shows[one]).length : null),
+    allWaitsRead,
+    /** How many of the open ones a choice would show. Only a whole list, and whole answers, give a number. */
+    countOf: (one: Show) => (allRead && (one !== "waiting" || allWaitsRead) ? open.filter(shows[one]).length : null),
     shown,
     shownGroups: groupLeads(shown, waits, now),
     /** Pages that may hold a match are still arriving. */
@@ -175,6 +182,7 @@ export function useLeadQueue(page: LeadPage) {
     toggle,
     selectAll: (on: boolean) => setMarked(new Set(on ? shown.map(({ id }) => id) : [])),
     editor: listEditor,
+    current,
     dialog,
     setDialog,
     highlighted,

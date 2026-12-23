@@ -86,6 +86,22 @@ export const waitsByLead = (answer: WaitingLeads | null): ReadonlyMap<string, Wa
     ),
   );
 
+type Chat = WaitingLeads["leads"][number];
+/** Nothing waits among the messages that were read, but older ones were not. */
+const mayWait = ({ waitingSince, capped }: Chat) => waitingSince === null && capped;
+
+/** Every chat was read far enough to say who waits. Only then is "none" an answer. */
+export const waitsAreWhole = (answer: WaitingLeads | null): boolean => Boolean(answer?.complete) && !answer?.leads.some(mayWait);
+
+/** The leads that surely do not wait: a chat that was not read, or not read far enough, is not one of them. */
+export function surelyNotWaiting(answer: WaitingLeads | null): (leadId: string) => boolean {
+  const chats = new Map((answer?.leads ?? []).map((chat) => [chat.leadId as string, chat]));
+  return (leadId) => {
+    const chat = chats.get(leadId);
+    return chat ? chat.waitingSince === null && !chat.capped : Boolean(answer?.complete);
+  };
+}
+
 export type Place = "waiting" | "first" | "quiet" | "moving";
 
 /** Where an open lead stands on the list. One who waits for us comes first, however quiet the record is. */
@@ -196,14 +212,16 @@ export function listHeadline(wording: Wording, now: number, facts: ListFacts): L
   return { turn: t("ProspectTurnCalm"), calm: true, sentence: counted(wording, "ProspectHeadCalm", open), main: null };
 }
 
-export type Situation = "won" | "lost" | "waiting" | "first" | "task" | "quiet" | "nocar" | "ok" | "unknown";
+export type Situation = "won" | "lost" | "waiting" | "first" | "task" | "quiet" | "nocar" | "ok" | "unknown" | "unchecked";
 
 /** What one lead's page puts first. */
-export function situationOf({ lead, wait, messagesRead, taskDue, now }: Readonly<{
+export function situationOf({ lead, wait, messagesRead, tasksRead, taskDue, now }: Readonly<{
   lead: Lead;
   wait: Wait | null;
   /** The customer's messages were read. Without them nobody knows whether they wait. */
   messagesRead: boolean;
+  /** Their tasks were read, or are not shown to this person at all. Until then one may be due. */
+  tasksRead: boolean;
   /** An open task or appointment of this lead is due today or late. */
   taskDue: boolean;
   now: number;
@@ -215,5 +233,6 @@ export function situationOf({ lead, wait, messagesRead, taskDue, now }: Readonly
   if (lead.stage === "NEW" && !isQuiet(lead, now)) return "first";
   if (isQuiet(lead, now)) return "quiet";
   if (!lead.car) return "nocar";
-  return messagesRead ? "ok" : "unknown";
+  if (!messagesRead) return "unknown";
+  return tasksRead ? "ok" : "unchecked";
 }

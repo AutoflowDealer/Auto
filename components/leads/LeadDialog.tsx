@@ -86,7 +86,7 @@ function OwnFields({ orgId, leadId, onChange }: Readonly<{
   return (
     <OptionalWidgetBoundary widget="lead-custom-fields">
       <div className="empty:hidden sm:col-span-full">
-        <CustomFieldsSection orgId={orgId} entityType="lead" entityId={leadId} onChange={onChange} />
+        <CustomFieldsSection onlyEdits orgId={orgId} entityType="lead" entityId={leadId} onChange={onChange} />
       </div>
     </OptionalWidgetBoundary>
   );
@@ -108,10 +108,13 @@ function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Kn
   const [note, setNote] = useState("");
   const [customFields, setCustomFields] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
+  /** The lead, once it is on the list and only its extra details are still to be saved. */
+  const [added, setAdded] = useState<Id<"leads"> | null>(null);
   const writing = fresh && !customer;
   const missing = (value: string, key: string) => (tried && !value.trim() ? t(key) : undefined);
 
   async function submit(people: readonly Person[]) {
+    if (added) return editor.details(added, customFields);
     setTried(true);
     const checked = newLeadSchema.safeParse({
       customer: writing
@@ -130,44 +133,52 @@ function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Kn
         notes: note.trim() || undefined,
       },
       customFields,
-      (id) => setCustomer({ id, name: `${firstName} ${lastName}`.trim() }),
+      { onCustomer: (id) => setCustomer({ id, name: `${firstName} ${lastName}`.trim() }), onAddedWithout: setAdded },
     );
   }
 
   return (
     <Team orgId={orgId} access={access} known={[{ id: access.me, name: t("WorkMe") }]}>
       {(people, failed) => (
-        <WorkDialog title={t("ProspectAdd")} ok={t("ProspectAddIt")} onSubmit={() => submit(people)} onClose={onClose}>
-          {writing ? (
+        <WorkDialog title={t("ProspectAdd")} ok={t(added ? "ProspectSaveDetails" : "ProspectAddIt")} onSubmit={() => submit(people)} onClose={onClose}>
+          {added ? (
+            <p role="status" className="rounded-xl bg-(--show-panel) px-4 py-3 sm:col-span-full">
+              {t("ProspectAddedNoDetails")}
+            </p>
+          ) : (
             <>
-              <TextField label={t("ProspectFirstName")} value={firstName} onChange={setFirstName} error={missing(firstName, "ProspectNeedFirst")} />
-              <TextField label={t("ProspectLastName")} value={lastName} onChange={setLastName} error={missing(lastName, "ProspectNeedLast")} />
-              <div onBlur={() => setAskedPhone(phone.trim())} className="min-w-0">
-                <TextField optional label={t("ProspectPhone")} value={phone} onChange={setPhone} />
-              </div>
-              {access.customers && askedPhone.replace(/\D/g, "").length >= PHONE_DIGITS && (
-                <OptionalWidgetBoundary widget="lead-same-number">
-                  <SameNumber page={page} phone={askedPhone} onChoose={setCustomer} />
+              {writing ? (
+                <>
+                  <TextField label={t("ProspectFirstName")} value={firstName} onChange={setFirstName} error={missing(firstName, "ProspectNeedFirst")} />
+                  <TextField label={t("ProspectLastName")} value={lastName} onChange={setLastName} error={missing(lastName, "ProspectNeedLast")} />
+                  <div onBlur={() => setAskedPhone(phone.trim())} className="min-w-0">
+                    <TextField optional label={t("ProspectPhone")} value={phone} onChange={setPhone} />
+                  </div>
+                  {access.customers && askedPhone.replace(/\D/g, "").length >= PHONE_DIGITS && (
+                    <OptionalWidgetBoundary widget="lead-same-number">
+                      <SameNumber page={page} phone={askedPhone} onChoose={setCustomer} />
+                    </OptionalWidgetBoundary>
+                  )}
+                </>
+              ) : (
+                <LeadCustomerField orgId={orgId} chosen={customer} onChoose={setCustomer} error={tried && !customer ? t("ProspectNeedWho") : undefined} />
+              )}
+              {!customer && access.customers && access.addCustomers && (
+                <button type="button" onClick={() => setFresh(!fresh)} className={cn(outlineButton, "sm:col-span-full sm:justify-self-start")}>
+                  {t(fresh ? "ProspectOnFile" : "ProspectNotOnFile")}
+                </button>
+              )}
+              {customer && (
+                <OptionalWidgetBoundary widget="lead-already-open" resetKey={customer.id}>
+                  <AlreadyOpen page={page} customerId={customer.id} />
                 </OptionalWidgetBoundary>
               )}
+              {access.cars && <LeadCarField orgId={orgId} chosen={car} onChoose={setCar} />}
+              <SourceField orgId={orgId} value={source} onChange={setSource} error={missing(source, "ProspectNeedSource")} />
+              {access.people && <SellerField said={said} value={seller} onChange={setSeller} people={people} failed={failed} />}
+              <NoteField optional label={t("ProspectNote")} value={note} onChange={setNote} />
             </>
-          ) : (
-            <LeadCustomerField orgId={orgId} chosen={customer} onChoose={setCustomer} error={tried && !customer ? t("ProspectNeedWho") : undefined} />
           )}
-          {!customer && access.customers && access.addCustomers && (
-            <button type="button" onClick={() => setFresh(!fresh)} className={cn(outlineButton, "sm:col-span-full sm:justify-self-start")}>
-              {t(fresh ? "ProspectOnFile" : "ProspectNotOnFile")}
-            </button>
-          )}
-          {customer && (
-            <OptionalWidgetBoundary widget="lead-already-open" resetKey={customer.id}>
-              <AlreadyOpen page={page} customerId={customer.id} />
-            </OptionalWidgetBoundary>
-          )}
-          {access.cars && <LeadCarField orgId={orgId} chosen={car} onChoose={setCar} />}
-          <SourceField orgId={orgId} value={source} onChange={setSource} error={missing(source, "ProspectNeedSource")} />
-          {access.people && <SellerField said={said} value={seller} onChange={setSeller} people={people} failed={failed} />}
-          <NoteField optional label={t("ProspectNote")} value={note} onChange={setNote} />
           <OwnFields orgId={orgId} onChange={setCustomFields} />
         </WorkDialog>
       )}
@@ -203,6 +214,8 @@ export function EditLeadDialog({ lead: given, page, editor, onClose }: Shared & 
   const { t } = said;
   // The lead as the dialog opened with it: the page's own copy changes when a colleague saves.
   const [lead] = useState(given);
+  // What this dialog last knew to be saved, so that a second try sends only what is still missing.
+  const [saved, setSaved] = useState({ customerId: lead.customerId, source: lead.source, seller: lead.seller?.id ?? "", note: lead.note });
   const [customer, setCustomer] = useState<Known>({ id: lead.customerId, name: lead.name || t("UnknownCustomer") });
   const [source, setSource] = useState(lead.source);
   const [seller, setSeller] = useState<string>(lead.seller?.id ?? "");
@@ -217,12 +230,13 @@ export function EditLeadDialog({ lead: given, page, editor, onClose }: Shared & 
     return editor.edit(
       lead,
       {
-        customerId: customer.id === lead.customerId ? undefined : customer.id,
-        source: source === lead.source ? undefined : source,
-        assignedUserId: seller === (lead.seller?.id ?? "") ? undefined : people.find(({ id }) => id === seller)?.id,
-        notes: note === lead.note ? undefined : note.trim(),
+        customerId: customer.id === saved.customerId ? undefined : customer.id,
+        source: source === saved.source ? undefined : source,
+        assignedUserId: seller === saved.seller ? undefined : people.find(({ id }) => id === seller)?.id,
+        notes: note === saved.note ? undefined : note.trim(),
       },
       customFields,
+      () => setSaved({ customerId: customer.id, source, seller, note }),
     );
   }
 

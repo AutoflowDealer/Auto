@@ -83,7 +83,7 @@ test("each open lead stands in one group, the longest wait on top", () => {
 });
 
 test("one lead's page puts first what cannot wait, and is calm only when the messages were read", () => {
-  const of = (one: Lead, more = {}) => situationOf({ lead: one, wait: null, messagesRead: true, taskDue: false, now, ...more });
+  const of = (one: Lead, more = {}) => situationOf({ lead: one, wait: null, messagesRead: true, tasksRead: true, taskDue: false, now, ...more });
   expect(of(lead("a", { stage: "NEW" }), { wait, taskDue: true })).toBe("waiting");
   expect(of(lead("a", { stage: "WON" }), { wait })).toBe("won");
   expect(of(lead("a"), { taskDue: true })).toBe("task");
@@ -92,4 +92,5 @@ test("one lead's page puts first what cannot wait, and is calm only when the mes
   expect(of(lead("a", { car: null }))).toBe("nocar");
   expect(of(lead("a"))).toBe("ok");
   expect(of(lead("a"), { messagesRead: false })).toBe("unknown");
+  expect(of(lead("a"), { tasksRead: false })).toBe("unchecked");
 });

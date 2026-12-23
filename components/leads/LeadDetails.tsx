@@ -6,6 +6,7 @@ import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { dayText, timeText } from "@/components/tasks/taskWords";
 import { counted } from "@/components/dashboard/showroom/wording";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { translateWorkflowStatus } from "@/lib/i18n/statusLabels";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,9 @@ function Loaded<T>({ read, said: { t }, children }: Readonly<{ read: Read<T>; sa
     </div>
   );
 }
+
+/** The server sends this many of the latest steps (MAX_TIMELINE_ROWS in convex/leadActivities.ts), so older notes may exist. */
+const HISTORY_STEPS = 200;
 
 /** The short answer beside a row's name, once it is known. */
 const short = <T,>(read: Read<T> | undefined, said: LeadSaid, text: (data: T) => string) =>
@@ -121,6 +125,7 @@ export function LeadDetails({ context, detail, messages, history, relations }: R
     <ClosedRows>
       {(wrote || messages.state === "failed") && (
         <ClosedRow
+          keepOnceOpened
           title={t("ProspectChat")}
           summary={short(messages, said, ({ total, waitingCount }) =>
             waitingCount > 0 ? counted(said, "ProspectUnanswered", waitingCount) : total > 0 ? t("ProspectAllAnswered") : t("ProspectNoText"),
@@ -203,7 +208,9 @@ export function LeadDetails({ context, detail, messages, history, relations }: R
         title={t("ProspectNotes")}
         summary={short(history, said, (data) => {
           const count = notesOf(data).length;
-          return count > 0 ? counted(said, "ProspectNoteCount", count) : t("ProspectNoNotes");
+          const notes = counted(said, "ProspectNoteCount", count);
+          if (data.length < HISTORY_STEPS) return count > 0 ? notes : t("ProspectNoNotes");
+          return interpolate(t(count > 0 ? "ProspectLatestNotes" : "ProspectNoLatestNotes"), { n: HISTORY_STEPS, notes });
         })}
       >
         <p className="text-muted-foreground">{t("ProspectNotesNote")}</p>

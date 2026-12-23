@@ -8,8 +8,9 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { leadDate } from "./leadDates";
 import { ClosedLeadRow } from "./LeadRow";
-import { isolated, isQuiet, leadFromRow, LOST_REASONS, quietDays } from "./leadView";
+import { isolated, isQuiet, leadFromRow, LOST_REASONS, quietDays, surelyNotWaiting } from "./leadView";
 import type { LeadQueue } from "./useLeadQueue";
+import { dataOf } from "./useLeadReads";
 
 const PAGE_SIZE = 25;
 /** Quiet for this long, and the list is offered a tidy-up. */
@@ -84,10 +85,11 @@ function Closed({ stage, q }: Readonly<{ stage: "WON" | "LOST"; q: LeadQueue }>)
 export function ClosedLeads({ q }: Readonly<{ q: LeadQueue }>) {
   const { access, said } = q.page;
   const { t, now } = said;
-  // Someone who waits for us is never tidied away, however old their record is.
-  const old = q.open.filter((lead) => isQuiet(lead, now) && quietDays(lead, now) >= TIDY_DAYS && !q.waits.has(lead.id)).sort((a, b) => a.workedAt - b.workedAt);
+  // Someone who waits for us, or may, is never tidied away, however old their record is.
+  const surely = surelyNotWaiting(dataOf(q.reads.waiting));
+  const old = q.open.filter((lead) => isQuiet(lead, now) && quietDays(lead, now) >= TIDY_DAYS && surely(lead.id)).sort((a, b) => a.workedAt - b.workedAt);
   const some = old.slice(0, TIDY_AT_ONCE);
-  const canTidy = access.edit && q.allRead && q.reads.waiting.state === "ready" && old.length > 0;
+  const canTidy = access.edit && q.allRead && old.length > 0;
   return (
     <ClosedRows>
       <ClosedRow title={t("ProspectBought")} summary={t("ProspectBoughtNote")} startOpen={q.startWithBought}>

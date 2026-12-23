@@ -13,8 +13,8 @@ import { AddLeadDialog, EditLeadDialog } from "./LeadDialog";
 import { LeadCarField, sellersKnown, Team, type Person } from "./LeadFields";
 import type { LeadStage } from "./LeadStage";
 import { SocialConversationDialog } from "./SocialConversationDialog";
-import { isolated, LOST_REASONS, type Lead, type LostReason } from "./leadView";
-import type { FollowUp, LeadEditor } from "./useLeadEditor";
+import { isClosed, isolated, LOST_REASONS, type Lead, type LostReason } from "./leadView";
+import type { CurrentLead, FollowUp, LeadEditor } from "./useLeadEditor";
 import { useDealerClock, type LeadPage } from "./useLeadReads";
 
 export type OpenLeadDialog =
@@ -22,47 +22,75 @@ export type OpenLeadDialog =
   | { kind: "edit" | "car" | "log" | "drive" | "task" | "note" | "reopen" | "remove" | "chat"; lead: Lead }
   | { kind: "give" | "stage" | "lost"; leads: readonly Lead[] };
 
-type Shared = Readonly<{ page: LeadPage; editor: LeadEditor; onClose: () => void }>;
+type Shared = Readonly<{ page: LeadPage; editor: LeadEditor; current: CurrentLead; onClose: () => void }>;
 type OneLead = Shared & Readonly<{ lead: Lead }>;
 type SomeLeads = Shared & Readonly<{ leads: readonly Lead[] }>;
 
 /** Past this many, the rest of the names become a number. */
 const NAMED = 6;
 
+function namesOf(leads: readonly Lead[], { said }: LeadPage) {
+  const names = leads.slice(0, NAMED).map((lead) => isolated(lead.name || said.t("UnknownCustomer")));
+  const more = leads.length > NAMED ? ` ${counted(said, "ProspectAndMore", leads.length - NAMED)}` : "";
+  return names.join(said.locale === "ar" ? "، " : ", ") + more;
+}
+
 /** Who a dialog is about: one person and their car, or several names. */
-function Who({ leads, page: { said } }: Readonly<{ leads: readonly Lead[]; page: LeadPage }>) {
-  const { t } = said;
-  const nameOf = (lead: Lead) => lead.name || t("UnknownCustomer");
+function Who({ leads, page }: Readonly<{ leads: readonly Lead[]; page: LeadPage }>) {
+  const { said } = page;
   const [first] = leads;
   if (leads.length === 1)
     return (
       <>
         {/* The line follows the page; only the name inside it follows its own letters. */}
-        <b className="block"><bdi>{nameOf(first)}</bdi></b>
+        <b className="block"><bdi>{first.name || said.t("UnknownCustomer")}</bdi></b>
         {first.car && <span className="block text-sm text-muted-foreground"><bdi>{first.car.name}</bdi></span>}
       </>
     );
   return (
     <>
       <b className="block">{counted(said, "ProspectPeople", leads.length)}</b>
-      <span className="text-sm text-muted-foreground">
-        {leads.slice(0, NAMED).map((lead) => isolated(nameOf(lead))).join(said.locale === "ar" ? "، " : ", ")}
-        {leads.length > NAMED && ` ${counted(said, "ProspectAndMore", leads.length - NAMED)}`}
-      </span>
+      <span className="text-sm text-muted-foreground">{namesOf(leads, page)}</span>
     </>
   );
 }
 
-function StageDialog({ leads, page, editor, onClose }: SomeLeads) {
+function StageDialog({ leads, page, editor, current, onClose }: SomeLeads) {
   const { t, stageName } = page.said;
   const [stage, setStage] = useState<LeadStage | null>(leads.length === 1 && page.openStages.includes(leads[0].stage) ? leads[0].stage : null);
   const [tried, setTried] = useState(false);
+  /** The stage each lead stood at when the choice was made, and the one sent from here, which is not a colleague's. */
+  const [seen, setSeen] = useState(() => leads.map((lead) => lead.stage));
+  const [sent, setSent] = useState<LeadStage | null>(null);
+  const [moved, setMoved] = useState<ReadonlySet<string>>(new Set());
+  const live = leads.map((lead) => current(lead.id) ?? lead);
+  const justMoved = live.filter((lead, index) => lead.stage !== seen[index] && lead.stage !== sent);
+  // The choice was made for another stage than the one they are at now, so it is asked for again.
+  if (justMoved.length > 0) {
+    setSeen(live.map((lead) => lead.stage));
+    setMoved(new Set([...moved, ...justMoved.map(({ id }) => id)]));
+    setStage(null);
+    setTried(false);
+  }
   async function submit() {
     setTried(true);
-    return stage !== null && editor.setStage(leads, stage);
+    if (stage === null) return false;
+    setSent(stage);
+    return editor.setStage(leads, stage);
   }
+  const about = <Who leads={leads} page={page} />;
+  const [first] = live;
+  if (live.length === 1 && isClosed(first))
+    return <WorkDialog title={t("ProspectStageTitle")} about={about} note={interpolate(t("ProspectStageClosed"), { stage: stageName(first.stage) })} onClose={onClose} />;
   return (
-    <WorkDialog title={t("ProspectStageTitle")} about={<Who leads={leads} page={page} />} note={t("ProspectStageNote")} ok={t("WorkSave")} onSubmit={submit} onClose={onClose}>
+    <WorkDialog title={t("ProspectStageTitle")} about={about} note={t("ProspectStageNote")} ok={t("WorkSave")} onSubmit={submit} onClose={onClose}>
+      {moved.size > 0 && (
+        <p role="status" className="rounded-xl bg-(--show-panel) px-4 py-3 font-bold sm:col-span-full">
+          {live.length === 1
+            ? interpolate(t("ProspectStageMoved"), { stage: stageName(first.stage) })
+            : interpolate(t("ProspectStageMovedMany"), { names: namesOf(live.filter(({ id }) => moved.has(id)), page) })}
+        </p>
+      )}
       <ChoiceField
         wide
         label={t("ProspectStage")}
@@ -281,18 +309,36 @@ function TimedDialog({ page, onClose, children }: Pick<Shared, "page" | "onClose
   return timeZone ? children(timeZone) : <WorkDialog title={t("ProspectClockTitle")} note={t("ProspectClockNote")} onClose={onClose} />;
 }
 
+/**
+ * Why nothing more may be sent from a chat that is open. It stays with the person it was opened for, and
+ * so does what was typed: a reply written to one customer never goes to the next one.
+ */
+function chatStopped(opened: Lead, live: Lead | null | undefined, t: (key: string) => string): string | undefined {
+  if (live === null) return t("ProspectChatGone");
+  if (!live || live.customerId === opened.customerId) return undefined;
+  return interpolate(t("ProspectChatCustomerChanged"), { name: isolated(live.name || t("UnknownCustomer")) });
+}
+
 /** The one open dialog. Each kind is only for someone who may do it, whatever opened it. */
 export function LeadDialogs({ dialog, ...shared }: Shared & Readonly<{ dialog: OpenLeadDialog }>) {
   const { page, editor, onClose } = shared;
   const { orgId, access, said } = page;
   const { t } = said;
   if (dialog.kind === "add") return <AddLeadDialog {...shared} customerId={dialog.customerId} />;
-  if (dialog.kind === "chat")
+  if (dialog.kind === "chat") {
+    const { lead } = dialog;
     return (
       <OptionalWidgetBoundary widget="lead-chat" fallback={<WorkDialog title={t("ProspectChat")} note={t("ProspectChatFailed")} onClose={onClose} />}>
-        <SocialConversationDialog open customerId={dialog.lead.customerId} recipient={dialog.lead.name} onOpenChange={(open) => !open && onClose()} />
+        <SocialConversationDialog
+          open
+          customerId={lead.customerId}
+          recipient={lead.name}
+          stopped={chatStopped(lead, shared.current(lead.id), t)}
+          onOpenChange={(open) => !open && onClose()}
+        />
       </OptionalWidgetBoundary>
     );
+  }
   if (dialog.kind === "remove")
     return access.remove ? (
       <WorkDialog

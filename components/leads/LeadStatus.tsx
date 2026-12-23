@@ -62,7 +62,7 @@ export function LeadStatus({ q }: Readonly<{ q: LeadQueue }>) {
   const [longestId, wait] = [...waits].sort((a, b) => a[1].since - b[1].since)[0] ?? [];
   const longest = wait && { wait, lead: q.open.find(({ id }) => id === longestId) };
   const { main, sentence, values, turn, calm, unsure } = listHeadline(said, now, {
-    waiting: reads.waiting.state === "ready" ? { count: waits.size, complete: reads.waiting.data.complete } : null,
+    waiting: reads.waiting.state === "ready" ? { count: waits.size, complete: q.allWaitsRead } : null,
     longest,
     quiet: reads.quiet.state === "ready" ? reads.quiet.data : null,
     first: groups.first.length,

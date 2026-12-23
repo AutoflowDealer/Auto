@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
-import { mainButton, outlineButton } from "@/components/page-kit/styles";
+import { mainButton, outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
+import { cn } from "@/lib/utils";
 import { dayText, timeText, type Said } from "@/components/tasks/taskWords";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { interpolate } from "@/lib/i18n/interpolate";
@@ -79,11 +80,22 @@ function Next({ title, note, children }: Readonly<{ title: string; note: string;
   );
 }
 
+/** While what decides the panel is still being read. */
+const NowBones = ({ label }: Readonly<{ label: string }>) => (
+  <div className={cn(panel, "space-y-4 px-[18px] py-[22px] @min-[640px]:p-8")} role="status">
+    <span className="sr-only">{label}</span>
+    <div aria-hidden className={cn(skeletonBar, "h-9 w-4/5")} />
+    <div aria-hidden className={cn(skeletonBar, "h-11 w-40")} />
+  </div>
+);
+
 /** What is needed now and from whom, one main button for it, and what comes after. */
-export function LeadNow({ context, wait, messages, due, sale }: Readonly<{
+export function LeadNow({ context, wait, messages, tasks, due, sale }: Readonly<{
   context: LeadContext;
   wait: Wait | null;
   messages: Read<LeadMessages>;
+  /** Absent for someone who may not see them. */
+  tasks: Read<unknown> | undefined;
   /** The first task of this lead that is late or due today. */
   due: LeadTask | undefined;
   /** The sale of a lead that bought. Absent while it is read, or for someone who may not see sales. */
@@ -93,7 +105,7 @@ export function LeadNow({ context, wait, messages, due, sale }: Readonly<{
   const { orgId, access, said } = page;
   const { t, now, locale } = said;
   const messagesRead = messages.state === "ready";
-  const situation = situationOf({ lead, wait, messagesRead, taskDue: Boolean(due), now });
+  const situation = situationOf({ lead, wait, messagesRead, tasksRead: !tasks || tasks.state === "ready", taskDue: Boolean(due), now });
   const mine = lead.seller?.id === access.me;
   const from = mine
     ? t("ProspectFromYou")
@@ -159,7 +171,8 @@ export function LeadNow({ context, wait, messages, due, sale }: Readonly<{
       steps: [access.edit && access.cars && { label: t("ProspectPickCar"), dialog: { kind: "car", lead } }, call || chat],
     },
     ok: {
-      turn: t("ProspectOneOk"),
+      // Someone who may not see the tasks is told only what was looked at.
+      turn: t(tasks ? "ProspectOneOk" : "ProspectAllAnswered"),
       calm: true,
       sentence: t("ProspectOneOkHead"),
       values: { time: howLong(said, lead.workedAt, now) },
@@ -169,6 +182,11 @@ export function LeadNow({ context, wait, messages, due, sale }: Readonly<{
       turn: t("ProspectTurnUnknown"),
       sentence: t("ProspectOneUnknown"),
       steps: [messages.state === "failed" && { label: t("WorkRetry"), press: messages.retry }],
+    },
+    unchecked: {
+      turn: t("ProspectTurnUnknown"),
+      sentence: t("ProspectOneUnchecked"),
+      steps: [tasks?.state === "failed" && { label: t("WorkRetry"), press: tasks.retry }],
     },
     won: {
       turn: t("ProspectStage_WON"),
@@ -197,6 +215,7 @@ export function LeadNow({ context, wait, messages, due, sale }: Readonly<{
   };
   const { turn, calm, sentence, values, body, steps } = panels[situation];
   const over = situation === "won" || situation === "lost";
+  if ((messages.state === "loading" && !over) || (situation === "unchecked" && tasks?.state === "loading")) return <NowBones label={t("ProspectLoading")} />;
   const sell = saleHref(page, lead);
   return (
     <StatusPanel id="lead-now" turn={turn} calm={calm} sentence={sentence} values={values}>

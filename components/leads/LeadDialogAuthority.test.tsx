@@ -4,11 +4,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
+import { CustomFieldsSection, useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 import { AddLeadDialog, EditLeadDialog } from "./LeadDialog";
 import type { Lead } from "./leadView";
 import { useLeadEditor } from "./useLeadEditor";
 import { useLeadPage, type LeadPage } from "./useLeadReads";
+import { LEADS } from "@/playwright/fixtures/leadsScreen";
 
 const state = vi.hoisted(() => ({
   permissions: [] as string[],
@@ -17,7 +19,14 @@ const state = vi.hoisted(() => ({
   sent: [] as { name: string; args: unknown }[],
   fail: "",
   closed: 0,
+  said: [] as string[],
+  fields: [] as unknown[],
+  values: [] as { fieldId: string; value: string }[],
 }));
+vi.mock("@/components/ui/sonner", () => {
+  const say = (text: string) => void state.said.push(text);
+  return { toast: { success: say, error: say, warning: say } };
+});
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
@@ -35,7 +44,8 @@ vi.mock("convex/react", async () => {
           { _id: "v1", year: 2021, make: "Kia", model: "K5", status: "AVAILABLE" },
           { _id: "v2", year: 2020, make: "Kia", model: "Rio", status: "SOLD" },
         ];
-        case "orgCustomFields:list": return [];
+        case "orgCustomFields:list": return state.fields;
+        case "orgCustomFields:getValues": return state.values;
         default: return null;
       }
     },
@@ -60,7 +70,7 @@ function Dialog({ edit }: { edit?: Lead }) {
   return page && <Opened page={page} edit={edit} />;
 }
 function Opened({ page, edit }: { page: LeadPage; edit?: Lead }) {
-  const shared = { page, editor: useLeadEditor(page), onClose: () => void state.closed++ };
+  const shared = { page, editor: useLeadEditor(page, () => edit), onClose: () => void state.closed++ };
   return edit ? <EditLeadDialog {...shared} lead={edit} /> : <AddLeadDialog {...shared} />;
 }
 const ui = (edit?: Lead) => <OrgProvider><LanguageProvider><Dialog edit={edit} /></LanguageProvider></OrgProvider>;
@@ -72,7 +82,7 @@ const options = (label: string) => within(screen.getByLabelText(label)).getAllBy
 beforeEach(() => {
   Object.assign(state, {
     permissions: ["view:leads", "create:leads", "edit:leads", "view:customers", "create:customers", "view:vehicles", "view:users"],
-    sources: null, open: null, sent: [], fail: "", closed: 0,
+    sources: null, open: null, sent: [], fail: "", closed: 0, said: [], fields: [], values: [],
   });
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -99,6 +109,16 @@ test("someone on file, their car and their salesperson go in one new lead", asyn
   expect(state.sent).toEqual([
     { name: "leads:create", args: { orgId: "org1", customerId: "c1", vehicleId: "v1", assignedUserId: "lina", source: "Phone", stage: "NEW", notes: "Call tomorrow" } },
   ]);
+});
+
+test("the browser tests add a lead by the names this form has", async () => {
+  show();
+  const form = within(screen.getByRole("dialog", { name: LEADS.add }));
+  fireEvent.change(form.getByLabelText(LEADS.customer, { exact: true }), { target: { value: "Omar" } });
+  fireEvent.click(await form.findByRole("button", { name: /Dana Omar/ }));
+  fireEvent.change(form.getByLabelText(LEADS.source, { exact: true }), { target: { value: "Phone" } });
+  fireEvent.click(form.getByRole("button", { name: LEADS.save }));
+  await waitFor(() => expect(state.said).toEqual([LEADS.added]));
 });
 
 test("someone new is put on file once, also when the lead has to be tried again", async () => {
@@ -140,6 +160,85 @@ test("an edit sends only what was changed in it, and keeps a salesperson who is 
   press("Save");
   await waitFor(() => expect(state.closed).toBe(1));
   expect(state.sent).toEqual([{ name: "leads:update", args: { orgId: "org1", leadId: "l1", customerId: undefined, source: undefined, assignedUserId: undefined, notes: "New note" } }]);
+});
+
+const ownField = (fieldName: string) => ({ _id: `f-${fieldName}`, fieldName, fieldType: "text", isActive: true });
+const box = (name: string) => screen.getByPlaceholderText<HTMLInputElement>(name);
+const fill = (name: string, value: string) => fireEvent.change(box(name), { target: { value } });
+const again = (name: string) => waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false));
+const details = (...values: [name: string, value: string][]) => ({
+  name: "orgCustomFields:setValues",
+  args: { orgId: "org1", entityType: "lead", entityId: expect.any(String), values: values.map(([name, value]) => ({ fieldId: `f-${name}`, value })) },
+});
+
+test("a new lead whose extra details were refused is said to be added without them, and never added twice", async () => {
+  state.fields = [ownField("Colour")];
+  state.fail = "orgCustomFields:setValues";
+  show();
+  write("Customer", "Dana");
+  fireEvent.click(await screen.findByRole("button", { name: /Dana Omar/ }));
+  write("How they reached us", "Phone");
+  fill("Colour", "Red");
+  press("Add");
+  expect(await screen.findByText(/The lead was added, but the extra details were not saved/)).toBeTruthy();
+  expect(state.closed).toBe(0);
+  expect(state.said).not.toContain("The lead was added");
+  expect(box("Colour").value).toBe("Red");
+  state.fail = "";
+  await again("Save the details");
+  press("Save the details");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent.map(({ name }) => name)).toEqual(["leads:create", "orgCustomFields:setValues", "orgCustomFields:setValues"]);
+  expect(state.sent[2]).toEqual(details(["Colour", "Red"]));
+  expect(state.sent[2].args).toMatchObject({ entityId: "new-lead" });
+});
+
+test("an edit whose extra details were refused says so and keeps the form with what was typed", async () => {
+  state.fields = [ownField("Colour")];
+  state.fail = "orgCustomFields:setValues";
+  show(lead);
+  fill("Colour", "Red");
+  press("Save");
+  await waitFor(() => expect(state.sent).toHaveLength(1));
+  await again("Save");
+  expect(state.closed).toBe(0);
+  expect(state.said).toEqual(["The extra details were not saved. Try again."]);
+  expect(box("Colour").value).toBe("Red");
+});
+
+test("a colleague's change does not replace what is being typed, and only what was typed is sent", async () => {
+  state.fields = [ownField("Colour"), ownField("Trim"), ownField("Budget")];
+  state.values = [{ fieldId: "f-Colour", value: "Blue" }, { fieldId: "f-Trim", value: "GT" }, { fieldId: "f-Budget", value: "9000" }];
+  const view = show(lead);
+  fill("Colour", "Red");
+  fill("Trim", "");
+  state.values = [{ fieldId: "f-Colour", value: "Black" }, { fieldId: "f-Trim", value: "GT" }, { fieldId: "f-Budget", value: "12000" }];
+  view.rerender(ui(lead));
+  expect([box("Colour").value, box("Trim").value, box("Budget").value]).toEqual(["Red", "", "12000"]);
+  press("Save");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent).toEqual([details(["Colour", "Red"], ["Trim", ""])]);
+});
+
+test("the forms that did not ask for it still take the stored values and still do not hear of a failure", async () => {
+  state.fields = [ownField("Colour")];
+  state.values = [{ fieldId: "f-Colour", value: "Blue" }];
+  state.fail = "orgCustomFields:setValues";
+  const heard = vi.fn();
+  function Other() {
+    const save = useSaveCustomFieldValues();
+    return (
+      <>
+        <CustomFieldsSection orgId="org1" entityType="customer" entityId="c1" onChange={heard} />
+        <button onClick={() => void save("org1", "customer", "c1", { a: "1", b: "" }).then(() => state.closed++)}>Go</button>
+      </>
+    );
+  }
+  render(<Other />);
+  expect(heard).toHaveBeenLastCalledWith({ "f-Colour": "Blue" });
+  press("Go");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent[0].args).toMatchObject({ values: [{ fieldId: "a", value: "1" }] });
 });
 
 test("Reception adds a lead with the dealership's own ways in, without the settings permission", () => {

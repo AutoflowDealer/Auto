@@ -123,7 +123,7 @@ function Inbox({ page }: Readonly<{ page: LeadPage }>) {
   const none = q.allRead && q.open.length === 0;
   // One main button on the page: this one only while nobody needs anything.
   const quiet = q.reads.quiet.state === "ready" ? q.reads.quiet.data.quietCount : 1;
-  const calm = none || (q.waits.size === 0 && q.groups.first.length === 0 && quiet === 0 && q.allRead);
+  const calm = none || (q.allWaitsRead && q.waits.size === 0 && q.groups.first.length === 0 && quiet === 0 && q.allRead);
   const close = () => q.setDialog(null);
   return (
     <PageFrame className="space-y-6">
@@ -166,7 +166,7 @@ function Inbox({ page }: Readonly<{ page: LeadPage }>) {
         </section>
       )}
       <ClosedLeads q={q} />
-      {q.dialog && <LeadDialogs dialog={q.dialog} page={page} editor={q.editor} onClose={close} />}
+      {q.dialog && <LeadDialogs dialog={q.dialog} page={page} editor={q.editor} current={q.current} onClose={close} />}
     </PageFrame>
   );
 }

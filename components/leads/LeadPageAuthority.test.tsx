@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
+import { ADD_LEAD, LEADS } from "@/playwright/fixtures/leadsScreen";
 
 const DAY = 24 * 60 * 60 * 1000;
 const EVERYTHING = ["view:org", "view:leads", "create:leads", "edit:leads", "delete:leads", "view:users", "view:customers", "view:vehicles", "view:tasks", "create:tasks"];
@@ -182,6 +183,40 @@ test("a link from a customer opens the form with them in it, only for someone wh
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test.each(["en", "ar"])("the browser tests' add button is the one a creator has and a reader has not (%s)", (language) => {
+  vi.stubGlobal("localStorage", { getItem: () => language, setItem: () => {} });
+  const { unmount } = render(page());
+  expect(screen.getAllByRole("button", { name: ADD_LEAD })).toHaveLength(1);
+  unmount();
+  state.permissions = EVERYTHING.filter((one) => one !== "create:leads");
+  render(page());
+  expect(screen.queryByRole("button", { name: ADD_LEAD })).toBeNull();
+});
+
+test("the browser tests find one lead by the name of its customer", () => {
+  render(page());
+  fireEvent.change(screen.getByRole("searchbox", { name: LEADS.search }), { target: { value: "Basel" } });
+  const list = within(screen.getByRole("region", { name: LEADS.list }));
+  expect(list.getAllByRole("listitem")).toHaveLength(1);
+  expect(list.getByRole("link", { name: "Basel" }).getAttribute("href")).toBe("/org1/leads/Basel");
+});
+
+test("the same link opens the form when the page is already open, once each time", () => {
+  const view = render(page());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  state.address = "customerId=k1";
+  view.rerender(page());
+  expect(dialog().getByText("Dana Omar")).toBeTruthy();
+  press("Close", dialog());
+  view.rerender(page());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  state.address = "";
+  view.rerender(page());
+  state.address = "customerId=k1";
+  view.rerender(page());
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
 test("the board moves a lead with a button, and closing a lead by hand is not offered there", async () => {
   render(page());
   press("By stage");
@@ -249,6 +284,18 @@ test("tidying up never offers someone who waits for a reply", () => {
   state.waiting = new Error("no chats");
   render(page());
   expect(screen.queryByText("Tidy the list")).toBeNull();
+});
+
+test.each([
+  ["some chats were not read", { complete: false, leads: [] }],
+  ["a chat was not read to its end", { complete: true, leads: [{ leadId: "Omar", waitingSince: null, capped: true, unansweredCount: 0 }] }],
+])("when %s, nobody is said to be free of waiting and whoever may wait is not tidied away", (_, answer) => {
+  state.leads = [lead("Quiet", { updatedAt: Date.now() - 40 * DAY }), lead("Omar", { updatedAt: Date.now() - 60 * DAY })];
+  state.waiting = answer;
+  render(page());
+  expect(screen.queryByRole("button", { name: /^Waiting.* 0$/ })).toBeNull();
+  expect(top().textContent).not.toContain("nobody is waiting");
+  expect(screen.queryByText("2 have had no update for 30 days or more")).toBeNull();
 });
 
 test("numbers are given only once every lead is loaded", () => {

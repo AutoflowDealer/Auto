@@ -54,6 +54,8 @@ interface SocialConversationDialogProps {
    * and threads. Ignored when conversationKey is provided.
    */
   customerId?: Id<"customers"> | null;
+  /** Why nothing more may be sent from this chat. What was typed stays, to be copied. */
+  stopped?: string;
 }
 
 function buildPostUrl(
@@ -82,6 +84,7 @@ export function SocialConversationDialog({
   conversationKey,
   recipient, leadHref, creatingLead, linkVehicle,
   customerId,
+  stopped,
 }: SocialConversationDialogProps) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
@@ -160,7 +163,7 @@ export function SocialConversationDialog({
   const [linkingVehicle, setLinkingVehicle] = useState(false);
 
   const handleReply = async (event: { _id: string; platform: "instagram" | "facebook" }) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || stopped) return;
     const message = (replyDrafts[event._id] ?? "").trim();
     if (!message) return;
     setBusyEventId(event._id);
@@ -178,7 +181,8 @@ export function SocialConversationDialog({
           message,
         });
       }
-      setReplyDrafts((prev) => ({ ...prev, [event._id]: "" }));
+      // Only the sent reply leaves the box: what was typed meanwhile stays.
+      setReplyDrafts((prev) => ((prev[event._id] ?? "").trim() === message ? { ...prev, [event._id]: "" } : prev));
       toast.success(t("ReplySentSuccess"));
     } catch (error) {
       toast.error(getCodedErrorMessage(error,t)??t("LeadSaveError"));
@@ -358,7 +362,7 @@ export function SocialConversationDialog({
                             variant="outline"
                             size="sm"
                             aria-label={event.senderDisplayName?undefined:t("WriteAReply")} className={ck && !replyDrafts[event._id] ? "hidden group-focus-within/reply:flex min-h-10 h-auto whitespace-normal" : "min-h-10 h-auto whitespace-normal"}
-                            disabled={busyEventId === event._id || !(replyDrafts[event._id] ?? "").trim()}
+                            disabled={Boolean(stopped) || busyEventId === event._id || !(replyDrafts[event._id] ?? "").trim()}
                             onClick={() => handleReply(event)}
                           >
                             <Send className="h-3.5 w-3.5" />{t(ck?"ChatPublic":"LeadPublic")} · {t("LeadSendTo")} <bdi>{event.senderDisplayName || event.senderHandle || t("Customer")}</bdi>
@@ -373,6 +377,11 @@ export function SocialConversationDialog({
           )}
         </div>
 
+        {stopped && (
+          <p role="alert" className="rounded-xl bg-(--show-panel) px-4 py-3 font-bold sm:col-span-full">
+            {stopped}
+          </p>
+        )}
         {/* ── Fixed send bar ── */}
         {hasDmEvent && activeOrgId && effectiveCustomerId && mayReply && (
           <div className={ck ? "max-h-[40dvh] overflow-y-auto shrink-0 border-t p-3" : "contents"}>
@@ -384,6 +393,7 @@ export function SocialConversationDialog({
               recipient={recipient || dmEvent?.senderDisplayName || dmEvent?.senderHandle || undefined}
               platform={dmEvent?.platform ?? null}
               canEditLeads={hasPermission(PERMISSIONS.EDIT_LEADS)}
+              stopped={Boolean(stopped)}
             />
           </div>
         )}

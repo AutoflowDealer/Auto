@@ -1,5 +1,5 @@
 /** One lead's page, with the real page, words and permissions. Only Convex, the address and the toasts are replaced. */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import LeadWorkspacePage from "@/app/(dashboard)/[orgId]/leads/[leadId]/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   asked: [] as string[],
   sent: [] as { name: string; args: unknown }[],
   said: [] as string[],
+  /** What happens at the server while a change is being saved. */
+  meanwhile: null as ((name: string) => void) | null,
 }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -41,7 +43,11 @@ vi.mock("convex/react", async () => {
     if (answer instanceof Error) throw answer;
     return answer;
   };
-  const write = (ref: never) => async (args: unknown) => void state.sent.push({ name: getFunctionName(ref), args });
+  const write = (ref: never) => async (args: unknown) => {
+    const name = getFunctionName(ref);
+    state.sent.push({ name, args });
+    state.meanwhile?.(name);
+  };
   return {
     useConvexAuth: () => ({ isAuthenticated: true }),
     useQuery: query,
@@ -74,7 +80,7 @@ const step = (action: string, more = {}) => ({ _id: action + JSON.stringify(more
 const nothingWritten = { total: 0, waitingCount: 0, unansweredCount: 0, messages: [] };
 
 beforeEach(() => {
-  Object.assign(state, { permissions: EVERYTHING, asked: [], sent: [], said: [] });
+  Object.assign(state, { permissions: EVERYTHING, asked: [], sent: [], said: [], meanwhile: null });
   state.answers = { "leads:get": theLead(), "leads:customerMessages": nothingWritten };
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -108,6 +114,33 @@ test("someone who waits comes first: whose turn, since when, what they wrote and
   render(page());
   expect(now().querySelector("h2")?.textContent).toBe("Reply. They have waited at least 1 day.");
 });
+
+test("someone whose waiting messages are all older than those sent still waits", () => {
+  state.answers["leads:customerMessages"] = { total: 40, waitingCount: 2, unansweredCount: 2, messages: [written("b", 1, false), written("a", 3, false)] };
+  render(page());
+  expect(now().querySelector("h2")?.textContent).toBe("Reply. They have waited at least 3 days.");
+});
+
+test("nothing is said to be needed before the tasks were read", () => {
+  state.answers["customers:getRelations"] = undefined;
+  render(page());
+  expect(document.body.textContent).not.toContain("Nothing is needed now");
+  cleanup();
+  state.answers["customers:getRelations"] = new Error("no tasks");
+  render(page());
+  expect(now().textContent).toContain("The tasks could not be read, so something may be due.");
+  expect(within(now()).getByRole("button", { name: "Try again" })).toBeTruthy();
+  cleanup();
+  // Someone who may not see the tasks is told only about the messages.
+  state.permissions = EVERYTHING.filter((one) => one !== "view:customers");
+  render(page());
+  expect(now().textContent).not.toContain("Nothing is needed now");
+});
+
+test("a history cut at its limit does not say there are no notes", () => {
+  state.answers["leadActivities:listForLead"] = Array.from({ length: 200 }, (_, at) => step("STAGE_CHANGED", { at }));
+  render(page());
+  expect(document.body.textContent).toContain("No notes in the latest 200 steps");});
 
 test("messages that could not be read are never taken for nobody waiting", () => {
   state.answers["leads:customerMessages"] = new Error("no messages");
@@ -204,6 +237,142 @@ test("a first call is recorded as a note, moves a new lead on, and can leave a t
     { name: "leads:update", args: { orgId: "org1", leadId: "l1", stage: "CONTACTED" } },
   ]);
   expect(state.sent[2]).toMatchObject({ name: "tasks:create", args: { leadId: "l1", customerId: "c1", vehicleId: "v1", assignedTo: "lina", title: "Call Dana Omar", status: "PENDING" } });
+});
+
+const NOT_HERE = "Lead not found in this organization.";
+/** The page as a colleague's change leaves it. */
+function changed(view: ReturnType<typeof render>, lead: unknown) {
+  state.answers["leads:get"] = lead;
+  view.rerender(page());
+}
+
+test.each(["LOST", "RESERVED", "WON"])("a call or a test drive never moves a lead that a colleague just set to %s", async (stage) => {
+  state.answers["leads:get"] = theLead({ stage: "NEW" });
+  const view = render(page());
+  press("Record what happened");
+  fireEvent.click(dialog().getByRole("radio", { name: "We spoke" }));
+  // The colleague saves while the note is on its way.
+  state.meanwhile = (name) => name === "leads:addNote" && act(() => changed(view, theLead({ stage })));
+  press("Record", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(state.sent.map(({ name }) => name)).toEqual(["leads:addNote"]);
+
+  // And here before the time is saved.
+  state.sent = [];
+  state.meanwhile = null;
+  changed(view, theLead({ stage: "CONTACTED" }));
+  press("Set a time");
+  changed(view, theLead({ stage }));
+  press("Set the time", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(state.sent.map(({ name }) => name)).toEqual(["tasks:create"]);
+});
+
+test("a test drive moves on a lead that was not that far yet", async () => {
+  state.answers["leads:get"] = theLead({ stage: "NEW" });
+  render(page());
+  press("Set a time");
+  press("Set the time", dialog());
+  await waitFor(() => expect(state.sent.map(({ name }) => name)).toEqual(["tasks:create", "leads:update"]));
+  expect(state.sent[1].args).toEqual({ orgId: "org1", leadId: "l1", stage: "TEST_DRIVE" });
+});
+
+function openStages() {
+  openRow("How far along");
+  press("Change the stage");
+}
+
+test("a stage that was not changed sends nothing", async () => {
+  render(page());
+  openStages();
+  press("Save", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(state.sent).toEqual([]);
+});
+
+test("a stage a colleague changed under the open form is said, and has to be chosen again", async () => {
+  const view = render(page());
+  openStages();
+  fireEvent.click(dialog().getByRole("radio", { name: "Agreeing a price" }));
+  changed(view, theLead({ stage: "RESERVED" }));
+  expect(dialog().getByRole("status").textContent).toContain("The stage was changed to “Car held” while this was open.");
+  expect(dialog().queryByRole("radio", { checked: true })).toBeNull();
+  press("Save", dialog());
+  await waitFor(() => expect(dialog().getByRole("alert").textContent).toContain("Choose a stage."));
+  expect(state.sent).toEqual([]);
+  fireEvent.click(dialog().getByRole("radio", { name: "Agreeing a price" }));
+  press("Save", dialog());
+  await waitFor(() => expect(state.sent).toEqual([{ name: "leads:update", args: { orgId: "org1", leadId: "l1", stage: "NEGOTIATION" } }]));
+});
+
+test("the person's own new stage is not taken for a colleague's", async () => {
+  const view = render(page());
+  openStages();
+  const said: (string | null | undefined)[] = [];
+  state.meanwhile = () => {
+    act(() => changed(view, theLead({ stage: "NEGOTIATION" })));
+    said.push(dialog().queryByRole("status")?.textContent);
+  };
+  fireEvent.click(dialog().getByRole("radio", { name: "Agreeing a price" }));
+  press("Save", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(said).toEqual([undefined]);
+});
+
+test("a lead that was closed under the open form cannot be moved from it", () => {
+  const view = render(page());
+  openStages();
+  changed(view, theLead({ stage: "LOST" }));
+  expect(dialog().getByText(/“Did not buy”/)).toBeTruthy();
+  expect(dialog().queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+const direct = { _id: "e1", _creationTime: 1, kind: "dm", platform: "instagram", text: "Is it there?", senderDisplayName: "Dana", vehicleId: "v1" };
+const comment = { ...direct, _id: "e2", kind: "comment", text: "Price?" };
+function waitingLead() {
+  state.answers["leads:customerMessages"] = { total: 1, waitingCount: 1, unansweredCount: 1, messages: [written("a", 1, true)] };
+  state.answers["socialInbox:listEventsForCustomer"] = [direct, comment];
+  return render(page());
+}
+const messageBox = () => dialog().getByPlaceholderText<HTMLTextAreaElement>("Write a message...");
+const replyBox = () => dialog().getByPlaceholderText<HTMLInputElement>("Write a reply...");
+
+test.each([
+  ["got another customer", theLead({ customerId: "c2", customer: { _id: "c2", firstName: "Sara", lastName: "Ali" } }), /changed to .*Sara Ali/],
+  ["was removed", new Error(NOT_HERE), /was removed from the list/],
+])("an open chat of a lead that %s sends nothing more and keeps what was typed", async (_, lead, why) => {
+  const view = waitingLead();
+  press("Open the chat and reply");
+  fireEvent.change(messageBox(), { target: { value: "Yes, it is" } });
+  fireEvent.change(replyBox(), { target: { value: "Ask us in private" } });
+  changed(view, lead);
+  expect(dialog().getByText(why)).toBeTruthy();
+  expect([messageBox().value, replyBox().value]).toEqual(["Yes, it is", "Ask us in private"]);
+  fireEvent.keyDown(messageBox(), { key: "Enter" });
+  for (const send of dialog().getAllByRole<HTMLButtonElement>("button", { name: /Send to|Public/ })) {
+    expect(send.disabled).toBe(true);
+    fireEvent.click(send);
+  }
+  expect(state.sent).toEqual([]);
+});
+
+test("a form that is open when a colleague removes the lead keeps what was typed", () => {
+  const view = render(page());
+  openRow("Team notes");
+  press("Write a note");
+  fireEvent.change(dialog().getByRole("textbox"), { target: { value: "Wants it in white" } });
+  changed(view, new Error(NOT_HERE));
+  expect(dialog().getByRole<HTMLTextAreaElement>("textbox").value).toBe("Wants it in white");
+});
+
+test("closing the row of the chat does not throw away a reply that was begun", () => {
+  waitingLead();
+  const row = openRow("The chat");
+  fireEvent.change(row.getByRole("textbox"), { target: { value: "Yes, it is" } });
+  const details = screen.getByText("The chat", { selector: "summary span" }).closest("details")!;
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+  expect(openRow("The chat").getByRole<HTMLTextAreaElement>("textbox").value).toBe("Yes, it is");
 });
 
 test("a lead that did not buy says why, and following up again names nobody new", async () => {

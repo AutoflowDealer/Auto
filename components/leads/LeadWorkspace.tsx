@@ -7,7 +7,7 @@ import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { carShapeFor, CarShape, PersonShape } from "@/components/page-kit/CarShape";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
-import { mainButton, panel, skeletonBar } from "@/components/page-kit/styles";
+import { mainButton, panel } from "@/components/page-kit/styles";
 import { daysLater, firstInstantOf, wallTimeOf } from "@/components/tasks/taskDays";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
@@ -22,7 +22,7 @@ import { LeadDetails } from "./LeadDetails";
 import { LeadDialogs, type OpenLeadDialog } from "./LeadDialogs";
 import { LeadNow, Steps, type LeadContext } from "./LeadNow";
 import { isClosed, isolated, leadFromDetail, type Wait } from "./leadView";
-import { useLeadEditor } from "./useLeadEditor";
+import { useLeadEditor, type CurrentLead, type LeadEditor } from "./useLeadEditor";
 import {
   dataOf,
   isNotOnList,
@@ -51,11 +51,15 @@ function Back({ page: { orgId, said } }: Readonly<{ page: LeadPage }>) {
   );
 }
 
-/** Since when they wait, by the server's own rule. Messages past those it sent may be older still. */
+/**
+ * Since when they wait, by the server's own rule. Messages past those it sent may be older still: when only
+ * those wait, they have waited at least since the oldest one that was sent.
+ */
 function waitOf(messages: LeadMessages | null): Wait | null {
-  const waiting = (messages?.messages ?? []).filter((message) => message.waiting);
-  if (!messages || messages.waitingCount === 0 || waiting.length === 0) return null;
-  return { since: Math.min(...waiting.map(({ createdAt }) => createdAt)), atLeast: messages.waitingCount > waiting.length };
+  if (!messages || messages.waitingCount === 0 || messages.messages.length === 0) return null;
+  const waiting = messages.messages.filter((message) => message.waiting);
+  const since = Math.min(...(waiting.length > 0 ? waiting : messages.messages).map(({ createdAt }) => createdAt));
+  return { since, atLeast: messages.waitingCount > waiting.length };
 }
 
 /** The car they want, what it is offered for, and the way to it. */
@@ -110,8 +114,9 @@ function CarBox({ context, vehicle }: Readonly<{ context: LeadContext; vehicle: 
   );
 }
 
-function OnList({ page, detail, messages, history }: Readonly<{
+function OnList({ page, open, detail, messages, history }: Readonly<{
   page: LeadPage;
+  open: LeadContext["open"];
   detail: Detail;
   messages: Read<LeadMessages>;
   history: Read<LeadHistory>;
@@ -119,9 +124,7 @@ function OnList({ page, detail, messages, history }: Readonly<{
   const { orgId, access, said } = page;
   const { t, now, locale } = said;
   const lead = leadFromDetail(detail);
-  const editor = useLeadEditor(page);
   const timeZone = useDealerClock(page);
-  const [dialog, setDialog] = useState<OpenLeadDialog | null>(null);
   const { relations, sale } = useAroundLead(orgId, {
     customerId: access.customers ? lead.customerId : undefined,
     wonLeadId: lead.stage === "WON" && access.sales ? lead.id : undefined,
@@ -131,7 +134,7 @@ function OnList({ page, detail, messages, history }: Readonly<{
   const [due] = (dataOf(relations)?.tasks ?? [])
     .filter((task) => task.leadId === lead.id && task.status === "PENDING" && task.dueDate < dayEnds)
     .sort((a, b) => a.dueDate - b.dueDate);
-  const context: LeadContext = { page, lead, open: setDialog, clock: { t, locale, timeZone, today: now } };
+  const context: LeadContext = { page, lead, open, clock: { t, locale, timeZone, today: now } };
   const over = isClosed(lead);
   const waiting = waitOf(dataOf(messages));
   const phone = detail.customer?.whatsapp || lead.phone;
@@ -160,32 +163,27 @@ function OnList({ page, detail, messages, history }: Readonly<{
                 lead.phone && { label: t("ProspectCall"), href: `tel:${lead.phone}` },
                 access.edit && { label: t("ProspectEdit"), dialog: { kind: "edit", lead } },
               ]}
-              open={setDialog}
+              open={open}
             />
           }
         />
       </div>
-      {messages.state === "loading" && !over ? (
-        <div className={cn(panel, "space-y-4 px-[18px] py-[22px] @min-[640px]:p-8")} role="status">
-          <span className="sr-only">{t("ProspectLoading")}</span>
-          <div aria-hidden className={cn(skeletonBar, "h-9 w-4/5")} />
-          <div aria-hidden className={cn(skeletonBar, "h-11 w-40")} />
-        </div>
-      ) : (
-        <LeadNow context={context} wait={waiting} messages={messages} due={due} sale={sale} />
-      )}
+      <LeadNow context={context} wait={waiting} messages={messages} tasks={relations} due={due} sale={sale} />
       <CarBox context={context} vehicle={detail.vehicle} />
       <LeadDetails context={context} detail={detail} messages={messages} history={history} relations={relations} />
-      {dialog && <LeadDialogs dialog={dialog} page={page} editor={editor} onClose={() => setDialog(null)} />}
     </PageFrame>
   );
 }
 
 /** Its record is kept after it is removed, so who removed it can be said, and it can come back. */
-function OffList({ page, leadId, history }: Readonly<{ page: LeadPage; leadId: Id<"leads">; history: Read<LeadHistory> }>) {
+function OffList({ page, editor, leadId, history }: Readonly<{
+  page: LeadPage;
+  editor: LeadEditor;
+  leadId: Id<"leads">;
+  history: Read<LeadHistory>;
+}>) {
   const { access, said } = page;
   const { t, locale } = said;
-  const editor = useLeadEditor(page);
   const [saving, setSaving] = useState(false);
   if (history.state === "loading") return <LeadBones />;
   if (history.state === "failed" && !isNotOnList(history.error)) return <LeadFailure back={<Back page={page} />} onRetry={history.retry} />;
@@ -233,15 +231,26 @@ function OffList({ page, leadId, history }: Readonly<{ page: LeadPage; leadId: I
 
 function One({ page, leadId }: Readonly<{ page: LeadPage; leadId: Id<"leads"> }>) {
   const { lead, messages, history } = useOneLead(page.orgId, leadId);
-  if (lead.state === "loading") return <LeadBones />;
-  if (lead.state === "ready") return <OnList page={page} detail={lead.data} messages={messages} history={history} />;
+  const [dialog, setDialog] = useState<OpenLeadDialog | null>(null);
   // Anything but the server's own "not on the list" is a failure, never "not found".
-  if (!isNotOnList(lead.error)) return <LeadFailure back={<Back page={page} />} onRetry={lead.retry} />;
-  return <OffList page={page} leadId={leadId} history={history} />;
+  const gone = lead.state === "failed" && isNotOnList(lead.error);
+  const live = lead.state === "ready" ? leadFromDetail(lead.data) : gone ? null : undefined;
+  const current: CurrentLead = (id) => (id === leadId ? live : undefined);
+  const editor = useLeadEditor(page, current);
+  return (
+    <>
+      {lead.state === "loading" && <LeadBones />}
+      {lead.state === "ready" && <OnList page={page} open={setDialog} detail={lead.data} messages={messages} history={history} />}
+      {gone && <OffList page={page} editor={editor} leadId={leadId} history={history} />}
+      {lead.state === "failed" && !gone && <LeadFailure back={<Back page={page} />} onRetry={lead.retry} />}
+      {/* Beside the page and not inside it: what is being typed stays when the lead is removed meanwhile. */}
+      {dialog && <LeadDialogs dialog={dialog} page={page} editor={editor} current={current} onClose={() => setDialog(null)} />}
+    </>
+  );
 }
 
 /** One person who asked about a car: what they need from us now, the car, and everything else closed. */
 export function LeadWorkspace({ leadId }: Readonly<{ leadId: Id<"leads"> }>) {
   const page = useLeadPage();
-  return page ? <One key={page.orgId} page={page} leadId={leadId} /> : <LeadBones />;
+  return page ? <One key={`${page.orgId}:${leadId}`} page={page} leadId={leadId} /> : <LeadBones />;
 }

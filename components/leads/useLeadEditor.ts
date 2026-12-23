@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useMutation } from "convex/react";
 import type { FunctionArgs } from "convex/server";
 import { api } from "@/convex/_generated/api";
@@ -8,7 +9,7 @@ import { counted } from "@/components/dashboard/showroom/wording";
 import { toast } from "@/components/ui/sonner";
 import { getCodedErrorMessage, getErrorMessage } from "@/lib/errors";
 import type { LeadStage } from "./LeadStage";
-import type { Lead, LostReason } from "./leadView";
+import { isClosed, type Lead, type LostReason } from "./leadView";
 import type { LeadPage } from "./useLeadReads";
 
 /** The server's own refusals, which reach the page as English text, and what the page says for each. */
@@ -45,9 +46,20 @@ export type FollowUp = Readonly<{ title: string; dueDate: number; assignedTo: Id
 
 const before = (stage: LeadStage, other: LeadStage) => LEAD_STAGES.indexOf(stage) < LEAD_STAGES.indexOf(other);
 
-/** Every way a lead is changed. Each says how it went, and returns whether it was saved. */
-export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">) {
+/** A lead as the page has it now: null once it is off the list, undefined while that is not known. */
+export type CurrentLead = (id: Id<"leads">) => Lead | null | undefined;
+
+/**
+ * Every way a lead is changed. Each says how it went, and returns whether it was saved.
+ * A dialog holds the lead as it was when it opened, so a stage is decided from `current`.
+ */
+export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">, current: CurrentLead) {
   const { t } = said;
+  // A save waits for the server, and the list may change meanwhile: read the newest, not the one it began with.
+  const latest = useRef(current);
+  useEffect(() => {
+    latest.current = current;
+  });
   const createCustomer = useMutation(api.customers.create);
   const createLead = useMutation(api.leads.create);
   const updateLead = useMutation(api.leads.update);
@@ -56,7 +68,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">)
   const markLost = useMutation(api.leadLifecycle.markLost);
   const bringBack = useMutation(api.leadLifecycle.bringBack);
   const createTask = useMutation(api.tasks.create);
-  const saveCustomFields = useSaveCustomFieldValues();
+  const saveCustomFields = useSaveCustomFieldValues({ onlyEdits: true });
 
   async function save(change: () => Promise<unknown>, done: string): Promise<boolean> {
     try {
@@ -88,6 +100,25 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">)
   const taskFor = (lead: Lead, { title, dueDate, assignedTo }: FollowUp) =>
     createTask({ orgId, status: "PENDING", title, dueDate, assignedTo, leadId: lead.id, customerId: lead.customerId, vehicleId: lead.car?.id });
 
+  /** The dealership's own fields, which are a second write: when only they fail, that is what is said. */
+  async function saveDetails(leadId: Id<"leads">, customFields: Record<string, string>, done: string): Promise<boolean> {
+    try {
+      await saveCustomFields(orgId, "lead", leadId, customFields);
+    } catch (error) {
+      console.error(error);
+      toast.error(t("ProspectDetailsNotSaved"));
+      return false;
+    }
+    toast.success(t(done));
+    return true;
+  }
+
+  /** Moves the lead on, unless it is already that far, closed, or no longer known here. */
+  async function moveOn(lead: Lead, stage: LeadStage) {
+    const live = latest.current(lead.id);
+    if (live && before(live.stage, stage)) await update(live, { stage });
+  }
+
   /** What follows the first write. When only this fails, the first is still saved, and that is what is said. */
   async function andThen(steps: readonly (() => Promise<unknown>)[], done: string, partly: string): Promise<true> {
     try {
@@ -101,30 +132,54 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">)
   }
 
   return {
-    /** `onCustomer` hears of a person who was put on file, so that a second try does not add them twice. */
-    async add(lead: NewLead, customFields: Record<string, string>, onCustomer: (id: Id<"customers">) => void): Promise<boolean> {
-      return save(async () => {
-        const { customer, vehicleId, assignedUserId, source, notes } = lead;
-        let customerId: Id<"customers">;
+    /**
+     * A second try must make only what is still missing: `onCustomer` hears of a person who was put on
+     * file, and `onAddedWithout` of a lead that was added without its extra details.
+     */
+    async add(
+      lead: NewLead,
+      customFields: Record<string, string>,
+      { onCustomer, onAddedWithout }: { onCustomer: (id: Id<"customers">) => void; onAddedWithout: (id: Id<"leads">) => void },
+    ): Promise<boolean> {
+      const { customer, vehicleId, assignedUserId, source, notes } = lead;
+      let customerId: Id<"customers">;
+      let leadId: Id<"leads">;
+      try {
         if (typeof customer === "string") customerId = customer;
         else {
           const { firstName, lastName, phone } = customer;
           customerId = await createCustomer({ orgId, firstName, lastName, phone });
           onCustomer(customerId);
         }
-        const leadId = await createLead({ orgId, customerId, vehicleId, assignedUserId, source, stage: "NEW", notes });
-        await saveCustomFields(orgId, "lead", leadId, customFields);
-      }, "ProspectSaidAdded");
+        leadId = await createLead({ orgId, customerId, vehicleId, assignedUserId, source, stage: "NEW", notes });
+      } catch (error) {
+        toast.error(refusalText(error, t));
+        return false;
+      }
+      const saved = await saveDetails(leadId, customFields, "ProspectSaidAdded");
+      if (!saved) onAddedWithout(leadId);
+      return saved;
     },
-    edit: (lead: Lead, changed: Update, customFields: Record<string, string>) =>
-      save(async () => {
+    details: (leadId: Id<"leads">, customFields: Record<string, string>) => saveDetails(leadId, customFields, "ProspectSaidSaved"),
+    /** `onLead` hears that the lead itself was saved, whatever happens to its extra details. */
+    async edit(lead: Lead, changed: Update, customFields: Record<string, string>, onLead: () => void): Promise<boolean> {
+      try {
         if (Object.values(changed).some((value) => value !== undefined)) await update(lead, changed);
-        await saveCustomFields(orgId, "lead", lead.id, customFields);
-      }, "ProspectSaidSaved"),
+      } catch (error) {
+        toast.error(refusalText(error, t));
+        return false;
+      }
+      onLead();
+      return saveDetails(lead.id, customFields, "ProspectSaidSaved");
+    },
     setCar: (lead: Lead, vehicleId: Id<"vehicles">) => save(() => update(lead, { vehicleId }), "ProspectSaidCar"),
     give: (leads: readonly Lead[], assignedUserId: Id<"users">) =>
       saveEach(leads, (lead) => update(lead, { assignedUserId }), "ProspectSaidGiven"),
-    setStage: (leads: readonly Lead[], stage: LeadStage) => saveEach(leads, (lead) => update(lead, { stage }), "ProspectSaidStage"),
+    /** Only leads that are still followed up and stand elsewhere are moved. Nothing to move is nothing to say. */
+    async setStage(leads: readonly Lead[], stage: LeadStage): Promise<boolean> {
+      const moving = leads.map((lead) => latest.current(lead.id) ?? lead).filter((lead) => !isClosed(lead) && lead.stage !== stage);
+      return moving.length === 0 || saveEach(moving, (lead) => update(lead, { stage }), "ProspectSaidStage");
+    },
     lose: (leads: readonly Lead[], reason: LostReason) =>
       saveEach(leads, (lead) => markLost({ orgId, leadId: lead.id, reason }), "ProspectSaidLost"),
     note: (lead: Lead, note: string) => save(() => addNote({ orgId, leadId: lead.id, note }), "ProspectSaidNote"),
@@ -145,7 +200,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">)
       }
       return andThen(
         [
-          ...(spoke && lead.stage === "NEW" ? [() => update(lead, { stage: "CONTACTED" })] : []),
+          ...(spoke ? [() => moveOn(lead, "CONTACTED")] : []),
           ...(next ? [() => taskFor(lead, next)] : []),
         ],
         next ? "ProspectSaidLoggedNext" : "ProspectSaidLogged",
@@ -160,8 +215,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">)
         toast.error(refusalText(error, t));
         return false;
       }
-      const moves = canEdit && before(lead.stage, "TEST_DRIVE");
-      return andThen(moves ? [() => update(lead, { stage: "TEST_DRIVE" })] : [], "ProspectSaidDrive", "ProspectSaidDrivePart");
+      return andThen(canEdit ? [() => moveOn(lead, "TEST_DRIVE")] : [], "ProspectSaidDrive", "ProspectSaidDrivePart");
     },
     addTask: (lead: Lead, task: Omit<FunctionArgs<typeof api.tasks.create>, "orgId" | "status">) =>
       save(
