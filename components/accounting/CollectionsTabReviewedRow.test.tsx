@@ -116,26 +116,25 @@ describe("Collections, Cheques tab: each action sends the row that was reviewed 
     await closedWith(send, "RETURNED");
   });
 
-  test("a retried clearance sends what was reviewed, not what the row shows now", async () => {
+  test("a retried clearance sends what was reviewed, even after the row changed and the dialog was reopened", async () => {
     const { send, dialog } = await open("Clear", "collections:clearCheque", "DEPOSITED");
     send.mockReset();
-    send.mockImplementationOnce(async () => {
-      stubs.paginated.set("collections:listCheques", [row("HELD")]);
-      throw new TypeError("Failed to fetch");
-    });
-    send.mockResolvedValue("payment1");
+    send.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValue("payment1");
     fireEvent.pointerDown(within(dialog).getByRole("combobox", { name: "ReceiptBankAccount" }),
       { button: 0, ctrlKey: false, pointerType: "mouse" });
     fireEvent.click(await screen.findByRole("option", { name: /Operating bank/ }));
-    const submit = () => fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
-    submit();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Clear" }));
     await within(dialog).findByRole("alert");
-    submit();
+    // The row moves while the outcome is unknown; closing the dialog makes the list render the new row.
+    stubs.paginated.set("collections:listCheques", [{ ...row("DEPOSITED"), amountMinor: 30_000_000 }]);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear" }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1][0]).toEqual(send.mock.calls[0][0]);
     expect(send.mock.calls[1][0]).toMatchObject(reviewed("DEPOSITED"));
   });
-
   test("a clearance refused because the cheque changed closes the dialog", async () => {
     const { send, dialog } = await open("Clear", "collections:clearCheque", "DEPOSITED");
     fireEvent.pointerDown(within(dialog).getByRole("combobox", { name: "ReceiptBankAccount" }),
