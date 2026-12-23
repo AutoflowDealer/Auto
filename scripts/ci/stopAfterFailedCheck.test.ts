@@ -1,18 +1,23 @@
 /**
  * docs/adr/2026-12-23-scrum1151-stop-slices-after-lint.md: a pull request's test
  * slice stops only on a proven `lint` or `type-check` failure in its own run.
- * The real CLI runs in a child process with GitHub's answer replaced by a fake fetch.
+ * `main` runs here with GitHub's answer replaced by a fake fetch. The real CLI runs
+ * in a child process with the same fake, to show that its exit code is main's answer.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
-import { decideStop } from "./stopAfterFailedCheck.mjs";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { decideStop, main } from "./stopAfterFailedCheck.mjs";
 
 type Job = { name: string; status: string; conclusion: string | null };
 const job = (name: string, conclusion: string | null = "success", status = "completed"): Job => ({ name, status, conclusion });
+const listed = (jobs: Job[], total = jobs.length) => JSON.stringify({ total_count: total, jobs });
+
+const ENV: Record<string, string> = { GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "77", GITHUB_SHA: "a".repeat(40), GH_TOKEN: "test-token" };
+const JOBS_URL = "https://api.github.com/repos/o/r/actions/runs/77/jobs?filter=latest&per_page=100&page=1";
 
 describe("decideStop", () => {
   test.each(["lint", "type-check"])("stops when %s completed with a failure, and names it", (name) => {
@@ -48,45 +53,35 @@ describe("decideStop", () => {
   });
 });
 
-describe("the CLI", () => {
-  const dirs: string[] = [];
+describe("main", () => {
   afterEach(() => {
-    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
-  const SCRIPT = path.resolve(__dirname, "stopAfterFailedCheck.mjs");
-  // Replaces fetch in the child. FAKE_ANSWER is the response body, or `throw`, or an HTTP status.
-  const FAKE = `
-    import fs from "node:fs";
-    globalThis.fetch = async (url) => {
-      fs.appendFileSync(process.env.FAKE_CALLS, url + "\\n");
-      const answer = process.env.FAKE_ANSWER;
+  /** `answer` is the response body, or `throw`, or an HTTP status. */
+  async function run(answer: string, env: Record<string, string> = {}) {
+    const urls: string[] = [];
+    const lines: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
       if (answer === "throw") throw new Error("network down");
-      if (/^\\d+$/.test(answer)) return { ok: false, status: Number(answer) };
+      if (/^\d+$/.test(answer)) return { ok: false, status: Number(answer) };
       return { ok: true, status: 200, json: async () => JSON.parse(answer) };
-    };
-  `;
-
-  function cli(answer: string, env: Record<string, string> = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stop-slice-"));
-    dirs.push(dir);
-    fs.writeFileSync(path.join(dir, "fake.mjs"), FAKE);
-    const calls = path.join(dir, "calls.txt");
-    fs.writeFileSync(calls, "");
-    const result = spawnSync(process.execPath, ["--import", pathToFileURL(path.join(dir, "fake.mjs")).href, SCRIPT], {
-      cwd: dir,
-      encoding: "utf8",
-      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "77", GITHUB_SHA: "a".repeat(40), GH_TOKEN: "test-token", FAKE_CALLS: calls, FAKE_ANSWER: answer, ...env },
     });
-    return { status: result.status, out: result.stdout, urls: fs.readFileSync(calls, "utf8").split("\n").filter(Boolean) };
+    vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    const all = { ...ENV, ...env };
+    vi.stubEnv("GH_TOKEN", all.GH_TOKEN);
+    const status = await main(all);
+    return { status, out: lines.join("\n"), urls };
   }
-  const listed = (jobs: Job[], total = jobs.length) => JSON.stringify({ total_count: total, jobs });
 
-  test("exits 1 with an ::error:: naming the failed job, reading this run's latest jobs", () => {
-    const result = cli(listed([job("type-check", "failure"), job("lint")]));
+  test("answers 1 with an ::error:: naming the failed job, reading this run's latest jobs", async () => {
+    const result = await run(listed([job("type-check", "failure"), job("lint")]));
     expect(result.status).toBe(1);
-    expect(result.out).toMatch(/^::error::type-check failed/m);
-    expect(result.urls).toEqual(["https://api.github.com/repos/o/r/actions/runs/77/jobs?filter=latest&per_page=100&page=1"]);
+    expect(result.out).toMatch(/^::error::type-check failed/);
+    expect(result.urls).toEqual([JOBS_URL]);
   });
 
   test.each<[string, string, Record<string, string>]>([
@@ -98,16 +93,48 @@ describe("the CLI", () => {
     ["there is no token", listed([job("lint", "failure")]), { GH_TOKEN: "" }],
     ["the run id is unreadable", listed([job("lint", "failure")]), { GITHUB_RUN_ID: "x" }],
     ["the repository is unreadable", listed([job("lint", "failure")]), { GITHUB_REPOSITORY: "o/.." }],
-  ])("exits 0 and says why when %s", (_label, answer, env) => {
-    const result = cli(answer, env);
+  ])("answers 0 and says why when %s", async (_label, answer, env) => {
+    const result = await run(answer, env);
     expect(result.status).toBe(0);
     expect(result.out).toContain("The tests run");
     expect(result.out).not.toContain("::error::");
   });
 
-  test.each(["merge_group", "push", ""])("never asks or stops on event '%s'", (event) => {
-    const result = cli(listed([job("lint", "failure")]), { GITHUB_EVENT_NAME: event });
+  test.each(["merge_group", "push", ""])("never asks or stops on event '%s'", async (event) => {
+    const result = await run(listed([job("lint", "failure")]), { GITHUB_EVENT_NAME: event });
     expect(result.status).toBe(0);
     expect(result.urls).toEqual([]);
+  });
+});
+
+describe("the CLI", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const SCRIPT = path.resolve(__dirname, "stopAfterFailedCheck.mjs");
+  // Replaces fetch in the child. FAKE_ANSWER is the response body, or `throw`.
+  const FAKE = `
+    globalThis.fetch = async () => {
+      if (process.env.FAKE_ANSWER === "throw") throw new Error("network down");
+      return { ok: true, status: 200, json: async () => JSON.parse(process.env.FAKE_ANSWER) };
+    };
+  `;
+
+  test.each<[number, string, string, RegExp]>([
+    [1, "lint failed", listed([job("lint", "failure")]), /^::error::lint failed/m],
+    [0, "the request fails", "throw", /^The tests run: .*network down/m],
+  ])("exits %i when %s", (status, _label, answer, line) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stop-slice-"));
+    dirs.push(dir);
+    fs.writeFileSync(path.join(dir, "fake.mjs"), FAKE);
+    const result = spawnSync(process.execPath, ["--import", pathToFileURL(path.join(dir, "fake.mjs")).href, SCRIPT], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, ...ENV, FAKE_ANSWER: answer },
+    });
+    expect(result.status).toBe(status);
+    expect(result.stdout).toMatch(line);
   });
 });
