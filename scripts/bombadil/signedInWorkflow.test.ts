@@ -21,7 +21,7 @@ const workflow = parse(
 ) as {
   on: Record<string, unknown>;
   concurrency: { "cancel-in-progress": boolean };
-  jobs: { roles: { if: string; steps: Step[] } };
+  jobs: { roles: { if: string; strategy: { "max-parallel": number }; steps: Step[] } };
 };
 const steps = workflow.jobs.roles.steps;
 const runOf = (name: string) => steps.find((step) => step.name === name)?.run ?? "";
@@ -109,5 +109,9 @@ describe("signed-in explorer workflow: when it runs", () => {
 
   it("lets a started run finish when the next merge lands, so frequent merges still give a verdict", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  });
+
+  it("holds at most two runners at a time, so an advisory run does not delay the required checks", () => {
+    expect(workflow.jobs.roles.strategy["max-parallel"]).toBe(2);
   });
 });

@@ -115,7 +115,8 @@ writes their page addresses to a file on the runner. Both are sale pages: the fi
 application page only redirects to the sale. The runner takes that file as `--deals`. If it is missing, broken
 or belongs to another organisation, every role is CANNOT_RUN. There is no run without the deals.
 
-When it runs on push. A started run is left to finish when the next change merges, and only the newest waiting run
+When it runs on push. Two roles run at a time, so a run takes about an hour and leaves the runners to the required
+checks. A started run is left to finish when the next change merges, and only the newest waiting run
 follows it. So under frequent merges some commits get no run of their own. A red run may come from any change since the
 last finished run, or from an older defect that earlier random runs did not reach.
 
