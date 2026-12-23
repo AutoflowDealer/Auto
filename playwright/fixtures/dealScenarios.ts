@@ -498,6 +498,7 @@ export async function recordForward(
 
 /** Record the actual QA return before cancelling a deal whose forward was paid. */
 export async function recordForwardReturned(managerPage: Page): Promise<void> {
+  await managerPage.getByTestId("deal-options").click();
   await managerPage.getByTestId("deal-forward-returned").click();
   const dialog = managerPage.getByRole("dialog").filter({ hasText: "Report the payment returned" });
   await dialog.locator("#forward-correction-reason").fill("QA TEST: the finance company returned the full forwarded payment before cancellation.");
@@ -511,6 +512,7 @@ export async function recordForwardReturned(managerPage: Page): Promise<void> {
  * fields are optional; the reason is filled so the audit trail says why.
  */
 export async function cancelDeal(managerPage: Page, reason: string): Promise<void> {
+  await managerPage.getByTestId("deal-options").click();
   await managerPage.getByTestId("deal-cancel-application").click();
   const dialog = managerPage.getByRole("dialog");
   await dialog.locator("#cancel-application-reason").fill(`QA TEST — ${reason}`);

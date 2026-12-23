@@ -1,6 +1,6 @@
 {
   "id": "cash-deal-rail-hides-lender-stages",
-  "fingerprint": "cbe3afe67328d6c0cd8ffd0027c63c5bfe1b9b2793211b890d91ccd785cd4f25",
+  "fingerprint": "cf0e364b7fc4d612a7d2ce36de4dd167d974808d60b02a74fc388916443c192c",
   "domain": "screen",
   "level": "backend",
   "status": "active",
@@ -15,7 +15,7 @@
         "role": "manager",
         "org": "A"
       },
-      "action": "dealCockpit.stageRail.render",
+      "action": "dealCockpit.steps.render",
       "input": {
         "renderer": "jsdom",
         "locales": "en+ar",
@@ -29,20 +29,16 @@
   ],
   "expected": [
     {
-      "observable": "stageRail.lenderStageNodes",
+      "observable": "dealSteps.lenderStageNames",
       "value": "absent"
     },
     {
-      "observable": "stageRail.nodeCount",
-      "value": 4
+      "observable": "dealSteps.count",
+      "value": 3
     },
     {
-      "observable": "stageRail.deliveryActionsNode",
-      "value": "notNeeded"
-    },
-    {
-      "observable": "focusRow.position",
-      "value": "3of4"
+      "observable": "dealSteps.currentStep",
+      "value": "DELIVERY"
     }
   ],
   "rulings": [
@@ -58,6 +54,7 @@
   "sourceGlobs": [
     "components/applications/cockpit/cashDealRail.ts",
     "components/applications/cockpit/dealCockpitStageView.ts",
-    "components/applications/cockpit/DealStageRail.tsx"
+    "components/applications/cockpit/page/dealPageJourney.ts",
+    "components/applications/cockpit/page/DealSteps.tsx"
   ]
 }

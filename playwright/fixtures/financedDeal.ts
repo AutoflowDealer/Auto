@@ -482,23 +482,17 @@ export async function buildDealWithRecordedEconomics(
 }
 
 /**
- * Open the cockpit's "Deal details" record.
+ * Open every section of the deal page.
  *
- * SCRUM-417 UX3 (#368) promotes only the LIVE step's panel under the next-step
- * card and folds every other panel into a record that starts COLLAPSED
- * (`hidden`, not unmounted). Once the approved amount is recorded the live
- * step is handover, so the finance-company decision card — and the funding
- * split it carries — is in that record and not painted until it is opened.
- * A spec that reads those figures therefore opens it first, exactly as an
- * operator would. Idempotent: it only clicks when the record is closed, so it
- * never collapses a record that is already open.
+ * The sections start closed (`hidden`, not unmounted), so a spec that reads a
+ * figure or presses a button in one opens it first, as an operator would.
+ * Idempotent: it only clicks sections that are closed.
  */
 export async function openDealDetails(page: Page): Promise<void> {
-  const toggle = page.getByTestId("deal-details-toggle");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await toggle.click();
-  }
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const headings = page.locator('[data-testid^="deal-section-"] h3 > button');
+  await headings.first().waitFor();
+  const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
 }
 
 /** Record a finance-company confirmation as the manager before registering handover. */

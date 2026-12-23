@@ -13,7 +13,7 @@ import { newContainedContext } from "../containedContext";
  *   - the overview's received figure stating the set-off, its amount isolated left to right,
  *   - the next step while a set-off request awaits approval: a reason, no cash-payment button (SCRUM-1122),
  *   - its request, approve and cancel dialogs, the approval in flight (loading) and refused by the server (error),
- *   - the receipt dialog after a set-off (D6) and the void-only header (D11).
+ *   - the receipt dialog after a set-off (D6) and the void-only options menu (D11).
  *
  * Same method as `fc-cheque.visual.spec.ts`: a vitest bridge renders the REAL components with the REAL
  * dictionaries to markup, styled here with the app's compiled `globals.css` inside the dashboard shell's geometry.
