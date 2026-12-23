@@ -111,7 +111,7 @@ describe("signed-in explorer workflow: when it runs", () => {
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   });
 
-  it("holds at most two runners at a time, so an advisory run does not delay the required checks", () => {
+  it("holds at most two runners at a time, so an advisory run leaves more of them for the required checks", () => {
     expect(workflow.jobs.roles.strategy["max-parallel"]).toBe(2);
   });
 });

@@ -36,8 +36,8 @@ name: Bombadil Explorer (signed-in roles, advisory)
 # SCRUM-1178: after the bootstrap, scripts/e2eDealSeed.mjs makes one cash and one
 # financed deal, and every role that may open deals starts on those two pages.
 #
-# Two roles run at a time (max-parallel), about 20 minutes each, so a run takes about
-# an hour. That leaves the runners to the required checks, which share them.
+# Two roles run at a time (max-parallel), about 15 minutes each, so a run takes up to
+# an hour. The required checks share the same runners, and this holds fewer of them.
 # A started run is not cancelled by the next merge: merges land faster than a run
 # finishes, so cancelling would leave no verdict. GitHub keeps one waiting run per
 # group, the newest, so main has at most one push run going and one waiting.
