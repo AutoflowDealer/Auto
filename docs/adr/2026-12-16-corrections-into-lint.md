@@ -57,6 +57,10 @@ All four custom rules live in the `autoflow` plugin (`quality/eslint/autoflowRul
 | `autoflow/no-fixed-sleep` | every source file | "`await expect(locator).toBeVisible()`, `page.waitForResponse(...)` or `expect.poll(...)`" |
 | `no-restricted-syntax` (built in) | `convex/adminOrgs.ts` | "Write each `ORGANIZATION_DELETION_STEPS` entry as a literal object" |
 
+### Added 2026-12-23 (SCRUM-1237)
+
+`autoflow/no-check-then-use-file` (every source file): a path checked with `existsSync`, `statSync`, `lstatSync` or `accessSync` (or their promise forms) and then read or written in the same function. CodeQL `js/file-system-race` refused this on PRs 1067, 1073 and 1107, after CI had run; the message names the fix at edit time. It compares the argument text, so it does not see a check and a use in different functions, a path rebuilt as a second expression, or `rename`, `unlink` and `copyFile`. The 41 files that already did this are grandfathered; the gate-path ones among them are not edited by this change.
+
 ## Grandfathered files
 
 `quality/eslint/grandfathered.json` lists the files that already broke a rule when it landed, so no existing code is flagged. It may only shrink: `quality/eslint/autoflowRules.test.ts` re-enables each rule on its listed files and fails when a file no longer breaks it. Adding an entry to get a change through is not allowed; fix the code the message names.

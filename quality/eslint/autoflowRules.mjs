@@ -171,6 +171,48 @@ const noFixedSleep = {
   },
 };
 
+const FILE_CHECKS = new Set(["existsSync", "statSync", "lstatSync", "accessSync", "exists", "stat", "lstat", "access"]);
+const FILE_USES = new Set(["readFileSync", "writeFileSync", "appendFileSync", "openSync", "readFile", "writeFile", "appendFile", "open"]);
+
+function calledName(callee) {
+  if (callee.type === "Identifier") return callee.name;
+  return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" ? callee.property.name : null;
+}
+
+const noCheckThenUseFile = {
+  meta: {
+    type: "problem",
+    docs: docs("Disallow checking a path and then reading or writing it: the file can change in between (CodeQL js/file-system-race)."),
+    schema: [],
+    messages: {
+      race:
+        "Drop the `{{check}}({{target}})` check before `{{use}}`: the file can change in between, and CodeQL (js/file-system-race) refuses it on the PR. " +
+        'Call `{{use}}` once inside try/catch and treat `error.code === "ENOENT"` as missing (a directory throws "EISDIR"); ' +
+        'to create only when absent, write with `{ flag: "wx" }`; to inspect the file and then read it, `openSync` once and use `fstatSync` and `readFileSync` on that descriptor.',
+    },
+  },
+  create(context) {
+    // One map per function body: a check in one function says nothing about a read in another.
+    const scopes = [new Map()];
+    const enter = () => scopes.push(new Map());
+    const leave = () => scopes.pop();
+    return {
+      ":function": enter,
+      ":function:exit": leave,
+      CallExpression(node) {
+        const name = calledName(node.callee);
+        const [first] = node.arguments;
+        if (!name || !first || (!FILE_CHECKS.has(name) && !FILE_USES.has(name))) return;
+        const target = context.sourceCode.getText(first);
+        const checked = scopes.at(-1);
+        // The message names the first check: it is the one a reader sees first.
+        if (FILE_CHECKS.has(name)) checked.set(target, checked.get(target) ?? name);
+        else if (checked.has(target)) context.report({ node, messageId: "race", data: { check: checked.get(target), use: name, target } });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "autoflow", version: "1.0.0" },
   rules: {
@@ -178,5 +220,6 @@ export default {
     "literal-mock-targets": literalMockTargets,
     "no-skipped-or-focused-tests": noSkippedOrFocusedTests,
     "no-fixed-sleep": noFixedSleep,
+    "no-check-then-use-file": noCheckThenUseFile,
   },
 };
