@@ -1,11 +1,11 @@
 import type { ComponentProps } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { DEAL_STAGE_ORDER, type FinancedDealStageKey } from "@/convex/utils/financingEconomics";
-import type { DealCockpitView } from "../DealCockpitView";
-import type { ClosingReadinessView } from "../DealClosingReadinessList";
-import type { FinancedDealOverviewData, FinancialSummaryData } from "../DealFinancialOverview";
-import type { DealCockpitData, DealStageState } from "../DealStagePresentation";
-import type { DealDecision, DealDecisionRead } from "./useDealPageDecision";
+import type { DealCockpitView } from "../../DealCockpitView";
+import type { ClosingReadinessView } from "../../DealClosingReadinessList";
+import type { FinancedDealOverviewData, FinancialSummaryData } from "../../DealFinancialOverview";
+import type { DealCockpitData, DealStageState } from "../../DealStagePresentation";
+import type { DealDecision, DealDecisionRead } from "../useDealPageDecision";
 
 /**
  * The deals of the agreed design, in the servers' own shapes: the page's tests and its pictures both read them.

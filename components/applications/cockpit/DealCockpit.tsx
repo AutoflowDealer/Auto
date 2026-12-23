@@ -78,7 +78,7 @@ export function DealCockpitView(props: DealCockpitViewProps) {
   );
 }
 
-export { useSaleDealPermissions } from "./useSaleDealPermissions";
+export { useSaleDealPermissions } from "@/hooks/useSaleDealPermissions";
 export { dealStatusBadgeKey } from "./DealCockpitHeader";
 
 export type { DealCockpitData } from "./DealStagePresentation";

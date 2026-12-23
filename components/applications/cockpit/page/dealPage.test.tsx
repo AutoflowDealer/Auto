@@ -26,7 +26,7 @@ import type { StopCode } from "./dealHandoverAnswer";
 import {
   basePageProps, cannotTell, costsOf, financedDeal, handoverStopped, mayHandOver, NOW, overviewOf, readinessOf, stagesAt,
   type PageProps,
-} from "./testDeals";
+} from "./__fixtures__/testDeals";
 
 const page = (props: Partial<PageProps>) => render(<DealCockpitView {...basePageProps} deal={financedDeal()} {...props} />);
 const panel = () => screen.getByTestId("deal-next-step");

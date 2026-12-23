@@ -1,6 +1,7 @@
 "use client";
 
 import type { api } from "@/convex/_generated/api";
+import { DealNetProfitFact } from "./DealNetProfitFact";
 import { Fact } from "./DealOverviewFact";
 
 /** The overview payload exactly as `dealOverview.financedDealOverview` serves it. */
@@ -333,20 +334,9 @@ export function DealFinancialOverview({
         {(showProfit || supplierValue !== null) && (
           <Fact testId="overview-supplier" label={t("OverviewSupplierDue")} value={supplierValue} note={supplierNote} />
         )}
-        {showProfit && <Fact
-          testId="overview-net-profit"
-          label={
-            summary.profit.available && summary.profit.amountMinor < 0
-              ? summary.profit.basis === "MANAGEMENT_ESTIMATE" && summary.profit.classification !== "ACTUAL_UNPOSTABLE"
-                ? t("LossEstimated")
-                : t("LossActual")
-              : t("OverviewNetProfit")
-          }
-          value={summary.profit.available ? money(summary.profit.amountMinor, cur) : null}
-          tone={summary.profit.available ? (summary.profit.amountMinor < 0 ? "loss" : summary.profit.amountMinor > 0 ? "profit" : undefined) : undefined}
-          note={summary.profit.available ? undefined : t("ProfitNotCalculable")}
-          emphasis
-        />}
+        {showProfit && (
+          <DealNetProfitFact profit={summary.profit} money={(minor) => money(minor, cur)} t={t} />
+        )}
       </dl>
     </section>
   );
