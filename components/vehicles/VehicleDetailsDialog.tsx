@@ -58,6 +58,7 @@ import { HeldDepositActions } from "@/components/vehicles/HeldDepositActions";
 import { CorrectAcquisitionCostDialog } from "@/components/vehicles/CorrectAcquisitionCostDialog";
 import { UnconfirmedPayoutNotice } from "@/components/deposits/UnconfirmedPayoutNotice";
 import { OpeningDepositActionsDisabled, OpeningDepositBadge, isOpeningOriginDeposit } from "@/components/deposits/OpeningDepositMarkers";
+import { useReservationDrafts } from "@/components/vehicles/useReservationDrafts";
 import { usePendingDepositPayouts } from "@/hooks/usePendingDepositPayouts";
 import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
@@ -164,8 +165,8 @@ export function VehicleDetailsDialog({
     item.amount !== 0 && (item.paymentMethod === "BANK_TRANSFER" || item.paymentMethod === "CARD" || item.paymentMethod === "CHEQUE") &&
     !landedCostBanks?.banks?.some((bank) => bank._id === item.bankAccountId));
   const [savingLandedCosts, setSavingLandedCosts] = useState(false);
-  const [reservationCustomerId, setReservationCustomerId] = useState("");
-  const [reservationDeposit, setReservationDeposit] = useState("");
+  const { draft: reservationDraft, type: typeReservation, clear: clearReservation } = useReservationDrafts(vehicle?._id);
+  const { customerId: reservationCustomerId, deposit: reservationDeposit, expiresAt: reservationExpiresAt } = reservationDraft;
   const [reservationMethod, setReservationMethod] = useState<PaymentMethod | undefined>(undefined);
   const [reservationBankAccountId, setReservationBankAccountId] = useState<Id<"bankAccounts"> | undefined>(undefined);
   const reservationHasDeposit = reservationDeposit !== "";
@@ -178,7 +179,6 @@ export function VehicleDetailsDialog({
     (reservationBankOptions?.banks.some((bank) => bank._id === reservationBankAccountId) ?? false);
   // A deposit taken at reservation is money in hand, so it needs the same
   // authority as recording one (SCRUM-444). Reserving without a deposit does not.
-  const [reservationExpiresAt, setReservationExpiresAt] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
   const [chosenGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
   const { offered, activeGroup } = useVehicleDetailsTabs(chosenGroup, marketingAccess, setActiveGroup);
@@ -196,27 +196,14 @@ export function VehicleDetailsDialog({
     setRefundChoiceByDeposit({});
   }, [detailsSessionId]);
 
-  // The customer, deposit and expiry belong to one vehicle. The next vehicle starts empty; reopening the
-  // same one keeps them, so an unconfirmed attempt can be sent again as it was.
-  const reservedVehicleId = useRef<string | null>(null);
-  useEffect(() => {
-    if (!detailsSessionId || detailsSessionId === reservedVehicleId.current) return;
-    reservedVehicleId.current = detailsSessionId;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Another vehicle is another reservation.
-    setReservationCustomerId("");
-    setReservationDeposit("");
-    setReservationExpiresAt("");
-  }, [detailsSessionId]);
-
   // Prefill the expiry field from the org's configured hold period (falls
   // back to 3 days) — still editable, so a specific reservation can override it.
   useEffect(() => {
     if (!open || !vehicle || reservationExpiresAt) return;
     const holdDays = orgSettings?.reservationHoldDays ?? 3;
     const defaultExpiry = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize editable form state from organization settings when the dialog opens.
-    setReservationExpiresAt(format(defaultExpiry, "yyyy-MM-dd'T'HH:mm"));
-  }, [open, vehicle, orgSettings, reservationExpiresAt]);
+    typeReservation(vehicle._id, { expiresAt: format(defaultExpiry, "yyyy-MM-dd'T'HH:mm") });
+  }, [open, vehicle, orgSettings, reservationExpiresAt, typeReservation]);
 
   useEffect(() => {
     if (landedCosts) {
@@ -293,11 +280,9 @@ export function VehicleDetailsDialog({
       });
       // Only a CONFIRMED success retires this vehicle's identity.
       keys.delete(vehicle._id);
-      setReservationCustomerId("");
-      setReservationDeposit("");
+      clearReservation(vehicle._id);
       setReservationMethod(undefined);
       setReservationBankAccountId(undefined);
-      setReservationExpiresAt("");
       toast.success(t("ReservationCreated" as any));
     } catch (error) {
       // The kept identity refuses a request that differs from the earlier,
@@ -1093,7 +1078,7 @@ export function VehicleDetailsDialog({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1">
                       <Label>{t("SelectCustomer" as any)}</Label>
-                      <Select value={reservationCustomerId} onValueChange={setReservationCustomerId}>
+                      <Select value={reservationCustomerId} onValueChange={(customerId) => typeReservation(vehicle._id, { customerId })}>
                         <SelectTrigger>
                           <SelectValue placeholder={t("SelectCustomer" as any)} />
                         </SelectTrigger>
@@ -1112,7 +1097,7 @@ export function VehicleDetailsDialog({
                         type="number"
                         min="0"
                         value={reservationDeposit}
-                        onChange={(event) => setReservationDeposit(event.target.value)}
+                        onChange={(event) => typeReservation(vehicle._id, { deposit: event.target.value })}
                       />
                       {reservationHasDeposit && canRecordDeposit ? (
                         <PaymentMethodSelect
@@ -1138,7 +1123,7 @@ export function VehicleDetailsDialog({
                       <Input
                         type="datetime-local"
                         value={reservationExpiresAt}
-                        onChange={(event) => setReservationExpiresAt(event.target.value)}
+                        onChange={(event) => typeReservation(vehicle._id, { expiresAt: event.target.value })}
                       />
                     </div>
                   </div>
