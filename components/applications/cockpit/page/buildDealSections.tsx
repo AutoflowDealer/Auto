@@ -8,7 +8,7 @@ import type { DealCockpitViewProps } from "../DealCockpitViewProps";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
 import { DealActualExpenses } from "../DealMoneyPanel";
 import { dealStatusLabelKey, type DealCockpitData } from "../DealStagePresentation";
-import { Row, rowList, rowWarning } from "../SectionRows";
+import { Row, rowList, rowWarning, sectionNote } from "../SectionRows";
 import { SettlementRouteControl } from "../SettlementRouteControl";
 import { isRenderableMoment, renderMoment } from "../dealCockpitDate";
 import { DealPartBoundary } from "./DealPageStates";
@@ -93,9 +93,11 @@ export function buildDealSections(input: Input): SectionView[] {
   const costsClosing = closesWith === "costs" ? closingNode : null;
   const saleExpenses = !input.handoverCosts && shownMoney ? listedExpenses(deal) : undefined;
   const costsFailed = input.failedReads?.costs === true;
-  if (costs || costsFailed || saleExpenses || custodyNode || costsClosing) {
-    const readable = costs || costsFailed || saleExpenses;
-    let line: SectionSummary = { text: t("DealPageBeforeCloseSummary") };
+  // Costs were asked for and the answer is that this person may not read them: the section says so, nothing more.
+  const costsWithheld = input.handoverCosts !== undefined && !costs && !costsFailed;
+  if (costs || costsFailed || costsWithheld || saleExpenses || custodyNode || costsClosing) {
+    const readable = costs || costsFailed || costsWithheld || saleExpenses;
+    let line: SectionSummary = { text: costsWithheld && !costsClosing ? "" : t("DealPageBeforeCloseSummary") };
     if (costsFailed) line = { text: t("DealPagePartFailed"), missing: true };
     else if (costs) line = costsSummary(costs, t, locale);
     else if (saleExpenses && shownMoney) line = saleCostsSummary(saleExpenses, shownMoney, t, locale);
@@ -108,6 +110,9 @@ export function buildDealSections(input: Input): SectionView[] {
           {costsFailed && <p role="alert" className={rowWarning}>{t("DealPagePartFailed")}</p>}
           {input.failedReads?.costNames && <p role="alert" className={rowWarning}>{t("DealPageButtonsOff")}</p>}
           {!costsFailed && handoverCostsNode}
+          {costsWithheld && (
+            <p className={sectionNote} data-testid="deal-handover-costs">{t("HandoverCostsUnavailable")}</p>
+          )}
           {saleExpenses && shownMoney && <DealActualExpenses expenses={saleExpenses} money={shownMoney} t={t} />}
           {custodyNode}
           {costsClosing}
@@ -188,7 +193,7 @@ export function buildDealSections(input: Input): SectionView[] {
   return sections;
 }
 
-/** The recorded costs, or nothing for someone who may not read them: an empty box would say they exist. */
+/** The recorded costs, or nothing for someone who may not read them: no panel, total or button is drawn for them. */
 function readableCosts({ handoverCosts, failedReads }: Input) {
   if (!handoverCosts || failedReads?.costs) return undefined;
   return handoverCosts.loading || handoverCosts.costs ? handoverCosts : undefined;

@@ -1,11 +1,25 @@
 import { skeletonBar } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
+import { sectionNote } from "../SectionRows";
 import type { MoneyCell, MoneyView } from "./dealPageMoney";
 import type { T } from "./dealPageText";
 
-/** "Where is the money?" The page leaves it out for someone who may not see the deal's money. */
+/** "Where is the money?" Someone who may not see the deal's money gets one line saying so, and no figure. */
 export function DealMoneyCells({ view, t }: Readonly<{ view: MoneyView; t: T }>) {
   if (view.state === "HIDDEN") return null;
+  if (view.state === "WITHHELD") {
+    return (
+      <p className={cn(sectionNote, "mt-10")}>
+        {t("MoneyPanelHidden")}
+        {view.invoiceOpen && (
+          <span data-testid="deal-customer-invoice-state">
+            {" · "}
+            {t("CustomerInvoiceStateOpen")}
+          </span>
+        )}
+      </p>
+    );
+  }
   return (
     <section aria-labelledby="deal-money-title" className="mt-10" data-testid="deal-money-cells" data-state={view.state}>
       <h2 id="deal-money-title" className="mb-3 text-xl font-extrabold">
@@ -22,7 +36,7 @@ const frame =
 const cellBox =
   "min-w-0 p-3.5 even:border-s nth-[n+3]:border-t odd:last:col-span-2 @min-[640px]:p-5 @min-[640px]:not-first:border-s @min-[640px]:nth-[n+3]:border-t-0 @min-[640px]:odd:last:col-span-1";
 
-function Body({ view, t }: Readonly<{ view: Exclude<MoneyView, { state: "HIDDEN" }>; t: T }>) {
+function Body({ view, t }: Readonly<{ view: Exclude<MoneyView, { state: "HIDDEN" | "WITHHELD" }>; t: T }>) {
   switch (view.state) {
     case "LOADING":
       return (

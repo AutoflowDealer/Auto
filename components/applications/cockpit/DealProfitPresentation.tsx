@@ -30,6 +30,11 @@ export function profitLineLabelKey(key: string): string {
   return PROFIT_LINE_LABEL[key] ?? key;
 }
 
+/** The words for why a profit is not shown, shared so the two deal pages cannot drift. */
+export function profitBlockedReasonKey(reason: keyof typeof PROFIT_BLOCKED_REASON): string {
+  return PROFIT_BLOCKED_REASON[reason];
+}
+
 function profitLineLabel(key: string, profit: HeadlineProfit): string {
   if (key === "COMMISSIONS" && profit.available && profit.basis === "MANAGEMENT_ESTIMATE") {
     return "DealCommissionsRegisteredToDate";

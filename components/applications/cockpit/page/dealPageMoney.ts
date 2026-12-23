@@ -1,6 +1,6 @@
 import type { DealCockpitViewProps } from "../DealCockpitViewProps";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
-import type { HeadlineProfit } from "../DealProfitPresentation";
+import { profitBlockedReasonKey, type HeadlineProfit } from "../DealProfitPresentation";
 import type { DealCockpitData } from "../DealStagePresentation";
 import { isAwaitingApproval, isCashDeal, isDealClosed } from "./dealPageJourney";
 import { fill, isolated, toName, type T } from "./dealPageText";
@@ -16,8 +16,10 @@ export type MoneyCell = Readonly<{
 }>;
 
 export type MoneyView =
-  /** This person may not see the deal's money, so the page does not mention it. */
+  /** There is no figure to draw and nothing to say about it. */
   | Readonly<{ state: "HIDDEN" }>
+  /** This person may not see the deal's money, and is told so. An open invoice is a state, not a figure (SCRUM-571). */
+  | Readonly<{ state: "WITHHELD"; invoiceOpen: boolean }>
   | Readonly<{ state: "LOADING" | "FAILED" | "UNUSABLE" }>
   | Readonly<{ state: "READY"; cells: readonly MoneyCell[] }>;
 
@@ -43,7 +45,24 @@ export function dealProfit(
   return profit;
 }
 
-const isStopped = ({ status }: DealCockpitData) => status === "REJECTED" || status === "CANCELLED";
+/**
+ * Why this person is shown no profit, as a translation key. Nothing while the profit is shown, loading, or unread
+ * because the overview failed: a failure is not a refusal.
+ */
+export function withheldProfitReason(
+  deal: DealCockpitData,
+  overview: DealCockpitViewProps["financialOverview"],
+): string | undefined {
+  if (dealProfit(deal, overview) !== "WITHHELD") return undefined;
+  if (deal.applicationId !== null && overview?.data === undefined) return undefined;
+  let profit: HeadlineProfit | undefined = overview?.data?.financialSummary?.profit;
+  if (deal.applicationId === null) {
+    profit = deal.money && "managementNetProfit" in deal.money ? deal.money.managementNetProfit : undefined;
+  }
+  return profitBlockedReasonKey(profit && !profit.available ? profit.reason : "ManagementNetUnavailable");
+}
+
+const isStopped =({ status }: DealCockpitData) => status === "REJECTED" || status === "CANCELLED";
 
 type Context = Readonly<{
   deal: DealCockpitData;
@@ -210,7 +229,7 @@ export function dealMoneyView({ deal, overview, overviewFailed, denominationUnus
   }>): MoneyView {
   // Said before permission is looked at: it carries no figure, and it explains why there are none.
   if (denominationUnusable) return { state: "UNUSABLE" };
-  if (deal.money === null) return { state: "HIDDEN" };
+  if (deal.money === null) return { state: "WITHHELD", invoiceOpen: deal.customerInvoiceState === "OPEN" };
   if (deal.applicationId !== null) {
     if (overviewFailed) return { state: "FAILED" };
     if (overview?.loading) return { state: "LOADING" };

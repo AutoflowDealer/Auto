@@ -293,7 +293,7 @@ describe("what else is missing", () => {
 });
 
 describe("where the money is", () => {
-  test("someone who may not see the costs or the profit reads no trace of either", () => {
+  test("someone who may not see the costs or the profit reads no figure of either, and is told they are withheld", () => {
     page({
       deal: financedDeal({ stages: stagesAt("SETTLEMENT") }),
       financialOverview: loaded(overviewOf({ profit: { available: false, reason: "CostAccessRequired" } })),
@@ -302,14 +302,26 @@ describe("where the money is", () => {
     });
     expect(screen.getByTestId("deal-money-customer-held").textContent).toContain("1,500");
     expect(screen.queryByTestId("deal-money-profit")).toBeNull();
-    expect(screen.queryByTestId("deal-section-costs")).toBeNull();
-    expect(document.body.textContent).not.toMatch(/ربح|كلفة|محجوب/);
+    const profitNotice = within(screen.getByTestId("deal-section-money")).getByText(dictionaries.ar.ProfitCostAccessRequired);
+    expect(profitNotice.textContent).not.toMatch(/\d/);
+    const costs = screen.getByTestId("deal-section-costs");
+    const costsNotice = within(costs).getByTestId("deal-handover-costs");
+    expect(costsNotice.textContent).toBe(dictionaries.ar.HandoverCostsUnavailable);
+    expect(within(costs).queryByTestId("deal-handover-costs-totals")).toBeNull();
+    // The section's own heading button is the only one: nothing offers to add a cost.
+    expect(within(costs).getAllByRole("button")).toHaveLength(1);
+    expect(costs.textContent).not.toMatch(/\d/);
   });
 
-  test("someone who may not see the deal's money reads no figures at all", () => {
-    page({ deal: financedDeal({ money: null }), financialOverview: loaded({ financialSummary: null } as never) });
+  test("someone who may not see the deal's money reads no figures at all, and one line saying so", () => {
+    page({
+      deal: financedDeal({ money: null, customerInvoiceState: "OPEN" }),
+      financialOverview: loaded({ financialSummary: null } as never),
+    });
     expect(screen.queryByText("وين الفلوس؟")).toBeNull();
     expect(screen.queryByTestId("deal-section-money")).toBeNull();
+    expect(screen.getAllByText(dictionaries.ar.MoneyPanelHidden, { exact: false })).toHaveLength(1);
+    expect(screen.getByTestId("deal-customer-invoice-state").textContent).toContain(dictionaries.ar.CustomerInvoiceStateOpen);
   });
 
   test("amounts recorded in a currency nobody can vouch for: said to everyone, with no figure", () => {
@@ -421,6 +433,7 @@ describe("a deal that is not going forward", () => {
     cleanup();
     page({ deal, financialOverview: loaded(overviewOf({ profit: { available: false, reason: "CostAccessRequired" } })) });
     expect(panel().textContent).toContain("كل شي خلص، والفلوس وصلت");
-    expect(document.body.textContent).not.toContain("ربح");
+    expect(panel().textContent).not.toContain("ربح");
+    expect(screen.getByText(dictionaries.ar.ProfitCostAccessRequired)).toBeTruthy();
   });
 });

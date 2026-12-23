@@ -140,7 +140,8 @@ test("permitted custody reads stay loading until their actual response arrives",
   });
   rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
   expect(screen.queryByText(salesEn.HandoverCostsLoading)).toBeNull();
-  expect(screen.queryByText(salesEn.MoneyPanelHidden)).toBeNull();
+  // This fixture serves no money, which the page says once; the costs that arrived are not called withheld.
+  expect(within(screen.getByTestId("deal-section-costs")).queryByText(salesEn.MoneyPanelHidden)).toBeNull();
   // With no custody record there is no custody panel: custody is being removed.
   expect(screen.queryByTestId("deal-custody")).toBeNull();
 });
