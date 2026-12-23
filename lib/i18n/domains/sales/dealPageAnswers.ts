@@ -15,6 +15,9 @@ const verdicts = defineBilingualMessages({
   DealPageHandoverPlainTitle: ["Hand the car over to the customer", "سلّم السيارة للعميل"],
   DealPageHandoverPlainWhy: ["Record the handover when the customer takes the keys.", "سجّل التسليم لما العميل يستلم المفاتيح."],
 
+  DealPagePapersToCheckTitle: ["The documents are here and need checking", "الأوراق وصلت وبدها تدقيق"],
+  DealPagePapersUnknownTitle: ["We could not check the customer’s documents", "ما قدرنا نفحص أوراق العميل"],
+
   DealPageCannotCloseYet: ["The sale cannot close yet", "البيع لسا ما بيتسكّر"],
   DealPageCannotCloseWhy: ["Finish what is missing below, then close it.", "كمّل الناقص تحت، وبعدها سكّر البيع."],
   DealPageCloseUnknownTitle: ["Do not close yet: the check did not finish", "لا تسكّر البيع لسا، الفحص ما اكتمل"],
@@ -35,6 +38,8 @@ const verdicts = defineBilingualMessages({
   DealPageFinishedTitle: ["All done, and all the money is in", "كل شي خلص، والفلوس وصلت"],
   DealPageFinishedProfitTitle: ["All the money is in. Profit: {amount}", "كل الفلوس وصلت، والربح {amount}"],
   DealPageFinishedLossTitle: ["All the money is in. Loss: {amount}", "كل الفلوس وصلت، والخسارة {amount}"],
+  DealPageFinishedProfitStanding: ["Profit: {amount} ({standing})", "الربح: {amount} ({standing})"],
+  DealPageFinishedLossStanding: ["Loss: {amount} ({standing})", "الخسارة: {amount} ({standing})"],
 });
 
 /** What else is missing: list titles, the rows, and the server's reasons for not handing the car over. */
