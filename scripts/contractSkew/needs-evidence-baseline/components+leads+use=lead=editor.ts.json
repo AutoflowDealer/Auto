@@ -9,7 +9,7 @@
       "functionId": "leads:create",
       "contractPath": "customerId",
       "kind": "TYPE_UNKNOWN",
-      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
       "fingerprint": "64a17c051a0914be",
       "multiplicity": 1,
       "rationale": "Lead create customerId is either the id of the customer picked from the server's list, or the id customers.create has just returned for a person put on file in the same save. Both are typed Id<\"customers\"> in the source, but the check reads the value as any, so the runtime namespace is not proved here.",
