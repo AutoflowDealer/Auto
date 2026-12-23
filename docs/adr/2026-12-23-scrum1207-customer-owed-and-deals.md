@@ -16,7 +16,8 @@ Owed is returned as a total and its two parts.
 - An invoice always has a due date. For an ordinary sale it is the sale date, and for an approved unpaid balance the promised date, so a sale with no agreed date reads late from the next day. The aging report reads it the same way.
 - A sale recorded without its money receipt reads as owed, because that is what the books say.
 - All three queries decide a sale's invoice with one check. The document counts only when its sale exists, belongs to the dealership and has the document's customer. A document that names no such sale is not added and the figure is `complete: false`.
-- If a sale has more than one open invoice, the one the sale points to (`canonicalReceivableDocumentId`) counts. Without a pointer to one of them, none counts and the figure is `complete: false`.
+- The invoice a sale points to (`canonicalReceivableDocumentId`) is the one that counts, before any status is looked at. If it is that sale's own invoice and it is paid, the sale owes nothing and another open document of it is a stale copy. If it was cancelled, reversed or written off, or is not that sale's invoice, no open document counts and the figure is `complete: false`.
+- A sale that points to nothing is owed by its only open invoice. If it has several, none counts and the figure is `complete: false`.
 
 ### One debt is never in both parts
 
@@ -35,7 +36,7 @@ The amount shown is what could be added honestly, and is not the whole figure wh
 - an invoice has more than 200 allocations: it gives no amount;
 - an old row marked `REFUNDED` still shows money open: whether it is owed cannot be told, so it is not added;
 - an old row and the invoice of the same sale disagree;
-- an invoice names no sale of its customer, or a sale has several open invoices and points to none, or more than 20 receivable documents.
+- an invoice names no sale of its customer, or a sale has an open invoice that cannot be told to be its own (several and no pointer, or a pointer to something else), or more than 20 receivable documents.
 
 `customerFacts.forList` also carries a `complete` flag for the list. When there is no room to check every id asked for, the unchecked ids have no row and the flag is false. An id is never returned before its customer is read and found to be the dealership's.
 

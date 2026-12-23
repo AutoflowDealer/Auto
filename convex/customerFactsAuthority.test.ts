@@ -1,6 +1,7 @@
 /** Which record is the authority for a debt, and what is withheld when a figure cannot be stood behind. */
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { AS_OF, expectOwed, seedCustomerFacts as seed, TODAY } from "../test-utils/customerFactsSeed";
 
 describe("an old collections row that names a sale", () => {
@@ -138,6 +139,30 @@ describe("two open invoices for one sale", () => {
     const { s, saleId } = await twice();
     await s.debt({ saleId, outstandingAmount: 40 });
     await expectOwed(s, { amount: 0, count: 0, collections: 0, invoices: 0 }, false);
+  });
+});
+
+describe("one open invoice for a sale that points to another document", () => {
+  async function pointedTo(document: (s: Awaited<ReturnType<typeof seed>>, saleId: Id<"sales">) => Promise<Id<"receivableDocuments">>) {
+    const s = await seed();
+    const saleId = await s.sale();
+    await s.invoice(saleId, { originalAmountMinor: 40_000 });
+    const canonicalReceivableDocumentId = await document(s, saleId);
+    await s.t.run((ctx) => ctx.db.patch(saleId, { canonicalReceivableDocumentId }));
+    return s;
+  }
+  const nothing = { amount: 0, count: 0, invoices: 0 };
+
+  test("the sale's own invoice, which is paid: nothing is owed", async () => {
+    await expectOwed(await pointedTo((s, saleId) => s.invoice(saleId, { status: "PAID" })), nothing);
+  });
+
+  test.each(["CANCELLED", "REVERSED", "WRITTEN_OFF"] as const)("the sale's own invoice, %s: the open one is not trusted", async (status) => {
+    await expectOwed(await pointedTo((s, saleId) => s.invoice(saleId, { status })), nothing, false);
+  });
+
+  test("a paid invoice of another sale: the open one is not trusted", async () => {
+    await expectOwed(await pointedTo(async (s) => s.invoice(await s.sale(), { status: "PAID" })), nothing, false);
   });
 });
 
