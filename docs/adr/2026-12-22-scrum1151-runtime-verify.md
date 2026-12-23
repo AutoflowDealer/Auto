@@ -109,6 +109,8 @@ Security: disposable backend and synthetic seed only; [development-instance Cler
 
 Of the 79 commits that touched those files, the narrower rule still selects all six screens for 73. Without the shared rule for `convex/utils` (398 files) it would reach 35%, still under the bar. So the wide rule stays. **The limit:** a wide plan is 12 cells for each mapped screen at the least, so 40 screens need 480 cells or more for most backend changes. The estimate under Where it runs is about 35 minutes for 420 cells, and the drive step of the workflow job (#1095) allows 15. Sharding the run, or a different selection, is needed before the map grows that far.
 
+**Since the second batch, 16 screens are mapped and 62 pages are pending.** A wide plan is at least 192 cells, and a change that touches every mapped screen directly is 384. The 15 minute drive limit has not been measured with this number of screens. A screen lists the front-end files it imports that another screen's sources also cover, so that mapping a screen does not drop a second screen from a change to those files. The census does not check this yet.
+
 **Neither rule sees another screen that writes the same tables.**
 
 `scripts/verify/featureMap.test.ts` checks that pages equal mapped plus pending, the pending ceiling, that sources, entry points, proof files and test names exist, the three rules above, that the role lists equal what the templates derive, and that navigation names the same permission.
