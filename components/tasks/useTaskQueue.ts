@@ -30,11 +30,11 @@ export type NewTask = Readonly<{
   vehicleId?: Id<"vehicles">;
 }>;
 
-/** An edit. What is left out stays as it is; null removes a link. */
+/** What an edit changed. What is left out stays as it is now, whoever changed it since; null removes a link. */
 export type TaskEdit = Readonly<{
-  title: string;
-  description: string;
-  assignedTo: Id<"users">;
+  title?: string;
+  description?: string;
+  assignedTo?: Id<"users">;
   priority?: Task["priority"];
   customerId?: Id<"customers"> | null;
   vehicleId?: Id<"vehicles"> | null;
@@ -47,21 +47,31 @@ export function useTaskChanges(orgId: Id<"organizations">) {
   const updateTask = useMutation(api.tasks.update);
   const softDeleteTask = useMutation(api.tasks.softDelete);
 
-  async function save(change: () => Promise<unknown>, said: string): Promise<boolean> {
+  async function save(change: () => Promise<unknown>, said: string, undo?: () => void): Promise<boolean> {
     try {
       await change();
     } catch (error) {
       toast.error(getCodedErrorMessage(error, t) ?? t("WorkSaveFailed"));
       return false;
     }
-    toast.success(t(said));
+    toast.success(t(said), undo && { action: { label: t("WorkUndo"), onClick: undo } });
     return true;
   }
 
-  /** The follow-up is a second task. If only that one fails the first is still done, and that is what is said. */
+  /** Back on the list, at its own time unless another one was chosen. Its last note stays with it. */
+  const reopen = (task: Task, dueDate?: number) =>
+    save(
+      () => updateTask({ orgId, taskId: task._id, status: "PENDING", ...(dueDate !== undefined && { dueDate }) }),
+      "WorkSaidBack",
+    );
+
+  /**
+   * An empty `note` is not sent, so what was written before stays with the task.
+   * The follow-up is a second task. If only that one fails the first is still done, and that is what is said.
+   */
   async function finish(task: Task, note: string, followUpAt: number | null): Promise<boolean> {
-    const done = () => updateTask({ orgId, taskId: task._id, status: "COMPLETED", statusNote: note });
-    if (followUpAt === null) return save(done, "WorkSaidDone");
+    const done = () => updateTask({ orgId, taskId: task._id, status: "COMPLETED", ...(note && { statusNote: note }) });
+    if (followUpAt === null) return save(done, "WorkSaidDone", () => void reopen(task));
     try {
       await done();
     } catch (error) {
@@ -98,19 +108,13 @@ export function useTaskChanges(orgId: Id<"organizations">) {
           createTask({ orgId, status: "PENDING", title, description, assignedTo, dueDate, priority, customerId, vehicleId }),
         "WorkSaidAdded",
       ),
-    edit: (task: Task, { title, description, assignedTo, priority, customerId, vehicleId }: TaskEdit) =>
-      save(
-        () =>
-          updateTask({ orgId, taskId: task._id, title, description, assignedTo, priority, customerId, vehicleId }),
-        "WorkSaidSaved",
-      ),
+    edit: (task: Task, changed: TaskEdit) =>
+      save(() => updateTask({ orgId, taskId: task._id, ...changed }), "WorkSaidSaved"),
     move: (task: Task, dueDate: number, why: string) =>
       save(() => updateTask({ orgId, taskId: task._id, dueDate, statusNote: why }), "WorkSaidMoved"),
     drop: (task: Task, why: string) =>
       save(() => updateTask({ orgId, taskId: task._id, status: "CANCELLED", statusNote: why }), "WorkSaidDropped"),
-    /** The empty note clears the one that said how it was finished. */
-    reopen: (task: Task, dueDate: number) =>
-      save(() => updateTask({ orgId, taskId: task._id, status: "PENDING", dueDate, statusNote: "" }), "WorkSaidBack"),
+    reopen,
     remove: (task: Task) => save(() => softDeleteTask({ orgId, taskId: task._id }), "WorkSaidDeleted"),
   };
 }

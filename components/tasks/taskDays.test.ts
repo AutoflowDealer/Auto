@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import { boardTimeZone, daysLater, groupTasks, instantOf, nextHour, wallTimeOf, type DueSummary, type Task } from "./taskDays";
+import { daysLater, firstInstantOf, groupTasks, instantOf, nextHour, wallTimeOf, type DueSummary, type Task } from "./taskDays";
 import { dayText, headline, logText, type Said, type Scope } from "./taskWords";
 
 const AMMAN = "Asia/Amman";
@@ -10,6 +10,7 @@ const task = (dueDate: number, facts: object = {}) =>
 const DATES = ["2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27", "2026-12-28"];
 function summary({ late = 0, days = [], later = 0, capped = false }: { late?: number; days?: number[]; later?: number; capped?: boolean }): DueSummary {
   return {
+    timeZone: AMMAN,
     late: { count: late, capped },
     days: DATES.map((date, index) => ({ start: at(date), count: days[index] ?? 0, capped: false })),
     later: { count: later, capped: false },
@@ -22,8 +23,8 @@ const said = (locale: "ar" | "en"): Said => ({
   timeZone: AMMAN,
   today: at("2026-12-22"),
 });
-const say = (locale: "ar" | "en", scope: Scope, due: DueSummary, first?: Task) => {
-  const { turn, calm, sentence, values } = headline(said(locale), scope, due, first);
+const say = (locale: "ar" | "en", scope: Scope, due: DueSummary, first?: Task, allRead = true) => {
+  const { turn, calm, sentence, values } = headline(said(locale), scope, due, first, allRead);
   return { turn: turn.replace(/[\u2068\u2069]/g, ""), calm, text: sentence.replace(/\{(\w+)\}/g, (_, key: string) => values[key]) };
 };
 
@@ -62,11 +63,14 @@ test("a typed day and time is the dealership's, whatever this computer's zone is
   expect(nextHour(at("2026-12-22", "23:20"), AMMAN)).toEqual({ date: "2026-12-23", time: "00:00" });
 });
 
-test("without the saved zone, the server's day start decides which one is right", () => {
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  expect(boardTimeZone("Asia/Dubai", at("2026-12-22"))).toBe("Asia/Dubai");
-  expect(boardTimeZone(null, at("2026-12-22"))).toBe(AMMAN);
-  expect(boardTimeZone(null, at("2026-12-22", "00:00", here))).toBe(wallTimeOf(at("2026-12-22", "00:00", here), AMMAN).time === "00:00" ? AMMAN : here);
+test("a time the clock change skips is no moment, and the first one after it is", () => {
+  const skipped = { date: "2026-03-08", time: "02:30" };
+  expect(instantOf(skipped, "America/New_York")).toBeNull();
+  expect(wallTimeOf(firstInstantOf(skipped, "America/New_York"), "America/New_York")).toEqual({ date: "2026-03-08", time: "03:30" });
+  // Cairo has no midnight on the day its clocks move, and a task board still has to know when that day starts.
+  const cairo = { date: "2026-04-24", time: "00:00" };
+  expect(instantOf(cairo, "Africa/Cairo")).toBeNull();
+  expect(wallTimeOf(firstInstantOf(cairo, "Africa/Cairo"), "Africa/Cairo")).toEqual({ date: "2026-04-24", time: "01:00" });
 });
 
 const lina = task(at("2026-12-22", "12:00"));
@@ -92,6 +96,8 @@ test("nothing today says when the next one is, and nothing at all says so", () =
     "The team has nothing today. The next task is [on 5 January 2027].",
   );
   expect(say("en", "mine", summary({})).text).toBe("You have no open tasks.");
+  expect(say("ar", "team", summary({}), undefined, false).text).toBe("ما على الفريق شي اليوم.");
+  expect(say("ar", "mine", summary({ later: 2 })).text).toBe("ما عندك شي اليوم. عندك [مهمتين] بعد السبع أيام الجاية.");
 });
 
 test("a date in another year says its year", () => {
@@ -108,4 +114,5 @@ test("the history says in the page's language what the server logged", () => {
     done: "تعدّلت",
     changes: ["انعطت لشخص ثاني", "انربطت بسيارة"],
   });
+  expect(logText(t, { action: "UPDATE", details: "Changed priority." }).changes).toEqual(["تغيّر استعجالها"]);
 });

@@ -7,12 +7,10 @@ import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { TaskDialogs } from "@/components/tasks/TaskDialogs";
-import { BoardSkeleton, FinishedTasks, LoadFailure, OpenTasks, type BoardProps } from "@/components/tasks/TaskWorkspace";
-import { boardTimeZone } from "@/components/tasks/taskDays";
+import { FinishedTasks, LoadFailure, OpenTasks, type BoardProps } from "@/components/tasks/TaskWorkspace";
 import type { Scope } from "@/components/tasks/taskWords";
 import { useOpenDialog, useTaskChanges, type TaskAccess } from "@/components/tasks/useTaskQueue";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS as P } from "@/lib/permissions";
 
@@ -56,25 +54,12 @@ function TasksContent() {
 /** A person's own tasks first; the whole team's are one press away. */
 function Board({ orgId, me, access }: { orgId: Id<"organizations">; me: Id<"users">; access: TaskAccess }) {
   const { t, locale } = useLanguage();
-  const settings = useOrgSettings();
   const finished = useSearchParams().get("view") === "done";
   const [scope, setScope] = useState<Scope>("mine");
   const [now] = useState(() => Date.now());
   const { dialog, open, close } = useOpenDialog();
   const changes = useTaskChanges(orgId);
-  if (settings === undefined)
-    return (
-      <PageFrame className="space-y-6">
-        <PageHead title={t(finished ? "WorkFinishedTitle" : "Tasks")} />
-        <BoardSkeleton label={t("WorkLoading")} />
-      </PageFrame>
-    );
-  const say: BoardProps["say"] = (dayStart) => ({
-    t,
-    locale,
-    timeZone: boardTimeZone(settings?.timezone, dayStart),
-    today: dayStart ?? now,
-  });
+  const say: BoardProps["say"] = (timeZone, dayStart = now) => ({ t, locale, timeZone, today: dayStart });
   const board: BoardProps = {
     orgId,
     me,

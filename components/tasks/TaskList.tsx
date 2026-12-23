@@ -20,7 +20,8 @@ export type RowContext = Readonly<{
 
 const METHOD = { PHONE: "WorkByPhone", EMAIL: "WorkByEmail", FAX: "WorkByFax" } as const;
 
-function Facts({ facts }: { facts: ReactNode[] }) {
+/** What is known, in one line. An unknown fact leaves no gap. */
+export function Facts({ facts }: Readonly<{ facts: ReactNode[] }>) {
   return facts.filter(Boolean).map((fact, index) => (
     <Fragment key={index}>
       {index > 0 && " · "}
@@ -96,6 +97,17 @@ function Row({ task, context, facts, mark, main, children }: Readonly<{
   );
 }
 
+export function LastNote({ note, t, className }: Readonly<{ note: string; t: Said["t"]; className?: string }>) {
+  const [before, after] = t("WorkLastNote").split("{note}");
+  return (
+    <p className={className}>
+      {before}
+      <bdi>{note}</bdi>
+      {after}
+    </p>
+  );
+}
+
 function Details({ task, context, actions }: {
   task: Task;
   context: RowContext;
@@ -104,16 +116,9 @@ function Details({ task, context, actions }: {
   const { orgId, said, access, open } = context;
   const { t } = said;
   const method = task.communicationMethod && t(METHOD[task.communicationMethod]);
-  const [beforeNote, afterNote] = t("WorkLastNote").split("{note}");
   return (
     <>
-      {task.statusNote && (
-        <p className="mb-3">
-          {beforeNote}
-          <bdi>{task.statusNote}</bdi>
-          {afterNote}
-        </p>
-      )}
+      {task.statusNote && <LastNote note={task.statusNote} t={t} className="mb-3" />}
       {method && <p className="mb-3">{method}</p>}
       <div className="flex flex-wrap gap-2.5">
         {access.customers && task.customerId && task.customerName && (
@@ -157,7 +162,7 @@ export function OpenTaskRow({ task, context, dated }: Readonly<{ task: Task; con
         task={task}
         context={context}
         actions={[
-          ["move", "WorkMove", access.edit],
+          ["move", "WorkMove", access.edit && said.timeZone !== null],
           ["edit", "WorkEdit", access.edit],
           ["drop", "WorkDrop", access.edit],
           ["history", "WorkHistory", true],

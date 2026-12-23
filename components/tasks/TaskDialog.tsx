@@ -9,6 +9,7 @@ import { ChoiceField, FindField, NoteField, SelectField, TextField, WhenFields }
 import { WorkDialog } from "./WorkDialog";
 import { instantOf, nextHour, type Task } from "./taskDays";
 import { taskSchema } from "./task.schema";
+import { whenProblem } from "./taskWords";
 import type { NewTask, TaskAccess, TaskEdit } from "./useTaskQueue";
 
 type OrgId = Id<"organizations">;
@@ -89,7 +90,8 @@ export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, o
   orgId: OrgId;
   task?: Task;
   me: Id<"users">;
-  timeZone: string;
+  /** Null only for an edit, which has no day or time in it. */
+  timeZone: string | null;
   access: TaskAccess;
   onAdd: (task: NewTask) => Promise<boolean>;
   onEdit: (task: Task, edit: TaskEdit) => Promise<boolean>;
@@ -100,7 +102,7 @@ export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, o
   const [note, setNote] = useState(task?.description ?? "");
   const [who, setWho] = useState<string>(task?.assignedTo ?? me);
   const [urgent, setUrgent] = useState<"yes" | "no">(task?.priority === "HIGH" ? "yes" : "no");
-  const [when, setWhen] = useState(() => nextHour(Date.now(), timeZone));
+  const [when, setWhen] = useState(() => (timeZone ? nextHour(Date.now(), timeZone) : { date: "", time: "" }));
   const [customer, setCustomer] = useState<Linked<"customers">>(
     task?.customerId && task.customerName ? { id: task.customerId, name: task.customerName } : null,
   );
@@ -118,7 +120,7 @@ export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, o
   }
 
   async function submit(people: readonly Person[]) {
-    const dueDate = task ? task.dueDate : instantOf(when, timeZone);
+    const dueDate = task ? task.dueDate : timeZone ? instantOf(when, timeZone) : null;
     const checked = taskSchema.safeParse({
       title: title.trim(),
       assignedTo: people.some(({ id }) => id === who) ? who : "",
@@ -138,16 +140,18 @@ export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, o
         customerId: customer?.id,
         vehicleId: car?.id,
       });
-    const wasUrgent = task.priority === "HIGH";
-    return onEdit(task, {
-      title: title.trim(),
-      description: note.trim(),
-      assignedTo,
+    // Only what differs from what the dialog opened with: a colleague may have changed the rest meanwhile.
+    const wasUrgent = task.priority === "HIGH" ? "yes" : "no";
+    const changed: TaskEdit = {
+      title: title === task.title ? undefined : title.trim(),
+      description: note === (task.description ?? "") ? undefined : note.trim(),
+      assignedTo: assignedTo === task.assignedTo ? undefined : assignedTo,
       // The server cannot clear a priority, so a task that is no longer urgent becomes a normal one.
-      priority: urgent === "yes" ? "HIGH" : wasUrgent ? "MEDIUM" : undefined,
+      priority: urgent === wasUrgent ? undefined : urgent === "yes" ? "HIGH" : "MEDIUM",
       customerId: linkChange(task.customerId, task.customerName, customer?.id),
       vehicleId: linkChange(task.vehicleId, task.vehicleName, car?.id),
-    });
+    };
+    return Object.values(changed).every((value) => value === undefined) || onEdit(task, changed);
   }
 
   const form = (people: readonly Person[], peopleFailed = false) => (
@@ -186,7 +190,7 @@ export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, o
         <WhenFields
           value={when}
           onChange={setWhen}
-          error={missing.includes("dueDate") ? t("WorkNeedWhen") : undefined}
+          error={missing.includes("dueDate") ? whenProblem({ t }, when) : undefined}
         />
       )}
       {access.customers && (

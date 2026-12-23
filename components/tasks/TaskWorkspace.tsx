@@ -17,7 +17,6 @@ import { FinishedTaskRow,OpenTaskRow, TaskGroups, type RowContext } from "./Task
 import { groupTasks, type DueSummary, type Task } from "./taskDays";
 import { dayText, headline, tasksText, type Said, type Scope } from "./taskWords";
 import { useDueSummary, useFinishedTasks } from "./useTaskReads";
-import { LIST_HEADING_ID } from "./WorkDialog";
 
 const PAGE_SIZE = 100;
 const quietLink =
@@ -30,8 +29,8 @@ export type BoardProps = Readonly<{
   scope: Scope;
   onScope: (scope: Scope) => void;
   context: Omit<RowContext, "named" | "said">;
-  /** The words and the dealership's clock, once the server has said where its day starts. */
-  say: (dayStart?: number) => Said;
+  /** The words and the dealership's clock, once the server has said which one it is and when today started there. */
+  say: (timeZone: string | null, dayStart?: number) => Said;
   /** The open dialog, on the same clock as the page it was opened from. */
   dialogs: (said: Said) => ReactNode;
 }>;
@@ -54,7 +53,7 @@ function ScopeSwitch({ scope, onScope, t }: Pick<BoardProps, "scope" | "onScope"
   );
 }
 
-export function BoardSkeleton({ label }: Readonly<{ label: string }>) {
+function BoardSkeleton({ label }: Readonly<{ label: string }>) {
   return (
     <div className="space-y-7">
       <p role="status" className="sr-only">
@@ -82,8 +81,8 @@ export function BoardSkeleton({ label }: Readonly<{ label: string }>) {
 }
 
 /** Today and the six days after it. A phone keeps the rest of the week closed under one line. */
-function Week({ days, said }: { days: DueSummary["days"]; said: Said }) {
-  const { t, locale, timeZone } = said;
+function Week({ due: { days, timeZone }, said }: { due: DueSummary; said: Said }) {
+  const { t, locale } = said;
   const name = (start: number, index: number) => (index === 0 ? t("WorkToday") : weekday(locale, start, timeZone));
   const what = (day: DueSummary["days"][number]) => (day.count === 0 ? t("WorkFree") : tasksText(said, "WorkTasks", day));
   const ahead = days.slice(1).reduce(
@@ -131,16 +130,17 @@ function Week({ days, said }: { days: DueSummary["days"]; said: Said }) {
 }
 
 /** What is needed now, whose turn it is, and the one task to start with. */
-function Status({ due, first, scope, onScope, context }: {
+function Status({ due, first, allRead, scope, onScope, context }: {
   due: DueSummary;
   first: Task | undefined;
+  allRead: boolean;
   scope: Scope;
   onScope: (scope: Scope) => void;
   context: RowContext;
 }) {
   const { said, access, open, orgId } = context;
   const { t } = said;
-  const { turn, calm, sentence, values } = headline(said, scope, due, first);
+  const { turn, calm, none, sentence, values } = headline(said, scope, due, first, allRead);
   const facts = first && [first.customerName, first.vehicleName, first.description].filter(Boolean);
   return (
     <StatusPanel id="work-status" turn={turn} calm={calm} sentence={sentence} values={values}>
@@ -176,8 +176,8 @@ function Status({ due, first, scope, onScope, context }: {
           </div>
         </div>
       )}
-      {first ? (
-        <Week days={due.days} said={said} />
+      {!none ? (
+        <Week due={due} said={said} />
       ) : (
         <>
           {access.create && <p className="text-muted-foreground">{t("WorkNoneNote")}</p>}
@@ -205,7 +205,10 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
 }) {
   const { said } = context;
   const { t } = said;
-  const [only, setOnly] = useState<Only>("all");
+  const lateEnd = due?.days[0].start;
+  const [chosen, setOnly] = useState<Only>("all");
+  // Without today's start nothing says what is late, so that choice waits until it is there again.
+  const only = chosen === "late" && lateEnd === undefined ? "all" : chosen;
   const [person, setPerson] = useState("");
   const { search, setSearch, rows: matching = [], isAutoLoading } = useTableControls<Task>({
     data: rows,
@@ -220,8 +223,7 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
     pagination: { status, loadMore, batchSize: PAGE_SIZE, exhaustWhen: only !== "all" || person !== "" },
   });
   const people = [...new Map(rows.map((task) => [task.assignedTo as string, task.assigneeName] as const))];
-  const lateEnd = due?.days[0].start;
-  const shown = matching.filter(
+  const shown =matching.filter(
     (task) =>
       (person === "" || task.assignedTo === person) &&
       (only !== "urgent" || task.priority === "HIGH") &&
@@ -236,8 +238,8 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
     setPerson("");
   }
   return (
-    <section aria-labelledby={LIST_HEADING_ID}>
-      <h2 id={LIST_HEADING_ID} tabIndex={-1} className="sr-only">
+    <section aria-labelledby="work-list">
+      <h2 id="work-list" className="sr-only">
         {t("WorkAllOpen")}
       </h2>
       <div className="flex flex-wrap items-center gap-2.5">
@@ -272,7 +274,7 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
           />
         )}
         <div className="ms-auto">
-          {shown.length > 0 && (
+          {shown.length > 0 && said.timeZone && (
             <PrintTasks tasks={shown} heading={t("Tasks")} partial={status !== "Exhausted"} said={said} />
           )}
         </div>
@@ -311,15 +313,16 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
 /** Open tasks: what is needed now, then every one of them by day. */
 export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dialogs }: BoardProps) {
   const assignedTo = scope === "mine" ? me : undefined;
-  const due = useDueSummary({ orgId, assignedTo });
+  const { read: due, timeZone } = useDueSummary({ orgId, assignedTo });
   const { results, status, loadMore } = usePaginatedQuery(
     api.tasks.list,
     { orgId, assignedTo, status: "PENDING", byDue: true },
     { initialNumItems: PAGE_SIZE },
   );
   const known = due.state === "ready" ? due.data : null;
-  const said = say(known?.days[0].start);
+  const said = say(timeZone, known?.days[0].start);
   const { t } = said;
+  const allRead = status === "Exhausted";
   const context: RowContext = { ...given, said, named: scope === "team" };
   const loading = status === "LoadingFirstPage" || due.state === "loading";
   const first = results[0];
@@ -330,7 +333,8 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dial
         title={t("Tasks")}
         note={t(scope === "mine" ? "WorkIntroMine" : "WorkIntroTeam")}
         action={
-          given.access.create && (
+          given.access.create &&
+          timeZone && (
             <button
               type="button"
               aria-haspopup="dialog"
@@ -348,17 +352,23 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dial
         <BoardSkeleton label={t("WorkLoading")} />
       ) : (
         <>
-          {known ? (
-            <Status due={known} first={first} scope={scope} onScope={onScope} context={context} />
-          ) : (
+          {known && (
+            <Status due={known} first={first} allRead={allRead} scope={scope} onScope={onScope} context={context} />
+          )}
+          {due.state === "refreshing" && (
+            <StatusPanel id="work-status" sentence={t("WorkHeadRefreshing")}>
+              {first && <p className="text-muted-foreground">{t("WorkUnknownNote")}</p>}
+            </StatusPanel>
+          )}
+          {due.state === "failed" && (
             <StatusPanel id="work-status" turn={t("WorkTurnUnknown")} sentence={t("WorkHeadUnknown")}>
               {first && <p className="text-muted-foreground">{t("WorkUnknownNote")}</p>}
-              <button type="button" onClick={due.state === "failed" ? due.retry : undefined} className={cn(outlineButton, "mt-4")}>
+              <button type="button" onClick={due.retry} className={cn(outlineButton, "mt-4")}>
                 {t("WorkRetry")}
               </button>
             </StatusPanel>
           )}
-          {first && (
+          {(first || !allRead) && (
             <OpenList
               key={scope}
               rows={results}
@@ -383,9 +393,9 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dial
 
 /** Tasks finished or dropped lately, each with its day, and the way to put one back. */
 export function FinishedTasks({ orgId, me, scope, onScope, context: given, say, dialogs }: BoardProps) {
-  const said = say();
+  const { read, timeZone } = useFinishedTasks({ orgId, assignedTo: scope === "mine" ? me : undefined });
+  const said = say(timeZone);
   const { t } = said;
-  const read = useFinishedTasks({ orgId, assignedTo: scope === "mine" ? me : undefined }, said.timeZone);
   const context: RowContext = { ...given, said, named: scope === "team" };
   return (
     <PageFrame className="space-y-6">
@@ -399,8 +409,8 @@ export function FinishedTasks({ orgId, me, scope, onScope, context: given, say, 
       {read.state === "loading" && <BoardSkeleton label={t("WorkLoading")} />}
       {read.state === "failed" && <LoadFailure said={said} onRetry={read.retry} />}
       {read.state === "ready" && (
-        <section aria-labelledby={LIST_HEADING_ID}>
-          <h2 id={LIST_HEADING_ID} tabIndex={-1} className="sr-only">
+        <section aria-labelledby="work-finished">
+          <h2 id="work-finished" className="sr-only">
             {t("WorkFinishedTitle")}
           </h2>
           {read.data.rows.length === 0 ? (
