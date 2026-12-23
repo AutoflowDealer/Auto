@@ -84,7 +84,8 @@ export async function collectFailures({ repo, runId, attempt, getJson, getText }
     if (files.length === 0) unattributed.push(`${job.name} (${job.conclusion})`);
     for (const file of files) failing.add(file);
   }
-  return { sliceCount: slices.length, failedSlices: failedSlices.length, failing: [...failing].sort(compareCodeUnits), unattributed, ...(stopped > 0 && { stopped }) };
+  // sliceCount and failedSlices cover only the slices that reached their tests.
+  return { sliceCount: slices.length - stopped, failedSlices: failedSlices.length - stopped, stopped, failing: [...failing].sort(compareCodeUnits), unattributed };
 }
 
 /** @param {string} requestPath @param {Record<string, string | undefined>} env */
@@ -136,14 +137,14 @@ async function check(args, env, cwd, io, summary) {
   }
   const getJson = io.getJson ?? (async (p) => (await githubGet(p, env, "application/vnd.github+json")).json());
   const getText = io.getText ?? (async (p) => (await githubGet(p, env, "application/vnd.github+json")).text());
-  const { sliceCount, failedSlices, failing, unattributed, stopped = 0 } = await collectFailures({
+  const { sliceCount, failedSlices, stopped, failing, unattributed } = await collectFailures({
     repo: env.GITHUB_REPOSITORY ?? "",
     runId: env.GITHUB_RUN_ID ?? "",
     attempt: env.GITHUB_RUN_ATTEMPT ?? "1",
     getJson,
     getText,
   });
-  if (sliceCount === 0) {
+  if (sliceCount + stopped === 0) {
     // A re-run of only some jobs, or an attempt without slice jobs: nothing was observed, so nothing can be said.
     summary("## Affected shadow check\n\nNo data: this run attempt has no unit-and-integration slice jobs to read. Zero misses is NOT claimed.");
     console.log("::warning title=Shadow check::no data: no slice jobs in this run attempt");
@@ -153,10 +154,10 @@ async function check(args, env, cwd, io, summary) {
   const lines = [
     "## Affected shadow check",
     "",
-    `The affected selection would have run ${affected.selected.length} of ${affected.total} test files. The full suite ran ${sliceCount - stopped} slices, ${failedSlices - stopped} failed.`,
+    `The affected selection would have run ${affected.selected.length} of ${affected.total} test files. The full suite ran ${sliceCount} slices, ${failedSlices} failed.`,
     `Failing test files: ${failing.length} (${covered.length} inside the selection, ${misses.length} outside).`,
   ];
-  const incomplete = `${stopped} of ${sliceCount} slices stopped before their tests because lint or type-check had failed. Do not count this run as a shadow comparison.`;
+  const incomplete = `${stopped} of ${sliceCount + stopped} slices stopped before their tests because lint or type-check had failed. Do not count this run as a shadow comparison.`;
   if (stopped > 0) lines.push("", `**Incomplete comparison.** ${incomplete}`);
   if (unattributed.length > 0) lines.push("", `Could not read failing files from: ${unattributed.join(", ")}. A failure there is not attributed.`);
   if (misses.length > 0) lines.push("", "**SELECTION MISS.** These failed in the full run and the affected selection would not have run them:", ...misses.map((f) => `- \`${f}\``));

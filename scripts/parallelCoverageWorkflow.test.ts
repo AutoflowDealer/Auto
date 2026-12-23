@@ -10,6 +10,7 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { SLICE_COUNT } from "./ci/queueTestsRun.mjs";
+import { STOP_STEP } from "./ci/stopAfterFailedCheck.mjs";
 
 type Step = {
   name?: string;
@@ -342,14 +343,12 @@ describe("shorter PR checks (SCRUM-1025)", () => {
 });
 
 describe("a pull request's slices stop after a failed lint or type-check (ADR 2026-12-23)", () => {
-  const STOP = "Stop if lint or type-check already failed";
-
   test("the step sits after checkout and before any install, and asks only on a pull request", () => {
     const names = slices.steps.map((candidate) => candidate.name ?? candidate.uses?.split("@")[0]);
-    expect(names.slice(0, 4)).toEqual(["Require a successful plan", "actions/checkout", STOP, "pnpm/action-setup"]);
+    expect(names.slice(0, 4)).toEqual(["Require a successful plan", "actions/checkout", STOP_STEP, "pnpm/action-setup"]);
     // Exact: a merge group and a push to main must run every test.
-    expect(step(slices, STOP)).toEqual({
-      name: STOP,
+    expect(step(slices, STOP_STEP)).toEqual({
+      name: STOP_STEP,
       if: "github.event_name == 'pull_request' && env.PLAN_MODE != 'docs-only'",
       run: "node scripts/ci/stopAfterFailedCheck.mjs",
       env: { GH_TOKEN: "${{ github.token }}" },

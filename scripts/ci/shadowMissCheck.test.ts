@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { collectFailures, compareFailures, main, parseFailingTestFiles } from "./shadowMissCheck.mjs";
+import { STOP_STEP } from "./stopAfterFailedCheck.mjs";
 
 const ESC = String.fromCharCode(27);
 
@@ -56,7 +57,7 @@ describe("collectFailures", () => {
       attempt: "1",
       ...api([slice(1, "success"), slice(2, "failure"), { id: 99, name: "lint", conclusion: "failure" }, slice(3, "skipped")], { 2: " FAIL  convex/x.test.ts > t", 99: " FAIL  lint/never.test.ts > t" }),
     });
-    expect(result).toEqual({ sliceCount: 3, failedSlices: 1, failing: ["convex/x.test.ts"], unattributed: [] });
+    expect(result).toEqual({ sliceCount: 3, failedSlices: 1, stopped: 0, failing: ["convex/x.test.ts"], unattributed: [] });
   });
 
   test("a cancelled slice and a failed slice whose log names no test are unattributed, never invented", async () => {
@@ -157,7 +158,7 @@ describe("main", () => {
     expect(result.out).toContain("::warning title=Shadow check::unit-and-integration slice 1/12 (failure)");
   });
 
-  const stopped = (n: number) => ({ ...slice(n, "failure"), steps: [{ name: "Stop if lint or type-check already failed", conclusion: "failure" }] });
+  const stopped = (n: number) => ({ ...slice(n, "failure"), steps: [{ name: STOP_STEP, conclusion: "failure" }] });
 
   test("slices that stopped before their tests are neither a miss nor a complete comparison", async () => {
     const result = await run(selected, [stopped(1), stopped(2)], { 1: " FAIL  convex/b.test.ts > t" });

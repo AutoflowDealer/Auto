@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
-import { decideStop, STOP_STEP } from "./stopAfterFailedCheck.mjs";
+import { decideStop } from "./stopAfterFailedCheck.mjs";
 
 type Job = { name: string; status: string; conclusion: string | null };
 const job = (name: string, conclusion: string | null = "success", status = "completed"): Job => ({ name, status, conclusion });
@@ -109,9 +109,5 @@ describe("the CLI", () => {
     const result = cli(listed([job("lint", "failure")]), { GITHUB_EVENT_NAME: event });
     expect(result.status).toBe(0);
     expect(result.urls).toEqual([]);
-  });
-
-  test("the workflow step carries the name the shadow check looks for", () => {
-    expect(STOP_STEP).toBe("Stop if lint or type-check already failed");
   });
 });
