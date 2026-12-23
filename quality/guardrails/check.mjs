@@ -506,8 +506,11 @@ async function main() {
   const base = argValue(args, "--base");
   if (args.includes("--write-baseline")) {
     // The same commit the check reads, so a branch behind the target writes a baseline it accepts.
-    const { commit: baseCommit } = resolveTrustedBase(cwd, process.env, base);
-    const baseline = await writeBaseline(cwd, argValue(args, "--source") ?? "HEAD", baseCommit);
+    const baseline = await writeBaseline(
+      cwd,
+      argValue(args, "--source") ?? "HEAD",
+      resolveTrustedBase(cwd, process.env, base).commit,
+    );
     console.log(
       `wrote ${BASELINE_PATH}: ${Object.keys(baseline.sizeCeilings).length} size ceilings, ` +
         `${baseline.importGrandfather.length} grandfathered imports @ ${baseline.sourceCommit}`,
