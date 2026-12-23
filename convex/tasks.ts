@@ -189,6 +189,29 @@ export const dueSummary = query({
 
 const FINISHED_LIMIT = 100;
 
+/**
+ * The newest `limit` rows of two ranges that are each newest first: by `closedAt`, then creation.
+ * Holds one row ahead per range, so the two are not each read up to the limit.
+ */
+async function newestClosed(one: AsyncIterable<Doc<"tasks">>, other: AsyncIterable<Doc<"tasks">>, limit: number) {
+  const left = one[Symbol.asyncIterator]();
+  const right = other[Symbol.asyncIterator]();
+  let a = await left.next();
+  let b = await right.next();
+  const rows: Doc<"tasks">[] = [];
+  for (;;) {
+    const ahead = a.done ? -1 : b.done ? 1
+      : (a.value.closedAt ?? 0) - (b.value.closedAt ?? 0) || a.value._creationTime - b.value._creationTime;
+    const newer = ahead > 0 ? a : b;
+    if (newer.done || rows.push(newer.value) === limit) break;
+    if (ahead > 0) a = await left.next();
+    else b = await right.next();
+  }
+  await left.return?.();
+  await right.return?.();
+  return rows;
+}
+
 /** Tasks completed or cancelled in the last seven days of the dealership's calendar, newest first. */
 export const finished = query({
   args: {
@@ -218,12 +241,9 @@ export const finished = query({
           : ctx.db.query("tasks").withIndex("by_org_deleted_closedAt", (q) =>
               q.eq("orgId", orgId).eq("isDeleted", isDeleted).gte("closedAt", since).lt("closedAt", before)
             );
-        return range.order("desc").take(FINISHED_LIMIT + 1);
+        return range.order("desc");
       };
-      const [unmarked, restored] = await Promise.all([closed(undefined), closed(false)]);
-      const live = [...unmarked, ...restored].sort(
-        (a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0) || b._creationTime - a._creationTime
-      );
+      const live = await newestClosed(closed(undefined), closed(false), FINISHED_LIMIT + 1);
 
       return {
         rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT), true),

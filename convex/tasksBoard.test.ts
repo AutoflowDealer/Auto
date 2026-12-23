@@ -298,6 +298,20 @@ describe("finished tasks", () => {
     expect(done.rows[0]).toMatchObject({ customerName: null, vehicleName: null, canOpenLead: false });
   });
 
+  test("merges unmarked and restored closures by time and keeps the newest 100", async () => {
+    const s = await seed();
+    const made: { id: string; at: number }[] = [];
+    const close = async (at: number, isDeleted?: false) => {
+      made.push({ id: await s.add({ status: "COMPLETED", closedAt: at, isDeleted }), at });
+    };
+    for (let i = 0; i < 100; i++) await close(TODAY + 2 * i);
+    for (const i of [0, 30, 60, 90, 99]) await close(TODAY + 2 * i + 1, false); // one before, four among the newest
+    const done = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
+    const newest = made.sort((a, b) => b.at - a.at).slice(0, 100);
+    expect(done.rows.map((task) => task._id)).toEqual(newest.map((task) => task.id));
+    expect(done.capped).toBe(true);
+  });
+
   test("a newer deleted closure does not push out a live one or count as more", async () => {
     const s = await seed();
     await s.add({ status: "COMPLETED", closedAt: TODAY }, 100);
