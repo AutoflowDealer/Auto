@@ -48,6 +48,7 @@ type Job = {
   env?: Record<string, unknown>;
   outputs?: Record<string, unknown>;
   permissions?: Record<string, unknown>;
+  needs?: string | string[];
   steps?: Step[];
   "timeout-minutes"?: number | string;
 };
@@ -516,10 +517,16 @@ describe("Convex credential boundary across every workflow (SCRUM-350)", () => {
       return Math.max(Number(match[1]), Number(match[2]), Number(match[3]));
     };
     const swarm = jobs("browser-attack-swarm.yml");
-    const producerMinutes = time(jobs("playwright.yml").playwright) + time(swarm["e2e-gate-begin"]) + time(swarm.prepare) +
-      Math.max(time(swarm["candidate-build"]), time(swarm["candidate-source"])) + time(swarm["trusted-e2e"]) +
+    const candidate = Math.max(time(swarm["candidate-build"]), time(swarm["candidate-source"]));
+    const gated = candidate + time(swarm["trusted-e2e"]) +
       Math.max(time(swarm["role-proof"]), time(swarm["attack-worker"]) + time(swarm["opening-proof"]) + time(swarm.verdict),
         time(swarm["e2e-gate-finish"]));
+    // The screen verification waits for the candidate and its own plan, not for trusted-e2e.
+    expect([swarm["verify-plan"].needs, swarm["verify-screens"].needs]).toEqual(
+      [["prepare"], ["prepare", "candidate-build", "candidate-source", "verify-plan"]]);
+    const screens = Math.max(candidate, time(swarm["verify-plan"])) + time(swarm["verify-screens"]);
+    const producerMinutes = time(jobs("playwright.yml").playwright) + time(swarm["e2e-gate-begin"]) + time(swarm.prepare) +
+      Math.max(gated, screens);
     const verifier = jobs("scenario-runner.yml")["verify-browser-replays"];
     expect(HOSTED_REPLAY_WAIT_MINUTES).toBeGreaterThanOrEqual(producerMinutes + 10);
     expect(time(verifier)).toBeGreaterThanOrEqual(HOSTED_REPLAY_WAIT_MINUTES + 15);
@@ -703,6 +710,8 @@ describe("Convex credential boundary across every workflow (SCRUM-350)", () => {
       "browser-attack-swarm.yml :: opening-proof",
       "browser-attack-swarm.yml :: role-proof",
       "browser-attack-swarm.yml :: trusted-e2e",
+      // SCRUM-1151 step 3: the advisory screen verification.
+      "browser-attack-swarm.yml :: verify-screens",
       // SCRUM-892 c24441: one local form for the pull request and the release.
       "trusted-accounting-rehearsal.yml :: rehearsal",
     ]);
