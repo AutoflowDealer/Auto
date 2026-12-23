@@ -33,9 +33,11 @@ export const isReportAllowed = (configName, tier) => tier === undefined ||
 
 /**
  * A role record passes only when every role's own report passes it; other records never read those reports.
+ * @template {{ id: string, code: string }} V
  * @param {{ impl?: { file?: string } }[]} records
  * @param {{ configName: string, report: object }[]} sources
- * @param {(records: object[], reports: object[]) => { id: string, code: string }[]} judge verdicts in record order
+ * @param {(records: object[], reports: object[]) => V[]} judge verdicts in record order
+ * @returns {V[]}
  */
 export function judgeByRole(records, sources, judge) {
   const judgeFrom = (subset, chosen) => judge(subset, chosen.map(source => source.report));
@@ -46,5 +48,5 @@ export function judgeByRole(records, sources, judge) {
     byRole.map(verdicts => verdicts[index]).find(verdict => verdict.code !== "PASS") ?? byRole[0][index]);
   const otherVerdicts = judgeFrom(records.filter(record => !isRole(record)),
     sources.filter(source => !ROLE_AUDIT_REPORT_LABELS.includes(source.configName)));
-  return records.map(record => (isRole(record) ? roleVerdicts : otherVerdicts).shift());
+  return records.map(record => /** @type {V} */ ((isRole(record) ? roleVerdicts : otherVerdicts).shift()));
 }
