@@ -105,15 +105,14 @@ describe("a record attached to a team message", () => {
     expect(message).not.toHaveProperty("record");
   });
 
-  test("is left off for someone who has since left the organization, who keeps reading as before", async () => {
+  // Only a current member opens a conversation (ADR 2026-12-23-scrum1238-conversation-membership).
+  test("is not read at all by someone who has since left the organization", async () => {
     const s = await setup();
     await s.asAlice.mutation(api.directMessages.sendMessage, {
       conversationId: s.conversationId, body: "see", record: { kind: "vehicle", id: s.vehicleId },
     });
     await s.t.run((ctx) => ctx.db.delete(s.bob.membershipId));
-    const [message] = await s.messages(s.asBob);
-    expect(message.body).toBe("see");
-    expect(message).not.toHaveProperty("record");
+    await expect(s.messages(s.asBob)).rejects.toThrow(/not a member of this organization/);
   });
 
   test.each([

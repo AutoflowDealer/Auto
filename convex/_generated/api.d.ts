@@ -423,6 +423,7 @@ import type * as utils_commitments_messages from "../utils/commitments/messages.
 import type * as utils_commitments_ownership from "../utils/commitments/ownership.js";
 import type * as utils_commitments_restoration from "../utils/commitments/restoration.js";
 import type * as utils_configChoiceLimits from "../utils/configChoiceLimits.js";
+import type * as utils_conversationAccess from "../utils/conversationAccess.js";
 import type * as utils_correctionChart from "../utils/correctionChart.js";
 import type * as utils_costBearer from "../utils/costBearer.js";
 import type * as utils_creationEconomics from "../utils/creationEconomics.js";
@@ -1220,6 +1221,7 @@ declare const fullApi: ApiFromModules<{
   "utils/commitments/ownership": typeof utils_commitments_ownership;
   "utils/commitments/restoration": typeof utils_commitments_restoration;
   "utils/configChoiceLimits": typeof utils_configChoiceLimits;
+  "utils/conversationAccess": typeof utils_conversationAccess;
   "utils/correctionChart": typeof utils_correctionChart;
   "utils/costBearer": typeof utils_costBearer;
   "utils/creationEconomics": typeof utils_creationEconomics;
