@@ -8,8 +8,8 @@ const SALE = "sale1" as Id<"sales">;
 type Quote = Parameters<typeof quoteState>[0];
 type Links = Parameters<typeof quoteState>[1];
 
-const financed: Quote = { status: "DRAFT", mode: "CONFIGURED_FINANCE_COMPANY", createdAt: 5 };
-const cash: Quote = { status: "DRAFT", mode: "CASH", createdAt: 5 };
+const financed: Quote = { status: "DRAFT", mode: "CONFIGURED_FINANCE_COMPANY" };
+const cash: Quote = { status: "DRAFT", mode: "CASH" };
 const none: Links = { applications: [], sales: [] };
 const app = (fields: Partial<Links["applications"][number]> = {}) => ({ _id: APP, status: "PENDING_DOCS" as const, ...fields });
 const deadCash = app({ status: "CANCELLED", quoteModeAtSubmission: "CASH" });
@@ -27,9 +27,9 @@ describe("the step of an open quote", () => {
     expect(quoteState({ ...financed, status: "ACCEPTED" }, none)).toMatchObject({ step: "START_APPLICATION", waitingOn: "US" });
     expect(quoteState({ ...cash, status: "ACCEPTED" }, none)).toMatchObject({ step: "MAKE_DEAL", waitingOn: "US" });
     // An old quote with no mode and no company is a cash one; with a company it is financed.
-    expect(quoteState({ status: "ACCEPTED", createdAt: 5 }, none)).toMatchObject({ step: "MAKE_DEAL" });
+    expect(quoteState({ status: "ACCEPTED" }, none)).toMatchObject({ step: "MAKE_DEAL" });
     const companyId = "c1" as Id<"financeCompanies">;
-    expect(quoteState({ status: "ACCEPTED", companyId, createdAt: 5 }, none)).toMatchObject({ step: "START_APPLICATION" });
+    expect(quoteState({ status: "ACCEPTED", companyId }, none)).toMatchObject({ step: "START_APPLICATION" });
   });
 
   test("a deposit waiting to be confirmed puts it with the accountant, since it was asked", () => {
@@ -52,12 +52,22 @@ describe("the step of an open quote", () => {
 describe("a car that is gone, and a cancelled application", () => {
   const gone = { ...none, carsLive: false };
 
-  test("a draft or accepted quote for a car that is gone can only be closed", () => {
-    for (const quote of [financed, cash, { ...financed, status: "ACCEPTED" as const }, { ...cash, status: "ACCEPTED" as const }]) {
-      expect(quoteState(quote, gone)).toEqual({ state: "OPEN", step: "CLOSE", waitingOn: "US" });
+  test.each(["DRAFT", "SHARED", "ACCEPTED"] as const)("a %s quote for a car that is gone can only be closed", (status) => {
+    for (const quote of [financed, cash]) {
+      expect(quoteState({ ...quote, status }, gone)).toEqual({ state: "OPEN", step: "CLOSE", waitingOn: "US" });
     }
-    expect(quoteState({ ...cash, status: "SHARED" }, gone)).toMatchObject({ step: "CUSTOMER_ANSWER" });
-    expect(quoteState(cash, { ...gone, depositRequestedAt: 9 })).toMatchObject({ step: "CONFIRM_DEPOSIT" });
+  });
+
+  test("a waiting deposit request comes before a car that is gone and a retired mode", () => {
+    for (const quote of [cash, { ...cash, mode: "LEASE" as const }]) {
+      expect(quoteState(quote, { ...gone, depositRequestedAt: 9 })).toMatchObject({ step: "CONFIRM_DEPOSIT" });
+    }
+  });
+
+  test("an accepted cash quote that no cash deal can be opened for is sold directly", () => {
+    const refused = { ...none, cashDealRefused: true };
+    expect(quoteState({ ...cash, status: "ACCEPTED" }, refused)).toMatchObject({ step: "DIRECT_SALE" });
+    expect(quoteState({ ...financed, status: "ACCEPTED" }, refused)).toMatchObject({ step: "START_APPLICATION" });
   });
 
   test("an accepted cash quote with a cancelled cash application can only be sold directly", () => {

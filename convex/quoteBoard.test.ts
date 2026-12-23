@@ -8,11 +8,11 @@ const ALL = ["view:customers", "view:sales", "view:vehicles"];
 
 async function seed() {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"), { transactionLimits: true });
-  async function member(subject: string, permissions: string[], existing?: Id<"organizations">) {
+  async function member(subject: string, permissions: string[], existing?: Id<"organizations">, role: Partial<Doc<"roles">> = {}) {
     return await t.run(async (ctx) => {
       const orgId = existing ?? (await ctx.db.insert("organizations", { name: subject, createdAt: 1 }));
       const userId = await ctx.db.insert("users", { clerkId: subject, email: `${subject}@example.com`, name: subject });
-      const roleId = await ctx.db.insert("roles", { orgId, name: subject, permissions });
+      const roleId = await ctx.db.insert("roles", { orgId, name: subject, permissions, ...role });
       await ctx.db.insert("memberships", { orgId, userId, roleId });
       return { orgId, userId };
     });
@@ -39,11 +39,11 @@ async function seed() {
         orgId: a.orgId, quoteId, customerId, vehicleId, salespersonId: a.userId, status, createdAt: 1, updatedAt: 1,
       })
     );
-  const depositRequest = (quoteId: Id<"quotes">) =>
+  const depositRequest = (quoteId: Id<"quotes">, fields: Partial<Doc<"depositRequests">> = {}) =>
     t.run((ctx) =>
       ctx.db.insert("depositRequests", {
         orgId: a.orgId, quoteId, customerId, vehicleId, amount: 300, amountMinor: 300_000, currency: "JOD",
-        status: "PENDING", requestedBy: a.userId, requestedAt: 9, idempotencyKey: `k-${quoteId}`,
+        status: "PENDING", requestedBy: a.userId, requestedAt: 9, idempotencyKey: `k-${quoteId}`, ...fields,
       })
     );
   const sale = (quoteId: Id<"quotes">, fields: Partial<Doc<"sales">> = {}) =>
@@ -164,21 +164,76 @@ describe("the open quotes board", () => {
     expect((await s.open()).rows[0]).toMatchObject({ vehicle: "2019 Kia Sorento", moreVehicles: 1 });
   });
 
-  test("a draft or accepted quote with a car that is gone can only be closed", async () => {
+  test.each(["DRAFT", "SHARED", "ACCEPTED"] as const)("a %s quote with a deleted car can only be closed", async (status) => {
     const s = await seed();
     const gone = await s.car({ isDeleted: true });
-    const second = { vehicleItems: [{ vehicleId: s.vehicleId, unitPrice: 1 }, { vehicleId: gone, unitPrice: 1 }] };
-    const draft = await s.quote({ vehicleId: gone });
-    const fleet = await s.quote(second);
-    const accepted = await s.quote({ vehicleId: gone, status: "ACCEPTED" });
-    const sent = await s.quote({ vehicleId: gone, status: "SHARED" });
-    const live = await s.quote();
+    const only = await s.quote({ vehicleId: gone, status });
+    const second = await s.quote({
+      status, vehicleItems: [{ vehicleId: s.vehicleId, unitPrice: 1 }, { vehicleId: gone, unitPrice: 1 }],
+    });
     const rows = (await s.open()).rows;
-    expect(rows.map((row) => [row.quoteId, row.step])).toEqual([
-      [live, "SEND"], [sent, "CUSTOMER_ANSWER"], [accepted, "CLOSE"], [fleet, "CLOSE"], [draft, "CLOSE"],
+    expect(rows).toMatchObject([
+      { quoteId: second, step: "CLOSE", waitingOn: "US" },
+      { quoteId: only, step: "CLOSE", waitingOn: "US" },
     ]);
-    // A quote can go back to draft, and that time is not stored.
     expect(rows[0]).not.toHaveProperty("since");
+  });
+
+  test.each(["SOLD", "ARCHIVED"] as const)("an accepted quote with a %s car can only be closed", async (status) => {
+    const s = await seed();
+    const id = await s.quote({ status: "ACCEPTED", vehicleId: await s.car({ status }) });
+    expect((await s.open()).rows).toMatchObject([{ quoteId: id, step: "CLOSE", waitingOn: "US" }]);
+  });
+
+  test.each([
+    { name: "two cars", lines: 2, car: {}, step: "DIRECT_SALE" },
+    { name: "a consigned car", lines: 1, car: { sourceType: "SOURCED" as const }, step: "DIRECT_SALE" },
+    { name: "one ordinary car", lines: 1, car: {}, step: "MAKE_DEAL" },
+  ])("an accepted cash quote with $name has the step $step", async ({ lines, car, step }) => {
+    const s = await seed();
+    const vehicleId = await s.car(car);
+    const vehicleItems = [{ vehicleId, unitPrice: 9000 }, { vehicleId: s.vehicleId, unitPrice: 16900 }].slice(0, lines);
+    await s.quote({ status: "ACCEPTED", vehicleId, vehicleItems });
+    expect((await s.open()).rows).toMatchObject([{ step, waitingOn: "US" }]);
+  });
+
+  test("a pending deposit request comes first, even on a retired deal mode", async () => {
+    const s = await seed();
+    const id = await s.quote({ status: "ACCEPTED", mode: "LEASE" });
+    await s.depositRequest(id);
+    expect((await s.open()).rows).toMatchObject([{ quoteId: id, step: "CONFIRM_DEPOSIT", since: 9 }]);
+  });
+
+  test("waits since the oldest pending deposit request", async () => {
+    const s = await seed();
+    const id = await s.quote({ status: "ACCEPTED" });
+    await s.depositRequest(id, { requestedAt: 86_400_000 });
+    await s.depositRequest(id, { requestedAt: 172_800_000 });
+    expect((await s.open()).rows).toMatchObject([{ quoteId: id, since: 86_400_000 }]);
+  });
+
+  test.each(["CONFIRMED", "REJECTED", "WITHDRAWN"] as const)("a %s deposit request waits on nobody", async (status) => {
+    const s = await seed();
+    await s.depositRequest(await s.quote({ status: "ACCEPTED" }), { status });
+    expect((await s.open()).rows).toMatchObject([{ step: "MAKE_DEAL" }]);
+  });
+
+  test("gives no name or id of a deleted customer", async () => {
+    const s = await seed();
+    await s.quote();
+    await s.quote({ status: "EXPIRED" });
+    await s.t.run((ctx) => ctx.db.patch(s.customerId, { isDeleted: true }));
+    for (const row of [(await s.open()).rows[0], (await s.older()).page[0]]) {
+      expect(row.customerName).toBeNull();
+      expect(row).not.toHaveProperty("customerId");
+    }
+  });
+
+  test("shows the car to the system owner without the vehicles permission", async () => {
+    const s = await seed();
+    await s.member("owner", ["view:customers", "view:sales"], s.a.orgId, { isSystemOwnerRole: true });
+    await s.quote();
+    expect((await s.open("owner")).rows).toMatchObject([{ vehicle: "2019 Kia Sorento", moreVehicles: 0 }]);
   });
 
   test("finds a quote's deposit request however many newer ones other quotes have", async () => {
@@ -241,10 +296,10 @@ describe("older quotes", () => {
   });
 
   /** Cancelled sales of about 900 KB each, so that three such quotes do not fit in one transaction. */
-  async function heavyQuotes(s: Awaited<ReturnType<typeof seed>>, count: number) {
+  async function heavyQuotes(s: Awaited<ReturnType<typeof seed>>, count: number, status: Doc<"quotes">["status"] = "EXPIRED") {
     const ids: Id<"quotes">[] = [];
     for (let i = 0; i < count; i++) {
-      const id = await s.quote({ status: "EXPIRED" });
+      const id = await s.quote({ status });
       for (let j = 0; j < 5; j++) await s.sale(id, { status: "CANCELLED", idempotencyKey: "x".repeat(900_000) });
       ids.unshift(id);
     }
@@ -261,6 +316,42 @@ describe("older quotes", () => {
     const one = await s.older("alice", 1);
     expect(one).toMatchObject({ complete: true, isDone: false });
     expect(one.page.map((row) => row.quoteId)).toEqual([ids[0]]);
+  });
+
+  test("open says it is incomplete when the read budget ends", async () => {
+    const s = await seed();
+    const ids = await heavyQuotes(s, 4, "DRAFT");
+    const board = await s.open();
+    expect(board.complete).toBe(false);
+    expect(board.rows.length).toBeLessThan(ids.length);
+  });
+
+  test("does not call a page complete when Convex says it may have been cut", async () => {
+    const s = await seed();
+    const ids: Id<"quotes">[] = [];
+    // Past the page's own byte limit, well inside the transaction's.
+    for (let i = 0; i < 6; i++) ids.unshift(await s.quote({ status: "EXPIRED", recipientName: "x".repeat(900_000) }));
+    expect(await s.older()).toMatchObject({ complete: false, isDone: false, continueCursor: null });
+    const seen: Id<"quotes">[] = [];
+    let cursor: string | null = null;
+    for (let calls = 0; calls < ids.length + 1; calls++) {
+      const result: Awaited<ReturnType<typeof s.older>> = await s.older("alice", 1, cursor);
+      expect(result.complete).toBe(true);
+      seen.push(...result.page.map((row) => row.quoteId));
+      cursor = result.continueCursor;
+      if (result.isDone) break;
+    }
+    expect(seen).toEqual(ids);
+  });
+
+  test("can be narrowed to the caller's own quotes", async () => {
+    const s = await seed();
+    const carol = await s.member("carol", ALL, s.a.orgId);
+    await s.quote({ status: "EXPIRED" });
+    const hers = await s.quote({ status: "EXPIRED", createdBy: carol.userId });
+    const paginationOpts = { numItems: 20, cursor: null };
+    const own = await s.as("carol").query(api.quoteBoard.older, { orgId: s.a.orgId, mine: true, paginationOpts });
+    expect(own.page.map((row) => row.quoteId)).toEqual([hers]);
   });
 
   test("gives every ended quote exactly once when followed to the end", async () => {
@@ -293,10 +384,10 @@ describe("older quotes", () => {
     const far = (await s.older("alice", 5)).continueCursor;
     const ask = (paginationOpts: { numItems: number; cursor: null; endCursor?: string | null; maximumRowsRead?: number; maximumBytesRead?: number }) =>
       s.as("alice").query(api.quoteBoard.older, { orgId: s.a.orgId, paginationOpts });
-    expect((await ask({ numItems: 2, cursor: null, endCursor: far })).page).toHaveLength(2); // guardrail-4-fixture: the page size asked
+    expect((await ask({ numItems: 2, cursor: null, endCursor: far })).page).toHaveLength(2);
     const narrow = await ask({ numItems: 4, cursor: null, maximumRowsRead: 1, maximumBytesRead: 1 });
-    expect(narrow.page).toHaveLength(4); // guardrail-4-fixture: the page size asked
-    expect((await ask({ numItems: -3, cursor: null })).page).toHaveLength(1); // guardrail-4-fixture: at least one row
+    expect(narrow.page).toHaveLength(4);
+    expect((await ask({ numItems: -3, cursor: null })).page).toHaveLength(1);
   });
 
   test("reads at most fifty quotes a page", async () => {
