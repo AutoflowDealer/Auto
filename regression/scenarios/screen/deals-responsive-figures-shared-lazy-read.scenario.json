@@ -93,6 +93,7 @@
   "sourceGlobs": [
     "components/deals/DealsListView.tsx",
     "app/**/deals/**",
-    "playwright/role-audit/roles.spec.ts"
+    "playwright/role-audit/roles.spec.ts",
+    "playwright/role-audit/cell.ts"
   ]
 }

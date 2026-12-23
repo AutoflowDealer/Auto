@@ -66,12 +66,12 @@ export function useExpectedPaymentActions({
     },
   };
   const cheque: NonNullable<DealCockpitViewProps["fcCheque"]> = {
-    onAttest: async (chequeId, faceAmount, note) => {
-      await attestChequeFace({ orgId, chequeId: chequeId as Id<"postDatedCheques">, faceAmount, note });
+    onAttest: async (chequeId, faceAmount, note, reviewed) => {
+      await attestChequeFace({ orgId, chequeId: chequeId as Id<"postDatedCheques">, faceAmount, note, ...reviewed });
       toast.success(t("FcAttestDone"));
     },
-    onCorrect: async (reason) => {
-      await correctExpectedPayment({ orgId, applicationId, reason });
+    onCorrect: async (reason, reviewed) => {
+      await correctExpectedPayment({ orgId, applicationId, reason, ...reviewed });
       toast.success(t("FcCorrectExpectedPaymentDone"));
     },
   };
