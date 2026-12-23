@@ -214,7 +214,7 @@ const PLAIN_ARG = /^[\w./=-]+$/;
  * @returns {string[]}
  */
 function tscArgsOf(scripts, name) {
-  const [program, ...args] = (scripts[name] ?? "").trim().split(/\s+/);
+  const [program, ...args] = (scripts[name] ?? "").split(/ +/); // spaces only: a shell does not split on every character \s matches
   if (program !== "tsc" || !args.every((a) => PLAIN_ARG.test(a))) {
     throw new Error(`package.json script "${name}" is ${JSON.stringify(scripts[name])}, not one plain \`tsc\` command; update scripts/preflight/preflight.mjs to run it`);
   }

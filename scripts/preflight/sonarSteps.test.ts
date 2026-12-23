@@ -221,8 +221,12 @@ describe("SCRUM-1011 inventories step (registration inventories that CI runs as 
       expect(h.calls.find((c) => c.id === "inventories")?.args).toContain("./scripts/protectedSourcePins.test.ts");
     });
 
-  it("FAILS, never skips, when the pin list cannot be read or parsed", async () => {
-    const h = await run({ changed: [["M", "lib/a.ts"]], readText: () => "export const PINS = [" });
+  it.each([
+    "export const PINS = [",
+    // A named entry beside a readable one must not be dropped in silence.
+    'export const PINS = [\n  {\n    file: "convex/a.ts",\n  }, // reviewed\n  extraPin,\n] as const;\n',
+  ])("FAILS, never skips, when the pin list cannot be read or parsed (%#)", async (source) => {
+    const h = await run({ changed: [["M", "lib/a.ts"]], readText: () => source });
     expect(byId(h, "inventories").status).toBe("FAIL");
     expect(byId(h, "inventories").detail).toMatch(/cannot run.*PINS/is);
   });
