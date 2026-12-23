@@ -29,9 +29,12 @@ const PARTS = new RegExp(`${REDIRECT}|(${WORD})`, "g");
 /** The words of a matched part, unquoted and without its redirections. */
 const words = (part = "") => [...part.matchAll(PARTS)].flatMap(([, word]) => (word ? [word.replace(/"([^"]*)"|'([^']*)'/g, "$1$2")] : []));
 
+/** The command with its continued lines joined, as the shell reads it. @param {string} command */
+const joinLines = (command) => command.replace(/\\\r?\n/g, "");
+
 /** The command as a plain push, or null. @param {string} command @returns {{ dirs: string[], args: string[] } | null} */
 function plainPush(command) {
-  const text = command.replace(/\\\r?\n/g, "").trim();
+  const text = joinLines(command).trim();
   // `~` and `{a,b}` outside quotes expand; `@{u}` does not.
   if (/(?:^|\s)~|\{[^\s}]*(?:,|\.\.)/.test(text.replace(/"[^"]*"|'[^']*'/g, "_"))) return null;
   const found = PLAIN_PUSH.exec(text);
@@ -95,7 +98,7 @@ export function pushPreflightProblem(command, steps, cwd, openGit) {
   const push = plainPush(command);
   if (!push) {
     // Elsewhere in a command, a step the hook cannot read is left to the skill rules: denying it would deny harmless commands.
-    const seen = STARTS_AS_PUSH.test(command) || steps.some((s) => s.step === "push" && !s.unknown && !s.mention);
+    const seen = STARTS_AS_PUSH.test(joinLines(command)) || steps.some((s) => s.step === "push" && !s.unknown && !s.mention);
     return seen ? blocked(NOT_PLAIN, ...HOW) : null;
   }
   if (needsNoRecord(push.args)) return null;
