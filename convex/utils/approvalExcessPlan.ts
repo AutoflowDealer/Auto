@@ -7,7 +7,7 @@ import { ConvexError } from "convex/values";
 import type { LineSpec } from "../accounting/postingRules";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import type { SystemKey } from "./defaultChart";
+import { SYSTEM_KEYS } from "./defaultChart";
 
 /** What the excess is used for. One owner-ruled treatment (SCRUM-613 comment 25987); no option list. */
 export const APPROVAL_EXCESS_TREATMENT = "DEALER_PROFIT" as const;
@@ -25,16 +25,17 @@ export function approvalExcessFields(e: number) {
 }
 
 /**
- * The sale entry's one credit for E, or nothing. The account is the caller's: vehicle sales revenue on an owned
- * car, commission revenue on a consigned one (ADR 2026-12-23, decision 2).
+ * The sale entry's one credit for E, or nothing. The account follows who owns the car: vehicle sales revenue on
+ * an owned one, commission revenue on a consigned one (ADR 2026-12-23, decision 2).
  */
 export function approvalExcessLines(
   plan: { approvalExcessMinor?: number } | undefined,
-  accountSystemKey: SystemKey,
+  car: "owned" | "consigned",
   dims: Partial<Pick<LineSpec, "vehicleId" | "customerId" | "salespersonId" | "financeCompanyId" | "payerNameSnapshot">>,
 ): LineSpec[] {
   const excessMinor = plan?.approvalExcessMinor ?? 0;
   if (excessMinor <= 0) return [];
+  const accountSystemKey = car === "owned" ? SYSTEM_KEYS.SALES_REVENUE : SYSTEM_KEYS.CONSIGNMENT_COMMISSION_REVENUE;
   return [{ accountSystemKey, debitMinor: 0, creditMinor: excessMinor, description: "Approval excess", ...dims }];
 }
 

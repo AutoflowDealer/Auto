@@ -690,10 +690,8 @@ test("scenario sale-row-revenue-and-commission-base-tiers: financedNetRevenue ne
     ["OWNER", { revenue: true, base: true }],
   ];
   for (const [role, may] of expected) {
-    const mayCost = permissionsFor(role).includes("view:cost_price") || role === "OWNER";
-    const mayFinance = permissionsFor(role).includes("view:finance") || role === "OWNER";
-    expect(mayCost && mayFinance, `${role} cost and finance grants`).toBe(may.revenue);
-    expect(mayFinance, `${role} finance grant`).toBe(may.base);
+    const [mayCost, mayFinance] = (["view:cost_price", "view:finance"] as const).map((p) => role === "OWNER" || permissionsFor(role).includes(p));
+    expect([mayCost && mayFinance, mayFinance], `${role} cost and finance grants`).toEqual([may.revenue, may.base]);
     const consigned = (await s.members[role].as.query(api.sales.get, { orgId: s.orgId, saleId: s.consignedSaleId })) as Record<string, unknown>;
     const owned = (await s.members[role].as.query(api.sales.get, { orgId: s.orgId, saleId: s.ownedSaleId })) as Record<string, unknown>;
     if (may.revenue) {
@@ -723,7 +721,5 @@ test("the sale projection serves financedNetRevenue only to cost and finance rea
     _id: "s1", salePrice: 1, commissionBase: stored.commissionBase,
   });
   expect(projectSaleRow(stored, role(["view:sales", "view:cost_price"]))).toEqual({ _id: "s1", salePrice: 1 });
-  expect(projectSaleRow(stored, role(["view:sales", "view:cost_price", "view:finance"]))).toEqual({
-    _id: "s1", salePrice: 1, financedNetRevenue: stored.financedNetRevenue, commissionBase: stored.commissionBase,
-  });
+  expect(projectSaleRow(stored, role(["view:sales", "view:cost_price", "view:finance"]))).toEqual(stored);
 });

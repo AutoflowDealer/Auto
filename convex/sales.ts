@@ -2260,7 +2260,8 @@ export const recalculateCommission = mutation({
       const frozenNet = sale.financedNetRevenue;
       let frozenNetEarnings: number | undefined;
       if (isConsignedAgentSale(vehicle) && frozenNet !== undefined) {
-        const baseMinor = frozenCommissionBaseMinor(frozenNet, await getOrgCurrency(ctx, args.orgId));
+        const currency = await getOrgCurrency(ctx, args.orgId);
+        const baseMinor = frozenCommissionBaseMinor(frozenNet, currency);
         if (baseMinor === null) throw new ConvexError(CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN);
         frozenNetEarnings = fromMinorUnits(Math.max(0, baseMinor), frozenNet.currency);
       }

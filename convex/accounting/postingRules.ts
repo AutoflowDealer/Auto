@@ -1400,7 +1400,7 @@ function consignedAgentSaleLines(
             ? [line(SYSTEM_KEYS.CONSIGNMENT_COMMISSION_REVENUE, 0, commissionMinor, "Consignment commission earned", dims)]
             : []),
         ];
-  lines.push(...approvalExcessLines(p.financedSalePlan, SYSTEM_KEYS.CONSIGNMENT_COMMISSION_REVENUE, dims));
+  lines.push(...approvalExcessLines(p.financedSalePlan, "consigned", dims));
 
   // Dealer fees and F&I products are the dealership's own income on its own
   // services, not the supplier's car — they are unaffected by who owned it.
@@ -1633,7 +1633,7 @@ export function ruleSaleCompleted(p: SaleCompletedPayload): RuleResult {
   if (vehicleRevenueMinor > 0) {
     lines.push(line(SYSTEM_KEYS.SALES_REVENUE, 0, vehicleRevenueMinor, "Vehicle sale revenue", dims));
   }
-  lines.push(...approvalExcessLines(plan, SYSTEM_KEYS.SALES_REVENUE, dims)); // SCRUM-613: dealer income
+  lines.push(...approvalExcessLines(plan, "owned", dims)); // SCRUM-613: dealer income
   if (dealerFeesMinor > 0) {
     lines.push(line(SYSTEM_KEYS.DEALER_FEE_INCOME, 0, dealerFeesMinor, "Dealer fee income", dims));
   }
