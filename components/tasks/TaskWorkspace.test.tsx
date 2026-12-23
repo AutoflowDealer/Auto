@@ -133,8 +133,8 @@ test("a person's own tasks come first, and the team's are one press away", () =>
   expect(screen.getByRole("heading", { name: "You have 1 task today." })).toBeTruthy();
   expect(screen.queryByText("Task late")).toBeNull();
   press("The whole team");
-  expect(askedFor("tasks:list")).toMatchObject({ assignedTo: undefined });
-  expect(askedFor("tasks:dueSummary")).toMatchObject({ assignedTo: undefined });
+  expect(askedFor("tasks:list")).toMatchObject({ assignedTo: undefined }); // the client leaves undefined out
+  expect(askedFor("tasks:dueSummary")).not.toHaveProperty("assignedTo");
   expect(screen.getByRole("heading", { name: "The team has 1 task today, and 1 late task." })).toBeTruthy();
   expect(screen.getByText(/Needed from/).textContent!.replace(/[\u2068\u2069]/g, "")).toBe("Needed from Lina: the late one first");
   expect(within(screen.getByRole("region", { name: /^Late/ })).getByText("Task late")).toBeTruthy();

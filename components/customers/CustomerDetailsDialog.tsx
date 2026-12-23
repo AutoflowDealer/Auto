@@ -9,7 +9,6 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Dialog,
-  DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
@@ -24,6 +23,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Phone, MessageCircle, Mail, Plus, ReceiptText } from "lucide-react";
+import { CustomerDialogFrame } from "@/components/customers/CustomerDialogFrame";
 import { CustomerActivityTimeline, formatCustomerDateTime, type CustomerActivityItem } from "@/components/customers/CustomerActivityTimeline";
 import { CustomerFinancialsTab } from "@/components/customers/CustomerFinancialsTab";
 import { CustomerDepositsSection } from "@/components/customers/CustomerDepositsSection";
@@ -31,7 +31,6 @@ import { SelectedOpeningDepositRefund } from "@/components/customers/OpeningDepo
 import { CustomerQuoteCard } from "@/components/customers/CustomerQuoteCard";
 import { QuoteDepositManager } from "@/components/deposits/QuoteDepositManager";
 import { QuotePrintTemplate } from "@/components/sales/QuotePrintTemplate";
-import { useReturnFocus } from "@/components/page-kit/useReturnFocus";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { toast } from "@/components/ui/sonner";
 import { downloadElementAsPdf } from "@/lib/htmlToPdf";
@@ -81,7 +80,6 @@ export function CustomerDetailsDialog({
   );
   const [printingQuoteId, setPrintingQuoteId] = useState<Id<"quotes"> | null>(null);
   const [refundDepositId, setRefundDepositId] = useState<string | null>(null);
-  const returnFocus = useReturnFocus();
 
   const orgSettings = useOrgSettings();
   const logoUrl = useQuery(
@@ -205,9 +203,7 @@ export function CustomerDetailsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent {...(taskContext && { ...returnFocus, tall: true, closeLabel: t("Close") })} className={taskContext
-        ? "flex max-w-3xl flex-col gap-0 rounded-2xl bg-card p-0 [overflow-wrap:anywhere] sm:rounded-2xl [&_[role=tab]]:px-3"
-        : "max-w-4xl max-h-[90vh] flex flex-col p-0"}>
+      <CustomerDialogFrame fromTask={Boolean(taskContext)}>
         <div className={taskContext ? "shrink-0 bg-indigo-500/5 p-4 sm:p-5" : "p-6 pb-2 shrink-0"}>
           <DialogHeader className={taskContext ? "pe-6 text-start sm:text-start" : undefined}>
             <DialogTitle className="text-xl">
@@ -399,7 +395,7 @@ export function CustomerDetailsDialog({
             orgBranding={orgBranding}
           />
         )}
-      </DialogContent>
+      </CustomerDialogFrame>
     </Dialog>
   );
 }
