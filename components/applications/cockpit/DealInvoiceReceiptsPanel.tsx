@@ -18,6 +18,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ReceiptBankSelect, useReceiptBankOptions } from "@/components/accounting/ReceiptBankSelect";
 import { ClearChequeBankDialog } from "@/components/accounting/ClearChequeBankDialog";
+import { DealInvoiceChequeRow, type SaleInvoiceCheque } from "./DealInvoiceChequeRow";
+import { reviewedFaceRow } from "@/lib/reviewedCheque";
 import { DealPendingInvoiceReceipts, type PendingReceiptNotice } from "./DealPendingInvoiceReceipts";
 import { DealInvoiceChequeEntry } from "./DealInvoiceChequeEntry";
 
@@ -75,7 +77,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   const [chequeNumber, setChequeNumber] = useState("");
   const [chequeAmount, setChequeAmount] = useState("");
   const [chequeDate, setChequeDate] = useState(todayDateInput);
-  const [clearTarget, setClearTarget] = useState<{ id: Id<"postDatedCheques">; label: string } | null>(null);
+  const [clearTarget, setClearTarget] = useState<SaleInvoiceCheque | null>(null);
   const [reserveAmount, setReserveAmount] = useState("");
   const [selectedMovement, setSelectedMovement] = useState("");
   const [paymentAttempt, setPaymentAttempt] = useState<PaymentAttempt | null>(null);
@@ -245,14 +247,14 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
     } finally { setBusy(false); }
   }
 
-  async function onAdvanceCheque(chequeId: Id<"postDatedCheques">, chequeAmountMajor: number) {
+  async function onAdvanceCheque(cheque: SaleInvoiceCheque) {
     // A held cheque is deposited only while the live invoice can still cover it.
     // Clearing a deposited cheque uses the separate bank-selection dialog.
     if (!canManage || busy) return;
-    if (!invoiceCoversCheque(chequeAmountMajor)) return;
+    if (!invoiceCoversCheque(cheque.amount)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await depositCheque({ orgId, chequeId });
+      await depositCheque({ orgId, chequeId: cheque.chequeId, ...reviewedFaceRow(cheque) });
       setNotice(t("DealReceiptChequeDepositNotice"));
     } catch (error_) {
       showFailure(error_, "DealReceiptChequeActionFailed");
@@ -317,27 +319,12 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
             onBank={setChequeBank} onNumber={setChequeNumber} onDate={setChequeDate} onAmount={setChequeAmount}
             onRegister={onRegisterCheque} />
           {cheques.status === "LoadingFirstPage" && <p className="text-sm">{t("Loading")}</p>}
-          {cheques.results.length > 0 && <ul className="space-y-2 text-sm">{cheques.results.map((cheque) => {
-            const held = cheque.status === "HELD";
-            const depositable = held && invoiceCoversCheque(cheque.amount);
-            const uncovered = held && status.saleStatus === "COMPLETED" && receiptCurrencyMatches && !depositable;
-            return (
-              <li key={cheque.chequeId} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-                <span><bdi dir="ltr">{cheque.bank} #{cheque.chequeNumber}</bdi></span>
-                <bdi dir="ltr" className="tabular-nums">{formatMoneyDisplay(cheque.amount, status.receiptCurrency, locale)}</bdi>
-                <span>{t(held ? "DealReceiptChequeHeld" : "DealReceiptChequeDeposited")}</span>
-                {status.saleStatus === "CANCELLED" && <span className="text-muted-foreground">
-                  {t(held ? "RetainedCreditChequeCancelledHeld" : "RetainedCreditChequeBecomesCredit")}</span>}
-                {uncovered && <span className="text-muted-foreground">{t("DealReceiptChequeExceedsInvoice")}</span>}
-                {canManage && (!held || depositable) &&
-                  <Button size="sm" variant="outline" disabled={busy}
-                    onClick={() => held
-                      ? onAdvanceCheque(cheque.chequeId, cheque.amount)
-                      : setClearTarget({ id: cheque.chequeId, label: `${cheque.bank} #${cheque.chequeNumber}` })}>
-                    {t(held ? "DealReceiptDepositCheque" : "DealReceiptClearCheque")}</Button>}
-              </li>
-            );
-          })}</ul>}
+          {cheques.results.length > 0 && <ul className="space-y-2 text-sm">{cheques.results.map((cheque) => (
+            <DealInvoiceChequeRow key={cheque.chequeId} cheque={cheque} saleStatus={status.saleStatus}
+              currency={status.receiptCurrency} currencyMatches={receiptCurrencyMatches} canManage={canManage} busy={busy}
+              depositable={cheque.status === "HELD" && invoiceCoversCheque(cheque.amount)}
+              onDeposit={() => onAdvanceCheque(cheque)} onClear={() => setClearTarget(cheque)} />
+          ))}</ul>}
           {cheques.status === "CanLoadMore" && <Button size="sm" variant="outline"
             onClick={() => cheques.loadMore(20)}>{t("LoadMore")}</Button>}
         </section>
@@ -431,8 +418,9 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
       </CardHeader>
       <CardContent className="space-y-5">
         {body}
-        <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.id ?? null}
-          chequeLabel={clearTarget?.label ?? ""} onClose={() => setClearTarget(null)}
+        <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.chequeId ?? null}
+          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""}
+          reviewed={clearTarget ? reviewedFaceRow(clearTarget) : undefined} onClose={() => setClearTarget(null)}
           onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <output className="block text-sm">{notice}</output>}
