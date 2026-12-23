@@ -96,7 +96,7 @@ test("a list whose every id was checked says it is complete, and drops a foreign
   const customerIds = [s.customerId, s.foreignCustomerId];
   const list = await s.alice.query(api.customerFacts.forList, { orgId: s.orgId, customerIds, asOf: AS_OF });
   expect(list).toMatchObject({ complete: true, rows: [{ customerId: s.customerId }] });
-  expect(list.rows).toHaveLength(1); // guardrail-4-fixture: the one customer of ours that was asked for
+  expect(list.rows).toHaveLength(1);
 });
 
 describe("an open invoice whose amount is withheld still replaces the sale's old collections row", () => {
