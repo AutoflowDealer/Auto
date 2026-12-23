@@ -433,27 +433,32 @@ describe("the handler is the same whatever the shadow switch does", () => {
       key === "_creationTime" || key === "externalId" ? undefined : entry
     );
 
-  async function handle(mode: "off" | "on" | "throws") {
+  async function handle(deliver: typeof send | typeof sendFacebook, mode: "off" | "on" | "throws") {
     const { t, d } = await ready({ shadow: mode !== "off" });
     // A second settings row makes the unique read inside the helper throw.
     if (mode === "throws") await setShadowRow(t, d, true);
     stubNetwork(() => answer());
-    const result = await send(t, d, "is it available? SENTINEL");
+    const result = await deliver(t, d, "is it available? SENTINEL");
     const event = result ? await t.run((ctx) => ctx.db.get(result.eventId)) : null;
     const counts = await t.run(async (ctx) => ({
       customers: (await ctx.db.query("customers").take(10)).length,
       leads: (await ctx.db.query("leads").take(10)).length,
       events: (await ctx.db.query("instagramEvents").take(10)).length,
+      facebookEvents: (await ctx.db.query("facebookEvents").take(10)).length,
+      facebookMessages: (await ctx.db.query("facebookMessages").take(10)).length,
       testDrives: (await ctx.db.query("test_drives").take(10)).length,
     }));
     const jobs = await shadowJobs(t);
     return { seen: { result: scrub(result), event: scrub(event), counts }, jobs: jobs.length };
   }
 
-  test("same return value and writes with the switch off, on, or a failing helper", async () => {
-    const off = await handle("off");
-    const on = await handle("on");
-    const throws = await handle("throws");
+  test.each([
+    ["instagram", send],
+    ["facebook", sendFacebook],
+  ])("%s: same return value and writes with the switch off, on, or a failing helper", async (_platform, deliver) => {
+    const off = await handle(deliver, "off");
+    const on = await handle(deliver, "on");
+    const throws = await handle(deliver, "throws");
     expect(on.seen).toEqual(off.seen);
     expect(throws.seen).toEqual(off.seen);
     expect([off.jobs, on.jobs, throws.jobs]).toEqual([0, 1, 0]);
@@ -499,6 +504,9 @@ describe("refusals at job time: no provider call, no row", () => {
     await runJobs(t);
     expect(network.anthropic).toHaveLength(0);
     expect(await rows(t)).toHaveLength(0);
+    // A refused job costs nothing: all 200 slots of the day are still free.
+    const cap = await t.run((ctx) => rateLimiter.check(ctx, "leadAgentShadowDaily", { key: d.orgId, count: 200 }));
+    expect(cap.ok).toBe(true);
   });
 
   test("the 200th message of a day is the last call; another dealership and the next day are unaffected", async () => {
