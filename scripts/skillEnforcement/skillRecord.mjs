@@ -19,6 +19,7 @@ import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { normSkill } from "./policy.mjs";
 import { readRecord, SECTION } from "./prSkillEvidence.mjs";
 import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
@@ -184,33 +185,34 @@ function skillStarts(records) {
   return { calls, starts: [...called, ...typed] };
 }
 
-const bareName = (name) => name.replace(/^\/+/, "");
-
 /** What a repeated Skill call links instead of the text after a compaction (Claude Code 2.1.354). */
 const loadedEarlierNote = (name) =>
-  `Skill /${bareName(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`;
+  `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`;
 
-/** The directory and text that a run's own source record holds, or undefined: built-in commands load none. */
-function ownSourceOf(records, start) {
-  const sources = records.filter((r) => r.type === "user" && SOURCE_RECORD.test(textOf(r.message?.content).replaceAll("\r", "")));
-  const record = start.typed
-    ? records.slice(records.indexOf(start.record) + 1, records.indexOf(start.record) + 3).find((r) => sources.includes(r))
-    : sources.find((r) => r.sourceToolUseID === start.id);
-  if (!record) return undefined;
-  const text = textOf(record.message.content).replaceAll("\r", "");
+/** The directory and text of a loaded skill, or undefined: the text of a built-in command names no directory. */
+function parseSource(content) {
+  const text = textOf(content).replaceAll("\r", "");
   const header = text.match(SOURCE_RECORD);
-  return { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() };
+  return header ? { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() } : undefined;
 }
 
-/** What a run is judged by: its own source, or for a repeated Skill call the latest earlier load, typed or called. */
-function sourceOf(records, starts, start) {
-  const own = ownSourceOf(records, start);
-  const repeated = !start.typed &&
-    records.some((r) => r.sourceToolUseID === start.id && textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
-  if (own || !repeated) return own;
-  const at = (s) => records.indexOf(s.record);
-  return starts.filter((s) => bareName(s.name) === bareName(start.name) && at(s) < at(start))
-    .sort((a, b) => at(a) - at(b)).map((s) => ownSourceOf(records, s)).findLast(Boolean);
+/** The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it. */
+function heldSourceOf(records, start) {
+  const reminder = records.slice(0, records.indexOf(start.record))
+    .findLast((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
+  const held = reminder?.attachment.skills?.find((s) => normSkill(s.name) === normSkill(start.name));
+  if (typeof held?.content !== "string") throw unknown("user sourceToolUseID");
+  return parseSource(held.content);
+}
+
+/** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
+function sourceOf(records, start) {
+  const at = records.indexOf(start.record);
+  const linked = start.typed ? records.slice(at + 1, at + 3) : records.filter((r) => r.sourceToolUseID === start.id);
+  const own = linked.filter((r) => r.type === "user").map((r) => parseSource(r.message?.content)).find(Boolean);
+  if (own || start.typed) return own;
+  const repeated = linked.some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
+  return repeated ? heldSourceOf(records, start) : undefined;
 }
 
 /** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
@@ -224,15 +226,15 @@ function loadedRepositorySkill(source, name, texts, personalDirs) {
 
 /** One qualifying run per start, or null. */
 function runOf(start, context) {
-  const { records, calls, starts, results, skillBodies, personalDirs } = context;
-  const name = bareName(start.name).split(":").pop();
-  const isSimplify = bareName(start.name) === "simplify";
+  const { records, calls, results, skillBodies, personalDirs } = context;
+  const name = normSkill(start.name).split(":").pop();
+  const isSimplify = normSkill(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
   if (!start.typed) {
     const result = results.get(start.id);
     if (!result || result.block.is_error) return null;
   }
-  const source = sourceOf(records, starts, start);
+  const source = sourceOf(records, start);
   if (isSimplify) {
     // A copy of /simplify loads a source record; the built-in loads none.
     if (source) return null;
@@ -256,7 +258,7 @@ function runsIn({ session, agent, records }, { skillBodies, personalDirs, folder
   const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
   if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
   const results = new Map(blocksOf(records, "user").filter((r) => r.block.type === "tool_result").map((r) => [r.block.tool_use_id, r]));
-  const context = { records, calls, starts, results, skillBodies, personalDirs };
+  const context = { records, calls, results, skillBodies, personalDirs };
   return starts.flatMap((start) => {
     const found = runOf(start, context);
     if (!found) return [];

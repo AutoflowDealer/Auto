@@ -19,18 +19,28 @@ const result = (id: string, content: unknown, toolUseResult?: object, isError = 
   message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content }] },
 });
 
+/** A skill's text as the harness hands it to the session. */
+const sourceText = (skill: string, { dir = `/repo/.claude/skills/${skill}`, body = BODY(skill) }: { dir?: string; body?: string } = {}) =>
+  `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n`;
+
 export function skillRun(skill: string, id: string, timestamp = AT,
   over: { name?: string; dir?: string; body?: string; isError?: boolean } = {}) {
-  const { name = skill, dir = `/repo/.claude/skills/${skill}`, body = BODY(skill), isError = false } = over;
+  const { name = skill, isError = false } = over;
   return lines(
     call(id, `msg-${id}`, "Skill", { skill: name }, timestamp),
     result(id, "Launching skill", { commandName: name, success: !isError }, isError, timestamp),
     ...(isError ? [] : [{
       type: "user", isMeta: true, sourceToolUseID: id, timestamp,
-      message: { role: "user", content: [{ type: "text", text: `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n` }] },
+      message: { role: "user", content: [{ type: "text", text: sourceText(skill, over) }] },
     }]),
   );
 }
+
+/** The reminder after a compaction: the text of one skill that the session still holds. */
+export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string; content?: string } = {}) => lines({
+  type: "attachment", timestamp: AT,
+  attachment: { type: "invoked_skills", skills: [{ name: over.name ?? skill, path: skill, content: over.content ?? sourceText(skill, over) }] },
+});
 
 /** A repeated Skill call, answered without the skill's text; `named` is the skill that the answer names. */
 export function reloadedRun(name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) {

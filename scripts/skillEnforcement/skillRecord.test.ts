@@ -13,7 +13,7 @@ import { buildRecord, linesOf, readRecords, redact, run, secretIn } from "./skil
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, reloadedRun, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, heldSkill, reloadedRun, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 // The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
@@ -117,42 +117,38 @@ describe("buildRecord", () => {
   test("a skill that was loaded earlier counts for the repeated call, with that call's id and time", () => {
     const name = "tmp/auto-x:tdd";
     const later = "2026-12-23T02:00:00.000Z";
-    const text = join(skillRun("tdd", "c1", "2026-12-23T01:00:00.000Z", { name }), reloadedRun(name, "c2", later));
+    const text = join(skillRun("tdd", "c1", "2026-12-23T01:00:00.000Z", { name }), heldSkill("tdd", { name }), reloadedRun(name, "c2", later));
     const { lines } = build(text, { notBefore: Date.parse("2026-12-23T01:30:00.000Z") });
     expect(lines.map((l) => [l.skill, l.call, l.time])).toEqual([["tdd", "c2", later]]);
-    expect(names(join(skillRun("tdd", "c1"), reloadedRun("/tdd", "c2")))).toEqual(["tdd"]);
+    expect(names(join(heldSkill("tdd"), reloadedRun("/tdd", "c2")))).toEqual(["tdd"]);
   });
-  test("a repeated call is refused when no earlier call of that name loaded a text", () => {
+  test("a repeated call is refused when no earlier reminder holds a text of that name", () => {
     const reload = reloadedRun("tdd", "c2");
-    for (const text of [reload, join(reload, skillRun("tdd", "c3")), join(skillRun("blast-radius", "c1"), reload),
-      join(skillRun("tdd", "c1"), reloadedRun("tdd", "c2", undefined, "blast-radius"))]) {
+    for (const text of [reload, join(reload, heldSkill("tdd")), join(skillRun("tdd", "c1"), reload), join(heldSkill("blast-radius"), reload),
+      join(heldSkill("tdd"), heldSkill("blast-radius"), reload), join(heldSkill("tdd", { content: "Review target: x" }), reload),
+      join(heldSkill("tdd"), reloadedRun("tdd", "c2", undefined, "blast-radius"))]) {
       expect(() => build(text)).toThrow(/sourceToolUseID/);
     }
+    expect(() => build(join(reloadedRun("simplify", "s1"), agentCall("a1", "m1", "Reuse: no findings.")))).toThrow(/sourceToolUseID/);
   });
   test.each([
     ["altered", { body: "# Another skill" }],
+    ["cut short", { body: `${BODY("tdd").slice(0, -4)}\n\n[... skill content truncated for compaction...]` }],
     ["from a personal folder", { dir: "/home/u/.claude/skills/tdd" }],
-  ])("a repeated call does not count when the latest earlier text is %s", (_label, over) => {
-    const text = join(skillRun("tdd", "c0", "2026-12-23T00:00:01.000Z"), skillRun("tdd", "c1", undefined, over),
+  ])("a repeated call does not count when the text in the latest reminder is %s", (_label, over) => {
+    const text = join(skillRun("tdd", "c0", "2026-12-23T00:00:01.000Z"), heldSkill("tdd"), heldSkill("tdd", over),
       reloadedRun("tdd", "c2", "2026-12-23T02:00:00.000Z"));
     expect(names(text, { notBefore: Date.parse("2026-12-23T01:00:00.000Z") })).toEqual([]);
   });
-  test("a repeated call is judged by the latest load, typed ones included, and by its own text first", () => {
-    const late = { notBefore: Date.parse("2026-12-23T01:00:00.000Z") };
-    const good = skillRun("tdd", "c1", "2026-12-23T00:00:01.000Z");
-    const mine = JSON.stringify({ type: "user", isMeta: true, message: { content: "Base directory for this skill: /home/u/.claude/skills/tdd\n\nMine." } });
-    const reload = reloadedRun("tdd", "c2", "2026-12-23T02:00:00.000Z");
-    expect(names(join(good, typedCommand("tdd"), mine, reload), late)).toEqual([]);
-    expect(names(join(typedCommand("tdd"), mine, good, reload), late)).toEqual(["tdd"]);
-    expect(names(join(good, reload, skillRun("tdd", "c2", "2026-12-23T02:00:00.000Z", { body: "# Another skill" })), late)).toEqual([]);
+  test("a repeated call that did load a text is judged by that text", () => {
+    const own = skillRun("tdd", "c2", undefined, { body: "# Another skill" });
+    expect(names(join(heldSkill("tdd"), reloadedRun("tdd", "c2"), own))).toEqual([]);
   });
-  test("a repeated /simplify is the built-in only when no copy was loaded earlier", () => {
+  test("a repeated /simplify is the built-in only when the reminder holds no copy's text", () => {
     const agent = agentCall("a1", "m1", "Reuse: no findings.");
-    const dir = "/home/u/.claude/skills/simplify";
-    expect(names(join(reloadedRun("simplify", "s1"), agent))).toEqual(["simplify"]);
-    expect(names(join(skillRun("simplify", "p1", undefined, { dir }), reloadedRun("simplify", "s1"), agent))).toEqual([]);
-    const typedText = JSON.stringify({ type: "user", isMeta: true, message: { content: `Base directory for this skill: ${dir}\n\nMine.` } });
-    expect(names(join(typedCommand("simplify"), typedText, reloadedRun("simplify", "s1"), agent))).toEqual([]);
+    const again = join(reloadedRun("simplify", "s1"), agent);
+    expect(names(join(heldSkill("simplify", { content: "Review target: x" }), again))).toEqual(["simplify"]);
+    expect(names(join(heldSkill("simplify", { dir: "/home/u/.claude/skills/simplify" }), again))).toEqual([]);
   });
 });
 
