@@ -16,6 +16,7 @@ import {
   testProviderConnection as testProviderConnectionWithKey,
   setMasterSwitch,
   setOrgSwitch,
+  setOrgLeadAgentShadow as writeLeadAgentShadow,
   storeSealedProviderKey,
 } from "./domains/ai";
 import type { SealedProviderKey } from "./domains/ai";
@@ -69,6 +70,17 @@ export const setOrgAiDraftsEnabled = mutation({
   handler: async (ctx, args) => {
     const actor = await requireSuperAdmin(ctx);
     await setOrgSwitch(ctx, actor, args.orgId, args.enabled);
+    return null;
+  },
+});
+
+/** The lead agent records what it would have replied and sends nothing. Independent of AI drafts. */
+export const setOrgLeadAgentShadow = mutation({
+  args: { orgId: v.id("organizations"), enabled: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const actor = await requireSuperAdmin(ctx);
+    await writeLeadAgentShadow(ctx, actor, args.orgId, args.enabled);
     return null;
   },
 });

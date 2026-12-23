@@ -3,25 +3,11 @@
  * holds names from a fixed list and four validated fields: there is no field
  * whose words could reach the customer.
  */
+import { LEAD_INTENTS, type LeadIntent } from "../../../utils/leadAgentVocabulary";
 import { extractSharedMobileNumber } from "../../../utils/socialMobile";
 import { calendarDayNumber } from "../expenseProposal";
 
-export const LEAD_INTENTS = [
-  "greeting",
-  "availability",
-  "specs",
-  "location",
-  "book_visit",
-  "price",
-  "financing",
-  "discount",
-  "trade_in",
-  "complaint",
-  "wants_person",
-  "other",
-] as const;
-
-export type LeadIntent = (typeof LEAD_INTENTS)[number];
+export { LEAD_INTENTS, type LeadIntent };
 
 export interface LeadReading {
   intents: LeadIntent[];
