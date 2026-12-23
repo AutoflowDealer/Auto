@@ -1615,7 +1615,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no browser scenario creates, completes or deletes a task, or opens the customer from one"
+          "gap": "no named browser test creates, completes or deletes a task, or opens the customer from one (the form explorer may create one)"
         }
       ]
     },
@@ -1674,7 +1674,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no browser scenario sends a reply or answers a trade-in, and no test sends an offer price"
+          "gap": "no browser scenario sends a reply or answers a trade-in; offer prices are tested in the backend only"
         }
       ]
     }
