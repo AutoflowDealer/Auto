@@ -11,7 +11,7 @@ describe("SCRUM-990 admission publishes one gate record", () => {
     });
     expect(records).toHaveLength(1);
     expect(records[0].conclusion).toBe("failure");
-    expect(verdict).toMatchObject({ conclusion: "failure", reason: "The secret-free PR preflight did not succeed." });
+    expect(verdict).toMatchObject({ conclusion: "failure", reason: "The authenticated suite has no result yet. It runs only after the PR preflight succeeds, and this check stays failed until it passes." });
     expect(verdict).not.toHaveProperty("refusal");
     expect(publications.filter((body) => body.head_sha)).toHaveLength(1);
   });
