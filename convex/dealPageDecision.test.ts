@@ -192,7 +192,16 @@ const FIXTURES: Fixture[] = [
     blockers: null,
     agreement: agreementWait("APPROVE", "FINANCE_COMPANY"),
   },
-  { name: "delivered", build: async (tag) => (await handedOverDeal(tag)).deal, blockers: null },
+  {
+    // Once the expected payment is registered too, the close is the step (`dealPageClose.test.ts`).
+    name: "delivered, no expected payment yet",
+    build: async (tag) => {
+      const { deal } = await handedOverDeal(tag);
+      await patch(deal, { expectedPaymentMethod: undefined, expectedPaymentDate: undefined });
+      return deal;
+    },
+    blockers: null,
+  },
   { name: "closed and still owed", build: async (tag) => (await closedDeal(tag)).deal, blockers: null },
   {
     name: "cancelled",

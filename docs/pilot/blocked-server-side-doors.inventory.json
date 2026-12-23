@@ -128,6 +128,11 @@
   }
  },
  {
+  "door": "aiAdmin.rateLeadAgentShadowReply",
+  "class": "NON_FINANCIAL",
+  "reason": "super admin's verdict on a shadow reply; writes only the three rating fields and an audit row, sends nothing"
+ },
+ {
   "door": "aiAdmin.removeProviderKey",
   "class": "NON_FINANCIAL",
   "reason": "platform AI draft switch and provider key store"

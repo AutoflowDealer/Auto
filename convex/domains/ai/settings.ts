@@ -13,16 +13,31 @@ async function readMasterSwitch(ctx: QueryCtx): Promise<boolean> {
   return row?.draftsEnabled ?? false;
 }
 
-async function readOrgSwitch(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
-  const row = await ctx.db
+async function orgSwitchRow(ctx: QueryCtx, orgId: Id<"organizations">) {
+  return await ctx.db
     .query("aiOrgSettings")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .unique();
-  return row?.draftsEnabled ?? false;
 }
 
 export async function readOrgAiSettings(ctx: QueryCtx, orgId: Id<"organizations">) {
-  return { draftsEnabled: await readOrgSwitch(ctx, orgId) };
+  const row = await orgSwitchRow(ctx, orgId);
+  return {
+    draftsEnabled: row?.draftsEnabled ?? false,
+    leadAgentShadowEnabled: row?.leadAgentShadowEnabled ?? false,
+  };
+}
+
+export function isBeingDeleted(org: Doc<"organizations">): boolean {
+  return org.deletionRequestedAt !== undefined || org.destructivePurgeStartedAt !== undefined;
+}
+
+/** For super-admin writes to a dealership's AI rows: it must exist and not be on its way out. */
+export async function assertOrgAcceptsAiWrites(ctx: QueryCtx, orgId: Id<"organizations">): Promise<void> {
+  const org = await ctx.db.get(orgId);
+  if (!org) throwAppError(AppErrorCode.ORG_NOT_FOUND, "Organization not found.");
+  // A deletion in progress must not gain a row the purge may already have passed.
+  if (isBeingDeleted(org)) throwAppError(AppErrorCode.VALIDATION_FAILED, "This organization is being deleted.");
 }
 
 /** Everything the /admin AI page shows. No secret material. */
@@ -78,16 +93,8 @@ async function writeOrgSwitch(
   orgId: Id<"organizations">,
   { field, action, enabled }: { field: OrgSwitchField; action: string; enabled: boolean }
 ): Promise<void> {
-  const org = await ctx.db.get(orgId);
-  if (!org) throwAppError(AppErrorCode.ORG_NOT_FOUND, "Organization not found.");
-  // A deletion in progress must not gain a row the purge may already have passed.
-  if (org.deletionRequestedAt !== undefined || org.destructivePurgeStartedAt !== undefined) {
-    throwAppError(AppErrorCode.VALIDATION_FAILED, "This organization is being deleted.");
-  }
-  const row = await ctx.db
-    .query("aiOrgSettings")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .unique();
+  await assertOrgAcceptsAiWrites(ctx, orgId);
+  const row = await orgSwitchRow(ctx, orgId);
   const before = row?.[field] ?? false;
   if (row && before === enabled) return;
   if (!row && !enabled) return;
@@ -131,11 +138,7 @@ export async function setOrgLeadAgentShadow(
 
 /** The dealership's shadow switch alone: one indexed read, for the inbound message handlers. */
 export async function isLeadShadowSwitchOn(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
-  const row = await ctx.db
-    .query("aiOrgSettings")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .unique();
-  return row?.leadAgentShadowEnabled ?? false;
+  return (await orgSwitchRow(ctx, orgId))?.leadAgentShadowEnabled ?? false;
 }
 
 /** Platform switch on AND the dealership's shadow switch on. A missing row reads as off. */
@@ -149,6 +152,6 @@ export async function isLeadShadowEnabledForOrg(ctx: QueryCtx, orgId: Id<"organi
  */
 export async function isAiDraftEnabledForOrg(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
   if (!(await readMasterSwitch(ctx))) return false;
-  if (!(await readOrgSwitch(ctx, orgId))) return false;
+  if (!(await orgSwitchRow(ctx, orgId))?.draftsEnabled) return false;
   return await isProviderKeySet(ctx, "anthropic");
 }

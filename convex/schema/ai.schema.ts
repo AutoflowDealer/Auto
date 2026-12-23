@@ -36,6 +36,9 @@ export const aiDraftFailureReasonValidator = v.union(
   v.literal("not_enabled"),
 );
 
+/** A super admin's judgment of one shadow reply. Any `wrong_fact` blocks live sending. */
+export const leadShadowVerdictValidator = literals("correct", "wrong_fact", "wrong_reply");
+
 /** SCRUM-1039: where an expense assistant request stands. */
 export const aiExpenseProposalStatusValidator = v.union(
   v.literal("pending"),
@@ -125,9 +128,14 @@ export const aiTables = {
     model: v.string(),
     inputTokens: v.optional(v.number()),
     outputTokens: v.optional(v.number()),
+    // Set together when a super admin rates a recorded reply.
+    verdict: v.optional(leadShadowVerdictValidator),
+    ratedAt: v.optional(v.number()),
+    ratedBy: v.optional(v.id("users")),
   })
     .index("by_org", ["orgId"])
-    .index("by_org_customer_platform", ["orgId", "customerId", "platform"]),
+    .index("by_org_customer_platform", ["orgId", "customerId", "platform"])
+    .index("by_org_status_verdict", ["orgId", "status", "verdict"]),
 
   // Platform singleton: the master switch for AI drafts. No row reads as off.
   aiSettings: defineTable({

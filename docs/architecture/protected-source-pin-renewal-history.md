@@ -2,6 +2,18 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 the oversized-deposit message reads the pilot switch when asked
+
+No behaviour change in production: `closeRefusals.ts` calls `unappliedDepositMessage()` where it imported a constant, so `DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED` is read at the call, not at module load. Previous postimage: 22847 bytes, sha256 1c00f7348749ffb4992e489dead71b835db68d04a420f34b253db5cfb2d647aa. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 an oversized deposit on an old cash deal
+
+Read side only: `treatmentBlockers` in `closeRefusals.ts` compares the held deposit with the bill before it asks for the cash terms, which call a deal with no recorded mode "not cash". The lists the command reads are unchanged. Previous postimage: 22711 bytes, sha256 43e436b061d56940fc2a6e5371c5b193732f624a7b1f9e2c1913d2bbad93bd05.
+
+## SCRUM-1206 the deal page query answers the close
+
+Read side only: `closeRefusals.ts` adds `closeBlockers` and `mayCloseDeal`, which walk the three lists for `dealPage.decision`, and `domains/deal/index.ts` exports them and `offersPapers`. The lists the command reads are unchanged. Previous postimages: closeRefusals.ts 19291 bytes, sha256 555f21437561f9768f4bb40cdb6011f37e4fbe2c12c826d1ece609b647b679f3; index.ts 2810 bytes, sha256 649095a4f0d1174b479059b005a66afd98c0091d4ef1c97f39790f5e12bfab2c. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 one source for the other actions
 
 No behaviour change: `convex/domains/deal/index.ts` additionally exports the `otherAction` validator, which `dealPage.decision` uses for `also`. Previous postimage: 2797 bytes, sha256 ef0d0d0e31d4a588ad904b9847399d8a23040bf41084a13146d4c2e0f3355aed. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
@@ -21,6 +33,14 @@ No behaviour change: `convex/domains/deal/index.ts` additionally exports the `ot
 ## SCRUM-1206 names of the status refusals
 
 No behaviour change in `statusRefusals.ts`: variables that hold a refusal are named so, and the own-deal test is one private function, `isRefusedOwnDeal`, with the same reads. Previous postimage: 10137 bytes, sha256 8d86af7424c364db7793cd11146295611d03e669942f48fdbe09e8335eb563a8. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the close's last refusals moved out of the finalize command
+
+The closing plan, the unpaid forward, the recognition date and the refund or forfeiture period moved from `finalizeDeal.ts` into `closePlanRefusals` in `closeRefusals.ts`, with the sale's kind (`closeSaleKind`). Order, error values, redaction and reads are unchanged; the finalize instant is now taken once before the plan and passed in. Previous postimages: finalizeDeal.ts 16796 bytes, sha256 797e4786f44d28b79564dd744d2365a8b315ca3c8c9b5fc4d1e92f6f869b9c6a; closeRefusals.ts 11716 bytes, sha256 8be20c779bfe6e28d55aee33ffeeb95795d79f44cb4db9d47ae0a835ebc23f20. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the close's second refusal group moved out of the finalize command
+
+The checks from the closing inputs to the required documents moved from `finalizeDeal.ts` into `closeDealRefusals` in `closeRefusals.ts`; `throwFirstRefusal` in `refusals.ts` now also hands back what a list returns. Order, error values, redaction and reads are unchanged. Previous postimages: finalizeDeal.ts 22049 bytes, sha256 a27a7d1b054ff7f1a6b7e9ec290b2e9d40e5ce65bcc74dc7e047f1f9ab9f447b; closeRefusals.ts 4426 bytes, sha256 ca535e2ec615143d72a2da66c957122e91a1a99810dd030c35eda1fd86797cab; refusals.ts 982 bytes, sha256 2d523340d9fc5a095ae6d34a405deb678627238593cae87d90661d86d179e28e. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
 
 ## SCRUM-1206 the close's first refusals moved out of the finalize command
 
