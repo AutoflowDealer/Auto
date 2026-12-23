@@ -1,6 +1,6 @@
 /** Real mounted screens for the anonymous PR paint checks. SDK data is synthetic;
  * this does not attest membership, backend authority or authenticated routing. */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -57,6 +57,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const mount = (node: React.ReactNode) => render(<OrgProvider><LanguageProvider>{node}</LanguageProvider></OrgProvider>);
+// PageFrame cancels the shell's padding on <main>, so the lead pages need that padding here to be as wide as in the app.
+// The shell's scrolling is left out: it would hide a page that is too wide from the browser check.
+const SHELL_PADDING = "p-3 sm:p-4 md:p-6 lg:p-8";
+const mountInShell = (page: React.ReactNode) => mount(<main className={SHELL_PADDING}>{page}</main>);
+
+test("the shell still has the padding used for the lead pages", () => {
+  expect(readFileSync(resolve("app/(dashboard)/[orgId]/layout.tsx"), "utf8")).toContain(`overflow-y-auto ${SHELL_PADDING} `);
+});
+
 function capture(name: string) {
   const dir = process.env.ROLE_ACCESS_VISUAL_FIXTURE_DIR;
   if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(resolve(dir, `${name}-${state.locale}.html`), document.body.innerHTML); }
@@ -79,7 +88,7 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.values.set("leadReplies:waiting", { complete: true, leads: [] });
   state.values.set("dashboardShowroom:quietLeads", { activeCount: 0, quietCount: 0, unassignedQuietCount: 0, longestQuietDays: null, complete: true });
   state.values.set("memberships:list", []);
-  mount(<LeadsPage />);
+  mountInShell(<LeadsPage />);
   expect(screen.queryByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   capture("lead-reader");
@@ -90,7 +99,7 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   });
   state.values.set("leadActivities:listForLead", []);
   state.values.set("leads:customerMessages", { messages: [], total: 0, waitingCount: 0, unansweredCount: 0 });
-  mount(<LeadWorkspacePage />);
+  mountInShell(<LeadWorkspacePage />);
   expect(screen.getByRole("heading", { name: "Synthetic Buyer" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: locale === "en" ? "Edit" : "عدّل" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -114,7 +123,7 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.values.set("orgLeadSources:listForLeads", [{ _id: "source-a", label: "Synthetic configured channel" }]);
   for (const name of ["customers:selectorOptions", "vehicles:selectorOptions", "vehicles:listAll", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
   const addLead = () => {
-    mount(<LeadsPage />);
+    mountInShell(<LeadsPage />);
     fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
     return screen.getByRole<HTMLSelectElement>("combobox", { name: locale === "en" ? "How they reached us" : "كيف وصلنا" });
