@@ -24,14 +24,14 @@ Invocation is enforced, not optional. A session hook (`.claude/settings.json`) b
 
 Repeated agent mistakes that no lint rule can decide (SCRUM-1237). Check each one that applies, both when writing and when reviewing.
 
-- A new or changed checker has a test for empty, missing and partial input, each expecting it to fail. Structured input (YAML, JSON, source code) is read with its real parser, not a pattern.
+- A new or changed checker has a test for empty, missing and partial input. Missing or partial evidence must fail. Empty input must fail too, unless empty is a real, valid case (an empty diff, a file with nothing to report); then the test says why it passes. A new checker reads structured input (YAML, JSON, source code) with its real parser, not a pattern.
 - A link stored on a row is not trusted: before the linked row is shown, returned, restored or copied, compare its `orgId` (or use `requireOwnedRow`). The test plants a second organisation's row in the link.
 - A query that says whether an action is allowed calls the same exported predicate the mutation calls, and a test shows both refusing the same case.
 - A redesign or split lists each control and behaviour of the old screen in the PR, and each has a test or a recorded ruling that drops it.
-- Every "refuses", "always" or "never" in a PR body or ADR points to the test or line that does it. Otherwise remove it.
+- Every "refuses", "always" or "never" in a PR body or ADR points to the test or line that does it. Otherwise add the test or remove the claim.
 - `maximumRowsRead` and `maximumBytesRead` do not bound a page when the client sends an end cursor. Prove a read limit on a real local backend; `convex-test` applies it and the real backend does not.
 - A screen says "none", "off" or "not connected" only after every read behind that sentence has answered. Its test renders once with each read still pending.
-- A step that holds a credential, or whose logs are public, reports the stage and exit code, never the other system's text. Its test plants a canary value and finds it in no output or artifact.
+- A step that holds a credential, or whose logs are public, reports the stage and exit code, never the other system's text. Its test plants a canary value and finds it in no output or artifact. The recorded exception is `convex deploy`'s own output.
 
 ### Issue tracker
 
