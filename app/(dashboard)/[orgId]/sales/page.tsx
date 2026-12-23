@@ -76,8 +76,8 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
   const [trail, setTrail] = useSaleTrail(orgId);
   const [now] = useState(() => Date.now());
   const older = useSearchParams().get("view") === "old" && access.customers;
-  // Someone who sells sees their own first; an accountant or a manager has none, and sees the team's.
-  const [scope, setScope] = useState<Scope>(access.sell && !access.deposits ? "mine" : "team");
+  // Whoever records sales carries on everyone's quotes; the others start with their own.
+  const [scope, setScope] = useState<Scope>(access.sell ? "team" : "mine");
   // Above everything that reloads, so that what is being answered or typed stays.
   const [dialog, setDialog] = useState<QuoteDialog | null>(null);
   const [question, setQuestion] = useState<SaleQuestion | null>(null);

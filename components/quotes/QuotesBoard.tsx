@@ -106,6 +106,7 @@ export function QuotesBoard({ scope, unfinished, context, priceIn }: Readonly<{
         {first && (
           <div className={cn("flex flex-wrap items-center justify-between gap-x-5 gap-y-3", said.note && "mt-4")}>
             <p className="min-w-0 flex-[1_1_240px] [overflow-wrap:anywhere]">
+              {t("QuoStartHere")}:{" "}
               <b>
                 <bdi>{titleOf(first, t)}</bdi>
                 {first.vehicle && first.customerName && (

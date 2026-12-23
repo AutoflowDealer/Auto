@@ -6,7 +6,7 @@ import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { applicationDealHref } from "@/components/sales/wizard/steps/OpenCashDealAction";
 import { pressed } from "@/components/tasks/TaskBoard";
 import { cn } from "@/lib/utils";
-import { Card, type RowContext } from "./QuoteRow";
+import { actionSlot, Card, type RowContext } from "./QuoteRow";
 import { titleOf, type OlderQuote, type Scope } from "./quoteWords";
 import { useOlderQuotes } from "./useOlderQuotes";
 
@@ -39,11 +39,13 @@ function OlderRow({ quote, context }: { quote: OlderQuote; context: RowContext }
           }
         />
       </span>
-      {href && (
-        <Link prefetch={false} href={href} aria-label={`${label}: ${titleOf(quote, t)}`} className={outlineButton}>
-          {label}
-        </Link>
-      )}
+      <div className={actionSlot}>
+        {href && (
+          <Link prefetch={false} href={href} aria-label={`${label}: ${titleOf(quote, t)}`} className={outlineButton}>
+            {label}
+          </Link>
+        )}
+      </div>
     </li>
   );
 }

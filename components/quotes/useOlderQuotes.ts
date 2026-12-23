@@ -16,7 +16,7 @@ export function useOlderQuotes(orgId: Id<"organizations">, scope: Scope) {
   const [wanted, setWanted] = useState(ROWS);
   const [held, setHeld] = useState<OlderRead | null>(null);
   const queries = useMemo((): RequestForQueries => {
-    const mine = scope === "mine" ? { mine: true } : {};
+    const mine: Record<string, true> = scope === "mine" ? { mine: true } : {};
     return Object.fromEntries(
       asks.map(({ cursor, size }, index) => [
         `${index}`,

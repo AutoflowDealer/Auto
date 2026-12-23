@@ -55,6 +55,9 @@ export function StepButton({ quote, context, main }: Readonly<{ quote: OpenQuote
   );
 }
 
+/** On a wide page every row's button takes the same room, so the prices line up. */
+export const actionSlot = "flex empty:hidden @min-[760px]:w-52 @min-[760px]:justify-end @min-[760px]:empty:flex";
+
 /** The car first, then who and how. A person who may not see cars gets the customer first. */
 export function Card({ quote, context, tone, mark, line }: Readonly<{
   quote: OpenQuote | OlderQuote;
@@ -171,7 +174,9 @@ export function QuoteRow({ quote, context }: Readonly<{ quote: OpenQuote; contex
             className={cn("mt-1 size-5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", shown && "rotate-180")}
           />
         </button>
-        <StepButton quote={quote} context={context} />
+        <div className={actionSlot}>
+          <StepButton quote={quote} context={context} />
+        </div>
       </div>
       <div id={id} hidden={!shown} className="space-y-3 pb-2 pt-3">
         {shown && (

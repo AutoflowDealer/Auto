@@ -33,7 +33,7 @@ const quotesMessages = defineBilingualMessages({
   QuoLikeCarLoading: ["Loading the car's details…", "عم نجيب مواصفات السيارة…"],
 
   // The panel
-  QuoTurnOurs: ["Our turn: the oldest first", "الدور علينا: الأقدم أول"],
+  QuoTurnOurs: ["It is our turn", "الدور علينا"],
   QuoTurnCalm: ["Nothing is needed from us now", "ما في شي مطلوب منا هلأ"],
   QuoTurnPartial: ["Not all the quotes could be read", "ما قدرنا نقرأ كل العروض"],
   QuoHeadMine: ["You have {open}.", "عندك {open}."],
@@ -133,7 +133,6 @@ const quotesMessages = defineBilingualMessages({
     "Contact the customer, then come back and say the quote was sent. The file is for people who may see cars.",
     "تواصل مع العميل، وبعدها ارجع وعلّم إن العرض انبعت. الملف للي معه صلاحية يشوف السيارات.",
   ],
-  QuoGetFile: ["Download the file", "نزّل الملف"],
   QuoWhatsApp: ["Open WhatsApp", "افتح الواتساب"],
   QuoWhatsAppText: ["Hello {name}, here is your quote for {car}.", "مرحبا {name}، هاد عرض السعر تبع {car}."],
   QuoWhatsAppPlain: ["Hello {name}, here is your quote.", "مرحبا {name}، هاد عرض السعر تبعك."],
