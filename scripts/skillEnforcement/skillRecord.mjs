@@ -273,12 +273,15 @@ export function buildRecord(input) {
   };
 }
 
-/** A transcript's records, or null when there is none here to read. That can only leave runs out of a record, never add one. */
-function recordsAt(file) {
+/**
+ * The session's own transcript, if this project folder has one. Any other error stands: a transcript that is there but
+ * cannot be read may hold a run that the record must show.
+ */
+function sessionRecords(file) {
   try {
-    return readRecords(linesOf(file));
+    return [readRecords(linesOf(file))];
   } catch (error) {
-    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error.code)) return null;
+    if (["ENOENT", "ENOTDIR"].includes(error.code)) return [];
     throw error;
   }
 }
@@ -289,14 +292,15 @@ function findTranscripts(configDir, session) {
   const projects = path.join(configDir, "projects");
   const found = [];
   for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
-    found.push({ session, agent: "-", records: recordsAt(path.join(projects, folder, `${session}.jsonl`)) });
+    const own = sessionRecords(path.join(projects, folder, `${session}.jsonl`));
+    found.push(...own.map((records) => ({ session, agent: "-", records })));
     const agents = path.join(projects, folder, session, "subagents");
     for (const name of existsSync(agents) ? readdirSync(agents, { recursive: true }) : []) {
       const agent = path.basename(name).match(/^agent-([\w-]+)\.jsonl$/)?.[1];
-      if (agent) found.push({ session, agent, records: recordsAt(path.join(agents, name)) });
+      if (agent) found.push({ session, agent, records: readRecords(linesOf(path.join(agents, name))) });
     }
   }
-  return found.filter((transcript) => transcript.records);
+  return found;
 }
 
 const withoutFrontmatter = (text) => text.replaceAll("\r", "").replace(/^---\n[\s\S]*?\n---\n/, "").trim();

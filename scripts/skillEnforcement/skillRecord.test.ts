@@ -7,7 +7,7 @@ import { constants } from "node:buffer";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { evaluate } from "./prSkillEvidence.mjs";
 import { buildRecord, linesOf, readRecords, redact, run, secretIn } from "./skillRecord.mjs";
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
@@ -16,6 +16,19 @@ import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidence
 import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
+// The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
+const refused = vi.hoisted(() => ({ code: "" }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const openSync = (file: string, flags: string) => {
+    if (refused.code && file.endsWith(`${SESSION}.jsonl`)) throw Object.assign(new Error(refused.code), { code: refused.code });
+    return actual.openSync(file, flags);
+  };
+  return { ...actual, default: { ...actual, openSync }, openSync };
+});
+afterEach(() => {
+  refused.code = "";
+});
 const build = (text: string, extra: Record<string, unknown> = {}) =>
   buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
@@ -288,6 +301,29 @@ describe("the command", () => {
     rmSync(main);
     symlinkSync(path.join(dir, "gone"), main, "junction");
     expect(run(["--write", body], io)).toBe(0);
+  });
+  // A transcript that is there but cannot be read may hold the run that the record must show.
+  test.each([
+    ["the session's file", "", `${SESSION}.jsonl`, "EISDIR"],
+    ["a subagent's file", path.join(SESSION, "subagents"), "agent-b1.jsonl", "EISDIR"],
+  ])("%s that cannot be read stops the command", (_name, folder, file, code) => {
+    const { io, body } = setup(session());
+    const transcript = path.join(dir, "projects", "any-folder-name", folder, file);
+    rmSync(transcript, { force: true });
+    mkdirSync(transcript);
+    expect(() => run(["--write", body], io)).toThrow(code);
+  });
+  test("a listed subagent file that is a link to nothing stops the command", () => {
+    const { io, body } = setup(session());
+    run(["--write", body], io);
+    symlinkSync(path.join(dir, "gone"), path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-b1.jsonl"), "junction");
+    expect(() => run(["--write", body], io)).toThrow("ENOENT");
+    expect(() => run(["--verify", "--body", body], io)).toThrow("ENOENT");
+  });
+  test.each(["EACCES", "EPERM"])("a transcript that the system refuses to open with %s stops the command", (code) => {
+    const { io, body } = setup(session());
+    refused.code = code;
+    expect(() => run(["--write", body], io)).toThrow(code);
   });
   test("what a session writes during the git lookups does not change its record", () => {
     const { io, body } = setup(session());
