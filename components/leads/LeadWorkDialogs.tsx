@@ -67,6 +67,9 @@ export function LogDialog({ lead, page, editor, current, onClose }: OneLead) {
   const [tried, setTried] = useState(false);
   const [left, setLeft] = useState<Left | null>(null);
   const taskLeft = Boolean(left?.missing.includes(TASK_LEFT));
+  // A refused task is asked for again for the lead as it is now, so that is who the form names.
+  const about = taskLeft ? (current(lead.id) ?? lead) : lead;
+  const noClock = next !== "no" && !timeZone;
   function followUp({ name, seller }: Lead): FollowUp | null {
     const days = NEXT_DAYS[next];
     if (days === null || !timeZone) return null;
@@ -77,19 +80,18 @@ export function LogDialog({ lead, page, editor, current, onClose }: OneLead) {
     };
   }
   async function submit() {
-    // The note is saved. A refused task is asked for again as it is chosen now, for the lead as it is now.
-    if (left && taskLeft) {
-      const live = current(lead.id) ?? lead;
-      return editor.finishLog(live, left.missing.includes(STAGE_LEFT), followUp(live), setLeft);
-    }
-    if (left) return left.retry();
+    if (left && !taskLeft) return left.retry();
     setTried(true);
+    // Without the clock a chosen task has no day. It is dropped only by the person who chose it.
+    if (noClock) return false;
+    // The note is saved. A refused task is asked for again as it is chosen now.
+    if (left) return editor.finishLog(about, left.missing.includes(STAGE_LEFT), followUp(about), setLeft);
     if (!spoke || note.trim().length > NOTE_LENGTH) return false;
     const what = t(spoke === "yes" ? "ProspectLogSpoke" : "ProspectLogNoAnswer");
     return editor.log(lead, note.trim() ? `${what}: ${note.trim()}` : what, spoke === "yes", followUp(lead), setLeft);
   }
   return (
-    <WorkDialog title={t("ProspectLogTitle")} about={<Who leads={[lead]} page={page} />} ok={t(left ? "ProspectTryRest" : "ProspectRecord")} onSubmit={submit} onClose={onClose}>
+    <WorkDialog title={t("ProspectLogTitle")} about={<Who leads={[about]} page={page} />} ok={t(left ? "ProspectTryRest" : "ProspectRecord")} onSubmit={submit} onClose={onClose}>
       <Entered left={left}>
         <ChoiceField
           wide
@@ -104,7 +106,7 @@ export function LogDialog({ lead, page, editor, current, onClose }: OneLead) {
         />
         <NoteField optional label={t("ProspectLogWhat")} value={note} onChange={setNote} error={tried && note.trim() ? noteProblem(note, t) : undefined} />
       </Entered>
-      {access.addTasks && timeZone && (
+      {access.addTasks && (timeZone || noClock) && (
         // A task that was refused can still be changed or dropped.
         <fieldset disabled={left !== null && !taskLeft} className="contents">
           <ChoiceField
@@ -117,6 +119,7 @@ export function LogDialog({ lead, page, editor, current, onClose }: OneLead) {
               ["tomorrow", t("WorkTomorrow")],
               ["week", t("WorkFollowWeek")],
             ]}
+            error={noClock ? t("ProspectNoClockTask") : undefined}
           />
         </fieldset>
       )}

@@ -344,6 +344,26 @@ test("a second try at a follow-up uses the day chosen now and the lead as it is 
   expect(dueDate - Date.now()).toBeGreaterThan(5 * DAY);
 });
 
+test("the form names the customer the follow-up is now for", async () => {
+  const view = await refusedFollowUp();
+  changed(view, theLead({ customerId: "c2", customer: { _id: "c2", firstName: "Sara", lastName: "Ali" } }));
+  expect(dialog().getByText("Sara Ali")).toBeTruthy();
+  expect(dialog().queryByText("Dana Omar")).toBeNull();
+});
+
+test("a chosen follow-up is not dropped when the dealership's clock goes missing, unless the person drops it", async () => {
+  const view = await refusedFollowUp();
+  state.answers["orgSettings:get"] = null;
+  view.rerender(page());
+  press("Try the rest again", dialog());
+  expect(await dialog().findByText(/We could not read the dealership's time zone/)).toBeTruthy();
+  expect(state.sent).toEqual([]);
+  fireEvent.click(dialog().getByRole("radio", { name: "No" }));
+  press("Try the rest again", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(state.sent).toEqual([]);
+});
+
 test("when the stage fails after a drive time was set, the form stays and a second try adds no second task", async () => {
   state.answers["leads:get"] = theLead({ stage: "NEW" });
   render(page());

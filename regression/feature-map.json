@@ -1387,6 +1387,7 @@
         "components/leads/SocialVehicleLinker.tsx",
         "components/leads/leadDates.ts",
         "components/leads/leadDisplay.ts",
+        "components/leads/socialPostUrl.ts",
         "components/leads/useLeadQueue.ts",
         "convex/aiDrafts.ts",
         "convex/customers.ts",
