@@ -69,7 +69,7 @@ export function throwVehicleSourceShape(code: VehicleSourceShapeCode): never {
  * The cost a vehicle request is recorded at: a consignment car's is the supplier's, an owned car's its purchase
  * price. `vehicleEdits.resolve` writes this on approval and the approvals feed shows the same figure.
  */
-export function vehicleRequestCost(isSourced: boolean, cost: { purchasePrice?: number; sourceCost?: number }) {
+export function vehicleRequestCost(isSourced: boolean, cost: { purchasePrice?: number; sourceCost?: number | null }) {
   return isSourced ? (cost.sourceCost ?? cost.purchasePrice) : cost.purchasePrice;
 }
 
