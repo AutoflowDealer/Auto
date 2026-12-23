@@ -9,10 +9,13 @@ import type { QueryCtx } from "../_generated/server";
 import { fromMinorUnits } from "./money";
 import { OPEN_RECEIVABLE_STATUSES, type DebtSource } from "./receivableOwed";
 import { receivableOutstandingFromRows } from "./subledgerAllocations";
+import { sameOrgOrNull } from "./tenancy";
 import { hasReadHeadroom, readBoundedStream } from "./transactionReadHeadroom";
 
 /** An invoice with more allocations than this gives no balance. */
 const ALLOCATIONS_PER_INVOICE = 200;
+/** Documents read for one sale. More than this gives no invoice amount. */
+const DOCUMENTS_PER_SALE = 20;
 
 export type Debt = {
   source: DebtSource;
@@ -97,21 +100,28 @@ export async function readCollectionDebts(
   return { debts, complete: refunded && !outOfRoom && rows.length <= limit };
 }
 
+/** An open customer invoice of a sale. Mirrors of collections rows and lender invoices are not one. */
+function isOpenSaleInvoice(doc: Doc<"receivableDocuments">): boolean {
+  return (
+    doc.sourceType === "sales" && doc.payerType === "CUSTOMER" && doc.documentType === "INVOICE" &&
+    (doc.status === "OPEN" || doc.status === "PARTIALLY_PAID")
+  );
+}
+
+/** Which debt an open invoice or a collections row is: the customer and the sale, apart from any amount. */
+const debtKey = (customerId: Id<"customers">, saleId: string) => `${customerId}:${saleId}`;
+
 /**
- * A sale's invoice the customer still owes on. Mirrors of collections rows and lender invoices are not
- * one. `complete: false` means there is a balance here that is not in the answer: another currency, or
- * allocations that could not all be read.
+ * What one invoice still shows. `complete: false` means there is a balance here that is not in the
+ * answer: another currency, or allocations that could not all be read.
  */
 async function invoiceDebt(
   ctx: QueryCtx,
   doc: Doc<"receivableDocuments">,
+  customerId: Id<"customers">,
   currency: string,
-  vehicleId?: Id<"vehicles">
+  vehicleId: Id<"vehicles">
 ): Promise<{ debt?: Debt; complete: boolean }> {
-  if (doc.sourceType !== "sales" || doc.payerType !== "CUSTOMER" || doc.documentType !== "INVOICE") {
-    return { complete: true };
-  }
-  if (!doc.customerId || (doc.status !== "OPEN" && doc.status !== "PARTIALLY_PAID")) return { complete: true };
   if (doc.currency !== currency) return { complete: false };
   const source = ctx.db
     .query("paymentAllocations")
@@ -123,7 +133,7 @@ async function invoiceDebt(
   if (outstandingMinor <= 0) return { complete: true };
   const debt: Debt = {
     source: "INVOICE",
-    customerId: doc.customerId,
+    customerId,
     amount: fromMinorUnits(outstandingMinor, doc.currency),
     dueDate: doc.dueDate,
     title: doc.documentNumber,
@@ -134,28 +144,59 @@ async function invoiceDebt(
   return { debt, complete: true };
 }
 
+/** `claimed` names every debt an open invoice stands for, whether or not its amount is in `debts`. */
+type InvoiceRead = Read & { claimed: string[] };
+
+/**
+ * The one check of what a sale's invoice is, for every query. `docs` are the open invoices naming one
+ * sale; `sale` is that sale if it is this organisation's. A document that does not carry the sale's own
+ * customer is not added. Of several, only the one the sale points to counts; with none, none does.
+ */
+async function saleInvoice(
+  ctx: QueryCtx,
+  sale: Doc<"sales"> | null,
+  docs: Doc<"receivableDocuments">[],
+  currency: string
+): Promise<{ claimed?: string; debt?: Debt; complete: boolean }> {
+  const theirs = sale ? docs.filter((doc) => doc.customerId === sale.customerId) : [];
+  const complete = theirs.length === docs.length;
+  if (!sale || theirs.length === 0) return { complete };
+  const claimed = debtKey(sale.customerId, sale._id);
+  const pointed = theirs.find((doc) => doc._id === sale.canonicalReceivableDocumentId);
+  const chosen = pointed ?? (theirs.length === 1 ? theirs[0] : undefined);
+  if (!chosen) return { claimed, complete: false };
+  const read = await invoiceDebt(ctx, chosen, sale.customerId, currency, sale.vehicleId);
+  return { claimed, debt: read.debt, complete: complete && read.complete };
+}
+
 /** The open invoices of one customer's sales, found by the identity the invoice writer uses. */
 export async function readCustomerInvoiceDebts(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
-  customerId: Id<"customers">,
   sales: Doc<"sales">[],
   currency: string
-): Promise<Read> {
+): Promise<InvoiceRead> {
   const debts: Debt[] = [];
+  const claimed: string[] = [];
   let complete = true;
   for (const sale of sales) {
-    if (!(await hasReadHeadroom(ctx))) return { debts, complete: false };
-    const doc = await ctx.db
+    if (!(await hasReadHeadroom(ctx))) return { debts, claimed, complete: false };
+    const source = ctx.db
       .query("receivableDocuments")
-      .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "sales").eq("sourceId", sale._id))
-      .first();
-    if (doc?.customerId !== customerId) continue;
-    const read = await invoiceDebt(ctx, doc, currency, sale.vehicleId);
-    if (read.debt) debts.push(read.debt);
-    complete &&= read.complete;
+      .withIndex("by_org_source", (q) => q.eq("orgId", orgId).eq("sourceType", "sales").eq("sourceId", sale._id));
+    const read = await readBoundedStream(ctx, source, DOCUMENTS_PER_SALE);
+    const open = read.docs.filter(isOpenSaleInvoice);
+    if (read.outOfHeadroom || read.docs.length > DOCUMENTS_PER_SALE) {
+      if (open.some((doc) => doc.customerId === sale.customerId)) claimed.push(debtKey(sale.customerId, sale._id));
+      complete = false;
+      continue;
+    }
+    const one = await saleInvoice(ctx, sale, open, currency);
+    if (one.claimed) claimed.push(one.claimed);
+    if (one.debt) debts.push(one.debt);
+    complete &&= one.complete;
   }
-  return { debts, complete };
+  return { debts, claimed, complete };
 }
 
 /** The organisation's open invoices, at most `limit` open documents of any kind. */
@@ -164,8 +205,8 @@ export async function readOrgInvoiceDebts(
   orgId: Id<"organizations">,
   limit: number,
   currency: string
-): Promise<Read> {
-  const debts: Debt[] = [];
+): Promise<InvoiceRead> {
+  const bySale = new Map<string, Doc<"receivableDocuments">[]>();
   let complete = true;
   let seen = 0;
   for (const status of ["PARTIALLY_PAID", "OPEN"] as const) {
@@ -173,15 +214,35 @@ export async function readOrgInvoiceDebts(
       .query("receivableDocuments")
       .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status));
     const read = await readBoundedStream(ctx, source, limit - seen);
-    for (const doc of read.docs.slice(0, limit - seen)) {
-      const one = await invoiceDebt(ctx, doc, currency);
-      if (one.debt) debts.push(one.debt);
-      complete &&= one.complete;
+    for (const doc of read.docs.slice(0, limit - seen).filter(isOpenSaleInvoice)) {
+      const docs = bySale.get(doc.sourceId);
+      if (docs) docs.push(doc);
+      else bySale.set(doc.sourceId, [doc]);
     }
     seen += read.docs.length;
-    if (read.outOfHeadroom || seen > limit) return { debts, complete: false };
+    if (read.outOfHeadroom || seen > limit) {
+      complete = false;
+      break;
+    }
   }
-  return { debts, complete };
+
+  const debts: Debt[] = [];
+  const claimed: string[] = [];
+  for (const [sourceId, docs] of bySale) {
+    if (!(await hasReadHeadroom(ctx))) {
+      // No room to read the sale: the document's own identity still hides the rows it replaces.
+      for (const doc of docs) if (doc.customerId) claimed.push(debtKey(doc.customerId, sourceId));
+      complete = false;
+      continue;
+    }
+    const saleId = ctx.db.normalizeId("sales", sourceId);
+    const sale = saleId ? sameOrgOrNull(await ctx.db.get(saleId), orgId) : null;
+    const one = await saleInvoice(ctx, sale, docs, currency);
+    if (one.claimed) claimed.push(one.claimed);
+    if (one.debt) debts.push(one.debt);
+    complete &&= one.complete;
+  }
+  return { debts, claimed, complete };
 }
 
 /** One customer's debts from both sources, each counted once. `sales` is the capped read of theirs. */
@@ -193,30 +254,29 @@ export async function readCustomerDebts(
   { limit, currency }: { limit: number; currency: string }
 ): Promise<Read> {
   const rows = await readCollectionDebts(ctx, orgId, limit, customerId);
-  const invoices = await readCustomerInvoiceDebts(ctx, orgId, customerId, sales.sales, currency);
-  const { debts, agreed } = oncePerDebt(rows.debts, invoices.debts, currency);
+  const invoices = await readCustomerInvoiceDebts(ctx, orgId, sales.sales, currency);
+  const { debts, agreed } = oncePerDebt(rows.debts, invoices, currency);
   return { debts, complete: agreed && rows.complete && invoices.complete && sales.complete };
 }
 
 /**
  * A sale's debt is counted once, and the open invoice is the authority: a collections row of the same
- * customer that names the sale is left out. `agreed` is false when such rows and the invoice differ. A
- * row naming another customer's sale is that other customer's row, and hides nothing.
+ * customer that names the sale is left out, even when the invoice's amount is withheld. `agreed` is
+ * false when such rows and the invoice differ. A row naming another customer's sale is that other
+ * customer's row, and hides nothing.
  */
-export function oncePerDebt(collections: Debt[], invoices: Debt[], currency: string) {
-  const key = (debt: Debt) => `${debt.customerId}:${debt.saleId}`;
-  const invoiced = new Map(invoices.map((debt) => [key(debt), debt.amount]));
+export function oncePerDebt(collections: Debt[], invoices: { debts: Debt[]; claimed: string[] }, currency: string) {
+  const invoiced = new Map(invoices.claimed.map((key) => [key, 0]));
+  for (const debt of invoices.debts) invoiced.set(debtKey(debt.customerId, debt.saleId!), debt.amount);
   const replaced = new Map<string, number>();
   const kept: Debt[] = [];
   for (const debt of collections) {
-    if (debt.saleId && invoiced.has(key(debt))) {
-      replaced.set(key(debt), (replaced.get(key(debt)) ?? 0) + debt.amount);
-    } else {
-      kept.push(debt);
-    }
+    const key = debt.saleId && debtKey(debt.customerId, debt.saleId);
+    if (key && invoiced.has(key)) replaced.set(key, (replaced.get(key) ?? 0) + debt.amount);
+    else kept.push(debt);
   }
   const agreed = [...replaced].every(
-    ([sale, amount]) => roundMoney(amount, currency) === roundMoney(invoiced.get(sale)!, currency)
+    ([key, amount]) => roundMoney(amount, currency) === roundMoney(invoiced.get(key)!, currency)
   );
-  return { debts: [...kept, ...invoices], agreed };
+  return { debts: [...kept, ...invoices.debts], agreed };
 }

@@ -15,11 +15,13 @@ Owed is returned as a total and its two parts.
 - **Late** is a due date before the start of today in the dealership's time zone, whatever the stored status says. Due today is not late. A due date stored as a moment, not a date key, is read as the dealership's day of that moment.
 - An invoice always has a due date. For an ordinary sale it is the sale date, and for an approved unpaid balance the promised date, so a sale with no agreed date reads late from the next day. The aging report reads it the same way.
 - A sale recorded without its money receipt reads as owed, because that is what the books say.
+- All three queries decide a sale's invoice with one check. The document counts only when its sale exists, belongs to the dealership and has the document's customer. A document that names no such sale is not added and the figure is `complete: false`.
+- If a sale has more than one open invoice, the one the sale points to (`canonicalReceivableDocumentId`) counts. Without a pointer to one of them, none counts and the figure is `complete: false`.
 
 ### One debt is never in both parts
 
 - A collections row can no longer name a sale: the writers refuse it (`assertNoSaleIdOnNewReceivable`).
-- The open invoice is the books' authority. An old row that names the sale of an open invoice of the same customer is left out and the invoice counts; if the two amounts differ, the figure is `complete: false`. A row that names another customer's sale hides nothing.
+- The open invoice is the books' authority. An old row that names the sale of an open invoice of the same customer is left out and the invoice counts; if the two amounts differ, the figure is `complete: false`. This holds when the invoice's amount cannot be given (another currency, too many allocations, no room left, or two invoices and no pointer): the old row stays out and the invoice adds nothing. A row that names another customer's sale hides nothing.
 - A collections row's own canonical mirror has `sourceType "legacy_receivable"`, which the invoice part does not read.
 - A finance company's share is a different document (`payerType FINANCE_COMPANY`, `sourceType finance_application`) and is never counted as the customer's.
 - Only an allocation of the dealership, in the invoice's currency, pays an invoice.
@@ -32,7 +34,10 @@ The amount shown is what could be added honestly, and is not the whole figure wh
 - an invoice is in another currency than the dealership's: it is not summed;
 - an invoice has more than 200 allocations: it gives no amount;
 - an old row marked `REFUNDED` still shows money open: whether it is owed cannot be told, so it is not added;
-- an old row and the invoice of the same sale disagree.
+- an old row and the invoice of the same sale disagree;
+- an invoice names no sale of its customer, or a sale has several open invoices and points to none, or more than 20 receivable documents.
+
+`customerFacts.forList` also carries a `complete` flag for the list. When there is no room to check every id asked for, the unchecked ids have no row and the flag is false. An id is never returned before its customer is read and found to be the dealership's.
 
 ### Not counted
 
@@ -62,9 +67,9 @@ Reads run one at a time and each asks the transaction for room first (`convex/ut
 
 | Query | Caps |
 |---|---|
-| `customerFacts.forList` (at most 50 customers) | per customer: 100 open collections rows, 25 sales each with its invoice and allocations, 25 applications, one car |
-| `customerFacts.forCustomer` | 100 open collections rows, 100 sales each with its invoice and allocations, 100 applications, one car per row |
-| `customerFacts.totals` | one aggregate count, 2000 open collections rows, 2000 open receivable documents with their allocations, 50 customer names |
+| `customerFacts.forList` (at most 50 customers) | per customer: 100 open collections rows, 25 sales each with up to 20 receivable documents and its invoice's allocations, 25 applications, one car |
+| `customerFacts.forCustomer` | 100 open collections rows, 100 sales each with up to 20 receivable documents and its invoice's allocations, 100 applications, one car per row |
+| `customerFacts.totals` | one aggregate count, 2000 open collections rows, 2000 open receivable documents with their sales and allocations, 50 customer names |
 
 `asOf` chooses the dealership's day. A screen passes a value that stays the same all day, so the query stays cached, and moves it on at midnight.
 

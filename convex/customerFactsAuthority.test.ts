@@ -81,11 +81,91 @@ test("customer and car lookups stop before the transaction's limit instead of fa
     customerIds.push(customerId);
     await s.debt({ customerId });
   }
-  const list = await s.alice.query(api.customerFacts.forList, { orgId: s.orgId, customerIds, asOf: AS_OF });
-  expect(list.rows).toHaveLength(20); // guardrail-4-fixture: the twenty customers seeded
-  expect(list.rows.at(-1)!.owed).toMatchObject({ complete: false });
+  const asked = [...customerIds, s.foreignCustomerId];
+  const list = await s.alice.query(api.customerFacts.forList, { orgId: s.orgId, customerIds: asked, asOf: AS_OF });
+  // Ids there was no room to check are left out, the foreign one with them, and the list says so.
+  expect(list.complete).toBe(false);
+  expect(list.rows.length).toBeGreaterThan(0);
+  expect(customerIds).toEqual(expect.arrayContaining(list.rows.map((row) => row.customerId)));
   expect((await s.totals()).owing).toMatchObject({ complete: false });
 }, 60_000);
+
+test("a list whose every id was checked says it is complete, and drops a foreign one", async () => {
+  const s = await seed();
+  const customerIds = [s.customerId, s.foreignCustomerId];
+  const list = await s.alice.query(api.customerFacts.forList, { orgId: s.orgId, customerIds, asOf: AS_OF });
+  expect(list).toMatchObject({ complete: true, rows: [{ customerId: s.customerId }] });
+  expect(list.rows).toHaveLength(1); // guardrail-4-fixture: the one customer of ours that was asked for
+});
+
+describe("an open invoice whose amount is withheld still replaces the sale's old collections row", () => {
+  const nothingAdded = { amount: 0, count: 0, collections: 0, invoices: 0 };
+
+  test("more allocations than are read", async () => {
+    const s = await seed();
+    const saleId = await s.sale();
+    await s.debt({ saleId, outstandingAmount: 40 });
+    const documentId = await s.invoice(saleId);
+    for (let i = 0; i < 201; i++) await s.allocate(documentId, 1);
+    await expectOwed(s, nothingAdded, false);
+  }, 60_000);
+
+  test("another currency than the dealership's", async () => {
+    const s = await seed();
+    const saleId = await s.sale();
+    await s.debt({ saleId, outstandingAmount: 40 });
+    await s.invoice(saleId, { currency: "USD", scale: 2, originalAmountMinor: 500_000 });
+    await expectOwed(s, nothingAdded, false);
+  });
+});
+
+describe("two open invoices for one sale", () => {
+  async function twice() {
+    const s = await seed();
+    const saleId = await s.sale();
+    await s.invoice(saleId, { originalAmountMinor: 40_000 });
+    const second = await s.invoice(saleId);
+    return { s, saleId, second };
+  }
+
+  test("the one the sale points to counts", async () => {
+    const { s, saleId, second } = await twice();
+    await s.t.run((ctx) => ctx.db.patch(saleId, { canonicalReceivableDocumentId: second }));
+    await expectOwed(s, { amount: 3000, count: 1, invoices: 3000 });
+  });
+
+  test("without a pointer none is added, nor the old row they replace", async () => {
+    const { s, saleId } = await twice();
+    await s.debt({ saleId, outstandingAmount: 40 });
+    await expectOwed(s, { amount: 0, count: 0, collections: 0, invoices: 0 }, false);
+  });
+});
+
+describe("a sales invoice that names no sale of its customer is not added", () => {
+  async function expectNotAdded(sourceId: (s: Awaited<ReturnType<typeof seed>>) => Promise<string>) {
+    const s = await seed();
+    await s.invoice(await sourceId(s));
+    expect((await s.totals()).owing).toMatchObject({ amount: 0, customers: 0, complete: false });
+  }
+
+  test("a sale that does not exist", () => expectNotAdded(async () => "no-such-sale"));
+
+  test("another organisation's sale", () => expectNotAdded((s) => s.sale({ orgId: s.otherOrgId })));
+
+  test("a sale of another customer, on that customer's page too", async () => {
+    const s = await seed();
+    const otherId = await s.t.run((ctx) =>
+      ctx.db.insert("customers", { orgId: s.orgId, firstName: "Omar", lastName: "K" })
+    );
+    await s.invoice(await s.sale({ customerId: otherId }));
+    await s.invoice(await s.sale());
+    expect((await s.list()).owed).toMatchObject({ amount: 3000, complete: true });
+    expect((await s.page()).owed).toMatchObject({ amount: 3000, complete: true });
+    expect((await s.totals()).owing).toMatchObject({ amount: 3000, complete: false });
+    const theirs = await s.alice.query(api.customerFacts.forCustomer, { orgId: s.orgId, customerId: otherId, asOf: AS_OF });
+    expect(theirs.owed).toMatchObject({ amount: 0, complete: false });
+  });
+});
 
 test("an open application for several cars says how many", async () => {
   const s = await seed();

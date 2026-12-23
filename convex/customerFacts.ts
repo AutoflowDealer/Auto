@@ -73,18 +73,13 @@ async function liveCustomer(ctx: QueryCtx, orgId: Id<"organizations">, customerI
   return customer && !customer.isDeleted ? customer : null;
 }
 
-/** A customer there was no room to look up: nothing of theirs was read. */
-function unread(customerId: Id<"customers">, mayOwed: boolean, mayDeals: boolean) {
-  const owed = { amount: 0, late: 0, count: 0, collections: 0, invoices: 0, complete: false };
-  const deal = { open: null, more: 0, complete: false };
-  return { customerId, ...(mayOwed && { owed }), ...(mayDeals && { deal }) };
-}
-
 /** For a page of the list: what each customer owes and their newest open deal. */
 export const forList = query({
   args: { orgId: v.id("organizations"), customerIds: v.array(v.id("customers")), asOf: v.number() },
   returns: v.object({
     currency: v.string(),
+    /** False when there was no room to check every id asked for: the ones not checked have no row. */
+    complete: v.boolean(),
     rows: v.array(
       v.object({
         customerId: v.id("customers"),
@@ -105,11 +100,13 @@ export const forList = query({
       const mayDeals = may(role, PERMISSIONS.VIEW_SALES);
 
       const rows = [];
+      let complete = true;
       // One customer at a time: the read budget is one for the whole call.
       for (const customerId of new Set(args.customerIds)) {
+        // An id that cannot be checked is not echoed back as a customer.
         if (!(await hasReadHeadroom(ctx))) {
-          rows.push(unread(customerId, mayOwed, mayDeals));
-          continue;
+          complete = false;
+          break;
         }
         if (!(await liveCustomer(ctx, args.orgId, customerId))) continue;
         const sales =
@@ -132,7 +129,7 @@ export const forList = query({
         }
         rows.push({ customerId, ...(owed && { owed }), ...(deal && { deal }) });
       }
-      return { currency, rows };
+      return { currency, complete, rows };
     } catch (error) {
       failGenerically("customerFacts.forList", error);
     }
@@ -242,7 +239,7 @@ export const totals = query({
       const today = await orgToday(ctx, args.orgId, args.asOf);
       const rows = await readCollectionDebts(ctx, args.orgId, ORG_DEBTS);
       const invoices = await readOrgInvoiceDebts(ctx, args.orgId, ORG_DEBTS, currency);
-      const { debts, agreed } = oncePerDebt(rows.debts, invoices.debts, currency);
+      const { debts, agreed } = oncePerDebt(rows.debts, invoices, currency);
 
       const byCustomer = new Map<Id<"customers">, Debt[]>();
       for (const debt of debts) {
