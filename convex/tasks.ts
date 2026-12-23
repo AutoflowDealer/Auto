@@ -7,7 +7,7 @@ import { requireTenantAuth, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyUser, getActorName } from "./utils/notifications";
 import { getOrgTimeZone } from "./utils/orgBusinessDay";
-import { dayStarts, describeTasks, takeLive, taskRow } from "./utils/taskRows";
+import { dayStarts, describeTasks, taskRow } from "./utils/taskRows";
 
 async function requireTaskAssignee(
   ctx: MutationCtx,
@@ -115,7 +115,9 @@ export const list = query({
       .filter((q) => q.neq(q.field("isDeleted"), true))
       .paginate(args.paginationOpts);
 
-    return { ...pageResult, page: await describeTasks(ctx, orgId, role, pageResult.page) };
+    // Today's screen shows no car or lead, so the list without byDue does not read them.
+    const page = await describeTasks(ctx, orgId, role, pageResult.page, args.byDue === true);
+    return { ...pageResult, page };
   },
 });
 
@@ -147,18 +149,30 @@ export const dueSummary = query({
       const startOf = dayStarts(await getOrgTimeZone(ctx, orgId), args.asOf);
       const starts = [0, 1, 2, 3, 4, 5, 6, 7].map(startOf);
 
-      const count = async (from: number, before?: number) => {
+      const rowsDue = (isDeleted: false | undefined, from: number, before?: number) => {
         const range = assignedTo
-          ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", (q) => {
-              const due = q.eq("orgId", orgId).eq("assignedTo", assignedTo).eq("status", "PENDING").gte("dueDate", from);
+          ? ctx.db.query("tasks").withIndex("by_org_assignedTo_status_deleted_due", (q) => {
+              const due = q
+                .eq("orgId", orgId)
+                .eq("assignedTo", assignedTo)
+                .eq("status", "PENDING")
+                .eq("isDeleted", isDeleted)
+                .gte("dueDate", from);
               return before === undefined ? due : due.lt("dueDate", before);
             })
-          : ctx.db.query("tasks").withIndex("by_org_status_due", (q) => {
-              const due = q.eq("orgId", orgId).eq("status", "PENDING").gte("dueDate", from);
+          : ctx.db.query("tasks").withIndex("by_org_status_deleted_due", (q) => {
+              const due = q.eq("orgId", orgId).eq("status", "PENDING").eq("isDeleted", isDeleted).gte("dueDate", from);
               return before === undefined ? due : due.lt("dueDate", before);
             });
-        const live = await takeLive(range, COUNT_LIMIT + 1);
-        return { count: Math.min(live.length, COUNT_LIMIT), capped: live.length > COUNT_LIMIT };
+        return range.take(COUNT_LIMIT + 1);
+      };
+      const count = async (from: number, before?: number) => {
+        const [unmarked, restored] = await Promise.all([
+          rowsDue(undefined, from, before),
+          rowsDue(false, from, before),
+        ]);
+        const live = unmarked.length + restored.length;
+        return { count: Math.min(live, COUNT_LIMIT), capped: live > COUNT_LIMIT };
       };
 
       const [late, later, ...days] = await Promise.all([
@@ -191,17 +205,28 @@ export const finished = query({
       const before = startOf(1);
 
       const { orgId, assignedTo } = args;
-      const range = assignedTo
-        ? ctx.db.query("tasks").withIndex("by_org_assignedTo_closedAt", (q) =>
-            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since).lt("closedAt", before)
-          )
-        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) =>
-            q.eq("orgId", orgId).gte("closedAt", since).lt("closedAt", before)
-          );
-      const live = await takeLive(range.order("desc"), FINISHED_LIMIT + 1);
+      const closed = (isDeleted: false | undefined) => {
+        const range = assignedTo
+          ? ctx.db.query("tasks").withIndex("by_org_assignedTo_deleted_closedAt", (q) =>
+              q
+                .eq("orgId", orgId)
+                .eq("assignedTo", assignedTo)
+                .eq("isDeleted", isDeleted)
+                .gte("closedAt", since)
+                .lt("closedAt", before)
+            )
+          : ctx.db.query("tasks").withIndex("by_org_deleted_closedAt", (q) =>
+              q.eq("orgId", orgId).eq("isDeleted", isDeleted).gte("closedAt", since).lt("closedAt", before)
+            );
+        return range.order("desc").take(FINISHED_LIMIT + 1);
+      };
+      const [unmarked, restored] = await Promise.all([closed(undefined), closed(false)]);
+      const live = [...unmarked, ...restored].sort(
+        (a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0) || b._creationTime - a._creationTime
+      );
 
       return {
-        rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT)),
+        rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT), true),
         capped: live.length > FINISHED_LIMIT,
       };
     } catch (error) {

@@ -22,4 +22,6 @@ Default roles with `view:tasks` (OWNER, MANAGER, SALES) hold all three record pe
 | `canOpenLead` | `view:leads` |
 
 Who sees whose tasks is unchanged: a holder of `view:tasks` reads the whole team's. `assignedTo` is a filter, not a boundary.
+`tasks.list` without `byDue` reads no car or lead: `vehicleName` is `null` and `canOpenLead` `false` there for every role.
+
 A task's own title and description are free text and may hold a name.

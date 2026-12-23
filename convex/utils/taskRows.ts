@@ -16,12 +16,16 @@ export const taskRow = v.object({
   canOpenLead: v.boolean(),
 });
 
-/** Adds the names a row shows. A linked record is named only for a role that may open it. */
+/**
+ * Adds the names a row shows. A linked record is named only for a role that may open it. Without
+ * `withRecords`, cars and leads are not read: `vehicleName` is null and `canOpenLead` false.
+ */
 export async function describeTasks(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
   role: Doc<"roles">,
   tasks: Doc<"tasks">[],
+  withRecords: boolean,
 ) {
   const may = (permission: Permission) => isSystemOwnerRole(role) || role.permissions.includes(permission);
   // Many rows point at the same person or record, so each is read once.
@@ -44,8 +48,8 @@ export async function describeTasks(
     tasks.map(async (task) => {
       const assignee = await read(task.assignedTo);
       const customer = await linked(task.customerId, PERMISSIONS.VIEW_CUSTOMERS);
-      const vehicle = await linked(task.vehicleId, PERMISSIONS.VIEW_VEHICLES);
-      const lead = await linked(task.leadId, PERMISSIONS.VIEW_LEADS);
+      const vehicle = withRecords ? await linked(task.vehicleId, PERMISSIONS.VIEW_VEHICLES) : null;
+      const lead = withRecords ? await linked(task.leadId, PERMISSIONS.VIEW_LEADS) : null;
       return {
         ...task,
         assigneeName: assignee ? assignee.name || assignee.email : "Unknown",
@@ -55,18 +59,6 @@ export async function describeTasks(
       };
     })
   );
-}
-
-/**
- * The first `limit` rows of an ordered query that are not deleted. A deleted row is read and passed
- * over, so it never uses up a cap.
- */
-export async function takeLive(range: AsyncIterable<Doc<"tasks">>, limit: number) {
-  const live: Doc<"tasks">[] = [];
-  for await (const task of range) {
-    if (!task.isDeleted && live.push(task) === limit) break;
-  }
-  return live;
 }
 
 /** The first instant of the dealership's day that is `offset` days from the day holding `asOf`. */

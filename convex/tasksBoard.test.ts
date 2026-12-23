@@ -150,11 +150,46 @@ describe("tasks.list", () => {
     await s.add({ customerId: s.customerId, vehicleId: s.vehicleId, leadId: s.leadId });
     await s.tenant("limited", ["view:tasks"], s.a.orgId);
 
-    const full = await s.alice.query(api.tasks.list, { orgId: s.a.orgId, paginationOpts: PAGE });
+    const args = { orgId: s.a.orgId, byDue: true, paginationOpts: PAGE };
+    const full = await s.alice.query(api.tasks.list, args);
     expect(full.page[0]).toMatchObject({ customerName: "Sara K", vehicleName: "2019 Kia Rio", canOpenLead: true });
 
-    const limited = await s.as("limited").query(api.tasks.list, { orgId: s.a.orgId, paginationOpts: PAGE });
+    const limited = await s.as("limited").query(api.tasks.list, args);
     expect(limited.page[0]).toMatchObject({ customerName: null, vehicleName: null, canOpenLead: false });
+    const old = await s.as("limited").query(api.tasks.list, { orgId: s.a.orgId, paginationOpts: PAGE });
+    expect(old.page[0].customerName).toBeNull();
+  });
+
+  test("the list without byDue names the customer and reads no car or lead", async () => {
+    const s = await seed();
+    await s.add({ customerId: s.customerId, vehicleId: s.vehicleId, leadId: s.leadId });
+    const old = await s.alice.query(api.tasks.list, { orgId: s.a.orgId, paginationOpts: PAGE });
+    expect(old.page[0]).toMatchObject({ customerName: "Sara K", vehicleName: null, canOpenLead: false });
+  });
+
+  test("byDue leaves out a deleted task and keeps one restored with isDeleted false", async () => {
+    const s = await seed();
+    await s.add({ isDeleted: true });
+    const restored = await s.add({ isDeleted: false });
+    const page = await s.alice.query(api.tasks.list, { orgId: s.a.orgId, byDue: true, paginationOpts: PAGE });
+    expect(page.page.map((task) => task._id)).toEqual([restored]);
+  });
+
+  test("another organisation's tasks stay out of the counts, the finished list and byDue", async () => {
+    const s = await seed();
+    await s.t.run(async (ctx) => {
+      const task = { orgId: s.b.orgId, assignedTo: s.a.userId, title: "Theirs", dueDate: TODAY + HOUR };
+      await ctx.db.insert("tasks", { ...task, status: "PENDING" });
+      await ctx.db.insert("tasks", { ...task, status: "COMPLETED", closedAt: TODAY });
+    });
+    for (const assignedTo of [undefined, s.a.userId]) {
+      const base = { orgId: s.a.orgId, assignedTo };
+      const summary = await s.alice.query(api.tasks.dueSummary, { ...base, asOf: AS_OF });
+      expect(summary.days[0].count).toBe(0);
+      expect((await s.alice.query(api.tasks.finished, { ...base, asOf: AS_OF })).rows).toEqual([]);
+      const list = await s.alice.query(api.tasks.list, { ...base, byDue: true, paginationOpts: PAGE });
+      expect(list.page).toEqual([]);
+    }
   });
 
   test("gives no name for a deleted record or one of another organisation", async () => {
@@ -165,7 +200,7 @@ describe("tasks.list", () => {
       await ctx.db.patch(s.vehicleId, { orgId: s.b.orgId });
       await ctx.db.patch(s.leadId, { isDeleted: true });
     });
-    const page = await s.alice.query(api.tasks.list, { orgId: s.a.orgId, paginationOpts: PAGE });
+    const page = await s.alice.query(api.tasks.list, { orgId: s.a.orgId, byDue: true, paginationOpts: PAGE });
     expect(page.page[0]).toMatchObject({ customerName: null, vehicleName: null, canOpenLead: false });
   });
 });
@@ -237,6 +272,29 @@ describe("finished tasks", () => {
     await s.add({ status: "COMPLETED", closedAt: TODAY });
     const over = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
     expect([over.rows.length, over.capped]).toEqual([100, true]);
+  });
+
+  test("501 live open tasks and one deleted are capped, and a restored closure is listed", async () => {
+    const s = await seed();
+    await s.add({ dueDate: TODAY - DAY, isDeleted: true });
+    await s.add({ dueDate: TODAY - DAY }, 500);
+    await s.add({ dueDate: TODAY - DAY, isDeleted: false });
+    const summary = await s.alice.query(api.tasks.dueSummary, { orgId: s.a.orgId, asOf: AS_OF });
+    expect(summary.late).toEqual({ count: 500, capped: true });
+
+    const older = await s.add({ status: "COMPLETED", closedAt: TODAY });
+    const restored = await s.add({ status: "COMPLETED", closedAt: TODAY + HOUR, isDeleted: false });
+    const newest = await s.add({ status: "COMPLETED", closedAt: TODAY + 2 * HOUR });
+    const done = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
+    expect(done.rows.map((task) => task._id)).toEqual([newest, restored, older]);
+  });
+
+  test("hides linked names from a limited role in the finished list", async () => {
+    const s = await seed();
+    await s.add({ status: "COMPLETED", closedAt: TODAY, customerId: s.customerId, vehicleId: s.vehicleId, leadId: s.leadId });
+    await s.tenant("limited", ["view:tasks"], s.a.orgId);
+    const done = await s.as("limited").query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
+    expect(done.rows[0]).toMatchObject({ customerName: null, vehicleName: null, canOpenLead: false });
   });
 
   test("a newer deleted closure does not push out a live one or count as more", async () => {
