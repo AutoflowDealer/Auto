@@ -110,7 +110,7 @@ export function requiredSkills(step, classes) {
 }
 
 // Plugin and nested invocations keep their namespaces. The gate names root skills.
-const normSkill = (skill) => String(skill).replace(/^\/+/, "");
+export const normSkill = (skill) => String(skill).replace(/^\/+/, "");
 const COMMAND_MARKER = /<command-name>\/?([^<\s]+)<\/command-name>/g;
 const SOURCE_RECORD = /^Base directory for this skill: ([^\n]+)/;
 const normalizeSourcePath = (value) => {
