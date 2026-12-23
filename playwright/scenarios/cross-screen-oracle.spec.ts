@@ -94,8 +94,9 @@ async function readNotifications(page: Page, orgId: string): Promise<Reading[]> 
         if (inbox === null) return null;
         const bellButton = page.locator("button:has(svg.lucide-bell)");
         if ((await bellButton.count()) !== 1) return null;
-        const badge = bellButton.locator("> div");
-        const bell = (await badge.count()) === 0 ? 0 : num(await text(badge.first()));
+        // The button holds an icon and the badge, so its whole text is the badge whatever element draws it.
+        const label = await text(bellButton);
+        const bell = label === null ? null : label.trim() === "" ? 0 : num(label);
         return bell === null ? null : { bell, unread: inbox.unread };
       })
     : null;

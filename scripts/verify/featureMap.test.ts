@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 const map = JSON.parse(readFileSync(path.join(root, "regression/feature-map.json"), "utf8"));
 
 /** Lower this when a page moves from pending to features. It never goes up: map a new page instead. */
-const PENDING_CEILING = 62;
+const PENDING_CEILING = 55;
 
 const readFromDisk = (file: string) => {
   try {
