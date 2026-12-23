@@ -1,6 +1,6 @@
 # SCRUM-974 (+520, 518, 823): a cheque action applies only to what the operator reviewed
 
-Status: accepted after a design attack. PR A (screens) built; B to D pending. Risk: CRITICAL (reverses a receipt).
+Status: accepted after a design attack. PR A, B and B2 merged; PR C (screens) in review; PR D (the server requires the fields) pending. Risk: CRITICAL (reverses a receipt).
 
 ## Invariant
 
@@ -81,6 +81,18 @@ Until PR D an old tab is unprotected on the server. `returnCheque` and `replaceC
 **Not covered.** A custom role with `CONFIRM_FINANCE_DISBURSEMENT` and without `VIEW_SALES` cannot open the cockpit, so it is served no cheque. This is older than this change, and such a role cannot open the deal page where the confirm button is. Once PR D requires `expectedChequeId`, such a role can no longer confirm by calling the API directly.
 
 **Where the new refusal can be seen.** Only when finance access is removed while a dialog holding a face is open; it has English and Arabic text. The `VALIDATION_FAILED` refusal for a status or face sent with no named cheque is not reachable from a screen (screens send all of them or none), so it keeps its English text; a dictionary entry for that shared code would replace the messages of every other use of it.
+
+## PR C as built (screens)
+
+Merges only after PR B and PR B2 are deployed and checked against the function spec.
+
+- **What a screen sends** (`lib/reviewedCheque.ts`). The deal dialogs capture `fcCheque.live` when they open. One cheque: its id (confirm and correct), status, and face unless it is `"NOT_SHOWN"`. No cheque: `expectedChequeId: null`. Two or more, or hidden: nothing. Attestation sends the status and face only when the live cheque is the one being attested.
+- **A window opened on two cheques sends no command that names none.** Confirm and correct are disabled and their handlers refuse, because returning one cheque does not move the disbursement version (`collections/chequeLifecycle.ts`, `returnChequeHandler` patches the cheque only) and the server would then compare nothing and act on the other one. Attestation is unchanged: it names its cheque and the person types the face read off the instrument. A hidden or unloaded cheque disables nothing, because that would block legitimate roles; the server's own refusal speaks there.
+- **What is shown is what is sent.** A Collections row and an invoice receipts row show the recorded face in its own currency, and the display `amount` only when no face is recorded. The confirm window shows the captured face beside the bank and number.
+- **List rows** (Collections and the invoice receipts panel) are read only with `VIEW_FINANCE`, so they send the status and face of the row that was pressed.
+- **Retries.** A clearance keeps the reviewed state with its bank and key. A confirmation key is bound to the bank and the reviewed state: a different review is a new command.
+- **On `CHEQUE_CHANGED_SINCE_REVIEW`** the dialog closes and says why; the fresh deal or row is already on screen.
+- **Not sent.** The cheque return from the deal takes no reviewed state (PR A captures its target), nor does the return of a cleared cheque.
 
 ## Rollout
 

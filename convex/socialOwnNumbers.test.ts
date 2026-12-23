@@ -594,7 +594,7 @@ async function measureNoCandidate(platform: "instagram" | "facebook") {
   });
   console.info("SCRUM-949 round4 no-candidate door I/O", JSON.stringify({ platform, metrics }));
   expect((await snapshot(t, orgId)).customers[0]?.phone).toBeUndefined();
-  expect(metrics.databaseQueries.used).toBeLessThanOrEqual(platform === "instagram" ? 38 : 39);
+  expect(metrics.databaseQueries.used).toBeLessThanOrEqual(platform === "instagram" ? 39 : 40); // +1: SCRUM-1181 reads the shadow switch (aiOrgSettings) for each text DM
   expect(metrics.documentsRead.used).toBeLessThanOrEqual(37);
 }
 
