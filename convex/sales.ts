@@ -8,6 +8,7 @@ import { paginationOptsValidator } from "convex/server";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { canReadVehicleCost, projectOptionalVehicleForRole } from "./utils/vehicleCostVisibility";
+import { frozenCommissionBaseMinor } from "./utils/approvalExcessPlan";
 import { notifyManagers, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
 import { validateInput } from "./utils/validation";
@@ -2254,18 +2255,14 @@ export const recalculateCommission = mutation({
       // SCRUM-766 PR-C: a financed consigned sale on a server-derived plan froze its commission
       // basis M = K - E_eff - contra as `financedNetRevenue` at completion, and the commission
       // was worked out from that same figure. Recalculation reads it back (never below 0) so the
-      // two cannot drift; a stored figure that is corrupt or in another currency is refused,
-      // never silently replaced by the older margin. Absent keeps the margin path below.
+      // two cannot drift; the approval excess inside it earns no commission; a stored figure that is corrupt or in
+      // another currency is refused, never silently replaced by the older margin. Absent keeps the margin path below.
       const frozenNet = sale.financedNetRevenue;
       let frozenNetEarnings: number | undefined;
       if (isConsignedAgentSale(vehicle) && frozenNet !== undefined) {
-        if (
-          !Number.isSafeInteger(frozenNet.minor) ||
-          frozenNet.currency !== (await getOrgCurrency(ctx, args.orgId))
-        ) {
-          throw new ConvexError(CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN);
-        }
-        frozenNetEarnings = fromMinorUnits(Math.max(0, frozenNet.minor), frozenNet.currency);
+        const baseMinor = frozenCommissionBaseMinor(frozenNet, await getOrgCurrency(ctx, args.orgId));
+        if (baseMinor === null) throw new ConvexError(CONSIGNED_RECALC_NEEDS_FROZEN_MARGIN);
+        frozenNetEarnings = fromMinorUnits(Math.max(0, baseMinor), frozenNet.currency);
       }
       const frozenMarginEarnings =
         isConsignedAgentSale(vehicle) &&

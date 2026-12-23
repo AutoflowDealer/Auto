@@ -554,11 +554,11 @@ export const DEFAULT_CHART: DefaultAccountDef[] = [
   },
   {
     // A consigned vehicle is legally the supplier's; the dealership sells it on
-    // his behalf and earns the spread over his entitlement. That spread is the
-    // ONLY revenue such a sale may recognize, and it is kept out of
-    // SALES_REVENUE deliberately: turnover reports must be able to exclude the
-    // gross transaction value of cars the dealership never owned. Posting it to
-    // 4100 would make the two indistinguishable forever.
+    // his behalf and earns the spread over his entitlement, plus any approval
+    // excess on its own line (SCRUM-1229): its only vehicle revenue, kept out of
+    // SALES_REVENUE deliberately, so turnover reports can exclude the gross
+    // transaction value of cars the dealership never owned. Posting it to 4100
+    // would make the two indistinguishable forever.
     code: "4170",
     name: "Consignment Commission Revenue",
     nameAr: "إيرادات عمولة البيع بالأمانة",
