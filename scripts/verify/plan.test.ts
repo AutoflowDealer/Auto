@@ -20,7 +20,8 @@ const routes = (result: ReturnType<typeof plan>) => [...new Set(result.cells.map
 
 describe("verify plan", () => {
   test("a change inside one screen's sources selects that screen in every role, language and viewport", () => {
-    const result = plan("components/accounting/CostAccessNote.tsx");
+    // A file only one screen imports: `CostAccessNote` is also on the Reports screen.
+    const result = plan("components/accounting/FixedAssetsTab.tsx");
     expect(result.scope).toBe("SELECTED");
     expect(routes(result)).toEqual(["/[orgId]/accounting"]);
     expect(result.cells).toHaveLength(6 * 2 * 2);
@@ -69,6 +70,14 @@ describe("verify plan", () => {
         expect(plan(second, first), `${second} before ${first}`).toEqual(both);
       }
     }
+  });
+
+  test("a backend module also reaches the screens that read it through another module", () => {
+    // The Deals list calls sales and applications; applications imports collections.
+    const result = plan("convex/collections.ts");
+    const count = (feature: string) => result.cells.filter((cell) => cell.feature === feature).length;
+    expect(result.scope).toBe("ALL");
+    expect([count("sale-wizard"), count("accounting"), count("deals-list")]).toEqual([24, 24, 12]);
   });
 
   test("a screen changed directly keeps every combination beside a shared file", () => {

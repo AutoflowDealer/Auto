@@ -11,7 +11,7 @@ import {
   projectOptionalVehicleForRole,
   projectVehicleEditPayloadForRole,
 } from "./utils/vehicleCostVisibility";
-import { notifyManagers, getActorName } from "./utils/notifications";
+import { notifyManagers, getActorName, toApprove } from "./utils/notifications";
 import { ConvexError } from "convex/values";
 import { maybeAutoPostToInstagram, maybeAutoPostToFacebook } from "./utils/socialAutoPost";
 import { assertStatusChangeAllowed } from "./accounting/scrum1082EstarEvent";
@@ -230,7 +230,7 @@ export const requestCreate = mutation({
       args.orgId,
       "vehicle.create_requested",
       { actorName, vehicleLabel: `${payload.year} ${payload.make} ${payload.model}` },
-      { link: `/${args.orgId}/vehicles?approvals=true` }
+      toApprove(args.orgId, requestId)
     );
 
     return requestId;
@@ -423,7 +423,7 @@ export const requestUpdate = mutation({
       args.orgId,
       "vehicle.update_requested",
       { actorName, vehicleLabel: `${vehicle.year} ${vehicle.make} ${vehicle.model}` },
-      { link: `/${args.orgId}/vehicles?approvals=true` }
+      toApprove(args.orgId, requestId)
     );
 
     return requestId;

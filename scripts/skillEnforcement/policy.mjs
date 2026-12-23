@@ -20,7 +20,37 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 const GATE_EXACT = new Set(["AGENTS.md", "regression/rulings.json"]);
 const GATE_PREFIXES = [".github/", ".claude/", "scripts/skillEnforcement/", "scripts/intelligence/", "scripts/ci/"];
-const GATE_SCRIPTS = ["assertRelease", "checkReleaseAuthority", "verifyZeroState", "rolloutProduction"];
+/**
+ * Name prefixes under scripts/ for the code that the production release path
+ * runs, so a test file named after a script counts with it.
+ * releasePathCensus.test.ts derives that code from the release workflows and
+ * fails until a new file is covered here. contractSkew/ is listed file by file:
+ * most of that directory is the pull-request skew check and its evidence.
+ */
+const GATE_SCRIPTS = [
+  "accounting",
+  "assertRelease",
+  "assertSelfHostedDeployEnv",
+  "checkReleaseAuthority",
+  "contractSkew/compareCodeUnits",
+  "contractSkew/contractTree",
+  "contractSkew/fetchSpec",
+  "contractSkew/gitExecutable",
+  "contractSkew/liveEvidence",
+  "contractSkew/runDirectly",
+  "contractSkew/specIndex",
+  "e2ePreviewBootstrap",
+  "localConvexBackend",
+  "receiptEvidenceRollout",
+  "rehearsalReleaseWorker",
+  "release",
+  "resolveReleaseTarget",
+  "rolloutProduction",
+  "rolloutRelease",
+  "validateAccountingReleaseEvidence",
+  "verifyZeroState",
+  "zeroState",
+];
 
 const CODE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 

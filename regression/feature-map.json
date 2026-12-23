@@ -21,7 +21,31 @@
       "sources": [
         "app/(dashboard)/[orgId]/sales/page.tsx",
         "components/sales/**",
-        "convex/sales.ts"
+        "components/accounting/ReceiptBankSelect.tsx",
+        "components/suppliers/SupplierSelect.tsx",
+        "components/suppliers/useSupplierCreateFlow.ts",
+        "convex/applications.ts",
+        "convex/approvals.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/depositRequests.ts",
+        "convex/deposits.ts",
+        "convex/documents.ts",
+        "convex/expenses.ts",
+        "convex/finance.ts",
+        "convex/financingEconomics.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomerStatuses.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/paymentVouchers.ts",
+        "convex/quotes.ts",
+        "convex/sales.ts",
+        "convex/suppliers.ts",
+        "convex/users.ts",
+        "convex/vehicleAvailability.ts",
+        "convex/vehicles.ts",
+        "convex/wizardDrafts.ts"
       ],
       "entryPoints": [
         {
@@ -86,7 +110,14 @@
       "pageFile": "app/(dashboard)/[orgId]/deals/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/deals/**",
-        "components/deals/**"
+        "components/deals/**",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "convex/applications.ts",
+        "convex/dealListRow.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/sales.ts"
       ],
       "entryPoints": [
         {
@@ -137,6 +168,11 @@
           "covers": "render",
           "file": "playwright/tests/audit-role-access.spec.ts",
           "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
         }
       ]
     },
@@ -147,7 +183,45 @@
       "sources": [
         "app/(dashboard)/[orgId]/accounting/**",
         "components/accounting/**",
-        "convex/accounting*.ts"
+        "components/customers/OpeningDepositRefundDialog.tsx",
+        "components/customers/customerDepositsPresentation.ts",
+        "components/suppliers/SupplierSelect.tsx",
+        "components/suppliers/useSupplierCreateFlow.ts",
+        "convex/accounting*.ts",
+        "convex/bankAccounts.ts",
+        "convex/bankReconciliation.ts",
+        "convex/bankTransfers.ts",
+        "convex/cashDrawer.ts",
+        "convex/chartOfAccounts.ts",
+        "convex/claims.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/financialAudit.ts",
+        "convex/fixedAssets.ts",
+        "convex/manualJournalCurrency.ts",
+        "convex/manualJournalReversal.ts",
+        "convex/memberships.ts",
+        "convex/openingBalanceMaintenance.ts",
+        "convex/openingDepositRefunds.ts",
+        "convex/openingExpenseToPrepaid.ts",
+        "convex/openingManagementSettlement.ts",
+        "convex/openingPreSystemRecognition.ts",
+        "convex/openingPreSystemUndo.ts",
+        "convex/openingPrepaidReclassification.ts",
+        "convex/openingRefundCustody.ts",
+        "convex/openingRefundReturns.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/partnerEquity.ts",
+        "convex/paymentIntents.ts",
+        "convex/prepaidExpenses.ts",
+        "convex/retainedCreditRefunds.ts",
+        "convex/suppliers.ts",
+        "convex/transactions.ts",
+        "convex/users.ts",
+        "convex/vatReport.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
@@ -208,8 +282,17 @@
       "sources": [
         "app/(dashboard)/[orgId]/approvals/**",
         "components/approvals/**",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "convex/approvals.ts",
-        "convex/depositRequests.ts"
+        "convex/cashBalanceViews.ts",
+        "convex/cashDealCloseout.ts",
+        "convex/cashSaleBalanceApprovals.ts",
+        "convex/depositRequests.ts",
+        "convex/deposits.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/retainedCreditRefunds.ts"
       ],
       "entryPoints": [
         {
@@ -272,7 +355,9 @@
         "app/(dashboard)/[orgId]/settings/page.tsx",
         "app/(dashboard)/[orgId]/settings/layout.tsx",
         "components/settings/SettingsDoors.tsx",
-        "components/settings/BackToSettings.tsx"
+        "components/settings/BackToSettings.tsx",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
       ],
       "entryPoints": [
         {
@@ -331,7 +416,11 @@
       "pageFile": "app/(dashboard)/[orgId]/settings/finance/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/settings/finance/**",
-        "app/(dashboard)/[orgId]/settings/layout.tsx"
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "convex/documents.ts",
+        "convex/finance.ts",
+        "convex/orgCustomerStatuses.ts",
+        "convex/organizations.ts"
       ],
       "entryPoints": [
         {
@@ -365,7 +454,728 @@
           "covers": "render",
           "file": "playwright/role-audit/roles.spec.ts",
           "testName": null,
-          "gap": "nightly role matrix only; no per-PR or interaction proof"
+          "gap": "the render check is in the nightly role matrix only"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser interaction scenario tests this screen; setup helpers (ensureFinanceCompany, ensureCompany) add or edit a company through it"
+        }
+      ]
+    },
+    {
+      "id": "commissions",
+      "route": "/[orgId]/commissions",
+      "pageFile": "app/(dashboard)/[orgId]/commissions/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/commissions/page.tsx",
+        "components/commissions/**",
+        "convex/dealCommissions.ts",
+        "convex/memberships.ts",
+        "convex/openingCommissionLiabilities.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/sales.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Commissions"
+        },
+        {
+          "kind": "link",
+          "from": "components/commissions/DealCommissionsRow.tsx",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:commissions"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Review, set and pay commissions",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/pilot-commissions-cash.spec.ts",
+          "testName": "the deal shows commissions and net profit, and a registered line adds to the total"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario pays, sets or recalculates a commission on this screen"
+        }
+      ]
+    },
+    {
+      "id": "customers",
+      "route": "/[orgId]/customers",
+      "pageFile": "app/(dashboard)/[orgId]/customers/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/customers/page.tsx",
+        "components/customers/**",
+        "components/accounting/ReceiptBankSelect.tsx",
+        "components/sales/QuotePrintTemplate.tsx",
+        "components/sales/wizard/types.ts",
+        "components/sales/wizard/components/DepositAllocationPanel.tsx",
+        "convex/applications.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/guarantors.ts",
+        "convex/importMappings.ts",
+        "convex/memberships.ts",
+        "convex/openingDepositRefunds.ts",
+        "convex/openingRefundCustody.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/sales.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Customers"
+        },
+        {
+          "kind": "link",
+          "from": "components/dashboard/showroom/links.ts",
+          "note": ""
+        },
+        {
+          "kind": "notification",
+          "from": "convex/customers.ts",
+          "note": "?highlightId"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:customers"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "Find, add and review a customer",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": "[data-testid=customers-results]",
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/customers.spec.ts",
+          "testName": "can create a new customer and see it in the list"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario takes, releases or refunds a deposit from this screen"
+        }
+      ]
+    },
+    {
+      "id": "expenses",
+      "route": "/[orgId]/expenses",
+      "pageFile": "app/(dashboard)/[orgId]/expenses/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/expenses/page.tsx",
+        "components/expenses/**",
+        "components/suppliers/SupplierSelect.tsx",
+        "components/suppliers/useSupplierCreateFlow.ts",
+        "convex/expenses.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/suppliers.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "NavExpenses"
+        },
+        {
+          "kind": "notification",
+          "from": "convex/expenses.ts",
+          "note": "?highlightId"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:expenses"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Record and review expenses",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/expenses.spec.ts",
+          "testName": "can record a new operational expense"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario edits, deletes or reverses an expense"
+        }
+      ]
+    },
+    {
+      "id": "leads",
+      "route": "/[orgId]/leads",
+      "pageFile": "app/(dashboard)/[orgId]/leads/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/leads/page.tsx",
+        "components/leads/**",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "convex/aiDrafts.ts",
+        "convex/customers.ts",
+        "convex/facebookEngagement.ts",
+        "convex/instagramEngagement.ts",
+        "convex/leadActivities.ts",
+        "convex/leads.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgLeadSources.ts",
+        "convex/orgPipelineStages.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/socialInbox.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "NavLeads"
+        },
+        {
+          "kind": "link",
+          "from": "components/customers/CustomerDetailsDialog.tsx",
+          "note": "?customerId"
+        },
+        {
+          "kind": "link",
+          "from": "components/dashboard/showroom/links.ts",
+          "note": ""
+        },
+        {
+          "kind": "redirect",
+          "from": "app/(dashboard)/[orgId]/dashboard/page.tsx",
+          "note": "(RECEPTION)"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:leads"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ],
+        "denied": [
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Work the lead queue and add a lead",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/leads/LeadPageAuthority.test.tsx",
+          "testName": "a lead reader without create authority sees the list without an Add Lead action"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "lead screen and create dialog respect actual audited role authority"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/leads.spec.ts",
+          "testName": "can create a lead tied to a customer"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens the vehicle picker, which shows selling prices"
+        }
+      ]
+    },
+    {
+      "id": "payroll",
+      "route": "/[orgId]/payroll",
+      "pageFile": "app/(dashboard)/[orgId]/payroll/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/payroll/page.tsx",
+        "components/payroll/**",
+        "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "convex/commissionHolds.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/payroll.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Payroll"
+        },
+        {
+          "kind": "link",
+          "from": "components/accounting/prepaidReclassification/OpeningPrepaidReclassification.tsx",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:payroll"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Prepare and pay a payroll run",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario creates, approves or pays a run, or records an advance"
+        }
+      ]
+    },
+    {
+      "id": "reports",
+      "route": "/[orgId]/reports",
+      "pageFile": "app/(dashboard)/[orgId]/reports/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/reports/page.tsx",
+        "components/reports/**",
+        "components/accounting/CostAccessNote.tsx",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/reports.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Reports"
+        },
+        {
+          "kind": "link",
+          "from": "components/dashboard/showroom/links.ts",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:reports"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Read sales, profit, inventory, expense and lead figures",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario changes a filter or a tab, or checks a figure on this screen"
+        }
+      ]
+    },
+    {
+      "id": "suppliers",
+      "route": "/[orgId]/suppliers",
+      "pageFile": "app/(dashboard)/[orgId]/suppliers/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/suppliers/page.tsx",
+        "app/(dashboard)/[orgId]/suppliers/client.tsx",
+        "components/suppliers/**",
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/suppliers.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "NavSuppliers"
+        },
+        {
+          "kind": "link",
+          "from": "components/suppliers/management/SupplierBalancesScreen.tsx",
+          "note": "back"
+        },
+        {
+          "kind": "link",
+          "from": "components/suppliers/management/SupplierDetailScreen.tsx",
+          "note": "back"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:finance"
+        ],
+        "allowed": [
+          "OWNER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Find or add a supplier",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/suppliers/management/SupplierManagement.test.tsx",
+          "testName": "creates without a vehicle, sends only the filled fields, then opens the new supplier"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario searches or adds a supplier on this screen"
+        }
+      ]
+    },
+    {
+      "id": "suppliers-balances",
+      "route": "/[orgId]/suppliers/balances",
+      "pageFile": "app/(dashboard)/[orgId]/suppliers/balances/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/suppliers/balances/page.tsx",
+        "components/suppliers/management/SupplierBalancesScreen.tsx",
+        "components/suppliers/management/SupplierStatementMoney.tsx",
+        "components/suppliers/management/shared.tsx",
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/subscriptions.ts",
+        "convex/supplierBalances.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/suppliers/management/SupplierListScreen.tsx",
+          "note": ""
+        },
+        {
+          "kind": "notification",
+          "from": "convex/supplierDueAlerts.ts",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:finance"
+        ],
+        "allowed": [
+          "OWNER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Read what is owed to each supplier",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "components/suppliers/management/SupplierBalancesScreen.test.tsx",
+          "testName": "%s displays exact currency amounts, direction and statement links"
+        },
+        {
+          "covers": "access",
+          "file": "components/suppliers/management/SupplierBalancesScreen.test.tsx",
+          "testName": "%s withheld skips the cost query"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens this screen, and the role matrix does not list its route"
+        }
+      ]
+    },
+    {
+      "id": "vehicles",
+      "route": "/[orgId]/vehicles",
+      "pageFile": "app/(dashboard)/[orgId]/vehicles/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/vehicles/page.tsx",
+        "components/vehicles/**",
+        "components/accounting/ReceiptBankSelect.tsx",
+        "components/expenses/CostBearerSelect.tsx",
+        "components/suppliers/SupplierSelect.tsx",
+        "components/suppliers/useSupplierCreateFlow.ts",
+        "components/suppliers/management/SupplierVehicleTarget.tsx",
+        "components/suppliers/management/shared.tsx",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/facebookIntegrations.ts",
+        "convex/finance.ts",
+        "convex/importMappings.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/socialEngagement.ts",
+        "convex/socialIntegrations.ts",
+        "convex/socialPostingData.ts",
+        "convex/subscriptions.ts",
+        "convex/suppliers.ts",
+        "convex/test_drives.ts",
+        "convex/users.ts",
+        "convex/vehicleEdits.ts",
+        "convex/vehicleLinks.ts",
+        "convex/vehicleRequests.ts",
+        "convex/vehicles.ts",
+        "convex/workOrders.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "NavVehicles"
+        },
+        {
+          "kind": "link",
+          "from": "components/dashboard/showroom/links.ts",
+          "note": "?status, ?sort"
+        },
+        {
+          "kind": "link",
+          "from": "convex/utils/supplierNavigation.ts",
+          "note": "?supplierVehicleId"
+        },
+        {
+          "kind": "notification",
+          "from": "convex/deposits.ts",
+          "note": "?highlightId"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:vehicles"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "Find, add and update a vehicle",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/vehicles/VehiclePageRoleReads.test.tsx",
+          "testName": "%s can open a vehicle; Marketing is offered only with view:settings"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/vehicles.spec.ts",
+          "testName": "can add a new vehicle to inventory and see it in the list"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario edits or deletes a vehicle, or changes its cost or landed costs"
+        }
+      ]
+    },
+    {
+      "id": "settings-commission",
+      "route": "/[orgId]/settings/commission",
+      "pageFile": "app/(dashboard)/[orgId]/settings/commission/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/commission/page.tsx",
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/settings/SettingsDoors.tsx",
+          "note": "CommissionRules door on the Settings page"
+        }
+      ],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Choose how commissions are calculated",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser interaction scenario tests this screen"
         }
       ]
     }
@@ -373,23 +1183,16 @@
   "pending": [
     "app/(dashboard)/[orgId]/applications/[applicationId]/deal/page.tsx",
     "app/(dashboard)/[orgId]/applications/page.tsx",
-    "app/(dashboard)/[orgId]/commissions/page.tsx",
-    "app/(dashboard)/[orgId]/customers/page.tsx",
     "app/(dashboard)/[orgId]/dashboard/page.tsx",
-    "app/(dashboard)/[orgId]/expenses/page.tsx",
     "app/(dashboard)/[orgId]/leads/[leadId]/page.tsx",
-    "app/(dashboard)/[orgId]/leads/page.tsx",
     "app/(dashboard)/[orgId]/marketplace/requests/page.tsx",
     "app/(dashboard)/[orgId]/messages/page.tsx",
     "app/(dashboard)/[orgId]/notifications/page.tsx",
-    "app/(dashboard)/[orgId]/payroll/page.tsx",
-    "app/(dashboard)/[orgId]/reports/page.tsx",
     "app/(dashboard)/[orgId]/sales/[saleId]/deal/page.tsx",
     "app/(dashboard)/[orgId]/sales/[saleId]/print/page.tsx",
     "app/(dashboard)/[orgId]/sales/sales/page.tsx",
     "app/(dashboard)/[orgId]/settings/billing/page.tsx",
     "app/(dashboard)/[orgId]/settings/branches/page.tsx",
-    "app/(dashboard)/[orgId]/settings/commission/page.tsx",
     "app/(dashboard)/[orgId]/settings/custom-fields/page.tsx",
     "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
     "app/(dashboard)/[orgId]/settings/general/page.tsx",
@@ -402,11 +1205,8 @@
     "app/(dashboard)/[orgId]/social-inbox/page.tsx",
     "app/(dashboard)/[orgId]/sourcing/page.tsx",
     "app/(dashboard)/[orgId]/suppliers/[supplierId]/page.tsx",
-    "app/(dashboard)/[orgId]/suppliers/balances/page.tsx",
-    "app/(dashboard)/[orgId]/suppliers/page.tsx",
     "app/(dashboard)/[orgId]/tasks/page.tsx",
     "app/(dashboard)/[orgId]/team/page.tsx",
-    "app/(dashboard)/[orgId]/vehicles/page.tsx",
     "app/(dashboard)/dashboard/page.tsx",
     "app/accept-invite/page.tsx",
     "app/admin/ai/page.tsx",

@@ -337,6 +337,7 @@
     "scripts/skillEnforcement/certificateCarry.test.ts",
     "scripts/skillEnforcement/mergeGroupPr.test.ts",
     "scripts/skillEnforcement/queueRevision.test.ts",
+    "scripts/skillEnforcement/releasePathCensus.test.ts",
     "scripts/skillEnforcement/skillEnforcement.test.ts",
     "scripts/sonarCoverageResourceContract.test.ts",
     "scripts/sourcedCostMirrorRollout.test.ts",

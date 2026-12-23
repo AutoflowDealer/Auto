@@ -91,7 +91,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // SCRUM-1197: the swarm evidence upload excludes zip archives under its own folder. Nothing else changed.
     // SCRUM-1151: the plan job reads the dependency blob ids of an already contained merge base with a
     // trusted script and the staging steps receive them as a value. No trigger, grant or credential step changed.
-    "12fb066894f235c22ed318ca79f5a544444212ee07d5084abc6f4d9450e2d822",
+    // SCRUM-1151 step 3: two advisory jobs, verify-plan (no secret) and verify-screens, which reuses the
+    // role audit's backend, seed, sign-in, candidate and egress steps. No new secret, trigger or permission.
+    "9878cf8d02b703d9a9c61157606910e50804de1a4be69cd73d8a26b4ccd33cb6",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales
@@ -131,8 +133,11 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // SCRUM-1057: one credential-free step (the synthetic readiness control, no server, no
   // secret) and its report label on the judge. No credential step, grant or tripwire change.
   // Previous pin 14c5a2390fbfe4c57c6a67b106185ec20fac8ed4daa562e92bfd0c686685b661.
+  // SCRUM-1223: the browser step runs the scenarios config before the full suite, so the
+  // explorers attest single-org QA seats. Same commands; no credential, grant or tripwire change.
+  // Previous pin 03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387.
   "regression-library.yml":
-    "03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387",
+    "4abf5fa67a9c401753ab12eb84da6d56aec714116119787af746e1f3a22d6c0f",
   "convex-preview-key-diagnostic.yml":
     "cb33b1b8f2e26457d00f78f31b6460e14df19b2b6f8254e720ca097a8c66dd8c",
   // SCRUM-1026 PR B: self-hosted release target (target selector step, a
