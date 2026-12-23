@@ -396,6 +396,7 @@ import type * as utils_cashDepositRecoveryBalances from "../utils/cashDepositRec
 import type * as utils_cashDepositRecoveryCase from "../utils/cashDepositRecoveryCase.js";
 import type * as utils_cashDepositRecoveryLedger from "../utils/cashDepositRecoveryLedger.js";
 import type * as utils_cashDraftCorrection from "../utils/cashDraftCorrection.js";
+import type * as utils_cashNoCosts from "../utils/cashNoCosts.js";
 import type * as utils_cashSalePilotGate from "../utils/cashSalePilotGate.js";
 import type * as utils_cashSaleRecognition from "../utils/cashSaleRecognition.js";
 import type * as utils_chartTypes from "../utils/chartTypes.js";
@@ -1184,6 +1185,7 @@ declare const fullApi: ApiFromModules<{
   "utils/cashDepositRecoveryCase": typeof utils_cashDepositRecoveryCase;
   "utils/cashDepositRecoveryLedger": typeof utils_cashDepositRecoveryLedger;
   "utils/cashDraftCorrection": typeof utils_cashDraftCorrection;
+  "utils/cashNoCosts": typeof utils_cashNoCosts;
   "utils/cashSalePilotGate": typeof utils_cashSalePilotGate;
   "utils/cashSaleRecognition": typeof utils_cashSaleRecognition;
   "utils/chartTypes": typeof utils_chartTypes;

@@ -65,6 +65,14 @@ export function throwVehicleSourceShape(code: VehicleSourceShapeCode): never {
   throwAppError(AppErrorCode[code], VEHICLE_SOURCE_SHAPE_MESSAGES[code]);
 }
 
+/**
+ * The cost a vehicle request is recorded at: a consignment car's is the supplier's, an owned car's its purchase
+ * price. `vehicleEdits.resolve` writes this on approval and the approvals feed shows the same figure.
+ */
+export function vehicleRequestCost(isSourced: boolean, cost: { purchasePrice?: number; sourceCost?: number }) {
+  return isSourced ? (cost.sourceCost ?? cost.purchasePrice) : cost.purchasePrice;
+}
+
 /** Refuse contradictory input; the mirror is derived from the supplier entitlement. */
 export function sourcedCostMirrorPatch(
   existing: VehicleSourceFields & { purchasePrice?: number },

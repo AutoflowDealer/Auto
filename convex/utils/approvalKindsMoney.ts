@@ -118,11 +118,9 @@ const payroll = tableKind<Doc<"payrollRuns">>({
     (await Promise.all([payrollRows(env, "DRAFT", take), payrollRows(env, "NEEDS_REAPPROVAL", take)]))
       .flat().sort((a, b) => a.createdAt - b.createdAt).slice(0, take),
   entry: async (env, row) => {
-    // Approval refuses a non-owner the run pays. The read is bounded by that person's own payslips.
+    // Approval refuses a non-owner the run pays.
     const paidByIt = !env.isOwner && (await env.ctx.db.query("payrollItems")
-      .withIndex("by_org_user", (q) => q.eq("orgId", env.orgId).eq("userId", env.userId))
-      .order("desc")
-      .filter((q) => q.eq(q.field("runId"), row._id))
+      .withIndex("by_org_user_run", (q) => q.eq("orgId", env.orgId).eq("userId", env.userId).eq("runId", row._id))
       .first()) !== null;
     return {
       id: row._id,

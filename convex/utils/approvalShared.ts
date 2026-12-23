@@ -53,7 +53,10 @@ export type ApprovalEntry = {
   id: string;
   askedAt: number;
   askedBy?: Id<"users">;
-  /** The mutation refuses this person on their own request. */
+  /**
+   * The mutation refuses this person: their own request, a deal they hold the cash of, or a payroll run that pays
+   * them. Not every own request is marked: a cash balance can still be refused to the person who asked.
+   */
   waitsForOther?: boolean;
   /** Loaded for the list only; the count never calls it. */
   details: () => Promise<ApprovalDetails>;

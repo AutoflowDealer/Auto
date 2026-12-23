@@ -13,7 +13,7 @@ later change with its own cursor and outcome design.
 3. A request whose mutation would take neither answer from anyone is not listed.
 4. No figure or free text reaches a person who cannot read it in that kind's live screen. A kept field is absent,
    and `withheld` says so. It is never zero.
-5. A requester is named only with a membership in the dealership, never by email. A customer, car or application id
+5. A requester is named only with an active membership in the dealership, never by email. A customer, car or application id
    comes only from a row checked to be the dealership's own.
 6. Nothing here decides a request. Every decision goes through the kind's own mutation, which judges again.
 
@@ -45,7 +45,7 @@ still answer.
 
 - 190 rows of the kinds, plus 18 more payroll rows for the second state;
 - one application for each cash balance (19) and one receivable for each collection change (19);
-- for a non-owner, one lookup per payroll run, each bounded by that person's own payslips;
+- for a non-owner, one indexed lookup per payroll run (that person's payslip in that run);
 - "no costs": up to 101 declared applications, and for each of 100 its quote, vehicle, custody records (at most 101)
   and live cost lines (at most 501). A deal normally has a handful of these. The bound is far above that and would
   exceed a query's read limit only if most declared deals carried hundreds of cost lines.

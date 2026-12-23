@@ -219,6 +219,17 @@ describe("names and ids stay inside the dealership", () => {
     for (const item of items) expect(item).not.toHaveProperty("askedByName");
   });
 
+  test.each(["PENDING_EXTERNAL_REMOVAL", "EXTERNAL_REMOVAL_RETRYING"] as const)(
+    "a requester whose membership is being removed (%s) is not named",
+    async (offboardingStatus) => {
+      const w = await seed();
+      const leaver = await w.actor("Leaver", [P.VIEW_SALES], {}, { offboardingStatus });
+      await add(w, "DEPOSIT", { by: leaver.userId });
+      const [item] = (await waiting(w, w.owner)).items;
+      expect(item).not.toHaveProperty("askedByName");
+    },
+  );
+
   test("a customer of another dealership gives no name and no id", async () => {
     const w = await seed("a");
     const other = await seed("b", w.t);
@@ -308,6 +319,27 @@ describe("only what the mutation would take", () => {
     expect(item).toMatchObject({ withheld: ["FIGURES"], approvalBlocked: true, reason: "correction" });
     expect(item).not.toHaveProperty("amount");
     expect(item).not.toHaveProperty("currency");
+  });
+});
+
+/** The cost shown is the one `vehicleEdits.resolve` records: the supplier's for a consignment car. */
+describe("a vehicle request's cost", () => {
+  const both = { purchasePrice: 9_000, sourceCost: 8_000 };
+  test.each([
+    ["a new consignment car", "CREATE", undefined, { sourceType: "SOURCED", ...both }, 8_000],
+    ["an edit of a consignment car", "UPDATE", "SOURCED", both, 8_000],
+    ["an edit that makes the car consignment", "UPDATE", "STOCK", { sourceType: "SOURCED", ...both }, 8_000],
+    ["an edit of an owned car", "UPDATE", "STOCK", both, 9_000],
+    ["a new owned car", "CREATE", undefined, { sourceType: "STOCK", ...both }, 9_000],
+  ] as const)("%s", async (_name, type, stored, payload, expected) => {
+    const w = await seed();
+    if (stored) await w.t.run((ctx) => ctx.db.patch(w.vehicleId, { sourceType: stored }));
+    await w.put("vehicleEdits", {
+      orgId: w.orgId, ...(type === "UPDATE" ? { vehicleId: w.vehicleId } : {}), requestedBy: w.asker.userId, type, payload,
+      createdAt: 1_000, status: "PENDING",
+    });
+    const [item] = (await waiting(w, w.owner)).items;
+    expect(item.purchaseCost).toBe(expected);
   });
 });
 

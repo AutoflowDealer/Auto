@@ -43,7 +43,8 @@ async function openDesk(ctx: QueryCtx, orgId: Id<"organizations">) {
     userName: once(async (userId) => {
       const member = await ctx.db.query("memberships")
         .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId)).first();
-      return member ? (await ctx.db.get(userId))?.name : undefined;
+      // A membership being removed is inactive, as in utils/tenancy.ts.
+      return member && !member.offboardingStatus ? (await ctx.db.get(userId))?.name : undefined;
     }),
     vehicle: once(async (vehicleId) => {
       const found = await ctx.db.get(vehicleId);
@@ -132,7 +133,8 @@ export const waitingCount = query({
   returns: v.object({
     /**
      * Requests this person can answer, among those read. It includes those that can only be refused right now
-     * (`approvalBlocked` in `waiting`): refusing them is still their decision.
+     * (`approvalBlocked` in `waiting`): refusing them is still their decision. It loads no details, so it may
+     * include a kind `waiting` reports as unread.
      */
     count: v.number(),
     /** A kind was cut, so there may be more than `count`. */

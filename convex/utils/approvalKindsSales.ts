@@ -4,13 +4,14 @@
  */
 import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
-import { confirmationStanding, currentNoCostDeclaration, isCustodian, requireNoCosts } from "../cashDealCloseout";
 import { tableKind, vehicleTitle, type ApprovalEntry, type ApprovalEnv, type ApprovalKindSpec } from "./approvalShared";
+import { confirmationStanding, currentNoCostDeclaration, isCustodian, requireNoCosts } from "./cashNoCosts";
 import { formatDealNumber } from "./dealNumberFormat";
 import { fromMinorUnits } from "./money";
 import { PERMISSIONS } from "./permissions";
 import { isCashBalanceApprovalDisabled } from "./saleDebtContainment";
 import { canReadVehicleCost, projectVehicleEditPayloadForRole } from "./vehicleCostVisibility";
+import { parseVehicleSourceType, vehicleRequestCost } from "./vehicleSourceShape";
 
 const profit = tableKind<Doc<"profitApprovalRequests">>({
   kind: "PROFIT",
@@ -81,7 +82,9 @@ const vehicleEdit = tableKind<Doc<"vehicleEdits">>({
         vehicleLabel: vehicleTitle(vehicle) ?? vehicleTitle(shown),
         amount: shown.sellingPrice,
         currency: shown.sellingPrice === undefined ? undefined : await env.currency(),
-        purchaseCost: shown.purchasePrice ?? shown.sourceCost,
+        // The cost `vehicleEdits.resolve` would record for the ownership this request leads to.
+        purchaseCost: vehicleRequestCost(
+          parseVehicleSourceType(shown.sourceType ?? vehicle?.sourceType) === "SOURCED", shown),
         minimumProfit: shown.minimumProfit,
         reason: shown.notes,
         ...(kept ? { withheld: ["COST" as const] } : {}),
