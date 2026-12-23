@@ -15,7 +15,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isChangedSinceReview, reviewedLiveCheque, reviewedNamedCheque, type LiveChequeView } from "@/lib/reviewedCheque";
+import { ReviewedChequeSummary } from "@/components/applications/ReviewedChequeSummary";
+import {
+  isChangedSinceReview,
+  namedCheque,
+  reviewedLiveCheque,
+  reviewedNamedCheque,
+  type LiveChequeView,
+  type ReviewableCheque,
+} from "@/lib/reviewedCheque";
 
 type ReviewedNamedCheque = ReturnType<typeof reviewedNamedCheque>;
 type ReviewedLiveCheque = ReturnType<typeof reviewedLiveCheque>;
@@ -58,6 +66,8 @@ export type FcChequePanelProps = {
   t: (key: string) => string;
   /** The deal's live cheque as the server shows it to this viewer. */
   live?: LiveChequeView;
+  /** The cheque an attestation would name. Absent from a backend that does not serve it yet. */
+  attestTarget?: ReviewableCheque | null;
   onAttest: (chequeId: string, faceAmount: string, note: string, reviewed: ReviewedNamedCheque) => Promise<void>;
   onCorrect: (reason: string, reviewed: ReviewedLiveCheque) => Promise<void>;
   onRegister: () => void;
@@ -97,6 +107,7 @@ export function FcChequePanel({
   needsReRegistration,
   t,
   live,
+  attestTarget,
   onAttest,
   onCorrect,
   onRegister,
@@ -108,7 +119,8 @@ export function FcChequePanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // SCRUM-974: the face is typed for the cheque the dialog OPENED on, and is recorded on that one only.
-  const [attestTarget, setAttestTarget] = useState<string | null>(null);
+  const [attestId, setAttestId] = useState<string | null>(null);
+  const [attestCheque, setAttestCheque] = useState<ReviewableCheque>();
   // And the live cheque as it was at that moment: what the operator reviewed is what the server compares.
   const [reviewedLive, setReviewedLive] = useState<LiveChequeView>();
 
@@ -117,6 +129,11 @@ export function FcChequePanel({
     !needsAccountingReview &&
     chequeFaceUnrecorded &&
     unattestedChequeId !== null;
+  const openAttest = (chequeId: string) => {
+    setAttestId(chequeId);
+    setAttestCheque(namedCheque(chequeId, attestTarget, live));
+    setDialog("attest");
+  };
   const canCorrect =
     canManage &&
     !needsAccountingReview &&
@@ -128,7 +145,7 @@ export function FcChequePanel({
     needsReRegistration;
   useEffect(() => {
     if (dialog !== "attest" || submitting) return;
-    if (canAttest && unattestedChequeId === attestTarget) return;
+    if (canAttest && unattestedChequeId === attestId) return;
     // A server refusal shown inside the closing dialog must still reach the operator.
     if (error) toast.error(error);
     toast.error(t("DealDialogTargetChanged"));
@@ -136,7 +153,7 @@ export function FcChequePanel({
     setFace("");
     setNote("");
     setError(null);
-  }, [attestTarget, canAttest, dialog, error, submitting, t, unattestedChequeId]);
+  }, [attestId, canAttest, dialog, error, submitting, t, unattestedChequeId]);
   const showNotice =
     needsAccountingReview ||
     chequeFaceUnrecorded ||
@@ -170,8 +187,7 @@ export function FcChequePanel({
     setError(null);
     try {
       if (dialog !== "attest") await onCorrect(reason.trim(), reviewedLiveCheque(reviewedLive));
-      else if (attestTarget)
-        await onAttest(attestTarget, face.trim(), note.trim(), reviewedNamedCheque(reviewedLive, attestTarget));
+      else if (attestId) await onAttest(attestId, face.trim(), note.trim(), reviewedNamedCheque(attestCheque));
       close();
     } catch (caught) {
       const message = getCodedErrorMessage(caught, t) ?? refusalMessage(caught) ?? t("UnexpectedError");
@@ -225,15 +241,7 @@ export function FcChequePanel({
       </div>
       <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
         {canAttest && (
-          <Button
-            size="sm"
-            className={ACTION_SIZE}
-            onClick={() => {
-              setAttestTarget(unattestedChequeId);
-              setReviewedLive(live);
-              setDialog("attest");
-            }}
-          >
+          <Button size="sm" className={ACTION_SIZE} onClick={() => openAttest(unattestedChequeId)}>
             {t("FcAttestChequeFace")}
           </Button>
         )}
@@ -271,6 +279,16 @@ export function FcChequePanel({
                 : t("FcCorrectExpectedPaymentDesc")}
             </DialogDescription>
           </DialogHeader>
+          {dialog === "attest" && attestCheque && (
+            <ReviewedChequeSummary cheque={attestCheque} lead={t("ReviewedCheque")} t={t} />
+          )}
+          {dialog === "correct" && (reviewedLive?.kind === "ONE" || reviewedLive?.kind === "NONE") && (
+            <ReviewedChequeSummary
+              cheque={reviewedLive.kind === "ONE" ? reviewedLive : null}
+              lead={t("ReviewedCheque")}
+              t={t}
+            />
+          )}
           {dialog === "attest" ? (
             <div className="space-y-1">
               <label htmlFor="fc-face" className="text-sm font-medium">
