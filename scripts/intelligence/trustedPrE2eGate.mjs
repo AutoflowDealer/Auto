@@ -276,12 +276,14 @@ export async function gateIsArmed(api, headSha) {
 
 /**
  * A workflow re-run copies check runs under new ids (SCRUM-1151), so a reader
- * accepts several records only while they say the same thing.
+ * accepts several records only while they say the same thing. One id listed twice
+ * is a broken listing, not a copy.
  * @returns the record with the lowest id, or null when there is none or they differ.
  */
 export function agreedRecord(records) {
   const claim = (record) =>
     JSON.stringify([record.head_sha, record.external_id, record.status, record.conclusion, record.output?.summary]);
+  if (new Set(records.map((record) => record.id)).size !== records.length) return null;
   const [first, ...rest] = [...records].sort((left, right) => left.id - right.id);
   return first && rest.every((record) => claim(record) === claim(first)) ? first : null;
 }
@@ -347,7 +349,10 @@ export async function publishPrE2eCheck(
   // All same-name records (re-run copies included) are treated as one. None is
   // trusted, only replaced. Revoke before parsing identity or doing anything that
   // might throw: a missing, forged, future or plausible marker cannot prevent it.
-  await revoke(api, records, detailsUrl);
+  const own = records.filter((record) => record.head_sha === headSha);
+  await revoke(api, own, detailsUrl);
+  if (own.length !== records.length)
+    throw new Error("The gate listing contains a record of another head.");
   if (!MODES.has(mode)) throw new Error("Unknown gate publication mode.");
   if (!Number.isSafeInteger(runId) || runId <= 0)
     throw new Error("Trusted run identity is unavailable.");

@@ -248,6 +248,30 @@ describe("SCRUM-757 check publication", () => {
     expect(hub.records).toHaveLength(2);
   });
 
+  it("revokes its own head and never writes to a listed record of another head", async () => {
+    const hub = github();
+    const other = "b".repeat(40);
+    hub.insert({}, swarm(100));
+    hub.insert({ head_sha: other }, swarm(200));
+    await expect((await load()).publishPrE2eCheck(hub.api, {
+      ...publishInput(100), mode: "finish", verdict: success,
+    })).rejects.toThrow("The gate listing contains a record of another head.");
+    expect(hub.records.map((record) => [record.head_sha === other, record.conclusion])).toEqual([
+      [false, "failure"], [true, "success"],
+    ]);
+    expect(hub.writes()).toHaveLength(1);
+  });
+
+  it("writes no verdict until every record of the head is revoked", async () => {
+    const hub = github();
+    hub.insert({}, swarm(100));
+    hub.failPatch(hub.insert({}, swarm(200)).id);
+    await expect((await load()).publishPrE2eCheck(hub.api, {
+      ...publishInput(200), mode: "finish", verdict: success,
+    })).rejects.toThrow("GitHub gate request failed.");
+    expect(hub.publications.map((body) => body.conclusion)).toEqual(["failure", "failure"]);
+  });
+
   it("revokes before rejecting an invalid trusted attempt", async () => {
     const hub = github();
     hub.insert({}, swarm(100));

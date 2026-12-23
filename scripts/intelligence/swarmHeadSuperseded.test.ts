@@ -86,6 +86,10 @@ describe("swarm superseded-head CLI", () => {
 
   it.each<[string, Parameters<typeof run>[0], unknown?]>([
     ["an HTTP error", answer([pull(1, newer)], 500)],
+    ["a partial answer", answer([pull(1, newer)], 206)],
+    ["a listing with another page", async () => new Response(JSON.stringify([pull(1, newer)]), {
+      status: 200, headers: { link: '<https://api.github.com/x?page=2>; rel="next"' },
+    })],
     ["a transport error", async () => { throw new Error("secret-token-value in a failure"); }],
     ["a body that is not JSON", async () => new Response("<html>", { status: 200 })],
     ["a head from another repository", answer([pull(1, newer)]),

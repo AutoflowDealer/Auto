@@ -178,6 +178,12 @@ it("certifies from equal copies of one publication and stamps the lowest id", ()
   expect(JSON.parse(result.fingerprint!).publication.id).toBe(301);
 });
 
+it("refuses a listing that names one record twice", () => {
+  const { input, responses, publicationRoute, check } = fixture(true);
+  responses.set(publicationRoute, { total_count: 2, check_runs: [check, { ...check }] });
+  expect(evaluateScenarioCompletion(input)).toMatchObject({ kind: "failure", code: "BROWSER_EVIDENCE_INVALID" });
+});
+
 it("reuses the existing protected receipt verifier and exact candidate aggregation", () => {
   const { input, check } = fixture(true);
   const result = evaluateScenarioCompletion(input);

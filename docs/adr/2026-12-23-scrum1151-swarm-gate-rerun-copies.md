@@ -31,11 +31,12 @@ only the generic message.
 ## Invariant
 
 1. A head has a success only if a trusted `finish` wrote that success, for the
-   evidence of its own run, to every same-name record that it could see.
+   evidence of its own run, to every same-name record that it could see. The one
+   exception is not new: admission certifies a documentation-only change itself.
 2. Copies never add authority. A reader accepts several records only when they
    say the same thing. If they differ, the reader refuses.
-3. "Superseded" is a positive finding. An unreadable or empty answer is a failure,
-   as it is today.
+3. "Superseded" is a positive finding. After an unreadable, incomplete or empty
+   answer the swarm runs as it does today.
 
 ## Design
 
@@ -49,6 +50,9 @@ copy" is needed, and none is made.
 - If a write fails, the function throws. Some records may then show the new
   verdict and others a failure. Readers refuse such a set, and the next
   invocation rewrites all of them.
+- The listing must be about this head only. If it contains a record of another
+  head, the publisher revokes the records of its own head, writes nothing to the
+  other one, and throws.
 - It creates a record only when there is none.
 - A copy that the listing did not show yet keeps the old content. If that is a
   success, `armed` stops the jobs that ask it, readers see records that differ,
@@ -56,8 +60,8 @@ copy" is needed, and none is made.
 - The readers `scenarioCompletionState.mjs`, `scenarioCompletionContext.mjs`,
   `scenarioCompletionEvidence.mjs` and `trustedBrowserSource.mjs` accept several
   records only when `head_sha`, `external_id`, `status`, `conclusion` and
-  `output.summary` are equal. They then use the record with the lowest id.
-  Otherwise they refuse, as before.
+  `output.summary` are equal and every id is different. They then use the record
+  with the lowest id. Otherwise they refuse, as before.
 - `scripts/verify/report.mjs` uses the records only to find the newest run. It
   takes no conclusion from them and checks that run's own verdict.
 
@@ -70,8 +74,9 @@ plan job and the publishing job do not start, so the rest is skipped.
 - A closed or merged pull request whose head is still that commit is not
   superseded. Its swarm runs as it does today, because a merge does not wait for
   the swarm and its evidence is still wanted.
-- An error, an incomplete page, a malformed entry or an empty list is not
-  "superseded". The job continues as today and fails if the identity is missing.
+- An error, a status other than 200, a full page, a link to another page, a
+  malformed entry or an empty list is not "superseded". The job continues as
+  today and fails if the identity is missing.
 - No record is written for the old head, so an earlier success can stay there.
   It was earned at that commit. If the branch returns to it, the admission
   workflow revokes the success before anything else.

@@ -46,7 +46,8 @@ async function findSuperseded({ env, fetchImpl, readFile }) {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     },
   );
-  if (!response.ok) throw new Error("GitHub refused the listing.");
+  if (response.status !== 200 || /rel="?next"?/u.test(response.headers.get("link") ?? ""))
+    throw new Error("GitHub did not give the whole listing.");
   return isHeadSuperseded({
     repository,
     headSha: run.head_sha,
@@ -71,7 +72,7 @@ export async function checkSwarmHead({
       log("The triggering head is not proven superseded; the swarm continues.");
       return false;
     }
-    const message = "The triggering head is superseded: no pull request into main still has it. No check is written.";
+    const message = "The triggering head is superseded: no pull request from its branch into main still has it. No check is written.";
     log(message);
     appendFile(env.GITHUB_STEP_SUMMARY, `${message}\n`);
     appendFile(env.GITHUB_OUTPUT, "superseded=true\n");
