@@ -5,9 +5,9 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { FACTS_AT_ONCE } from "./lotView";
 
 /** Splits the ids into requests the server accepts. */
-export function chunkIds(ids: readonly string[], size = FACTS_AT_ONCE): string[][] {
+export function chunkIds<T extends string>(ids: readonly T[], size = FACTS_AT_ONCE): T[][] {
   const unique = [...new Set(ids)];
-  const chunks: string[][] = [];
+  const chunks: T[][] = [];
   for (let start = 0; start < unique.length; start += size) chunks.push(unique.slice(start, start + size));
   return chunks;
 }
@@ -18,7 +18,7 @@ export function chunkIds(ids: readonly string[], size = FACTS_AT_ONCE): string[]
  *
  * The query map is written out here, at the call: the contract check follows it only in this form.
  */
-export function useStockFacts(orgId: Id<"organizations">, ids: readonly string[], refreshKey: number) {
+export function useStockFacts(orgId: Id<"organizations">, ids: readonly Id<"vehicles">[], refreshKey: number) {
   const idsKey = ids.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content, not array identity
   const chunks = useMemo(() => chunkIds(ids), [idsKey]);
@@ -27,7 +27,7 @@ export function useStockFacts(orgId: Id<"organizations">, ids: readonly string[]
       Object.fromEntries(
         chunks.map((chunk, index) => [
           `rows${index}`,
-          { query: api.vehicleStock.rows, args: { orgId, vehicleIds: chunk as Id<"vehicles">[], refreshKey } },
+          { query: api.vehicleStock.rows, args: { orgId, vehicleIds: chunk, refreshKey } },
         ]),
       ),
     [orgId, chunks, refreshKey],
