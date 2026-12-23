@@ -30,14 +30,22 @@ export function readMain(cwd) {
 
 /**
  * A squash commit also carries the messages of its branch, and a branch can revert its own commits.
- * So when git's own lines name the commits, one of them must be on main. Otherwise the PR title decides;
- * a merge commit has it at the start of the body.
- * @param {Commit} commit @param {Set<string>} mainShas
+ * So when git's own lines name the commits, one of them must be on main. Otherwise GitHub's title or the
+ * conventional one decides. "Revert the build file" and "Revert button asks first" look the same, so other
+ * titles that start with the word are unclear.
+ * @param {string} title @param {string} body @param {Set<string>} mainShas @returns {"yes" | "no" | "unclear"}
  */
-function isRevert({ subject, body }, mainShas) {
+function isRevert(title, body, mainShas) {
   const named = [...body.matchAll(/^This reverts commit ([0-9a-f]{40})\b/gm)];
-  if (named.length > 0) return named.some(([, sha]) => mainShas.has(sha));
-  return /^revert\b/i.test(subject.startsWith("Merge pull request #") ? body : subject);
+  if (named.length > 0) return named.some(([, sha]) => mainShas.has(sha)) ? "yes" : "no";
+  if (/^(?:revert "|revert(?:\([^)]*\))?!?: )/i.test(title)) return "yes";
+  return /^revert\b/i.test(title) ? "unclear" : "no";
+}
+
+/** The PR title; a merge commit has it on the first line of the body. @param {Commit} commit */
+function prTitle({ subject, body }) {
+  const mergeCommit = /^Merge pull request (#\d+) from /.exec(subject);
+  return mergeCommit ? { number: `${mergeCommit[1]} `, title: body.split("\n", 1)[0] } : { number: "", title: subject };
 }
 
 /** The last `days` complete UTC days, oldest first. @param {Commit[]} commits @param {number} days @param {Date} now */
@@ -47,25 +55,32 @@ export function mergeRate(commits, days, now) {
     day: new Date(today - (days - i) * DAY_MS).toISOString().slice(0, 10), merged: 0,
   }));
   const mainShas = new Set(commits.map(({ sha }) => sha));
+  /** @type {string[]} */
   const reverts = [];
+  /** @type {string[]} */
+  const unclear = [];
   for (const commit of commits) {
     const row = perDay.find(({ day }) => day === new Date(commit.date).toISOString().slice(0, 10));
     if (!row || !PR_SUBJECT.test(commit.subject)) continue;
     row.merged += 1;
-    if (isRevert(commit, mainShas)) reverts.push(commit.subject);
+    const { number, title } = prTitle(commit);
+    const verdict = isRevert(title, commit.body, mainShas);
+    if (verdict === "yes") reverts.push(number + title);
+    if (verdict === "unclear") unclear.push(number + title);
   }
   const merged = perDay.reduce((sum, row) => sum + row.merged, 0);
-  return { perDay, merged, reverts };
+  return { perDay, merged, reverts, unclear };
 }
 
 /** @param {ReturnType<typeof mergeRate>} rate */
-export function report({ perDay, merged, reverts }) {
+export function report({ perDay, merged, reverts, unclear }) {
   const share = merged ? `${((100 * reverts.length) / merged).toFixed(1)}%` : "no merges";
   return [
     ...perDay.map((row) => `${row.day}  ${row.merged}`),
     `merged: ${merged} PRs, ${(merged / perDay.length).toFixed(1)} a day (target ${TARGET_PER_DAY})`,
     `reverts: ${reverts.length} (${share})`,
-    ...reverts.map((subject) => `  ${subject}`),
+    ...reverts.map((title) => `  ${title}`),
+    ...(unclear.length > 0 ? [`not counted, check by hand: ${unclear.length}`, ...unclear.map((title) => `  ${title}`)] : []),
   ].join("\n");
 }
 

@@ -28,14 +28,14 @@ describe("mergeRate", () => {
     ["GitHub's title", 'Revert "feat: one" (#3)', ""],
     ["a conventional title", "revert: feat one (#3)", ""],
     ["a conventional title with a scope", "revert(sales)!: feat one (#3)", ""],
-    ["the PR title in a merge commit", "Merge pull request #3 from owner/branch", "Revert the build file to the cloud build"],
+    ["the PR title in a merge commit", "Merge pull request #3 from owner/branch", 'Revert "feat: one"'],
     ["another title that names a commit of main", "fix: put it back (#3)", `This reverts commit ${"b".repeat(40)}.`],
   ])("counts a revert by %s", (_name, subject, body) => {
     const rate = mergeRate([
       commit("2026-12-22T10:00:00Z", subject, body),
       commit("2026-10-01T10:00:00Z", "feat: one (#1)", "", "b".repeat(40)),
     ], 1, NOW);
-    expect(rate.reverts).toEqual([subject]);
+    expect(rate).toMatchObject({ reverts: [subject.startsWith("Merge") ? `#3 ${body}` : subject], unclear: [] });
   });
 
   it.each([
@@ -48,16 +48,28 @@ describe("mergeRate", () => {
       commit("2026-12-22T10:00:00Z", subject, body),
       commit("2026-10-01T10:00:00Z", "feat: one (#1)", "", "b".repeat(40)),
     ], 1, NOW);
-    expect(rate).toMatchObject({ merged: 1, reverts: [] });
+    expect(rate).toMatchObject({ merged: 1, reverts: [], unclear: [] });
+  });
+
+  it("lists a title that can mean a revert or a Revert button, and does not count it", () => {
+    const rate = mergeRate([
+      commit("2026-12-22T10:00:00Z", "Merge pull request #3 from owner/branch", "Revert the build file to the cloud build\n\nWhy."),
+      commit("2026-12-22T09:00:00Z", "Revert button asks for confirmation (#2)"),
+    ], 1, NOW);
+    expect(rate).toMatchObject({
+      merged: 2, reverts: [],
+      unclear: ["#3 Revert the build file to the cloud build", "Revert button asks for confirmation (#2)"],
+    });
+    expect(report(rate)).toContain("not counted, check by hand: 2\n  #3 Revert the build file");
   });
 
   it("reports the daily average, the revert share and each revert", () => {
     const perDay = [{ day: "2026-12-21", merged: 1 }, { day: "2026-12-22", merged: 3 }];
-    expect(report({ perDay, merged: 4, reverts: ["revert: x (#9)"] })).toBe([
+    expect(report({ perDay, merged: 4, reverts: ["revert: x (#9)"], unclear: [] })).toBe([
       "2026-12-21  1", "2026-12-22  3",
       "merged: 4 PRs, 2.0 a day (target 80)", "reverts: 1 (25.0%)", "  revert: x (#9)",
     ].join("\n"));
-    expect(report({ perDay: [{ day: "2026-12-22", merged: 0 }], merged: 0, reverts: [] })).toContain("reverts: 0 (no merges)");
+    expect(report({ perDay: [{ day: "2026-12-22", merged: 0 }], merged: 0, reverts: [], unclear: [] })).toContain("reverts: 0 (no merges)");
   });
 });
 
