@@ -4,34 +4,43 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { activeLeads } from "./dashboardShowroom";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
+import { inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
 import { unansweredMessages } from "../lib/leads/waitingForReply";
 
-// Together at most 8,400 messages in one read, inside Convex's per-query limits.
+// Together at most 8,400 messages. Their size is bounded separately, by the transaction's remaining headroom.
 /** Customers whose chats are read, the most recently worked leads first. */
 const MAX_CUSTOMERS = 200;
 /** Newest messages read from each platform for one customer. */
 const MAX_EVENTS_PER_CUSTOMER = 20;
 
+/** Null when the transaction cannot take this customer's messages: a partly read chat could show a wrong count. */
 async function customerChats(ctx: QueryCtx, orgId: Id<"organizations">, customerId: Id<"customers">) {
-  const [instagram, facebook] = await Promise.all([
+  // In turn, so each read sees what the one before it spent.
+  const instagram = await readBoundedStream(
+    ctx,
     ctx.db
       .query("instagramEvents")
       .withIndex("by_org_customer", (q) => q.eq("orgId", orgId).eq("customerId", customerId))
-      .order("desc")
-      .take(MAX_EVENTS_PER_CUSTOMER + 1),
+      .order("desc"),
+    MAX_EVENTS_PER_CUSTOMER
+  );
+  if (instagram.outOfHeadroom) return null;
+  const facebook = await readBoundedStream(
+    ctx,
     ctx.db
       .query("facebookEvents")
       .withIndex("by_org_customer", (q) => q.eq("orgId", orgId).eq("customerId", customerId))
-      .order("desc")
-      .take(MAX_EVENTS_PER_CUSTOMER + 1),
-  ]);
+      .order("desc"),
+    MAX_EVENTS_PER_CUSTOMER
+  );
+  if (facebook.outOfHeadroom) return null;
 
   return {
     messages: [
-      ...instagram.slice(0, MAX_EVENTS_PER_CUSTOMER).map((event) => ({ ...event, platform: "instagram" as const })),
-      ...facebook.slice(0, MAX_EVENTS_PER_CUSTOMER).map((event) => ({ ...event, platform: "facebook" as const })),
+      ...instagram.docs.slice(0, MAX_EVENTS_PER_CUSTOMER).map((event) => ({ ...event, platform: "instagram" as const })),
+      ...facebook.docs.slice(0, MAX_EVENTS_PER_CUSTOMER).map((event) => ({ ...event, platform: "facebook" as const })),
     ],
-    capped: instagram.length > MAX_EVENTS_PER_CUSTOMER || facebook.length > MAX_EVENTS_PER_CUSTOMER,
+    capped: instagram.docs.length > MAX_EVENTS_PER_CUSTOMER || facebook.docs.length > MAX_EVENTS_PER_CUSTOMER,
   };
 }
 
@@ -54,15 +63,19 @@ export const waiting = query({
     const customerIds = [
       ...new Set([...open.rows].sort((a, b) => lastWorked(b) - lastWorked(a)).map((lead) => lead.customerId)),
     ];
-    const chats = new Map(
-      await Promise.all(
-        customerIds
-          .slice(0, MAX_CUSTOMERS)
-          .map(async (customerId) => [customerId, await customerChats(ctx, args.orgId, customerId)] as const)
-      )
-    );
-
     let complete = open.complete && customerIds.length <= MAX_CUSTOMERS;
+    const chats = new Map<Id<"customers">, NonNullable<Awaited<ReturnType<typeof customerChats>>>>();
+    let outOfBudget = false;
+    await inTurn(customerIds.slice(0, MAX_CUSTOMERS), async (customerId) => {
+      if (outOfBudget) return;
+      const chat = await customerChats(ctx, args.orgId, customerId);
+      if (chat) chats.set(customerId, chat);
+      else {
+        outOfBudget = true;
+        complete = false;
+      }
+    });
+
     const leads = open.rows.flatMap((lead) => {
       const chat = chats.get(lead.customerId);
       if (!chat) return [];

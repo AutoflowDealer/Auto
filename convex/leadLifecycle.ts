@@ -6,7 +6,7 @@ import { requireOrgMember, requireOwnedRow, requireTenantAuth } from "./utils/te
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
-import { recordLeadActivity, recordLeadFieldChanges } from "./utils/leadActivity";
+import { describeLeadFieldValue, recordLeadActivity, recordLeadFieldChanges } from "./utils/leadActivity";
 import { leadLostReason } from "./schema/customerPipeline.schema";
 
 /**
@@ -71,12 +71,17 @@ async function hasSale(ctx: MutationCtx, lead: Doc<"leads">) {
   return unlinked !== null;
 }
 
-async function isMember(ctx: MutationCtx, orgId: Id<"organizations">, userId: Id<"users">) {
-  const membership = await ctx.db
+function membershipOf(ctx: MutationCtx, orgId: Id<"organizations">, userId: Id<"users">) {
+  return ctx.db
     .query("memberships")
     .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
     .unique();
-  return membership !== null && !membership.offboardingStatus;
+}
+
+/** False for a deleted or disabled account, whose memberships are kept (users.deleteUser). */
+async function canSignIn(ctx: MutationCtx, userId: Id<"users">) {
+  const account = await ctx.db.get(userId);
+  return account !== null && !account.disabled;
 }
 
 export const markLost = mutation({
@@ -123,8 +128,11 @@ export const bringBack = mutation({
   },
   handler: async (ctx, args) => {
     const { user, lead } = await loadLeadForChange(ctx, args.orgId, args.leadId);
-    const lost = lead.stage === "LOST";
-    if (!lead.isDeleted && !lost) throw new ConvexError("This lead is already on the list.");
+    // Removal comes first: a removed lost lead returns as lost, and only the next call reopens it.
+    const reopen = !lead.isDeleted && lead.stage === "LOST";
+    if (!lead.isDeleted && !reopen) throw new ConvexError("This lead is already on the list.");
+    // A closed lead keeps its salesperson and car, for the reports.
+    const open = reopen || (lead.stage !== "WON" && lead.stage !== "LOST");
     // Undoing a removal takes the same authority as removing.
     if (lead.isDeleted) await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_LEADS]);
 
@@ -132,23 +140,35 @@ export const bringBack = mutation({
     if (!customer || customer.orgId !== args.orgId || customer.isDeleted) {
       throw new ConvexError("The customer of this lead was removed.");
     }
-    if (lost && (await hasSale(ctx, lead))) {
+    if (reopen && (await hasSale(ctx, lead))) {
       throw new ConvexError("This lead already has a sale recorded.");
     }
 
     const { assignedUserId } = args;
-    if (assignedUserId) await requireOrgMember(ctx, args.orgId, assignedUserId);
+    if (assignedUserId) {
+      await requireOrgMember(ctx, args.orgId, assignedUserId);
+      if (!(await canSignIn(ctx, assignedUserId))) {
+        throw new ConvexError("Salesperson is not a member of this organization.");
+      }
+    }
     const newAssigneeId = assignedUserId !== lead.assignedUserId ? assignedUserId : undefined;
-    // A lead must not come back pointing at someone who left or a car that was removed.
-    const assigneeLeft =
-      !assignedUserId && lead.assignedUserId !== undefined && !(await isMember(ctx, args.orgId, lead.assignedUserId));
+
+    // An open lead must not come back pointing at someone who left or a car that was removed.
+    const previousId = lead.assignedUserId;
+    const previous = previousId ? await membershipOf(ctx, args.orgId, previousId) : null;
+    const assigneeGone =
+      open &&
+      !assignedUserId &&
+      previousId !== undefined &&
+      (!previous || Boolean(previous.offboardingStatus) || !(await canSignIn(ctx, previousId)));
     const car = lead.vehicleId ? await ctx.db.get(lead.vehicleId) : null;
-    const carRemoved = lead.vehicleId !== undefined && (!car || car.orgId !== args.orgId || car.isDeleted);
+    const ownCar = car?.orgId === args.orgId ? car : null;
+    const carRemoved = open && lead.vehicleId !== undefined && (!ownCar || ownCar.isDeleted);
 
     const patch = {
-      ...(lost ? { stage: "CONTACTED" as const, lostReason: undefined, lostAt: undefined } : {}),
+      ...(reopen ? { stage: "CONTACTED" as const, lostReason: undefined, lostAt: undefined } : {}),
       ...(newAssigneeId ? { assignedUserId: newAssigneeId } : {}),
-      ...(assigneeLeft ? { assignedUserId: undefined } : {}),
+      ...(assigneeGone ? { assignedUserId: undefined } : {}),
       ...(carRemoved ? { vehicleId: undefined } : {}),
     };
     await recordLeadActivity(ctx, {
@@ -157,13 +177,35 @@ export const bringBack = mutation({
       action: "RESTORED",
       actorUserId: user._id,
     });
+    // The salesperson and car rows are written here: a name is shown only when it is this organisation's.
     await recordLeadFieldChanges(ctx, {
       orgId: args.orgId,
       leadId: lead._id,
       before: lead,
-      patch,
+      patch: reopen ? { stage: "CONTACTED" } : {},
       actorUserId: user._id,
     });
+    const row = { orgId: args.orgId, leadId: lead._id, actorUserId: user._id };
+    if (newAssigneeId || assigneeGone) {
+      const previousName = previous
+        ? await describeLeadFieldValue(ctx, "assignedUserId", previousId)
+        : previousId && "Unknown user";
+      await recordLeadActivity(ctx, {
+        ...row,
+        action: newAssigneeId ? "ASSIGNED" : "UNASSIGNED",
+        field: "assignedUserId",
+        fromValue: previousName,
+        toValue: await describeLeadFieldValue(ctx, "assignedUserId", newAssigneeId),
+      });
+    }
+    if (carRemoved) {
+      await recordLeadActivity(ctx, {
+        ...row,
+        action: "UPDATED",
+        field: "vehicleId",
+        fromValue: ownCar ? await describeLeadFieldValue(ctx, "vehicleId", ownCar._id) : "Unknown vehicle",
+      });
+    }
     await ctx.db.patch(lead._id, {
       ...patch,
       isDeleted: undefined,

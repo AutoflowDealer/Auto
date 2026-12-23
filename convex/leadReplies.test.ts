@@ -4,8 +4,8 @@ import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
-async function setup(permissions: string[] = ["view:leads"]) {
-  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+async function setup(permissions: string[] = ["view:leads"], options: { transactionLimits?: boolean } = {}) {
+  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"), options);
   const seeded = await t.run(async (ctx) => {
     const orgId = await ctx.db.insert("organizations", { name: "Dealer", createdAt: 1 });
     const userId = await ctx.db.insert("users", { clerkId: "reply_user", email: "r@test.com", name: "R" });
@@ -230,7 +230,29 @@ describe("leadReplies.waiting", () => {
     expect(await waiting(seeded)).toEqual({ leads: [], complete: false });
   });
 
-  test("reads 200 customers, the most recently worked first, and says when there are more", async () => {
+  test("stops before the read limit on large messages and says it is incomplete", async () => {
+    const seeded = await setup(["view:leads"], { transactionLimits: true });
+    const { t, orgId, leadId } = seeded;
+    const second = await t.run(async (ctx) => {
+      await ctx.db.patch(leadId, { updatedAt: 2000 });
+      const customerId = await ctx.db.insert("customers", { orgId, firstName: "Big", lastName: "Chat" });
+      await ctx.db.insert("leads", { orgId, customerId, source: "x", stage: "NEW", updatedAt: 1000 });
+      return customerId;
+    });
+    // 16 MB in all, more than one query may read.
+    const large = "x".repeat(800_000);
+    for (let index = 0; index < 10; index++) {
+      await message(seeded, `a${index}`, { text: large });
+      await message(seeded, `b${index}`, { text: large, customerId: second });
+    }
+
+    const result = await waiting(seeded);
+
+    expect(result.complete).toBe(false);
+    expect(result.leads.map((row) => row.leadId)).toEqual([leadId]);
+  }, 60_000);
+
+  test("reads 200 customers,the most recently worked first, and says when there are more", async () => {
     const seeded = await setup();
     const { t, orgId, leadId } = seeded;
     await message(seeded, "least recently worked");

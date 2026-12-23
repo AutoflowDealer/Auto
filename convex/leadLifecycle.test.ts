@@ -226,9 +226,16 @@ describe("leadLifecycle.bringBack", () => {
   });
 
   test("clears a salesperson who left and a car that was removed, and records both", async () => {
-    const { t, orgId, leadId, asUser, read } = await setup(SALES, LOST);
+    const { t, orgId, userId, leadId, asUser, read } = await setup(SALES, LOST);
     await t.run(async (ctx) => {
       const gone = await ctx.db.insert("users", { clerkId: "gone", email: "g@test.com", name: "Gone" });
+      const mine = await ctx.db
+        .query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+        .unique();
+      await ctx.db.insert("memberships", {
+        orgId, userId: gone, roleId: mine!.roleId, offboardingStatus: "PENDING_EXTERNAL_REMOVAL",
+      });
       const vehicleId = await ctx.db.insert("vehicles", { ...car(orgId), isDeleted: true });
       await ctx.db.patch(leadId, { assignedUserId: gone, vehicleId });
     });
@@ -244,6 +251,78 @@ describe("leadLifecycle.bringBack", () => {
         expect.objectContaining({ field: "vehicleId", fromValue: "2019 Kia Rio" }),
       ])
     );
+  });
+
+  test("a removed lost lead comes back lost, and only reopening it looks for a sale", async () => {
+    const { t, orgId, userId, customerId, leadId, asUser, read } = await setup(MANAGER, { ...LOST, ...removed });
+    await t.run(async (ctx) => {
+      const vehicleId = await ctx.db.insert("vehicles", car(orgId));
+      await ctx.db.insert("sales", {
+        orgId, vehicleId, customerId, leadId, salespersonId: userId, salePrice: 9000, saleDate: 5, status: "COMPLETED",
+      });
+    });
+
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+
+    const lead = await read();
+    expect(lead).toMatchObject({ stage: "LOST", lostReason: "PRICE_TOO_HIGH", lostAt: 5 });
+    expect(lead?.isDeleted).toBeUndefined();
+    await expect(asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId })).rejects.toThrow("sale");
+  });
+
+  test("a won lead keeps its salesperson and car when it comes back", async () => {
+    const { t, orgId, leadId, asUser, read } = await setup(MANAGER, { stage: "WON", ...removed });
+    const kept = await t.run(async (ctx) => {
+      const assignedUserId = await ctx.db.insert("users", { clerkId: "gone", email: "g@test.com", name: "Gone" });
+      const vehicleId = await ctx.db.insert("vehicles", { ...car(orgId), isDeleted: true });
+      await ctx.db.patch(leadId, { assignedUserId, vehicleId });
+      return { assignedUserId, vehicleId };
+    });
+
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+
+    expect(await read()).toMatchObject({ stage: "WON", ...kept });
+  });
+
+  test("the history does not name another organisation's salesperson or car", async () => {
+    const { t, orgId, leadId, asUser, read } = await setup(MANAGER, removed);
+    await t.run(async (ctx) => {
+      const rival = await ctx.db.insert("organizations", { name: "Rival", createdAt: 1 });
+      const theirs = await ctx.db.insert("users", { clerkId: "t", email: "t@test.com", name: "Theirs" });
+      const roleId = await ctx.db.insert("roles", { orgId: rival, name: "R", permissions: [] });
+      await ctx.db.insert("memberships", { orgId: rival, userId: theirs, roleId });
+      const vehicleId = await ctx.db.insert("vehicles", car(rival));
+      await ctx.db.patch(leadId, { assignedUserId: theirs, vehicleId });
+    });
+
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+
+    expect((await read())?.vehicleId).toBeUndefined();
+    const trail = await t.run((ctx) => ctx.db.query("leadActivities").collect());
+    expect(trail.map((row) => row.fromValue).filter(Boolean)).toEqual(["Unknown user", "Unknown vehicle"]);
+  });
+
+  test("a deleted account is cleared when kept and refused when chosen", async () => {
+    const { t, orgId, userId, leadId, asUser, read } = await setup(SALES, LOST);
+    const deleted = await t.run(async (ctx) => {
+      const deleted = await ctx.db.insert("users", {
+        clerkId: "d", email: "d@test.com", name: "Deleted user", disabled: true,
+      });
+      const mine = await ctx.db
+        .query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+        .unique();
+      await ctx.db.insert("memberships", { orgId, userId: deleted, roleId: mine!.roleId });
+      await ctx.db.patch(leadId, { assignedUserId: deleted });
+      return deleted;
+    });
+
+    await expect(
+      asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId, assignedUserId: deleted })
+    ).rejects.toThrow("member");
+
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+    expect((await read())?.assignedUserId).toBeUndefined();
   });
 
   test("refuses a chosen salesperson who is leaving", async () => {
