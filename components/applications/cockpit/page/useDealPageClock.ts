@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
+import { todayDateInput } from "@/lib/dateInput";
 
 /** The time and the viewer's day (`YYYY-MM-DD`), for a page left open. */
 export function useDealPageClock() {
-  const [now, setNow] = useState(() => Date.now());
+  const [clock, setClock] = useState(readClock);
   useEffect(() => {
-    const interval = window.setInterval(() => setNow(Date.now()), 60_000);
+    const interval = window.setInterval(() => setClock(readClock()), 60_000);
     return () => window.clearInterval(interval);
   }, []);
-  const date = new Date(now);
-  const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
-    .map((part) => String(part).padStart(2, "0"))
-    .join("-");
-  return { now, day };
+  return clock;
 }
+
+const readClock = () => ({ now: Date.now(), day: todayDateInput() });
