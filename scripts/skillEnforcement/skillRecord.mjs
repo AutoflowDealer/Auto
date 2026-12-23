@@ -187,7 +187,7 @@ function skillStarts(records) {
 const bareName = (name) => name.replace(/^\/+/, "");
 
 /** What a repeated Skill call links instead of the text after a compaction (Claude Code 2.1.354). */
-const loadedEarlier = (name) =>
+const loadedEarlierNote = (name) =>
   `Skill /${bareName(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`;
 
 /** The directory and text that a run's own source record holds, or undefined: built-in commands load none. */
@@ -202,17 +202,15 @@ function ownSourceOf(records, start) {
   return { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() };
 }
 
-/**
- * What a run is judged by. A repeated Skill call takes the latest earlier call's source; for /simplify a typed copy
- * counts too, so that it is not taken for the built-in.
- */
+/** What a run is judged by: its own source, or for a repeated Skill call the latest earlier load, typed or called. */
 function sourceOf(records, starts, start) {
+  const own = ownSourceOf(records, start);
   const repeated = !start.typed &&
-    records.some((r) => r.sourceToolUseID === start.id && textOf(r.message?.content).startsWith(loadedEarlier(start.name)));
-  if (!repeated) return ownSourceOf(records, start);
-  const earlier = starts.filter((s) => bareName(s.name) === bareName(start.name) &&
-    (!s.typed || bareName(s.name) === "simplify") && records.indexOf(s.record) < records.indexOf(start.record));
-  return earlier.map((s) => ownSourceOf(records, s)).findLast(Boolean);
+    records.some((r) => r.sourceToolUseID === start.id && textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
+  if (own || !repeated) return own;
+  const at = (s) => records.indexOf(s.record);
+  return starts.filter((s) => bareName(s.name) === bareName(start.name) && at(s) < at(start))
+    .sort((a, b) => at(a) - at(b)).map((s) => ownSourceOf(records, s)).findLast(Boolean);
 }
 
 /** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
@@ -227,8 +225,8 @@ function loadedRepositorySkill(source, name, texts, personalDirs) {
 /** One qualifying run per start, or null. */
 function runOf(start, context) {
   const { records, calls, starts, results, skillBodies, personalDirs } = context;
-  const name = start.name.replace(/^\/+/, "").split(":").pop();
-  const isSimplify = start.name.replace(/^\//, "") === "simplify";
+  const name = bareName(start.name).split(":").pop();
+  const isSimplify = bareName(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
   if (!start.typed) {
     const result = results.get(start.id);

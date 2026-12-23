@@ -137,6 +137,15 @@ describe("buildRecord", () => {
       reloadedRun("tdd", "c2", "2026-12-23T02:00:00.000Z"));
     expect(names(text, { notBefore: Date.parse("2026-12-23T01:00:00.000Z") })).toEqual([]);
   });
+  test("a repeated call is judged by the latest load, typed ones included, and by its own text first", () => {
+    const late = { notBefore: Date.parse("2026-12-23T01:00:00.000Z") };
+    const good = skillRun("tdd", "c1", "2026-12-23T00:00:01.000Z");
+    const mine = JSON.stringify({ type: "user", isMeta: true, message: { content: "Base directory for this skill: /home/u/.claude/skills/tdd\n\nMine." } });
+    const reload = reloadedRun("tdd", "c2", "2026-12-23T02:00:00.000Z");
+    expect(names(join(good, typedCommand("tdd"), mine, reload), late)).toEqual([]);
+    expect(names(join(typedCommand("tdd"), mine, good, reload), late)).toEqual(["tdd"]);
+    expect(names(join(good, reload, skillRun("tdd", "c2", "2026-12-23T02:00:00.000Z", { body: "# Another skill" })), late)).toEqual([]);
+  });
   test("a repeated /simplify is the built-in only when no copy was loaded earlier", () => {
     const agent = agentCall("a1", "m1", "Reuse: no findings.");
     const dir = "/home/u/.claude/skills/simplify";
