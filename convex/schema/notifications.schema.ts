@@ -23,6 +23,17 @@ export const notificationsTables = {
     archivedAt: v.optional(v.number()),
     link: v.optional(v.string()), // Optional URL to navigate to when clicked
     relatedTaskId: v.optional(v.id("tasks")),
+    // SCRUM-1207: the record this notification asks its reader to settle, so whether it still asks is
+    // read from the record and never stored. Absent on old rows and on rows that only inform.
+    relatedRequestId: v.optional(
+      v.union(
+        v.id("profitApprovalRequests"),
+        v.id("collectionApprovalRequests"),
+        v.id("depositRequests"),
+        v.id("vehicleStatusRequests"),
+        v.id("vehicleEdits")
+      )
+    ),
   })
     .index("by_user", ["userId"])
     .index("by_org_user", ["orgId", "userId"])

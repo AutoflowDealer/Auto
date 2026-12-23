@@ -231,11 +231,11 @@ describe("depositRequests.request", () => {
       requestedBy: s.sales.userId,
     });
 
-    const notified = await s.t.run(async (ctx) =>
-      (await ctx.db.query("notifications").collect())
-        .filter((n) => n.type === "depositRequest.created")
-        .map((n) => n.userId)
+    const rows = await s.t.run(async (ctx) =>
+      (await ctx.db.query("notifications").collect()).filter((n) => n.type === "depositRequest.created")
     );
+    expect(rows.map((n) => n.relatedRequestId)).toEqual(rows.map(() => requestId));
+    const notified = rows.map((n) => n.userId);
     expect(notified).toContain(s.manager.userId);
     expect(notified).toContain(s.accountant.userId); // DA-06
     expect(notified).not.toContain(s.sales.userId);
