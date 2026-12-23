@@ -45,6 +45,16 @@ type Input = Pick<
 const NO_UPLOADS: ReadonlySet<string> = new Set();
 const nothing = () => {};
 
+/**
+ * A cash sale's costs are already inside the price of the car and the profit, so an empty list there would invite
+ * taking them off twice. On a financed deal "nothing recorded yet" is news.
+ */
+function listedExpenses({ dealKind, money }: DealCockpitData) {
+  const expenses = money?.expenses;
+  if (!expenses) return undefined;
+  return dealKind === "FINANCED" || expenses.lines.length > 0 || expenses.actualTotalMinor !== 0 ? expenses : undefined;
+}
+
 /** The closed sections this person has something to read in. One with nothing in it is not listed. */
 export function buildDealSections(input: Input): SectionView[] {
   const { deal, settlementRoute, financePanel, profit, summary, money, locale, t } = input;
@@ -80,7 +90,7 @@ export function buildDealSections(input: Input): SectionView[] {
   }
 
   const costsClosing = closesWith === "costs" ? closingNode : null;
-  const saleExpenses = !input.handoverCosts && shownMoney ? deal.money?.expenses : undefined;
+  const saleExpenses = !input.handoverCosts && shownMoney ? listedExpenses(deal) : undefined;
   const costsFailed = input.failedReads?.costs === true;
   if (costs || costsFailed || saleExpenses || custodyNode || costsClosing) {
     const readable = costs || costsFailed || saleExpenses;

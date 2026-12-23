@@ -204,8 +204,9 @@ export function dealMoneyView({ deal, overview, overviewFailed, denominationUnus
     denominationUnusable: boolean;
     finished: boolean;
   }>): MoneyView {
-  if (deal.money === null) return { state: "HIDDEN" };
+  // Said before permission is looked at: it carries no figure, and it explains why there are none.
   if (denominationUnusable) return { state: "UNUSABLE" };
+  if (deal.money === null) return { state: "HIDDEN" };
   if (deal.applicationId !== null) {
     if (overviewFailed) return { state: "FAILED" };
     if (overview?.loading) return { state: "LOADING" };

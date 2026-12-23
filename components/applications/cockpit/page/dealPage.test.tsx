@@ -228,6 +228,18 @@ describe("where the money is", () => {
     expect(screen.queryByTestId("deal-section-money")).toBeNull();
   });
 
+  test("amounts recorded in a currency nobody can vouch for: said to everyone, with no figure", () => {
+    page({ deal: financedDeal({ denomination: null, economicsRecorded: true, money: null }) });
+    expect(screen.getByRole("alert").textContent).toContain(dictionaries.ar.EconomicsCurrencyUnusable);
+  });
+
+  // Its costs are already inside the price of the car: a card reading zero invites taking them off twice.
+  test("a cash deal with no cost of its own lists none", () => {
+    const { applicationId: _application, ...sale } = financedDeal();
+    page({ deal: { ...sale, dealKind: "CASH", applicationId: null } as never });
+    expect(screen.queryByTestId("deal-section-costs")).toBeNull();
+  });
+
   test("a figure the server could not read is unknown, never zero", () => {
     page({ financialOverview: loaded(overviewOf({ customerPaidToDealer: null, approvedPurchaseAmountMinor: null })) });
     const cell = screen.getByTestId("deal-money-customer-held");
