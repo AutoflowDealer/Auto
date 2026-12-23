@@ -152,7 +152,7 @@ The gates that already run before the replay lookup are unchanged (follow-ups be
 | Role-dependent face | expressible | not expressible |
 | Contract skew check | sees no change; a census test must guard it | would report the omitting calls |
 
-Code: new `CHEQUE_REVIEW_REQUIRED`, "This page is out of date. Nothing has been changed. Reload and review the cheque again.", with its Arabic text in `lib/i18n/domains/sales/settlementErrors.ts`. Reusing `CHEQUE_CHANGED_SINCE_REVIEW` would reach older tabs in Arabic but would say something untrue and invite a retry that can never pass.
+Code: new `CHEQUE_REVIEW_REQUIRED`, "This page is out of date. Nothing has been changed. Reload the page and review the cheque again.", with its Arabic text in `lib/i18n/domains/sales/settlementErrors.ts`. Reusing `CHEQUE_CHANGED_SINCE_REVIEW` would reach older tabs in Arabic but would say something untrue and invite a retry that can never pass.
 
 ### Pull requests
 
@@ -162,7 +162,8 @@ Code: new `CHEQUE_REVIEW_REQUIRED`, "This page is out of date. Nothing has been 
   3. The attest and correct windows show the cheque they captured (bank, number, status, face when permitted), or say that there is no open cheque. The confirm window also shows the status.
   4. The rehearsal scripts send the reviewed values. The live backend accepts them today. This must be on `main` before D2, because the trusted rehearsal runs `main`'s harness.
   5. The new error code and its EN/AR text, not yet thrown.
-  The screen works against a backend that does not yet serve the target.- **D2, the requirement.** The check in the two helpers, tests, scenario records, matrix rows. No screen change. It takes effect at the backend deploy, not at merge, and merging it puts it in the next release, so it is not merged before the wait below ends.
+  The screen works against a backend that does not yet serve the target.
+- **D2, the requirement.** The check in the two helpers, tests, scenario records, matrix rows. No screen change. It takes effect at the backend deploy, not at merge, and merging it puts it in the next release, so it is not merged before the wait below ends.
 
 A screens-only PR is not needed: no new argument is sent.
 
@@ -180,11 +181,11 @@ D2, red before the change:
 1. A table over all seven: a call with no reviewed field gets `CHEQUE_REVIEW_REQUIRED` and the full snapshot is unchanged.
 2. A finance viewer sending status without face is refused; a non-viewer sending the same is accepted (control).
 3. Confirm and correct without `expectedChequeId` are refused; `null` with no live cheque is accepted (control).
-4. A census over `exportArgs()` (as `chequeReviewedState.test.ts:530`): every public function taking `expectedStatus` has a refusal case.
+4. A census over `exportArgs()` (as `chequeReviewedState.test.ts:438`): every public function taking `expectedStatus` has a refusal case.
 
 Guard, green today and proved by mutation (move the check before the wrapper): a completed confirm and clear with a legacy fingerprint, seeded as a stored row, still replay.
 
-Existing tests that assert an old client succeeds change (`chequeReviewedState.test.ts:148-154,183-193,230-236,261`). The other callers in the 49 files get the values from one test helper that reads the row; staleness tests must not use it.
+Existing tests that assert an old client succeeds change (`chequeReviewedState.test.ts:56,91,138,169,193`). The other callers in the 49 files get the values from one test helper that reads the row; staleness tests must not use it.
 
 ### Scenario records and matrix
 

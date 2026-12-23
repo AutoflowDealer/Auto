@@ -34,7 +34,7 @@
   ],
   "matrixRow": "SCRUM974-withheld-face",
   "impl": {
-    "file": "convex/chequeReviewedState.test.ts",
+    "file": "convex/chequeCockpitServed.test.ts",
     "testName": "with two live cheques the target is still served, and its holder without finance access can attest it"
   },
   "status": "active",

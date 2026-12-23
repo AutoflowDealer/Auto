@@ -2435,7 +2435,7 @@ Harness evidence only (convex-test and jsdom): no production or real-backend cer
 
 ## SCRUM-974 reviewed cheque (PR B and B2) refusals
 
-Every test is in `convex/chequeReviewedState.test.ts`. Rows are serial `convex-test` checks, not platform or production certification. Scenario records name the row in `matrixRow`.
+Every test is in `convex/chequeReviewedState.test.ts`, except the deal-page reads (the `manage:finance` rows and the other-organization member), which are in `convex/chequeCockpitServed.test.ts`. Rows are serial `convex-test` checks, not platform or production certification. Scenario records name the row in `matrixRow`.
 
 ### SCRUM974-reviewed-cheque
 
@@ -2466,4 +2466,5 @@ Every test is in `convex/chequeReviewedState.test.ts`. Rows are serial `convex-t
 | `manage:finance` without `view:finance` reads a deal where only correct is available | The cheque with `face: "NOT_SHOWN"`, or `NONE` | "a finance manager without finance access is served the cheque while only correct is available" |
 | The same caller while neither attest nor correct is available | `HIDDEN`, no attestation target | "a finance manager without finance access is served nothing while neither attest nor correct is available" |
 | Two live cheques, one with no recorded face | `MANY`, and the attestation target's own state; the caller attests it | "with two live cheques the target is still served, and its holder without finance access can attest it" |
+| Held and deposited cheques, only correct available, same caller | `MANY`, which the correct window will not send from | "a held and a deposited cheque leave only correct, and its manager without finance access is told there are two" |
 | Another organization's member reads the deal | Nothing: `null` in their organization, `UNAUTHORIZED` in this one | "another organization's member is served nothing about the deal" |

@@ -24,7 +24,7 @@
   ],
   "matrixRow": "SCRUM974-withheld-face",
   "impl": {
-    "file": "convex/chequeReviewedState.test.ts",
+    "file": "convex/chequeCockpitServed.test.ts",
     "testName": "a finance manager without finance access is served the cheque while only correct is available"
   },
   "status": "active",

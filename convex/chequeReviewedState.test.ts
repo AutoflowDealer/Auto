@@ -6,15 +6,11 @@
  *
  * NON-PILOT-CERTIFYING: opens the post-delivery door to test the cleared-cheque return behind the block.
  */
-import { registerHandover } from "../test-utils/convexTest";
-import { dbSnapshot } from "../test-utils/dbSnapshot";
-import {
-  approved, finalizeAsOwner, G, insertReceiptBank, legacyFinancingMinor, SCALE, seedFinancedDealership,
-} from "../test-utils/financedDealFixture";
+import { G, insertReceiptBank, SCALE } from "../test-utils/financedDealFixture";
+import { CHANGED, FACE, key, reviewedChequeFixture } from "../test-utils/reviewedChequeFixture";
 import { describe, expect, test, vi } from "vitest";
 import { mutationGeneric } from "convex/server";
 import { v } from "convex/values";
-import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 
@@ -23,43 +19,7 @@ vi.mock("./utils/postDeliveryDoorContainment", async (importOriginal) =>
   (await import("../test-utils/postDeliveryDoorSwitches")).openPostDeliveryDoors(await importOriginal()));
 
 const MODULES = import.meta.glob("./**/*.ts");
-const PERMS = [
-  "create:sales", "view:sales", "view:vehicles", "edit:vehicles", "view:customers", "approve:requests",
-  "view:finance_applications", "create:finance_application", "review:finance_application",
-  "approve:finance_application", "finalize:financed_deal", "confirm:finance_disbursement", "verify:finance_documents",
-  "register:vehicle_handover", "register:expected_payment", "manage:finance", "view:finance",
-];
-const CHANGED = "CHEQUE_CHANGED_SINCE_REVIEW";
-const FACE = { amountMinor: G, currency: "JOD" };
-const key = () => crypto.randomUUID();
-
-async function seed(tag: string) {
-  const s = await seedFinancedDealership(tag, {
-    modules: MODULES, ownerPerms: PERMS, actors: {
-      viewer: ["view:sales"],
-      // May confirm a disbursement and may not see finance figures (the default MANAGER role).
-      confirmer: ["view:sales", "confirm:finance_disbursement", "view:cost_price"],
-      // May manage money and may not see finance figures (only a custom role can be shaped so).
-      blindManager: ["view:sales", "manage:finance"],
-      // Sees finance and may clear and confirm, until a test takes the finance view away.
-      reviewer: ["view:sales", "view:finance", "manage:finance", "confirm:finance_disbursement"],
-      // The other mixes of the three permissions that decide what the cockpit serves about a cheque.
-      financeViewer: ["view:sales", "view:finance"],
-      blindBoth: ["view:sales", "manage:finance", "confirm:finance_disbursement"],
-      financeManager: ["view:sales", "view:finance", "manage:finance"],
-      financeConfirmer: ["view:sales", "view:finance", "confirm:finance_disbursement"],
-    }, label: "S974", vinPrefix: "VIN974",
-  });
-  const snapshot = () => dbSnapshot(s.t, Object.keys(schema.tables));
-  /** The call is refused with `code` and no row of any table changes. */
-  const refused = async (call: () => Promise<unknown>, code: string = CHANGED) => {
-    const before = await snapshot();
-    await expect(call()).rejects.toMatchObject({ data: { code } });
-    expect(await snapshot()).toEqual(before);
-  };
-  const cheque = (chequeId: Id<"postDatedCheques">) => s.t.run((ctx) => ctx.db.get(chequeId));
-  return { ...s, snapshot, refused, cheque };
-}
+const { seed, dealCheque, insertCopy } = reviewedChequeFixture(MODULES);
 
 /** A customer cheque: HELD, no recorded face. */
 async function customerCheque(tag: string) {
@@ -83,66 +43,9 @@ async function customerCheque(tag: string) {
   return { ...s, chequeId, bankAccountId, deposit, giveBack, replace, clear, giveBackCleared, softDelete };
 }
 
-/** A financed deal whose finance-company cheque is HELD, APPROVED or finalized (CLOSED). */
-async function dealCheque(tag: string, finalize: boolean) {
-  const s = await seed(tag);
-  const { orgId } = s;
-  const applicationId = await approved(s);
-  await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
-    orgId, applicationId, submittedQuotationMinor: G, source: "MANUAL_ENTRY",
-  });
-  await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    orgId, applicationId, approvedAmountMinor: G, approvedFinancingAmountMinor: legacyFinancingMinor(G, 100),
-    basis: "MANUAL", notes: "Approved at the quotation.",
-  });
-  await registerHandover(s.owner.as, api, orgId, applicationId);
-  const register = (chequeNumber: string) =>
-    s.owner.as.mutation(api.applications.registerExpectedPayment, {
-      orgId, applicationId, method: "CHEQUE", expectedDate: Date.now(),
-      chequeDetails: { bank: "Arab Bank", chequeNumber }, faceAmount: (G / SCALE).toFixed(3),
-    });
-  await register(`${tag}-1`);
-  const rows = () =>
-    s.t.run(async (ctx) =>
-      (await ctx.db.query("postDatedCheques").withIndex("by_application", (q) => q.eq("applicationId", applicationId)).collect())
-        .sort((a, b) => a._creationTime - b._creationTime));
-  if (finalize) {
-    await s.owner.as.mutation(api.financeDealCosts.recordLegalInvoice, {
-      orgId, applicationId, legalInvoiceAmountMinor: G, legalInvoiceNumber: `INV-${tag}`,
-      legalInvoiceDate: Date.now(), issuedTo: "FINANCE_COMPANY",
-    });
-    const feeId = await s.owner.as.mutation(api.financeDealCosts.recordDealFee, {
-      expectedCurrency: "JOD", idempotencyKey: key(), orgId, applicationId, feeType: "OTHER_CLOSING_EXPENSE",
-      paidBy: "DEALER", paidTo: "OTHER", accountingTreatment: "SELLING_EXPENSE", deductedFromSettlement: false,
-      actualAmountMinor: 0, description: "No closing costs.",
-    });
-    await s.owner.as.mutation(api.financeDealCosts.reconcileDealFee, {
-      orgId, feeId, notes: "Matched.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
-    });
-    await s.t.run((ctx) => ctx.db.patch(applicationId, { customerFirstPaymentMinor: 0 }));
-    await finalizeAsOwner(s, applicationId);
-  }
-  const bankAccountId = await insertReceiptBank(s);
-  const confirm = (idempotencyKey: string, reviewed: object = {}, as = s.owner.as) =>
-    as.mutation(api.applications.confirmDisbursement, {
-      orgId, applicationId, disbursedAmountMinor: G, bankAccountId, idempotencyKey, ...reviewed,
-    });
-  const correct = (reviewed: object = {}) =>
-    s.owner.as.mutation(api.applications.correctExpectedPayment, {
-      orgId, applicationId, reason: "Cheque exchanged", ...reviewed,
-    });
-  const [first] = await rows();
-  return { ...s, applicationId, bankAccountId, register, rows, confirm, correct, first };
-}
 /** What the cockpit serves of the deal's cheque to one viewer. */
 const live = async (d: Awaited<ReturnType<typeof dealCheque>>, as = d.owner.as) =>
   (await as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque.live;
-/** A second row on the deal, copied from its cheque. */
-const insertCopy = (d: Awaited<ReturnType<typeof dealCheque>>, patch: Partial<Doc<"postDatedCheques">> = {}) =>
-  d.t.run(async (ctx) => {
-    const { _id, _creationTime, ...copy } = (await ctx.db.get(d.first._id))!;
-    return await ctx.db.insert("postDatedCheques", { ...copy, chequeNumber: "copy", ...patch });
-  });
 const named = (chequeId: Id<"postDatedCheques"> | null) => ({
   expectedChequeId: chequeId, expectedStatus: "HELD", expectedFace: FACE,
 });
@@ -591,99 +494,4 @@ test("a system owner without an explicit view:finance is shown the face and may 
   expect(await live(d)).toMatchObject({ kind: "ONE", face: FACE });
   await d.confirm(key(), named(d.first._id));
   expect((await d.cheque(d.first._id))!.status).toBe("CLEARED");
-});
-
-/** The cockpit's two answers about the deal's cheque: the live one, and the one an attestation would name. */
-const served = async (d: DealCheque, as = d.owner.as) =>
-  (await as.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))!.fcCheque;
-/** A deal whose live cheque is a legacy one with no recorded face. */
-async function legacyDeal(tag: string) {
-  const d = await dealCheque(tag, false);
-  await d.t.run((ctx) => ctx.db.patch(d.first._id, { amountMinor: undefined, currency: undefined }));
-  return d;
-}
-
-describe("what each mix of permissions is served about the cheque", () => {
-  type Seen = "none" | "paper" | "face";
-  // [who, live cheque, attestation target]. "paper" = id, status, bank and number with the face not shown.
-  test.each([
-    ["viewer", "none", "none"],
-    ["confirmer", "paper", "none"],
-    ["blindManager", "paper", "paper"],
-    ["financeViewer", "face", "none"],
-    ["blindBoth", "paper", "paper"],
-    ["financeManager", "face", "face"],
-    ["financeConfirmer", "face", "none"],
-    ["reviewer", "face", "face"],
-  ] as const)("%s: live %s, attestation target %s", async (who, liveSeen, targetSeen) => {
-    const d = await legacyDeal(`mix-${who.toLowerCase()}`);
-    const paper = { id: d.first._id, status: "HELD", bank: "Arab Bank", chequeNumber: `mix-${who.toLowerCase()}-1` };
-    const shape = (seen: Seen) => ({ ...paper, face: seen === "face" ? null : "NOT_SHOWN" });
-    const answer = await served(d, d.actors[who].as);
-    expect(answer.live).toEqual(liveSeen === "none" ? { kind: "HIDDEN" } : { kind: "ONE", ...shape(liveSeen) });
-    expect(answer.attestTarget).toEqual(targetSeen === "none" ? null : shape(targetSeen));
-  });
-
-  test("with two live cheques the target is still served, and its holder without finance access can attest it", async () => {
-    const d = await legacyDeal("target-two");
-    await insertCopy(d, { amountMinor: 100_000, currency: "JOD" });
-    const { live, attestTarget } = await served(d, d.actors.blindManager.as);
-    expect(live).toEqual({ kind: "MANY" });
-    expect(attestTarget).toEqual({
-      id: d.first._id, status: "HELD", bank: "Arab Bank", chequeNumber: "target-two-1", face: "NOT_SHOWN",
-    });
-    await d.actors.blindManager.as.mutation(api.applications.attestChequeFace, {
-      orgId: d.orgId, chequeId: attestTarget!.id, faceAmount: "1", note: "read", expectedStatus: attestTarget!.status,
-    });
-    expect((await d.cheque(d.first._id))!.amountMinor).toBe(1000);
-  });
-
-  test("a finance manager without finance access is served the cheque while only correct is available", async () => {
-    const d = await dealCheque("correct-only", false);
-    expect(await served(d, d.actors.blindManager.as)).toEqual({
-      live: { kind: "ONE", id: d.first._id, status: "HELD", bank: "Arab Bank", chequeNumber: "correct-only-1", face: "NOT_SHOWN" },
-      attestTarget: null,
-    });
-    await d.t.run(async (ctx) => {
-      await ctx.db.patch(d.first._id, { status: "CANCELLED" });
-    });
-    expect((await served(d, d.actors.blindManager.as)).live).toEqual({ kind: "NONE" });
-  });
-
-  test("a finance manager without finance access is served nothing while neither attest nor correct is available", async () => {
-    const two = await dealCheque("neither-two", false);
-    await insertCopy(two);
-    const hidden = { live: { kind: "HIDDEN" }, attestTarget: null };
-    expect(await served(two, two.actors.blindManager.as)).toEqual(hidden);
-    expect((await served(two, two.actors.confirmer.as)).live).toEqual({ kind: "MANY" });
-    // A cleared, unconfirmed cheque waits for accounting review: the screen offers neither action.
-    const cleared = await dealCheque("neither-cleared", false);
-    await cleared.t.run((ctx) => ctx.db.patch(cleared.first._id, { status: "CLEARED" }));
-    expect(await served(cleared, cleared.actors.blindManager.as)).toEqual(hidden);
-  });
-
-  test("a system owner without an explicit manage:finance is still served the attestation target", async () => {
-    const d = await legacyDeal("target-owner");
-    await d.t.run(async (ctx) => {
-      for (const role of (await ctx.db.query("roles").collect()).filter((row) => row.name === "OWNER")) {
-        await ctx.db.patch(role._id, { permissions: role.permissions.filter((permission) => permission !== "manage:finance") });
-      }
-    });
-    expect((await served(d)).attestTarget).toMatchObject({ id: d.first._id, face: null });
-  });
-
-  test("another organization's member is served nothing about the deal", async () => {
-    const d = await legacyDeal("target-foreign");
-    const orgId = await d.t.run(async (ctx) => {
-      const orgId = await ctx.db.insert("organizations", { name: "Other Dealer", createdAt: Date.now() });
-      const userId = await ctx.db.insert("users", { clerkId: "other", email: "other@example.com", name: "other" });
-      const roleId = await ctx.db.insert("roles", { orgId, name: "OTHER", permissions: PERMS });
-      await ctx.db.insert("memberships", { orgId, userId, roleId });
-      return orgId;
-    });
-    const outsider = d.t.withIdentity({ subject: "other", clerkId: "other" });
-    expect(await outsider.query(api.applications.dealCockpit, { orgId, applicationId: d.applicationId })).toBeNull();
-    await expect(outsider.query(api.applications.dealCockpit, { orgId: d.orgId, applicationId: d.applicationId }))
-      .rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
-  });
 });

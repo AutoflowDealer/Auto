@@ -119,8 +119,7 @@ export function FcChequePanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // SCRUM-974: the face is typed for the cheque the dialog OPENED on, and is recorded on that one only.
-  const [attestId, setAttestId] = useState<string | null>(null);
-  const [attestCheque, setAttestCheque] = useState<ReviewableCheque>();
+  const [attest, setAttest] = useState<{ chequeId: string; cheque?: ReviewableCheque }>();
   // And the live cheque as it was at that moment: what the operator reviewed is what the server compares.
   const [reviewedLive, setReviewedLive] = useState<LiveChequeView>();
 
@@ -130,8 +129,7 @@ export function FcChequePanel({
     chequeFaceUnrecorded &&
     unattestedChequeId !== null;
   const openAttest = (chequeId: string) => {
-    setAttestId(chequeId);
-    setAttestCheque(namedCheque(chequeId, attestTarget, live));
+    setAttest({ chequeId, cheque: namedCheque(chequeId, attestTarget, live) });
     setDialog("attest");
   };
   const canCorrect =
@@ -145,7 +143,7 @@ export function FcChequePanel({
     needsReRegistration;
   useEffect(() => {
     if (dialog !== "attest" || submitting) return;
-    if (canAttest && unattestedChequeId === attestId) return;
+    if (canAttest && unattestedChequeId === attest?.chequeId) return;
     // A server refusal shown inside the closing dialog must still reach the operator.
     if (error) toast.error(error);
     toast.error(t("DealDialogTargetChanged"));
@@ -153,7 +151,7 @@ export function FcChequePanel({
     setFace("");
     setNote("");
     setError(null);
-  }, [attestId, canAttest, dialog, error, submitting, t, unattestedChequeId]);
+  }, [attest, canAttest, dialog, error, submitting, t, unattestedChequeId]);
   const showNotice =
     needsAccountingReview ||
     chequeFaceUnrecorded ||
@@ -187,7 +185,7 @@ export function FcChequePanel({
     setError(null);
     try {
       if (dialog !== "attest") await onCorrect(reason.trim(), reviewedLiveCheque(reviewedLive));
-      else if (attestId) await onAttest(attestId, face.trim(), note.trim(), reviewedNamedCheque(attestCheque));
+      else if (attest) await onAttest(attest.chequeId, face.trim(), note.trim(), reviewedNamedCheque(attest.cheque));
       close();
     } catch (caught) {
       const message = getCodedErrorMessage(caught, t) ?? refusalMessage(caught) ?? t("UnexpectedError");
@@ -279,8 +277,8 @@ export function FcChequePanel({
                 : t("FcCorrectExpectedPaymentDesc")}
             </DialogDescription>
           </DialogHeader>
-          {dialog === "attest" && attestCheque && (
-            <ReviewedChequeSummary cheque={attestCheque} lead={t("ReviewedCheque")} t={t} />
+          {dialog === "attest" && attest?.cheque && (
+            <ReviewedChequeSummary cheque={attest.cheque} lead={t("ReviewedCheque")} t={t} />
           )}
           {dialog === "correct" && (reviewedLive?.kind === "ONE" || reviewedLive?.kind === "NONE") && (
             <ReviewedChequeSummary
