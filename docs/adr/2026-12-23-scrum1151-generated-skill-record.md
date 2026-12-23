@@ -48,6 +48,9 @@ proves the lines with `--verify`, under the rule in `.claude/skills/README.md`.
 - A lane that never names the worktree folder in a tool call is not counted. A lane that only reads a file there is
   counted, and so is work in another checkout whose folder has the same name.
 - When `/simplify` starts agents over several turns, only the first turn's reports are recorded.
+- The worktree folder name is published as it is, so it must not name a person. A user name of digits alone is removed
+  only from home folders.
+- A record inside a code fence counts, for the check and for `--verify` alike, and a second record in a fence is refused.
 - A deliberate forger on the same machine can edit a transcript, or state another worktree folder in the record, and
   `--verify` then accepts it. The seat sees the stated folder.
 - A record shows that a skill ran, not that it was followed. The red run stays a typed field.

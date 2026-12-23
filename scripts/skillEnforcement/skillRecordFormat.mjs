@@ -79,6 +79,7 @@ export async function recordProblems({ record, problem }, { needed, isPrCommit, 
   if (!record.generatedAt || (isPrCommit && !(await isPrCommit(record.generatedAt)))) {
     problems.push(`The skill record's "generated-at" must be a commit of this PR. Generate it again: ${COMMAND}`);
   }
+  if (!record.folder) problems.push(`The skill record has no "worktree" line. Generate it again: ${COMMAND}`);
   const simplify = record.lines.find((l) => l.skill === "simplify");
   if (simplify) {
     if (!record.report) problems.push("The skill record needs the /simplify report text.");

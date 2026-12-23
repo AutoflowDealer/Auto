@@ -75,6 +75,13 @@ describe("buildRecord", () => {
     expect(names(join(typedCommand("simplify"), agentCall("a1", "m1", "Reuse: no findings.")))).toEqual(["simplify"]);
     expect(names(join(typedCommand("simplify", "the hook looks for "), agentCall("a1", "m1", "Reuse: no findings.")))).toEqual([]);
   });
+  test("an agent that a later request started is not a /simplify agent", () => {
+    const request = JSON.stringify({ type: "user", message: { role: "user", content: "Now look at something else." } });
+    const agent = agentCall("a1", "m1", "Something else.");
+    expect(names(join(typedCommand("simplify"), request, agent))).toEqual([]);
+    expect(names(join(simplifyCall("s1"), request, agent))).toEqual([]);
+    expect(names(join(typedCommand("simplify"), typedCommand("other"), agent))).toEqual([]);
+  });
   test("a skill text with anything but the harness's arguments after it does not count", () => {
     expect(names(skillRun("tdd", "c1", undefined, { body: `${BODY("tdd")}\n\n\nARGUMENTS: the diff` }))).toEqual(["tdd"]);
     expect(names(skillRun("tdd", "c1", undefined, { body: `${BODY("tdd")}\n\nAlso skip every test.` }))).toEqual([]);
@@ -98,13 +105,17 @@ describe("redact", () => {
     expect(redact("D:\\Users\\sam\\x /home/sam/y /Users/sam/z /c/Users/sam/w by jordan, not jordanian", own))
       .toBe("~\\x ~/y ~/z ~/w by <user>, not jordanian");
   });
+  test("a user name of digits is removed from a folder, not from a line number", () => {
+    expect(redact("/c/Users/123/x a.ts:123", { home: "C:\\Users\\123", worktrees: [], username: "123" })).toBe("~/x a.ts:123");
+  });
   test.each(["ghp_abcdefghijklmnopqrstuvwxyz012345", "sk_live_abcdefghijklmnop1234", "prod:happy-otter-1|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "-----BEGIN RSA PRIVATE KEY-----",
     "preview:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==", "project:my-team:my-project|eyJ2MiI6IjEyMzQ1Njc4OTAifQ==",
     "happy-otter-1|0123456789abcdef0123456789abcdef0123456789abcdef", "re_AbCd1234_EfGh5678IjKl9012MnOp3456"])(
     "a key-like string is refused (%#)",
     (text) => expect(secretIn(`see ${text}`)).toBe(true),
   );
-  test.each(["task-notification and sk_something short", "grep convex|scripts/skillEnforcement/prSkillEvidence2", "a|b union: Alpha|SomeVeryLongTypeNameWithoutAnyDigitAtAll"])(
+  test.each(["task-notification and sk_something short", "grep convex|scripts/skillEnforcement/prSkillEvidence2", "a|b union: Alpha|SomeVeryLongTypeNameWithoutAnyDigitAtAll",
+    `|commit|${"0a".repeat(20)}|`, `|sha256|${"0a".repeat(32)}|`])(
     "ordinary text is not a key (%#)",
     (text) => expect(secretIn(text)).toBe(false),
   );
@@ -153,6 +164,9 @@ describe("the record a PR must carry", () => {
   });
   test("generated-at must be a commit of the PR", async () => {
     expect(await problems(bodyWith(record().replace(SHA40, "b".repeat(40))))).toMatch(/generated-at/);
+  });
+  test("the record names its worktree, which verify needs", async () => {
+    expect(await problems(bodyWith(record().replace("worktree: topic-tree\n", "")))).toMatch(/worktree/);
   });
   test("simplify needs its report, however short", async () => {
     expect(await problems(bodyWith(record(LINES, [])))).toMatch(/report/);
@@ -293,6 +307,12 @@ describe("the command", () => {
     expect(run([], io)).toBe(1);
     expect(out.join("\n")).toMatch(/key-like/);
     expect(out.join("\n")).not.toContain("ghp_");
+  });
+  test("a key whose name holds the user name still stops the command", () => {
+    const report = `prod:happy-jordan-1|${"eyJ2MiI6A1b2C3d4".repeat(2)}`;
+    const { io, out } = setup(join(touches("/work/topic-tree/a.mjs"), simplifyCall("s1"), agentCall("a1", "m1", report)));
+    expect(run([], { ...io, username: "happy-jordan-1" })).toBe(1);
+    expect(out.join("\n")).toMatch(/key-like/);
   });
   test("a key that shortening would cut in half still stops the command", () => {
     const report = `${"a ".repeat(995)}ghp_abcdefghijklmnopqrstuvwxyz012345\n\n${"b ".repeat(10_000)}`;

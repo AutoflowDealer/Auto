@@ -34,8 +34,8 @@ const SECRETS = [
   /\bre_[A-Za-z0-9]{6,}_?[A-Za-z0-9]{16,}/,
   // Convex: a deploy key names its deployment or team and project; a self-hosted admin key is "name|token".
   /\b(?:prod|dev|preview|project):[\w.-]+(?::[\w.-]+)*\|[\w+/=-]{20,}/,
-  // No "/" and at least one digit, so that a long path or name after a "|" is not taken for a token.
-  /\b[\w-]{3,}\|(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
+  // No "/", at least one digit and not a commit id or SHA-256, so that a path, a name or a table cell is not taken for a token.
+  /\b[\w-]{3,}\|(?!(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\w+=/-]))(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
 
@@ -60,7 +60,8 @@ export function redact(text, { home, worktrees, username }) {
   out = out.replace(folderPattern(home), "~");
   // Anyone's home folder, in any of its spellings, then this machine's user name wherever it stands as a word.
   out = out.replace(/(?:\b[a-z]:[\\/]+|(?<![\w.~])(?:\/[a-z])?\/)(?:Users|home)[\\/]+[^\\/\s"'`<>|:*?]+/gi, "~");
-  if (username) out = out.replace(new RegExp(String.raw`(?<![A-Za-z0-9_])${escapeRegExp(username)}(?![A-Za-z0-9_])`, "gi"), "<user>");
+  // A name of digits alone stays: as a word it is a line number far more often than a person.
+  if (/\D/.test(username ?? "")) out = out.replace(new RegExp(String.raw`(?<![A-Za-z0-9_])${escapeRegExp(username)}(?![A-Za-z0-9_])`, "gi"), "<user>");
   return out.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<redacted>");
 }
 
@@ -124,10 +125,18 @@ function agentReport(records, results, id) {
   return foregroundReport(text) || null;
 }
 
-/** The reports of the agents started first after /simplify, before any other skill; null unless every one answered. */
-function simplifyReports(records, calls, index, results) {
+/** Someone's next message or typed command. The harness's own user records are meta, tool results, or start with another tag. */
+const isNextRequest = (record) => {
+  const text = record.type === "user" && !record.isMeta ? textOf(record.message?.content).trim() : "";
+  return text !== "" && !/^<(?!command-)/.test(text);
+};
+
+/** The reports of the agents started first after /simplify, before any other skill or request; null unless every one answered. */
+function simplifyReports({ records, calls, results }, start, index) {
+  const at = records.indexOf(start.record);
+  const request = records.findIndex((r, i) => i > at && isNextRequest(r));
   const later = calls.slice(index + 1);
-  const stop = later.findIndex((c) => c.block.name === "Skill");
+  const stop = later.findIndex((c) => c.block.name === "Skill" || (request >= 0 && c.at > request));
   const agents = (stop < 0 ? later : later.slice(0, stop)).filter((c) => c.block.name === "Agent");
   if (agents.length === 0) return null;
   const turn = (c) => c.record.message?.id ?? c.record.requestId;
@@ -191,8 +200,8 @@ function runOf(start, context) {
     if (source) return null;
     // For a typed command, the reports belong to the calls after the last call that precedes it.
     const at = records.indexOf(start.record);
-    const index = start.typed ? calls.findLastIndex((c) => records.indexOf(c.record) < at) : start.index;
-    const reports = simplifyReports(records, calls, index, results);
+    const index = start.typed ? calls.findLastIndex((c) => c.at < at) : start.index;
+    const reports = simplifyReports(context, start, index);
     return { skill: "simplify", reports, unanswered: !reports };
   }
   if (!source) {
@@ -321,8 +330,8 @@ function publishable(reports, io) {
   const worktrees = io.git("worktree", "list", "--porcelain").split("\n")
     .filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
   const redacted = reports.map((r) => redact(r, { home: io.home, worktrees, username: io.username }));
-  // Before shortening: a cut key would be too short to be recognised and still partly published.
-  if (redacted.some(secretIn)) throw new Refusal("A /simplify report holds a key-like string. Nothing was printed.");
+  // Before shortening and before redaction too: a cut key, or one whose name was redacted, is no longer recognised.
+  if ([...reports, ...redacted].some(secretIn)) throw new Refusal("A /simplify report holds a key-like string. Nothing was printed.");
   return shortened(redacted);
 }
 
