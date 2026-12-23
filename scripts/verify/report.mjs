@@ -38,6 +38,7 @@ export const NAMES = Object.freeze({
   buildJobs: ["exact-candidate-source-data", "exact-candidate-build"],
   screenPlanJob: "verify-plan",
   screenJobPrefix: "verify-screens-",
+  screenWorker: "verify",
   artifactPrefix: "trusted-verify-screens",
   verdictFile: "verdict.json",
   evidenceFile: "evidence.tar.gpg",
@@ -186,7 +187,7 @@ function trustedRun(github, repository, runId, attempt) {
   const identity = { runId, attempt: asked, workflowId: workflow?.id, repositoryId: repository?.id, controllerSha: run?.head_sha };
   // An answer with a missing id must not match an expectation that is missing too.
   const known = [identity.attempt, identity.workflowId, identity.repositoryId].every((id) => Number.isSafeInteger(id));
-  if (!known || !matchesTrustedRunIdentity(run, identity)) {
+  if (!known || !SHA.test(run?.head_sha ?? "") || !matchesTrustedRunIdentity(run, identity)) {
     stop("UNTRUSTED", `Run ${runId} is not a run of ${NAMES.workflow} from this repository's main branch.`);
   }
   return { repository, run, attempt: asked };
@@ -223,6 +224,9 @@ function screenJob(github, { run, attempt }) {
   if (!screens.length) stop("NOTHING_PUBLISHED", "This run attempt has no verify-screens job, so it verified no screen.");
   const [job] = screens;
   if (job.conclusion === "skipped") stop("SKIPPED", `verify-screens was skipped: ${skipReason(run, jobs)}.`);
+  if (job.name !== `${NAMES.screenJobPrefix}${NAMES.screenWorker}` || job.run_id !== run.id) {
+    stop("UNTRUSTED", "The job GitHub lists is not this run's verify-screens job.");
+  }
   return job;
 }
 

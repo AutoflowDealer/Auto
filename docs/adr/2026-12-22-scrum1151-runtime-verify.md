@@ -156,8 +156,7 @@ Exit 3 stays bad arguments. A local fault, such as a missing `gh` or `unzip`, is
 - **Attempts.** A [re-run of failed jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) keeps the jobs it does not run again. An attempt that did not run the screen job has no artifact of its own, and the report suggests `--attempt`.
 - **The artifact's text is data.** The report removes control and direction characters and cuts long lines. It reads `verdict.json` through a pipe, with a 2 MiB limit, and extracts and decrypts nothing else.
 
-**Names shared with the workflow.** `report.mjs` exports the job names, the artifact prefix, and the two file names as `NAMES`, and `report.test.ts` compares them with the workflow text. The names that exist on every run are checked now. The screen job, its artifact, and its files are checked from the moment `scripts/verify/publish.mjs` exists or the workflow names `scripts/verify/`.
-
+**Names shared with the workflow.** `report.mjs` exports the job names, the artifact prefix, and the two file names as `NAMES`, and `report.test.ts` compares them with the workflow text.
 **What it cannot say.** A [`workflow_run`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) run carries the default branch's commit. So for a run with no verdict, `--run` does not say which pull request the run was for.
 
 ## The browser run

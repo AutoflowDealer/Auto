@@ -77,6 +77,7 @@ const passing = {
 
 const job = (name: string, conclusion = "success") => ({
   name,
+  run_id: RUN,
   status: "completed",
   conclusion,
   started_at: "2026-12-23T10:00:00Z",
@@ -317,6 +318,22 @@ describe("verify report: what it will not believe", () => {
     expect(outcomeOf({ artifact })).toBe("UNTRUSTED 10");
   });
 
+  test.each([
+    ["a job that only starts with the name", job("verify-screens-unrelated")],
+    ["a job of another run", { ...job("verify-screens-verify"), run_id: 1 }],
+  ])("%s", (_name, listed) => {
+    expect(outcomeOf({ jobs: [...jobsWith(null), listed] })).toBe("UNTRUSTED 10");
+  });
+
+  test("a controller commit that nothing names", () => {
+    const world = {
+      run: { head_sha: undefined },
+      artifact: { workflow_run: { ...own, head_sha: undefined } },
+      verdict: { ...passing, controllerSha: undefined },
+    };
+    expect(outcomeOf(world)).toBe("UNTRUSTED 10");
+  });
+
   test("two screen jobs", () => {
     expect(outcomeOf({ jobs: [...jobsWith("success"), job("verify-screens-verify")] })).toBe("UNTRUSTED 10");
   });
@@ -401,17 +418,14 @@ describe("verify report: by pull request", () => {
   });
 });
 
-/**
- * The job that publishes the verdict arrives with a later pull request (#1095). The names every run has
- * today are checked today. The rest is checked from the moment the workflow or the publisher exists.
- */
 describe("verify report: the names it shares with the workflow", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const workflow = readFileSync(path.join(root, ".github/workflows/browser-attack-swarm.yml"), "utf8").replaceAll("\r\n", "\n");
   const publisherFile = path.join(root, "scripts/verify/publish.mjs");
 
   type Step = { uses?: string; with?: { name?: string; path?: string } };
-  const jobs: Record<string, { name?: string; steps?: Step[] }> = parse(workflow).jobs;
+  type Job = { name?: string; strategy?: { matrix?: { worker_index?: string[] } }; steps?: Step[] };
+  const jobs: Record<string, Job> = parse(workflow).jobs;
   const jobNames = Object.values(jobs).map((entry) => entry.name);
 
   test("the workflow files and the earlier jobs", () => {
@@ -421,12 +435,12 @@ describe("verify report: the names it shares with the workflow", () => {
   });
 
   test("the screen job, the artifact and its files", () => {
-    if (!existsSync(publisherFile) && !workflow.includes("scripts/verify/")) return;
     const publisher = readFileSync(publisherFile, "utf8");
     const screens = jobs["verify-screens"];
     const upload = screens?.steps?.find((step) => step.uses?.startsWith("actions/upload-artifact@"))?.with;
     expect(jobNames).toContain(NAMES.screenPlanJob);
     expect(screens?.name).toBe(`${NAMES.screenJobPrefix}\${{ matrix.worker_index }}`);
+    expect(screens?.strategy?.matrix?.worker_index).toEqual([NAMES.screenWorker]);
     expect(upload?.name).toBe(`${NAMES.artifactPrefix}-\${{ github.run_id }}-\${{ github.run_attempt }}`);
     for (const file of [NAMES.verdictFile, NAMES.evidenceFile]) {
       expect(upload?.path).toContain(`verify-public/${file}\n`);
