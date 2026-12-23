@@ -67,6 +67,10 @@ function getLastSeenInfo(t: (key: any) => string, lastSeenAt: number | undefined
 }
 
 export default function TeamPage() {
+  return <RoleGuard permissions={["view:users"]}><TeamContent /></RoleGuard>;
+}
+
+function TeamContent() {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
 
@@ -167,7 +171,6 @@ export default function TeamPage() {
   };
 
   return (
-    <RoleGuard permissions={["view:users"]}>
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-4">
         {canManageUsers && (
@@ -490,6 +493,5 @@ export default function TeamPage() {
         </DialogContent>
       </Dialog>
     </div>
-    </RoleGuard>
   );
 }
