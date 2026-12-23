@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { globMatches } from "../intelligence/jevImpact.mjs";
+import { isReportAllowed, judgeByRole, PLAYWRIGHT_CONFIGS, PLAYWRIGHT_REQUIRED_REPORTS, ROLE_AUDIT_SPEC } from "./playwrightReportPolicy.mjs";
+export { PLAYWRIGHT_REQUIRED_REPORTS };
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { readBrowserReplayManifest } from "./trustedBrowserManifest.mjs";
 import { hostedReplayCandidate } from "./trustedBrowserSource.mjs";
@@ -133,11 +135,6 @@ export function selectFull(records) {
   return selection;
 }
 
-// The role matrix runs only in pilot-role-audit.yml, which needs one fixture per role and ships its results as
-// encrypted evidence. Records bound to it have no report in the full-tier job, so they fail under their own code
-// (a recorded reason, never a skip) until that evidence is joined (SCRUM-761 follow-up).
-const ROLE_AUDIT_SPEC = "playwright/tests/audit-role-access.spec.ts";
-
 function indexPlaywrightTests(reports, root) {
   const executions = new Map();
   const add = (file, title, test) => {
@@ -167,21 +164,6 @@ function indexPlaywrightTests(reports, root) {
 const configPath = config => typeof config?.configFile === "string" && path.isAbsolute(config.configFile)
   ? normalise(path.resolve(config.configFile)) : null;
 const projectKey = test => `${configPath(test.evidenceConfig)}\0${test.projectId}`;
-
-// Config paths are selected by repository policy, never passed through from report text.
-const PLAYWRIGHT_CONFIGS = Object.freeze({
-  tests: { file: "playwright.config.ts", env: {} },
-  visual: { file: "playwright.visual.config.ts", env: {} },
-  "opening-visual": { file: "playwright.opening.visual.config.ts", env: {} },
-  scenarios: { file: "playwright.scenarios.config.ts", env: { CROSS_SCREEN_ORACLE: "1" } },
-  "opening-proof": { file: "playwright.opening-proof.config.ts", env: {} }, readiness: { file: "playwright.readiness.config.ts", env: {} },
-});
-
-// Tier obligations are repository policy; omitting a report cannot remove an execution requirement.
-export const PLAYWRIGHT_REQUIRED_REPORTS = Object.freeze({
-  pr: Object.freeze(["visual", "opening-visual", "readiness"]),
-  full: Object.freeze(["tests", "visual", "opening-visual", "scenarios", "opening-proof", "readiness"]),
-});
 
 function configSignature(config) {
   if (!configPath(config) || !path.isAbsolute(config.rootDir ?? "") ||
@@ -242,8 +224,7 @@ function discoverPlaywright(sources, root, tier) {
   const configs = new Map();
   try {
     for (const { configName, report } of sources) {
-      const allowed = tier === undefined || PLAYWRIGHT_REQUIRED_REPORTS[tier].includes(configName);
-      const configured = allowed && Object.hasOwn(PLAYWRIGHT_CONFIGS, configName) ? PLAYWRIGHT_CONFIGS[configName] : null;
+      const configured = isReportAllowed(configName, tier) && Object.hasOwn(PLAYWRIGHT_CONFIGS, configName) ? PLAYWRIGHT_CONFIGS[configName] : null;
       if (!configured) return { code: "PLAYWRIGHT_CONFIG_MISMATCH" };
       const configFile = path.resolve(root, configured.file);
       if (normalise(configFile) !== configPath(report?.config)) return { code: "PLAYWRIGHT_CONFIG_MISMATCH" };
@@ -301,7 +282,8 @@ function collectionRefusal(found, inventory, binding) {
 
 /** Judge-owned discovery; execution JSON is consistency-checked, not authenticated. */
 export function evaluatePlaywright(records, sources, root) {
-  return evaluateBrowserRecords(records, sources.map(source => source.report), root, discoverPlaywright(sources, root));
+  const inventory = discoverPlaywright(sources, root);
+  return judgeByRole(records, sources, (subset, reports) => evaluateBrowserRecords(subset, reports, root, inventory));
 }
 
 // The trusted authenticated job has already run independent discovery with the
@@ -503,7 +485,7 @@ export function collectScenarioExecutions({ root, config, execute = runVitest, c
     issues.push(...prReportProblems(playwrightReports, reports, discovery, requirePrReports));
   }
   const localBrowserVerdicts = tier === "full" || playwrightReports.length > 0
-    ? evaluateBrowserRecords(selection.browserSelected, reports, root, discovery)
+    ? judgeByRole(selection.browserSelected, playwrightReports, (subset, chosen) => evaluateBrowserRecords(subset, chosen, root, discovery))
     : null;
   const mayJoin = tier === "pr" && localBrowserVerdicts && resolveBrowserReplays && !issues.length && !selection.changedFilesUnavailable;
   const joined = mayJoin ? joinMissingTrustedReplays(localBrowserVerdicts, selection.browserSelected, resolveBrowserReplays) : localBrowserVerdicts;
@@ -621,7 +603,7 @@ export function main(argv = process.argv.slice(2), host = DEFAULT_HOST) {
   try {
     invocation = prepareInvocation(argv, host);
   } catch (error) {
-    process.stderr.write(`${cliRefusalCode(error)}: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness)=path; --tier must be pr or full.\n`);
+    process.stderr.write(`${cliRefusalCode(error)}: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness, role-audit-<ROLE>)=path; --tier must be pr or full.\n`);
     return 2;
   }
   const { root, config, base, tier, reportPaths } = invocation;

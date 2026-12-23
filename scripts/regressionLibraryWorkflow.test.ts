@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { ROLE_AUDIT_ROLES } from "./intelligence/trustedBrowserReplayPolicy.mjs";
 import { PLAYWRIGHT_REQUIRED_REPORTS } from "./regression/prRunner.mjs";
 
 /**
@@ -57,7 +58,8 @@ const fromEnv = (name: string) => `\${{ env.${name} }}`;
 const LOCAL_BACKEND = "node scripts/localConvexBackend.mjs";
 const backendEnv = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: secret("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"), NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000" };
 const selfHosted = { CONVEX_SELF_HOSTED_URL: fromEnv("CONVEX_SELF_HOSTED_URL"), CONVEX_SELF_HOSTED_ADMIN_KEY: fromEnv("CONVEX_SELF_HOSTED_ADMIN_KEY") };
-const FORBIDDEN = /CONVEX_PREVIEW_DEPLOY_KEY|CONVEX_DEPLOY_KEY|--preview-create|previewDeploymentLifecycle|convexPreviewAuthority/;
+const after = (id: string) => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
+const FORBIDDEN =/CONVEX_PREVIEW_DEPLOY_KEY|CONVEX_DEPLOY_KEY|--preview-create|previewDeploymentLifecycle|convexPreviewAuthority/;
 
 test.each([
   ["pr", "scenario-runner.yml"], ["full", "regression-library.yml"],
@@ -67,7 +69,9 @@ test.each([
     .filter(command => command.includes("node scripts/regression/prRunner.mjs"));
   expect(commands).toHaveLength(1);
   const labels = [...commands[0].matchAll(/--playwright-report\s+([^=\s]+)=/g)].map(match => match[1]);
-  expect(labels.sort()).toEqual([...PLAYWRIGHT_REQUIRED_REPORTS[tier]].sort());
+  // SCRUM-1223: only the library (full tier) runs the role audit, one report per audited role.
+  const roleLabels = tier === "full" ? ROLE_AUDIT_ROLES.map(role => `role-audit-${role}`) : [];
+  expect(labels.sort()).toEqual([...PLAYWRIGHT_REQUIRED_REPORTS[tier], ...roleLabels].sort());
 });
 
 describe("SCRUM-761 regression library workflow: identity and triggers", () => {
@@ -210,10 +214,63 @@ describe("SCRUM-761 regression library workflow: the whole job is pinned", () =>
       },
       { name: "Verify the local backend was not changed during the run", if: "always()", run: `${LOCAL_BACKEND} verify`, env: backendEnv },
       { name: "Stop the local Convex backend", if: "always()", run: `${LOCAL_BACKEND} stop` },
+      { name: "Start a fresh local Convex backend for the role audit", id: "audit_start", if: "${{ !cancelled() && steps.browser.outcome != 'skipped' }}", run: `${LOCAL_BACKEND} start` },
+      { name: "Set and verify the role audit backend environment allowlist", id: "audit_env", if: after("audit_start"), run: `${LOCAL_BACKEND} env`, env: backendEnv },
+      { name: "Deploy main to the role audit backend", id: "audit_deploy", if: after("audit_env"), run: "pnpm exec convex deploy --typecheck enable --yes", env: selfHosted },
+      { name: "Mark the role audit backend and record its tripwire baseline", id: "audit_mark", if: after("audit_deploy"), run: `${LOCAL_BACKEND} mark`, env: backendEnv },
+      {
+        name: "Seed the QA dealership on the role audit backend",
+        id: "audit_seed",
+        if: after("audit_mark"),
+        run: "node scripts/e2ePreviewBootstrap.mjs",
+        env: {
+          ...selfHosted,
+          NEXT_PUBLIC_CONVEX_URL: fromEnv("NEXT_PUBLIC_CONVEX_URL"),
+          CLERK_SECRET_KEY: secret("CLERK_SECRET_KEY"),
+          E2E_LOGIN_USER: secret("E2E_LOGIN_USER"),
+          E2E_APPROVER_USER: secret("E2E_APPROVER_USER"),
+        },
+      },
+      {
+        name: "Run the real-role cases for every audited role",
+        if: after("audit_seed"),
+        run: [
+          "set -uo pipefail",
+          "status=0",
+          "mkdir -p regression-reports",
+          `for role in ${ROLE_AUDIT_ROLES.join(" ")}; do`,
+          '  if node scripts/e2ePreviewBootstrap.mjs --set-role approver MANAGER >/dev/null 2>&1 && node scripts/e2ePreviewBootstrap.mjs --set-role approver "$role" >/dev/null 2>&1; then',
+          '    HUNT_AUDIT_ROLE="$role" PLAYWRIGHT_JSON_OUTPUT_NAME="regression-reports/role-audit-$role.json" pnpm exec playwright test -c playwright.role-audit.config.ts --project=role-regressions --project=pilot-g8-role-hunt --reporter=json >/dev/null 2>&1 || { echo "role audit failed: $role"; status=1; }',
+          "  else",
+          '    echo "role seat setup failed: $role"',
+          "    status=1",
+          "  fi",
+          "done",
+          'exit "$status"',
+          "",
+        ].join("\n"),
+        env: {
+          AUTOFLOW_LOCAL_CONVEX_CI: "1",
+          ...selfHosted,
+          NEXT_PUBLIC_CONVEX_URL: fromEnv("NEXT_PUBLIC_CONVEX_URL"),
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: secret("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"),
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+          CLERK_SECRET_KEY: secret("CLERK_SECRET_KEY"),
+          NEXT_PUBLIC_APP_URL: secret("NEXT_PUBLIC_APP_URL"),
+          E2E_LOGIN_USER: secret("E2E_LOGIN_USER"),
+          E2E_LOGIN_PASSWORD: secret("E2E_LOGIN_PASSWORD"),
+          E2E_LOGIN_VERIFICATION_CODE: secret("E2E_LOGIN_VERIFICATION_CODE"),
+          E2E_APPROVER_USER: secret("E2E_APPROVER_USER"),
+          E2E_APPROVER_PASSWORD: secret("E2E_APPROVER_PASSWORD"),
+          CI: true,
+        },
+      },
+      { name: "Verify the role audit backend was not changed during the run", if: "always()", run: `${LOCAL_BACKEND} verify`, env: backendEnv },
+      { name: "Stop the role audit backend", if: "always()", run: `${LOCAL_BACKEND} stop` },
       {
         name: "Judge every active record",
         if: "always()",
-        run: "node scripts/regression/prRunner.mjs --tier full --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json --playwright-report tests=regression-reports/tests.json --playwright-report scenarios=regression-reports/scenarios.json --playwright-report opening-proof=regression-reports/opening-proof.json --playwright-report readiness=regression-reports/readiness.json > regression-library-summary.json",
+        run: `node scripts/regression/prRunner.mjs --tier full --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json --playwright-report tests=regression-reports/tests.json --playwright-report scenarios=regression-reports/scenarios.json --playwright-report opening-proof=regression-reports/opening-proof.json --playwright-report readiness=regression-reports/readiness.json ${ROLE_AUDIT_ROLES.map(role => `--playwright-report role-audit-${role}=regression-reports/role-audit-${role}.json`).join(" ")} > regression-library-summary.json`,
         env: { CI: true, AUTOFLOW_LOCAL_CONVEX_CI: "1", JEV_FORM_EXPLORER: "0", NODE_ENV: "test", NODE_OPTIONS: "--max-old-space-size=5632" },
       },
       {
