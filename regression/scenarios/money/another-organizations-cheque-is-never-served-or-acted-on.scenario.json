@@ -1,0 +1,64 @@
+{
+  "id": "another-organizations-cheque-is-never-served-or-acted-on",
+  "domain": "tenancy",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.dealCockpit",
+      "input": {
+        "rowOfOrg": "B"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedChequeId": "THE_ORG_B_ROW",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.fcCheque.live.id",
+      "value": "ORG_A_CHEQUE"
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_CHANGED_SINCE_REVIEW"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "another organization's cheque on the deal is not served and does not count for the command"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "86d0d46da84144673e85129f5a78166c642de53afb4d8572a70a6ed983b83447"
+}

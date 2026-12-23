@@ -203,7 +203,7 @@ export function DashboardLiquidity({ orgId, now, canViewTransfers }: {
     <section
       data-showroom-cash
       aria-labelledby="showroom-cash"
-      className="@container flex min-w-0 flex-col rounded-[26px] bg-(--show-cash) px-6 py-6 text-white"
+      className="@container flex min-w-0 flex-col rounded-[22px] bg-(--show-cash) px-6 py-6 text-(--show-ink-text)"
     >
       <h2 id="showroom-cash" className="font-medium text-(--show-cash-soft)">
         {t("ShowCash")}
