@@ -208,6 +208,9 @@ import type * as domains_ai_expenseProposalValidators from "../domains/ai/expens
 import type * as domains_ai_index from "../domains/ai/index.js";
 import type * as domains_ai_keyCrypto from "../domains/ai/keyCrypto.js";
 import type * as domains_ai_keyStore from "../domains/ai/keyStore.js";
+import type * as domains_ai_leadAgent_decideLeadReply from "../domains/ai/leadAgent/decideLeadReply.js";
+import type * as domains_ai_leadAgent_leadReading from "../domains/ai/leadAgent/leadReading.js";
+import type * as domains_ai_leadAgent_replySentences from "../domains/ai/leadAgent/replySentences.js";
 import type * as domains_ai_provider from "../domains/ai/provider.js";
 import type * as domains_ai_settings from "../domains/ai/settings.js";
 import type * as domains_deal_applicationReads from "../domains/deal/applicationReads.js";
@@ -989,6 +992,9 @@ declare const fullApi: ApiFromModules<{
   "domains/ai/index": typeof domains_ai_index;
   "domains/ai/keyCrypto": typeof domains_ai_keyCrypto;
   "domains/ai/keyStore": typeof domains_ai_keyStore;
+  "domains/ai/leadAgent/decideLeadReply": typeof domains_ai_leadAgent_decideLeadReply;
+  "domains/ai/leadAgent/leadReading": typeof domains_ai_leadAgent_leadReading;
+  "domains/ai/leadAgent/replySentences": typeof domains_ai_leadAgent_replySentences;
   "domains/ai/provider": typeof domains_ai_provider;
   "domains/ai/settings": typeof domains_ai_settings;
   "domains/deal/applicationReads": typeof domains_deal_applicationReads;

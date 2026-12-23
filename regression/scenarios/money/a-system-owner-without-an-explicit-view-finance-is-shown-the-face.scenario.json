@@ -1,0 +1,61 @@
+{
+  "id": "a-system-owner-without-an-explicit-view-finance-is-shown-the-face",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "SYSTEM_OWNER_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "applications.dealCockpit",
+      "input": {}
+    },
+    {
+      "actor": {
+        "role": "SYSTEM_OWNER_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": "THE_DEALS_CHEQUE",
+        "expectedStatus": "HELD",
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.fcCheque.live.face",
+      "value": {
+        "amountMinor": 12500000,
+        "currency": "JOD"
+      }
+    },
+    {
+      "observable": "step2.outcome",
+      "value": "ACCEPTED"
+    }
+  ],
+  "matrixRow": "SCRUM974-withheld-face",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "a system owner without an explicit view:finance is shown the face and may send it"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "01fffd122bd8ae3d0025f4669416ad82d017175fd72c248e79a2d0c5734eb8d6"
+}
