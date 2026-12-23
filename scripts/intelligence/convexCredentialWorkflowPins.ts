@@ -93,7 +93,7 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // trusted script and the staging steps receive them as a value. No trigger, grant or credential step changed.
     // SCRUM-1151 step 3: two advisory jobs, verify-plan (no secret) and verify-screens, which reuses the
     // role audit's backend, seed, sign-in, candidate and egress steps. No new secret, trigger or permission.
-    "9342b2af1e4fad9ca6e9b32ba66950e3495ebb19de2a0603043b3126b634daa4",
+    "9878cf8d02b703d9a9c61157606910e50804de1a4be69cd73d8a26b4ccd33cb6",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales

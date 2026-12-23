@@ -41,6 +41,12 @@ function fullyEvidenced({ cells }, files) {
     cells.every((cell) => cell !== null && EVIDENCE.every((name) => found.has(`cells/${cellFolder(cell)}/${name}`)));
 }
 
+/** Whether a pass agrees with itself: no reason, and every listed cell required, executed and passed at once. */
+function consistentPass({ reasons, required, executed, cells }) {
+  return reasons.length === 0 && required === cells.length && executed === cells.length &&
+    cells.every((cell) => cell.status === "passed" && cell.attempts === 1);
+}
+
 const cannotRun = (reason) => ({ verdict: "CANNOT_RUN", exitCode: EXIT.CANNOT_RUN, reasons: [reason] });
 /** Neither is a pass, so nothing that goes wrong later rewrites it. */
 const stands = ({ verdict }) => verdict === "FAIL" || verdict === "CANNOT_RUN";
@@ -123,6 +129,8 @@ export async function publishEvidence({ out, publicRoot, identity, recipient, jo
     const files = evidenceFiles(out);
     if (verdict.verdict === "PASS" && !fullyEvidenced(verdict, files)) {
       verdict = { ...verdict, ...cannotRun("the run's evidence is incomplete") };
+    } else if (verdict.verdict === "PASS" && !consistentPass(verdict)) {
+      verdict = { ...verdict, ...cannotRun("the run's verdict contradicts its own cells") };
     }
     if (files.length > 0) {
       await seal({ out, files, destination: path.join(publicRoot, "evidence.tar.gpg"), recipient, gpgBinary, tarBinary });
