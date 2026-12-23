@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
+import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 
 const stubs = vi.hoisted(() => ({
   queryResults: new Map<string, unknown>(),
@@ -93,7 +94,7 @@ describe("Collections, Cheques tab: each action sends the row that was reviewed 
     ]);
     await openChequesTab();
     const cells = (number: string) => screen.getByText(number).closest("tr")!.textContent;
-    expect(cells("004512")).toContain("20,000 JOD");
+    expect(cells("004512")).toContain(formatMoneyDisplay(20_000, "JOD", "en"));
     expect(cells("004512")).not.toContain("17000 JOD");
     expect(cells("004513")).toContain("9000 JOD");
   });

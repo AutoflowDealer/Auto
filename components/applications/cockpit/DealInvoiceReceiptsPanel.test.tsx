@@ -17,6 +17,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { dictionaries } from "@/lib/i18n/dictionaries";
+import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 
 const stubs = vi.hoisted(() => ({
   locale: "en" as "en" | "ar",
@@ -343,8 +344,8 @@ describe("DealInvoiceReceiptsPanel: the cheque row shows what it sends (SCRUM-97
     stubs.cheques = [{ ...heldCheque, amount: 17, face: { amountMinor: 30_000, currency: "JOD" } }];
     renderPanel();
     const row = screen.getByText("Arab Bank #1").closest("li")!;
-    expect(row.textContent).toContain("30 JOD");
-    expect(row.textContent).not.toContain("17 JOD");
+    expect(row.textContent).toContain(formatMoneyDisplay(30, "JOD", "en"));
+    expect(row.textContent).not.toContain(formatMoneyDisplay(17, "JOD", "en"));
   });
 });
 

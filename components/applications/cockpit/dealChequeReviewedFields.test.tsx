@@ -10,6 +10,7 @@ import { useExpectedPaymentActions } from "./useExpectedPaymentActions";
 import { FcChequePanel } from "./FcChequePanel";
 import { DisbursementConfirmationDialog } from "../DisbursementConfirmationDialog";
 import type { LiveChequeView } from "@/convex/utils/fcCheque";
+import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 
 type Args = Record<string, unknown>;
 const mocks = vi.hoisted(() => ({
@@ -176,7 +177,7 @@ describe("the confirmation dialog", () => {
     dialog(one());
     expect(shown()).toContain("Arab Bank");
     expect(shown()).toContain("004512");
-    expect(shown()).toContain("DisbursementChequeFace 12,500 JOD");
+    expect(shown()).toContain(`DisbursementChequeFace ${formatMoneyDisplay(12_500, "JOD", "en")}`);
   });
 
   test("says that no face was recorded", () => {
