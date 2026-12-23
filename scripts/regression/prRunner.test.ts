@@ -888,11 +888,11 @@ describe("full tier", () => {
     expect(evaluatePlaywright([{ id: "r", status: "active", level: "browser" }] as never, [], dir)[0].code).toBe("BINDING_MISSING");
   });
 
-  it("a record bound to the role matrix fails under its own code, not as a generic miss, and passes if a report ran it", () => {
+  it("a record bound to the role matrix fails under its own code, not as a generic miss, and one ordinary report is not its evidence", () => {
     const dir = withFiles("playwright/tests/audit-role-access.spec.ts");
     const record = browserRecord("role", "playwright/tests/audit-role-access.spec.ts");
     expect(evaluatePlaywright([record] as never, [], dir)[0].code).toBe("ROLE_AUDIT_EVIDENCE_NOT_JOINED");
-    expect(evaluatePlaywright([record] as never, [reportFor(dir, [{ title: "the replay", status: "expected", file: "audit-role-access.spec.ts" }])], dir, [inventoryFor(dir, ["chromium"], "audit-role-access.spec.ts")])[0].code).toBe("PASS");
+    expect(evaluatePlaywright([record] as never, [reportFor(dir, [{ title: "the replay", status: "expected", file: "audit-role-access.spec.ts" }])], dir, [inventoryFor(dir, ["chromium"], "audit-role-access.spec.ts")])[0].code).toBe("ROLE_AUDIT_EVIDENCE_NOT_JOINED");
   });
 
   it("one failing execution among several projects fails the record", () => {
@@ -1257,7 +1257,7 @@ describe("SCRUM-761d subprocess and execution evidence boundaries", () => {
     const result = invokeMain(root, ["--tier", "full", "--playwright-report", argument]);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("CLI_REPORT_CONFIG_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness)=path; --tier must be pr or full.\n");
+    expect(result.stderr).toBe("CLI_REPORT_CONFIG_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness, role-audit-<ROLE>)=path; --tier must be pr or full.\n");
     expect(result.stderr).not.toContain(argument);
   });
 
@@ -1266,7 +1266,7 @@ describe("SCRUM-761d subprocess and execution evidence boundaries", () => {
     const result = invokeMain(path.join(root, "private-host-error-822e"), []);
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("CLI_ARGUMENTS_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness)=path; --tier must be pr or full.\n");
+    expect(result.stderr).toBe("CLI_ARGUMENTS_INVALID: Invalid CLI arguments: --root must match the host-selected root; --config and --playwright-report must stay inside that root; --playwright-report requires a fixed config label (tests, visual, opening-visual, scenarios, opening-proof, readiness, role-audit-<ROLE>)=path; --tier must be pr or full.\n");
     expect(result.stderr).not.toMatch(/private-host-error-822e|ENOENT|realpath|Error:/);
   });
 

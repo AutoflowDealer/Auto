@@ -267,34 +267,7 @@ export async function reconcileDealFeeCompat(call, { orgId, applicationId, feeId
   return call("mutation", "financeDealCosts:reconcileDealFee", { orgId, feeId, notes });
 }
 
-/**
- * Whether the tested source's `applications:confirmDisbursement` args declare a
- * `bankAccountId`. Pure text analysis of the candidate's source as DATA; it never
- * imports or runs it. Returns undefined when the command block cannot be found, so
- * the caller treats "unknown" as UNPROVEN rather than as "legacy".
- */
-export function candidateCommandNamesBank(source, command) {
-  if (typeof source !== "string") return undefined;
-  const at = source.indexOf(`export const ${command} = mutation({`);
-  if (at < 0) return undefined;
-  // Bound everything to the target declaration so shared args (`args: sharedArgs`) can
-  // never borrow a later declaration's inline args, exported or not. The body is
-  // indented; it ends at the first column-0 line after the header that is not a
-  // closing `}` / `)` (the next statement, export or comment).
-  const headerEnd = source.indexOf("\n", at);
-  if (headerEnd < 0) return undefined;
-  const afterHeader = source.slice(headerEnd + 1);
-  const nextTopLevel = afterHeader.search(/^[^\s})\]]/m);
-  const declaration = source.slice(at, nextTopLevel < 0 ? source.length : headerEnd + 1 + nextTopLevel);
-  const argsAt = declaration.indexOf("args: {");
-  const handlerAt = declaration.indexOf("handler:", argsAt);
-  if (argsAt < 0 || handlerAt < 0) return undefined;
-  return /^[ \t]*bankAccountId[ \t]*:/m.test(declaration.slice(argsAt, handlerAt));
-}
-
-export function candidateNamesReceiptBank(source) {
-  return candidateCommandNamesBank(source, "confirmDisbursement");
-}
+export { candidateCommandNamesBank, candidateNamesReceiptBank } from "./accountingRehearsalCandidateContract.mjs";
 
 export async function runRehearsalCases(ctx) {
   const { results, orgId, recordCase, fireConcurrentReleases, tokens, config } = ctx;
@@ -1479,7 +1452,8 @@ export async function runRehearsalCases(ctx) {
         amount: 1200,
       });
 
-      await ownerMust("mutation", "collections:depositCheque", { orgId, chequeId });
+      // SCRUM-974: each cheque command says what it reviewed. This customer cheque records no face.
+      await ownerMust("mutation", "collections:depositCheque", { orgId, chequeId, expectedStatus: "HELD", expectedFace: null });
       const denom = await orgDenomination({ orgId, ownerMust });
       const clearingBankId = await ownerMust("mutation", "bankAccounts:create", {
         orgId,
@@ -1511,6 +1485,8 @@ export async function runRehearsalCases(ctx) {
         chequeId,
         bankAccountId: clearingBankId,
         idempotencyKey: `rehearsal-rv1-clear-${stamp}`,
+        expectedStatus: "DEPOSITED",
+        expectedFace: null,
       });
 
       // THE CLEARING, ON THE BOOKS. The cleared cheque is a collection payment
@@ -3058,6 +3034,7 @@ export async function runRehearsalCases(ctx) {
         applicationId,
         disbursedAmountMinor: net,
         idempotencyKey: `rehearsal-fd1-nobank-${stamp}`,
+        expectedChequeId: null,
       });
       if (noBank.ok) fail("a BANK_TRANSFER receipt that named no bank was accepted (a bank must never be defaulted)");
       if (!/Select the bank account the finance company's payment was received into/i.test(String(noBank.error ?? ""))) {
@@ -3075,6 +3052,7 @@ export async function runRehearsalCases(ctx) {
         disbursedAmountMinor: net - dealerCost,
         idempotencyKey: `rehearsal-fd1-short-${stamp}`,
         bankAccountId: receiptBankAccountId,
+        expectedChequeId: null,
       });
       if (wrongAmount.ok) fail("a SHORT receipt (net of the dealer's own cost) was accepted on a deal where the company transfers the full approved amount");
       if (!/not what this financing company owes/i.test(String(wrongAmount.error ?? ""))) {
@@ -3089,6 +3067,8 @@ export async function runRehearsalCases(ctx) {
         disbursedAmountMinor: net,
         idempotencyKey: `rehearsal-fd1-receipt-${stamp}`,
         bankAccountId: receiptBankAccountId,
+        // SCRUM-974: paid by bank transfer, so the command saw no cheque.
+        expectedChequeId: null,
       };
       await ownerMust("mutation", "applications:confirmDisbursement", confirmArgs);
       await ownerMust("mutation", "applications:confirmDisbursement", confirmArgs);

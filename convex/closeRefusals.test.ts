@@ -11,6 +11,7 @@ import { dbSnapshot } from "../test-utils/dbSnapshot";
 import { runDeal, seedDealershipWith } from "../test-utils/financedConsignedSettlementHarness";
 import { payForwardAsOwner, readyDeal, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { payThenFinalize, readyManualDeal, registerConvexModules, seedDealership, CASES } from "../test-utils/manualFinanceHarness";
+import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -105,16 +106,6 @@ async function entries(t: Deal["t"], applicationId: Id<"financeApplications">) {
     }
     return read;
   });
-}
-
-/** The error data a call refuses with, or `"ACCEPTED"`. */
-async function thrownBy(call: Promise<unknown>): Promise<unknown> {
-  try {
-    await call;
-  } catch (error) {
-    return (error as { data?: unknown }).data;
-  }
-  return "ACCEPTED";
 }
 
 /** The command throws `data` and no table changes. */
