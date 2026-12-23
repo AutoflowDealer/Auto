@@ -149,6 +149,23 @@ test("how many need this person is an exact number only when all are listed", ()
   expect(group("At least 1 needs you")).toBeTruthy();
 });
 
+test("the page states what the cross-screen browser check reads from it", () => {
+  state.more = true;
+  const { container, unmount } = render(<NotificationsPage />);
+  const list = () => container.querySelector("[data-notices]")!;
+  expect(list().getAttribute("data-notices")).toBe("CanLoadMore");
+  expect([...list().querySelectorAll(":scope > button")].map((button) => button.textContent)).toEqual(["Show more"]);
+  const rows = [...list().querySelectorAll("[data-notice]")];
+  expect(rows.map((row) => row.getAttribute("data-notice"))).toEqual(["unread", "unread", "read"]);
+  expect(rows.every((row) => Date.parse(row.querySelector("time")!.dateTime) > 0)).toBe(true);
+  unmount();
+  state.more = false;
+  feed([]);
+  const empty = render(<NotificationsPage />).container.querySelector("[data-notices]")!;
+  expect(empty.getAttribute("data-notices")).toBe("Exhausted");
+  expect(empty.querySelectorAll("[data-notice]")).toHaveLength(0);
+});
+
 test("a change to very many is not said to be done while the server goes on with it", async () => {
   state.hasMore = true;
   feed([{ ...asks, isRead: false }, informs]);

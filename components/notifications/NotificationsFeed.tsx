@@ -109,7 +109,7 @@ function NoticeRow({ notice, href, now, old, changes }: Readonly<{
     </>
   );
   return (
-    <li className="border-b py-3 [overflow-wrap:anywhere]">
+    <li data-notice={notice.isRead ? "read" : "unread"} className="border-b py-3 [overflow-wrap:anywhere]">
       <div className="flex items-start gap-3">
         {Icon && (
           <Icon
@@ -248,7 +248,8 @@ export function NotificationsFeed({ orgId, old }: Readonly<{ orgId: OrgId; old: 
   const forAll = !old && about === "" && results.length > 0;
 
   return (
-    <div className="space-y-6">
+    // `data-notices` and `data-notice` are read by playwright/scenarios/cross-screen-oracle.spec.ts.
+    <div data-notices={status} className="space-y-6">
       {(results.length > 0 || about !== "") && (
         <div className="flex flex-wrap items-center gap-2.5">
           <NativeSelect
