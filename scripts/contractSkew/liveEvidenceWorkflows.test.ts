@@ -258,7 +258,14 @@ describe("type-check compares the change's calls with the deployed backend", () 
         RUNNER_TEMP: path.join(dir, "runner").replaceAll("\\", "/"),
       },
     });
-    const text = (...file: string[]) => (existsSync(path.join(dir, ...file)) ? readFileSync(path.join(dir, ...file), "utf8") : null);
+    const text = (...file: string[]) => {
+      try {
+        return readFileSync(path.join(dir, ...file), "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    };
     return {
       status: r.status,
       log: r.stdout,
