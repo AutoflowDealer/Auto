@@ -260,6 +260,21 @@ test("several are changed with one write each, and one the server refused keeps 
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
+test("when one of several is refused a new stage, the ones that did move are not put down to a colleague", async () => {
+  const view = render(page());
+  press("Choose several");
+  for (const name of ["Choose Anas", "Choose Omar"]) fireEvent.click(screen.getByRole("checkbox", { name }));
+  press("Change the stage");
+  state.refuse = "Omar";
+  fireEvent.click(dialog().getByRole("radio", { name: "Agreeing a price" }));
+  press("Save", dialog());
+  await waitFor(() => expect(state.said).toEqual(["1 was not changed. This lead already bought."]));
+  state.leads = state.leads.map((one) => (one._id === "Anas" ? { ...one, stage: "NEGOTIATION" } : one));
+  view.rerender(page());
+  expect(dialog().queryByText(/Someone changed the stage/)).toBeNull();
+  expect(dialog().queryByRole("status")).toBeNull();
+});
+
 test("a row a filter hides is no longer among those to change", () => {
   render(page());
   press("Choose several");

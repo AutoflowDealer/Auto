@@ -30,12 +30,14 @@ function StageDialog({ leads, page, editor, current, onClose }: SomeLeads) {
   const { t, stageName } = page.said;
   const [stage, setStage] = useState<LeadStage | null>(leads.length === 1 && page.openStages.includes(leads[0].stage) ? leads[0].stage : null);
   const [tried, setTried] = useState(false);
-  /** The stage each lead stood at when the choice was made, and the one sent from here, which is not a colleague's. */
+  /** The stage each lead stood at when the choice was made. */
   const [seen, setSeen] = useState(() => leads.map((lead) => lead.stage));
-  const [sent, setSent] = useState<LeadStage | null>(null);
+  /** A lead whose save was refused did not move from here, so whoever moves it later is a colleague. */
+  const [sent, setSent] = useState<{ stage: LeadStage; refused: ReadonlySet<string> } | null>(null);
   const [moved, setMoved] = useState<ReadonlySet<string>>(new Set());
   const live = leads.map((lead) => current(lead.id) ?? lead);
-  const justMoved = live.filter((lead, index) => lead.stage !== seen[index] && lead.stage !== sent);
+  const mine = (lead: Lead) => lead.stage === sent?.stage && !sent.refused.has(lead.id);
+  const justMoved = live.filter((lead, index) => lead.stage !== seen[index] && !mine(lead));
   // The choice was made for another stage than the one they are at now, so it is asked for again.
   if (justMoved.length > 0) {
     setSeen(live.map((lead) => lead.stage));
@@ -46,8 +48,10 @@ function StageDialog({ leads, page, editor, current, onClose }: SomeLeads) {
   async function submit() {
     setTried(true);
     if (stage === null) return false;
-    setSent(stage);
-    return editor.setStage(leads, stage);
+    // What an earlier try did move stays known when another stage is sent now.
+    setSeen(live.map((lead) => lead.stage));
+    setSent({ stage, refused: new Set() });
+    return editor.setStage(leads, stage, (ids) => setSent({ stage, refused: new Set(ids) }));
   }
   const about = <Who leads={leads} page={page} />;
   const [first] = live;

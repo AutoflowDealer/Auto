@@ -82,8 +82,17 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
   }
 
   /** One write for each lead. When some are refused, how many is said and the dialog stays. */
-  async function saveEach(leads: readonly Lead[], change: (lead: Lead) => Promise<unknown>, done: string): Promise<boolean> {
-    if (leads.length === 1) return save(() => change(leads[0]), `${done}_one`);
+  async function saveEach(
+    leads: readonly Lead[],
+    change: (lead: Lead) => Promise<unknown>,
+    done: string,
+    onRefused?: (ids: readonly string[]) => void,
+  ): Promise<boolean> {
+    if (leads.length === 1) {
+      const saved = await save(() => change(leads[0]), `${done}_one`);
+      if (!saved) onRefused?.([leads[0].id]);
+      return saved;
+    }
     const results = await Promise.allSettled(leads.map(change));
     const refused = results.filter((result) => result.status === "rejected");
     if (refused.length === 0) {
@@ -91,6 +100,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
       return true;
     }
     toast.error(`${counted(said, "ProspectSomeRefused", refused.length)} ${refusalText(refused[0].reason, t)}`);
+    onRefused?.(leads.filter((_, index) => results[index].status === "rejected").map(({ id }) => id));
     return false;
   }
 
@@ -176,9 +186,9 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
     give: (leads: readonly Lead[], assignedUserId: Id<"users">) =>
       saveEach(leads, (lead) => update(lead, { assignedUserId }), "ProspectSaidGiven"),
     /** Only leads that are still followed up and stand elsewhere are moved. Nothing to move is nothing to say. */
-    async setStage(leads: readonly Lead[], stage: LeadStage): Promise<boolean> {
+    async setStage(leads: readonly Lead[], stage: LeadStage, onRefused?: (ids: readonly string[]) => void): Promise<boolean> {
       const moving = leads.map((lead) => latest.current(lead.id) ?? lead).filter((lead) => !isClosed(lead) && lead.stage !== stage);
-      return moving.length === 0 || saveEach(moving, (lead) => update(lead, { stage }), "ProspectSaidStage");
+      return moving.length === 0 || saveEach(moving, (lead) => update(lead, { stage }), "ProspectSaidStage", onRefused);
     },
     lose: (leads: readonly Lead[], reason: LostReason) =>
       saveEach(leads, (lead) => markLost({ orgId, leadId: lead.id, reason }), "ProspectSaidLost"),

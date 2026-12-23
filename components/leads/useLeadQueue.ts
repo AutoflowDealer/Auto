@@ -102,9 +102,9 @@ export function useLeadQueue(page: LeadPage) {
   const current: CurrentLead = (id) => loaded.find((lead) => lead.id === id) ?? (allRead ? null : undefined);
   const editor = useLeadEditor(page, current);
   /** Once saved, the marks are done with. When some were refused they stay, for another try. */
-  function together<Value>(change: (leads: readonly Lead[], value: Value) => Promise<boolean>) {
-    return async (leads: readonly Lead[], value: Value) => {
-      const saved = await change(leads, value);
+  function together<Value, Rest extends unknown[]>(change: (leads: readonly Lead[], value: Value, ...rest: Rest) => Promise<boolean>) {
+    return async (leads: readonly Lead[], value: Value, ...rest: Rest) => {
+      const saved = await change(leads, value, ...rest);
       if (saved && leads.length > 1) setMarked(new Set());
       return saved;
     };

@@ -319,6 +319,19 @@ test("the person's own new stage is not taken for a colleague's", async () => {
   expect(said).toEqual([undefined]);
 });
 
+test("after a save that failed, a colleague's move to the same stage is said", async () => {
+  const view = render(page());
+  openStages();
+  state.meanwhile = () => {
+    throw new Error("The server is not answering");
+  };
+  fireEvent.click(dialog().getByRole("radio", { name: "Agreeing a price" }));
+  press("Save", dialog());
+  await waitFor(() => expect(state.said).toHaveLength(1));
+  changed(view, theLead({ stage: "NEGOTIATION" }));
+  expect(dialog().getByRole("status").textContent).toContain("The stage was changed to “Agreeing a price” while this was open.");
+});
+
 test("a lead that was closed under the open form cannot be moved from it", () => {
   const view = render(page());
   openStages();
