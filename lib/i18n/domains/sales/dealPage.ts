@@ -32,6 +32,14 @@ const page = defineBilingualMessages({
     "We could not load this part. The rest of the page works.",
     "ما قدرنا نجيب هالجزء. باقي الصفحة شغّال.",
   ],
+  DealPageButtonsOff: [
+    "Some information did not load, so some buttons are off. Refresh the page.",
+    "في معلومات ما قدرنا نجيبها، فبعض الأزرار مش شغّالة. حدّث الصفحة.",
+  ],
+  DealPageBanksFailed: [
+    "We could not load the banks. Refresh the page and try again.",
+    "ما قدرنا نجيب البنوك. حدّث الصفحة وجرّب مرة ثانية.",
+  ],
 
   DealPageSteps: ["Where the deal is", "وين وصلت الصفقة"],
   DealPageStepAPPROVAL: ["Approval", "الموافقة"],
@@ -117,6 +125,7 @@ const page = defineBilingualMessages({
   DealPageChecking: ["Loading", "جاري التحميل"],
   DealPageCostsNone: ["No costs yet", "ما في مصاريف لسا"],
   DealPageExecutionFee: ["Execution fee", "رسوم التنفيذ"],
+  DealPageExecutionFeeMissing: ["Execution fee missing", "رسوم التنفيذ ناقصة"],
   DealPageCostMissing: ["Missing: {name}", "ناقص {name}"],
   DealPageCostsMissing_one: ["One cost not recorded", "ناقص مصروف"],
   DealPageCostsMissing_two: ["{n} costs not recorded", "ناقص مصروفين"],

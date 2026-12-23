@@ -129,7 +129,7 @@ export function DealCockpit({
     asOfDay: day,
     enabled: deal?.stages.some((stage) => stage.key === "HANDOVER" && isLiveStageState(stage.state)) ?? false,
   });
-  const { economics, economicsApp, supplierBasis, financeDecision } =
+  const { economics, economicsApp, supplierBasis, financeDecision, failed: financeFailed } =
     useFinancedDealLetterDecision({
       orgId,
       applicationId,
@@ -296,7 +296,7 @@ export function DealCockpit({
     expectedDisbursementMinor,
     canChooseSettlementRoute,
   } = money;
-  const { handoverCosts, custody, custodyMoney } = useDealCostPresentation({
+  const { handoverCosts, custody, custodyMoney, namesFailed } = useDealCostPresentation({
     orgId,
     applicationId,
     app,
@@ -484,11 +484,13 @@ export function DealCockpit({
             : undefined
         }
         handoverDecision={handoverDecision}
-        failedReads={failed}
+        failedReads={{ ...failed, costNames: namesFailed, finance: financeFailed,
+          actions: failed.actions || exitActions.unwindFailed || ownDeal.failed || deposits?.failed }}
         invoiceReceipts={invoiceReceipts}
         custody={custody}
         custodyMoney={custodyMoney}
-        workflowAction={workflowAction}
+        // Without the application nobody knows who sold the car or how it settles: no main button is offered on a guess.
+        workflowAction={failed.actions ? undefined : workflowAction}
         stageCorrection={
           legalInvoice?.onRecord && legalInvoice.recorded
             ? {

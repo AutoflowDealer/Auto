@@ -44,6 +44,7 @@ vi.mock("@/components/accounting/AccountingTabShared", () => ({
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
   useQuery: () => undefined,
+  useQueries: () => ({}),
 }));
 
 import { DealCockpitView } from "./DealCockpit";

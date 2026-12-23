@@ -31,6 +31,7 @@ vi.mock("@/hooks/useCurrency", () => ({
 vi.mock("@/components/accounting/AccountingTabShared", () => ({ scaleForCurrency: () => 3 }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
+  useQueries: () => ({}),
   useQuery: (ref: Parameters<typeof import("convex/react").useQuery>[0]) =>
     commissionRead.enabled && getFunctionName(ref) === "dealCommissions:forSale" ? {
       currency: "JOD", saleStatus: "COMPLETED", salePending: false, totalMinor: 125_000,

@@ -1,7 +1,6 @@
 import type { ComponentProps } from "react";
-import { AlertTriangle, Lock } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
 import { DealActualExpenses, DealMoneyPanel } from "./DealMoneyPanel";
+import { rowWarning, sectionNote } from "./SectionRows";
 import type { DealCockpitData } from "./DealStagePresentation";
 import type { HeadlineProfit } from "./DealProfitPresentation";
 import type { HandoverEvidence } from "./ConfirmHandoverDialog";
@@ -47,37 +46,28 @@ export function DealMoneyRecord({
           caller who CAN see the money is told why it is absent, rather than
           being shown amounts scaled by a guess. */}
       {denominationUnusable ? (
-        <Card className="border-destructive/40">
-          <CardContent className="space-y-2 py-8 text-sm">
-            <p className="font-medium text-destructive">{t("EconomicsCurrencyUnusable")}</p>
-            <p className="text-muted-foreground">{t("EconomicsCurrencyUnusableHint")}</p>
-          </CardContent>
-        </Card>
+        <div>
+          <p className={rowWarning}>{t("EconomicsCurrencyUnusable")}</p>
+          <p className={sectionNote}>{t("EconomicsCurrencyUnusableHint")}</p>
+        </div>
       ) : deal.money === null ? (
-        <Card>
-          <CardContent className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
-            <Lock className="h-4 w-4" />
-            {t("MoneyPanelHidden")}
-            {/* SCRUM-571 (D-48): the QUALITATIVE state only. The amount is
-                finance-tier and was never sent to this caller. */}
-            {deal.customerInvoiceState === "OPEN" && (
-              <span data-testid="deal-customer-invoice-state">
-                {" · "}
-                {t("CustomerInvoiceStateOpen")}
-              </span>
-            )}
-          </CardContent>
-        </Card>
+        <p className={sectionNote}>
+          {t("MoneyPanelHidden")}
+          {/* SCRUM-571 (D-48): the QUALITATIVE state only. The amount is
+              finance-tier and was never sent to this caller. */}
+          {deal.customerInvoiceState === "OPEN" && (
+            <span data-testid="deal-customer-invoice-state">
+              {" · "}
+              {t("CustomerInvoiceStateOpen")}
+            </span>
+          )}
+        </p>
       ) : (
         <>
           {!deal.money.routeKnown && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{t("RouteUnknownWarning")}</span>
-            </div>
+            <p role="alert" className={rowWarning}>
+              {t("RouteUnknownWarning")}
+            </p>
           )}
 
           {/* The six facts and, under them, the parties — ABSENT when

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { PreFinalizeForward } from "./usePreFinalizeForward";
 import { api } from "@/convex/_generated/api";
@@ -8,6 +8,7 @@ import { toast } from "@/components/ui/sonner";
 import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
 import type { CancelApplicationValues } from "./CancelApplicationDialog";
 import type { UnwindFinishValues, UnwindStatusView } from "./UnwindDealDialog";
+import { useSideRead } from "./useSideRead";
 
 type CancelArguments = FunctionArgs<typeof api.applications.cancelApplication>;
 
@@ -36,7 +37,8 @@ export function useDealExitActions({
   canConfirmFinanceDisbursement: boolean;
   t: (key: string) => string;
 }>) {
-  const applicationStatus = app?.status;
+  // The deal's own read carries the same status: a closed deal stays barred when the application could not be read.
+  const applicationStatus = app?.status ?? deal?.status;
   const disbursedAt = app?.disbursedAt;
   // Mirror the backend permission tiers exactly.
   // SCRUM-413: a CLOSED deal is reversed with CANCEL_CLOSED_DEAL alone (no
@@ -90,7 +92,7 @@ export function useDealExitActions({
   const [cancelling, setCancelling] = useState(false);
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
-  const unwindStatus = useQuery(
+  const { data: unwindStatus, failed: unwindFailed } = useSideRead(
     api.dealUnwind.unwindStatus,
     applicationStatus === "CLOSED" ? { orgId, applicationId } : "skip",
   );
@@ -219,6 +221,7 @@ export function useDealExitActions({
   return {
     unwindBars,
     unwindUnread: applicationStatus === "CLOSED" && unwindStatus === undefined,
+    unwindFailed,
     unwind,
     cancelHint,
     cancel: canCancel

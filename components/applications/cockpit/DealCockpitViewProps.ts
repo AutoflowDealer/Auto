@@ -46,6 +46,7 @@ import type {
   DepositResolution,
 } from "./StoppedDealDepositsPanel";
 import type { UnwindFinishValues, UnwindStatusView } from "./UnwindDealDialog";
+import type { FailedReads } from "./useSideRead";
 import type { PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { PendingPayout } from "@/hooks/usePendingDepositPayouts";
@@ -312,6 +313,8 @@ export type DealCockpitViewProps = Readonly<{
     canResolve: boolean;
     /** Server-derived: nothing on the quote is applied, assigned, awaiting a decision or paid out. */
     faceValueIsReleasable: boolean;
+    /** That answer could not be read, so nothing is releasable. */
+    failed?: boolean;
     resolvingId: string | null;
     onResolve: (
       depositId: string,
@@ -440,7 +443,7 @@ export type DealCockpitViewProps = Readonly<{
    */
   handoverDecision?: DealDecisionRead;
   /** Side reads that failed. Their part of the page says so, and the rest works. */
-  failedReads?: Readonly<{ documents?: boolean; costs?: boolean; overview?: boolean }>;
+  failedReads?: FailedReads;
   /** Receipts against the customer's invoice, drawn with the deal's other papers. */
   invoiceReceipts?: ReactNode;
   /** The employee cash-custody section with its commands wired — financed deals only. */

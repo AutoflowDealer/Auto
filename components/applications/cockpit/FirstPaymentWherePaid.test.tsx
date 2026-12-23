@@ -23,6 +23,7 @@ vi.mock("@/components/accounting/AccountingTabShared", () => ({ scaleForCurrency
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
+  useQueries: () => ({}),
   useQuery: (reference: FunctionReference<"query">) => {
     const name = getFunctionName(reference);
     if (name === "customerFinanceCompanyPayments:firstPayment") {

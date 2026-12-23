@@ -1,16 +1,18 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Archive, Check, Download, Eye, FileText, Upload, X } from "lucide-react";
+import { Download, X } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { groupHeading, Row, rowButton, rowLine, rowList, rowNote, sectionNote } from "./SectionRows";
+
+const documentLine = cn(rowLine, "flex flex-wrap items-center gap-x-5 gap-y-2");
 
 /**
  * A document as `documents.getForApplication` serves it: the per-deal row with
@@ -82,13 +84,12 @@ function DocumentUploadControl({
       />
       <Button
         type="button"
-        size="sm"
         variant="outline"
+        className={rowButton}
         disabled={busy}
         aria-controls={inputId}
         onClick={() => inputRef.current?.click()}
       >
-        <Upload className="h-4 w-4 me-1" />
         {label}
       </Button>
     </>
@@ -152,10 +153,7 @@ export function DealDocumentsPanel({
 }>) {
   const [previewFile, setPreviewFile] = useState<{ url: string; name: string } | null>(null);
 
-  const statusLabel = (status: string) => {
-    const key = DOCUMENT_STATUS_LABEL[status];
-    return key ? t(key) : status;
-  };
+  const statusLabel = (status: string) => t(DOCUMENT_STATUS_LABEL[status] ?? "FactUnavailable");
 
   if (documents === undefined) {
     // Withheld or loading: the checklist the rail already reads, with no
@@ -164,52 +162,32 @@ export function DealDocumentsPanel({
     // there for them.
     if (checklist.length === 0) return null;
     return (
-      <Card data-testid="deal-documents">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <FileText className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-            {t("DocumentsHeading")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {checklist.map((doc) => (
-            <div key={doc.ruleId} className="flex items-center gap-2 text-sm">
-              {doc.status === "VERIFIED" || doc.status === "WAIVED" ? (
-                <Check className="h-4 w-4 shrink-0 text-emerald-600" />
-              ) : (
-                <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-              )}
-              <bdi className="min-w-0 truncate">{doc.name}</bdi>
-              {doc.required && doc.status !== "VERIFIED" && doc.status !== "WAIVED" && (
-                <Badge variant="outline" className="ms-auto shrink-0 text-xs">
-                  {t("DocumentRequired")}
-                </Badge>
-              )}
-            </div>
-          ))}
-        </CardContent>
-      </Card>
+      <dl className={rowList} data-testid="deal-documents">
+        {checklist.map((doc) => (
+          <Row
+            key={doc.ruleId}
+            label={<bdi>{doc.name}</bdi>}
+            note={doc.required && doc.status !== "VERIFIED" && doc.status !== "WAIVED" && t("DocumentRequired")}
+          >
+            {statusLabel(doc.status)}
+          </Row>
+        ))}
+      </dl>
     );
   }
 
   return (
     <>
-      <Card
+      <div
+        className={rowList}
         data-testid="deal-documents"
         // Marks work in progress for the cockpit: a stage change that moves this
         // panel into the collapsed record must not hide an upload that is still
         // in flight, or a file preview the operator has open.
         data-active-task={uploadingRuleIds.size > 0 || previewFile !== null ? "" : undefined}
       >
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <FileText className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-            {t("DocumentsHeading")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2">
           {documents.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("NoDocsRequired")}</p>
+            <p className={sectionNote}>{t("NoDocsRequired")}</p>
           ) : (
             documents.map((doc) => {
               const verified = doc.status === "VERIFIED";
@@ -230,35 +208,29 @@ export function DealDocumentsPanel({
               return (
                 <div
                   key={rowKey}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                  className={cn(documentLine, "focus:outline-none focus:ring-2 focus:ring-ring")}
                   data-testid={`deal-document-${rowKey}`}
                   data-rule-id={doc.ruleId}
                   // Focusable by script only (S7): after a document is recorded,
                   // focus lands on the next one that still needs work.
                   tabIndex={-1}
                 >
-                  {verified ? (
-                    <Check className="h-4 w-4 shrink-0 text-emerald-600" />
-                  ) : (
-                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  )}
                   <div className="min-w-0 flex-1">
                     {/* Wraps rather than truncates: a document name is what the
                         operator matches against a physical paper, and its tail
                         is often the distinguishing part. */}
-                    <bdi className="block break-words font-medium">{doc.ruleName}</bdi>
-                    <span className="text-xs text-muted-foreground">{statusLabel(doc.status)}</span>
+                    <bdi className="block break-words">{doc.ruleName}</bdi>
+                    <span className={rowNote}>{statusLabel(doc.status)}</span>
                   </div>
                   {/* Shrinkable and wrapping: a reset row can carry View,
                       Verify and a replacement at once, wider than a phone. */}
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                     {doc.fileUrl && (
                       <Button
-                        size="sm"
                         variant="outline"
+                        className={rowButton}
                         onClick={() => setPreviewFile({ url: doc.fileUrl!, name: doc.ruleName })}
                       >
-                        <Eye className="h-4 w-4 me-1" />
                         {t("ViewFile")}
                       </Button>
                     )}
@@ -268,8 +240,8 @@ export function DealDocumentsPanel({
                         filled button here competed with it. */}
                     {doc.fileUrl && canVerify && documentId !== null && (
                       <Button
-                        size="sm"
                         variant="outline"
+                        className={rowButton}
                         disabled={verified}
                         onClick={() => void onVerify(documentId)}
                       >
@@ -295,34 +267,27 @@ export function DealDocumentsPanel({
           )}
           {history && history.length > 0 && (
             <section
-              className="mt-4 space-y-2 border-t border-dashed pt-3"
+              className="mt-6"
               aria-labelledby="deal-documents-history-heading"
               data-testid="deal-documents-history"
             >
-              <div>
-                <h3
-                  id="deal-documents-history-heading"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"
-                >
-                  <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  {t("DocumentsNoLongerRequired")}
-                </h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">{t("DocumentsNoLongerRequiredNote")}</p>
-              </div>
+              <h4 id="deal-documents-history-heading" className={groupHeading}>
+                {t("DocumentsNoLongerRequired")}
+              </h4>
+              <p className={sectionNote}>{t("DocumentsNoLongerRequiredNote")}</p>
               {history.map((doc) => {
                 const name = doc.ruleName ?? t("RemovedRequirement");
                 return (
                   <div
                     key={doc._id}
-                    className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-dashed bg-muted/30 p-2 text-sm"
+                    className={documentLine}
                     data-testid={`deal-document-history-${doc._id}`}
                   >
-                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="min-w-0 flex-1">
                       {/* Muted, never italic: Arabic has no true italic, and a
                           synthetic slant breaks its joins. */}
                       <bdi className="block break-words text-muted-foreground">{name}</bdi>
-                      <span className="text-xs text-muted-foreground">
+                      <span className={rowNote}>
                         {statusLabel(doc.status)}
                         {doc.uploadedLabel && (
                           <>
@@ -333,11 +298,10 @@ export function DealDocumentsPanel({
                       </span>
                     </div>
                     <Button
-                      size="sm"
-                      variant="ghost"
+                      variant="outline"
+                      className={rowButton}
                       onClick={() => setPreviewFile({ url: doc.fileUrl, name })}
                     >
-                      <Eye className="h-4 w-4 me-1" />
                       {t("ViewFile")}
                     </Button>
                   </div>
@@ -345,8 +309,7 @@ export function DealDocumentsPanel({
               })}
             </section>
           )}
-        </CardContent>
-      </Card>
+      </div>
 
       <Dialog open={previewFile !== null} onOpenChange={(o) => { if (!o) setPreviewFile(null); }}>
         <DialogContent className="max-w-4xl max-h-[95vh] overflow-hidden p-0">
@@ -355,18 +318,18 @@ export function DealDocumentsPanel({
               <bdi>{previewFile?.name}</bdi>
             </DialogTitle>
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" asChild>
+              <Button variant="outline" size="lg" asChild>
                 <a href={previewFile?.url ?? "#"} download target="_blank" rel="noreferrer">
                   <Download className="h-4 w-4 me-1" />
                   {t("Download")}
                 </a>
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setPreviewFile(null)}>
+              <Button variant="ghost" className="h-11 w-11" aria-label={t("Close")} onClick={() => setPreviewFile(null)}>
                 <X className="h-4 w-4" />
               </Button>
             </div>
           </DialogHeader>
-          <div className="flex min-h-[60vh] max-h-[80vh] items-center justify-center overflow-auto bg-[#0a0a0a] p-4">
+          <div className="flex min-h-[60vh] max-h-[80vh] items-center justify-center overflow-hidden bg-[#0a0a0a] p-4">
             {previewFile?.url && /\.pdf/i.test(previewFile.url) ? (
               <iframe src={previewFile.url} className="h-[75vh] w-full rounded" title={previewFile.name} />
             ) : (

@@ -8,6 +8,7 @@ const language = vi.hoisted(() => ({ locale: "ar" as "ar" | "en" }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("convex/react")>()),
   useQuery: () => undefined,
+  useQueries: () => ({}),
 }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
@@ -110,8 +111,15 @@ describe("the handover: the server's answer wins", () => {
     const quoteDepositReceipts = {
       orgId: "org_1", quoteId: "q1", receiptQuoteId: "q1", canRecord: true, hasPendingRequest: false,
     } as unknown as PageProps["quoteDepositReceipts"];
+    const financingPlan: PageProps["financingPlan"] = {
+      facts: {
+        financierName: "بنك الاختبار", currency: "JOD", vehiclePrice: 9_000, downPayment: 900, termMonths: 48,
+        monthlyInstallment: 190, totalFinancedAmount: 8_100, nationalId: null,
+      },
+      formatMajor: (major, currency) => `${major} ${currency}`,
+    };
     const stopped = (code: StopCode) => page({
-      workflowAction: handOver, quoteDepositReceipts, financingPlan: { hidden: false } as never,
+      workflowAction: handOver, quoteDepositReceipts, financingPlan,
       handoverDecision: handoverStopped("ACCOUNTING", [code]),
     });
     stopped("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE");
@@ -221,7 +229,7 @@ describe("what else is missing", () => {
     const row = screen.getByTestId("deal-missing-closing-COSTS");
     expect(row.textContent).toContain("رسوم التنفيذ");
     expect(row.textContent).toContain("المتوقع 500 د.أ");
-    expect(screen.getByRole("button", { name: /^المصاريف/ }).textContent).toContain("رسوم التنفيذ");
+    expect(screen.getByRole("button", { name: /^المصاريف/ }).textContent).toContain("رسوم التنفيذ ناقصة");
   });
 
   test("a cost without a name of its own is said by its kind, never by the system's code", () => {

@@ -1,11 +1,11 @@
 import { useRef, useState } from "react";
-import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
 import { getErrorMessage } from "@/lib/errors";
 import type { PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import { SupplierSettlementDialog } from "./SupplierSettlementDialog";
+import { banksOf, useSideRead } from "./useSideRead";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
 import type { DealCockpitData } from "./DealStagePresentation";
 import type { WorkflowAction } from "./DealWorkflowAction";
@@ -52,12 +52,12 @@ export function useSupplierReceiptAction({
     supplierRow.amountMinor !== null &&
     supplierReceipt?.actionable === true;
   const canSettleSupplier = callerMaySettleSupplier && supplierClaimSettleable;
-  const supplierReceiptBankOptions = useQuery(
+  const supplierReceiptBankOptions = banksOf(useSideRead(
     api.supplierReceivables.listReceiptBankOptions,
     orgId && canSettleSupplier && settlingSupplier && supplierRow?.receivableId
       ? { orgId, receivableId: supplierRow.receivableId as Id<"vehicleSupplierReceivables"> }
       : "skip"
-  );
+  ));
   // Named guidance for the one refusal the operator can act on. Every other
   // reason simply withholds the button, as before.
   const supplierGuidance =

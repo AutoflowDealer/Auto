@@ -75,6 +75,8 @@ type DisbursementConfirmationDialogProps = {
     onChange: (bankAccountId: string) => void;
     /** The server read more active banks than it will list: fail closed, never claim "none". */
     truncated?: boolean;
+    /** The list could not be read; `options` stays undefined, so nothing can be confirmed. */
+    failed?: boolean;
     /** The deal's finance-company receivable is missing, so the eligible currency is unknown. */
     receivableMissing?: boolean;
   };
@@ -232,7 +234,7 @@ export function DisbursementConfirmationDialog({
                 >
                   <SelectTrigger aria-label={t("DisbursementBank")}>
                     <SelectValue
-                      placeholder={t(bank.options === undefined ? "DisbursementLoadingBanks" : "DisbursementSelectBank")}
+                      placeholder={t(bank.options === undefined && !bank.failed ? "DisbursementLoadingBanks" : "DisbursementSelectBank")}
                     />
                   </SelectTrigger>
                   <SelectContent className="max-h-72">
@@ -245,6 +247,7 @@ export function DisbursementConfirmationDialog({
                     ))}
                   </SelectContent>
                 </Select>
+                {bank.failed && <p role="alert" className="text-sm text-destructive">{t("DealPageBanksFailed")}</p>}
                 {noEligibleBank && (
                   <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
                     {t("DisbursementNoBank")}

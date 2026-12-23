@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -10,6 +10,7 @@ import type { FinanceDecisionFacts } from "./FinanceCompanyDecisionCard";
 import type { AppraisalProviderType } from "./RecordAppraisalDialog";
 import type { ApprovalSubmission } from "./RecordApprovedPurchaseDialog";
 import { toQuotationCalculation } from "./RecordSubmittedQuotationDialog";
+import { useSideRead } from "./useSideRead";
 
 export function useFinancedDealDecision({
   orgId,
@@ -70,7 +71,7 @@ export function useFinancedDealDecision({
    * the whole screen — a caller with `view:sales` on a custom role would have
    * white-screened the cockpit instead of merely not seeing this card.
    */
-  const economics = useQuery(
+  const { data: economics, failed: economicsFailed } = useSideRead(
     api.financingEconomics.getEconomics,
     canViewApplications && deal ? { orgId, applicationId } : "skip",
   );
@@ -82,7 +83,7 @@ export function useFinancedDealDecision({
    * `useQuery` during render would white-screen the cockpit. `eligible: false`
    * (stock car, several vehicles, no supplier on record) maps to no field.
    */
-  const supplierConcessionBasis = useQuery(
+  const { data: supplierConcessionBasis, failed: basisFailed } = useSideRead(
     api.financingEconomics.supplierConcessionBasis,
     canViewApplications &&
       !permissionsLoading &&
@@ -190,7 +191,7 @@ export function useFinancedDealDecision({
    * names no rate; the screen stops holding a second opinion.
    */
   const ltvMissing = economics?.requiresLtvPercent === true;
-  const suggestion = useQuery(
+  const { data: suggestion, failed: suggestionFailed } = useSideRead(
     api.financingEconomics.suggestQuotationForApplication,
     canOfferQuotation ? { orgId, applicationId } : "skip",
   );
@@ -200,7 +201,7 @@ export function useFinancedDealDecision({
   // (reopen / reapproval to a zero-to-finance-company split) must stay visible and correctable.
   const agreedToFinanceCompanyMinor =
     economicsApp?.customerGapToFinanceCompanyMinor ?? 0;
-  const customerPayments = useQuery(
+  const { data: customerPayments, failed: paymentsFailed } = useSideRead(
     api.customerFinanceCompanyPayments.listPayments,
     economicsApp !== null && !permissionsLoading && access.viewFinance
       ? { orgId, applicationId }
@@ -297,7 +298,8 @@ export function useFinancedDealDecision({
           // calculation exists" would let the dialog label a figure
           // MANUAL_ENTRY — a claim about provenance — during the window before
           // the suggestion arrives.
-          calculation: toQuotationCalculation(canOfferQuotation, suggestion),
+          // A calculation that failed is not one still coming: the dialog says there is none and takes a typed figure.
+          calculation: toQuotationCalculation(canOfferQuotation && !suggestionFailed, suggestion),
           appraisal: usableAppraisal
             ? {
                 id: usableAppraisal._id as string,
@@ -457,5 +459,11 @@ export function useFinancedDealDecision({
         }
       : undefined;
 
-  return { economics, economicsApp, supplierBasis, financeDecision };
+  return {
+    economics,
+    economicsApp,
+    supplierBasis,
+    financeDecision,
+    failed: economicsFailed || basisFailed || suggestionFailed || paymentsFailed,
+  };
 }

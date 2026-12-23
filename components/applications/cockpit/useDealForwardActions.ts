@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import { toast } from "@/components/ui/sonner";
 import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
+import { banksOf, useSideRead } from "./useSideRead";
 import type { ForwardCorrectionKind } from "../ForwardCorrectionDialog";
 import type {
   ForwardConfirmOutcome,
@@ -92,12 +93,12 @@ export function useDealForwardActions({
   // SCRUM-54: banks a bank-method forward may name. The query needs the SAME pair of
   // permissions as the payment (a manager can hold both without MANAGE_FINANCE), so
   // it is asked only for a caller who holds both.
-  const forwardBankOptions = useQuery(
+  const forwardBankOptions = banksOf(useSideRead(
     api.financeCompanyForward.listForwardBankOptions,
     forwardPayment && canConfirmFinanceDisbursement && canViewFinance
       ? { orgId, currency: costCurrency ?? economicsCurrencyCode }
       : "skip",
-  );
+  ));
   /**
    * The payment the take-back / report-returned control acts on. A finalized
    * deal's comes from the cockpit; before the close, from the server's status of

@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { DirectPaymentBankOptions } from "./handoverCosts/types";
 
 /**
  * `تسوية المورد` — recording money the SUPPLIER pays BACK to the dealership.
@@ -50,7 +51,7 @@ type SupplierSettlementDialogProps = {
   /** What the supplier still owes, in MAJOR units — the server refuses more. */
   outstandingMajor: number;
   outstandingLabel: string;
-  bankOptions?: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
+  bankOptions?: DirectPaymentBankOptions;
   t: (key: string) => string;
   onOpenChange: (open: boolean) => void;
   onConfirm: (receipt: {
@@ -178,7 +179,8 @@ export function SupplierSettlementDialog({
                 {(bankOptions?.banks ?? []).map((bank) => <option key={bank._id} value={bank._id}>{bank.name} ({bank.currency})</option>)}
               </select>
               {bankOptions?.truncated && <p role="alert" className="text-xs text-destructive">{t("ReceiptTooManyBanks")}</p>}
-              {bankOptions && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-destructive">{t("ReceiptNoBank")}</p>}
+              {bankOptions?.failed && <p role="alert" className="text-sm text-destructive">{t("DealPageBanksFailed")}</p>}
+              {bankOptions && !bankOptions.failed && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-destructive">{t("ReceiptNoBank")}</p>}
             </div>
           )}
 

@@ -6,6 +6,7 @@ import { FcChequePanel } from "./FcChequePanel";
 import { DealForwardSetOffSection } from "./DealForwardSetOffSection";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
 import type { DealCockpitData } from "./DealStagePresentation";
+import { DealPartBoundary } from "./page/DealPageStates";
 
 export function DealPreRailNotices({
   deal,
@@ -84,7 +85,7 @@ export function DealPreRailNotices({
               The amounts are the org-currency majors `applications.get`
               lists, formatted the way that dialog formatted them. */}
           {deposits && (
-            <StoppedDealDepositsPanel
+            <DealPartBoundary><StoppedDealDepositsPanel
               orgId={orgId}
               deposits={deposits.items}
               canResolve={deposits.canResolve}
@@ -95,7 +96,7 @@ export function DealPreRailNotices({
               onResolve={deposits.onResolve}
               unconfirmed={deposits.unconfirmed}
               onDismissUnconfirmed={deposits.onDismissUnconfirmed}
-            />
+            /></DealPartBoundary>
           )}
         </div>
       )}

@@ -38,6 +38,7 @@ const language = vi.hoisted(() => ({ locale: "ar" as "ar" | "en" }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
   useQuery: () => undefined,
+  useQueries: () => ({}),
 }));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({

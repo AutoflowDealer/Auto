@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -9,6 +9,7 @@ import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import { usePendingDepositPayouts } from "@/hooks/usePendingDepositPayouts";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
 import type { DealDeposit } from "./StoppedDealDepositsPanel";
+import { useSideRead } from "./useSideRead";
 import {
   depositReleaseReflected,
   type useRecordedFeedback,
@@ -71,7 +72,7 @@ export function useStoppedDealDepositActions({
    * cost of withholding is a pointer, the cost of over-offering is an operator
    * authorising 5,000 while 2,000 moves.
    */
-  const allocation = useQuery(
+  const { data: allocation, failed } = useSideRead(
     api.deposits.quoteAllocation,
     showApplicationDeposits && app?.quoteId
       ? { orgId, quoteId: app.quoteId }
@@ -156,6 +157,7 @@ export function useStoppedDealDepositActions({
         items: applicationDeposits,
         canResolve: canResolveDeposits,
         faceValueIsReleasable: !quoteHasCommittedMoney,
+        failed,
         resolvingId,
         unconfirmed: pendingPayouts.blocked,
         onDismissUnconfirmed: pendingPayouts.dismiss,

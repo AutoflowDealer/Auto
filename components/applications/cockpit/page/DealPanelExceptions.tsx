@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import type { DealCockpitViewProps } from "../DealCockpitViewProps";
 import { DealPreRailNotices } from "../DealPreRailNotices";
+import { rowWarning } from "../SectionRows";
 import { SettlementRouteControl } from "../SettlementRouteControl";
 import type { useDealMoneyPresentation } from "../useDealMoneyPresentation";
 import type { T } from "./dealPageText";
@@ -34,6 +35,7 @@ export function DealPanelExceptions({
   const canCorrectAdvice = view.canCorrectAdvice ?? false;
   return (
     <div id={DEPOSITS_ID} className="mt-5 space-y-4 empty:hidden">
+      {view.failedReads?.actions && <p role="alert" className={rowWarning}>{t("DealPageButtonsOff")}</p>}
       <DealPreRailNotices
         deal={deal}
         advice={deal.settlementAdviceRequiresReconciliation ? {

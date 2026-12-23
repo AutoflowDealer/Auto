@@ -62,6 +62,11 @@ export const FEE_TYPE_LABEL: Record<string, string> = {
   OTHER_CLOSING_EXPENSE: "FeeTypeOtherClosing",
 };
 
+/** The words for a kind of cost. A kind this screen does not know yet is an "other" cost: its code is never shown. */
+export function feeTypeLabelKey(feeType: string): string {
+  return FEE_TYPE_LABEL[feeType] ?? "FeeTypeOtherClosing";
+}
+
 export const TREATMENT_LABEL: Record<HandoverTreatment, string> = {
   OWNERSHIP_TRANSFER_EXPENSE: "TreatmentOwnershipTransferExpense",
   SELLING_EXPENSE: "TreatmentSellingExpense",
@@ -99,4 +104,4 @@ export const BANK_PAYMENT_METHODS: ReadonlyArray<DirectPaymentMethodChoice> = [
 ];
 
 export const selectClass =
-  "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "flex h-11 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";

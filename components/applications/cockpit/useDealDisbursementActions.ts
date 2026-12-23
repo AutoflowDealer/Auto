@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
@@ -10,6 +10,7 @@ import {
   isConvexError,
 } from "@/lib/errors";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
+import { useSideRead } from "./useSideRead";
 import { receiptDueAfterSetOff } from "./forwardSetOffFigures";
 import {
   disbursementReturnReflected,
@@ -106,7 +107,7 @@ export function useDealDisbursementActions({
   // refusal keeps a changed bank from double-posting after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
   const confirmDisbursementKeyBankRef = useRef("");
-  const disbursementBankOptions = useQuery(
+  const { data: disbursementBankOptions, failed: disbursementBanksFailed } = useSideRead(
     api.applications.listDisbursementBankOptions,
     confirmingDisbursement && canConfirmFinanceDisbursement
       ? { orgId, applicationId }
@@ -468,6 +469,7 @@ export function useDealDisbursementActions({
           options: disbursementBankOptions?.banks,
           value: disbursementBankId,
           onChange: setDisbursementBankId,
+          failed: disbursementBanksFailed,
           truncated: disbursementBankOptions?.truncated === true,
           receivableMissing:
             disbursementBankOptions?.receivableMissing === true,

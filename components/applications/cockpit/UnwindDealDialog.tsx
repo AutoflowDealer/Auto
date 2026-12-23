@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DealPartBoundary } from "./page/DealPageStates";
 
 /**
  * SCRUM-693 / SCRUM-691 - "Unwind deal": reverse a paid finance deal from the deal page.
@@ -196,7 +197,9 @@ export function UnwindDealDialog({
           />
         )}
         {current === "FINISH" && (
-          <FinishStep orgId={orgId} status={status} submitting={submitting} formatMinor={formatMinor} notBefore={notBefore} t={t} onSubmit={onFinish} />
+          <DealPartBoundary>
+            <FinishStep orgId={orgId} status={status} submitting={submitting} formatMinor={formatMinor} notBefore={notBefore} t={t} onSubmit={onFinish} />
+          </DealPartBoundary>
         )}
 
         {active && status.eligibility.canAbandon && (

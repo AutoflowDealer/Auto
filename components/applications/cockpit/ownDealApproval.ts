@@ -1,7 +1,7 @@
-import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useSideRead } from "./useSideRead";
 
 /**
  * SCRUM-455 PR 2, B1: whether `updateStatus(APPROVED)` will refuse THIS caller as the deal's own salesperson.
@@ -44,10 +44,12 @@ type ApplicationFacts = {
 export function useOwnDealApproval(orgId: Id<"organizations">, app: ApplicationFacts) {
   const { membership, isOwner } = usePermissions();
   // Non-null only for a super admin acting in this org through a live grant (convex/adminImpersonation.ts).
-  const impersonation = useQuery(api.adminImpersonation.getMyActiveImpersonation, { orgId });
+  const { data: impersonation, failed } = useSideRead(api.adminImpersonation.getMyActiveImpersonation, { orgId });
   const isOwnDeal = membership?.userId != null && membership.userId === app?.salespersonId;
   return {
     isOwnDeal,
+    /** Only the salesperson's own approval turns on that read, so only they are told it failed. */
+    failed: failed && isOwnDeal,
     selfApprovalRefused: selfApprovalRefused({
       isOwnDeal,
       isOwner: isOwner === true,

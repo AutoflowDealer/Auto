@@ -2,7 +2,6 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import { Wallet } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -12,7 +11,6 @@ import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { getCodedErrorMessage } from "@/lib/errors";
 import { dateInputToUtcMs, economicDateInputToMs, economicTodayDateInput, todayDateInput } from "@/lib/dateInput";
 import { formatMoneyDisplay, moneyDisplayScale, parseTypedAmount } from "@/lib/moneyDisplay";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,6 +18,7 @@ import { ReceiptBankSelect, useReceiptBankOptions } from "@/components/accountin
 import { ClearChequeBankDialog } from "@/components/accounting/ClearChequeBankDialog";
 import { DealPendingInvoiceReceipts, type PendingReceiptNotice } from "./DealPendingInvoiceReceipts";
 import { DealInvoiceChequeEntry } from "./DealInvoiceChequeEntry";
+import { Amount, groupHeading } from "./SectionRows";
 
 type ReceiptMethod = "CASH" | "BANK_TRANSFER";
 type PaymentAttempt = {
@@ -34,7 +33,7 @@ function BalanceRow({ label, value }: Readonly<{ label: string; value: string }>
     <div className="flex items-baseline justify-between gap-4 py-1.5">
       <dt className="min-w-0 text-muted-foreground">{label}</dt>
       <dd className="shrink-0 whitespace-nowrap font-medium">
-        <bdi dir="ltr" className="tabular-nums">{value}</bdi>
+        <Amount>{value}</Amount>
       </dd>
     </div>
   );
@@ -422,21 +421,14 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   else body = <p className="text-sm text-muted-foreground">{t("DealReceiptNoInvoice")}</p>;
 
   return (
-    <Card className="mt-6" data-testid="deal-invoice-receipts">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-          {t("DealReceiptPanelTitle")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        {body}
-        <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.id ?? null}
-          chequeLabel={clearTarget?.label ?? ""} onClose={() => setClearTarget(null)}
-          onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {notice && <output className="block text-sm">{notice}</output>}
-      </CardContent>
-    </Card>
+    <div className="mt-6 space-y-5" data-testid="deal-invoice-receipts">
+      <h4 className={groupHeading}>{t("DealReceiptPanelTitle")}</h4>
+      {body}
+      <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.id ?? null}
+        chequeLabel={clearTarget?.label ?? ""} onClose={() => setClearTarget(null)}
+        onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {notice && <output className="block">{notice}</output>}
+    </div>
   );
 }

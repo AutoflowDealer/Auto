@@ -10,6 +10,7 @@ import { DealCommissionsRow } from "@/components/commissions/DealCommissionsRow"
 import { DealCockpit, DealCockpitView, useSaleDealPermissions } from "./DealCockpit";
 import { useRecordDealSupplierReceipt } from "./useDealSupplierSettlementActions";
 import { useCancelCashDeal } from "./useCancelCashDeal";
+import { useSideRead } from "./useSideRead";
 /**
  * The cash rail's one next step per live stage (SCRUM-417, G8) — see
  * `SaleDealCockpit`. A stage absent here offers no step. HANDOVER is not here:
@@ -90,7 +91,10 @@ export function SaleDealCockpit({
   const cashLive = deal?.stages.find((stage) => stage.state === "CURRENT" || stage.state === "BLOCKED");
   const canCompleteSale = canWriteSale && canReadSaleForm;
   const handoverLive = cashLive?.key === "HANDOVER" && deal?.financingApplicationId == null;
-  const saleRecord = useQuery(api.sales.get, handoverLive && canCompleteSale ? { orgId, saleId } : "skip");
+  const { data: saleRecord, failed: saleFailed } = useSideRead(
+    api.sales.get,
+    handoverLive && canCompleteSale ? { orgId, saleId } : "skip",
+  );
   // The dialog completes a DRAFT (`completingDraft` in SaleDialog is
   // `sale.status === "PENDING"`); any other loaded status is not this step.
   const draftSale =
@@ -108,7 +112,7 @@ export function SaleDealCockpit({
    * allocation cannot be read. A draft with no quote carries no deposit
    * resolution at all and is unaffected.
    */
-  const quoteAllocation = useQuery(
+  const { data: quoteAllocation, failed: allocationFailed } = useSideRead(
     api.deposits.quoteAllocation,
     draftSale?.quoteId ? { orgId, quoteId: draftSale.quoteId } : "skip"
   );
@@ -214,6 +218,7 @@ export function SaleDealCockpit({
         stageDeepLink={stageDeepLink}
         backHref={`/${orgId}/deals`}
         invoiceReceipts={invoiceReceipts}
+        failedReads={{ actions: saleFailed || allocationFailed }}
         workflowAction={cashAction}
         cashCancel={cashCancel}
         stageCorrection={correctableDraft ? {

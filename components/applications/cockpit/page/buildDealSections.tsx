@@ -8,6 +8,7 @@ import type { DealCockpitViewProps } from "../DealCockpitViewProps";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
 import { DealActualExpenses } from "../DealMoneyPanel";
 import { dealStatusLabelKey, type DealCockpitData } from "../DealStagePresentation";
+import { Row, rowList, rowWarning } from "../SectionRows";
 import { SettlementRouteControl } from "../SettlementRouteControl";
 import { isRenderableMoment, renderMoment } from "../dealCockpitDate";
 import { DealPartBoundary } from "./DealPageStates";
@@ -104,7 +105,8 @@ export function buildDealSections(input: Input): SectionView[] {
       summary: line,
       content: (
         <>
-          {costsFailed && <p role="alert">{t("DealPagePartFailed")}</p>}
+          {costsFailed && <p role="alert" className={rowWarning}>{t("DealPagePartFailed")}</p>}
+          {input.failedReads?.costNames && <p role="alert" className={rowWarning}>{t("DealPageButtonsOff")}</p>}
           {!costsFailed && handoverCostsNode}
           {saleExpenses && shownMoney && <DealActualExpenses expenses={saleExpenses} money={shownMoney} t={t} />}
           {custodyNode}
@@ -128,12 +130,20 @@ export function buildDealSections(input: Input): SectionView[] {
       />
     </div>
   );
-  if (financePanel || planNode || routeNode || financeClosing) {
+  const financeFailed = input.failedReads?.finance === true;
+  if (financePanel || planNode || routeNode || financeClosing || financeFailed) {
     sections.push({
       key: "finance",
       title: t("DealPageSectionFinance"),
-      summary: financeSummary(deal, summary, shownMoney, t),
-      content: <>{routeNode}{financePanel}{planNode}{financeClosing}</>,
+      summary: financeFailed
+        ? { text: t("DealPagePartFailed"), missing: true }
+        : financeSummary(deal, summary, shownMoney, t),
+      content: (
+        <>
+          {financeFailed && <p role="alert" className={rowWarning}>{t("DealPagePartFailed")}</p>}
+          {routeNode}{financePanel}{planNode}{financeClosing}
+        </>
+      ),
     });
   }
 
@@ -154,7 +164,7 @@ export function buildDealSections(input: Input): SectionView[] {
         <>
           {input.depositReceipts && <DealPartBoundary>{input.depositReceipts}</DealPartBoundary>}
           {documentsNode}
-          {input.invoiceReceipts}
+          {input.invoiceReceipts && <DealPartBoundary>{input.invoiceReceipts}</DealPartBoundary>}
         </>
       ),
     });
@@ -188,7 +198,7 @@ function documents({ deal, documents: wired, failedReads, t }: Input): ReactNode
   if (!wired && deal.documents.length === 0) return null;
   return (
     <>
-      {failedReads?.documents && <p role="alert">{t("DealPagePartFailed")}</p>}
+      {failedReads?.documents && <p role="alert" className={rowWarning}>{t("DealPagePartFailed")}</p>}
       <DealDocumentsPanel
         documents={wired?.items}
         history={wired?.history}
@@ -211,13 +221,8 @@ function People({ deal, locale, t }: Readonly<{ deal: DealCockpitData; locale: L
   if (deal.salespersonName) facts.push(["DealPageSalesperson", <bdi key="seller">{deal.salespersonName}</bdi>]);
   facts.push(["DealPageOpenedOn", <bdi key="opened">{renderMoment(deal.createdAt, "d MMMM yyyy", locale)}</bdi>]);
   return (
-    <dl className="max-w-[640px]">
-      {facts.map(([label, value]) => (
-        <div key={label} className="flex justify-between gap-5 border-b border-dashed py-2 last:border-b-0">
-          <dt>{t(label)}</dt>
-          <dd className="min-w-0 break-words text-end font-bold">{value}</dd>
-        </div>
-      ))}
+    <dl className={rowList}>
+      {facts.map(([label, value]) => <Row key={label} label={t(label)}>{value}</Row>)}
     </dl>
   );
 }

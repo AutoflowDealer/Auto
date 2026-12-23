@@ -3,6 +3,7 @@ import { useQueries, useQuery, type RequestForQueries } from "convex/react";
 import type { FunctionReference, FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useSideRead } from "./useSideRead";
 
 export function useFinancedCockpitReads({
   orgId,
@@ -46,7 +47,7 @@ export function useFinancedCockpitReads({
    * Every mutation below is the one the Review dialog calls. The caller moved;
    * the authority did not. No new economic command exists on this screen.
    */
-  const app = useQuery(api.applications.get, { orgId, applicationId });
+  const { data: app, failed: appFailed } = useSideRead(api.applications.get, { orgId, applicationId });
   /**
    * The side reads, answered without throwing (`useQueries` hands an error back
    * as a value): one that fails costs its own part of the page, not the page.
@@ -87,8 +88,10 @@ export function useFinancedCockpitReads({
     overview: answered(overview),
     failed: {
       documents: documents instanceof Error || history instanceof Error,
-      costs: costs instanceof Error,
+      // The costs are drawn from the application too: without it the section must say so, not disappear.
+      costs: costs instanceof Error || (appFailed && canViewDealCosts),
       overview: overview instanceof Error,
+      actions: appFailed,
     },
   };
 }
