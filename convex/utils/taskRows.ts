@@ -57,6 +57,18 @@ export async function describeTasks(
   );
 }
 
+/**
+ * The first `limit` rows of an ordered query that are not deleted. A deleted row is read and passed
+ * over, so it never uses up a cap.
+ */
+export async function takeLive(range: AsyncIterable<Doc<"tasks">>, limit: number) {
+  const live: Doc<"tasks">[] = [];
+  for await (const task of range) {
+    if (!task.isDeleted && live.push(task) === limit) break;
+  }
+  return live;
+}
+
 /** The first instant of the dealership's day that is `offset` days from the day holding `asOf`. */
 export function dayStarts(timeZone: string, asOf: number) {
   if (!Number.isFinite(new Date(asOf).getTime())) throw new ConvexError("Invalid date.");

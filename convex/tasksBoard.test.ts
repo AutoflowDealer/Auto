@@ -105,6 +105,14 @@ describe("tasks.dueSummary", () => {
     expect(over.days[0].count).toBe(1);
   });
 
+  test("does not let a deleted task use up the cap", async () => {
+    const s = await seed();
+    await s.add({ dueDate: TODAY - DAY, isDeleted: true });
+    await s.add({ dueDate: TODAY - DAY }, 500); // rows without isDeleted are live
+    const summary = await s.alice.query(api.tasks.dueSummary, { orgId: s.a.orgId, asOf: AS_OF });
+    expect(summary.late).toEqual({ count: 500, capped: false });
+  });
+
   test("refuses another organisation, a role without view:tasks and a time that is not a number", async () => {
     const s = await seed();
     await s.tenant("nobody", ["view:customers"], s.a.orgId);
@@ -163,7 +171,7 @@ describe("tasks.list", () => {
 });
 
 describe("finished tasks", () => {
-  test("closing stamps the time and replaces the note; reopening clears both", async () => {
+  test("a status change keeps the note unless one is sent, and an empty one clears it", async () => {
     const s = await seed();
     const taskId = await s.add({ statusNote: "Moved: no answer" });
     const read = () => s.t.run((ctx) => ctx.db.get(taskId));
@@ -171,14 +179,29 @@ describe("finished tasks", () => {
       s.alice.mutation(api.tasks.update, { orgId: s.a.orgId, taskId, status, statusNote });
 
     await set("COMPLETED");
-    expect((await read())?.statusNote).toBeUndefined();
-    expect((await read())?.closedAt).toEqual(expect.any(Number));
+    // Done then Undo, as the live screen sends them: no note.
+    expect(await read()).toMatchObject({ statusNote: "Moved: no answer", closedAt: expect.any(Number) });
 
     await set("PENDING");
     expect((await read())?.closedAt).toBeUndefined();
+    expect((await read())?.statusNote).toBe("Moved: no answer");
 
     await set("CANCELLED", "Sent to the workshop");
     expect(await read()).toMatchObject({ statusNote: "Sent to the workshop", closedAt: expect.any(Number) });
+
+    await set("PENDING", "");
+    expect((await read())?.statusNote).toBe("");
+  });
+
+  test("leaves out a task closed after the dealership day of asOf, for the team and one person", async () => {
+    const s = await seed();
+    const inside = await s.add({ status: "COMPLETED", closedAt: TODAY + DAY - 1 });
+    await s.add({ status: "COMPLETED", closedAt: TODAY + DAY });
+
+    for (const assignedTo of [undefined, s.a.userId]) {
+      const done = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF, assignedTo });
+      expect(done.rows.map((task) => task._id)).toEqual([inside]);
+    }
   });
 
   test("a task created already closed is stamped", async () => {
@@ -214,5 +237,13 @@ describe("finished tasks", () => {
     await s.add({ status: "COMPLETED", closedAt: TODAY });
     const over = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
     expect([over.rows.length, over.capped]).toEqual([100, true]);
+  });
+
+  test("a newer deleted closure does not push out a live one or count as more", async () => {
+    const s = await seed();
+    await s.add({ status: "COMPLETED", closedAt: TODAY }, 100);
+    await s.add({ status: "COMPLETED", closedAt: TODAY + HOUR, isDeleted: true });
+    const done = await s.alice.query(api.tasks.finished, { orgId: s.a.orgId, asOf: AS_OF });
+    expect([done.rows.length, done.capped]).toEqual([100, false]);
   });
 });

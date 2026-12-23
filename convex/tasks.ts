@@ -7,7 +7,7 @@ import { requireTenantAuth, requireOwnedRow } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyUser, getActorName } from "./utils/notifications";
 import { getOrgTimeZone } from "./utils/orgBusinessDay";
-import { dayStarts, describeTasks, taskRow } from "./utils/taskRows";
+import { dayStarts, describeTasks, takeLive, taskRow } from "./utils/taskRows";
 
 async function requireTaskAssignee(
   ctx: MutationCtx,
@@ -157,10 +157,8 @@ export const dueSummary = query({
               const due = q.eq("orgId", orgId).eq("status", "PENDING").gte("dueDate", from);
               return before === undefined ? due : due.lt("dueDate", before);
             });
-        // Deleted rows are dropped after the bounded read, so a capped count is a floor.
-        const rows = await range.take(COUNT_LIMIT + 1);
-        const live = rows.filter((task) => !task.isDeleted).length;
-        return { count: Math.min(live, COUNT_LIMIT), capped: rows.length > COUNT_LIMIT };
+        const live = await takeLive(range, COUNT_LIMIT + 1);
+        return { count: Math.min(live.length, COUNT_LIMIT), capped: live.length > COUNT_LIMIT };
       };
 
       const [late, later, ...days] = await Promise.all([
@@ -188,20 +186,23 @@ export const finished = query({
   handler: async (ctx, args) => {
     try {
       const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_TASKS]);
-      const since = dayStarts(await getOrgTimeZone(ctx, args.orgId), args.asOf)(-6);
+      const startOf = dayStarts(await getOrgTimeZone(ctx, args.orgId), args.asOf);
+      const since = startOf(-6);
+      const before = startOf(1);
 
       const { orgId, assignedTo } = args;
       const range = assignedTo
         ? ctx.db.query("tasks").withIndex("by_org_assignedTo_closedAt", (q) =>
-            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since)
+            q.eq("orgId", orgId).eq("assignedTo", assignedTo).gte("closedAt", since).lt("closedAt", before)
           )
-        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) => q.eq("orgId", orgId).gte("closedAt", since));
-      const rows = await range.order("desc").take(FINISHED_LIMIT + 1);
-      const live = rows.slice(0, FINISHED_LIMIT).filter((task) => !task.isDeleted);
+        : ctx.db.query("tasks").withIndex("by_org_closedAt", (q) =>
+            q.eq("orgId", orgId).gte("closedAt", since).lt("closedAt", before)
+          );
+      const live = await takeLive(range.order("desc"), FINISHED_LIMIT + 1);
 
       return {
-        rows: await describeTasks(ctx, orgId, role, live),
-        capped: rows.length > FINISHED_LIMIT,
+        rows: await describeTasks(ctx, orgId, role, live.slice(0, FINISHED_LIMIT)),
+        capped: live.length > FINISHED_LIMIT,
       };
     } catch (error) {
       failGenerically("tasks.finished", error);
@@ -333,9 +334,6 @@ export const update = mutation({
     }
     if (args.status !== undefined && args.status !== task.status) {
       patch.status = args.status;
-      // The row's note belongs to its latest status: an earlier reschedule reason must not read as
-      // the completion note. taskHistory keeps every note.
-      patch.statusNote = args.statusNote;
       patch.closedAt = args.status === "PENDING" ? undefined : Date.now();
       if (args.status === "CANCELLED") {
         action = "CANCEL";
