@@ -235,10 +235,27 @@ test("a removed lead says who removed it and comes back on the list, and a lost 
   await waitFor(() => expect(state.said).toEqual(["Back, and still recorded as “did not buy”"]));
   expect(state.sent).toEqual([{ name: "leadLifecycle:bringBack", args: { orgId: "org1", leadId: "l1", action: "restore" } }]);
   cleanup();
-  // Putting back takes the same permission as removing.
-  state.permissions = EVERYTHING.filter((one) => one !== "delete:leads");
+  // Putting back takes the permission to remove as well as the one to change a lead.
+  for (const missing of ["delete:leads", "edit:leads"]) {
+    state.permissions = EVERYTHING.filter((one) => one !== missing);
+    render(page());
+    expect(screen.getByRole("heading", { level: 1, name: "This lead was removed" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Put back on the list" })).toBeNull();
+    cleanup();
+  }
+});
+
+test("following up again offers no way to take the salesperson off, because the server keeps them", () => {
+  const sellers = () => within(dialog().getByLabelText("Salesperson")).getAllByRole("option").map(({ textContent }) => textContent);
+  state.answers["leads:get"] = theLead({ stage: "LOST", lostReason: "CHANGED_MIND" });
   render(page());
-  expect(screen.queryByRole("button", { name: "Put back on the list" })).toBeNull();
+  press("Follow up again");
+  expect(sellers()).toEqual(["Lina", "Rami"]);
+  cleanup();
+  state.answers["leads:get"] = theLead({ stage: "LOST", lostReason: "CHANGED_MIND", assignedUserId: undefined, assignedUser: null });
+  render(page());
+  press("Follow up again");
+  expect(sellers()).toEqual(["No salesperson", "Rami", "Lina"]);
 });
 
 test("a failed read is not a lead that does not exist", () => {

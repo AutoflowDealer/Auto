@@ -134,7 +134,11 @@ function GiveDialog({ leads, page, editor, onClose, reopen }: SomeLeads & { reop
               label={t("ProspectSeller")}
               value={seller}
               onChange={setSeller}
-              options={[["", t(reopen ? "ProspectNobody" : "ProspectChoose")], ...people.map(({ id, name }) => [id, name] as const)]}
+              options={[
+                // The server keeps the salesperson when none is sent, so taking them off is not offered.
+                ...(reopen && first.seller ? [] : [["", t(reopen ? "ProspectNobody" : "ProspectChoose")] as const]),
+                ...people.map(({ id, name }) => [id, name] as const),
+              ]}
               error={!reopen && tried && !seller ? t("ProspectNeedSeller") : undefined}
             />
           )}

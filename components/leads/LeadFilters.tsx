@@ -101,8 +101,9 @@ export function LeadTools({ q }: Readonly<{ q: LeadQueue }>) {
             const count = q.countOf(one);
             return (
               <button key={one} type="button" aria-pressed={q.show === one} onClick={() => q.setShow(one)} className={cn(outlineButton, pressed, "gap-2 px-4")}>
-                {t(SHOW_NAMES[one])}
-                {count !== null && <span className="font-medium opacity-70"> {count}</span>}
+                {/* The space is for whoever hears the name: "All 4", not "All4". */}
+                {t(SHOW_NAMES[one])}{" "}
+                {count !== null && <span className="font-medium opacity-70">{count}</span>}
               </button>
             );
           })}
