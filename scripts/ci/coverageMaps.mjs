@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { compareKeys } from "../coverageSlicePlan.mjs";
 import { assertIdentityBelongs, sliceIdentity } from "./runIdentity.mjs";
 
 export const SLICE_MAP_SCHEMA = 3;
@@ -52,7 +53,6 @@ const isPlainObject = (value) => value !== null && typeof value === "object" && 
 // A hit count is a safe integer (a sum past 2^53 rounds differently by grouping). It is NOT required to be non-negative: real v8 blobs contain
 // negative branch counts (v8-to-istanbul range subtraction), and the merge must carry them as vitest does.
 const isCount = (value) => Number.isSafeInteger(value);
-const compareKeys = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const sameKeys = (a, b) => JSON.stringify(Object.keys(a).sort(compareKeys)) === JSON.stringify(Object.keys(b).sort(compareKeys));
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 

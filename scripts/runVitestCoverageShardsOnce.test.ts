@@ -11,6 +11,7 @@ import { parse as parseYaml } from "yaml";
 import config from "../vitest.config";
 import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
 import { expectedVitestCensus } from "./ci/vitestCensusFixture";
+import { compareKeys } from "./coverageSlicePlan.mjs";
 
 const childBoundary = vi.hoisted(() => ({
   calls: [] as string[][],
@@ -109,7 +110,7 @@ describe("coverage run phase runs every test once", () => {
     expect(expected).toContain(AUTHORITY);
     const repeated = passed.filter((file, index) => passed.indexOf(file) !== index);
     expect(repeated.slice(0, 5), `${repeated.length} files ran more than once`).toEqual([]);
-    expect([...passed].sort()).toEqual(expected);
+    expect([...passed].sort(compareKeys)).toEqual(expected);
   }, 120_000);
 });
 
@@ -146,8 +147,8 @@ describe("run phase: arguments and slice maps", () => {
     const calls = childBoundary.calls.filter(isVitestRun);
     const unit = calls.filter((args) => args.some(isUnitBatch));
     const sonar = calls.filter((args) => !args.some(isUnitBatch));
-    expect(unit.flatMap(testFilesOf).sort()).toEqual(["lib/a.test.ts", "lib/b.test.ts", "lib/c.test.ts"]);
-    expect(sonar.flatMap(testFilesOf).sort()).toEqual(["convex/d.test.ts", "convex/e.test.ts", AUTHORITY]);
+    expect(unit.flatMap(testFilesOf).sort(compareKeys)).toEqual(["lib/a.test.ts", "lib/b.test.ts", "lib/c.test.ts"]);
+    expect(sonar.flatMap(testFilesOf).sort(compareKeys)).toEqual(["convex/d.test.ts", "convex/e.test.ts", AUTHORITY]);
     for (const args of unit) {
       expect(args.filter((arg) => arg.startsWith("--coverage.include"))).toEqual([]);
       expect(args).toContain("--coverage.thresholds.lines=0");
@@ -169,8 +170,8 @@ describe("run phase: arguments and slice maps", () => {
     const unit = mapOfMode("unit");
     const sonar = mapOfMode("sonar");
     expect(unit.units).toHaveLength(ran);
-    expect(Object.keys(unit.data).sort()).toEqual([BOTH, LISTED].map(inRoot).sort());
-    expect(Object.keys(sonar.data).sort()).toEqual([BOTH, SONAR_ONLY].map(inRoot).sort());
+    expect(Object.keys(unit.data).sort(compareKeys)).toEqual([BOTH, LISTED].map(inRoot).sort(compareKeys));
+    expect(Object.keys(sonar.data).sort(compareKeys)).toEqual([BOTH, SONAR_ONLY].map(inRoot).sort(compareKeys));
     expect(unit.units.some(isUnitBatch)).toBe(true);
     expect(sonar.units.length).toBeGreaterThan(0);
     expect(sonar.units.filter(isUnitBatch)).toEqual([]);
@@ -209,10 +210,10 @@ describe("run phase: arguments and slice maps", () => {
         AUTOFLOW_COVERAGE_MERGE_REPORTERS: "json-summary",
       });
       const summary = JSON.parse(readFileSync(inRoot(`${DIRECTORIES.coverage}/coverage-summary.json`), "utf8"));
-      return Object.keys(summary).filter((key) => key !== "total").sort();
+      return Object.keys(summary).filter((key) => key !== "total").sort(compareKeys);
     };
-    expect(await merged("unit")).toEqual([BOTH, LISTED].map(inRoot).sort());
-    expect(await merged("sonar")).toEqual([BOTH, SONAR_ONLY].map(inRoot).sort());
+    expect(await merged("unit")).toEqual([BOTH, LISTED].map(inRoot).sort(compareKeys));
+    expect(await merged("sonar")).toEqual([BOTH, SONAR_ONLY].map(inRoot).sort(compareKeys));
   });
 
   test.each([

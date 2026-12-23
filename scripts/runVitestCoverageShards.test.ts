@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
 import { expectedVitestCensus } from "./ci/vitestCensusFixture";
+import { compareKeys } from "./coverageSlicePlan.mjs";
 
 const childBoundary = vi.hoisted(() => ({
   calls: [] as Array<{ file: string; args: string[]; options: Record<string, unknown>; async?: boolean }>,
@@ -516,7 +517,7 @@ describe("runVitestCoverageShards", () => {
         sliced.push(...calls.filter((call) => !isAuthority(call)).map(rawArgs));
       }
       const key = (args: string[]) => JSON.stringify(args);
-      expect(sliced.map(key).sort()).toEqual(fullWork.slice(1).map(key).sort()); // slice(1): the authority is now the Sonar unit (SCRUM-1151)
+      expect(sliced.map(key).sort(compareKeys)).toEqual(fullWork.slice(1).map(key).sort(compareKeys)); // slice(1): the authority is now the Sonar unit (SCRUM-1151)
       expect(new Set(sliced.map(key)).size).toBe(sliced.length);
     });
 

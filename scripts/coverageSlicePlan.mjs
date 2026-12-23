@@ -96,6 +96,9 @@ export function unitsFor({ mode, files, batchSize, workload, authorityTest, auth
   return units;
 }
 
+/** Code-unit order, the same on every machine. */
+export const compareKeys = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
  * SCRUM-1151: CI's run and merge phases run every test file once: unit-mode
  * batches over the census files the Sonar census does not hold, plus the Sonar
@@ -108,8 +111,8 @@ export function onceUnitsFor({ files, sonarFiles, batchSizes, ...plan }) {
     ...unitsFor({ ...plan, mode: "unit", files: own, batchSize: batchSizes.unit }).filter((unit) => !unit.authority),
     ...unitsFor({ ...plan, mode: "sonar", files: sonarFiles, batchSize: batchSizes.sonar }),
   ];
-  const planned = units.flatMap((unit) => unit.files).sort();
-  if (JSON.stringify(planned) !== JSON.stringify([...files, plan.authorityTest].sort())) {
+  const planned = units.flatMap((unit) => unit.files).sort(compareKeys);
+  if (JSON.stringify(planned) !== JSON.stringify([...files, plan.authorityTest].sort(compareKeys))) {
     throw new Error("Coverage units do not run every test file exactly once.");
   }
   return units;

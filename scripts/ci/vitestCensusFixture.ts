@@ -5,6 +5,7 @@
  */
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import { compareKeys } from "../coverageSlicePlan.mjs";
 
 const excludedByVitest = new Set([
   "node_modules",
@@ -25,5 +26,5 @@ export function expectedVitestCensus(directory = process.cwd(), relative = ""): 
       if (entry.isDirectory()) return excludedByVitest.has(entry.name) ? [] : expectedVitestCensus(path.join(directory, entry.name), name);
       return entry.isFile() && /\.test\.tsx?$/.test(entry.name) ? [name] : [];
     })
-    .sort();
+    .sort(compareKeys);
 }
