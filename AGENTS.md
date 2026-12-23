@@ -530,8 +530,12 @@ to loosen the required list. `unit-and-integration` is an aggregator over 24
 slice's failure. Slice coverage maps (per-file shapes and per-blob hit vectors, SCRUM-1149) are kept for one day, so after 24 hours
 use "Re-run all jobs". A pull request that changes only allow-listed documentation
 (a `docs-only` run, SCRUM-1025) runs no unit test: the slices skip their steps and
-report success, and the aggregator re-uses the base commit's coverage report. Any
-other change runs the full suite.
+report success, and the aggregator re-uses the base commit's coverage report. The
+first attempt of a push to `main` whose exact commit passed its merge-queue run is
+a `queue-reuse` run (`docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md`):
+the slices are skipped, no unit test runs, and that run's coverage report is
+re-used; "Re-run all jobs" on it runs the full suite. Any other change runs the
+full suite.
 
 **SonarCloud is enforced with no waiver (SCRUM-128, 2026-09-26).** The release
 needs `sonarqubecloud / SonarCloud Code Analysis` = success at the exact tip. That

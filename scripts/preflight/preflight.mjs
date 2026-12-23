@@ -7,10 +7,14 @@
  * gets discovered ten minutes later.
  *
  *   pnpm preflight                 all applicable checks
+ *   pnpm preflight --quick         everything except typecheck and sonar-lint, which are reported as NOT RUN
  *   pnpm preflight --tests         also vitest on changed *.test.ts files (--maxWorkers=1)
  *   pnpm preflight --base <ref>    compare against <ref> instead of origin/main
  *
  * It does not fetch. `git fetch origin` first if you want the comparison against the current main.
+ *
+ * Each run leaves a record (HEAD, passed, quick or full, time) in the worktree's git directory, which the push gate reads
+ * (./pushRecord.mjs).
  *
  * Checks (id: what it reuses):
  *   api-dts            ./apiDtsCheck.mjs (offline emulation of the Convex generator; CI runs the real one)
@@ -42,13 +46,13 @@ import { assertSafeRevision, resolveGit } from "../contractSkew/gitExecutable.mj
 import { picomatchBackportStep } from "./securitySteps.mjs";
 import { inventoriesStep, sonarLintStep } from "./sonarSteps.mjs";
 import { NODE_HEAP_FLAG, commandCheck, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
+import { LINT_EXTENSIONS, dropRecord, isDocsPath, openRecord } from "./pushRecord.mjs";
+
+export { isDocsPath };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** The reviewed revision CI passes to the baseline evidence check (.github/workflows/test.yml). */
 const BASELINE_REVIEWED = "c82890bd";
-const LINT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]);
-/** Under docs/, a file with one of these extensions is code or data a typecheck can read, so it is not "docs". */
-const DOCS_CODE_EXTENSIONS = new Set([...LINT_EXTENSIONS, ".json"]);
 /** eslint.config.mjs globalIgnores, plus node_modules. */
 const LINT_IGNORED = [/^convex\/_generated\//, /^scratch\//, /^marketing\/render-cover\.js$/, /^apps\//, /^packages\//, /(^|\/)node_modules\//];
 /** The supplier-navigation closure census pins a sha256 of package.json, lockfiles, tsconfigs and patches. */
@@ -60,7 +64,7 @@ const MAX_PRINTED_WARNINGS = 30;
 
 /**
  * @typedef {{ status: string, path: string }} Change
- * @typedef {{ id: string, title: string, status: "PASS" | "FAIL" | "NOT APPLICABLE", detail: string, fix: string[], ms: number }} CheckResult
+ * @typedef {{ id: string, title: string, status: "PASS" | "FAIL" | "NOT APPLICABLE" | "NOT RUN", detail: string, fix: string[], ms: number }} CheckResult
  * @typedef {Omit<CheckResult, "ms" | "title"> & { title?: string, warnings?: string[] }} Partial
  * @typedef {{ id: string, command: string, args: string[], cwd?: string }} RunSpec
  * @typedef {{ status: number | null, stdout?: string, stderr?: string, error?: Error }} RunOutcome
@@ -72,19 +76,11 @@ const MAX_PRINTED_WARNINGS = 30;
  *   readDir: (p: string) => string[],
  *   checkApiDts: (o: { root: string }) => { ok: boolean, problems: Array<{ message: string, fix: string }>, expectedCount?: number },
  *   now: () => number,
+ *   writeText: (p: string, text: string) => void,
  * }} Deps
  * @typedef {{ paths: string[], convexSide: boolean, docsOnly: boolean, lintable: string[], testFiles: string[] }} Classification
  * @typedef {{ deps: Deps, root: string, base: string, mergeBase: string, cls: Classification, options: { tests?: boolean }, node: string }} Ctx
  */
-
-/**
- * A path is documentation only when it is a Markdown file, or lives under docs/ and is not code or JSON.
- * @param {string} p
- */
-export function isDocsPath(p) {
-  if (/\.md$/i.test(p)) return true;
-  return p.startsWith("docs/") && !DOCS_CODE_EXTENSIONS.has(path.posix.extname(p).toLowerCase());
-}
 
 /**
  * @param {Change[]} changes
@@ -231,7 +227,7 @@ function tscArgsOf(scripts, name) {
 function typecheckStep({ deps, root, cls, node }) {
   const id = "typecheck";
   if (cls.paths.length === 0) return notApplicable(id, "nothing changed against the base");
-  if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or under docs/ and not code or JSON)");
+  if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or a document or image under docs/)");
   const { scripts = {} } = JSON.parse(deps.readText(path.join(root, "package.json")));
   const failures = [];
   for (const t of TYPECHECKS) {
@@ -273,11 +269,11 @@ const STEPS = [
   { id: "guardrails", title: "quality guardrails (trusted target baseline)", run: guardrailsStep },
   { id: "baseline-evidence", title: "contract-skew baseline renewal evidence", run: baselineStep },
   { id: "eslint", title: "eslint on changed files", run: eslintStep },
-  { id: "sonar-lint", title: "Sonar rule classes (eslint-plugin-sonarjs) on changed files", run: sonarLintStep },
+  { id: "sonar-lint", title: "Sonar rule classes (eslint-plugin-sonarjs) on changed files", run: sonarLintStep, slow: true },
   { id: "execution-pins", title: "supplier-navigation execution-input pins", run: pinsStep },
   { id: "picomatch-backport", title: "picomatch backport audit (CI dependency-audit)", run: picomatchBackportStep },
   { id: "inventories", title: "registry tests (inventories, reference coverage, permission matrix, source pins)", run: inventoriesStep },
-  { id: "typecheck", title: "typecheck", run: typecheckStep },
+  { id: "typecheck", title: "typecheck", run: typecheckStep, slow: true },
   { id: "tests", title: "vitest on changed test files", run: testsStep },
 ];
 
@@ -299,14 +295,47 @@ function commitsBehind(deps, base) {
   }
 }
 
+/** Porcelain status lines other than the known hook state. @param {Deps} deps */
+function dirtyLines(deps) {
+  return deps.git(["status", "--porcelain"]).split(/\r?\n/).filter((l) => l.trim() && !isKnownHookState(deps, l));
+}
+
+/**
+ * The record the push gate reads. A run that cannot write it still reports its checks; the push is then refused.
+ * @param {Deps} deps @param {boolean} quick @param {(line: string) => void} log
+ * @returns {(passed: boolean) => void}
+ */
+function startRecord(deps, quick, log) {
+  const warn = (error) => log(`  warning: could not record this run, so the push gate will not count it: ${error instanceof Error ? error.message : String(error)}`);
+  try {
+    const trackedClean = () => dirtyLines(deps).every((l) => l.startsWith("??"));
+    const finish = openRecord({ git: deps.git, writeText: deps.writeText, now: deps.now, mode: quick ? "quick" : "full", trackedClean });
+    return (passed) => {
+      try {
+        finish(passed);
+      } catch (error) {
+        warn(error);
+      }
+    };
+  } catch (error) {
+    warn(error);
+    return () => {};
+  }
+}
+
 /** @param {Deps} deps @param {(line: string) => void} log */
 function warnIfDirty(deps, log) {
   try {
-    const dirty = deps.git(["status", "--porcelain"]).split(/\r?\n/).filter((l) => l.trim() && !isKnownHookState(deps, l));
+    const dirty = dirtyLines(deps);
     if (dirty.length) log(`  warning: ${dirty.length} uncommitted change(s) in the working tree. This run reads the working tree; CI reads the pushed commit (and the baseline check reads HEAD). Commit first, then run preflight.`);
   } catch {
     // status is advisory; the checks do not depend on it
   }
+}
+
+/** A check `--quick` leaves out: its own status, so it never reads as a pass. @param {{ id: string, title: string }} step @returns {CheckResult} */
+function notRun({ id, title }) {
+  return { id, title, status: "NOT RUN", detail: "left out by --quick; CI runs it", fix: [], ms: 0 };
 }
 
 /** @param {{ id: string, title: string, run: (ctx: Ctx) => Partial }} step @param {Ctx} ctx @returns {CheckResult} */
@@ -323,12 +352,13 @@ function runStep(step, ctx) {
 }
 
 /**
- * @param {{ root: string, options?: { tests?: boolean, base?: string }, deps: Deps, log?: (line: string) => void }} input
+ * @param {{ root: string, options?: { tests?: boolean, quick?: boolean, base?: string }, deps: Deps, log?: (line: string) => void }} input
  * @returns {Promise<{ results: CheckResult[], mergeBase: string, base: string, behind: number, changed: number, totalMs: number }>}
  */
 export async function runPreflight({ root, options = {}, deps, log = () => {} }) {
   const base = options.base ?? "origin/main";
   const startedAt = deps.now();
+  const finishRecord = startRecord(deps, Boolean(options.quick), log);
   const { mergeBase, changes } = readChanges(deps, base);
   const cls = classifyChanges(changes);
   const behind = commitsBehind(deps, base);
@@ -342,7 +372,7 @@ export async function runPreflight({ root, options = {}, deps, log = () => {} })
   /** @type {CheckResult[]} */
   const results = [];
   for (const step of STEPS) {
-    const result = runStep(step, ctx);
+    const result = options.quick && step.slow ? notRun(step) : runStep(step, ctx);
     results.push(result);
     log(formatLine(result));
     logWarnings(result, log);
@@ -355,8 +385,12 @@ export async function runPreflight({ root, options = {}, deps, log = () => {} })
     if (r.fix.length) log(["fix:", ...r.fix.map((f) => "  " + f)].join("\n"));
   }
   const count = (status) => results.filter((r) => r.status === status).length;
-  log(`\ntotal ${(totalMs / 1000).toFixed(1)}s: ${count("PASS")} passed, ${failed.length} failed, ${count("NOT APPLICABLE")} not applicable`);
-  log(failed.length ? `preflight FAILED (${failed.map((r) => r.id).join(", ")})` : "preflight passed");
+  const skipped = results.filter((r) => r.status === "NOT RUN").map((r) => r.id);
+  const skippedCount = skipped.length ? `, ${skipped.length} not run` : "";
+  log(`\ntotal ${(totalMs / 1000).toFixed(1)}s: ${count("PASS")} passed, ${failed.length} failed, ${count("NOT APPLICABLE")} not applicable${skippedCount}`);
+  finishRecord(failed.length === 0);
+  const quickNote = skipped.length ? ` (quick run: ${skipped.join(" and ")} did not run)` : "";
+  log(`${failed.length ? `preflight FAILED (${failed.map((r) => r.id).join(", ")})` : "preflight passed"}${quickNote}`);
   return { results, mergeBase, base, behind, changed: changes.length, totalMs };
 }
 
@@ -431,12 +465,13 @@ function realDeps(root) {
     exists: (p) => fs.existsSync(p),
     readText: (p) => fs.readFileSync(p, "utf8"),
     readDir: (p) => fs.readdirSync(p),
+    writeText: (p, text) => fs.writeFileSync(p, text),
     checkApiDts,
     now: () => Date.now(),
   };
 }
 
-const USAGE = "usage: pnpm preflight [--tests] [--base <ref>]   (or: node scripts/preflight/preflight.mjs, with the same options)";
+const USAGE = "usage: pnpm preflight [--quick] [--tests] [--base <ref>]   (or: node scripts/preflight/preflight.mjs, with the same options)";
 
 /**
  * @param {string[]} argv @param {string} [root] @param {Deps} [deps] injected in tests; the real tools otherwise
@@ -446,7 +481,7 @@ export async function main(argv, root = REPO_ROOT, deps = undefined) {
   let values;
   let base;
   try {
-    ({ values } = parseArgs({ args: argv, options: { tests: { type: "boolean" }, base: { type: "string" }, help: { type: "boolean" } }, strict: true }));
+    ({ values } = parseArgs({ args: argv, options: { tests: { type: "boolean" }, quick: { type: "boolean" }, base: { type: "string" }, help: { type: "boolean" } }, strict: true }));
     // --base reaches git and a child process as an argument: only a plain revision name is accepted (never a leading "-").
     if (values.base !== undefined) base = assertSafeRevision(values.base, "--base");
   } catch (error) {
@@ -457,8 +492,15 @@ export async function main(argv, root = REPO_ROOT, deps = undefined) {
     console.log(USAGE);
     return 0;
   }
+  // Before anything that can throw or exit: an older pass must not outlive this run.
   try {
-    const { results } = await runPreflight({ root, options: { tests: Boolean(values.tests), base }, deps: deps ?? realDeps(root), log: (l) => console.log(l) });
+    dropRecord(root);
+  } catch (error) {
+    console.error(`preflight FAILED: cannot clear the older preflight record: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  try {
+    const { results } = await runPreflight({ root, options: { tests: Boolean(values.tests), quick: Boolean(values.quick), base }, deps: deps ?? realDeps(root), log: (l) => console.log(l) });
     return exitCodeOf(results);
   } catch (error) {
     // Could not even work out what changed (no git, no origin/main): that is a failed preflight, not a pass.
