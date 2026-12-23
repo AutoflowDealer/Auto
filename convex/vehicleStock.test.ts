@@ -349,7 +349,7 @@ describe("vehicleStock.counts", () => {
     const capped = await viewer.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [last] });
     expect(capped.waitingComplete).toBe(false);
     expect(capped.cars[0].waiting).toEqual([{ kind: "STATUS", mine: false, requestedStatus: "IN_INSPECTION" }]);
-  });
+  }, 60_000); // It fills two caps with rows, which takes a coverage run in CI longer than the default limit.
 
   // Convex allows one function 16 MiB of reads; these rows pass it well under the row caps.
   const LARGE = "n".repeat(900 * 1024);
