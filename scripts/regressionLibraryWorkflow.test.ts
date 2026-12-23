@@ -59,6 +59,7 @@ const LOCAL_BACKEND = "node scripts/localConvexBackend.mjs";
 const backendEnv = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: secret("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"), NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000" };
 const selfHosted = { CONVEX_SELF_HOSTED_URL: fromEnv("CONVEX_SELF_HOSTED_URL"), CONVEX_SELF_HOSTED_ADMIN_KEY: fromEnv("CONVEX_SELF_HOSTED_ADMIN_KEY") };
 const after = (id: string) => `\${{ !cancelled() && steps.${id}.outcome == 'success' }}`;
+const roleReportArgs = ROLE_AUDIT_ROLES.map(role => `--playwright-report role-audit-${role}=regression-reports/role-audit-${role}.json`).join(" ");
 const FORBIDDEN =/CONVEX_PREVIEW_DEPLOY_KEY|CONVEX_DEPLOY_KEY|--preview-create|previewDeploymentLifecycle|convexPreviewAuthority/;
 
 test.each([
@@ -71,7 +72,9 @@ test.each([
   const labels = [...commands[0].matchAll(/--playwright-report\s+([^=\s]+)=/g)].map(match => match[1]);
   // SCRUM-1223: only the library (full tier) runs the role audit, one report per audited role.
   const roleLabels = tier === "full" ? ROLE_AUDIT_ROLES.map(role => `role-audit-${role}`) : [];
-  expect(labels.sort()).toEqual([...PLAYWRIGHT_REQUIRED_REPORTS[tier], ...roleLabels].sort());
+  const byName = (left: string, right: string) => left.localeCompare(right);
+  const expected: string[] = [...PLAYWRIGHT_REQUIRED_REPORTS[tier], ...roleLabels];
+  expect(labels.toSorted(byName)).toEqual(expected.toSorted(byName));
 });
 
 describe("SCRUM-761 regression library workflow: identity and triggers", () => {
@@ -270,7 +273,7 @@ describe("SCRUM-761 regression library workflow: the whole job is pinned", () =>
       {
         name: "Judge every active record",
         if: "always()",
-        run: `node scripts/regression/prRunner.mjs --tier full --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json --playwright-report tests=regression-reports/tests.json --playwright-report scenarios=regression-reports/scenarios.json --playwright-report opening-proof=regression-reports/opening-proof.json --playwright-report readiness=regression-reports/readiness.json ${ROLE_AUDIT_ROLES.map(role => `--playwright-report role-audit-${role}=regression-reports/role-audit-${role}.json`).join(" ")} > regression-library-summary.json`,
+        run: `node scripts/regression/prRunner.mjs --tier full --playwright-report visual=regression-reports/visual.json --playwright-report opening-visual=regression-reports/opening-visual.json --playwright-report tests=regression-reports/tests.json --playwright-report scenarios=regression-reports/scenarios.json --playwright-report opening-proof=regression-reports/opening-proof.json --playwright-report readiness=regression-reports/readiness.json ${roleReportArgs} > regression-library-summary.json`,
         env: { CI: true, AUTOFLOW_LOCAL_CONVEX_CI: "1", JEV_FORM_EXPLORER: "0", NODE_ENV: "test", NODE_OPTIONS: "--max-old-space-size=5632" },
       },
       {
