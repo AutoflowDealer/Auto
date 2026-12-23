@@ -3,22 +3,37 @@
  * the worktree's own git directory, and which paths are documentation (SCRUM-1151 step 4,
  * docs/adr/2026-12-23-scrum1151-push-needs-preflight.md). Node built-ins only, so the hook stays cheap to start.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 const RECORD_FILE = "autoflow-preflight.json";
 
 export const LINT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]);
-/** Under docs/, a file with one of these extensions is code or data a typecheck can read, so it is not "docs". */
-const DOCS_CODE_EXTENSIONS = new Set([...LINT_EXTENSIONS, ".json"]);
+/** Under docs/, only plain documents and images are "docs"; scripts and data there are not. */
+const DOCS_EXTENSIONS = new Set([".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"]);
 
 /**
- * A path is documentation only when it is a Markdown file, or lives under docs/ and is not code or JSON.
+ * A path is documentation only when it is a Markdown file, or a document or image under docs/.
  * @param {string} p
  */
 export function isDocsPath(p) {
   if (/\.md$/i.test(p)) return true;
-  return p.startsWith("docs/") && !DOCS_CODE_EXTENSIONS.has(path.posix.extname(p).toLowerCase());
+  return p.startsWith("docs/") && DOCS_EXTENSIONS.has(path.posix.extname(p).toLowerCase());
+}
+
+/**
+ * Removes the record of the worktree at `root`, without git: git may be what is broken. `.git` is the git directory, or, in a
+ * linked worktree, a file naming it (https://git-scm.com/docs/gitrepository-layout). Throws when a record is there and stays.
+ * @param {string} root
+ */
+export function dropRecord(root) {
+  let gitDir = path.join(root, ".git");
+  try {
+    gitDir = path.resolve(root, /^gitdir: (.+)$/m.exec(readFileSync(gitDir, "utf8"))[1].trim());
+  } catch {
+    // a directory, or nothing there
+  }
+  rmSync(path.join(gitDir, RECORD_FILE), { force: true });
 }
 
 /**

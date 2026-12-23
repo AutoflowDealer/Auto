@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { classifyPaths } from "./policy.mjs";
-import { decide, gitExecutable } from "./skillGate.mjs";
+import { pushPreflightProblem } from "./pushPreflight.mjs";
+import { decide, gitExecutable, gitSteps } from "./skillGate.mjs";
 
 const exe = gitExecutable() as string;
 const made: string[] = [];
@@ -34,6 +35,7 @@ function repo(changed: string[] = ["lib/a.ts"], mainName = "main"): string {
   made.push(dir);
   git(dir, "init", "-q", "-b", mainName);
   commit(dir, "base.ts");
+  if (mainName === "main") git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   git(dir, "checkout", "-q", "-b", "feature");
   if (changed.length) commit(dir, ...changed);
   return dir;
@@ -156,8 +158,6 @@ describe("push allowed", () => {
   test("when the branch changes only documentation", () => {
     const dir = repo(["README.md", "docs/adr/x.md", "docs/shot.png"]);
     expect(reason(dir, "git push")).toBe("");
-    write(dir, "docs/more.md");
-    expect(reason(dir, "git add docs && git commit -m x && git push")).toBe("");
   });
 
   test.each([
@@ -209,6 +209,119 @@ describe("push allowed", () => {
     const msys = dir.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_m, drive: string) => `/${drive.toLowerCase()}`);
     // The skill rules do not resolve this spelling and ask for their skills; only the preflight rule is under test.
     expect(needsPreflight(dir, `cd ${msys} && git push`)).toBe(false);
+  });
+});
+
+const OWN_COMMAND = /run `git push` as its own command/;
+
+describe("a commit in the pushing command is always refused", () => {
+  const unreadable = [
+    '[ "$(git branch --show-current)" = feature ] && git commit -am "$(cat <<\'EOF\'\nfix: x\nEOF\n)" && git push',
+    '"$NODE" x.mjs && git commit -am "$(date)" && git push',
+    'git lfs status; git commit -am "$(date)" && git push',
+    '"git" commit -m x && git push',
+  ];
+  test.each(unreadable)("with a passing record: %s", (command) => {
+    const dir = repo();
+    record(dir);
+    expect(reason(dir, command)).toMatch(OWN_COMMAND);
+  });
+
+  test("documentation too, but not a push that only deletes", () => {
+    const dir = repo(["README.md"]);
+    write(dir, "docs/more.md");
+    expect(reason(dir, "git add docs && git commit -m x && git push")).toMatch(OWN_COMMAND);
+    expect(needsPreflight(dir, "git commit -am x && git push origin :old")).toBe(false);
+  });
+});
+
+describe("a command that only mentions a push", () => {
+  test.each([
+    'git log --grep="git push"',
+    "sed -n '/git push/p' notes",
+    'gh api repos/{owner}/{repo}/issues/1/comments -f body="then git push it"',
+    'git log --grep="git commit" && sed -n \'/git push/p\' notes',
+  ])("is allowed: %s", (command) => {
+    expect(reason(repo(), command)).not.toContain("push preflight");
+  });
+
+  test.each(["bash -c 'git push'", 'git submodule foreach "git push"', 'echo "$(git push)"'])("but not one that runs it: %s", (command) => {
+    expect(needsPreflight(repo(), command)).toBe(true);
+  });
+});
+
+describe("a directory the hook cannot follow", () => {
+  test.each<[string, (other: string) => string]>([
+    ["a closed subshell", (o) => `(cd "${o}" && git status); git push`],
+    ["a command substitution", (o) => `D=$(cd "${o}" && pwd); git push`],
+    ["pushd", (o) => `pushd "${o}" && git push`],
+    ["popd", (o) => `cd "${o}" && popd && git push`],
+  ])("is refused even when both repositories have a pass: %s", (_name, command) => {
+    const here = repo();
+    const there = repo();
+    record(here);
+    record(there);
+    expect(reason(here, command(there.replaceAll("\\", "/")))).toMatch(OWN_COMMAND);
+  });
+
+  test("but an open subshell is followed", () => {
+    const here = repo();
+    const there = repo();
+    record(there);
+    expect(needsPreflight(here, `(cd "${there}" && git push)`)).toBe(false);
+    expect(needsPreflight(there, `(cd "${here}" && git push)`)).toBe(true);
+  });
+});
+
+describe("the comparison is with origin/main only", () => {
+  test("a commit on local main without origin/main needs a record", () => {
+    const dir = repo([], "trunk");
+    git(dir, "branch", "-m", "main");
+    git(dir, "checkout", "-q", "main");
+    commit(dir, "lib/a.ts");
+    expect(needsPreflight(dir, "git push origin HEAD")).toBe(true);
+  });
+});
+
+describe("options and redirections", () => {
+  test.each([
+    "git push --dry-run origin feature",
+    "git push -n",
+    "git push -h",
+    "git push --help",
+    "git push --atomic --delete origin old",
+    "git push --force-with-lease origin :old",
+    "git push --force-with-lease=old:abc origin :old",
+    "git push origin :old 2>/dev/null",
+    "git push origin :old &>log.txt",
+    "git push 2>&1 origin :old >> log.txt",
+  ])("needs no record: %s", (command) => {
+    expect(needsPreflight(repo(), command)).toBe(false);
+  });
+
+  // https://www.gnu.org/software/bash/manual/html_node/Redirections.html: redirections may appear anywhere in a command.
+  test.each([
+    "git push origin :old 2>&1 HEAD:refs/heads/feature",
+    "git push origin :old &>log HEAD:refs/heads/feature",
+    "git push origin :old > log feature",
+  ])("reads the refs after a redirection: %s", (command) => {
+    expect(needsPreflight(repo(), command)).toBe(true);
+  });
+});
+
+describe("git calls of the push rule", () => {
+  test("carry a timeout, and a call that fails is reported as an unreadable change", () => {
+    const timeouts: Array<number | undefined> = [];
+    const openGit = () => (_args: string[], timeout?: number) => {
+      timeouts.push(timeout);
+      throw new Error("ETIMEDOUT");
+    };
+    const msg = pushPreflightProblem(gitSteps("git push"), tmpdir(), openGit) ?? "";
+    expect(msg).toMatch(/could not be read/);
+    expect(msg).not.toMatch(/carries files/);
+    expect(timeouts.length).toBeGreaterThan(0);
+    // Three calls at most, well inside the hook's 30 seconds.
+    expect(timeouts.every((t) => t !== undefined && t > 0 && t * 3 < 15_000)).toBe(true);
   });
 });
 

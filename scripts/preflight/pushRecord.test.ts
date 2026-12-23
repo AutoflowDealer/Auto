@@ -1,7 +1,11 @@
 // @vitest-environment node
 // SCRUM-1151 step 4: `--quick`, and the record a run leaves for the push gate.
-import { describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { main } from "./preflight.mjs";
+import { isDocsPath } from "./pushRecord.mjs";
 import { byId,defaultReadDir, defaultReadText, okApi, run } from "./preflightHarness";
 
 const HEAD = "a".repeat(40);
@@ -128,5 +132,57 @@ describe("the record of a run", () => {
     const h = await run({ changed, gitFails: "rev-parse" });
     expect(h.out).toMatch(/could not record/i);
     expect(h.code).toBe(0);
+  });
+});
+
+describe("documentation is by file type", () => {
+  it.each(["README.md", "lib/NOTES.MD", "docs/a.txt", "docs/a.png", "docs/a.jpg", "docs/a.jpeg", "docs/a.gif", "docs/a.svg", "docs/a.webp", "docs/a.pdf"])("%s is", (p) => {
+    expect(isDocsPath(p)).toBe(true);
+  });
+  it.each(["docs/build.sh", "docs/x.json", "docs/x.yml", "docs/Makefile", "docs/x.ts", "lib/a.txt"])("%s is not", (p) => {
+    expect(isDocsPath(p)).toBe(false);
+  });
+});
+
+describe("an older pass when the run cannot start", () => {
+  const setup = (linked: boolean) => {
+    const root = mkdtempSync(path.join(tmpdir(), "preflight-root-"));
+    const gitDir = path.join(root, linked ? "elsewhere" : ".git");
+    mkdirSync(gitDir);
+    if (linked) writeFileSync(path.join(root, ".git"), "gitdir: " + gitDir + "\n");
+    return { root, record: path.join(gitDir, "autoflow-preflight.json") };
+  };
+  const noGit = {
+    git: () => { throw new Error("no git"); },
+    run: () => ({ status: 0 }), exists: () => true, readText: defaultReadText, readDir: defaultReadDir, checkApiDts: okApi, now: () => 0,
+    writeText: () => { throw new Error("read only"); },
+  };
+  const quietly = async (root: string) => {
+    const spies = [vi.spyOn(console, "log").mockImplementation(() => {}), vi.spyOn(console, "error").mockImplementation(() => {})];
+    try {
+      return await main(["--quick"], root, noGit as never);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  };
+
+  it.each([false, true])("is removed, even with no git and no writable record (linked worktree: %s)", async (linked) => {
+    const { root, record } = setup(linked);
+    writeFileSync(record, '{"passed":true}');
+    expect(await quietly(root)).toBe(1);
+    expect(existsSync(record)).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("fails the run when it cannot be removed", async () => {
+    const { root, record } = setup(false);
+    mkdirSync(record);
+    const passing = { ...noGit, git: (a: string[]) => (a[0] === "merge-base" ? "abc\n" : ""), writeText: () => undefined };
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await main(["--quick"], root, passing as never)).toBe(1);
+    log.mockRestore();
+    err.mockRestore();
+    rmSync(root, { recursive: true, force: true });
   });
 });

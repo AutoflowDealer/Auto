@@ -46,7 +46,7 @@ import { assertSafeRevision, resolveGit } from "../contractSkew/gitExecutable.mj
 import { picomatchBackportStep } from "./securitySteps.mjs";
 import { inventoriesStep, sonarLintStep } from "./sonarSteps.mjs";
 import { NODE_HEAP_FLAG, commandCheck, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
-import { LINT_EXTENSIONS, isDocsPath, openRecord } from "./pushRecord.mjs";
+import { LINT_EXTENSIONS, dropRecord, isDocsPath, openRecord } from "./pushRecord.mjs";
 
 export { isDocsPath };
 
@@ -227,7 +227,7 @@ function tscArgsOf(scripts, name) {
 function typecheckStep({ deps, root, cls, node }) {
   const id = "typecheck";
   if (cls.paths.length === 0) return notApplicable(id, "nothing changed against the base");
-  if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or under docs/ and not code or JSON)");
+  if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or a document or image under docs/)");
   const { scripts = {} } = JSON.parse(deps.readText(path.join(root, "package.json")));
   const failures = [];
   for (const t of TYPECHECKS) {
@@ -491,6 +491,13 @@ export async function main(argv, root = REPO_ROOT, deps = undefined) {
   if (values.help) {
     console.log(USAGE);
     return 0;
+  }
+  // Before anything that can throw or exit: an older pass must not outlive this run.
+  try {
+    dropRecord(root);
+  } catch (error) {
+    console.error(`preflight FAILED: cannot remove the older preflight record: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
   }
   try {
     const { results } = await runPreflight({ root, options: { tests: Boolean(values.tests), quick: Boolean(values.quick), base }, deps: deps ?? realDeps(root), log: (l) => console.log(l) });
