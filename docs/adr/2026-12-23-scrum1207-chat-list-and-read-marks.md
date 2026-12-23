@@ -49,7 +49,8 @@ Tests, in `convex/directMessagesList.test.ts`:
   lower bound. `listMyConversations` adds the number to show (`limit`, 50 by default, at most 300), `hasMore`, `unreadCount`
   and `unreadIsExact`.
 - `markRead` and `markDelivered` take an optional `seenMessageId`. A removed message, or one of another conversation, is
-  refused. Without it they mark up to the newest message as before, for tabs and phones that are already open. In both cases
+  refused. `markDelivered` returns before that check when the caller sent the newest message, because it has nothing to mark.
+  Without `seenMessageId` both mark up to the newest message as before, for tabs and phones that are already open. In both cases
   the stored mark does not move back.
   - The mark never moves back, and a later message stays unmarked: "read: a later message stays unread, and the mark never
     moves back"; "delivered: a later message stays sent, and the mark never moves back".
