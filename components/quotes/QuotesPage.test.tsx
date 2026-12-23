@@ -292,6 +292,18 @@ describe("the next step", () => {
     expect(within(dialog()).getByRole("alert").textContent).toContain("Someone changed this quote");
   });
 
+  test.each([
+    ["an accepted quote is closed when the customer says no", "ACCEPTED", 1],
+    ["a quote that is no longer accepted is not closed from an old row", "SHARED", 0],
+  ])("%s", async (_, status, sent) => {
+    render(<SalesHomePage />);
+    press(/^2020 Kia Rio deal/, item("deal"));
+    press("The customer said no", item("deal"));
+    state.answers["quotes:get"] = { status };
+    await act(async () => press("Close the quote", dialog()));
+    expect(state.sent).toHaveLength(sent);
+  });
+
   test("a quote that could not be read again is not answered", async () => {
     render(<SalesHomePage />);
     press("Customer agreed: 2020 Kia Rio wait", item("wait"));
