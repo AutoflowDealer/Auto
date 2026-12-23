@@ -4,6 +4,8 @@ import { components } from "./_generated/api";
 import type { ActionCtx, MutationCtx } from "./_generated/server";
 
 export const rateLimiter = new RateLimiter(components.rateLimiter, {
+  // Lead agent shadow mode: provider calls per dealership per UTC day (start 0 aligns the window).
+  leadAgentShadowDaily: { kind: "fixed window", rate: 200, period: 24 * 60 * 60 * 1000, start: 0 },
   // Outbound email, keyed per recipient address or per org — see convex/email.ts.
   //
   // This was a single unkeyed `email` bucket (5/min), i.e. five emails per
