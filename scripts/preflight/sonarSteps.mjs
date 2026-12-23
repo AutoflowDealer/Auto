@@ -5,12 +5,12 @@
  *              `sonarjs/*` messages count: errors (Sonar BUG/VULNERABILITY classes) FAIL, warnings (code smells) are returned
  *              for printing. Only findings on lines the change added or modified count (Sonar's gate judges new code).
  *              ESLint is not Sonar; see README, "Preflight".
- * inventories: the registration-inventory tests CI runs as unit tests, when convex/ or one of them changed.
+ * inventories: the registry tests CI runs as unit tests, when convex/, one of them, a protected source pin or the pin list changed.
  */
 import path from "node:path";
 import { hasEslintOnlyLineBreak, newCodeDiffArgs, newCodeLineRanges } from "./diffRanges.mjs";
 import { sonarNumberOf } from "./sonarRules.mjs";
-import { combinedTail, commandCheck, missingFiles, notApplicable } from "./stepKit.mjs";
+import { NODE_HEAP_FLAG, combinedTail, commandCheck, missingFiles, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
 
 /** @typedef {import("./stepKit.mjs").StepResult} StepResult */
 /** @typedef {import("./stepKit.mjs").RunOutcome} RunOutcome */
@@ -18,14 +18,17 @@ import { combinedTail, commandCheck, missingFiles, notApplicable } from "./stepK
 /** @typedef {{ errors: SonarFinding[], warnings: SonarFinding[], unanalysed: string[] }} Found */
 
 const ESLINT_CHUNK = 120;
-const NODE_HEAP_FLAG = "--max-old-space-size=8192";
 const SONAR_ESLINT_CONFIG = "eslint.preflight.config.mjs";
 const MAX_LISTED_FINDINGS = 12;
-/** Registration inventories CI runs as unit tests: a new Convex module or door must be listed in them. */
+/** Registry tests CI runs as unit tests: a new Convex module, door, table or reference, or a pinned-file edit, must be recorded. */
 const INVENTORY_TESTS = [
   { dir: "scripts", name: /^(tenantWriteGuard|economicCommandCensus)[^/]*\.test\.ts$/ },
+  { dir: "scripts", name: /^(orgFinancialResetReferenceCoverage|purgeImpactMapCensus|protectedSourcePins)\.test\.ts$/ },
+  { dir: "scripts/intelligence", name: /^permissionMatrix\.test\.ts$/ },
   { dir: "scripts/regression", name: /^pilotDoorInventory\.test\.ts$/ },
 ];
+/** The protected-source pin list: protectedSourcePins.test.ts fails when a file it names changes, wherever that file is. */
+const PIN_LIST = "scripts/protectedSourcePinManifest.ts";
 
 /**
  * One ESLint `--format json` document, reduced to the Sonar-rule findings. A message with no rule id at severity 2 (a parse
@@ -136,9 +139,8 @@ function collectNewCodeFindings({ deps, root, node, mergeBase, bin, id, files })
     const part = files.slice(i, i + ESLINT_CHUNK);
     // --no-inline-config: SonarCloud does not honour eslint-disable comments, so neither may this check.
     // https://eslint.org/docs/latest/use/command-line-interface#--no-inline-config
-    // --max-old-space-size is a Node option, so it goes before the eslint bin. test-utils is linted through convex/tsconfig.json
-    // (`project`), which builds a second copy of the convex program next to the project service's; that exceeds Node's default heap.
-    // https://nodejs.org/api/cli.html#--max-old-space-sizesize-in-mib
+    // The heap flag goes before the eslint bin: test-utils is linted through convex/tsconfig.json (`project`), which builds a
+    // second copy of the convex program next to the project service's; that exceeds Node's default heap.
     const args = [NODE_HEAP_FLAG, bin, "--config", SONAR_ESLINT_CONFIG, "--no-warn-ignored", "--no-inline-config", "--format", "json", "--", ...part];
     const chunk = readLintOutcome(deps.run({ id, command: node, args, cwd: root }), root);
     if (chunk.failure) return { failure: chunk.failure, errors, warnings };
@@ -189,8 +191,9 @@ function isInventoryTestPath(p) {
 /** @param {import("./preflight.mjs").Ctx} ctx @returns {StepResult} */
 export function inventoriesStep({ deps, root, cls, node }) {
   const id = "inventories";
-  const touched = cls.paths.filter((p) => p.startsWith("convex/") || isInventoryTestPath(p));
-  if (touched.length === 0) return notApplicable(id, "no convex/ file or inventory test changed");
+  const pinned = new Set([PIN_LIST, ...pinnedFilesIn(deps.readText(path.join(root, ...PIN_LIST.split("/"))), "PINS", PIN_LIST)]);
+  const touched = cls.paths.filter((p) => p.startsWith("convex/") || isInventoryTestPath(p) || pinned.has(p));
+  if (touched.length === 0) return notApplicable(id, "no convex/ file, inventory test or protected source pin changed");
   const files = INVENTORY_TESTS.flatMap((t) =>
     deps.readDir(path.join(root, ...t.dir.split("/"))).filter((n) => t.name.test(n)).sort((a, b) => a.localeCompare(b)).map((n) => `./${t.dir}/${n}`));
   if (files.length === 0) throw new Error("no inventory test files found under scripts/ (the test names or locations changed; update INVENTORY_TESTS)");
@@ -198,7 +201,7 @@ export function inventoriesStep({ deps, root, cls, node }) {
   const args = [bin, "run", "--maxWorkers=1", ...files];
   const r = commandCheck(deps, root, id, "", [bin], [{ id, command: node, args, cwd: root }], () => [
     `node ${args.join(" ")}`,
-    "a registration inventory is out of date: add the new convex module/door to the inventory the failing test names (the message above says where); do not weaken the test",
+    "a registry is out of date: record the change where the failing test says (the message above names it); a protected source pin needs owner authorization before renewal; do not weaken the test",
   ]);
   return r.status === "PASS" ? { ...r, detail: `${files.length} inventory test file(s) passed (changed: ${touched.slice(0, 3).join(", ")})` } : r;
 }
