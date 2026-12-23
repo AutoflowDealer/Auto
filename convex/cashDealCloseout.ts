@@ -1,44 +1,15 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import { writeAuditLog } from "./utils/auditLog";
-import { cashCloseoutApplies, dealModeOf, dealSettlesDirect } from "./utils/financedSaleRecognition";
+import { confirmationStanding, currentNoCostDeclaration, isCustodian, isOpenCashDeal, requireNoCosts } from "./utils/cashNoCosts";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
 import { loadActiveFees, loadCustodyRecords } from "./utils/settlementDeductions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { isDealerBorneFee } from "./utils/feeSummary";
 import { formatDealNumber } from "./utils/dealNumberFormat";
-
-async function isOpenCashDeal(ctx: MutationCtx | QueryCtx, app: Doc<"financeApplications">) {
-  if (app.status !== "APPROVED") return false;
-  const [settlesDirect, mode] = await Promise.all([dealSettlesDirect(ctx, app), dealModeOf(ctx, app)]);
-  return cashCloseoutApplies(app, { settlesDirect, mode });
-}
-
-async function requireNoCosts(ctx: MutationCtx, app: Doc<"financeApplications">) {
-  if (!(await isOpenCashDeal(ctx, app))) {
-    throw new ConvexError("No-cost declarations are only available for eligible cash deals.");
-  }
-  const fees = await loadActiveFees(ctx, app._id);
-  if (fees.some(isDealerBorneFee)) {
-    throw new ConvexError("This deal has recorded cost lines. Review the itemized costs before finalizing.");
-  }
-  const custody = await loadCustodyRecords(ctx, app._id, "checking no-cost closeout");
-  if (custody.some((row) => row.orgId !== app.orgId)) {
-    throw new ConvexError("This deal's custody records could not be verified.");
-  }
-  return custody;
-}
-
-function isCustodian(
-  app: Doc<"financeApplications">,
-  custody: ReadonlyArray<Doc<"financeDealCustody">>,
-  userId: Id<"users">,
-) {
-  return app.plannedCustody?.userId === userId || custody.some((record) => record.userId === userId);
-}
 
 const cashNoCostAction = v.union(
   v.null(),
@@ -46,12 +17,6 @@ const cashNoCostAction = v.union(
   v.object({ state: v.literal("AWAITING_APPROVAL"), canDeclare: v.literal(false) }),
   v.object({ state: v.literal("AWAITING_APPROVAL"), canDeclare: v.literal(false), confirmVersion: v.number() }),
 );
-
-function currentNoCostDeclaration(app: Doc<"financeApplications">) {
-  const declaration = app.cashNoCostCloseout;
-  return declaration && !declaration.invalidated && declaration.declaredBy === app.salespersonId
-    ? declaration : null;
-}
 
 async function noCostAction(
   ctx: QueryCtx,
@@ -164,9 +129,9 @@ export const confirmNoCosts = mutation({
   handler: async (ctx, { orgId, applicationId, expectedVersion }) => {
     const { user, membership, role } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.APPROVE_REQUESTS]);
     const app = await requireOwnedRow(ctx, orgId, "financeApplications", applicationId);
-    // Owner ruling c26609: the system OWNER may confirm his own no-cost closeout on a CASH deal, never impersonated.
-    const own = user._id === app.salespersonId;
-    const ownerSelf = own && !membership.impersonationGrantId && isSystemOwnerRole(role) && (await dealModeOf(ctx, app)) === "CASH";
+    const { own, ownerSelf } = await confirmationStanding(ctx, app, {
+      userId: user._id, isSystemOwner: isSystemOwnerRole(role), impersonated: membership.impersonationGrantId !== undefined,
+    });
     if (membership.impersonationGrantId || (own && !ownerSelf)) {
       throw new ConvexError("An independent approver must confirm this deal's costs.");
     }

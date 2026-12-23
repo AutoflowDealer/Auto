@@ -121,6 +121,7 @@ export function DealPreRailNotices({
           needsReRegistration={deal.expectedPaymentReRegistrable}
           t={t}
           live={deal.fcCheque?.live}
+          attestTarget={deal.fcCheque?.attestTarget}
           onAttest={fcCheque.onAttest}
           onCorrect={fcCheque.onCorrect}
           onRegister={onRegisterCheque}

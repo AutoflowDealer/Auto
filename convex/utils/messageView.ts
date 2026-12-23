@@ -40,26 +40,18 @@ export async function assertAttachableRecord(ctx: QueryCtx, orgId: Id<"organizat
 
 /**
  * The page's messages with `record` named for this reader, and without the field, id included, when the
- * reader may not see it. A conversation can outlive a membership, so a reader who is no longer a member
- * keeps the text and gets no record. Each distinct record on the page is read once.
+ * reader's role may not see it. Each distinct record on the page is read once.
  */
 export async function withVisibleRecords<T extends { record?: MessageRecord }>(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
+  role: Doc<"roles">,
   messages: T[]
 ): Promise<Array<Omit<T, "record"> & { record?: NamedRecord }>> {
-  let role: Doc<"roles"> | null = null;
-  if (messages.some((message) => message.record)) {
-    try {
-      role = (await requireTenantAuth(ctx, orgId)).role;
-    } catch (error) {
-      console.error(error);
-    }
-  }
   const reads = new Map<string, Promise<NamedRecord | null>>();
   return await Promise.all(
     messages.map(async ({ record, ...message }) => {
-      if (!record || !role || !maySee(role, record)) return message;
+      if (!record || !maySee(role, record)) return message;
       const read = reads.get(record.id) ?? named(ctx, orgId, record);
       reads.set(record.id, read);
       const found = await read;

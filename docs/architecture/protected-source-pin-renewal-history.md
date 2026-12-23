@@ -1019,3 +1019,12 @@ The owner directed this change in Jira SCRUM-1067 (ruling 2026-11-30, comment 26
 // need not hold view:finance). No posting, guard or write changed. Recheck on the exact candidate with the review seats.
 // Previous postimage: 16885 bytes, sha256 47b990fba7f2c4232d98c85c3686dbb2cabddaf18b4a802bfe1cc165fbe17cfd.
 ~~~~
+
+## convex/domains/deal/cockpitProjection.ts
+
+~~~~text
+// SCRUM-974 RENEWAL 2026-12-23: the cockpit serves the attestation target's reviewed state, and serves a manage:finance
+// caller without view:finance the live cheque (face not shown) only while attest or correct is available. Read model
+// only: no posting, guard or write changed. Recheck on the exact candidate with the review seats.
+// Previous postimage: 22430 bytes, sha256 f6f6d4cd032717787da2e75fcfdc43841522c08755d139eb0525d36676d2a3aa.
+~~~~

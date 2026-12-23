@@ -78,8 +78,7 @@ export const AppErrorCode = {
   ALREADY_ADMIN: "ALREADY_ADMIN",
   CANNOT_REMOVE_OWNER: "CANNOT_REMOVE_OWNER",
   CANNOT_CHANGE_OWNER_ROLE: "CANNOT_CHANGE_OWNER_ROLE",
-  // SCRUM-51. Claims is retired as an accounting authority; its five
-  // writers refuse rather than open a second finance-company receivable.
+  // SCRUM-51. Claims is retired as an accounting authority; its five writers refuse rather than open a second finance-company receivable.
   CLAIMS_RETIRED: "CLAIMS_RETIRED",
   // SCRUM-495. LEASE and INTERNAL_INSTALLMENT are no longer offered; every door that would create or finalize a deal in one refuses with this code.
   DEAL_MODE_RETIRED: "DEAL_MODE_RETIRED",
@@ -109,6 +108,7 @@ export const AppErrorCode = {
   CHEQUE_NOT_RETURNABLE: "CHEQUE_NOT_RETURNABLE",
   CHEQUE_NOT_FOUND: "CHEQUE_NOT_FOUND",
   CHEQUE_CHANGED_SINCE_REVIEW: "CHEQUE_CHANGED_SINCE_REVIEW",
+  CHEQUE_REVIEW_REQUIRED: "CHEQUE_REVIEW_REQUIRED",
   CHEQUE_DUPLICATE_BANK_NUMBER: "CHEQUE_DUPLICATE_BANK_NUMBER",
   CHEQUE_FACE_NOT_SHOWN: "CHEQUE_FACE_NOT_SHOWN",
   CHEQUE_NOT_CLEARED: "CHEQUE_NOT_CLEARED",

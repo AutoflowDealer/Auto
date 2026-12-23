@@ -185,6 +185,10 @@ export const settlementErrorMessages = defineBilingualMessages({
       "You do not have access to this cheque's amount, so it cannot be checked. Nothing has been changed. Reload the page and try again.",
       "ليست لديك صلاحية الاطلاع على مبلغ هذا الشيك، لذلك لا يمكن التحقق منه. لم يتغيّر شيء. أعد تحميل الصفحة وحاول مرة أخرى.",
   ],
+  ServerError_CHEQUE_REVIEW_REQUIRED: [
+    "This page is out of date. Nothing has been changed. Reload the page and review the cheque again.",
+    "هذه الصفحة قديمة. لم يتغيّر شيء. أعد تحميل الصفحة وراجع الشيك من جديد.",
+  ],
   ServerError_CHEQUE_CHANGED_SINCE_REVIEW: [
     "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
     "تغيّر هذا الشيك بعد أن راجعته. لم يتغيّر شيء. راجعه من جديد قبل المحاولة.",
