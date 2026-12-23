@@ -3,6 +3,8 @@ import { describe, expect, test } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import { readMemberConversations } from "./utils/messageMembership";
 
 const MODULES = import.meta.glob("./**/*.ts");
 
@@ -117,6 +119,24 @@ describe("chat list by membership", () => {
     expect(result).toMatchObject({ hasMore: true, unreadCount: 301, unreadIsExact: false });
   });
 
+  test("with no read headroom left the list is not called complete and still has the newest chats", async () => {
+    const { t, org, aliceId, bobId, conversation } = await setup();
+    const older = await conversation(org.orgId, [aliceId, bobId], NOW - 2000);
+    const newer = await conversation(org.orgId, [aliceId, bobId], NOW - 1000);
+    const none = { used: 0, remaining: 0 };
+
+    const result = await t.run((ctx) => {
+      const meta = {
+        ...ctx.meta,
+        getTransactionMetrics: async () => ({ bytesRead: none, documentsRead: none, databaseQueries: none }),
+      };
+      return readMemberConversations({ ...ctx, meta } as unknown as QueryCtx, org.orgId, bobId);
+    });
+
+    expect(result.complete).toBe(false);
+    expect(result.items.map((item) => item.conversation._id)).toEqual([newer, older]);
+  });
+
   test("at exactly the read limit every unread chat is counted and the number is exact", async () => {
     const { org, aliceId, bobId, conversation, asBob } = await setup();
     for (let i = 0; i < 300; i++) await conversation(org.orgId, [aliceId, bobId], NOW - i);
@@ -161,6 +181,8 @@ async function setupThread() {
   });
   const send = (body: string) => asAlice.mutation(api.directMessages.sendMessage, { conversationId, body });
   const first = await send("first");
+  // Two sends in one millisecond would give the second preview time no later than the first message's own time.
+  await new Promise((resolve) => setTimeout(resolve, 2));
   const second = await send("second");
   /** Alice's receipts, newest first. */
   const statuses = async () => {

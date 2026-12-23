@@ -8,12 +8,14 @@ import { notifyUser } from "./utils/notifications";
 import { assertAttachableRecord, withReceipts, withVisibleRecords } from "./utils/messageView";
 import {
   MEMBER_CONVERSATION_LIMIT,
+  countUnread,
   describeConversations,
-  isUnread,
   listedConversationValidator,
   markTime,
+  participantState,
   readMemberConversations,
 } from "./utils/messageMembership";
+import { boundedCount } from "./utils/paginationBounds";
 import { messageRecordValidator } from "./schema/internalMessaging.schema";
 
 /** `listConversations` returns at most this many, as it always has. */
@@ -44,13 +46,13 @@ export const listMyConversations = query({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
     const { items, complete } = await readMemberConversations(ctx, args.orgId, user._id);
-    const asked = Math.floor(args.limit || LIST_PAGE); // NaN and 0 fall back to the default
-    const limit = Math.min(Math.max(asked, 1), MEMBER_CONVERSATION_LIMIT);
+    // NaN and 0 fall back to the default.
+    const limit = boundedCount(args.limit || LIST_PAGE, MEMBER_CONVERSATION_LIMIT);
 
     return {
       conversations: await describeConversations(ctx, items.slice(0, limit), user._id),
       hasMore: items.length > limit || !complete,
-      unreadCount: items.filter((item) => isUnread(item, user._id)).length,
+      unreadCount: countUnread(items, user._id),
       unreadIsExact: complete,
     };
   },
@@ -62,7 +64,7 @@ export const getUnreadCount = query({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
     const { items } = await readMemberConversations(ctx, args.orgId, user._id);
-    return items.filter((item) => isUnread(item, user._id)).length;
+    return countUnread(items, user._id);
   },
 });
 
@@ -412,12 +414,7 @@ export const markDelivered = mutation({
     if (conv.lastMessageSenderId === undefined) return;
     if (conv.lastMessageSenderId === user._id) return;
 
-    const state = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) =>
-        q.eq("conversationId", args.conversationId).eq("userId", user._id),
-      )
-      .unique();
+    const state = await participantState(ctx, args.conversationId, user._id);
 
     const deliveredAt = await markTime(ctx, conv, args.seenMessageId);
     if (state) {
@@ -442,12 +439,7 @@ export const markRead = mutation({
     if (typeof opened === "string") return;
     const { conversation: conv, user } = opened;
 
-    const state = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) =>
-        q.eq("conversationId", args.conversationId).eq("userId", user._id),
-      )
-      .unique();
+    const state = await participantState(ctx, args.conversationId, user._id);
 
     const upTo = await markTime(ctx, conv, args.seenMessageId);
     const lastReadAt = Math.max(state?.lastReadAt ?? 0, upTo);

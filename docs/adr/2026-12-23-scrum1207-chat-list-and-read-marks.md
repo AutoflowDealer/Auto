@@ -21,26 +21,45 @@ was marked as read or delivered too.
 ## Who may see what
 
 No change. The dealership's lists need `requireTenantAuth`. One conversation is opened through `openConversation`
-(`2026-12-23-scrum1238-conversation-membership.md`): a current member of its dealership who is listed in it. A person whose
-membership ended is refused. Tests: `convex/directMessagesList.test.ts`.
+(`2026-12-23-scrum1238-conversation-membership.md`): a current member of its dealership who is listed in it.
+
+The list shows the names of everyone in `memberIds`, including past colleagues. Who can be put there is limited to current
+members when the chat is created (SCRUM-1238).
+
+Tests, in `convex/directMessagesList.test.ts`:
+
+- A person whose membership ended is refused: "a person whose membership ended lists and marks nothing".
+- A person outside the dealership is refused: "someone outside the dealership is refused".
+- A person outside the conversation marks nothing: "someone outside the conversation marks nothing".
+- Only current members can be put in a new chat: `convex/directMessagesMembership.test.ts`, "is not started by ... with a
+  person ..., and nothing is written".
 
 ## Decision
 
 - The member's conversations are read from their `dmParticipantState` rows (existing `by_user` index). Every member gets a row
-  when a conversation is created, and nothing takes a person out of a conversation, so no new index and no backfill are needed.
-  A feature that takes a person out must delete that row too. A row counts only if its conversation lists the person and
-  belongs to the dealership asked for.
-- At most 300 rows are read, across the member's dealerships. Reading also stops if the transaction is close to its read
-  limit. In both cases the dealership's newest 100 conversations are read as well, so the newest activity is still first,
-  `unreadIsExact` is false and the count is a lower bound.
+  when a conversation is created (`convex/directMessages.ts`: `getOrCreateDm` lines 266-275, `createGroup` lines 316-323),
+  and nothing takes a person out of a conversation, so no new index and no backfill are needed. A feature that takes a person
+  out must delete that row too. A row counts only if its conversation lists the person and belongs to the dealership asked
+  for (test: "newest activity comes first, other dealerships and rows without membership stay out").
+- At most 300 rows are read, across the member's dealerships. Reading also stops near the transaction read limit. In both
+  cases the dealership's newest 100 conversations are read as well, so the newest activity is still first, `unreadIsExact` is
+  false and the count is a lower bound. Tests: "past the read limit the count is not called exact and the newest activity is
+  still first"; "with no read headroom left the list is not called complete and still has the newest chats".
 - `listConversations` (up to 100) and `getUnreadCount` keep their arguments and shapes, so neither says when the count is a
   lower bound. `listMyConversations` adds the number to show (`limit`, 50 by default, at most 300), `hasMore`, `unreadCount`
   and `unreadIsExact`.
 - `markRead` and `markDelivered` take an optional `seenMessageId`. A removed message, or one of another conversation, is
   refused. Without it they mark up to the newest message as before, for tabs and phones that are already open. In both cases
   the stored mark does not move back.
+  - The mark never moves back, and a later message stays unmarked: "read: a later message stays unread, and the mark never
+    moves back"; "delivered: a later message stays sent, and the mark never moves back".
+  - Refusals: "a message of another conversation is refused and changes nothing"; "a removed message is refused and changes
+    nothing".
+  - Old callers: "a caller that sends no seen message still marks up to the newest one".
 
 ## Consequences
+
+Clients start sending `seenMessageId` and using `listMyConversations` with the new messages screen.
 
 Conversations past the limit that are also outside the dealership's newest 100 cannot be listed. Reaching 300 takes many
 hundreds of colleagues or groups; a member index ordered by activity would need a backfill and is left until then.

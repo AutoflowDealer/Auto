@@ -9,6 +9,7 @@ import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { internalMessagingTables } from "../schema/internalMessaging.schema";
+import { makeDocCache } from "./saleCommissionPage";
 import { hasReadHeadroom, inTurn } from "./transactionReadHeadroom";
 
 /** One conversation as the lists return it (`describeConversations`). */
@@ -32,7 +33,7 @@ export interface MemberConversation {
   state: Doc<"dmParticipantState"> | null;
 }
 
-function participantState(ctx: QueryCtx, conversationId: Id<"dmConversations">, userId: Id<"users">) {
+export function participantState(ctx: QueryCtx, conversationId: Id<"dmConversations">, userId: Id<"users">) {
   return ctx.db
     .query("dmParticipantState")
     .withIndex("by_conversation_user", (q) => q.eq("conversationId", conversationId).eq("userId", userId))
@@ -60,8 +61,11 @@ export async function readMemberConversations(
   const isMine = (conversation: Doc<"dmConversations">) =>
     conversation.orgId === orgId && conversation.memberIds.includes(userId);
 
+  let outOfHeadroom = false;
   await inTurn(rows.slice(0, MEMBER_CONVERSATION_LIMIT), async (state) => {
+    if (outOfHeadroom) return;
     if (!(await hasReadHeadroom(ctx))) {
+      outOfHeadroom = true;
       complete = false;
       return;
     }
@@ -100,14 +104,13 @@ export function isUnread({ conversation, state }: MemberConversation, userId: Id
   );
 }
 
+export function countUnread(items: MemberConversation[], userId: Id<"users">): number {
+  return items.filter((item) => isUnread(item, userId)).length;
+}
+
 /** The rows of the chat list: the conversation, its members, and this member's own state. Each user is read once. */
 export function describeConversations(ctx: QueryCtx, items: MemberConversation[], userId: Id<"users">) {
-  const users = new Map<Id<"users">, Promise<Doc<"users"> | null>>();
-  const readUser = (id: Id<"users">) => {
-    const known = users.get(id) ?? ctx.db.get(id);
-    users.set(id, known);
-    return known;
-  };
+  const readUser = makeDocCache<"users">((id) => ctx.db.get(id));
 
   return Promise.all(
     items.map(async (item) => {
@@ -145,7 +148,7 @@ export async function markTime(
 
   if (!seenMessageId) return Math.max(Date.now(), conversation.lastMessageAt, latest?._creationTime ?? 0);
 
-  const seen = await ctx.db.get(seenMessageId);
+  const seen = seenMessageId === latest?._id ? latest : await ctx.db.get(seenMessageId);
   if (!seen || seen.conversationId !== conversation._id) throw new Error("Message not found.");
   // The preview time of the newest message is what unread compares against, and it may be later than the message itself.
   return seen._id === latest?._id ? Math.max(seen._creationTime, conversation.lastMessageAt) : seen._creationTime;
