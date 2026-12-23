@@ -48,6 +48,10 @@ Closing readiness is not the whole close. `finalizeDeal` also refuses on the sup
 the expected payment, the live cheque, the quote, the papers and cost access. The close therefore gets its own generator
 from `finalizeDeal`, which calls the readiness evaluator as one of its entries.
 
+The close's first group (`closeRefusals.ts`) is its own workflow: approval, deal mode, deposit request, handover,
+expected payment, registered cheque and dealer figures; a deal that is not approved gets that entry only. An
+`UNAVAILABLE` shortfall is recorded state the person can fix, so it is listed, as at handover. The later groups follow.
+
 A status change has three groups, because the permission checks sit between them: the transition itself, the rejection,
 and the approval. The rule on approving one's own deal belongs to the approval group, since it depends on the person and
 the recorded deal, not only on a permission.
@@ -56,14 +60,32 @@ the recorded deal, not only on a permission.
 
 - `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`
 - `journey`: the four steps and their states
-- `now`: `kind` (`DO`, `WAIT`, `UNKNOWN`, `DONE`, `NOT_COVERED`), `action` (the command's step, such as `SEND` or
-  `HAND_OVER`), `reason` (why this step, such as a returned cheque), `waitingOn` and `since`
-- `blockers`: codes, for handover and close
+- `now`: one shape per `kind`, so an impossible combination does not type-check.
+  - `DO`: `action` (`SEND`, `START_REVIEW`, `APPROVE` or `HAND_OVER`), and `waitingOn: FINANCE_COMPANY` where the
+    finance company decides and this person may record its answer.
+  - `WAIT`: `action`, `waitingOn` and `since`. `since` is when the thing waited for was asked for, today a pending deposit
+    request or a pending cash balance approval. Otherwise it is null.
+  - `UNKNOWN`: `action`.
+  - `NOT_COVERED`: nothing else.
+- `blockers`: codes, for approval, handover and close
+- `also`: other actions this person can take now. Today only `REJECT`. A refused one is left out without a reason, and so
+  is one whose evidence cannot be read, because the step beside it was read and stands.
 
-`DO` and `waitingOn` can appear together: a deal can wait for the finance company while this person may record its
-answer. `NOT_COVERED` means the current page still answers for this situation. It is never shown as finished.
+`DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `NOT_COVERED`
+means the current page still answers for this situation. It is never shown as finished.
+
+The rejection list includes a car whose commitment is unclear (more than one open commitment root).
+A pending cash balance approval counts as waiting only while it can still be approved.
 
 The query returns no amount, name, reference or free text.
+
+Before approval the recorded status decides the step: `DRAFT` is `SEND`, `PENDING_DOCS` is `START_REVIEW`,
+`UNDER_REVIEW` is `APPROVE`. On a financed deal the rail must also show the application or the credit decision as the
+live stage. Otherwise the answer is `NOT_COVERED`. Without the permission the wait is `SALES`, `REVIEWER`, and for the
+approval `FINANCE_COMPANY` on a financed deal or `APPROVER` on a cash deal.
+
+Moving a deal from review back to documents is not offered. No screen offers it today, and its permission is an open
+question.
 
 ## Who may do what
 
@@ -81,8 +103,9 @@ A cash balance approval can expire at the end of a day. A query does not rerun b
 the current day as an argument and the answer is recomputed when it changes. The server uses its own clock for the
 judgement. Recorded times are returned, not "days ago".
 
-Each section catches its own `ConvexError` and becomes `UNKNOWN`. Evidence is read only for the step the deal has reached.
-`UNKNOWN` is shown only to a person who may perform the step's command; for handover, a person who may hand over.
+Each section catches any error, not only a `ConvexError`, logs it and becomes `UNKNOWN`, because offering nothing is
+the safe answer. Evidence is read only for the step the deal has reached. `UNKNOWN` is shown only to a person who may
+perform the step's command. For handover that is a person who may hand over.
 
 ## Limits of the query today
 

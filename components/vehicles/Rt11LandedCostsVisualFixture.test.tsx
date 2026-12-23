@@ -18,7 +18,7 @@ vi.mock("convex/react", async () => {
   const empty: never[] = [];
   const relations = { testDrives: [], workOrders: [], leads: [], sales: [], tasks: [], expenses: [] };
   const settings = { currency: "JOD" };
-  return { useConvexAuth: () => ({ isAuthenticated: true }), useMutation: () => vi.fn(), useAction: () => vi.fn(),
+  return { useConvexAuth: () => ({ isAuthenticated: true }), useMutation: () => vi.fn(), useAction: () => vi.fn(), useQueries: () => ({}),
     usePaginatedQuery: () => ({ results: empty, status: "Exhausted", loadMore: vi.fn() }),
     useQuery: (reference: never, args: unknown) => {
       if (args === "skip") return undefined;
