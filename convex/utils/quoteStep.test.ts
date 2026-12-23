@@ -15,8 +15,8 @@ const app = (fields: Partial<Links["applications"][number]> = {}) => ({ _id: APP
 const deadCash = app({ status: "CANCELLED", quoteModeAtSubmission: "CASH" });
 
 describe("the step of an open quote", () => {
-  test("a draft is ours to send, since it was made", () => {
-    expect(quoteState(financed, none)).toEqual({ state: "OPEN", step: "SEND", waitingOn: "US", since: 5 });
+  test("a draft is ours to send, with no time: a quote can go back to draft and that is not stored", () => {
+    expect(quoteState(financed, none)).toEqual({ state: "OPEN", step: "SEND", waitingOn: "US" });
   });
 
   test("a sent quote waits for the customer, and when it was sent is not stored", () => {
@@ -46,6 +46,36 @@ describe("the step of an open quote", () => {
     expect(quoteState(cash, { applications: [deadCash], sales: [] })).toMatchObject({ state: "OPEN", step: "SEND" });
     expect(quoteState(cash, { applications: [], sales: [{ _id: SALE, status: "CANCELLED" }] })).toMatchObject({ state: "OPEN" });
     expect(quoteState(cash, { applications: [], sales: [{ _id: SALE, status: "COMPLETED", isDeleted: true }] })).toMatchObject({ state: "OPEN" });
+  });
+});
+
+describe("a car that is gone, and a cancelled application", () => {
+  const gone = { ...none, carsLive: false };
+
+  test("a draft or accepted quote for a car that is gone can only be closed", () => {
+    for (const quote of [financed, cash, { ...financed, status: "ACCEPTED" as const }, { ...cash, status: "ACCEPTED" as const }]) {
+      expect(quoteState(quote, gone)).toEqual({ state: "OPEN", step: "CLOSE", waitingOn: "US" });
+    }
+    expect(quoteState({ ...cash, status: "SHARED" }, gone)).toMatchObject({ step: "CUSTOMER_ANSWER" });
+    expect(quoteState(cash, { ...gone, depositRequestedAt: 9 })).toMatchObject({ step: "CONFIRM_DEPOSIT" });
+  });
+
+  test("an accepted cash quote with a cancelled cash application can only be sold directly", () => {
+    expect(quoteState({ ...cash, status: "ACCEPTED" }, { applications: [deadCash], sales: [] })).toEqual({
+      state: "OPEN", step: "DIRECT_SALE", waitingOn: "US",
+    });
+  });
+
+  test("a cancelled or refused application is dead even when it keeps the sale it had made", () => {
+    for (const status of ["CANCELLED", "REJECTED"] as const) {
+      for (const quote of [financed, cash]) {
+        const links: Links = {
+          applications: [{ ...deadCash, status, finalizedSaleId: SALE }],
+          sales: [{ _id: SALE, status: "CANCELLED" }],
+        };
+        expect(quoteState(quote, links)).toEqual({ state: "ENDED", outcome: "APPLICATION_ENDED", applicationId: APP });
+      }
+    }
   });
 });
 

@@ -8,25 +8,26 @@ import { paginationOptsValidator } from "convex/server";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getOrgCurrency } from "./accounting/workflowHooks";
-import { PERMISSIONS } from "./utils/permissions";
-import { isCashQuote, quoteState, type QuoteState } from "./utils/quoteStep";
+import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
+import { isCashQuote, isDeadApplication, isLiveSale, quoteState, type QuoteState } from "./utils/quoteStep";
 import { requireTenantAuth, sameOrgOrNull } from "./utils/tenancy";
 import { hasReadHeadroom, readBoundedStream } from "./utils/transactionReadHeadroom";
 
 /** Newest quotes the board reads. */
 const BOARD_QUOTES = 200;
-const PENDING_REQUESTS = 200;
-/** Sales, and apart from them applications, read for one quote. */
-const QUOTE_LINKS = 10;
 const OLDER_PAGE = 50;
+/** What one page of older quotes may read while finding the quotes themselves. */
+const OLDER_PAGE_ROWS = 100;
+const OLDER_PAGE_BYTES = 4 * 1024 * 1024;
 
 const cardFields = {
   quoteId: v.id("quotes"),
   /** Absent when the stored reference is not this organisation's. */
   customerId: v.optional(v.id("customers")),
   customerName: v.union(v.string(), v.null()),
+  /** Null, with no count of further cars, for a person who may not see vehicles. */
   vehicle: v.union(v.string(), v.null()),
-  moreVehicles: v.number(),
+  moreVehicles: v.optional(v.number()),
   price: v.number(),
   financed: v.boolean(),
   mine: v.boolean(),
@@ -40,6 +41,7 @@ const openRow = v.object({
     v.literal("CUSTOMER_ANSWER"),
     v.literal("START_APPLICATION"),
     v.literal("MAKE_DEAL"),
+    v.literal("DIRECT_SALE"),
     v.literal("CONFIRM_DEPOSIT"),
     v.literal("CLOSE")
   ),
@@ -68,38 +70,92 @@ function quotesOf(ctx: QueryCtx, orgId: Id<"organizations">, createdBy?: Id<"use
   return source.order("desc");
 }
 
+/**
+ * Rows up to and with the first one that settles the question, or all of them. Undefined when the
+ * read budget ended first, so that a half-read history is never classified.
+ */
+async function readUntil<Row>(ctx: QueryCtx, source: AsyncIterable<Row>, settles: (row: Row) => boolean) {
+  const iterator = source[Symbol.asyncIterator]();
+  const rows: Row[] = [];
+  try {
+    while (await hasReadHeadroom(ctx)) {
+      const next = await iterator.next();
+      if (next.done) return rows;
+      rows.push(next.value);
+      if (settles(next.value)) return rows;
+    }
+    return undefined;
+  } finally {
+    await iterator.return?.();
+  }
+}
+
+/** The sales and applications that decide whether a quote ended. Undefined when they could not be read. */
 async function linksOf(ctx: QueryCtx, quote: Doc<"quotes">) {
-  const applications = await readBoundedStream(
+  if (quote.supersededAt !== undefined) return { applications: [], sales: [] };
+  const own = (row: { orgId: Id<"organizations"> }) => row.orgId === quote.orgId;
+  const rows = await readUntil(
+    ctx,
+    ctx.db.query("sales").withIndex("by_quote", (q) => q.eq("quoteId", quote._id)),
+    (sale) => own(sale) && isLiveSale(sale)
+  );
+  if (!rows) return undefined;
+  const sales = rows.filter(own);
+  if (sales.some(isLiveSale)) return { applications: [], sales };
+  const applications = await readUntil(
     ctx,
     ctx.db
       .query("financeApplications")
       .withIndex("by_org_quote", (q) => q.eq("orgId", quote.orgId).eq("quoteId", quote._id))
       .order("desc"),
-    QUOTE_LINKS
+    (application) => !isDeadApplication(application)
   );
-  const sales = await readBoundedStream(
-    ctx,
-    ctx.db.query("sales").withIndex("by_quote", (q) => q.eq("quoteId", quote._id)),
-    QUOTE_LINKS
-  );
-  const complete = [applications, sales].every((read) => !read.outOfHeadroom && read.docs.length <= QUOTE_LINKS);
-  return { applications: applications.docs, sales: sales.docs.filter((sale) => sale.orgId === quote.orgId), complete };
+  return applications && { applications, sales };
 }
 
-/** The parts of a row both lists share. `read` is false when there was no room left to look up names. */
-async function card(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">) {
+/** When the quote's waiting deposit request was made. Undefined when it could not be read. */
+async function depositRequestOf(ctx: QueryCtx, quote: Doc<"quotes">) {
+  const own = (row: Doc<"depositRequests">) => row.orgId === quote.orgId;
+  const rows = await readUntil(
+    ctx,
+    ctx.db
+      .query("depositRequests")
+      .withIndex("by_quote_status", (q) => q.eq("quoteId", quote._id).eq("status", "PENDING"))
+      .order("desc"),
+    own
+  );
+  return rows && { depositRequestedAt: rows.find(own)?.requestedAt };
+}
+
+/** Whether every car of the quote can still be offered. Undefined when one could not be read. */
+async function carsLiveOf(ctx: QueryCtx, quote: Doc<"quotes">) {
+  const ids = new Set([quote.vehicleId, ...(quote.vehicleItems ?? []).map((item) => item.vehicleId)]);
+  for (const id of ids) {
+    if (!(await hasReadHeadroom(ctx))) return undefined;
+    const car = sameOrgOrNull(await ctx.db.get(id), quote.orgId);
+    if (!car || car.isDeleted === true) return false;
+  }
+  return true;
+}
+
+/**
+ * The parts of a row both lists share. The car is read only for a person who may see vehicles.
+ * `read` is false when there was no room left to look up names.
+ */
+async function card(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">, showCar: boolean) {
   const customer = (await hasReadHeadroom(ctx))
     ? sameOrgOrNull(await ctx.db.get(quote.customerId), quote.orgId)
     : undefined;
-  const vehicle = (await hasReadHeadroom(ctx))
-    ? sameOrgOrNull(await ctx.db.get(quote.vehicleId), quote.orgId)
-    : undefined;
+  let vehicle: Doc<"vehicles"> | null | undefined = null;
+  if (showCar) {
+    vehicle = (await hasReadHeadroom(ctx)) ? sameOrgOrNull(await ctx.db.get(quote.vehicleId), quote.orgId) : undefined;
+  }
   const fields = {
     quoteId: quote._id,
     ...(customer && { customerId: customer._id }),
     customerName: customer ? `${customer.firstName} ${customer.lastName}` : null,
     vehicle: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : null,
-    moreVehicles: Math.max((quote.vehicleItems?.length ?? 1) - 1, 0),
+    ...(showCar && { moreVehicles: Math.max((quote.vehicleItems?.length ?? 1) - 1, 0) }),
     price: quote.vehiclePrice,
     financed: !isCashQuote(quote),
     mine: quote.createdBy === userId,
@@ -108,17 +164,27 @@ async function card(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">) {
   return { fields, read: customer !== undefined && vehicle !== undefined };
 }
 
-async function pendingDepositRequests(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const source = ctx.db
-    .query("depositRequests")
-    .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", "PENDING"))
-    .order("desc");
-  const read = await readBoundedStream(ctx, source, PENDING_REQUESTS);
-  const askedAt = new Map(read.docs.map((request) => [request.quoteId, request.requestedAt]));
-  return { askedAt, complete: !read.outOfHeadroom && read.docs.length <= PENDING_REQUESTS };
+const BOARD_PERMISSIONS = [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_CUSTOMERS];
+
+async function viewer(ctx: QueryCtx, orgId: Id<"organizations">) {
+  const { user, role } = await requireTenantAuth(ctx, orgId, BOARD_PERMISSIONS);
+  return { user, showCar: isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES) };
 }
 
-const BOARD_PERMISSIONS = [PERMISSIONS.VIEW_SALES, PERMISSIONS.VIEW_CUSTOMERS];
+/** The quote's row when it is open, null when it has ended, undefined when it could not be read. */
+async function openRowOf(ctx: QueryCtx, quote: Doc<"quotes">, userId: Id<"users">, showCar: boolean) {
+  const links = await linksOf(ctx, quote);
+  if (!links) return undefined;
+  if (quoteState(quote, links).state !== "OPEN") return null;
+  const request = await depositRequestOf(ctx, quote);
+  const carsLive = await carsLiveOf(ctx, quote);
+  if (!request || carsLive === undefined) return undefined;
+  const state = quoteState(quote, { ...links, ...request, carsLive });
+  if (state.state !== "OPEN") return null;
+  const { fields, read } = await card(ctx, quote, userId, showCar);
+  const { state: _open, ...step } = state;
+  return { row: { ...fields, ...step }, read };
+}
 
 /** The open quotes among the newest, each with its next step. */
 export const open = query({
@@ -131,27 +197,20 @@ export const open = query({
   }),
   handler: async (ctx, args) => {
     try {
-      const { user } = await requireTenantAuth(ctx, args.orgId, BOARD_PERMISSIONS);
+      const { user, showCar } = await viewer(ctx, args.orgId);
       const currency = await getOrgCurrency(ctx, args.orgId);
-      const requests = await pendingDepositRequests(ctx, args.orgId);
       const read = await readBoundedStream(ctx, quotesOf(ctx, args.orgId, args.mine ? user._id : undefined), BOARD_QUOTES);
-      let complete = requests.complete && !read.outOfHeadroom && read.docs.length <= BOARD_QUOTES;
+      let complete = !read.outOfHeadroom && read.docs.length <= BOARD_QUOTES;
 
       const rows: Infer<typeof openRow>[] = [];
       // One quote at a time: the read budget is one for the whole call.
       for (const quote of read.docs.slice(0, BOARD_QUOTES)) {
-        const links = await linksOf(ctx, quote);
-        // A quote whose deal could not be read is left out rather than shown as open.
-        if (!links.complete) {
-          complete = false;
-          continue;
-        }
-        const state = quoteState(quote, { ...links, depositRequestedAt: requests.askedAt.get(quote._id) });
-        if (state.state !== "OPEN") continue;
-        const { fields, read: named } = await card(ctx, quote, user._id);
-        complete &&= named;
-        const { state: _open, ...step } = state;
-        rows.push({ ...fields, ...step });
+        const open = await openRowOf(ctx, quote, user._id, showCar);
+        // A quote that could not be read is left out rather than shown with a guessed step.
+        if (open === undefined) complete = false;
+        if (!open) continue;
+        complete &&= open.read;
+        rows.push(open.row);
       }
       const ours = rows.filter((row) => row.waitingOn === "US").length;
       return { currency, rows, counts: { open: rows.length, ours }, complete };
@@ -161,41 +220,49 @@ export const open = query({
   },
 });
 
-/** Every quote that has ended, newest first, a page at a time. A page holds fewer when some are still open. */
+/**
+ * Every quote that has ended, newest first, a page at a time. A page holds fewer when some are still
+ * open. From the caller only the cursor and the page size are used.
+ *
+ * When the read budget ends before a quote of the page is classified, the answer holds the rows
+ * classified so far, `complete: false`, `isDone: false` and the caller's own cursor: ask again from it
+ * with a smaller page and replace these rows. `usePaginatedQuery` cannot do that, so the screen pages
+ * with `useQuery`.
+ */
 export const older = query({
   args: { orgId: v.id("organizations"), mine: v.optional(v.boolean()), paginationOpts: paginationOptsValidator },
   returns: v.object({
     currency: v.string(),
     page: v.array(olderRow),
     isDone: v.boolean(),
-    continueCursor: v.string(),
+    continueCursor: v.union(v.string(), v.null()),
     complete: v.boolean(),
   }),
   handler: async (ctx, args) => {
     try {
-      const { user } = await requireTenantAuth(ctx, args.orgId, BOARD_PERMISSIONS);
+      const { user, showCar } = await viewer(ctx, args.orgId);
       const currency = await getOrgCurrency(ctx, args.orgId);
-      const numItems = Math.min(args.paginationOpts.numItems, OLDER_PAGE);
+      const { cursor, numItems } = args.paginationOpts;
       const result = await quotesOf(ctx, args.orgId, args.mine ? user._id : undefined).paginate({
-        ...args.paginationOpts,
-        numItems,
+        cursor,
+        numItems: Math.max(1, Math.min(Math.floor(numItems) || 1, OLDER_PAGE)),
+        maximumRowsRead: OLDER_PAGE_ROWS,
+        maximumBytesRead: OLDER_PAGE_BYTES,
       });
-      let complete = true;
       const page: Infer<typeof olderRow>[] = [];
       for (const quote of result.page) {
         const links = await linksOf(ctx, quote);
-        if (!links.complete) {
-          complete = false;
-          continue;
+        const state: QuoteState | undefined = links && quoteState(quote, links);
+        if (state && state.state !== "ENDED") continue;
+        const described = state && (await card(ctx, quote, user._id, showCar));
+        // Ending the page here, with the same cursor, is what keeps this quote from being skipped.
+        if (!state || !described?.read) {
+          return { currency, page, isDone: false, continueCursor: cursor, complete: false };
         }
-        const state: QuoteState = quoteState(quote, links);
-        if (state.state !== "ENDED") continue;
-        const { fields, read: named } = await card(ctx, quote, user._id);
-        complete &&= named;
         const { state: _ended, ...ending } = state;
-        page.push({ ...fields, ...ending });
+        page.push({ ...described.fields, ...ending });
       }
-      return { currency, page, isDone: result.isDone, continueCursor: result.continueCursor, complete };
+      return { currency, page, isDone: result.isDone, continueCursor: result.continueCursor, complete: true };
     } catch (error) {
       failGenerically("quoteBoard.older", error);
     }
