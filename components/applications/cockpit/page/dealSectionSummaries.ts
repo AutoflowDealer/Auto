@@ -4,7 +4,7 @@ import type { FinancialSummaryData } from "../DealFinancialOverview";
 import { isFinishedStageState, type DealCockpitData } from "../DealStagePresentation";
 import { gapsInWords, unrecordedCosts } from "./dealCostGaps";
 import { isPaperMissing } from "./dealMissingItems";
-import type { DealProfitView } from "./dealPageMoney";
+import { profitStanding, type DealProfitView } from "./dealPageMoney";
 import { isAwaitingApproval } from "./dealPageJourney";
 import { counted, fill, isolated, type T } from "./dealPageText";
 
@@ -49,9 +49,20 @@ export function saleCostsSummary(
   return { text: fill(t, "DealPageCostsSoFar", { amount: money(expenses.actualTotalMinor) }) };
 }
 
-export function profitSummary(profit: DealProfitView, money: (minor: number) => string, t: T): SectionSummary {
+/** Only a profit the books hold on a finished deal is what is left "after everything". Any other says what it is. */
+export function profitSummary(
+  profit: DealProfitView,
+  finished: boolean,
+  money: (minor: number) => string,
+  t: T,
+): SectionSummary {
   if (typeof profit === "string" || !profit.available) return { text: t("DealPageMoneySummary") };
-  return { text: fill(t, "DealPageAfterEverything", { amount: money(profit.amountMinor) }) };
+  const standing = profitStanding(profit, finished);
+  if (standing === "DealPageProfitFinal") {
+    return { text: fill(t, "DealPageAfterEverything", { amount: money(profit.amountMinor) }) };
+  }
+  const key = profit.amountMinor < 0 ? "DealPageFinishedLossStanding" : "DealPageFinishedProfitStanding";
+  return { text: fill(t, key, { amount: money(Math.abs(profit.amountMinor)), standing: t(standing) }) };
 }
 
 export function financeSummary(

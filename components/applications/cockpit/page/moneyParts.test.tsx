@@ -215,10 +215,20 @@ describe("the line beside each closed section", () => {
     expect(saleCostsSummary(expenses(0), inJod, en, "en")).toEqual({ text: "No costs yet" });
   });
 
-  test("profit: the figure, or no word about it", () => {
-    expect(profitSummary(profitOf(), inJod, en).text).toBe("1,350 د.أ after everything");
+  test.each([
+    ["a profit the books hold on a finished deal", postedProfit(1_350_000), true, "1,350 د.أ after everything"],
+    ["a loss the books hold, still with its sign", postedProfit(-200_000), true, "-200 د.أ after everything"],
+    ["a posted figure on a deal not finished", postedProfit(1_350_000), false, "Profit: 1,350 د.أ (Estimate until collected)"],
+    ["an estimate", profitOf(), true, "Profit: 1,350 د.أ (Estimate until collected)"],
+    ["an estimated loss", profitOf({ amountMinor: -200_000 }), false, "Loss: 200 د.أ (Estimate until collected)"],
+    ["an unpostable profit", profitOf({ classification: "ACTUAL_UNPOSTABLE" }), true, "Profit: 1,350 د.أ (Actual — not posted to the books)"],
+  ])("profit says what it stands on: %s", (_name, profit, finished, text) => {
+    expect(profitSummary(profit, finished, inJod, en).text).toBe(text);
+  });
+
+  test("profit: no word about a figure that is not shown", () => {
     for (const hidden of ["WITHHELD", "LOADING", NO_COST_ACCESS] as const) {
-      expect(profitSummary(hidden, inJod, en).text).toBe("Who paid, who owes, and why");
+      expect(profitSummary(hidden, true, inJod, en).text).toBe("Who paid, who owes, and why");
     }
   });
 

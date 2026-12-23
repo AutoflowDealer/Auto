@@ -190,9 +190,33 @@ describe("the customer's documents", () => {
     expect(screen.queryByRole("button", { name: "Record handover" })).toBeNull();
   });
 
-  test("with no answer, the page's own step is shown", () => {
+  test.each([
+    ["en", "Checking", "The customer’s documents are not complete"],
+    ["ar", "عم نتأكد", "أوراق العميل لسا ناقصة"],
+  ] as const)("while the server's answer is on its way there is nothing to press (%s)", (language, turn, words) => {
+    const action = step("CompleteDocumentsAction", { secondary: { actionKey: "RecordCreditDecisionAction", onStart: vi.fn() } });
+    renderNowPanel({ ...atPapers(), decision: { state: "LOADING" }, action, language });
+    expect(panel().textContent).toContain(turn);
+    expect(title()).toBe(words);
+    expect(buttons()).toEqual([]);
+  });
+
+  test.each([
+    ["en", "We could not check", "We could not check the customer’s documents", "Check again"],
+    ["ar", "ما قدرنا نتأكد", "ما قدرنا نفحص أوراق العميل", "افحص مرة ثانية"],
+  ] as const)("a read that failed offers to check again, not the step (%s)", (language, turn, words, label) => {
+    const checkAgain = vi.fn();
+    renderNowPanel({ ...atPapers(), decision: { state: "FAILED" }, action: step("CompleteDocumentsAction"), checkAgain, language });
+    expect(panel().textContent).toContain(turn);
+    expect(title()).toBe(words);
+    expect(buttons()).toEqual([label]);
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(checkAgain).toHaveBeenCalledOnce();
+  });
+
+  test("on a deal the server does not answer for, the page's own step is shown", () => {
     renderNowPanel({
-      ...atPapers(), decision: { state: "FAILED" }, language: "en",
+      ...atPapers(), decision: { state: "ANSWERED", decision: null }, language: "en",
       action: step("CompleteDocumentsAction", { onStart: undefined, unavailableReasonKey: "DocumentsNeedUploader" }),
     });
     expect(panel().textContent).toContain("Sales’ turn");

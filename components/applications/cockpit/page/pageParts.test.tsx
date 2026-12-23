@@ -1,7 +1,7 @@
 /** SCRUM-1206: the deal page's frame, head, steps, sections and Options menu, each by its role and its words. */
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import type { UnwindStatusView } from "../UnwindDealDialog";
 import { Amount, Row } from "../SectionRows";
@@ -167,6 +167,71 @@ describe("the Options menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy deal number" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Could not copy it. The deal number is 101"));
     vi.unstubAllGlobals();
+  });
+
+  describe("the copy message's timer", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    const clipboard = (writeText: () => Promise<void>) =>
+      vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const copy = async () => {
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy deal number" }));
+      await wait(0);
+    };
+    /** StrictMode runs every effect twice, as the app does in development. */
+    function openStrictMenu() {
+      render(
+        <DealOptionsMenu
+          number="101" corrections={[]} forwardCorrection={undefined} chequeReturn={undefined} cancel={undefined}
+          cashCancel={undefined} cancelHint={undefined} unwind={undefined} t={en}
+        />,
+        { reactStrictMode: true },
+      );
+      vi.useFakeTimers();
+      reopen();
+    }
+    /** Lets the menu's own zero-length timers run out, far short of the message's four seconds. */
+    const leave = async () => {
+      cleanup();
+      await wait(10);
+    };
+    const reopen = () => fireEvent.keyDown(screen.getByRole("button", { name: "Options" }), { key: "Enter" });
+    const said = () => screen.getByRole("status").textContent;
+
+    test("a second copy keeps its message for its own four seconds", async () => {
+      clipboard(() => Promise.resolve());
+      openStrictMenu();
+      await copy();
+      await wait(3000);
+      reopen();
+      await copy();
+      await wait(3999);
+      expect(said()).toBe("Deal number copied");
+      await wait(1);
+      expect(said()).toBe("");
+    });
+
+    test("leaving the page leaves no timer behind", async () => {
+      clipboard(() => Promise.resolve());
+      openStrictMenu();
+      await copy();
+      await leave();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test("a copy that settles after the page is left starts no timer", async () => {
+      let settle = () => {};
+      clipboard(() => new Promise<void>((resolve) => { settle = resolve; }));
+      openStrictMenu();
+      await copy();
+      await leave();
+      settle();
+      await wait(10);
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 
   test("corrections come first, calling the deal off last, and each opens its own", () => {

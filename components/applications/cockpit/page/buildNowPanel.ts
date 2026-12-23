@@ -144,7 +144,11 @@ const checkDidNotFinish = ({ checkAgain, t }: NowPanelInput, title: string): Mai
   main: { label: t("DealPageCheckAgain"), onPress: checkAgain },
 });
 
-/** The customer's documents, when the server's answer is about them. Nothing without one: the page then shows its own step. */
+/**
+ * The customer's documents, when the server's answer is about them. The button that does that step comes from the
+ * server's `DO` only, so while the deal waits for its documents and the answer is loading or failed, it is not offered.
+ * Nothing on a deal the server does not answer for, or at the handover without an answer: the other step shows.
+ */
 function papersStep(input: NowPanelInput): Main | null {
   const { papers, action, open, t } = input;
   switch (papers.kind) {
@@ -166,6 +170,11 @@ function papersStep(input: NowPanelInput): Main | null {
     case "UNKNOWN":
       return checkDidNotFinish(input, "DealPagePapersUnknownTitle");
     case "UNCHECKED":
+      // At the handover, `handoverStep` speaks for a missing answer.
+      if (input.live?.key !== "DELIVERY_ACTIONS") return null;
+      return papers.because === "LOADING"
+        ? { turn: t("DealPageTurnChecking"), title: t("DealPageAt_DELIVERY_ACTIONS"), why: [] }
+        : checkDidNotFinish(input, "DealPagePapersUnknownTitle");
     case "NOT_COVERED":
       return null;
   }

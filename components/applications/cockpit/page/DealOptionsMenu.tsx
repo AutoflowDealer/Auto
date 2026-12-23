@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,15 +34,30 @@ export function DealOptionsMenu({
 > &
   Readonly<{ number: string | null; corrections: readonly Correction[]; t: T }>) {
   const [said, setSaid] = useState("");
+  const messageTimer = useRef<number | undefined>(undefined);
+  const onPage = useRef(false);
+  useEffect(() => {
+    // Set here, not in useRef: StrictMode runs the cleanup once and then this again.
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+      window.clearTimeout(messageTimer.current);
+    };
+  }, []);
   const copyNumber = async (number: string) => {
+    let message: string;
     try {
       await navigator.clipboard.writeText(number);
-      setSaid(t("DealPageNumberCopied"));
+      message = t("DealPageNumberCopied");
     } catch (error) {
       console.error(error);
-      setSaid(fill(t, "DealPageNumberNotCopied", { number }));
+      message = fill(t, "DealPageNumberNotCopied", { number });
     }
-    window.setTimeout(() => setSaid(""), 4000);
+    // The clipboard may answer after the page is left.
+    if (!onPage.current) return;
+    setSaid(message);
+    window.clearTimeout(messageTimer.current);
+    messageTimer.current = window.setTimeout(() => setSaid(""), 4000);
   };
   // A set-off moved no cash, so it is never "returned" (SCRUM-1068 D1).
   const mayReturnForward = forwardCorrection !== undefined && !forwardCorrection.setOff;
