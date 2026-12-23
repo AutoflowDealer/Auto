@@ -22,8 +22,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function setup() {
-  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+async function setup(options: { transactionLimits?: boolean } = {}) {
+  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"), options);
   async function org(name: string) {
     return t.run(async (ctx) => {
       const orgId = await ctx.db.insert("organizations", { name, createdAt: 0 });
@@ -67,10 +67,16 @@ async function setup() {
 
 type World = Awaited<ReturnType<typeof setup>>;
 
-const statusRequest = (w: World, vehicleId: Id<"vehicles">, requestedBy: Id<"users">, orgId = w.orgId) =>
+const statusRequest = (
+  w: World,
+  vehicleId: Id<"vehicles">,
+  requestedBy: Id<"users">,
+  orgId = w.orgId,
+  requestedStatus: "IN_REPAIR" | "IN_INSPECTION" | "RESERVED" = "IN_REPAIR",
+) =>
   w.t.run((ctx) =>
     ctx.db.insert("vehicleStatusRequests", {
-      orgId, vehicleId, requestedBy, requestedStatus: "IN_REPAIR", status: "PENDING", createdAt: NOW - DAY_MS,
+      orgId, vehicleId, requestedBy, requestedStatus, status: "PENDING", createdAt: NOW - DAY_MS,
     }),
   );
 
@@ -166,6 +172,113 @@ describe("vehicleStock.rows", () => {
     expect(cars[0].waiting[0]).toMatchObject({ requestedByName: null });
   });
 
+  test("names no requester whose membership is being removed", async () => {
+    const w = await setup();
+    const leaving = await w.member(w.orgId, "leaving", "Leaving", VIEWER);
+    await w.t.run(async (ctx) => {
+      const membership = await ctx.db
+        .query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", w.orgId).eq("userId", leaving.userId))
+        .unique();
+      await ctx.db.patch(membership!._id, { offboardingStatus: "PENDING_EXTERNAL_REMOVAL" });
+    });
+    const id = await w.car(w.orgId);
+    await statusRequest(w, id, leaving.userId);
+    const { cars } = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].waiting[0]).toMatchObject({ requestedByName: null });
+  });
+
+  test("shows a viewer the list's one requested status and their own requests, no more", async () => {
+    const w = await setup();
+    const first = await w.member(w.orgId, "first", "First", VIEWER);
+    const second = await w.member(w.orgId, "second", "Second", VIEWER);
+    const id = await w.car(w.orgId);
+    await statusRequest(w, id, w.seller.userId, w.orgId, "RESERVED");
+    await statusRequest(w, id, first.userId, w.orgId, "IN_REPAIR");
+    await statusRequest(w, id, second.userId, w.orgId, "IN_INSPECTION");
+    const { cars } = await w.seller.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].waiting).toEqual([
+      { kind: "STATUS", mine: true, requestedStatus: "RESERVED", requestedAt: NOW - DAY_MS, requestedByName: "Seller" },
+      { kind: "STATUS", mine: false, requestedStatus: "IN_INSPECTION" },
+    ]);
+    const list = await w.seller.as.query(api.vehicles.list, {
+      orgId: w.orgId, paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(list.page[0].pendingStatusRequest).toBe("IN_INSPECTION");
+  });
+
+  test("says unknown when the price no longer matches the last recorded change", async () => {
+    const w = await setup();
+    const id = await w.car(w.orgId, { sellingPrice: 80 });
+    await w.t.run((ctx) =>
+      ctx.db.insert("vehiclePriceHistory", {
+        orgId: w.orgId, vehicleId: id, oldPrice: 110, newPrice: 90, changedAt: 1, changedBy: w.boss.userId,
+      }),
+    );
+    const { cars } = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].lastPriceChange).toBe("UNKNOWN");
+  });
+
+  test("gives an owned car a stock age whatever a sourcing hold left on it", async () => {
+    const w = await setup();
+    const ids = [
+      await w.car(w.orgId, { sourceType: "STOCK", status: "SOURCING" }),
+      await w.car(w.orgId, { sourceType: "STOCK", status: "RESERVED", preHoldStatus: "SOURCING" }),
+    ];
+    const { cars } = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: ids });
+    expect(cars.map((c) => c.stock?.days)).toEqual([0, 0]);
+    expect(await w.boss.as.query(api.vehicleStock.counts, { orgId: w.orgId })).toMatchObject({ inStock: 2 });
+  });
+
+  test("counts days in the dealership's own time zone across a 23-hour day", async () => {
+    const w = await setup();
+    vi.setSystemTime(Date.parse("2026-03-09T04:30:00Z")); // 00:30 on 9 March in New York
+    await w.t.run((ctx) =>
+      ctx.db.insert("orgSettings", {
+        orgId: w.orgId, currency: "USD", currencySymbol: "$", enabledPaymentTypes: ["CASH"],
+        timezone: "America/New_York",
+      }),
+    );
+    // 23:30 on 7 March there; the clocks moved forward on the 8th.
+    const id = await w.car(w.orgId, { createdAt: Date.parse("2026-03-08T04:30:00Z") });
+    const { cars } = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].stock?.days).toBe(2);
+  });
+
+  test("shows the system owner who asked", async () => {
+    const w = await setup();
+    const owner = await w.member(w.orgId, "owner", "Owner", []);
+    await w.t.run(async (ctx) => {
+      const membership = await ctx.db
+        .query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", w.orgId).eq("userId", owner.userId))
+        .unique();
+      await ctx.db.patch(membership!.roleId, { isSystemOwnerRole: true });
+    });
+    const id = await w.car(w.orgId);
+    await statusRequest(w, id, w.seller.userId);
+    const { cars } = await owner.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].waiting[0]).toMatchObject({ mine: false, requestedByName: "Seller" });
+  });
+
+  test("ignores another organisation's request planted on this car", async () => {
+    const w = await setup();
+    const id = await w.car(w.orgId);
+    await statusRequest(w, id, w.seller.userId, await w.org("Elsewhere"));
+    const { cars } = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].waiting).toEqual([]);
+    expect(await w.boss.as.query(api.vehicleStock.counts, { orgId: w.orgId })).toMatchObject({ waitingCars: 0 });
+  });
+
+  test("hides another person's asked price and name from a viewer", async () => {
+    const w = await setup();
+    const other = await w.member(w.orgId, "other", "Other", VIEWER);
+    const id = await w.car(w.orgId);
+    await editRequest(w, id, other.userId);
+    const { cars } = await w.seller.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(cars[0].waiting).toEqual([{ kind: "EDIT", mine: false }]);
+  });
+
   test("omits another organisation's car and a deleted car", async () => {
     const w = await setup();
     const foreign = await w.car(await w.org("Elsewhere"));
@@ -196,14 +309,17 @@ describe("vehicleStock.counts", () => {
     await w.car(w.orgId, { status: "IN_REPAIR" });
     await w.car(w.orgId, { status: "IN_INSPECTION" });
     await w.car(w.orgId, { status: "SOLD", createdAt: longAgo });
-    await w.car(w.orgId, { sourceType: "SOURCED", status: "SOURCING", createdAt: longAgo });
+    const onOrder = await w.car(w.orgId, { sourceType: "SOURCED", status: "SOURCING", createdAt: longAgo });
+    // A deposit on a special-order car: reserved on the live list, not yet in stock.
+    await w.car(w.orgId, { sourceType: "SOURCED", status: "RESERVED", preHoldStatus: "SOURCING", createdAt: longAgo });
     await w.car(w.orgId, { createdAt: longAgo, isDeleted: true });
     await w.car(await w.org("Elsewhere"), { createdAt: longAgo });
+    await statusRequest(w, onOrder, w.seller.userId);
     await statusRequest(w, waiting, w.seller.userId);
     await editRequest(w, waiting, w.seller.userId);
     await editRequest(w, undefined, w.seller.userId);
 
-    const counts = { inStock: 4, reserved: 1, longInStock: 1, longInStockDays: 60, waitingCars: 1, complete: true, waitingComplete: true };
+    const counts = { inStock: 4, reserved: 2, longInStock: 1, longInStockDays: 60, waitingCars: 2, complete: true, waitingComplete: true };
     expect(await w.boss.as.query(api.vehicleStock.counts, { orgId: w.orgId })).toEqual({ ...counts, newCarRequests: 1 });
     // Creation requests are only listed to approvers today.
     expect(await w.seller.as.query(api.vehicleStock.counts, { orgId: w.orgId })).toEqual(counts);
@@ -226,10 +342,46 @@ describe("vehicleStock.counts", () => {
     expect(await w.boss.as.query(api.vehicleStock.counts, { orgId: w.orgId })).toMatchObject({
       inStock: STOCK_VEHICLES_CAP, reserved: 0, complete: false, waitingComplete: false,
     });
-    for (let i = 0; i <= PENDING_REQUESTS_CAP; i += 1) await statusRequest(w, last, w.seller.userId);
-    expect(await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [last] })).toMatchObject({
-      waitingComplete: false,
+    for (let i = 0; i < PENDING_REQUESTS_CAP; i += 1) await statusRequest(w, last, w.seller.userId);
+    // The newest one is past the cap when read oldest first; it is the one the live list shows.
+    await statusRequest(w, last, w.boss.userId, w.orgId, "IN_INSPECTION");
+    const viewer = await w.member(w.orgId, "viewer", "Viewer", VIEWER);
+    const capped = await viewer.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [last] });
+    expect(capped.waitingComplete).toBe(false);
+    expect(capped.cars[0].waiting).toEqual([{ kind: "STATUS", mine: false, requestedStatus: "IN_INSPECTION" }]);
+  });
+
+  // Convex allows one function 16 MiB of reads; these rows pass it well under the row caps.
+  const LARGE = "n".repeat(900 * 1024);
+
+  test("stops before the read limit on large cars and says which ids it did not reach", async () => {
+    const w = await setup({ transactionLimits: true });
+    const ids: Id<"vehicles">[] = [];
+    for (let i = 0; i < 20; i += 1) ids.push(await w.car(w.orgId, { notes: LARGE }));
+    const counts = await w.boss.as.query(api.vehicleStock.counts, { orgId: w.orgId });
+    expect(counts.complete).toBe(false);
+    expect(counts.waitingComplete).toBe(false);
+    const result = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: ids });
+    expect(result.notRead.length).toBeGreaterThan(0);
+    expect([...result.cars.map((c) => c.vehicleId), ...result.notRead]).toEqual(ids);
+  });
+
+  test("stops before the read limit on large waiting requests", async () => {
+    const w = await setup({ transactionLimits: true });
+    const id = await w.car(w.orgId);
+    for (let i = 0; i < 20; i += 1) {
+      await w.t.run((ctx) =>
+        ctx.db.insert("vehicleStatusRequests", {
+          orgId: w.orgId, vehicleId: id, requestedBy: w.seller.userId, requestedStatus: "IN_REPAIR",
+          status: "PENDING", createdAt: NOW, notes: LARGE,
+        }),
+      );
+    }
+    expect(await w.boss.as.query(api.vehicleStock.counts, { orgId: w.orgId })).toMatchObject({
+      complete: true, waitingComplete: false,
     });
+    const result = await w.boss.as.query(api.vehicleStock.rows, { orgId: w.orgId, vehicleIds: [id] });
+    expect(result).toMatchObject({ waitingComplete: false, notRead: [] });
   });
 });
 
