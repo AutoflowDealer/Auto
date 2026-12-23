@@ -136,6 +136,22 @@ describe("directMessages notifications", () => {
     expect(aliceNotifications.page).toHaveLength(0);
   });
 
+  test("a member of the conversation opens it, and typing and muting reach it", async () => {
+    const { conversationId, bobId, asAlice, asBob } = await setupDm();
+
+    await asBob.mutation(api.directMessages.setTyping, { conversationId, isTyping: true });
+    await asBob.mutation(api.directMessages.setMuted, { conversationId, isMuted: true });
+
+    const seenByAlice = await asAlice.query(api.directMessages.getConversation, { conversationId });
+    expect(seenByAlice?.members.map((m) => m?.name)).toEqual(["Alice", "Bob"]);
+    expect(seenByAlice?.typingUsers).toEqual([{ userId: bobId, name: "Bob" }]);
+    expect(seenByAlice?.isMuted).toBe(false);
+    expect((await asBob.query(api.directMessages.getConversation, { conversationId }))?.isMuted).toBe(true);
+
+    await asBob.mutation(api.directMessages.setTyping, { conversationId, isTyping: false });
+    expect((await asAlice.query(api.directMessages.getConversation, { conversationId }))?.typingUsers).toEqual([]);
+  });
+
   test("muting a conversation suppresses its message notifications", async () => {
     const { orgId, conversationId, asAlice, asBob } = await setupDm();
 
