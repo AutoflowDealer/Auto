@@ -18,6 +18,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { SECTION } from "./prSkillEvidence.mjs";
 import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
@@ -194,7 +195,9 @@ function runOf(start, context) {
 function runsIn({ session, agent, text }, { skillBodies, personalDirs, folder }) {
   const records = readRecords(text);
   const { calls, starts } = skillStarts(records);
-  if (folder && !calls.some((c) => JSON.stringify(c.block.input ?? {}).includes(folder))) return [];
+  // The folder as a whole path segment: "auto-x" is not "auto-x-2".
+  const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
+  if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
   const results = new Map(blocksOf(records, "user").filter((r) => r.block.type === "tool_result").map((r) => [r.block.tool_use_id, r]));
   const context = { records, calls, results, skillBodies, personalDirs };
   return starts.flatMap((start) => {
@@ -264,7 +267,15 @@ function repositorySkills(git, refs) {
 
 /** When the branch got its first own reflog entry: nothing done before that belongs to this change. */
 function branchStart(git, branch) {
-  const oldest = git("reflog", "show", "--date=unix", "--format=%gd", branch).split("\n").filter(Boolean).at(-1);
+  // A detached HEAD's reflog reaches back over other work, so it is not a branch.
+  if (branch === "HEAD") throw new Refusal("No branch is checked out: pass --branch <name>.", 2);
+  let entries = "";
+  try {
+    entries = git("reflog", "show", "--date=unix", "--format=%gd", branch);
+  } catch {
+    // git does not know the branch here; the check below says so
+  }
+  const oldest = entries.split("\n").filter(Boolean).at(-1);
   const seconds = Number(oldest?.match(/@\{(\d+)\}$/)?.[1]);
   if (!Number.isFinite(seconds)) throw new Refusal(`Branch ${branch} has no reflog here, so its start is unknown.`, 2);
   return seconds * 1000;
@@ -312,10 +323,9 @@ function withRecord(body, record) {
   const start = body.indexOf(RECORD_START);
   const end = body.indexOf(RECORD_END, start);
   if (start >= 0 && end >= 0) return body.slice(0, start) + record + body.slice(end + RECORD_END.length);
-  const heading = "## Skill evidence";
-  const at = body.indexOf(heading);
-  if (at < 0) return `${body.trimEnd()}\n\n${heading}\n\n${record}\n`;
-  return `${body.slice(0, at + heading.length)}\n\n${record}\n${body.slice(at + heading.length)}`;
+  const at = body.indexOf(SECTION);
+  if (at < 0) return `${body.trimEnd()}\n\n${SECTION}\n\n${record}\n`;
+  return `${body.slice(0, at + SECTION.length)}\n\n${record}\n${body.slice(at + SECTION.length)}`;
 }
 
 function verify(body, branch, io) {
@@ -324,7 +334,8 @@ function verify(body, branch, io) {
   const sessions = [...new Set(claimed.lines.map((l) => l.session))];
   const at = { branch, generatedAt: claimed.generatedAt };
   // Every claimed line has to be a real run; it does not have to be the run this worktree would pick.
-  const runs = qualifyingRuns(evidenceOf(sessions, at, io));
+  // A /simplify whose agents never answered is not evidence: it would let any report text pass.
+  const runs = qualifyingRuns(evidenceOf(sessions, at, io)).filter((r) => !r.unanswered);
   const key = (l) => Object.values(lineOf(l)).join(" | ");
   const real = new Map(runs.map((r) => [key(r), r]));
   const differences = claimed.lines.map(key).filter((k) => !real.has(k)).map((k) => `not in the transcripts: ${k}`);

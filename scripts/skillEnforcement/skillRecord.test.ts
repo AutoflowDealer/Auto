@@ -64,6 +64,11 @@ describe("buildRecord", () => {
     expect(names(run, { folder: "auto-x" })).toEqual([]);
     expect(names(join(touches("C:\\tmp\\auto-x\\a.mjs"), run), { folder: "auto-x" })).toEqual(["tdd"]);
   });
+  test("a worktree whose name only starts the same does not count", () => {
+    const run = skillRun("tdd", "c1");
+    expect(names(join(touches("C:\\tmp\\auto-x-2\\a.mjs"), run), { folder: "auto-x" })).toEqual([]);
+    expect(names(join(touches("/c/tmp/auto-x"), run), { folder: "auto-x" })).toEqual(["tdd"]);
+  });
   test("an unknown record shape fails and names the field", () => {
     const noTime = skillRun("tdd", "c1").replace(/"timestamp":"[^"]*",?/g, "");
     expect(() => build(noTime)).toThrow(/timestamp/);
@@ -213,6 +218,25 @@ describe("the command", () => {
     writeFileSync(body, "");
     run(["--write", body], io);
     expect(run(["--verify", "--body", body], { ...io, configDir: path.join(dir, "gone") })).toBe(2);
+  });
+  test("verify refuses report text for a /simplify whose agents never answered", () => {
+    const { io, body } = setup(session());
+    writeFileSync(body, "");
+    run(["--write", body], io);
+    const unanswered = join(touches("/work/topic-tree/a.mjs"), skillRun("tdd", "c1"), simplifyCall("s1", "2026-12-23T01:00:00.000Z"));
+    writeFileSync(path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-a9.jsonl"), unanswered);
+    expect(run(["--verify", "--body", body], io)).toBe(1);
+  });
+  test("a branch that is not here, or a detached HEAD, is not verified", () => {
+    const { io, body } = setup(session());
+    writeFileSync(body, "");
+    run(["--write", body], io);
+    const noBranch = (...args: string[]) => {
+      if (args[0] === "reflog") throw new Error("unknown revision");
+      return io.git(...args);
+    };
+    expect(run(["--verify", "--body", body], { ...io, git: noBranch })).toBe(2);
+    expect(run(["--verify", "--body", body, "--branch", "HEAD"], io)).toBe(2);
   });
   test("a report with a key stops the command", () => {
     const { io, out } = setup(join(simplifyCall("s1"), agentCall("a1", "m1", "token ghp_abcdefghijklmnopqrstuvwxyz012345")));
