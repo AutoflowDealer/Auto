@@ -198,6 +198,10 @@ jobs:
     # SCRUM-1149: slices hung for 3 hours or more under the 360-minute default; the
     # slowest measured healthy slice test step is 19.9 min.
     timeout-minutes: 25
+    # To read this run's lint and type-check results. Nothing is written.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -228,6 +232,14 @@ jobs:
       if: env.PLAN_MODE != 'docs-only'
       with:
         persist-credentials: false
+
+    # ADR 2026-12-23: a pull request whose lint or type-check already failed stops
+    # here. A merge group and a push to main always run every test.
+    - name: Stop if lint or type-check already failed
+      if: github.event_name == 'pull_request' && env.PLAN_MODE != 'docs-only'
+      run: node scripts/ci/stopAfterFailedCheck.mjs
+      env:
+        GH_TOKEN: ${{ github.token }}
 
     - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       if: env.PLAN_MODE != 'docs-only'

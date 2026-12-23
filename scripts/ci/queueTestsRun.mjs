@@ -18,14 +18,14 @@ const PAGE_SIZE = 100;
 const MAX_JOB_PAGES = 5;
 
 /** A run id from an answer, checked and converted before it may enter a request path. */
-function runIdFrom(answered) {
+export function runIdFrom(answered) {
   const id = Number(answered);
-  if (!Number.isSafeInteger(id) || id < 1) throw new Error("the merge-queue run id is not a positive integer");
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error("the run id is not a positive integer");
   return id;
 }
 
 /** The checked `owner/name` and commit as path parts, or null. */
-function pathParts(repo, sha) {
+export function pathParts(repo, sha) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "") || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? "")) return null;
   const segments = repo.split("/");
   if (segments.includes(".") || segments.includes("..")) return null;
@@ -54,7 +54,7 @@ const complete = (rows, total) => Number.isSafeInteger(total) && rows.length >= 
  * The run's jobs (`latest`: one per job; `all`: every attempt), or null when the
  * list does not end inside the page bound.
  */
-async function allJobs(repoPath, runId, filter, gh) {
+export async function allJobs(repoPath, runId, filter, gh) {
   const jobs = [];
   for (let page = 1; page <= MAX_JOB_PAGES; page += 1) {
     const listed = await gh([`repos/${repoPath}/actions/runs/${encodeURIComponent(runId)}/jobs?filter=${filter}&per_page=${PAGE_SIZE}&page=${page}`]);

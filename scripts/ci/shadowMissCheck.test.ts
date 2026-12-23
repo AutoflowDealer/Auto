@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { collectFailures, compareFailures, main, parseFailingTestFiles } from "./shadowMissCheck.mjs";
+import { STOP_STEP } from "./stopAfterFailedCheck.mjs";
 
 const ESC = String.fromCharCode(27);
 
@@ -56,7 +57,7 @@ describe("collectFailures", () => {
       attempt: "1",
       ...api([slice(1, "success"), slice(2, "failure"), { id: 99, name: "lint", conclusion: "failure" }, slice(3, "skipped")], { 2: " FAIL  convex/x.test.ts > t", 99: " FAIL  lint/never.test.ts > t" }),
     });
-    expect(result).toEqual({ sliceCount: 3, failedSlices: 1, failing: ["convex/x.test.ts"], unattributed: [] });
+    expect(result).toEqual({ sliceCount: 3, failedSlices: 1, stopped: 0, failing: ["convex/x.test.ts"], unattributed: [] });
   });
 
   test("a cancelled slice and a failed slice whose log names no test are unattributed, never invented", async () => {
@@ -155,6 +156,40 @@ describe("main", () => {
     const result = await run(selected, [slice(1, "failure")], { 1: "runner lost" });
     expect(result.code).toBe(0);
     expect(result.out).toContain("::warning title=Shadow check::unit-and-integration slice 1/12 (failure)");
+  });
+
+  // GitHub's schema makes a job's `steps` optional, so a stopped slice can arrive without its stop step.
+  test("a failed slice without readable results makes the comparison incomplete", async () => {
+    const result = await run(selected, [slice(1, "success"), slice(2, "failure")], { 2: "lint failed in this run, so this slice stops before its tests." });
+    expect(result.code).toBe(0);
+    expect(result.summary).toContain("**Incomplete comparison.** The results of 1 of 2 slices could not be read");
+    expect(result.out).toContain("::warning title=Shadow check::incomplete comparison");
+  });
+
+  test("a slice that passed the stop step and then failed its tests is read, and the comparison is complete", async () => {
+    const ran = { ...slice(1, "failure"), steps: [{ name: STOP_STEP, conclusion: "success" }] };
+    const result = await run(selected, [ran], { 1: " FAIL  convex/b.test.ts > t" });
+    expect(result.code).toBe(1);
+    expect(result.summary).toContain("**SELECTION MISS.**");
+    expect(result.summary).not.toContain("Incomplete comparison");
+  });
+
+  const stopped = (n: number) => ({ ...slice(n, "failure"), steps: [{ name: STOP_STEP, conclusion: "failure" }] });
+
+  test("slices that stopped before their tests are neither a miss nor a complete comparison", async () => {
+    const result = await run(selected, [stopped(1), stopped(2)], { 1: " FAIL  convex/b.test.ts > t" });
+    expect(result.code).toBe(0);
+    expect(result.summary).toContain("**Incomplete comparison.** 2 of 2 slices stopped before their tests");
+    expect(result.summary).not.toContain("SELECTION MISS");
+    expect(result.summary).not.toContain("Could not read failing files");
+    expect(result.out).toContain("::warning title=Shadow check::incomplete comparison");
+  });
+
+  test("a miss in a slice that did run is still reported beside stopped slices", async () => {
+    const result = await run(selected, [stopped(1), slice(2, "failure")], { 2: " FAIL  convex/b.test.ts > t" });
+    expect(result.code).toBe(1);
+    expect(result.summary).toContain("**Incomplete comparison.** 1 of 2 slices");
+    expect(result.summary).toContain("**SELECTION MISS.**");
   });
 
   test.each([
