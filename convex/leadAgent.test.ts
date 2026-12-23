@@ -370,6 +370,7 @@ describe("vehicle facts", () => {
     await runJobs(t);
     const [row] = await rows(t);
     expect(row.vehicleLabel).toBeUndefined();
+    expect(row.vehicleFacts).toBeUndefined();
     expect(row.replyText).not.toContain("SENTINELMAKE");
     expect(row.sentenceKeys).toEqual(["firstContact", "whichCar"]);
   });
@@ -385,6 +386,29 @@ describe("vehicle facts", () => {
     const [row] = await rows(t);
     expect(row.sentenceKeys).toContain("specs");
     expect(row.replyText?.includes("passed inspection")).toBe(passed);
+    expect(row.vehicleFacts?.inspectionPassed).toBe(passed);
+  });
+
+  const SEEDED_FACTS = { status: "AVAILABLE", mileage: 1200, color: "Black", transmission: "Automatic", inspectionPassed: false };
+
+  async function recordedFacts(t: AiTest, d: Dealership) {
+    stubNetwork(() => answer());
+    await send(t, d, "is it available?");
+    await runJobs(t);
+    return (await rows(t))[0].vehicleFacts;
+  }
+
+  test("a reply about a car keeps the facts it used after the car is sold", async () => {
+    const { t, d } = await ready({ vehicle: { vin: "LC0C14DA5S0000001" } });
+    const used = { vin: "LC0C14DA5S0000001", ...SEEDED_FACTS };
+    expect(await recordedFacts(t, d)).toStrictEqual(used);
+    await t.run((ctx) => ctx.db.patch(d.vehicleId, { status: "SOLD", mileage: 9000 }));
+    expect((await rows(t))[0].vehicleFacts).toStrictEqual(used);
+  });
+
+  test("a car without a VIN stores its facts without one", async () => {
+    const { t, d } = await ready();
+    expect(await recordedFacts(t, d)).toStrictEqual(SEEDED_FACTS);
   });
 
   const addNewerCar = (t: AiTest, d: Dealership) =>
@@ -590,6 +614,7 @@ describe("failures store the fixed reason only", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ status: "failed", failureReason: reason });
     expect(stored[0].replyText).toBeUndefined();
+    expect(stored[0].vehicleFacts).toBeUndefined();
     const everything = `${JSON.stringify(stored)}\n${consoleLines.join("\n")}`;
     expect(everything).not.toContain("SENTINEL");
     expect(everything).not.toContain(FAKE_KEY);

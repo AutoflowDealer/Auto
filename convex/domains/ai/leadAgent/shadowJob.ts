@@ -200,10 +200,11 @@ export async function recordLeadShadowReply(
     )
     .order("desc")
     .take(EARLIER_REPLY_LIMIT);
+  const facts = vehicle ? vehicleFacts(vehicle) : null;
   const decision = decideLeadReply({
     reading: outcome.reading,
     locale: outcome.locale,
-    vehicle: vehicle ? vehicleFacts(vehicle) : null,
+    vehicle: facts,
     dealership: { name: settings?.dealershipName ?? "", address: settings?.dealershipAddress ?? null, hours: null },
     // No opening hours are stored, so the reply uses the in-hours wording, which promises no time.
     withinHours: true,
@@ -212,6 +213,17 @@ export async function recordLeadShadowReply(
   await ctx.db.insert("leadAgentShadowReplies", {
     ...base,
     vehicleLabel: vehicle ? supplierVehicleLabel(vehicle) : undefined,
+    vehicleFacts:
+      vehicle && facts
+        ? {
+            vin: vehicle.vin,
+            status: facts.status,
+            mileage: facts.mileage,
+            color: facts.color,
+            transmission: facts.transmission,
+            inspectionPassed: facts.inspectionPassed,
+          }
+        : undefined,
     status: "recorded",
     locale: outcome.locale,
     intents: outcome.reading.intents,

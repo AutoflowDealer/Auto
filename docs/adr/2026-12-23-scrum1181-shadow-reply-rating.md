@@ -30,7 +30,7 @@ There are three verdicts:
 - `wrong_fact`: the reply states a wrong availability, specification or other fact. One of these blocks live sending.
 - `wrong_reply`: the facts are right, but the reply does not answer the message.
 
-Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text, with any handover, visit request, failure reason and verdict. The rater checks the facts against the vehicle record. To check a reply against the message, the rater opens the conversation through an impersonation session.
+Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text, with any handover, visit request, failure reason and verdict. A reply about a car also shows the facts it used, and the rater checks them against the real car. To check a reply against the message, the rater opens the conversation through an impersonation session.
 
 ## Alternatives
 
@@ -43,6 +43,8 @@ Each listed reply shows the time, platform, customer name, car label, what the m
 ## Consequences
 
 - Rating takes one more step when the message matters. If that proves too slow, the owner can rule on showing the message.
-- The car label is only the year, make and model at that moment. It cannot tell two similar cars apart, and a car sold after the reply makes a correct "available" look wrong. Before the rating week starts, the stored row must also record which car it was and the facts the reply used.
+- Each recorded reply about a car keeps the facts the decision used: status, mileage, colour, transmission and whether the inspection was passed, plus the car's VIN when it has one. The list returns them. So the rater judges the reply against the car as it was at that moment, even if it was sold or edited later. The facts are plain values, not a link to the vehicle, because the financial reset deletes vehicles.
+- The stored facts show what the agent saw, not whether the vehicle record was right. The rater still compares them with the real car.
+- Two similar cars without a VIN can be told apart only by their mileage and colour.
 - An empty `wrong_fact` list proves nothing by itself: the unrated list must be empty too.
 - The screen in `/admin` is a separate change. It can ship only after these functions are deployed.

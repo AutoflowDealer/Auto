@@ -130,8 +130,17 @@ describe("the list", () => {
   test("returns exactly the allowed fields, never the message, phone, external id, model or token counts", async () => {
     const c = await admin();
     await c.t.run((ctx) => ctx.db.patch(c.d.customerId, { phone: "+962790000000" }));
+    const vehicleFacts = {
+      vin: "LC0C14DA5S0000001",
+      status: "AVAILABLE",
+      mileage: 1200,
+      color: "Black",
+      transmission: "Automatic",
+      inspectionPassed: false,
+    };
     const replyId = await insertReply(c, {
       vehicleLabel: "2025 BYD Qin L",
+      vehicleFacts,
       visitRequest: { date: "2026-12-24", time: "10:00" },
     });
     await rate(c, replyId, "correct");
@@ -142,6 +151,7 @@ describe("the list", () => {
       platform: "instagram",
       customerName: "Cust Omer",
       vehicleLabel: "2025 BYD Qin L",
+      vehicleFacts,
       status: "recorded",
       locale: "en",
       intents: ["availability"],
