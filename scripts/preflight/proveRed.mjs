@@ -14,10 +14,10 @@ import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, setPriority, tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import ts from "typescript";
 import { resolveGit } from "../contractSkew/gitExecutable.mjs";
+import { isRunDirectly } from "../contractSkew/runDirectly.mjs";
 import { newCodeDiffArgs } from "./diffRanges.mjs";
 
 export const MAX_HUNKS = 20;
@@ -28,14 +28,13 @@ const CODE = /\.(?:ts|tsx|mjs|js|jsx)$/;
 const NOT_PRODUCTION = /\.test\.|\.d\.ts$|^(?:test-utils|e2e|playwright|apps|packages|docs)\/|(?:^|\/)(?:_generated|__tests__|__fixtures__)\//;
 export const isProductionCode = (file) => CODE.test(file) && !NOT_PRODUCTION.test(file);
 
-/** @param {string} diffText `git diff -U0` of one file @returns {Array<{ start: number, count: number, old: string[], added: string[] }>} */
+/** @param {string} diffText `git diff -U0` of one file @returns {Array<{ start: number, count: number, old: string[] }>} */
 export function hunksOf(diffText) {
   const hunks = [];
   for (const line of diffText.split("\n").map((l) => l.replace(/\r$/, ""))) {
     const header = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (header) hunks.push({ start: Number(header[1]), count: Number(header[2] ?? 1), old: [], added: [] });
+    if (header) hunks.push({ start: Number(header[1]), count: Number(header[2] ?? 1), old: [] });
     else if (hunks.length && line.startsWith("-")) hunks.at(-1).old.push(line.slice(1));
-    else if (hunks.length && line.startsWith("+")) hunks.at(-1).added.push(line.slice(1));
   }
   return hunks;
 }
@@ -54,9 +53,17 @@ function runtimeText(fileName, code) {
   return ts.transpileModule(code, { fileName, compilerOptions, transformers: { before: [dropStyling] } }).outputText;
 }
 
-/** False when putting the hunk back cannot change behaviour (types, comments, styling, layout of the text). */
-export const canChangeBehaviour = (fileName, current, hunk) =>
-  runtimeText(fileName, current.replaceAll("\r\n", "\n")) !==runtimeText(fileName, withoutHunk(current, hunk));
+const compiles = (fileName, code) =>
+  ts.transpileModule(code, { fileName, reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.ESNext } }).diagnostics?.length === 0;
+
+/**
+ * False when putting the hunk back cannot change behaviour (types, comments, styling, layout of the text). A result that
+ * does not compile is never "no change": TypeScript's error recovery can print the same output for it.
+ */
+export function canChangeBehaviour(fileName, current, hunk) {
+  const reverted = withoutHunk(current, hunk);
+  return !compiles(fileName, reverted) || runtimeText(fileName, current.replaceAll("\r\n", "\n")) !== runtimeText(fileName, reverted);
+}
 
 /** The file as it is, with one hunk put back. A hunk that only removed lines has count 0 and `start` is the line BEFORE the gap. */
 export function withoutHunk(current, hunk) {
@@ -110,14 +117,11 @@ export function runLimited(command, args, options, timeoutMs) {
 }
 
 async function runTests(root, tests, overlayPath, timeoutMs) {
-  const args = ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", ...tests.map((t) => `./${t}`)];
+  const args = ["node_modules/vitest/vitest.mjs", "run", "--root", root, "--config", "scripts/preflight/proveRed.vitest.config.mjs", "--maxWorkers=1", "--bail=1", ...tests.map((t) => `./${t}`)];
   const env = { ...process.env, PROVE_RED_OVERLAY: overlayPath ?? "" };
   const status = await runLimited(process.execPath, args, { cwd: root, env }, timeoutMs);
   return status === "timeout" ? status : status === 0;
 }
-
-const compiles = (fileName, code) =>
-  ts.transpileModule(code, { fileName, reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.Preserve, module: ts.ModuleKind.ESNext } }).diagnostics?.length === 0;
 
 /** @returns {Promise<string[]>} one line per hunk that no changed test proves, then a summary line */
 export async function prove({ root, base, git, run = runTests }) {
@@ -164,9 +168,10 @@ export async function prove({ root, base, git, run = runTests }) {
   return [...report, `checked ${Math.min(targets.length, MAX_HUNKS)} hunk(s), ${report.length} without proof${rest}`];
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isRunDirectly(import.meta.url)) {
   const { values } = parseArgs({ options: { base: { type: "string", default: "origin/main" } } });
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
+  delete process.env.GIT_DIFF_OPTS; // it would add context lines to `-U0` (see diffRanges.mjs)
   try {
     const gitPath = resolveGit();
     if (!gitPath) throw new Error("git was not found in its install locations; set CONTRACT_SKEW_GIT to its absolute path");

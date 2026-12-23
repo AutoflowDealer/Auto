@@ -272,8 +272,8 @@ function proveRedStep({ deps, root, cls, options, mergeBase, node }) {
   if (cls.testFiles.length === 0) return notApplicable(id, "no changed *.test.ts / *.test.tsx file");
   const args = ["scripts/preflight/proveRed.mjs", "--base", mergeBase];
   const r = execute(deps, { id, command: node, args, cwd: root });
-  if (!r.ok) return { id, status: "FAIL", detail: r.text, fix: [`node ${args.join(" ")}`] };
-  // stdout only: git writes warnings to stderr, and the combined tail would push the findings out.
+  // stdout first, pass or fail: git writes warnings to stderr, and the combined tail would push the findings or the reason out.
+  if (!r.ok) return { id, status: "FAIL", detail: r.stdout?.trim() || r.text, fix: [`node ${args.join(" ")}`] };
   const lines = (r.stdout ?? "").trim().split(/\r?\n/);
   return { id, status: "PASS", detail: lines.at(-1) ?? "", fix: [], warnings: lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l)) };
 }

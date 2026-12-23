@@ -232,7 +232,7 @@ describe("runPreflight", () => {
     const changed: Array<[string, string]> = [["M", "convex/deals.test.ts"]];
     const reported = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout, stderr } } }), "prove-red");
     expect(reported).toMatchObject({ status: "PASS", detail: "checked 1 hunk(s), 1 without proof", warnings: [stdout.split("\n")[0]] });
-    const failed = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 1, stdout: "not checked: x", stderr: "" } } }), "prove-red");
+    const failed = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 1, stdout: "not checked: x", stderr } } }), "prove-red");
     expect(failed).toMatchObject({ status: "FAIL", detail: "not checked: x" });
   });
 

@@ -48,11 +48,13 @@ describe("proveRed", () => {
     expect(["lib/a.ts", "scripts/b.mjs"].filter(isProductionCode)).toHaveLength(2);
     expect(["a.test.ts", "convex/_generated/api.js", "x.d.ts", "e2e/a.ts", "a.md"].filter(isProductionCode)).toEqual([]);
     const current = "// new\ntype T = { a: string; b: number };\nexport const A = () => <p className=\"new\">{limit}</p>;\n";
-    const changes = (line: number, old: string) => canChangeBehaviour("a.tsx", current, { start: line, count: 1, old: [old], added: [] });
+    const changes = (line: number, old: string) => canChangeBehaviour("a.tsx", current, { start: line, count: 1, old: [old] });
     expect(changes(1, "// old")).toBe(false);
     expect(changes(2, "type T = { a: string };")).toBe(false);
     expect(changes(3, "export const A = () => <p className=\"old\">{limit}</p>;")).toBe(false);
     expect(changes(3, "export const A = () => <p className=\"new\">{total}</p>;")).toBe(true);
+    // Error recovery prints `f(1);` for both, but the old line alone does not compile.
+    expect(canChangeBehaviour("a.ts", "const x = f(1);\n", { start: 1, count: 1, old: ["const x = f(1;"] })).toBe(true);
   });
 
   it("names only the hunk whose removal leaves the changed tests green", async () => {
