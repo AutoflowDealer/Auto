@@ -11,7 +11,7 @@ import { fromMinorUnits } from "./money";
 import { PERMISSIONS } from "./permissions";
 import { isCashBalanceApprovalDisabled } from "./saleDebtContainment";
 import { canReadVehicleCost, projectVehicleEditPayloadForRole } from "./vehicleCostVisibility";
-import { parseVehicleSourceType, vehicleRequestCost } from "./vehicleSourceShape";
+import { parseVehicleSourceType, vehicleRequestCost, vehicleUpdateCost } from "./vehicleSourceShape";
 
 const profit = tableKind<Doc<"profitApprovalRequests">>({
   kind: "PROFIT",
@@ -76,15 +76,21 @@ const vehicleEdit = tableKind<Doc<"vehicleEdits">>({
       const shown = projectVehicleEditPayloadForRole(row.payload, env.role);
       const kept = (["purchasePrice", "sourceCost", "minimumProfit"] as const)
         .some((field) => row.payload[field] !== undefined && shown[field] === undefined);
+      // The cost `vehicleEdits.resolve` would record for the ownership this request leads to.
+      let cost: ReturnType<typeof vehicleUpdateCost>;
+      if (row.type === "CREATE") {
+        cost = vehicleRequestCost(parseVehicleSourceType(row.payload.sourceType) === "SOURCED", row.payload);
+      } else if (vehicle) {
+        cost = vehicleUpdateCost(vehicle, row.payload);
+      }
       return {
         requestType: row.type,
         vehicleId: vehicle?._id,
         vehicleLabel: vehicleTitle(vehicle) ?? vehicleTitle(shown),
         amount: shown.sellingPrice,
         currency: shown.sellingPrice === undefined ? undefined : await env.currency(),
-        // The cost `vehicleEdits.resolve` would record for the ownership this request leads to.
-        purchaseCost: vehicleRequestCost(
-          parseVehicleSourceType(shown.sourceType ?? vehicle?.sourceType) === "SOURCED", shown),
+        approvalBlocked: cost === "REFUSED" ? true : undefined,
+        purchaseCost: cost === "REFUSED" || !canReadVehicleCost(env.role) ? undefined : cost,
         minimumProfit: shown.minimumProfit,
         reason: shown.notes,
         ...(kept ? { withheld: ["COST" as const] } : {}),

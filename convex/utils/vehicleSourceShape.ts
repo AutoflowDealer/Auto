@@ -107,6 +107,25 @@ export function normalizeSourcedCostUpdate<T extends VehicleSourceFields & { pur
 }
 
 /**
+ * What approving an edit would change the vehicle's cost to: undefined when it changes none, "REFUSED" when its two
+ * figures disagree. Same normalization as `vehicleEdits.resolve`, for screens that show the request beforehand.
+ */
+export function vehicleUpdateCost(
+  existing: VehicleSourceFields & { purchasePrice?: number },
+  input: VehicleSourceFields & { purchasePrice?: number },
+): number | "REFUSED" | undefined {
+  let applied: VehicleSourceFields & { purchasePrice?: number };
+  try {
+    applied = normalizeSourcedCostUpdate(existing, input);
+  } catch {
+    return "REFUSED"; // Its only throw is VEHICLE_SOURCED_COST_CONFLICT.
+  }
+  const isSourced = parseVehicleSourceType(input.sourceType ?? existing.sourceType) === "SOURCED";
+  if (!isSourced && applied.purchasePrice === existing.purchasePrice) return undefined;
+  return vehicleRequestCost(isSourced, applied);
+}
+
+/**
  * Canonical type of a submitted value, or null when it is blank or unrecognised.
  * Trim and case are forgiven (a spreadsheet cell says "sourced "); nothing else is.
  */

@@ -325,21 +325,55 @@ describe("only what the mutation would take", () => {
 /** The cost shown is the one `vehicleEdits.resolve` records: the supplier's for a consignment car. */
 describe("a vehicle request's cost", () => {
   const both = { purchasePrice: 9_000, sourceCost: 8_000 };
+  const consigned = { sourceType: "SOURCED", sourceCost: 9_500, purchasePrice: 9_500 } as const;
+  const owned = { sourceType: "STOCK", purchasePrice: 9_500 } as const;
+  const ask = (w: World, type: "CREATE" | "UPDATE", payload: Partial<Row<"vehicleEdits">["payload"]>) => w.put("vehicleEdits", {
+    orgId: w.orgId, ...(type === "UPDATE" ? { vehicleId: w.vehicleId } : {}), requestedBy: w.asker.userId, type, payload,
+    createdAt: 1_000, status: "PENDING",
+  } as Row<"vehicleEdits">);
+
   test.each([
-    ["a new consignment car", "CREATE", undefined, { sourceType: "SOURCED", ...both }, 8_000],
-    ["an edit of a consignment car", "UPDATE", "SOURCED", both, 8_000],
-    ["an edit that makes the car consignment", "UPDATE", "STOCK", { sourceType: "SOURCED", ...both }, 8_000],
-    ["an edit of an owned car", "UPDATE", "STOCK", both, 9_000],
-    ["a new owned car", "CREATE", undefined, { sourceType: "STOCK", ...both }, 9_000],
-  ] as const)("%s", async (_name, type, stored, payload, expected) => {
+    ["a new consignment car", { sourceType: "SOURCED", ...both }, 8_000],
+    ["a new owned car", { sourceType: "STOCK", ...both }, 9_000],
+  ] as const)("%s", async (_name, payload, expected) => {
     const w = await seed();
-    if (stored) await w.t.run((ctx) => ctx.db.patch(w.vehicleId, { sourceType: stored }));
-    await w.put("vehicleEdits", {
-      orgId: w.orgId, ...(type === "UPDATE" ? { vehicleId: w.vehicleId } : {}), requestedBy: w.asker.userId, type, payload,
-      createdAt: 1_000, status: "PENDING",
-    });
+    await ask(w, "CREATE", payload);
+    expect((await waiting(w, w.owner)).items[0].purchaseCost).toBe(expected);
+  });
+
+  test.each([
+    ["a consignment car's new supplier cost", consigned, { sourceCost: 8_000 }, 8_000],
+    ["the same cost in both fields", consigned, { sourceCost: 8_000, purchasePrice: 8_000 }, 8_000],
+    ["an owned car made consignment", owned, { sourceType: "SOURCED", sourceCost: 8_000 }, 8_000],
+    ["an owned car's new price", owned, { purchasePrice: 9_000 }, 9_000],
+    ["a consignment car's unchanged cost", consigned, { sourceType: "SOURCED", sourceCost: 9_500, notes: "n" }, undefined],
+    ["an owned car's unchanged price", owned, { purchasePrice: 9_500, notes: "n" }, undefined],
+  ] as const)("an edit: %s", async (_name, stored, payload, expected) => {
+    const w = await seed();
+    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, stored));
+    await ask(w, "UPDATE", payload);
     const [item] = (await waiting(w, w.owner)).items;
     expect(item.purchaseCost).toBe(expected);
+    expect(item).not.toHaveProperty("approvalBlocked");
+  });
+
+  test("an edit whose two costs disagree shows neither and cannot be approved", async () => {
+    const w = await seed();
+    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, consigned));
+    await ask(w, "UPDATE", both);
+    const [item] = (await waiting(w, w.owner)).items;
+    expect(item).toMatchObject({ approvalBlocked: true });
+    expect(item).not.toHaveProperty("purchaseCost");
+  });
+
+  test("a stored cost stays hidden from a role that may not see costs", async () => {
+    const w = await seed();
+    const editor = await w.actor("Editor", [P.EDIT_VEHICLES]);
+    await w.t.run((ctx) => ctx.db.patch(w.vehicleId, { ...owned, sourceCost: 7_000 }));
+    await ask(w, "UPDATE", { sourceType: "SOURCED" });
+    const [item] = (await waiting(w, editor)).items;
+    expect(item.kind).toBe("VEHICLE_EDIT");
+    expect(item).not.toHaveProperty("purchaseCost");
   });
 });
 
@@ -383,7 +417,7 @@ describe("one list, one count", () => {
     const accountant = await w.actor("Cashier", [P.CONFIRM_FINANCE_DISBURSEMENT]);
     for (let n = 1; n <= 101; n++) await add(w, "DEPOSIT", { at: n });
     const answer = await waiting(w, accountant);
-    expect(answer.items).toHaveLength(100);
+    expect(answer.items).toHaveLength(100); // guardrail-4-fixture: 101 rows seeded above, one past the share
     expect(answer.items[0].askedAt).toBe(1);
     expect(answer.cappedKinds).toEqual(["DEPOSIT"]);
     expect(await count(w, accountant)).toEqual({ count: 100, more: true, unread: false });
