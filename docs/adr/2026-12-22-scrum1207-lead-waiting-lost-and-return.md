@@ -14,10 +14,11 @@
    `customerMessages.waitingCount` and the list use the same function
    (`lib/leads/waitingForReply.ts`). `customerMessages.unansweredCount` keeps its
    earlier meaning (messages without their own reply) for the screen in use today.
-3. The list reads chats by customer: the 300 customers whose leads were most
-   recently worked, and the 50 newest messages of each platform for each. A lead
+3. The list reads chats by customer: the 200 customers whose leads were most
+   recently worked, and the 20 newest messages of each platform for each, so at
+   most 8,400 messages in one read. A lead
    whose customer has more says `capped: true`, and its counts are a lower bound.
-   Past 300 customers, past the open-lead cap, or when the messages read hold no
+   Past 200 customers, past the open-lead cap, or when the messages read hold no
    text but more exist, the answer says `complete: false`.
 4. A lost reason is one of four fixed values. A lead that is not lost carries no
    reason and no lost time. An older lost row has neither, and no date is

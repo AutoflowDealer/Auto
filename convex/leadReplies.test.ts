@@ -210,33 +210,33 @@ describe("leadReplies.waiting", () => {
     expect(result.complete).toBe(true);
   }, 60_000);
 
-  test("says a lead is capped past 50 messages of one platform", async () => {
+  test("says a lead is capped past 20 messages of one platform", async () => {
     const seeded = await setup();
-    for (let index = 0; index < 50; index++) await message(seeded, `m${index}`);
-    expect((await waiting(seeded)).leads[0]).toMatchObject({ unansweredCount: 50, capped: false });
+    for (let index = 0; index < 20; index++) await message(seeded, `m${index}`);
+    expect((await waiting(seeded)).leads[0]).toMatchObject({ unansweredCount: 20, capped: false });
 
     await message(seeded, "one more");
 
     const result = await waiting(seeded);
-    expect(result.leads[0]).toMatchObject({ unansweredCount: 50, capped: true });
+    expect(result.leads[0]).toMatchObject({ unansweredCount: 20, capped: true });
     expect(result.complete).toBe(true);
   });
 
   test("is incomplete when the capped messages hold no text", async () => {
     const seeded = await setup();
     await message(seeded, "old question");
-    for (let index = 0; index < 50; index++) await message(seeded, `photo${index}`, { text: "" });
+    for (let index = 0; index < 20; index++) await message(seeded, `photo${index}`, { text: "" });
 
     expect(await waiting(seeded)).toEqual({ leads: [], complete: false });
   });
 
-  test("reads 300 customers, the most recently worked first, and says when there are more", async () => {
+  test("reads 200 customers, the most recently worked first, and says when there are more", async () => {
     const seeded = await setup();
     const { t, orgId, leadId } = seeded;
     await message(seeded, "least recently worked");
     await t.run(async (ctx) => {
       await ctx.db.patch(leadId, { updatedAt: 1 });
-      for (let index = 0; index < 300; index++) {
+      for (let index = 0; index < 200; index++) {
         const customerId = await ctx.db.insert("customers", { orgId, firstName: "C", lastName: `${index}` });
         await ctx.db.insert("leads", { orgId, customerId, source: "x", stage: "NEW", updatedAt: 1000 + index });
         await ctx.db.insert("instagramEvents", {
@@ -248,7 +248,7 @@ describe("leadReplies.waiting", () => {
     const result = await waiting(seeded);
 
     expect(result.complete).toBe(false);
-    expect(result.leads).toHaveLength(300);
+    expect(result.leads).toHaveLength(200);
     expect(result.leads.map((row) => row.leadId)).not.toContain(leadId);
   }, 60_000);
 });

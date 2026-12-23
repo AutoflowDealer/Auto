@@ -6,10 +6,11 @@ import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { unansweredMessages } from "../lib/leads/waitingForReply";
 
+// Together at most 8,400 messages in one read, inside Convex's per-query limits.
 /** Customers whose chats are read, the most recently worked leads first. */
-const MAX_CUSTOMERS = 300;
+const MAX_CUSTOMERS = 200;
 /** Newest messages read from each platform for one customer. */
-const MAX_EVENTS_PER_CUSTOMER = 50;
+const MAX_EVENTS_PER_CUSTOMER = 20;
 
 async function customerChats(ctx: QueryCtx, orgId: Id<"organizations">, customerId: Id<"customers">) {
   const [instagram, facebook] = await Promise.all([
