@@ -232,6 +232,40 @@ describe("the customer's documents", () => {
     expect(buttons()).toEqual([]);
   });
 
+  // The car has left and the expected payment is registered, so the server's step is the close (convex/dealPageClose).
+  const closeHeld = (also: ("COMPLETE_PAPERS")[]): DealDecisionRead => ({
+    state: "ANSWERED",
+    decision: { mode: "ACTIVE", journey: [], blockers: [], also, now: { kind: "WAIT", action: "CLOSE", waitingOn: "CUSTOMER", since: null } },
+  });
+
+  test.each([
+    ["en", "Customer’s turn", "The sale cannot close yet", "The required documents are not complete.", "Complete documents"],
+    ["ar", "المطلوب هلأ من العميل", "البيع لسا ما بيتسكّر", "الأوراق المطلوبة لسا ناقصة.", "كمّل الأوراق"],
+  ] as const)("a close held by a late paper is not shown as the delivery step (%s)", (language, turn, words, why, label) => {
+    const opened = vi.fn();
+    const open = vi.fn(() => opened);
+    renderNowPanel({ ...atPapers(), decision: closeHeld(["COMPLETE_PAPERS"]), open, language });
+    expect(panel().textContent).toContain(turn);
+    expect(title()).toBe(words);
+    expect(panel().textContent).toContain(why);
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(open).toHaveBeenCalledWith("papers");
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  test("a held close offers the papers only to someone the server says may complete them", () => {
+    renderNowPanel({ ...atPapers(), decision: closeHeld([]), action: step("CompleteDocumentsAction"), language: "en" });
+    expect(title()).toBe("The sale cannot close yet");
+    expect(buttons()).toEqual([]);
+  });
+
+  test("a close the server could not decide offers to check again", () => {
+    const unknown = decision({ kind: "UNKNOWN", action: "CLOSE" } as unknown as DealDecision["now"]);
+    renderNowPanel({ ...atPapers(), decision: unknown, action: step("CompleteDocumentsAction"), language: "en" });
+    expect(title()).toBe("Do not close yet: the check did not finish");
+    expect(buttons()).toEqual(["Check again"]);
+  });
+
   test("each required document is a row that says whether it is here", () => {
     const documents = [paper("id", "صورة الهوية", "VERIFIED"), paper("salary", "شهادة الراتب", "MISSING"), paper("bank", "كشف حساب البنك", "VERIFIED")];
     renderNowPanel({ deal: financedDeal({ stages: stagesAt("DELIVERY_ACTIONS"), documents }) });

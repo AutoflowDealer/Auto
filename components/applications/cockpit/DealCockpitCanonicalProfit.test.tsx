@@ -234,6 +234,28 @@ describe("one canonical profit on the financed cockpit", () => {
     }
   });
 
+  // view:finance and view:commissions without view:cost_price: the commissions are theirs to read, the profit is not.
+  test.each(["financed", "cash"] as const)("the commissions row stays when the profit is withheld (%s)", (kind) => {
+    commissionRead.enabled = true;
+    const withheld = { available: false, reason: "CostAccessRequired" } as const;
+    const data = overview();
+    if (!data.financialSummary) throw new Error("Expected overview");
+    Object.assign(data.financialSummary, { profit: withheld });
+    const cash = cashDeal();
+    if (!cash.money) throw new Error("Expected money");
+    Object.assign(cash.money, { managementNetProfit: withheld, profit: withheld });
+    render(<DealCockpitView deal={kind === "cash" ? cash : stockDeal()} onRecordSupplierReceipt={async () => {}}
+      financialOverview={kind === "cash" ? undefined : { data, loading: false }} custodyMoney={money}
+      renderCommissions={({ profitMinor, money: format, t }) => <DealCommissionsRow
+        orgId={"org_1" as Id<"organizations">} saleId={"sale_1" as Id<"sales">}
+        profitMinor={profitMinor} money={format} t={t} />} />);
+    const row = within(screen.getByTestId("deal-commissions-row"));
+    expect(row.getByText("125 JOD")).toBeTruthy();
+    expect(row.getByText(salesEn.DealCommissionsNetUnavailable)).toBeTruthy();
+    expect(screen.queryByTestId("deal-money-profit")).toBeNull();
+    for (const figure of ["2,110 JOD", "2,800 JOD", "3,000 JOD"]) expect(screen.queryByText(figure)).toBeNull();
+  });
+
   test.each([
     ["CostAccessRequired", "Viewing net profit requires permission to view vehicle cost.", "عرض صافي الربح يتطلب صلاحية عرض تكلفة السيارة."],
     ["CommissionsPending", "The commission has not been decided yet, so net profit is unavailable.", "لم تُحدّد العمولة بعد، لذلك لا يتوفر صافي الربح."],

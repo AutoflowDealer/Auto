@@ -11,7 +11,7 @@ import * as Sentry from "@sentry/nextjs";
  * the surface's data (org, sale) so moving to other data clears a failure.
  */
 export class MoneySurfaceErrorBoundary extends Component<
-  { children: ReactNode; fallback: ReactNode },
+  { children: ReactNode; fallback: ReactNode; onError?: () => void },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -24,6 +24,7 @@ export class MoneySurfaceErrorBoundary extends Component<
     console.error(error);
     // A contained failure never reaches the dashboard's error page, which reports to Sentry (SCRUM-1199).
     Sentry.captureException(error);
+    this.props.onError?.();
   }
 
   render() {

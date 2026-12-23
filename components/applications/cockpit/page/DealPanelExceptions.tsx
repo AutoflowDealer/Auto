@@ -50,7 +50,10 @@ export function DealPanelExceptions({
         depositRequests={view.depositRequests}
         // The panel's sentence says a deposit is waiting; its form opens from the panel's button.
         depositAwaitingResolution={false}
-        deposits={decidingDeposit || !view.depositAwaitingResolution ? view.deposits : undefined}
+        // Someone who cannot resolve them has no button to open them with, so the rows are shown, read-only.
+        deposits={decidingDeposit || !view.depositAwaitingResolution || view.deposits?.canResolve === false
+          ? view.deposits
+          : undefined}
         orgId={view.orgId}
         formatDepositAmount={formatDepositAmount}
         fcCheque={view.fcCheque}

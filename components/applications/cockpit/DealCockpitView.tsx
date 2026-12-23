@@ -74,9 +74,13 @@ export function DealCockpitView(
   // SCRUM-1018: the deposit dialog, opened by "Deposit receipts", by the first-payment choice and by the panel. The last
   // two are offered exactly when that section shows "Record deposit" enabled.
   const [depositDialogQuoteId, setDepositDialogQuoteId] = useState<Id<"quotes">>();
-  const depositQuoteId = quoteDepositReceipts?.canRecord && !quoteDepositReceipts.hasPendingRequest
+  // The dialog lives inside that section's part: when the part's read fails, neither is offered.
+  const [failedReceiptsQuote, setFailedReceiptsQuote] = useState<Id<"quotes">>();
+  const offeredQuoteId = quoteDepositReceipts?.canRecord && !quoteDepositReceipts.hasPendingRequest
     ? quoteDepositReceipts.receiptQuoteId
     : undefined;
+  const receiptsUnavailable = offeredQuoteId !== undefined && failedReceiptsQuote === quoteDepositReceipts?.quoteId;
+  const depositQuoteId = receiptsUnavailable ? undefined : offeredQuoteId;
   const recordCustomerPayment = depositQuoteId ? () => setDepositDialogQuoteId(depositQuoteId) : undefined;
   const [decidingDeposit, setDecidingDeposit] = useState(false);
 
@@ -131,6 +135,7 @@ export function DealCockpitView(
         onDialogQuoteIdChange={setDepositDialogQuoteId}
       />
     ),
+    onDepositReceiptsFailed: () => setFailedReceiptsQuote(quoteDepositReceipts?.quoteId),
     profit,
     finished: allComplete,
     summary,
@@ -177,6 +182,7 @@ export function DealCockpitView(
     },
     documentsActionable,
     recordCustomerPayment,
+    receiptsUnavailable,
     recordInvoice: closingChecklist?.legalInvoice?.onRecord,
     open,
     route: {

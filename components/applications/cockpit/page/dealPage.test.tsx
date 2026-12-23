@@ -1,15 +1,25 @@
 /** The new deal page (SCRUM-1206), rendered with the real texts: what a dealer reads, not which component drew it. */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const language = vi.hoisted(() => ({ locale: "ar" as "ar" | "en" }));
+const reads = vi.hoisted(() => ({ receiptsFail: false }));
 
 vi.mock("convex/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("convex/react")>()),
-  useQuery: () => undefined,
+  useQuery: (reference: FunctionReference<"query">) => {
+    if (reads.receiptsFail && getFunctionName(reference) === "paymentVouchers:listQuoteReceipts") {
+      throw new Error("receipts unavailable");
+    }
+    return undefined;
+  },
   useQueries: () => ({}),
+  useMutation: () => vi.fn(),
 }));
+// The deposit dialog's part must render here: a part that fails takes its button off the panel.
+vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
     t: (key: string) => (dictionaries[language.locale] as Record<string, string>)[key] ?? key,
@@ -41,10 +51,12 @@ const DO_NOT = "لا تسلّم السيارة لسا";
 
 beforeEach(() => {
   language.locale = "ar";
+  reads.receiptsFail = false;
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -149,6 +161,30 @@ describe("the handover: the server's answer wins", () => {
   ] as const)("a read that %s never says the car is ready", (_, handoverDecision) => {
     page({ workflowAction: handOver, handoverDecision });
     expect(panel().textContent).not.toContain("جاهزة");
+  });
+
+  test("a read that failed offers to check again and not the handover", () => {
+    page({ workflowAction: handOver, handoverDecision: { state: "FAILED" } });
+    expect(within(panel()).queryByRole("button", { name: "سجّل التسليم" })).toBeNull();
+    expect(within(panel()).getByRole("button").textContent).toBe("افحص مرة ثانية");
+  });
+
+  // The deposit dialog lives in "Deposit receipts": when that part cannot be read, nothing can open it.
+  test("when the deposit receipts cannot be read, the panel says so and opens Papers instead of a dead button", () => {
+    reads.receiptsFail = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    page({
+      workflowAction: handOver,
+      quoteDepositReceipts: {
+        orgId: "org_1", quoteId: "q1", receiptQuoteId: "q1", canRecord: true, hasPendingRequest: false,
+      } as unknown as PageProps["quoteDepositReceipts"],
+      handoverDecision: handoverStopped("CUSTOMER", ["FIRST_PAYMENT_PROOF_MISSING"]),
+    });
+    expect(within(panel()).queryByRole("button", { name: "سجّل دفعة العميل" })).toBeNull();
+    expect(panel().textContent).toContain("ما قدرنا نجيب هالجزء");
+    const papers = within(panel()).getByRole("button", { name: "السندات والأوراق" });
+    fireEvent.click(papers);
+    expect(screen.getByRole("button", { name: /السندات والأوراق/, expanded: true })).toBeTruthy();
   });
 
   test("an answer the server could not reach offers no handover", () => {

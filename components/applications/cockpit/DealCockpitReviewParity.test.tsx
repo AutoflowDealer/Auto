@@ -1728,8 +1728,8 @@ describe("held deposit on a stopped deal — deposits.release", () => {
     expect(screen.getByTestId("deal-stopped").textContent).toContain("DealPageTurnManager");
     expect(screen.getByTestId("deal-stopped").textContent).toContain("DealPageStoppedWithDeposit");
     expect(screen.queryByRole("button", { name: "DealPageDecideDeposit" })).toBeNull();
-    expect(screen.queryByTestId("deal-deposit-dep_1")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+    expect(screen.getByTestId("deal-deposit-dep_1").textContent).toMatch(/500.*DepositStatusHeld/);
+    expect(screen.queryByRole("button", { name: /^(Refund|Forfeit)$/ })).toBeNull();
   });
 
   test("a deposit partly paid out, or with money committed elsewhere on the quote, is listed but NOT resolvable here", () => {

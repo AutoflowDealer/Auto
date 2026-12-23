@@ -43,6 +43,8 @@ export type NowPanelInput = Readonly<{
   /** This person can do something about the missing papers. */
   documentsActionable: boolean;
   recordCustomerPayment?: () => void;
+  /** The deposit receipts could not be read, so nothing opens the dialog that records a payment. */
+  receiptsUnavailable?: boolean;
   recordInvoice?: () => void;
   /** Opens a section, for one that is on the page. */
   open: (section: DealSectionKey) => (() => void) | undefined;
@@ -120,9 +122,14 @@ function plainStep(input: NowPanelInput): Main {
   };
 }
 
-function remedyFor(code: StopCode, { open, recordCustomerPayment, t }: NowPanelInput): RowAction | undefined {
+function remedyFor(code: StopCode, input: NowPanelInput): RowAction | undefined {
+  const { open, recordCustomerPayment, receiptsUnavailable, t } = input;
   const remedy = stopRemedy(code);
   if (remedy === undefined) return undefined;
+  if (remedy === "CUSTOMER_PAYMENT" && receiptsUnavailable) {
+    const papers = open("papers");
+    return papers && { label: t("DealPageSectionPapers"), onPress: papers };
+  }
   if (remedy === "CUSTOMER_PAYMENT" && recordCustomerPayment) {
     return { label: t("DealPageRecordCustomerPayment"), onPress: recordCustomerPayment };
   }
@@ -172,6 +179,20 @@ function papersStep(input: NowPanelInput): Main | null {
       };
     case "UNKNOWN":
       return checkDidNotFinish(input, "DealPagePapersUnknownTitle");
+    case "CLOSE_HELD": {
+      const own = action?.actionKey === "CompleteDocumentsAction" ? action : undefined;
+      const onPress = papers.offerPapers && own?.unavailableReasonKey === undefined
+        ? own?.onStart ?? open("papers")
+        : undefined;
+      return {
+        turn: waitingTurn(t, papers.waitingOn),
+        title: t("DealPageCannotCloseYet"),
+        why: [t("DealPageStop_REQUIRED_DOCUMENTS_INCOMPLETE")],
+        main: onPress && { label: t("DealPageDo_CompleteDocumentsAction_do"), onPress },
+      };
+    }
+    case "CLOSE_UNKNOWN":
+      return checkDidNotFinish(input, "DealPageCloseUnknownTitle");
     case "UNCHECKED":
       // At the handover, `handoverStep` speaks for a missing answer.
       if (input.live?.key !== "DELIVERY_ACTIONS") return null;
@@ -201,10 +222,12 @@ function handoverStep(input: NowPanelInput): Main {
         return { turn: waitingTurn(t, "HANDOVER_STAFF"), title: t("DealPageAt_HANDOVER"), why: [t("DealPageWhy_HandoverNeedsPermission")] };
       }
       const [first] = handover.stops;
+      // The dialog that records the payment is in a part that could not be read: say why there is no button for it.
+      const noDialog = input.receiptsUnavailable && first && stopRemedy(first) === "CUSTOMER_PAYMENT";
       return {
         turn: waitingTurn(t, handover.waitingOn),
         title: t("DealPageDoNotHandOver"),
-        why: first ? [stopText(t, first, { deal, summary, money })] : [],
+        why: first ? [stopText(t, first, { deal, summary, money }), ...(noDialog ? [t("DealPagePartFailed")] : [])] : [],
         main: first && doesTheStep(remedyFor(first, input)),
       };
     }
@@ -212,10 +235,10 @@ function handoverStep(input: NowPanelInput): Main {
       return checkDidNotFinish(input, "DealPageHandoverUnknownTitle");
     case "UNCHECKED":
       if (action?.unavailableReasonKey !== undefined) return { ...plain, title: t("DealPageAt_HANDOVER") };
+      // Nothing was checked, so the handover is not offered: the main button asks again.
       return handover.because === "LOADING"
         ? { turn: t("DealPageTurnChecking"), title: t("DealPageHandoverCheckingTitle"), why: [t("DealPageHandoverCheckingWhy")] }
-        : { ...plain, turn: t("DealPageTurnUnsure"), title: t("DealPageHandoverUncheckedTitle"),
-            why: [t("DealPageHandoverUncheckedWhy")] };
+        : checkDidNotFinish(input, "DealPageHandoverUncheckedTitle");
     case "NOT_COVERED":
       if (action?.unavailableReasonKey !== undefined) return { ...plain, title: t("DealPageAt_HANDOVER") };
       return action

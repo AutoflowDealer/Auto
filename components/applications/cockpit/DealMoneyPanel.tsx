@@ -309,7 +309,7 @@ export function DealMoneyPanel({
   return (
     <div className="space-y-6">
       {showProfit && headline}
-      {showProfit && renderCommissions?.({
+      {renderCommissions?.({
         profitMinor:
           typeof canonicalProfit !== "string" &&
           canonicalProfit.available &&

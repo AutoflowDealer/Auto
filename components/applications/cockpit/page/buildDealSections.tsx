@@ -35,6 +35,8 @@ type Input = Pick<
     /** Every figure, and how the profit is made up; absent for someone who may not see the deal's money. */
     moneyRecord: ReactNode;
     depositReceipts: ReactNode;
+    /** That part's read failed: the dialog it holds cannot be opened from anywhere. */
+    onDepositReceiptsFailed: () => void;
     profit: DealProfitView;
     /** Every step of the deal is done. */
     finished: boolean;
@@ -169,7 +171,9 @@ export function buildDealSections(input: Input): SectionView[] {
       summary: papersSummary(deal.documents, t, locale),
       content: (
         <>
-          {input.depositReceipts && <DealPartBoundary>{input.depositReceipts}</DealPartBoundary>}
+          {input.depositReceipts && (
+            <DealPartBoundary onFailure={input.onDepositReceiptsFailed}>{input.depositReceipts}</DealPartBoundary>
+          )}
           {documentsNode}
           {input.invoiceReceipts && <DealPartBoundary>{input.invoiceReceipts}</DealPartBoundary>}
         </>
