@@ -12,16 +12,16 @@ Judging whether a reply answers the message needs the customer's message. Today 
 
 - Only a super admin can read or rate a shadow reply. The server checks this on every call.
 - The list never returns the customer's message, and it is not a new way to read one.
-- A returned customer name always belongs to the row's own organization. Otherwise the reply is listed without a name.
+- A returned customer name always belongs to the row's own organization. Otherwise, or when the customer was deleted, the reply is listed without a name.
 - Rating changes the verdict and nothing else. It sends nothing, and it does not change the reply, the customer or any switch.
-- Only a recorded reply can be rated. A failed row has no reply to judge.
+- Only a recorded reply can be rated. A failed row has no reply to judge. Rating is refused while the organization is being deleted.
 
 ## Decision
 
 | Operation | Who | What it does |
 |---|---|---|
 | Read a dealership's AI settings | super admin | Also returns the shadow switch, which reads as off when it was never set |
-| List shadow replies | super admin | One dealership, newest first, in pages. An optional filter shows only unrated replies or only one verdict |
+| List shadow replies | super admin | One dealership, newest first, in pages of at most 50. An optional filter shows only unrated replies or only one verdict |
 | Rate a shadow reply | super admin | Stores one verdict, who gave it and when. A new verdict replaces the old one, and each change is audited |
 
 There are three verdicts:
@@ -30,7 +30,7 @@ There are three verdicts:
 - `wrong_fact`: the reply states a wrong availability, specification or other fact. One of these blocks live sending.
 - `wrong_reply`: the facts are right, but the reply does not answer the message.
 
-Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text. That is enough to check facts against the vehicle record. To check a reply against the message, the rater opens the conversation through an impersonation session.
+Each listed reply shows the time, platform, customer name, car label, what the model understood, and the reply text, with any handover, visit request, failure reason and verdict. That is enough to check facts against the vehicle record. To check a reply against the message, the rater opens the conversation through an impersonation session.
 
 ## Alternatives
 
