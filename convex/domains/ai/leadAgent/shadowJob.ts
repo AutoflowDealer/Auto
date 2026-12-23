@@ -18,7 +18,7 @@ import { openSealedKey } from "../draftLifecycle";
 import { dealershipToday } from "../expenseProposalRequest";
 import { readSealedProviderKey, sealedProviderKeyValidator } from "../keyStore";
 import type { LeadReadingProvider } from "../provider";
-import { isLeadShadowEnabledForOrg } from "../settings";
+import { isBeingDeleted, isLeadShadowEnabledForOrg } from "../settings";
 import { decideLeadReply, type LeadVehicleFacts } from "./decideLeadReply";
 import { LEAD_INTENTS, parseLeadReading } from "./leadReading";
 import { buildLeadReadingSystemPrompt } from "./leadReadingPrompt";
@@ -68,10 +68,6 @@ async function readDmEvent(ctx: QueryCtx, event: LeadShadowEvent) {
   const customer = await ctx.db.get(row.customerId);
   if (customer?.orgId !== row.orgId) return null;
   return { orgId: row.orgId, customerId: row.customerId, externalId: row.externalId, vehicleId: row.vehicleId };
-}
-
-function isBeingDeleted(org: Doc<"organizations">): boolean {
-  return org.deletionRequestedAt !== undefined || org.destructivePurgeStartedAt !== undefined;
 }
 
 /**
