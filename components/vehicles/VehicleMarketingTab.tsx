@@ -65,7 +65,8 @@ export function VehicleMarketingTab({ vehicleId }: VehicleMarketingTabProps) {
     );
   }, [vehicle?._id]);
 
-  if (!vehicle) {
+  // "Not connected" is about both accounts, so nothing is said until both have answered.
+  if (!vehicle || connection === undefined || fbConnection === undefined) {
     return <div className="text-sm text-muted-foreground">{t("Loading" as any) || "Loading..."}</div>;
   }
 
