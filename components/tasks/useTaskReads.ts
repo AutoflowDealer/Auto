@@ -75,7 +75,9 @@ function useHeldRead<T extends { timeZone: string }>(
 export function useDueSummary({ orgId, assignedTo }: Asked): OnClock<Read<DueSummary> | { state: "refreshing" }> {
   const { asOf, askAgain } = useAsOf();
   const queries = useMemo(
-    (): RequestForQueries => ({ due: { query: api.tasks.dueSummary, args: { orgId, assignedTo, asOf } } }),
+    (): RequestForQueries => ({
+      due: { query: api.tasks.dueSummary, args: { orgId, asOf, ...(assignedTo ? { assignedTo } : {}) } },
+    }),
     [orgId, assignedTo, asOf],
   );
   const { read, timeZone } = useHeldRead<DueSummary>(
@@ -106,7 +108,9 @@ export function useTimeZoneAlone(orgId: Id<"organizations">, me: Id<"users">, ne
 export function useFinishedTasks({ orgId, assignedTo }: Asked): OnClock<Read<FinishedTasks>> {
   const { asOf, askAgain } = useAsOf();
   const queries = useMemo(
-    (): RequestForQueries => ({ finished: { query: api.tasks.finished, args: { orgId, assignedTo, asOf } } }),
+    (): RequestForQueries => ({
+      finished: { query: api.tasks.finished, args: { orgId, asOf, ...(assignedTo ? { assignedTo } : {}) } },
+    }),
     [orgId, assignedTo, asOf],
   );
   const held = useHeldRead<FinishedTasks>(
