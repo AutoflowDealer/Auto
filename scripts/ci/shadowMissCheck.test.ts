@@ -157,6 +157,24 @@ describe("main", () => {
     expect(result.out).toContain("::warning title=Shadow check::unit-and-integration slice 1/12 (failure)");
   });
 
+  const stopped = (n: number) => ({ ...slice(n, "failure"), steps: [{ name: "Stop if lint or type-check already failed", conclusion: "failure" }] });
+
+  test("slices that stopped before their tests are neither a miss nor a complete comparison", async () => {
+    const result = await run(selected, [stopped(1), stopped(2)], { 1: " FAIL  convex/b.test.ts > t" });
+    expect(result.code).toBe(0);
+    expect(result.summary).toContain("**Incomplete comparison.** 2 of 2 slices stopped before their tests");
+    expect(result.summary).not.toContain("SELECTION MISS");
+    expect(result.summary).not.toContain("Could not read failing files");
+    expect(result.out).toContain("::warning title=Shadow check::incomplete comparison");
+  });
+
+  test("a miss in a slice that did run is still reported beside stopped slices", async () => {
+    const result = await run(selected, [stopped(1), slice(2, "failure")], { 2: " FAIL  convex/b.test.ts > t" });
+    expect(result.code).toBe(1);
+    expect(result.summary).toContain("**Incomplete comparison.** 1 of 2 slices");
+    expect(result.summary).toContain("**SELECTION MISS.**");
+  });
+
   test.each([
     [{ status: "full", reason: "package.json forces full" }],
     [{ status: "ineligible", reason: "label full-ci" }],

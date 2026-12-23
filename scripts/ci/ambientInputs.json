@@ -182,6 +182,7 @@
     "scripts/ci/selectUnitTestsAffected.test.ts",
     "scripts/ci/selectUnitTestsWriteFailure.test.ts",
     "scripts/ci/shadowMissCheck.test.ts",
+    "scripts/ci/stopAfterFailedCheck.test.ts",
     "scripts/ci/unitTestSelection.test.ts",
     "scripts/clientIdentityLifetime.test.ts",
     "scripts/commitmentWriteGuard.test.ts",
