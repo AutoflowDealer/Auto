@@ -368,6 +368,12 @@ describe("vehicle facts", () => {
     expect(await recordedFacts(t, d)).toStrictEqual(SEEDED_FACTS);
   });
 
+  test("a reply about an already sold car stores that status and says it is not available", async () => {
+    const { t, d } = await ready({ vehicle: { status: "SOLD" } });
+    expect(await recordedFacts(t, d)).toStrictEqual({ ...SEEDED_FACTS, status: "SOLD" });
+    expect((await rows(t))[0].replyText).toContain("Sorry, the 2025 BYD Qin L isn't available right now.");
+  });
+
   const addNewerCar = (t: AiTest, d: Dealership) =>
     t.run(async (ctx) => {
       const base = await ctx.db.get(d.vehicleId);
