@@ -400,4 +400,6 @@ The boundary is exact. REQUIRED (propagates, as on origin/main): the plan file w
 
 The slice count formula of section 5 is not in the code yet. It comes with the workflow change that computes the plan.
 
-Not verified: a run in GitHub Actions with a selection, and a selection with real Vitest processes. The tests replace the child processes and use real-format blobs.
+The tests replace the child processes and use real-format blobs. One local run on Windows used real Vitest processes: two selected files in two slices, then the unit merge and the Sonar merge. Each slice ran only its own files, 179 tests in all with the authority suite, and both merges succeeded.
+
+Not verified: a run in GitHub Actions with a selection.
