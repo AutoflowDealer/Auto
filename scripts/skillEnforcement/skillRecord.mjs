@@ -279,10 +279,12 @@ function findTranscripts(configDir, session) {
   if (!SESSION_ID.test(session)) throw new Refusal(`"${session}" is not a session id.`);
   const projects = path.join(configDir, "projects");
   const found = [];
-  for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
-    const main = path.join(projects, folder, `${session}.jsonl`);
-    if (existsSync(main)) found.push({ session, agent: "-", lines: linesOf(main) });
-    const agents = path.join(projects, folder, session, "subagents");
+  for (const entry of existsSync(projects) ? readdirSync(projects, { withFileTypes: true }) : []) {
+    if (!entry.isDirectory()) continue;
+    const folder = path.join(projects, entry.name);
+    const main = readdirSync(folder).find((name) => name === `${session}.jsonl`);
+    if (main) found.push({ session, agent: "-", lines: linesOf(path.join(folder, main)) });
+    const agents = path.join(folder, session, "subagents");
     for (const name of existsSync(agents) ? readdirSync(agents, { recursive: true }) : []) {
       const agent = path.basename(name).match(/^agent-([\w-]+)\.jsonl$/)?.[1];
       if (agent) found.push({ session, agent, lines: linesOf(path.join(agents, name)) });
