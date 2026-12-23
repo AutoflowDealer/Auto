@@ -19,6 +19,9 @@
  *    map carries attempt 1 while the aggregator runs attempt 2. Hence: same run id,
  *    same sha, and a slice attempt NO NEWER than the aggregator's.
  *
+ * With an affected unit selection (scripts/ci/unitSelection.mjs) the identity also carries
+ * its digest: blob names are only numbers, so maps of two selections can look alike.
+ *
  * The old path (`vitest --merge-reports` over `coverage-blobs-*`) had no such binding
  * in the data: the only run scoping was `actions/download-artifact` listing the
  * current run's artifacts (no `run-id` input). That scoping is still there; this is
@@ -54,6 +57,7 @@ export function assertIdentityBelongs(found, own, { mode, slice, sliceCount }, w
   const ok =
     same("runId", own.runId) &&
     same("sha", own.sha) &&
+    same("selection", own.selection) &&
     same("mode", mode) &&
     same("slice", slice) &&
     same("sliceCount", sliceCount) &&
@@ -61,9 +65,11 @@ export function assertIdentityBelongs(found, own, { mode, slice, sliceCount }, w
     /^[1-9]\d*$/.test(found.attempt) &&
     attempt <= Number(own.attempt);
   if (!ok) {
+    const selection =
+      found?.selection || own.selection ? ` The unit selections: recorded selection ${found?.selection ?? "none"}, expected ${own.selection ?? "none"}.` : "";
     throw new Error(
       `${where}: the slice map was not written by this run (recorded ${JSON.stringify(found)}; this run is run ${own.runId} attempt ${own.attempt} ` +
-        `sha ${own.sha}, ${mode} slice ${slice}/${sliceCount}; a slice may carry an attempt no newer than the aggregator's). A map from another run, commit, mode or slice is refused.`,
+        `sha ${own.sha}, ${mode} slice ${slice}/${sliceCount}; a slice may carry an attempt no newer than the aggregator's). A map from another run, commit, mode or slice is refused.${selection}`,
     );
   }
 }

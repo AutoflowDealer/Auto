@@ -191,6 +191,13 @@ describe("run and merge with an affected selection", () => {
     await expect(merge("unit", env)).rejects.toThrow(/incomplete or polluted/);
   });
 
+  test("merge refuses slices that ran another selection with the same slice and batch counts", async () => {
+    await runAllSlices(environment(["lib/a.test.ts"]));
+    for (const mode of ["unit", "sonar"]) {
+      await expect(merge(mode, environment(["lib/b.test.ts"]))).rejects.toThrow("was not written by this run");
+    }
+  });
+
   test.each([
     ["run", "once", { AUTOFLOW_COVERAGE_SLICE: "1/3" }],
     ["merge", "unit", { AUTOFLOW_COVERAGE_SLICE_COUNT: "3" }],

@@ -22,7 +22,7 @@ afterEach(() => {
   for (const directory of scratch.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-type Run = { runId: string; attempt: string; sha: string };
+type Run = { runId: string; attempt: string; sha: string; selection?: string };
 const A: Run = TEST_RUN;
 const unitsBySlice = new Map([
   [1, ["unit-batch-1.json"]],
@@ -119,6 +119,29 @@ describe("a slice map is bound to the run that wrote it", () => {
     const mine = download({ ...A, attempt: "1" });
     writeFileSync(slicePath(mine, 2), readFileSync(slicePath(download({ ...A, attempt: "2" }), 2)));
     expect(merge(mine, { ...A, attempt: "2" }).files()).toEqual(["/r/a.ts"]);
+  });
+});
+
+describe("a slice map is bound to the unit selection its slice planned from", () => {
+  const selected = { ...A, selection: "a".repeat(64) };
+  const other = { ...A, selection: "b".repeat(64) };
+
+  test("control: slice and merge with the same selection merge", () => {
+    expect(merge(download(selected), selected).files()).toEqual(["/r/a.ts"]);
+  });
+
+  test.each([
+    ["another selection", selected, other, `recorded selection ${selected.selection}, expected ${other.selection}`],
+    ["a selection the merge does not have", selected, A, `recorded selection ${selected.selection}, expected none`],
+    ["no selection while the merge has one", A, selected, `recorded selection none, expected ${selected.selection}`],
+  ])("a slice written with %s is refused", (_name, wrote, merging, named) => {
+    const mine = download(wrote);
+    expect(() => merge(mine, merging)).toThrow(REFUSED);
+    expect(() => merge(mine, merging)).toThrow(named);
+  });
+
+  test("with no selection on either side the refusal does not speak of one", () => {
+    expect(() => merge(download({ ...A, runId: "2002" }), A)).toThrow(/A map from another run, commit, mode or slice is refused\.$/);
   });
 });
 

@@ -377,6 +377,8 @@ if (selection && selection.sliceCount !== sliceCount) {
   throw new Error(`Coverage declares ${sliceCount} slices but the unit selection plans ${selection.sliceCount}.`);
 }
 const plan = slicePlan(selection?.selected ?? census);
+// What a slice map is bound to; without a selection the identity, and so the map, is unchanged.
+const mapIdentity = () => ({ ...runIdentity(process.env), ...(selection && { selection: selection.digest }) });
 // A slice runs every unit; the unit report merges all of them, the Sonar report only the Sonar units.
 const modeUnits = phase === "all" ? plan.units.filter((unit) => unit.mode === mode) : reportUnits(mode, plan.units);
 
@@ -540,7 +542,7 @@ if (phase === "run") {
     expectedBlobs: mine.map((unit) => unit.blob),
     reports,
     mapDir,
-    run: runIdentity(process.env),
+    run: mapIdentity(),
   });
   for (const written of maps) {
     process.stdout.write(
@@ -554,7 +556,7 @@ if (phase === "run") {
     const owner = plan.owner.get(unit);
     unitsBySlice.set(owner, [...(unitsBySlice.get(owner) ?? []), unit.blob]);
   }
-  const merged = mergeSliceMaps({ root, mode, sliceCount, mapDir, unitsBySlice, run: runIdentity(process.env) });
+  const merged = mergeSliceMaps({ root, mode, sliceCount, mapDir, unitsBySlice, run: mapIdentity() });
   // The same reporters Vitest's merge wrote, then the same threshold check; unit
   // mode restores the repository's thresholds and Sonar mode keeps its zero
   // thresholds because SonarQube owns that quality gate.

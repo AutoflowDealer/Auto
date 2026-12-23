@@ -1,12 +1,13 @@
 /**
- * SCRUM-1149 phase 2(d): the affected selection the coverage runner reads, and the slice count that goes with it
- * (docs/adr/2026-12-17-scrum1149-affected-unit-tests.md, section 5).
+ * SCRUM-1149 phase 2(d): the affected selection the coverage runner reads
+ * (docs/adr/2026-12-17-scrum1149-affected-unit-tests.md, section 4).
  */
 import { afterEach, describe, expect, test } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { affectedSliceCount, readUnitSelection } from "./unitSelection.mjs";
+import { readUnitSelection } from "./unitSelection.mjs";
 
 const AUTHORITY = "convex/unifiedDealFeeAuthority.test.ts";
 const CENSUS = ["convex/d.test.ts", "lib/a.test.ts", "lib/b.test.ts"];
@@ -26,15 +27,23 @@ function planFile(text: string): string {
 
 const read = (plan: unknown) => readUnitSelection(planFile(JSON.stringify(plan)), CENSUS, AUTHORITY);
 const valid = { mode: "affected", selected: ["lib/b.test.ts", "convex/d.test.ts"], sliceCount: 3 };
+const digestOf = (files: string[]) => createHash("sha256").update(JSON.stringify(files)).digest("hex");
 
 describe("readUnitSelection", () => {
   test("returns the selected files in census order with the plan's slice count, ignoring extra keys", () => {
-    expect(read({ ...valid, reason: "static closure" })).toEqual({ selected: ["convex/d.test.ts", "lib/b.test.ts"], sliceCount: 3 });
+    const selected = ["convex/d.test.ts", "lib/b.test.ts"];
+    expect(read({ ...valid, reason: "static closure" })).toEqual({ selected, sliceCount: 3, digest: digestOf(selected) });
+  });
+
+  test("the digest is of the files the planner gets: not of the plan's order, its authority entry or its other keys", () => {
+    const { digest } = read(valid);
+    expect(read({ mode: "affected", selected: [AUTHORITY, "convex/d.test.ts", "lib/b.test.ts"], sliceCount: 5, extra: 1 }).digest).toBe(digest);
+    expect(read({ ...valid, selected: ["lib/a.test.ts", "convex/d.test.ts"] }).digest).not.toBe(digest);
   });
 
   test("accepts the authority suite and leaves it out of the files: it always runs as its own unit", () => {
-    expect(read({ ...valid, selected: [AUTHORITY, "lib/a.test.ts"] })).toEqual({ selected: ["lib/a.test.ts"], sliceCount: 3 });
-    expect(read({ ...valid, selected: [AUTHORITY] })).toEqual({ selected: [], sliceCount: 3 });
+    expect(read({ ...valid, selected: [AUTHORITY, "lib/a.test.ts"] })).toMatchObject({ selected: ["lib/a.test.ts"], sliceCount: 3 });
+    expect(read({ ...valid, selected: [AUTHORITY] })).toMatchObject({ selected: [], sliceCount: 3 });
   });
 
   test.each([2, 24])("accepts the slice count %i", (sliceCount) => {
@@ -66,27 +75,5 @@ describe("readUnitSelection", () => {
     ["a slice count in text", { ...valid, sliceCount: "3" }, /sliceCount must be/],
   ])("refuses %s", (_name, plan, message) => {
     expect(() => read(plan)).toThrow(message);
-  });
-});
-
-describe("affectedSliceCount", () => {
-  const units = (count: number, cost: number) => Array.from({ length: count }, () => ({ cost }));
-  const perSlice = 1.7 * 185;
-
-  test("is the model seconds over what one slice does in the target time, rounded up", () => {
-    expect(affectedSliceCount(units(20, perSlice / 4))).toBe(5);
-    expect(affectedSliceCount(units(21, perSlice / 4))).toBe(6);
-    // The ADR's example: the always-run set, about 2,000 model seconds.
-    expect(affectedSliceCount(units(100, 20))).toBe(7);
-  });
-
-  test("stays between 2 and 24", () => {
-    expect(affectedSliceCount(units(10, 1))).toBe(2);
-    expect(affectedSliceCount(units(100, 1_000))).toBe(24);
-  });
-
-  test("is never more than the number of units, but at least 2", () => {
-    expect(affectedSliceCount(units(3, 1_000))).toBe(3);
-    expect(affectedSliceCount(units(1, 1_000))).toBe(2);
   });
 });
