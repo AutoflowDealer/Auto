@@ -157,12 +157,17 @@ async function check(args, env, cwd, io, summary) {
     `The affected selection would have run ${affected.selected.length} of ${affected.total} test files. The full suite ran ${sliceCount} slices, ${failedSlices} failed.`,
     `Failing test files: ${failing.length} (${covered.length} inside the selection, ${misses.length} outside).`,
   ];
-  const incomplete = `${stopped} of ${sliceCount + stopped} slices stopped before their tests because lint or type-check had failed. Do not count this run as a shadow comparison.`;
-  if (stopped > 0) lines.push("", `**Incomplete comparison.** ${incomplete}`);
+  // A slice without readable results was not compared, whatever the reason: such a run must not count towards the turn-on gate.
+  const total = sliceCount + stopped;
+  const reasons = [];
+  if (stopped > 0) reasons.push(`${stopped} of ${total} slices stopped before their tests because lint or type-check had failed.`);
+  if (unattributed.length > 0) reasons.push(`The results of ${unattributed.length} of ${total} slices could not be read.`);
+  const incomplete = `${reasons.join(" ")} Do not count this run as a shadow comparison.`;
+  if (reasons.length > 0) lines.push("", `**Incomplete comparison.** ${incomplete}`);
   if (unattributed.length > 0) lines.push("", `Could not read failing files from: ${unattributed.join(", ")}. A failure there is not attributed.`);
   if (misses.length > 0) lines.push("", "**SELECTION MISS.** These failed in the full run and the affected selection would not have run them:", ...misses.map((f) => `- \`${f}\``));
   summary(lines.join("\n"));
-  if (stopped > 0) console.log(`::warning title=Shadow check::incomplete comparison: ${incomplete}`);
+  if (reasons.length > 0) console.log(`::warning title=Shadow check::incomplete comparison: ${incomplete}`);
   for (const item of unattributed) console.log(`::warning title=Shadow check::${item}: failing test files could not be read`);
   // Visible, not blocking: the job has continue-on-error, so the red job and these annotations do not fail the Tests workflow.
   for (const file of misses) console.log(`::error title=SELECTION MISS::${file} failed in the full run but is not in the affected selection`);

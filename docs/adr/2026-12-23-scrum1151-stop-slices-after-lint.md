@@ -15,7 +15,7 @@ Measured on the pull request runs of `test.yml` created from 2026-12-22 15:30 UT
 
 ## Decision
 
-1. On a `pull_request` run, each slice asks GitHub for the jobs of its own run attempt before it installs anything. If `lint` or `type-check` is completed with the conclusion `failure`, the slice prints which one failed and exits with code 1.
+1. On a `pull_request` run, each slice that has tests to run asks GitHub for the latest jobs of its own run before it installs anything. If `lint` or `type-check` is completed with the conclusion `failure`, the slice prints which one failed and exits with code 1.
 2. In every other case the slice runs its tests. That includes a job still running, a missing job, a cancelled job, an error from the API, an answer that cannot be read and a list that is not complete.
 3. A `merge_group` run and a push to `main` never ask.
 4. The slice job gains `actions: read`. No job gains a write permission.
@@ -25,8 +25,8 @@ Measured on the pull request runs of `test.yml` created from 2026-12-22 15:30 UT
 - **The required check stays red.** A stopped slice is a failed job, not a skipped one. `unit-and-integration` fails for every slice result other than `success`.
 - **A slice never passes without running its tests.** The step can only fail the job or let it go on.
 - **Doubt runs the tests.** Only a proven failure of a named job stops a slice.
-- **The merge queue and `main` run everything**, as before.
-- **A re-run works.** The jobs are read for the current attempt. When someone re-runs the failed jobs, `lint` is running again or has passed, so the slices run.
+- **The merge queue and `main` never stop early.** They run what they ran before.
+- **A re-run works.** GitHub returns the latest execution of each job. When someone re-runs the failed jobs, `lint` is running again or has passed, so the slices run. When someone re-runs only a slice, `lint` is still failed and the slice stops again.
 
 ## Options not taken
 
@@ -38,6 +38,6 @@ Measured on the pull request runs of `test.yml` created from 2026-12-22 15:30 UT
 
 Each slice asks once, before its tests. A slice that is already running when `lint` fails runs to its end.
 
-A run with stopped slices is an incomplete shadow comparison for the affected-tests work (SCRUM-1149): a test that a stopped slice would have failed is not compared. `affected-shadow-check` says so in its summary and does not list the stopped slices as failures. Such a run never counts towards the 100 shadow pull requests of the turn-on gate. The merge decision loses nothing, because that head cannot merge and the next push runs the slices again.
+A run with stopped slices is an incomplete shadow comparison for the affected-tests work (SCRUM-1149): a test that a stopped slice would have failed is not compared. `affected-shadow-check` says so in its summary and does not list the stopped slices as failures. It says the same when it cannot read the results of a failed slice for any other reason, because GitHub can leave out the step list of a job. Such a run never counts towards the 100 shadow pull requests of the turn-on gate. The merge decision loses nothing, because that head cannot merge and the next push runs the slices again.
 
 A push that fails `lint` and also breaks a test shows only the lint failure if the slices had not started yet. The author sees the test failure on the next push. The preflight before a push runs lint and type-check locally, so this case should be rare.
