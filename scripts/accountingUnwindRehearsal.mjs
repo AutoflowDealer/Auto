@@ -193,7 +193,7 @@ async function prepare(ctx) {
   const invoiceId = invoices[0]._id;
   await must("mutation", "bankAccounts:setReconciliationTarget", { orgId, bankAccountId: bankId });
   await ctx.approverMust("mutation", "applications:confirmDisbursement", { orgId, applicationId, disbursedAmountMinor: 12500000,
-    bankAccountId: bankId, idempotencyKey: key() });
+    bankAccountId: bankId, expectedChequeId: null, idempotencyKey: key() });
   await must("mutation", "sales:setCommissionAmount", { orgId, saleId, commissionAmount: 250 });
   return { orgId, periodId, periodStart: Date.UTC(year, month, 1), periodEnd: Date.UTC(year, month + 1, 1) - 1,
     codes, bankId, customerId, companyId, vehicleId, quoteId, depositId, applicationId, saleId, invoiceId };
