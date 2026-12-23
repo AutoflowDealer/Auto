@@ -1,7 +1,8 @@
 /**
  * Claude Code PreToolUse hook. Blocks git commit / git push / PR creation
  * (and the GitHub MCP write tools) unless the skills the README table requires
- * for the files involved were invoked earlier in this session.
+ * for the files involved were invoked earlier in this session. A `git push` of
+ * code also needs a passing preflight record (pushPreflight.mjs).
  *
  * Reads the hook JSON on stdin. Evidence is the session transcript: a `Skill`
  * tool call, or a typed /skill command. Deny = JSON permissionDecision on
@@ -18,6 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
+import { deletesOnly, pushPreflightProblem } from "./pushPreflight.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 const UNKNOWN_BASE = { sensitive: ["(changed files unknown)"], gate: [], code: ["(unknown)"] };
@@ -420,6 +422,7 @@ export function gitSteps(original) {
       opaque: OPAQUE_REPO_OPTION.test(m[1]) || REPO_ENV.test(before) || cdAll.length > cdDirs.length,
       paths: args.paths,
       unknown: args.unknown,
+      ...(step === "push" && deletesOnly(splitArgs(command.slice(m.index + m[0].length))) && { deleteOnly: true }),
     });
   }
   if (/\bgh\s+pr\s+create\b/.test(command)) steps.push({ ...unknownStep("pr"), unknown: false });
@@ -511,9 +514,18 @@ export function stepsFor(input, exe = gitExecutable()) {
   return [];
 }
 
-export function decide(input, transcriptText, exe) {
+/** Why a `git push` in the command still needs a preflight run, or null. A heredoc body is text, not a push. */
+function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
+  // Only a shell command has `command`; the GitHub API tools push no local commit.
+  const steps = gitSteps(String(ti.command ?? "").replace(HEREDOC, "$1"));
+  return pushPreflightProblem(steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
+}
+
+export function decide(input, transcriptText, exe = gitExecutable()) {
   const steps = stepsFor(input, exe);
-  if (steps.length === 0) return null;
+  // Every push the preflight rule can judge is among these steps, so other commands are not parsed a second time.
+  const preflight = steps.some((s) => s.step === "push") ? preflightProblem(input, exe) : null;
+  if (steps.length === 0) return preflight;
   const have = invokedSkills(transcriptText);
   const problems = [];
   for (const { step, files } of steps) {
@@ -522,12 +534,13 @@ export function decide(input, transcriptText, exe) {
       if (!have.has(skill)) problems.push(`  - ${skill} (${why}) before ${step}`);
     }
   }
-  if (problems.length === 0) return null;
+  if (problems.length === 0) return preflight;
   return [
     "Blocked by the skill gate (.claude/skills/README.md, scripts/skillEnforcement).",
     "Invoke these skills with the Skill tool in this session, apply them, then retry:",
     ...new Set(problems),
     "Money and permission fixes also need a red run of the new test before the fix. The PR check verifies the evidence section.",
+    ...(preflight ? ["", preflight] : []),
   ].join("\n");
 }
 
