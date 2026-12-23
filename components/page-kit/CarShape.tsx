@@ -49,7 +49,7 @@ const TONES: Record<CarTone, { body: string; windows: string; wheels: string }> 
   waiting: {
     body: "fill-(--show-wait) stroke-(--show-accent) [stroke-width:1.5]",
     windows: "fill-(--show-wait-window)",
-    wheels: `fill-(--show-accent) ${RIM}`,
+    wheels: `fill-(--show-accent-text) ${RIM}`,
   },
   past: { body: "fill-(--show-past)", windows: SURFACE, wheels: `fill-(--show-past) ${RIM}` },
   pastStrong: { body: "fill-(--show-past-strong)", windows: SURFACE, wheels: `fill-(--show-past-strong) ${RIM}` },
@@ -87,29 +87,32 @@ export function CarShape({ shape, tone, className }: Readonly<{
   );
 }
 
-/** One customer payment: red once it is late, amber while it is only due. */
-export function BillShape({ late }: Readonly<{ late: boolean }>) {
+/** What a colour means is its page's to say. */
+const MARK_TONES = { accent: "fill-(--show-accent)", amber: "fill-(--show-amber)", idle: "fill-(--show-idle)" } as const;
+type MarkProps = Readonly<{ tone: keyof typeof MARK_TONES }>;
+
+export function BillShape({ tone }: MarkProps) {
   return (
     <svg
       viewBox="0 0 16 20"
       aria-hidden="true"
       focusable="false"
-      data-bill={late ? "late" : "due"}
-      className={cn("block w-3.5", late ? "fill-(--show-accent)" : "fill-(--show-amber)")}
+      data-bill={tone}
+      className={cn("block w-3.5", MARK_TONES[tone])}
     >
       <path fillRule="evenodd" d="M2 1H14V19L11 17L8 19L5 17L2 19ZM5 5.5V7.5H11V5.5ZM5 10V12H11V10Z" />
     </svg>
   );
 }
 
-export function PersonShape({ quiet }: Readonly<{ quiet: boolean }>) {
+export function PersonShape({ tone }: MarkProps) {
   return (
     <svg
       viewBox="0 0 16 20"
       aria-hidden="true"
       focusable="false"
-      data-person={quiet ? "quiet" : "active"}
-      className={cn("block w-3.5", quiet ? "fill-(--show-accent)" : "fill-(--show-idle)")}
+      data-person={tone}
+      className={cn("block w-3.5", MARK_TONES[tone])}
     >
       <circle cx="8" cy="5" r="4" />
       <path d="M1 19C1 13.5 4 11 8 11S15 13.5 15 19Z" />

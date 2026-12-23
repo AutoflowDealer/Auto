@@ -140,9 +140,9 @@ test("each sold car opens its own deal and says when its finance is not confirme
   const november = screen.getByRole("list", { name: /November/ });
   const [first, second] = within(november).getAllByRole("link");
   expect(first.getAttribute("href")).toBe("/org/sales/sale-a/deal");
-  expect(first.textContent).toContain("Finance pending");
+  expect(first.textContent).toContain("Payout not confirmed");
   expect(second.textContent).toContain("17 Nov");
-  expect(second.textContent).not.toContain("Finance pending");
+  expect(second.textContent).not.toContain("Payout not confirmed");
 });
 
 test("a deal ready for delivery joins this month's row once, even after its sale is recorded", () => {
@@ -166,7 +166,7 @@ test("a delivered car is never called ready: its row opens the deal to close it"
   state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([], [delivery("9"), delivered]);
   show();
   expect(line("Changan Model 9 is ready for delivery")).toBeTruthy();
-  expect(hrefOf("Deliver car")).toBe("/org/applications/app-9/deal?stage=HANDOVER");
+  expect(hrefOf("Hand it over")).toBe("/org/applications/app-9/deal?stage=HANDOVER");
   const closing = line("Changan Model 10 delivered, deal not closed yet");
   // The approval date is not the delivery date, so none is given.
   expect(closing.parentElement?.textContent).toMatch(/yetWith Sami, 11,100(\.000)? JOD$/);
@@ -179,7 +179,7 @@ test("a delivered car is never called ready: its row opens the deal to close it"
 test("every payout car opens its own deal and the button opens the oldest", () => {
   state.answers["dashboardShowroom:waitingDeals"] = waitingDeals([waiting("new", "sale-new", 5), waiting("old", null, 28)], []);
   show();
-  expect(screen.getByText("Finance payout not confirmed on 2 deals")).toBeTruthy();
+  expect(screen.getByText("Finance payout not confirmed yet on 2 deals")).toBeTruthy();
   expect(hrefOf(/Model old.*28 days/)).toBe("/org/applications/app-old/deal?stage=DISBURSEMENT");
   expect(hrefOf(/Model new.*5 days/)).toBe("/org/sales/sale-new/deal?stage=DISBURSEMENT");
   expect(hrefOf("Confirm payout")).toBe("/org/applications/app-old/deal?stage=DISBURSEMENT");
@@ -202,7 +202,7 @@ test("someone who may only look is offered the deal and the list, not the action
   show(withPermissions("view:sales", "view:leads"));
   expect(screen.getAllByRole("link", { name: "Open deal" })).toHaveLength(2);
   expect(hrefOf("Open list")).toBe("/org/leads?scope=quiet");
-  for (const action of ["Confirm payout", "Deliver car", "Assign"]) {
+  for (const action of ["Confirm payout", "Hand it over", "Assign them"]) {
     expect(screen.queryByRole("link", { name: action })).toBeNull();
   }
   expect(screen.queryByRole("button", { name: "New sale" })).toBeNull();
@@ -282,7 +282,7 @@ test("late customer payments come first, open the receivables and stop the all c
   state.answers["dashboard:todayForRole"] = payments(3, 1, 2);
   state.answers["dashboardShowroom:quietLeads"] = { ...noQuietLeads, activeCount: 9, quietCount: 5, longestQuietDays: 8 };
   show();
-  const [first] = within(screen.getByRole("region", { name: "Needs your attention" })).getAllByRole("listitem");
+  const [first] = within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("listitem");
   expect(first.textContent).toContain("3 payments are late");
   expect(plainSpaces(first)).toContain("5,400 JOD, 1 payment due today, 2 cheques due this week");
   expect(within(first).getByRole("link", { name: "View payments" }).getAttribute("href")).toBe("/org/accounting?section=receivables");
@@ -340,7 +340,8 @@ test("without settings the day is the server's and the currency one the person w
   state.settings = null;
   state.answers["dashboardShowroom:agingStock"] = { ...noAgedStock, currency: "USD" };
   show(withPermissions("view:sales", "view:reports", "view:cost_price", "view:vehicles"));
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("DashboardTuesday, 22 December9 days left this month");
+  expect(screen.getByRole("heading", { level: 1, name: "Dashboard: Tuesday, 22 December" })).toBeTruthy();
+  expect(screen.getByText("9 days left this month")).toBeTruthy();
   expect(screen.getAllByText("Revenue")[0].parentElement?.textContent).toBe("Revenue 9,800 USD");
   cleanup();
   // Stock is still loading, so its currency may yet come: no figure and no verdict.
@@ -357,7 +358,7 @@ test("without settings the day is the server's and the currency one the person w
 test("loading and all clear are said once in one polite region, not again on every refresh", () => {
   state.answers["dashboardShowroom:quietLeads"] = undefined;
   const view = show();
-  const region = within(screen.getByRole("region", { name: "Needs your attention" })).getByRole("status");
+  const region = within(screen.getByRole("region", { name: "Needs you" })).getByRole("status");
   expect(region.textContent).toBe("Loading...");
   state.answers["dashboardShowroom:quietLeads"] = noQuietLeads;
   redraw(view);
@@ -389,7 +390,7 @@ test("a failed sales read leaves the rest of the page standing", () => {
   showFailed();
   expect(screen.getByRole("alert").textContent).toContain("Unavailable");
   expect(screen.queryByText(/You have not sold/)).toBeNull();
-  expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Needs you" })).toBeTruthy();
 });
 
 test("a read that stopped at its cap is never an empty list or a full count", () => {
@@ -454,7 +455,7 @@ test("large counts become a bar instead of hundreds of pictures", () => {
     activeCount: 300, quietCount: 120, unassignedQuietCount: 0, longestQuietDays: 67, complete: true,
   };
   const { container } = show();
-  expect(screen.getByText("120 of 300 customers have gone quiet")).toBeTruthy();
+  expect(screen.getByText("120 of 300 leads have gone quiet")).toBeTruthy();
   expect(container.querySelector("[data-person]")).toBeNull();
   expect(container.querySelector("[data-share-bar]")).toBeTruthy();
 });
@@ -468,7 +469,7 @@ test("a busy month keeps every car reachable and named", () => {
   expect(links.map((link) => link.getAttribute("href"))).toEqual(
     cars.slice(0, 36).map((one) => `/org/sales/${one.saleId}/deal`),
   );
-  expect(links[0].getAttribute("aria-label")).toBe("Changan E-Star 2025 · 17 Nov · Finance pending");
+  expect(links[0].getAttribute("aria-label")).toBe("Changan E-Star 2025 · 17 Nov · Payout not confirmed");
   expect(hrefOf("And 4 more")).toBe("/org/deals");
 });
 
@@ -574,27 +575,25 @@ test("a page left open rolls into the new month without losing what is on screen
   act(() => { vi.advanceTimersByTime(60_000); });
   expect(keys).toHaveLength(2);
   // The new answer is still on its way: December stays, and no skeleton shows.
-  expect(screen.getByText("One more would match November.")).toBeTruthy();
+  expect(screen.getByText(/One more would match November\.$/)).toBeTruthy();
   expect(view.container.querySelector("[data-car='idle']")).toBeNull();
 
   serverHasAnswered = true;
   redraw(view);
-  expect(screen.getByText("One car would match December.")).toBeTruthy();
+  expect(screen.getByText(/One car would match December\.$/)).toBeTruthy();
   // The old subscription is let go once the new one has answered.
   state.asked = [];
   redraw(view);
-  const stillAsked = state.asked.filter((query) => query.name === "dashboardShowroom:soldCars").map((query) => query.args);
-  expect(new Set(stillAsked.map((args) => JSON.stringify(args)))).toEqual(
-    new Set([JSON.stringify({ orgId: "org", refreshKey: keys[1] })]),
-  );
+  const stillAsked = state.asked.filter((query) => query.name === "dashboardShowroom:soldCars").map((query) => JSON.stringify(query.args));
+  expect(new Set(stillAsked)).toEqual(new Set([JSON.stringify({ orgId: "org", refreshKey: keys[1] })]));
 });
 
 test("Arabic reads as Arabic with Latin digits", () => {
   state.locale = "ar";
   show();
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("الثلاثاء، 22 ديسمبر");
+  expect(screen.getByRole("heading", { level: 1, name: "الرئيسية: الثلاثاء، 22 ديسمبر" })).toBeTruthy();
   expect(screen.getAllByRole("heading", { level: 2 })[0].textContent).toBe(
-    "بعت سيارة واحدة هذا الشهر. سيارة واحدة تفصلك عن نوفمبر.",
+    "بعت سيارة وحدة هالشهر. سيارة وحدة بتفصلك عن نوفمبر.",
   );
-  expect(screen.getByText("لا شيء يحتاج متابعتك الآن.")).toBeTruthy();
+  expect(screen.getByText("ما في شي محتاجك هلأ.")).toBeTruthy();
 });

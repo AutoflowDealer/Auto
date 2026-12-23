@@ -7,17 +7,19 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { RecordTransferDialog, type TransferBalances } from "@/components/accounting/bankAccounts/RecordTransferDialog";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
+import { pageColours } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { showroomLinks } from "./showroom/links";
 
 type Accounts = FunctionReturnType<typeof api.bankAccounts.list>;
 
 /**
- * The dialog is portalled out of `.showroom`: it carries the dashboard's colours with it, under the names the form uses.
- * `--show-button` is a red in both themes, so its text is the app's own text on red.
+ * The dialog is portalled out of <PageFrame>, so it carries the page's colours with it. Its main button alone is the
+ * page's red in both themes, with the text on red. That red is too dark to read as text on the dark page, so a warning
+ * there takes the page's light accent; the `!` lets it win over the unlayered `.warm-shell`.
  */
 const showroomLook =
-  "showroom rounded-[22px] sm:rounded-[22px] [--border:var(--show-rule)] [--input:var(--show-outline)] [--muted:var(--show-panel)] [--primary-foreground:var(--destructive-foreground)] [--primary:var(--show-button)] [--ring:var(--show-accent-text)]";
+  `${pageColours} rounded-[22px] sm:rounded-[22px] dark:[--destructive:var(--show-accent-text)]! [&_[type=submit]]:[--primary-foreground:var(--destructive-foreground)] [&_[type=submit]]:[--primary:var(--show-button)]`;
 
 /** Records a transfer without leaving the dashboard. The accounts are asked for once somebody opens it. */
 export function DashboardTransfer({ orgId, balances, className }: Readonly<{

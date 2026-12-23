@@ -133,4 +133,11 @@ describe("the release binds Sonar to the main-branch analysis, from the check ru
   test("two main-branch analyses are still ambiguous", async () => {
     expect((await judge([sonar(1, MAIN_URL), sonar(4, MAIN_URL)])).ok).toBe(false);
   });
+
+  test("a check run read twice with a new details_url is not a repeat", async () => {
+    // The list shifted between two pages and run 1's URL was updated in that window: its second read is the main analysis.
+    const v = await judge([sonar(1, PR_URL), sonar(1, MAIN_URL), { ...sonar(2, MAIN_URL), suite: 41 }]);
+    expect(v.ok).toBe(false);
+    expect(v.failures[0]).toMatch(/2 results share that producer and name/);
+  });
 });
