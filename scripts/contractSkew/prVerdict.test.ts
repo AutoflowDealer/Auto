@@ -217,6 +217,16 @@ describe("real comparisons of a change and its base", { timeout: 240_000 }, () =
     expect(result.status).toBe("FAIL");
     expect(result.failures.join("\n")).toContain("contract changed under a baselined path");
   });
+  test("a drifted call that the change unproves for another reason fails", () => {
+    // The base already differs from the review, so only the cause in the message tells the two trees apart.
+    const id = { fieldType: { type: "id", tableName: "orgs" }, optional: false };
+    const deployed = { ...update, args: { type: "object", value: { orgId: id } } };
+    const reviewed = { ...review(compare("string", [], { deployed }).report.unproven[0]), cause: "an older cause" };
+    const [base, head] = ["string", "any"].map((payload) => compare(payload, [reviewed], { deployed }));
+    expect([base.code, head.code]).toEqual([10, 10]);
+    expect(judge(base, head, ["app/types.ts"]).status).toBe("FAIL");
+    expect(judge(base, base, unrelated).status).toBe("WARNING");
+  });
   test.each([
     [{ fingerprint: "wrong" }, "contract changed under a baselined path"],
     [{ cause: "wrong" }, "contract changed under a baselined path"],

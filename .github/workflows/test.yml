@@ -652,26 +652,13 @@ jobs:
         set +e
         node scripts/contractSkew/cli.mjs "${args[@]}" > comparator.log 2>&1
         code=$?
-        # A deploy may have started while the comparison ran.
-        withdrawn=false
-        if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
-          # Only a verdict about the spec is withdrawn. A comparator that failed
-          # (1, 2, or a killed process) stays a failure.
-          case "$code" in
-            0|5|6|7|9|10) code=3; withdrawn=true ;;
-            *) ;;
-          esac
-        fi
-        # The comparator annotates every finding on the whole client. Only the
-        # verdict below may annotate this change.
-        if [ "$withdrawn" = false ]; then sed 's/^::/comparator ::/' comparator.log; fi
 
         # Drift is this change's when its base does not report it. So the base
         # compares its own tree, with its own comparator and dependencies (a
         # link to this checkout's node_modules would lend it the change's
         # packages/shared) and the same spec and arguments.
         base_code=""
-        if [ "$withdrawn" = false ] && node scripts/contractSkew/prVerdict.mjs --has-drift; then
+        if node scripts/contractSkew/prVerdict.mjs --has-drift; then
           base_dir="$RUNNER_TEMP/skew-base"
           (
             set -e
@@ -693,6 +680,21 @@ jobs:
           fi
           sed 's/^::/base ::/' base.log
         fi
+
+        # A deploy may have started while the comparisons ran, so this comes
+        # after both of them.
+        withdrawn=false
+        if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
+          # Only a verdict about the spec is withdrawn. A comparator that failed
+          # (1, 2, or a killed process) stays a failure.
+          case "$code" in
+            0|5|6|7|9|10) code=3; withdrawn=true ;;
+            *) ;;
+          esac
+        fi
+        # The comparator annotates every finding on the whole client. Only the
+        # verdict below may annotate this change.
+        if [ "$withdrawn" = false ]; then sed 's/^::/comparator ::/' comparator.log; fi
         set -e
         node scripts/contractSkew/prVerdict.mjs --exit-code "$code" --base-exit-code "$base_code"
 

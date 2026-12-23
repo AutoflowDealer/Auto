@@ -22,8 +22,7 @@ reported as a pass.
   name is needed. The job gains `actions: read`.
 - The live spec is the artifact of the last successful production release, taken
   as `contract-skew.yml` takes it (SCRUM-1070). No Convex credential.
-- When the comparison of the change reports evidence drift and was not
-  withdrawn, the step adds a `git worktree` of the base under `$RUNNER_TEMP`,
+- When the comparison of the change reports evidence drift, the step adds a `git worktree` of the base under `$RUNNER_TEMP`,
   installs the base's dependencies there, and runs the base's own `cli.mjs` with
   the same arguments and a copy of the same spec (the comparator reads a spec
   only from inside its directory or the OS temp directory). Without drift the
@@ -69,9 +68,13 @@ reported as a pass.
   `type-check` is red.
 - Exit 3 also covers a crash inside the comparator. It only warns, so a change
   that crashes the detector passes this step. The detector's tests are the guard.
-- A drift message names the client file, call site, function, path and kind, not
-  the recorded cause. Where the base already reports the same message, a change
-  that makes that difference worse only warns.
+- A drift message names the client file, call site, function, path and kind. When
+  the contract under a baselined path changed, it also names the cause and
+  fingerprint found now, so a change that makes an existing difference worse has
+  a new message and fails.
+- Where the base's baseline cannot be loaded, that one message hides all other
+  drift of the base. A change that leaves the baseline unloadable only warns. A
+  change that repairs it gets the hidden drift as new messages, and fails.
 - Drift that already exists and that the change moves (another file or call
   site), recounts, or renumbers (`entry #N` of a malformed entry) has a new
   message, and fails that change.
@@ -83,7 +86,8 @@ reported as a pass.
   such case.
 - The base comparison runs the base's detector. A change to the detector that
   reports more drift fails this check until the baseline covers it.
-- After a deploy during the run, only a verdict about the spec (0, 5, 6, 7, 9,
+- The step checks for a new deploy once, after both comparisons. After a deploy
+  during the run, only a verdict about the spec (0, 5, 6, 7, 9,
   10) is withdrawn. A failed comparator stays a failure.
 - A call to a function that is not deployed yet is a proven break (7), not an
   unproven path. Its baseline entry is checked only after the deploy.

@@ -196,7 +196,9 @@ export function evaluateBaseline(unproven, loaded, now = new Date()) {
       continue;
     }
     if (current.fingerprint !== entry.fingerprint || current.cause !== entry.cause) {
-      problems.push(`contract changed under a baselined path - the review no longer applies: ${describe(entry)}`);
+      // prVerdict.mjs compares these messages between two trees, so the message says what the finding is now.
+      const now = `now: ${current.cause} [${current.fingerprint}]`;
+      problems.push(`contract changed under a baselined path - the review no longer applies: ${describe(entry)}; ${now}`);
       continue;
     }
     if (current.multiplicity !== entry.multiplicity) {
