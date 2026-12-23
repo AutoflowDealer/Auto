@@ -99,8 +99,10 @@ describe("chat list by membership", () => {
     expect(two).toMatchObject({ hasMore: true, unreadCount: 3, unreadIsExact: true });
 
     expect((await read(3)).hasMore).toBe(false);
-    expect((await read(0)).conversations).toHaveLength(1);
-    expect((await read(Number.NaN)).conversations).toHaveLength(3);
+    expect((await read(-1)).conversations.map((c) => c._id)).toEqual([newest]);
+    // Zero and not-a-number mean "no number asked for".
+    expect((await read(0)).conversations).toEqual((await read()).conversations);
+    expect((await read(Number.NaN)).conversations).toEqual((await read()).conversations);
   });
 
   test("past the read limit the count is not called exact and the newest activity is still first", async () => {
@@ -113,6 +115,32 @@ describe("chat list by membership", () => {
 
     expect(result.conversations[0]?._id).toBe(oldButActive);
     expect(result).toMatchObject({ hasMore: true, unreadCount: 301, unreadIsExact: false });
+  });
+
+  test("at exactly the read limit every unread chat is counted and the number is exact", async () => {
+    const { org, aliceId, bobId, conversation, asBob } = await setup();
+    for (let i = 0; i < 300; i++) await conversation(org.orgId, [aliceId, bobId], NOW - i);
+
+    const result = await asBob.query(api.directMessages.listMyConversations, { orgId: org.orgId, limit: 300 });
+
+    expect(result).toMatchObject({ hasMore: false, unreadCount: 300, unreadIsExact: true });
+  });
+
+  test("a person whose membership ended lists and marks nothing", async () => {
+    const { t, org, bobId, asBob, conversationId, second, statuses } = await setupThread();
+    await t.run(async (ctx) => {
+      const rows = await ctx.db.query("memberships").withIndex("by_org", (q) => q.eq("orgId", org.orgId)).collect();
+      for (const row of rows) if (row.userId === bobId) await ctx.db.delete(row._id);
+    });
+    const { listConversations, listMyConversations, getUnreadCount, markRead, markDelivered } = api.directMessages;
+
+    for (const list of [listConversations, listMyConversations, getUnreadCount]) {
+      await expect(asBob.query(list, { orgId: org.orgId })).rejects.toThrow();
+    }
+    for (const mark of [markRead, markDelivered]) {
+      await expect(asBob.mutation(mark, { conversationId, seenMessageId: second })).rejects.toThrow();
+    }
+    expect(await statuses()).toEqual(["sent", "sent"]);
   });
 
   test("someone outside the dealership is refused", async () => {
@@ -209,6 +237,28 @@ describe("marks stop at the message the person saw", () => {
     }
     expect(await statuses()).toEqual(["sent", "sent"]);
     expect(await unread()).toBe(1);
+  });
+
+  test("a removed message is refused and changes nothing", async () => {
+    const { t, asBob, conversationId, first, statuses, unread } = await setupThread();
+    await t.run((ctx) => ctx.db.delete(first));
+
+    for (const mark of [api.directMessages.markRead, api.directMessages.markDelivered]) {
+      await expect(asBob.mutation(mark, { conversationId, seenMessageId: first })).rejects.toThrow("Message not found.");
+    }
+    expect(await statuses()).toEqual(["sent"]);
+    expect(await unread()).toBe(1);
+  });
+
+  test("a caller that sends no seen message still marks up to the newest one", async () => {
+    const { asBob, conversationId, statuses, unread } = await setupThread();
+
+    await asBob.mutation(api.directMessages.markDelivered, { conversationId });
+    expect(await statuses()).toEqual(["delivered", "delivered"]);
+
+    await asBob.mutation(api.directMessages.markRead, { conversationId });
+    expect(await statuses()).toEqual(["seen", "seen"]);
+    expect(await unread()).toBe(0);
   });
 
   test("someone outside the conversation marks nothing", async () => {

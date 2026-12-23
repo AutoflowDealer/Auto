@@ -1,0 +1,39 @@
+{
+  "id": "a-finance-manager-without-view-finance-with-no-action-open-is-served-no-cheque",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "MANAGE_FINANCE_WITHOUT_VIEW_FINANCE",
+        "org": "A"
+      },
+      "action": "applications.dealCockpit",
+      "input": {}
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.fcCheque.live.kind",
+      "value": "HIDDEN"
+    }
+  ],
+  "matrixRow": "SCRUM974-withheld-face",
+  "impl": {
+    "file": "convex/chequeCockpitServed.test.ts",
+    "testName": "a finance manager without finance access is served nothing while neither attest nor correct is available"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-23"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "ed67c4d402a0b62a2558058f5e43af962378e78514b5b4836d9e5f77e3c3b63b"
+}

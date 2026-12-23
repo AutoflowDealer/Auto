@@ -2,6 +2,26 @@
 
 The notes below were moved from the original pin table. They record historical source changes and review obligations at the revisions they name. The current byte counts and digests are in [the reviewed manifest](../../scripts/protectedSourcePinManifest.ts).
 
+## SCRUM-1206 the oversized-deposit message reads the pilot switch when asked
+
+No behaviour change in production: `closeRefusals.ts` calls `unappliedDepositMessage()` where it imported a constant, so `DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED` is read at the call, not at module load. Previous postimage: 22847 bytes, sha256 1c00f7348749ffb4992e489dead71b835db68d04a420f34b253db5cfb2d647aa. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 an oversized deposit on an old cash deal
+
+Read side only: `treatmentBlockers` in `closeRefusals.ts` compares the held deposit with the bill before it asks for the cash terms, which call a deal with no recorded mode "not cash". The lists the command reads are unchanged. Previous postimage: 22711 bytes, sha256 43e436b061d56940fc2a6e5371c5b193732f624a7b1f9e2c1913d2bbad93bd05.
+
+## SCRUM-1206 the deal page query answers the close
+
+Read side only: `closeRefusals.ts` adds `closeBlockers` and `mayCloseDeal`, which walk the three lists for `dealPage.decision`, and `domains/deal/index.ts` exports them and `offersPapers`. The lists the command reads are unchanged. Previous postimages: closeRefusals.ts 19291 bytes, sha256 555f21437561f9768f4bb40cdb6011f37e4fbe2c12c826d1ece609b647b679f3; index.ts 2810 bytes, sha256 649095a4f0d1174b479059b005a66afd98c0091d4ef1c97f39790f5e12bfab2c. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 one source for the other actions
+
+No behaviour change: `convex/domains/deal/index.ts` additionally exports the `otherAction` validator, which `dealPage.decision` uses for `also`. Previous postimage: 2797 bytes, sha256 ef0d0d0e31d4a588ad904b9847399d8a23040bf41084a13146d4c2e0f3355aed. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the deal page answers the papers step
+
+`statusRefusals.ts`: the approval check's list of outstanding required papers is now the exported `outstandingRequiredDocuments`, shared with the deal page query; the check's reads, order and error are unchanged. `convex/domains/deal/index.ts` additionally exports `papersStepAnswer`. Previous postimages: statusRefusals.ts 11229 bytes, sha256 30b6665394cad29338397c9f9500fccb269180e7709ff4247f4d9b5349de6bb7; index.ts 2744 bytes, sha256 34b579552b98efc4535a6036a31d101c5129251be9c112ded0ca375d12687c7b. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
 ## SCRUM-1206 an unclear commitment refuses a rejection with the other rejection refusals
 
 `statusRefusals.ts`: `rejectionRefusals` gains a last entry, `VEHICLE_COMMITMENT_AMBIGUOUS`, when a car of the deal's quote has more than one OPEN commitment root, with the message the release already threw after the writes. The release keeps its own check. Previous postimage: 10233 bytes, sha256 080d9f46d13af24a0b590b3314ea4315c76aa3333be18a990f74c8bb2f9a9e47. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
@@ -13,6 +33,14 @@ The notes below were moved from the original pin table. They record historical s
 ## SCRUM-1206 names of the status refusals
 
 No behaviour change in `statusRefusals.ts`: variables that hold a refusal are named so, and the own-deal test is one private function, `isRefusedOwnDeal`, with the same reads. Previous postimage: 10137 bytes, sha256 8d86af7424c364db7793cd11146295611d03e669942f48fdbe09e8335eb563a8. The pin was computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the close's last refusals moved out of the finalize command
+
+The closing plan, the unpaid forward, the recognition date and the refund or forfeiture period moved from `finalizeDeal.ts` into `closePlanRefusals` in `closeRefusals.ts`, with the sale's kind (`closeSaleKind`). Order, error values, redaction and reads are unchanged; the finalize instant is now taken once before the plan and passed in. Previous postimages: finalizeDeal.ts 16796 bytes, sha256 797e4786f44d28b79564dd744d2365a8b315ca3c8c9b5fc4d1e92f6f869b9c6a; closeRefusals.ts 11716 bytes, sha256 8be20c779bfe6e28d55aee33ffeeb95795d79f44cb4db9d47ae0a835ebc23f20. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
+
+## SCRUM-1206 the close's second refusal group moved out of the finalize command
+
+The checks from the closing inputs to the required documents moved from `finalizeDeal.ts` into `closeDealRefusals` in `closeRefusals.ts`; `throwFirstRefusal` in `refusals.ts` now also hands back what a list returns. Order, error values, redaction and reads are unchanged. Previous postimages: finalizeDeal.ts 22049 bytes, sha256 a27a7d1b054ff7f1a6b7e9ec290b2e9d40e5ce65bcc74dc7e047f1f9ab9f447b; closeRefusals.ts 4426 bytes, sha256 ca535e2ec615143d72a2da66c957122e91a1a99810dd030c35eda1fd86797cab; refusals.ts 982 bytes, sha256 2d523340d9fc5a095ae6d34a405deb678627238593cae87d90661d86d179e28e. The pins were computed from the LF-normalized source. Independent certification is required on the exact renewed revision.
 
 ## SCRUM-1206 the close's first refusals moved out of the finalize command
 
@@ -990,4 +1018,13 @@ The owner directed this change in Jira SCRUM-1067 (ruling 2026-11-30, comment 26
 // SCRUM-31 RENEWAL 2026-12-22: the disbursement-confirmed manager notice no longer passes the amount (its recipients
 // need not hold view:finance). No posting, guard or write changed. Recheck on the exact candidate with the review seats.
 // Previous postimage: 16885 bytes, sha256 47b990fba7f2c4232d98c85c3686dbb2cabddaf18b4a802bfe1cc165fbe17cfd.
+~~~~
+
+## convex/domains/deal/cockpitProjection.ts
+
+~~~~text
+// SCRUM-974 RENEWAL 2026-12-23: the cockpit serves the attestation target's reviewed state, and serves a manage:finance
+// caller without view:finance the live cheque (face not shown) only while attest or correct is available. Read model
+// only: no posting, guard or write changed. Recheck on the exact candidate with the review seats.
+// Previous postimage: 22430 bytes, sha256 f6f6d4cd032717787da2e75fcfdc43841522c08755d139eb0525d36676d2a3aa.
 ~~~~

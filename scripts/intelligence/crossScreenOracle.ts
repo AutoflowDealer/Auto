@@ -12,13 +12,8 @@
  * SCRUM-486 oracle, which checks them against owner-ruled literals.
  */
 
-/** A relation the readings of one fact must satisfy. */
-export type Relation =
-  | { kind: "equal" } // every surface shows the same number
-  | { kind: "parts-within-first" }; // surfaces[1..] added together never exceed surfaces[0]
-
 export type Surface = {
-  /** Stable id used in findings, e.g. "dashboard.activeLeads". */
+  /** Stable id used in findings, e.g. "nav.bellBadge". */
   id: string;
   /** Route the reading comes from, relative to /{orgId}. */
   route: string;
@@ -29,7 +24,7 @@ export type Surface = {
 export type Fact = {
   id: string;
   description: string;
-  relation: Relation;
+  /** Every surface must show the same number. */
   surfaces: Surface[];
   /** Set when a surface counts rows that another surface may legitimately omit. */
   caveat?: string;
@@ -47,33 +42,16 @@ export type Verdict =
 /**
  * The checked-in catalogue. Every surface is a read of one screen's own number,
  * not of the query behind it, so a screen that miscounts its own data is seen.
+ *
+ * Retired 2026-12-23 (SCRUM-1223): leads.tilesWithinTotal and
+ * leads.tilesWithinActive. The dashboard redesign removed the Leads card they
+ * read, so both were always UNREADABLE. Both compared figures from one
+ * dashboard.stats result, so neither was an independent cross-check.
  */
 export const FACTS: Fact[] = [
   {
-    id: "leads.tilesWithinTotal",
-    description: "Dashboard Leads card: the New and Qualified tiles together cannot exceed the Total Leads headline.",
-    relation: { kind: "parts-within-first" },
-    surfaces: [
-      { id: "dashboard.totalLeads", route: "/dashboard", reads: "Total Leads headline" },
-      { id: "dashboard.tileNew", route: "/dashboard", reads: "New tile" },
-      { id: "dashboard.tileQualified", route: "/dashboard", reads: "second tile (labelled Interested in EN; interested + test drive)" },
-    ],
-    caveat: "Other stages have no tile, so the parts may be smaller than the headline; only a part total ABOVE it is a contradiction. All figures come from one dashboard.stats result, so this is a same-source sanity check, not an independent cross-check.",
-  },
-  {
-    id: "leads.tilesWithinActive",
-    description: "Dashboard Leads card: New and Qualified are non-terminal stages, so together they cannot exceed the \"still active\" line.",
-    relation: { kind: "parts-within-first" },
-    surfaces: [
-      { id: "dashboard.stillActive", route: "/dashboard", reads: "\"N still active\" line" },
-      { id: "dashboard.tileNew", route: "/dashboard", reads: "New tile" },
-      { id: "dashboard.tileQualified", route: "/dashboard", reads: "second tile (labelled Interested in EN; interested + test drive)" },
-    ],
-  },
-  {
     id: "notifications.unread",
     description: "Unread notifications: the bell badge equals the unread rows among the newest 50 non-archived rows of the Notifications page.",
-    relation: { kind: "equal" },
     surfaces: [
       { id: "nav.bellBadge", route: "/notifications", reads: "bell badge (0 when absent)" },
       { id: "notifications.unreadRows", route: "/notifications", reads: "rows still showing the mark-as-read control, among the first 50 rows after Load more is exhausted" },
@@ -90,22 +68,11 @@ export function judge(fact: Fact, readings: Reading[]): Verdict {
   const missing = fact.surfaces.map((s) => s.id).filter((id) => !isCount(byId.get(id) ?? null));
   if (missing.length > 0) return { fact: fact.id, result: "UNREADABLE", missing };
 
-  const values = fact.surfaces.map((s) => byId.get(s.id) as number);
   const observed = fact.surfaces.map((s) => ({ surface: s.id, value: byId.get(s.id) as number }));
-
-  if (fact.relation.kind === "equal") {
-    const [first, ...rest] = values;
-    return rest.every((v) => v === first)
-      ? { fact: fact.id, result: "AGREE" }
-      : { fact: fact.id, result: "DISAGREE", expected: first, observed };
-  }
-  // parts-within-first: the parts may omit stages, so a part total BELOW the
-  // headline is legitimate; only a total ABOVE it is a proven contradiction.
-  const [head, ...parts] = values;
-  const total = parts.reduce((a, b) => a + b, 0);
-  return total <= head
+  const [first, ...rest] = observed;
+  return rest.every((o) => o.value === first.value)
     ? { fact: fact.id, result: "AGREE" }
-    : { fact: fact.id, result: "DISAGREE", expected: head, observed };
+    : { fact: fact.id, result: "DISAGREE", expected: first.value, observed };
 }
 
 /** A stable fingerprint so repeat findings merge (SCRUM-760 R1). */

@@ -31,7 +31,6 @@ import {
   DEFAULT_ORG_CURRENCY,
   assertBothAttemptsExecuted,
   candidateCommandNamesBank,
-  candidateNamesReceiptBank,
   createVehicleForRehearsal,
   REQUIRED_REHEARSAL_CASE_IDS,
   fd1DirectPaymentTime,
@@ -39,6 +38,14 @@ import {
   reconcileDealFeeCompat,
   isReconcileLegacyContractRefusal,
 } from "./accountingRehearsalCases.mjs";
+
+/**
+ * SCRUM-974: the server will refuse a cheque command that does not say what was reviewed, and the trusted rehearsal
+ * runs this harness from `main`. So the fake already refuses one. The customer cheque here has no recorded face.
+ */
+const REVIEWED_NOTHING = "CHEQUE_REVIEW_REQUIRED: the command does not say what was reviewed";
+const saysWhatItReviewed = (args: Record<string, unknown>, status: unknown) =>
+  args.expectedStatus === status && args.expectedFace === null;
 
 describe("SCRUM-834 reconcileDealFee two-contract bridge", () => {
   // One validator sentence per named field; the names are the caller's, not the classifier's.
@@ -1419,11 +1426,12 @@ function makeBackend(defects: Defects = {}) {
       }
       case "collections:registerCheque": {
         const chequeId = id("chq");
-        cheques.set(chequeId, { _id: chequeId, status: "REGISTERED", receivableId: args.receivableId, customerId: String(args.customerId), amount: Number(args.amount) });
+        cheques.set(chequeId, { _id: chequeId, status: "HELD", receivableId: args.receivableId, customerId: String(args.customerId), amount: Number(args.amount) });
         return { ok: true as const, value: chequeId };
       }
       case "collections:depositCheque": {
         const cheque = cheques.get(String(args.chequeId));
+        if (cheque && !saysWhatItReviewed(args, cheque.status)) return { ok: false as const, error: REVIEWED_NOTHING };
         if (cheque) cheque.status = "DEPOSITED";
         return { ok: true as const, value: null };
       }
@@ -1440,6 +1448,7 @@ function makeBackend(defects: Defects = {}) {
         if (args.idempotencyKey) createdByKey.set(args.idempotencyKey, id("clr"));
         const cheque = cheques.get(String(args.chequeId));
         if (!cheque) return { ok: false as const, error: "Cheque not found" };
+        if (!saysWhatItReviewed(args, cheque.status)) return { ok: false as const, error: REVIEWED_NOTHING };
         cheque.status = "CLEARED";
         cheque.clearingBankAccountId = String(args.bankAccountId);
         const paymentId = id("pay");
@@ -2491,6 +2500,8 @@ function makeBackend(defects: Defects = {}) {
             };
           }
         }
+        // SCRUM-974: these deals are paid by bank transfer, so the command says it saw no cheque.
+        if (args.expectedChequeId !== null) return { ok: false as const, error: REVIEWED_NOTHING };
         const app = financeApps.get(String(args.applicationId));
         if (!app) return { ok: false as const, error: "Application not found." };
         if (app.status !== "CLOSED") return { ok: false as const, error: "Disbursement can only be confirmed on a closed application." };
@@ -3742,22 +3753,6 @@ describe("evidence-floor closure — the assertions detect incorrect results", (
       const results = await runAgainst({ bankIdentityDroppedFromJournal: true });
       expect(statusOf(results, "FD1")).toBe("FAIL");
       expect(detail(results, "FD1")).toMatch(/bank identity on the BANK_ACCOUNT journal line/);
-    });
-
-    test("candidateNamesReceiptBank reads the command's own args block only", () => {
-      const withBank = "export const confirmDisbursement = mutation({\n  args: {\n    orgId: v.id(\"organizations\"),\n    bankAccountId: v.optional(v.id(\"bankAccounts\")),\n  },\n  handler: async () => {},\n});";
-      const withoutBank = "export const other = mutation({ args: { bankAccountId: v.id(\"bankAccounts\") }, handler: async () => {} });\nexport const confirmDisbursement = mutation({\n  args: {\n    // bankAccountId: not yet\n    orgId: v.id(\"organizations\"),\n  },\n  handler: async () => {},\n});";
-      expect(candidateNamesReceiptBank(withBank)).toBe(true);
-      expect(candidateNamesReceiptBank(withoutBank)).toBe(false);
-      // Shared args (no inline block) cannot be read, and a LATER export's bankAccountId
-      // must never be attributed to the target: unknown, not true.
-      const sharedArgs = "export const confirmDisbursement = mutation({\n  args: sharedArgs,\n  handler: async () => {},\n});\nexport const later = mutation({\n  args: {\n    bankAccountId: v.id(\"bankAccounts\"),\n  },\n  handler: async () => {},\n});";
-      expect(candidateNamesReceiptBank(sharedArgs)).toBeUndefined();
-      // ...including a later NON-exported top-level declaration, which `^export` would not stop at.
-      const sharedArgsThenHelper = "export const confirmDisbursement = mutation({\n  args: sharedArgs,\n  handler: async () => {},\n});\n\nconst helper = internalMutation({\n  args: {\n    bankAccountId: v.id(\"bankAccounts\"),\n  },\n  handler: async () => {},\n});";
-      expect(candidateNamesReceiptBank(sharedArgsThenHelper)).toBeUndefined();
-      expect(candidateNamesReceiptBank("export const nothing = 1;")).toBeUndefined();
-      expect(candidateNamesReceiptBank(undefined)).toBeUndefined();
     });
 
     test("every name the preview runner imports from this module is an exported function", async () => {

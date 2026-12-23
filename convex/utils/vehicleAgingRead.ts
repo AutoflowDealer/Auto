@@ -7,6 +7,9 @@ const STOCK_KINDS = [OWN_STOCK, SOURCED];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** A car in stock this many days or more is "long in stock" (dashboard card and Cars page). */
+export const AGED_STOCK_DAYS = 60;
+
 /**
  * The vehicle aging histogram's four buckets, as inclusive age ranges in days
  * so they can be turned into createdAt bounds on the aggregate.

@@ -7,7 +7,8 @@ import { notifyManagers, notifyUser } from "./utils/notifications";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireFeature } from "./subscriptions";
-import { dmSendArgs, linkReplyDraft, requireSendAccess } from "./domains/ai";
+import { dmSendArgs, linkReplyDraft, requireSendAccess, scheduleLeadShadow } from "./domains/ai";
+import { vehicleIdForPost } from "./utils/socialPostVehicle";
 import {
   postCommentReply,
   postDirectMessage,
@@ -202,15 +203,7 @@ export const handleIncomingFacebookEvent = internalMutation({
       await attachSharedMobileNumberToCustomer(ctx, orgId, customer, sharedMobileNumber);
     }
 
-    let vehicleId: Id<"vehicles"> | undefined;
-    if (mediaId) {
-      const socialPost = await ctx.db
-        .query("socialPosts")
-        .withIndex("by_external_post_id", (q) => q.eq("externalPostId", mediaId))
-        .filter((q) => q.eq(q.field("orgId"), orgId))
-        .first();
-      vehicleId = socialPost?.vehicleId;
-    }
+    const vehicleId = await vehicleIdForPost(ctx, orgId, mediaId);
 
     // Lead creation is independently toggleable per event kind (comments vs
     // DMs), default true. Off doesn't mean ignored: the event is still
@@ -396,6 +389,8 @@ export const handleIncomingFacebookEvent = internalMutation({
       pendingAutoReply: shouldAutoReply ? true : undefined,
       pendingAutoReplyChannel: shouldAutoReply ? autoReplyChannel : undefined,
     });
+
+    await scheduleLeadShadow(ctx, args, { platform: "facebook", eventId });
 
     // For DMs, also store in facebookMessages for the full-thread view.
     if (kind === "dm") {

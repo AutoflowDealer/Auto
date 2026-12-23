@@ -1,0 +1,475 @@
+/**
+ * Writes the "### Skill record" block of a PR body from Claude Code session
+ * transcripts, so nobody types which skills ran (SCRUM-1151). Run it in the
+ * worktree of the change:
+ *
+ *   node scripts/skillEnforcement/skillRecord.mjs [--session <id>]... [--branch <name>] [--write <body file>]
+ *   node scripts/skillEnforcement/skillRecord.mjs --verify --body <body file> [--branch <name>]
+ *
+ * Exit codes: 0 done or verified, 1 refused or different, 2 not verified (a
+ * transcript or the branch is missing here).
+ *
+ * The transcript format is internal to Claude Code and changes between
+ * versions (https://code.claude.com/docs/en/sessions), so a shape this script
+ * does not know stops it. It never prints a partial record.
+ */
+import { execFileSync } from "node:child_process";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
+import { readRecord, SECTION } from "./prSkillEvidence.mjs";
+import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
+import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
+
+const SOURCE_RECORD = /^Base directory for this skill: ([^\n]+)\n/;
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REPORT_LIMIT = 20_000;
+const READ_SIZE = 1024 * 1024;
+const SECRETS = [
+  /\b(?:gh[pousr]_|github_pat_)\w{20,}/,
+  /\b(?:sk|pk|rk|whsec)[-_](?:(?:live|test|proj|ant)[-_])?[A-Za-z0-9_-]{16,}/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[abprs]-[\w-]{10,}/,
+  /\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\./,
+  /\bre_[A-Za-z0-9]{6,}_?[A-Za-z0-9]{16,}/,
+  // Convex: a deploy key names its deployment or team and project; a self-hosted admin key is "name|token".
+  /\b(?:prod|dev|preview|project):[\w.-]+(?::[\w.-]+)*\|[\w+/=-]{20,}/,
+  // No "/", at least one digit and not a commit id or a value labelled SHA256, so that a path, a name or a table cell is not taken for a token.
+  /\b[\w-]{3,}\|(?![0-9a-f]{40}(?![\w+=/-]))(?!(?<=(?<![^\s|])[Ss][Hh][Aa]-?256\|)[0-9a-f]{64}(?![\w+=/-]))(?=[\w+=-]*\d)[\w+=-]{32,}(?![\w+=/-])/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+];
+
+class Refusal extends Error {
+  constructor(message, exitCode = 1) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+const unknown = (field) => new Refusal(`Unknown transcript shape: "${field}" is missing or has another form. No record was made.`);
+
+export const secretIn = (text) => SECRETS.some((pattern) => pattern.test(text));
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+/** A folder in either slash style, any letter case. */
+const folderPattern = (folder) => new RegExp(folder.split(/[\\/]+/).map(escapeRegExp).join(String.raw`[\\/]+`), "gi");
+
+/** Removes what names this machine or a person, and keeps the text from closing anything in the PR body. */
+export function redact(text, { home, worktrees, username }) {
+  let out = String(text).replaceAll("\r", "").replaceAll("<!--", "<! --");
+  for (const tree of [...worktrees].sort((a, b) => b.length - a.length)) out = out.replace(folderPattern(tree), "<worktree>");
+  out = out.replace(folderPattern(home), "~");
+  // Anyone's home folder, in any of its spellings, then this machine's user name wherever it stands as a word.
+  out = out.replace(/(?:\b[a-z]:[\\/]+|(?<![\w.~])(?:\/[a-z])?\/)(?:Users|home)[\\/]+[^\\/\s"'`<>|:*?]+/gi, "~");
+  // A name of digits alone stays: as a word it is a line number far more often than a person.
+  if (/\D/.test(username ?? "")) out = out.replace(new RegExp(String.raw`(?<![A-Za-z0-9_])${escapeRegExp(username)}(?![A-Za-z0-9_])`, "gi"), "<user>");
+  return out.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<redacted>");
+}
+
+function contentOf(record) {
+  const content = record.message?.content;
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return Array.isArray(content) ? content : [];
+}
+
+/** The lines of a file, read in parts: a long session's transcript does not fit in one string. */
+export function* linesOf(file) {
+  const descriptor = openSync(file, "r");
+  try {
+    const part = Buffer.alloc(READ_SIZE);
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+    for (let size = readSync(descriptor, part); size > 0; size = readSync(descriptor, part)) {
+      const lines = (rest + decoder.write(part.subarray(0, size))).split("\n");
+      rest = lines.pop();
+      yield* lines;
+    }
+    yield rest + decoder.end();
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+/** The records that carry the conversation: user and assistant messages, and queued notifications. */
+export function readRecords(lines) {
+  const records = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      continue; // a line still being written
+    }
+    if (["user", "assistant", "attachment"].includes(record.type)) records.push(record);
+  }
+  return records;
+}
+
+const textOf = (blocks) => (typeof blocks === "string" ? blocks : (blocks ?? []).filter((b) => b?.type === "text").map((b) => b.text).join("\n"));
+const blocksOf = (records, type) =>
+  records.flatMap((record, at) => (record.type === type ? contentOf(record).map((block) => ({ record, at, block })) : []));
+
+/** A foreground agent's report without the harness preamble, indentation and trailer. */
+function foregroundReport(text) {
+  let body = text;
+  if (body.startsWith("[Subagent hand-back]")) {
+    const marker = "The report follows:\n";
+    const at = body.indexOf(marker);
+    if (at < 0) throw unknown("Agent tool_result hand-back");
+    body = body.slice(at + marker.length).replace(/^ {2}/gm, "");
+  }
+  const trailer = body.lastIndexOf("\nagentId: ");
+  return (trailer < 0 ? body : body.slice(0, trailer)).trim();
+}
+
+/** A background agent's report, from the notification that names its call; null when it did not complete. */
+function notifiedReport(records, id) {
+  for (const record of records) {
+    const text = record.type === "attachment" ? record.attachment?.prompt : textOf(record.message?.content);
+    if (typeof text !== "string" || !text.startsWith("<task-notification>") || !text.includes(`<tool-use-id>${id}</tool-use-id>`)) continue;
+    if (!text.includes("<status>completed</status>")) return null;
+    return text.match(/<result>([\s\S]*)<\/result>/)?.[1].trim() ?? null;
+  }
+  return null;
+}
+
+function agentReport(records, results, id) {
+  const found = results.get(id);
+  if (!found || found.block.is_error) return null;
+  const text = textOf(found.block.content);
+  if (found.record.toolUseResult?.status === "async_launched" || text.startsWith("Async agent launched")) {
+    return notifiedReport(records, id);
+  }
+  return foregroundReport(text) || null;
+}
+
+/** Someone's next message or typed command, not a user record that the harness wrote itself. */
+const isNextRequest = (record) => {
+  if (record.type !== "user" || record.isMeta || record.isCompactSummary) return false;
+  const text = textOf(record.message?.content).trim();
+  return text !== "" && !/^<(?:task-notification|system-reminder|local-command-)/.test(text);
+};
+
+/** The reports of the agents started first after /simplify, before any other skill or request; null unless every one answered. */
+function simplifyReports({ records, calls, results }, start, index) {
+  const at = records.indexOf(start.record);
+  const request = records.findIndex((r, i) => i > at && isNextRequest(r));
+  const later = calls.slice(index + 1);
+  const stop = later.findIndex((c) => c.block.name === "Skill" || (request >= 0 && c.at > request));
+  const agents = (stop < 0 ? later : later.slice(0, stop)).filter((c) => c.block.name === "Agent");
+  if (agents.length === 0) return null;
+  const turn = (c) => c.record.message?.id ?? c.record.requestId;
+  if (!turn(agents[0])) throw unknown("assistant message.id");
+  const reports = agents.filter((c) => turn(c) === turn(agents[0])).map((c) => agentReport(records, results, c.block.id));
+  return reports.every(Boolean) ? reports : null;
+}
+
+/** Skill runs started by a Skill call, and typed /commands. */
+function skillStarts(records) {
+  const calls = blocksOf(records, "assistant").filter((c) => c.block.type === "tool_use");
+  const typed = records.flatMap((record) => {
+    if (record.type !== "user" || record.isMeta) return [];
+    // Only a command message itself; a message that merely quotes the marker ran nothing.
+    const name = textOf(record.message?.content)
+      .match(/^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<\s]+)<\/command-name>/)?.[1];
+    return name ? [{ name, id: record.uuid, record, typed: true }] : [];
+  });
+  const called = calls.map((c, index) => ({ c, index })).filter(({ c }) => c.block.name === "Skill").map(({ c, index }) => {
+    const name = c.block.input?.skill;
+    if (typeof name !== "string" || !c.block.id) throw unknown("tool_use input.skill");
+    return { name, id: c.block.id, record: c.record, index };
+  });
+  return { calls, starts: [...called, ...typed] };
+}
+
+/** The directory and text that a skill run loaded, or undefined: built-in commands load none. */
+function sourceOf(records, start) {
+  const sources = records.filter((r) => r.type === "user" && SOURCE_RECORD.test(textOf(r.message?.content).replaceAll("\r", "")));
+  const record = start.typed
+    ? records.slice(records.indexOf(start.record) + 1, records.indexOf(start.record) + 3).find((r) => sources.includes(r))
+    : sources.find((r) => r.sourceToolUseID === start.id);
+  if (!record) return undefined;
+  const text = textOf(record.message.content).replaceAll("\r", "");
+  const header = text.match(SOURCE_RECORD);
+  return { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() };
+}
+
+/** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
+function loadedRepositorySkill(source, name, texts, personalDirs) {
+  const dir = source.dir.toLowerCase().replace(/\/$/, "");
+  const personal = personalDirs.some((p) => dir.startsWith(`${p.replaceAll("\\", "/").toLowerCase()}/`));
+  // Nothing may follow the skill's text but the arguments that the harness appends.
+  return !personal && dir.endsWith(`/.claude/skills/${name.toLowerCase()}`) &&
+    texts.some((t) => source.body.startsWith(t) && /^(?:$|\n+ARGUMENTS: )/.test(source.body.slice(t.length)));
+}
+
+/** One qualifying run per start, or null. */
+function runOf(start, context) {
+  const { records, calls, results, skillBodies, personalDirs } = context;
+  const name = start.name.replace(/^\/+/, "").split(":").pop();
+  const isSimplify = start.name.replace(/^\//, "") === "simplify";
+  if (!isSimplify && !skillBodies.has(name)) return null;
+  if (!start.typed) {
+    const result = results.get(start.id);
+    if (!result || result.block.is_error) return null;
+  }
+  const source = sourceOf(records, start);
+  if (isSimplify) {
+    // A copy of /simplify loads a source record; the built-in loads none.
+    if (source) return null;
+    // For a typed command, the reports belong to the calls after the last call that precedes it.
+    const at = records.indexOf(start.record);
+    const index = start.typed ? calls.findLastIndex((c) => c.at < at) : start.index;
+    const reports = simplifyReports(context, start, index);
+    return { skill: "simplify", reports, unanswered: !reports };
+  }
+  if (!source) {
+    if (start.typed) return null;
+    throw unknown("user sourceToolUseID");
+  }
+  return loadedRepositorySkill(source, name, skillBodies.get(name), personalDirs) ? { skill: name } : null;
+}
+
+/** Every qualifying run in one transcript; none when `folder` is given and no tool call names it. */
+function runsIn({ session, agent, records }, { skillBodies, personalDirs, folder }) {
+  const { calls, starts } = skillStarts(records);
+  // The folder as a whole path segment: "auto-x" is not "auto-x-2".
+  const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
+  if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
+  const results = new Map(blocksOf(records, "user").filter((r) => r.block.type === "tool_result").map((r) => [r.block.tool_use_id, r]));
+  const context = { records, calls, results, skillBodies, personalDirs };
+  return starts.flatMap((start) => {
+    const found = runOf(start, context);
+    if (!found) return [];
+    const time = start.record.timestamp;
+    if (!Number.isFinite(Date.parse(time))) throw unknown("timestamp");
+    return [{ ...found, session, agent, call: start.id, time }];
+  });
+}
+
+/** Every qualifying run at or after `notBefore` (the start of the branch), oldest first. */
+function qualifyingRuns({ transcripts, skillBodies, personalDirs, notBefore, folder }) {
+  return transcripts.flatMap((t) => runsIn(t, { skillBodies, personalDirs, folder }))
+    .filter((r) => Date.parse(r.time) >= notBefore)
+    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+}
+
+const lineOf = ({ skill, session, agent, call, time }) => ({ skill, session, agent, call, time });
+
+/**
+ * The earliest qualifying run of each skill, and the /simplify reports.
+ * @returns {{lines: {skill:string, session:string, agent:string, call:string, time:string}[], reports: string[], unanswered: boolean}}
+ */
+export function buildRecord(input) {
+  const runs = qualifyingRuns(input);
+  const first = new Map();
+  for (const run of runs) if (!run.unanswered && !first.has(run.skill)) first.set(run.skill, run);
+  return {
+    lines: [...first.values()].map(lineOf),
+    reports: first.get("simplify")?.reports ?? [],
+    unanswered: !first.has("simplify") && runs.some((r) => r.unanswered),
+  };
+}
+
+/**
+ * The session's own transcript, if this project folder has one. Any other error stands: a transcript that is there but
+ * cannot be read may hold a run that the record must show.
+ */
+function sessionRecords(file) {
+  try {
+    return [readRecords(linesOf(file))];
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(error.code)) return [];
+    throw error;
+  }
+}
+
+/** The session's own file and its subagents' files, found by id in any project folder and read at once. */
+function findTranscripts(configDir, session) {
+  if (!SESSION_ID.test(session)) throw new Refusal(`"${session}" is not a session id.`);
+  const projects = path.join(configDir, "projects");
+  const found = [];
+  for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
+    const own = sessionRecords(path.join(projects, folder, `${session}.jsonl`));
+    found.push(...own.map((records) => ({ session, agent: "-", records })));
+    const agents = path.join(projects, folder, session, "subagents");
+    for (const name of existsSync(agents) ? readdirSync(agents, { recursive: true }) : []) {
+      const agent = path.basename(name).match(/^agent-([\w-]+)\.jsonl$/)?.[1];
+      if (agent) found.push({ session, agent, records: readRecords(linesOf(path.join(agents, name))) });
+    }
+  }
+  return found;
+}
+
+const withoutFrontmatter = (text) => text.replaceAll("\r", "").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+
+/** name -> the texts of that skill that count: origin/main's and the recorded commit's. */
+function repositorySkills(git, refs) {
+  const bodies = new Map();
+  for (const ref of refs) {
+    for (const entry of git("ls-tree", "-d", "--name-only", ref, ".claude/skills/").split("\n").filter(Boolean)) {
+      const name = entry.split("/").pop();
+      const text = withoutFrontmatter(git("show", `${ref}:.claude/skills/${name}/SKILL.md`));
+      if (text) bodies.set(name, [...(bodies.get(name) ?? []), text]);
+    }
+  }
+  return bodies;
+}
+
+/** When the branch got its first own reflog entry: nothing done before that belongs to this change. */
+function branchStart(git, branch) {
+  // A detached HEAD's reflog reaches back over other work, so it is not a branch.
+  if (branch === "HEAD") throw new Refusal("No branch is checked out: pass --branch <name>.", 2);
+  let entries = "";
+  try {
+    entries = git("reflog", "show", "--date=unix", "--format=%gd", branch);
+  } catch {
+    // git does not know the branch here; the check below says so
+  }
+  const oldest = entries.split("\n").filter(Boolean).at(-1);
+  const seconds = Number(oldest?.match(/@\{(\d+)\}$/)?.[1]);
+  if (!Number.isFinite(seconds)) throw new Refusal(`Branch ${branch} has no reflog here, so its start is unknown.`, 2);
+  return seconds * 1000;
+}
+
+/** A report set over the limit keeps each report's first paragraph. */
+const shortened = (reports) =>
+  reports.join("").length <= REPORT_LIMIT ? reports : reports.map((r) => `${r.split("\n\n")[0].slice(0, 2000)}\n(shortened)`);
+
+/** What the transcripts of these sessions are judged against. */
+function evidenceOf(sessions, { branch, generatedAt }, io) {
+  const transcripts = sessions.flatMap((session) => {
+    const found = findTranscripts(io.configDir, session);
+    if (found.length === 0) throw new Refusal(`No transcript of session ${session} on this machine.`, 2);
+    return found;
+  });
+  try {
+    io.git("cat-file", "-e", `${generatedAt}^{commit}`);
+  } catch {
+    throw new Refusal(`Commit ${generatedAt} is not in this repository here.`, 2);
+  }
+  return {
+    transcripts,
+    skillBodies: repositorySkills(io.git, [generatedAt, "origin/main"]),
+    personalDirs: [`${io.home}/.claude`, io.configDir],
+    notBefore: branchStart(io.git, branch),
+  };
+}
+
+/** Reports as they are published: redacted, shortened when long, and refused when one holds a key. */
+function publishable(reports, io) {
+  const worktrees = io.git("worktree", "list", "--porcelain").split("\n")
+    .filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
+  const redacted = reports.map((r) => redact(r, { home: io.home, worktrees, username: io.username }));
+  // Before shortening and before redaction too: a cut key, or one whose name was redacted, is no longer recognised.
+  if ([...reports, ...redacted].some(secretIn)) throw new Refusal("A /simplify report holds a key-like string. Nothing was printed.");
+  return shortened(redacted);
+}
+
+/** The rendered record of the change in this worktree. */
+function generate(sessions, at, io) {
+  const folder = path.basename(io.git("rev-parse", "--show-toplevel").trim());
+  const { lines, reports, unanswered } = buildRecord({ ...evidenceOf(sessions, at, io), folder });
+  if (unanswered) throw new Refusal("/simplify ran, but its agents' reports are not all in the transcript.");
+  if (lines.length === 0) throw new Refusal(`No skill run for ${folder} since branch ${at.branch} was created.`);
+  return renderRecord({ generatedAt: at.generatedAt, folder, lines, reports: publishable(reports, io) });
+}
+
+/** The body with its record replaced, or added under "## Skill evidence". Only the lines of the block change. */
+function withRecord(body, record) {
+  const all = body.split("\n");
+  const start = all.findIndex((l) => l.trim() === RECORD_START);
+  if (start >= 0) {
+    const read = readRecord(body);
+    if (!read.record) throw new Refusal(`${read.problem}\nThe body was not changed.`);
+    const end = all.findIndex((l, i) => i > start && l.trim() === RECORD_END);
+    return [...all.slice(0, start), record, ...all.slice(end + 1)].join("\n");
+  }
+  const at = body.indexOf(SECTION);
+  if (at < 0) return `${body.trimEnd()}\n\n${SECTION}\n\n${record}\n`;
+  return `${body.slice(0, at + SECTION.length)}\n\n${record}\n${body.slice(at + SECTION.length)}`;
+}
+
+function verify(body, branch, io) {
+  const { record: claimed, problem } = readRecord(body);
+  if (!claimed) throw new Refusal(problem);
+  if (!claimed.generatedAt || !claimed.folder) throw new Refusal("The record names no generated-at commit or no worktree.");
+  const simplify = claimed.lines.find((l) => l.skill === "simplify");
+  if (!simplify) throw new Refusal("skill record DIFFERS\nthe record has no simplify line");
+  const sessions = [...new Set(claimed.lines.map((l) => l.session))];
+  const at = { branch, generatedAt: claimed.generatedAt };
+  // Every claimed line has to be a real run, under the writer's folder rule; it need not be the earliest one.
+  // A /simplify whose agents never answered is not evidence: it would let any report text pass.
+  const runs = qualifyingRuns({ ...evidenceOf(sessions, at, io), folder: claimed.folder }).filter((r) => !r.unanswered);
+  const key = (l) => Object.values(lineOf(l)).join(" | ");
+  const real = new Map(runs.map((r) => [key(r), r]));
+  const differences = claimed.lines.map(key).filter((k) => !real.has(k)).map((k) => `not in the transcripts: ${k}`);
+  differences.push(...claimed.unread.map((l) => `unreadable line: ${l}`));
+  const reports = real.get(key(simplify))?.reports;
+  if (reports) {
+    const expected = parseRecord(renderRecord({ ...at, folder: claimed.folder, lines: [], reports: publishable(reports, io) })).report;
+    if (claimed.report !== expected) differences.push("the /simplify report text is not the text in the transcripts");
+  }
+  if (differences.length > 0) throw new Refusal(["skill record DIFFERS", ...differences].join("\n"));
+  return `skill record verified: ${claimed.lines.length} lines`;
+}
+
+/** A body file that does not exist yet is empty; any other read error stands. */
+function readOrEmpty(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+function parseArgs(argv) {
+  const options = { sessions: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const [flag, value] = [argv[i], argv[i + 1]];
+    if (flag === "--verify") options.verify = true;
+    else if (["--session", "--branch", "--write", "--body"].includes(flag) && value) {
+      if (flag === "--session") options.sessions.push(value);
+      else options[flag.slice(2)] = value;
+      i++;
+    } else throw new Refusal(`Unknown or incomplete argument: ${flag}`);
+  }
+  return options;
+}
+
+export function run(argv, io) {
+  try {
+    const options = parseArgs(argv);
+    const branch = options.branch ?? io.git("rev-parse", "--abbrev-ref", "HEAD").trim();
+    if (options.verify) {
+      if (!options.body) throw new Refusal("--verify needs --body <file>.");
+      io.log(verify(readFileSync(options.body, "utf8"), branch, io));
+      return 0;
+    }
+    const sessions = options.sessions.length > 0 ? options.sessions : [io.sessionId].filter(Boolean);
+    if (sessions.length === 0) throw new Refusal("No session: pass --session <id>.");
+    const record = generate(sessions, { branch, generatedAt: io.git("rev-parse", branch).trim() }, io);
+    if (options.write) writeFileSync(options.write, withRecord(readOrEmpty(options.write), record));
+    io.log(record);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    io.log(error.message);
+    return error.exitCode;
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const git = resolveTrustedGitExecutable();
+  process.exitCode = run(process.argv.slice(2), {
+    git: (...args) => execFileSync(git, args, { encoding: "utf8", maxBuffer: 1 << 26 }),
+    configDir: process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude"),
+    home: homedir(),
+    username: userInfo().username,
+    sessionId: process.env.CLAUDE_CODE_SESSION_ID,
+    log: (text) => console.log(text),
+  });
+}

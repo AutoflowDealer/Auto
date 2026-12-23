@@ -20,19 +20,25 @@ was marked as read or delivered too.
 
 ## Who may see what
 
-No change. `requireTenantAuth` for the dealership's lists, and membership (`dmConversations.memberIds`) for one conversation.
+No change. The dealership's lists need `requireTenantAuth`. One conversation is opened through `openConversation`
+(`2026-12-23-scrum1238-conversation-membership.md`): a current member of its dealership who is listed in it. A person whose
+membership ended is refused. Tests: `convex/directMessagesList.test.ts`.
 
 ## Decision
 
 - The member's conversations are read from their `dmParticipantState` rows (existing `by_user` index). Every member gets a row
-  when a conversation is created, and nothing removes a member, so no new index and no backfill are needed. A feature that
-  removes a member must delete that row too.
-- At most 300 rows are read, across the member's dealerships. Past that, the dealership's newest 100 conversations are read as
-  well, so the newest activity is still first, `unreadIsExact` is false and the count is a lower bound.
-- `listConversations` (up to 100) and `getUnreadCount` keep their arguments and shapes. `listMyConversations` adds the number
-  to show (`limit`, at most 300), `hasMore`, `unreadCount` and `unreadIsExact`.
-- `markRead` and `markDelivered` take an optional `seenMessageId`, which must belong to the conversation. Without it they behave
-  as before, for tabs and phones that are already open.
+  when a conversation is created, and nothing takes a person out of a conversation, so no new index and no backfill are needed.
+  A feature that takes a person out must delete that row too. A row counts only if its conversation lists the person and
+  belongs to the dealership asked for.
+- At most 300 rows are read, across the member's dealerships. Reading also stops if the transaction is close to its read
+  limit. In both cases the dealership's newest 100 conversations are read as well, so the newest activity is still first,
+  `unreadIsExact` is false and the count is a lower bound.
+- `listConversations` (up to 100) and `getUnreadCount` keep their arguments and shapes, so neither says when the count is a
+  lower bound. `listMyConversations` adds the number to show (`limit`, 50 by default, at most 300), `hasMore`, `unreadCount`
+  and `unreadIsExact`.
+- `markRead` and `markDelivered` take an optional `seenMessageId`. A removed message, or one of another conversation, is
+  refused. Without it they mark up to the newest message as before, for tabs and phones that are already open. In both cases
+  the stored mark does not move back.
 
 ## Consequences
 

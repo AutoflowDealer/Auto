@@ -66,3 +66,10 @@ f5e2307da320cbd604c28fd2ca0bd373c4cef017:scripts/intelligence/browserEgressConta
 # the historical blobs are still in the scanned PR range.
 a58c6c279e0f3a149c5e18a03371c1cbd8769fd5:scripts/releaseTarget.test.ts:generic-api-key:21
 fd8a246c18903c0928c0f34b68bc75be90f1184a:scripts/releaseTargetEntrypoints.test.ts:generic-api-key:214
+#
+# SCRUM-1151 step 4: scripts/skillEnforcement/skillRecord.test.ts:81 (e8d60b5b6) and :101
+# (1e2a00ba6) held a made-up Stripe-shaped string (the alphabet from a to p, then 1234) that
+# the skill record must refuse. It is not a credential: no Stripe account issued it. The commit
+# that adds these two lines joins it at runtime; the historical blobs are still in the scanned PR range.
+e8d60b5b69a592a1035c06ae549538b2b9d9c96d:scripts/skillEnforcement/skillRecord.test.ts:stripe-access-token:81
+1e2a00ba63f8019f859788a80b224a8a8c51135f:scripts/skillEnforcement/skillRecord.test.ts:stripe-access-token:101

@@ -59,10 +59,14 @@ export type StatusRefusalCode =
 
 export type StatusRefusal = Refusal<StatusRefusalCode>;
 
-export async function assertRequiredApplicationDocumentsComplete(
+/**
+ * The required papers that are neither verified nor waived, in rule order. A rule with no row counts, with no `doc`.
+ * Rows are read only when a required rule applies.
+ */
+export async function outstandingRequiredDocuments(
   ctx: QueryCtx,
   app: Doc<"financeApplications">,
-  quote: Doc<"quotes">,
+  quote: Doc<"quotes"> | null,
 ) {
   const rules = await ctx.db
     .query("companyDocumentRules")
@@ -73,17 +77,22 @@ export async function assertRequiredApplicationDocumentsComplete(
   const requiredRules = rules.filter(
     (rule) => rule.isRequired && documentRuleAppliesToDeal(rule, quote, cashDeal),
   );
-  if (requiredRules.length === 0) return;
+  if (requiredRules.length === 0) return [];
 
   const docs = await readActiveApplicationDocuments(ctx, app);
   const docsByRule = new Map(docs.map((doc) => [doc.ruleId, doc]));
 
-  const missing = requiredRules
-    .filter((rule) => {
-      const doc = docsByRule.get(rule._id);
-      return !doc || (doc.status !== "VERIFIED" && doc.status !== "WAIVED");
-    })
-    .map((rule) => rule.documentName);
+  return requiredRules
+    .map((rule) => ({ rule, doc: docsByRule.get(rule._id) }))
+    .filter(({ doc }) => !doc || (doc.status !== "VERIFIED" && doc.status !== "WAIVED"));
+}
+
+export async function assertRequiredApplicationDocumentsComplete(
+  ctx: QueryCtx,
+  app: Doc<"financeApplications">,
+  quote: Doc<"quotes">,
+) {
+  const missing = (await outstandingRequiredDocuments(ctx, app, quote)).map(({ rule }) => rule.documentName);
 
   if (missing.length > 0) {
     throw new ConvexError(

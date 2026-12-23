@@ -5,9 +5,22 @@
  * write one row for every member, and no path removes a member. `dmConversations.memberIds` stays the authority: a row whose
  * conversation does not list the user, or belongs to another dealership, is ignored.
  */
+import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { internalMessagingTables } from "../schema/internalMessaging.schema";
 import { hasReadHeadroom, inTurn } from "./transactionReadHeadroom";
+
+/** One conversation as the lists return it (`describeConversations`). */
+export const listedConversationValidator = v.object({
+  ...internalMessagingTables.dmConversations.validator.fields,
+  _id: v.id("dmConversations"),
+  _creationTime: v.number(),
+  members: v.array(v.object({ _id: v.id("users"), name: v.string(), imageUrl: v.optional(v.string()) })),
+  hasUnread: v.boolean(),
+  isMuted: v.boolean(),
+  lastDeliveredAt: v.number(),
+});
 
 /** Participant rows read for one member, across every dealership the member belongs to. */
 export const MEMBER_CONVERSATION_LIMIT = 300;
@@ -106,7 +119,7 @@ export function describeConversations(ctx: QueryCtx, items: MemberConversation[]
       );
       return {
         ...item.conversation,
-        members: members.filter(Boolean),
+        members: members.filter((member) => member !== null),
         hasUnread: isUnread(item, userId),
         isMuted: item.state?.isMuted ?? false,
         lastDeliveredAt: item.state?.lastDeliveredAt ?? 0,

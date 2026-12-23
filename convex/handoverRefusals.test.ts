@@ -8,6 +8,7 @@ import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixtur
 import { registerHandover } from "../test-utils/convexTest";
 import { G, H, newApplication, seedFinancedDealership } from "../test-utils/financedDealFixture";
 import { legacyFinancingMinor } from "../test-utils/legacyFinancing";
+import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusal } from "./domains/deal/handoverRefusals";
@@ -114,15 +115,6 @@ async function entries(d: Deal, group: "fitness" | "money") {
 }
 const codes = async (d: Deal, group: "fitness" | "money") => (await entries(d, group)).map((e) => e.code);
 
-/** The error data the command refuses with, or `"ACCEPTED"`. */
-async function thrownBy(call: Promise<unknown>): Promise<unknown> {
-  try {
-    await call;
-  } catch (error) {
-    return (error as { data?: unknown }).data;
-  }
-  return "ACCEPTED";
-}
 const handOver = (d: Deal) => registerHandover(d.as, api, d.orgId, d.applicationId);
 const handOverWithStamp = (d: Deal, economicsStamp?: string) =>
   d.as.mutation(api.applications.registerVehicleHandover, {

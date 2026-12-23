@@ -128,6 +128,11 @@
   }
  },
  {
+  "door": "aiAdmin.rateLeadAgentShadowReply",
+  "class": "NON_FINANCIAL",
+  "reason": "super admin's verdict on a shadow reply; writes only the three rating fields and an audit row, sends nothing"
+ },
+ {
   "door": "aiAdmin.removeProviderKey",
   "class": "NON_FINANCIAL",
   "reason": "platform AI draft switch and provider key store"
@@ -141,6 +146,11 @@
   "door": "aiAdmin.setOrgAiDraftsEnabled",
   "class": "NON_FINANCIAL",
   "reason": "platform AI draft switch and provider key store"
+ },
+ {
+  "door": "aiAdmin.setOrgLeadAgentShadow",
+  "class": "NON_FINANCIAL",
+  "reason": "platform switch for the lead agent's shadow mode; writes only an aiOrgSettings row, sends nothing"
  },
  {
   "door": "aiDrafts.requestDraft",
@@ -1873,6 +1883,16 @@
   "door": "importMappings.save",
   "class": "NON_FINANCIAL",
   "reason": "import column mapping preferences"
+ },
+ {
+  "door": "leadLifecycle.bringBack",
+  "class": "NON_FINANCIAL",
+  "reason": "CRM lead rows"
+ },
+ {
+  "door": "leadLifecycle.markLost",
+  "class": "NON_FINANCIAL",
+  "reason": "CRM lead rows"
  },
  {
   "door": "leads.addNote",

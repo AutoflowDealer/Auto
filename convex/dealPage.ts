@@ -1,19 +1,26 @@
 /**
  * What the deal page should offer next, decided on the server (SCRUM-1206,
- * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval and the handover are
- * answered so far; every other situation is `NOT_COVERED` and the current page still answers for it.
+ * `docs/adr/2026-12-22-scrum1206-server-decides-the-deal-step.md`). The steps before approval, the required papers,
+ * the handover and the close are answered so far; every other situation is `NOT_COVERED` and the current page still
+ * answers for it.
  *
- * Read only, and it returns codes and states: no amount, name, reference or free text.
+ * Read only. It returns codes and states, and for the close the text the command itself would show this person.
  */
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  closeBlockers,
   handoverFitnessRefusals,
   handoverMoneyRefusals,
   isBeforeApproval,
+  mayCloseDeal,
+  offersPapers,
+  otherAction,
+  papersStepAnswer,
   readCockpitWorkflow,
   statusStepAnswer,
+  type CloseBlocker,
   type HandoverRefusalCode,
   type StatusViewer,
 } from "./domains/deal";
@@ -21,6 +28,7 @@ import { applicationCashTerms, approvalVerdict } from "./utils/cashBalanceApprov
 import { isCashDeal } from "./utils/cashDealApplication";
 import { activeDealUnwindFor } from "./utils/dealUnwindGuard";
 import { pendingDepositRequestsForQuote } from "./utils/depositRequestGuards";
+import { mayReadFinanceEconomics } from "./utils/financeApplicationProjection";
 import type { DealStage, DealStageKey } from "./utils/financingEconomics";
 import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
@@ -34,7 +42,7 @@ const journeyStep = v.union(
 );
 const waitingOn = v.union(
   v.literal("CUSTOMER"), v.literal("APPROVER"), v.literal("ACCOUNTING"), v.literal("HANDOVER_STAFF"),
-  v.literal("SALES"), v.literal("REVIEWER"), v.literal("FINANCE_COMPANY"),
+  v.literal("SALES"), v.literal("REVIEWER"), v.literal("FINANCE_COMPANY"), v.literal("DOCUMENT_VERIFIER"),
 );
 const blocker = v.union(
   v.literal("NOT_APPROVED"), v.literal("ALREADY_HANDED_OVER"), v.literal("DEALER_ECONOMICS_NOT_READY"),
@@ -46,7 +54,15 @@ const blocker = v.union(
   v.literal("CASH_DEAL_CANNOT_BE_REJECTED"), v.literal("OWN_APPLICATION"), v.literal("VEHICLE_MISSING_OR_DELETED"),
   v.literal("REQUIRED_DOCUMENTS_INCOMPLETE"), v.literal("VEHICLE_COMMITMENT_AMBIGUOUS"),
 );
-const action = v.union(v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"));
+const action = v.union(
+  v.literal("HAND_OVER"), v.literal("SEND"), v.literal("START_REVIEW"), v.literal("APPROVE"),
+  v.literal("COMPLETE_PAPERS"), v.literal("CLOSE"),
+);
+const closeBlocker = v.object({
+  code: v.string(),
+  message: v.string(),
+  params: v.optional(v.record(v.string(), v.union(v.string(), v.number()))),
+});
 /** One shape per kind, so that an impossible combination does not type-check. */
 const nowValidator = v.union(
   /** `waitingOn` here: the finance company decides, and this person may record its answer. */
@@ -60,12 +76,17 @@ const decisionValidator = v.object({
   mode,
   journey: v.array(v.object({ step: journeyStep, state: stepState })),
   now: nowValidator,
+  /** The blockers as codes, for every step but the close. */
   blockers: v.array(blocker),
   /** Other actions this person can take now. */
-  also: v.array(v.literal("REJECT")),
+  also: v.array(otherAction),
+  /** The close's blockers, answered for the close only: the command's own text, redacted for this person. */
+  closeBlockers: v.optional(v.array(closeBlocker)),
 });
 
 type Now = typeof nowValidator.type;
+/** Named, so that every caller sees `closeBlockers` whichever step answers. */
+type StepAnswer = Omit<typeof decisionValidator.type, "mode" | "journey">;
 type StepState = typeof stepState.type;
 
 /** The page's steps as groups of rail stages. The close has no rail stage; it is read from the recorded close. */
@@ -192,6 +213,47 @@ async function cashTermsUnanswered(ctx: QueryCtx, app: Doc<"financeApplications"
   return (await applicationCashTerms(ctx, app)).kind === "UNDECIDABLE";
 }
 
+/** A blocker's code and the text the command would show this person, redacted as the command redacts it. */
+function shownBlocker({ code, error }: CloseBlocker): typeof closeBlocker.type {
+  const data = error.data;
+  if (typeof data === "string") return { code, message: data };
+  const { message, params } = data as { message: string; params?: typeof closeBlocker.type.params };
+  return params === undefined ? { code, message } : { code, message, params };
+}
+
+/** Whom the first thing stopping the close waits on, and since when. */
+async function closeWaitingFor(ctx: QueryCtx, app: Doc<"financeApplications">, code: CloseBlocker["code"]) {
+  if (code === "DEPOSIT_REQUEST_WAITING") return await waitingForOrDefault(ctx, app, code);
+  const waitingOn = code === "DOCUMENTS_OUTSTANDING" ? "CUSTOMER" as const : "ACCOUNTING" as const;
+  return { waitingOn, since: null };
+}
+
+async function closeAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, { role, user }: StatusViewer["actor"]) {
+  const step = { action: "CLOSE" as const };
+  const answer = (now: Now, shownBlockers: (typeof closeBlocker.type)[] = []) =>
+    ({ now, blockers: [], closeBlockers: shownBlockers });
+  try {
+    // As at handover: someone who may not close gets one fixed answer and no refusal is evaluated for them.
+    if (!(await mayCloseDeal(ctx, { app, role, userId: user._id }))) {
+      return answer({ ...step, kind: "WAIT", waitingOn: "ACCOUNTING", since: null });
+    }
+    const found = await closeBlockers(ctx, { app, mayReadMoney: mayReadFinanceEconomics(role), now: Date.now() });
+    if (found === null) return answer({ ...step, kind: "UNKNOWN" });
+    if (found.length === 0) return answer({ ...step, kind: "DO" });
+    const wait = await closeWaitingFor(ctx, app, found[0].code);
+    return answer({ ...step, kind: "WAIT", ...wait }, found.map(shownBlocker));
+  } catch (error) {
+    console.error(error);
+    return answer({ ...step, kind: "UNKNOWN" });
+  }
+}
+
+/** The handover and the expected payment are recorded on an approved deal (a zero date is none, as for the command). */
+function closeIsNext(app: Doc<"financeApplications">) {
+  return app.status === "APPROVED" &&
+    Boolean(app.vehicleHandoverAt && app.expectedPaymentMethod && app.expectedPaymentDate);
+}
+
 async function handoverAnswer(ctx: QueryCtx, app: Doc<"financeApplications">, role: Doc<"roles">) {
   const step = { action: "HAND_OVER" as const };
   // Someone who may not hand over gets one fixed answer and nothing is evaluated for them: a list of only the
@@ -222,10 +284,18 @@ const isLive = (stages: DealStage[], keys: readonly DealStageKey[]) =>
   stages.some((stage) => keys.includes(stage.key) && isCurrent(stage));
 
 /** The step of an active deal, from whichever of its parts is answered so far. */
-async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]) {
+async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages: DealStage[]): Promise<StepAnswer> {
   const { status } = app;
+  // First, ahead of the papers: with the handover recorded the close command is where an outstanding paper is refused.
+  if (closeIsNext(app)) {
+    const papers = isLive(stages, ["DELIVERY_ACTIONS"]) && (await offersPapers(ctx, app, actor.role));
+    return { ...(await closeAnswer(ctx, app, actor)), also: papers ? ["COMPLETE_PAPERS" as const] : [] };
+  }
   if (status === "APPROVED" && isLive(stages, ["HANDOVER"])) {
     return { ...(await handoverAnswer(ctx, app, actor.role)), also: [] };
+  }
+  if (status === "APPROVED" && isLive(stages, ["DELIVERY_ACTIONS"])) {
+    return { ...(await papersStepAnswer(ctx, app, actor.role)), also: [] };
   }
   // On a financed deal the rail must agree that the decision is still to come. A cash deal's rail has no such stage.
   if (isBeforeApproval(status) && (cash || isLive(stages, ["APPLICATION", "CREDIT_DECISION"]))) {
@@ -234,7 +304,7 @@ async function stepOf(ctx: QueryCtx, { app, actor, cash }: StatusViewer, stages:
   return NOT_COVERED;
 }
 
-const NOT_COVERED = { now: { kind: "NOT_COVERED" } satisfies Now, blockers: [], also: [] };
+const NOT_COVERED: StepAnswer = { now: { kind: "NOT_COVERED" }, blockers: [], also: [] };
 
 export const decision = query({
   args: {

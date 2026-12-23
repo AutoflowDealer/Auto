@@ -38,4 +38,6 @@ export { approveSetOff, assertSetOffEligible } from "./financeSetOff";
 export { isUnfinalized, reverseForward } from "./financeForwardReverse";
 export { readCockpitWorkflow } from "./cockpitWorkflow";
 export { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusalCode } from "./handoverRefusals";
-export { isBeforeApproval, statusStepAnswer, type StatusViewer } from "./dealPageStatusStep";
+export { isBeforeApproval, otherAction, statusStepAnswer, type StatusViewer } from "./dealPageStatusStep";
+export { offersPapers, papersStepAnswer } from "./dealPagePapers";
+export { closeBlockers, mayCloseDeal, type CloseBlocker } from "./closeRefusals";

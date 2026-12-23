@@ -110,7 +110,10 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // permissions are unchanged.
     // Previous pin d3fdaa32ecd1da4412a636bf8d0a2b36636fafb13ff96ed0aaa41a947e4bad8d.
     // Previous pin d8fdcec7304c4c8e92da8251f220bd57914b78064148445dcd42dd9c1834cae6 (verify's if was conditional).
-    "c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1",
+    // SCRUM-1178: the role jobs seed the explorer's cash and financed deals on their own local
+    // backend (same step and env) and the audit opens them. No new secret, trigger, grant or checkout.
+    // Previous pin c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1.
+    "dc5adc275d7ce07641f776c394325b62bbb5771cece2cf6ea67aa3d5a0f1a11e",
   "hunt-preview.yml":
     "cd526cad1f393adedc440a324e436b67e18804a7846df626f37c27b91f02f0ee",
   "prune-convex-previews.yml":
@@ -133,8 +136,15 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // SCRUM-1057: one credential-free step (the synthetic readiness control, no server, no
   // secret) and its report label on the judge. No credential step, grant or tripwire change.
   // Previous pin 14c5a2390fbfe4c57c6a67b106185ec20fac8ed4daa562e92bfd0c686685b661.
+  // SCRUM-1223: the browser step runs the scenarios config before the full suite, so the
+  // explorers attest single-org QA seats. Same commands; no credential, grant or tripwire change.
+  // Previous pin 03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387.
+  // SCRUM-1223: the role audit runs on a second runner-local backend in this job, with the same
+  // start, env, deploy, mark, seed, verify and stop commands as the first. No new secret or grant.
+  // The new steps use the local admin key and the Clerk and hunt-seat secrets this job already has.
+  // Previous pin 4abf5fa67a9c401753ab12eb84da6d56aec714116119787af746e1f3a22d6c0f.
   "regression-library.yml":
-    "03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387",
+    "a78b9c48669c38c26e9292566e0fb164b84ebe2934bf080bcce12faa25ab8661",
   "convex-preview-key-diagnostic.yml":
     "cb33b1b8f2e26457d00f78f31b6460e14df19b2b6f8254e720ca097a8c66dd8c",
   // SCRUM-1026 PR B: self-hosted release target (target selector step, a
@@ -215,6 +225,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // stage or check and prints no value the backend returned. The explorer step gains
   // --deals and an 8m limit.
   // Previous pin ff60eba9f457c361b830c723addfceb8b4592553ec01ebe6b83455455f00bf9c.
+  // SCRUM-1178: also runs on push to main, and a started run is no longer cancelled by the
+  // next one; two roles run at a time. It still runs only main. No step, secret, grant or checkout
+  // changed. Previous pin 2031319934f9fb4537be956d2371bb97beb7d66132767a064cda6786112ed623.
   "bombadil-explorer-signed-in.yml":
-    "2031319934f9fb4537be956d2371bb97beb7d66132767a064cda6786112ed623",
+    "4c065abe2914394d3271c6695ccde9f7f2f06318e21a4ce712fb6043286b21a3",
 };

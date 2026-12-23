@@ -11,7 +11,32 @@
 import path from "node:path";
 
 export const TAIL_LINES = 30;
-export const PNPM_FIX = "run it as `pnpm preflight` (pnpm scripts run only through pnpm's own JS entry, never a shell or a PATH lookup)";
+/** A Node option, so it goes before the script: https://nodejs.org/api/cli.html#--max-old-space-sizesize-in-mib */
+export const NODE_HEAP_FLAG = "--max-old-space-size=8192";
+
+/**
+ * The `file` of every entry in a `const <table> = [ {...}, ... ];` literal, read as text so the list is never copied into this
+ * folder. Anything it cannot parse throws (the caller reports a FAIL).
+ * @param {string} source @param {string} table @param {string} sourcePath
+ * @returns {string[]}
+ */
+export function pinnedFilesIn(source, table, sourcePath) {
+  const opening = new RegExp(`${table}[^=]*=\\s*\\[`).exec(source);
+  if (!opening) throw new Error(`no ${table} table in ${sourcePath}`);
+  const rest = source.slice(opening.index + opening[0].length);
+  const end = rest.search(/\r?\n\](?: as const)?;/);
+  if (end === -1) throw new Error(`the end of the ${table} table in ${sourcePath} was not found`);
+  const body = rest.slice(0, end);
+  // Quoted or unquoted `file` key; every `{` is one entry, and an entry without a parsable file fails closed.
+  const pinned = [...body.matchAll(/["']?\bfile["']?\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const entries = (body.match(/\{/g) ?? []).length;
+  if (pinned.length === 0) throw new Error(`${table} in ${sourcePath} lists no files`);
+  if (pinned.length !== entries) throw new Error(`${table} in ${sourcePath} has ${entries} entries but ${pinned.length} parsable files`);
+  // An entry that is not written in place (a name, a spread) cannot be read here, so it must not be dropped.
+  const other = body.replaceAll(/\{[^{}]*\}/g, "").replaceAll(/\/\/.*|\/\*[\s\S]*?\*\//g, "").replaceAll(/[\s,]/g, "");
+  if (other !== "") throw new Error(`${table} in ${sourcePath} has an entry that is not written in place: ${other.slice(0, 60)}`);
+  return pinned;
+}
 
 /** @param {RunOutcome} o */
 export function combinedTail(o) {
@@ -25,7 +50,7 @@ export function combinedTail(o) {
 /**
  * Run one command; map every outcome to PASS/FAIL. A spawn error or a missing exit status is "cannot run", a FAIL.
  * @param {KitDeps} deps @param {RunSpec} spec
- * @returns {{ ok: boolean, cannotRun: boolean, status: number | null, text: string }}
+ * @returns {{ ok: boolean, cannotRun: boolean, status: number | null, text: string, stdout?: string }}
  */
 export function execute(deps, spec) {
   const outcome = deps.run(spec);
@@ -33,17 +58,12 @@ export function execute(deps, spec) {
     const why = outcome.error?.message ?? "no exit status (killed by a signal?)";
     return { ok: false, cannotRun: true, status: null, text: `cannot run \`${spec.command} ${spec.args.join(" ")}\`: ${why}` };
   }
-  return { ok: outcome.status === 0, cannotRun: false, status: outcome.status, text: combinedTail(outcome) };
+  return { ok: outcome.status === 0, cannotRun: false, status: outcome.status, text: combinedTail(outcome), stdout: outcome.stdout ?? "" };
 }
 
 /** @param {KitDeps} deps @param {string} root @param {string[]} rels */
 export function missingFiles(deps, root, rels) {
   return rels.filter((rel) => !deps.exists(path.join(root, ...rel.split("/"))));
-}
-
-/** The fix line for a command that could not run at all. @param {RunSpec} spec */
-export function cannotRunFix(spec) {
-  return spec.command === "pnpm" ? [PNPM_FIX] : [`make \`${spec.command}\` runnable, then re-run pnpm preflight`];
 }
 
 /**
@@ -59,7 +79,7 @@ export function commandCheck(deps, root, id, title, requiredFiles, specs, fixFor
   let lastLine = "";
   for (const spec of specs) {
     const r = execute(deps, spec);
-    if (!r.ok) return { id, title, status: "FAIL", detail: r.text, fix: r.cannotRun ? cannotRunFix(spec) : fixFor(r) };
+    if (!r.ok) return { id, title, status: "FAIL", detail: r.text, fix: r.cannotRun ? [`make \`${spec.command}\` runnable, then re-run preflight`] : fixFor(r) };
     lastLine = r.text.split("\n").findLast((l) => l.trim())?.trim().slice(0, 110) ?? "";
   }
   return { id, title, status: "PASS", detail: lastLine, fix: [] };

@@ -10,7 +10,9 @@
  * `ProviderKeyStatus` type describe the client-safe status of a key: a `set`
  * variant with `last4` and `setAt`, or an `unset` variant. `readAiControlState`, `readOrgAiSettings`,
  * `setMasterSwitch`, `setOrgSwitch` and `isAiDraftEnabledForOrg` cover the
- * platform and per-dealership switches.
+ * platform and per-dealership switches. `scheduleLeadShadow` and the `leadShadow*`
+ * functions are the lead agent's shadow mode, which records and never sends;
+ * `readLeadShadowReplies` and `rateLeadShadowReply` let a super admin review what it recorded.
  *
  * Invariants: the plaintext key exists only in an action's memory and is never
  * a persisted function argument. No query returns ciphertext or IV. Every key
@@ -43,8 +45,25 @@ export {
   readOrgAiSettings,
   setMasterSwitch,
   setOrgSwitch,
+  setOrgLeadAgentShadow,
   isAiDraftEnabledForOrg,
 } from "./settings";
+export { scheduleLeadShadow } from "./leadAgent/shadowTrigger";
+export {
+  beginLeadShadowJob,
+  recordLeadShadowReply,
+  runLeadShadowJob,
+  leadShadowEventValidator,
+  leadShadowJobValidator,
+  leadShadowOutcomeValidator,
+  type LeadShadowJob,
+} from "./leadAgent/shadowJob";
+export {
+  readLeadShadowReplies,
+  rateLeadShadowReply,
+  leadShadowFilterValidator,
+  leadShadowReplyViewValidator,
+} from "./leadAgent/shadowRating";
 export { runGenerateDraft, testProviderConnection } from "./draftLifecycle";
 export {
   DRAFT_EXPIRY_MS,

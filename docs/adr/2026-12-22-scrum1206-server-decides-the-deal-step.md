@@ -52,6 +52,39 @@ The close's first group (`closeRefusals.ts`) is its own workflow: approval, deal
 expected payment, registered cheque and dealer figures; a deal that is not approved gets that entry only. An
 `UNAVAILABLE` shortfall is recorded state the person can fix, so it is listed, as at handover. The later groups follow.
 
+The second group covers the closing inputs, supplier route, quote and documents, redacted per entry. A list stops at a
+quote that is not the application's, and a missing quote is thrown.
+
+The third group covers the closing plan, the unpaid forward, the recognition date and the period of a refund or
+forfeiture. `resolveFinancedSalePlan` throws the same kind of error for an unmet condition and for some evidence it
+cannot read; the command shows both to the person, so both are listed, under the readiness code where there is one and
+`CLOSING_PLAN_REFUSED` otherwise. A plain error is thrown. Nothing further is judged without a plan.
+
+### The close answer
+
+The close is the step once the handover and the expected payment are recorded on an approved, active deal. It comes
+before the papers: a paper still outstanding then is the close's blocker (`DOCUMENTS_OUTSTANDING`, waiting on
+`CUSTOMER`), because the close command is what refuses it, and `COMPLETE_PAPERS` is offered beside it to a person who can
+move that paper. A waiting deposit request waits on `APPROVER` with the time it was asked for, and every other blocker on
+`ACCOUNTING`. Someone without the
+command's permission, or without cost access on a sourced car, gets one fixed wait. Otherwise the three lists run in the
+command's order, each only when the one before it is clear, with no deposit treatment, because the page sends none. The
+command reports the first refusal of a list and the query shows the whole list, so one visit is enough to fix them all.
+That is on purpose and discloses nothing new: each entry is what the command tells this same person once the ones before
+it are fixed, redacted for them. A cash
+deal holding more deposit than it bills gets `DEPOSIT_TREATMENT_REQUIRED`. Unlike the handover, the close's blockers
+(`closeBlockers`) carry the command's own text, which can name the supplier or a document; it is redacted for the person
+as the command redacts it.
+
+`completeSale` makes these refusals itself, so the page offers the close and shows the command's error if one comes:
+
+- the car is gone, sold, archived, awaiting inspection or repair, or committed or claimed by another deal
+- the customer, salesperson or supplier record is incomplete, or the sale and the application disagree
+- the minimum-profit approval, or a cash balance approval that no longer matches
+- a financed direct sale's supplier amount, concession basis or currency
+- a held deposit that cannot be resolved without a stated treatment on a sourced car, or is shared between cars
+- the supplier-cost check, or a customer balance or cash invoice left unpaid
+
 A status change has three groups, because the permission checks sit between them: the transition itself, the rejection,
 and the approval. The rule on approving one's own deal belongs to the approval group, since it depends on the person and
 the recorded deal, not only on a permission.
@@ -61,15 +94,17 @@ the recorded deal, not only on a permission.
 - `mode`: `ACTIVE`, `STOPPED`, `UNWINDING`, `FINISHED`
 - `journey`: the four steps and their states
 - `now`: one shape per `kind`, so an impossible combination does not type-check.
-  - `DO`: `action` (`SEND`, `START_REVIEW`, `APPROVE` or `HAND_OVER`), and `waitingOn: FINANCE_COMPANY` where the
-    finance company decides and this person may record its answer.
+  - `DO`: `action` (`SEND`, `START_REVIEW`, `APPROVE`, `COMPLETE_PAPERS`, `HAND_OVER` or `CLOSE`), and
+    `waitingOn: FINANCE_COMPANY` where the finance company decides and this person may record its answer.
   - `WAIT`: `action`, `waitingOn` and `since`. `since` is when the thing waited for was asked for, today a pending deposit
     request or a pending cash balance approval. Otherwise it is null.
   - `UNKNOWN`: `action`.
   - `NOT_COVERED`: nothing else.
-- `blockers`: codes, for approval, handover and close
-- `also`: other actions this person can take now. Today only `REJECT`. A refused one is left out without a reason, and so
-  is one whose evidence cannot be read, because the step beside it was read and stands.
+- `blockers`: codes, for approval and handover. Always empty for the close.
+- `closeBlockers`: present for the close only. Each has the code, the command's own message and, where the person may
+  read them, its params.
+- `also`: other actions this person can take now: `REJECT` and `COMPLETE_PAPERS`. A refused one is left out without a
+  reason, and so is one whose evidence cannot be read, because the step beside it was read and stands.
 
 `DONE` and `reason` (why this step, such as a returned cheque) are added when something returns them. `NOT_COVERED`
 means the current page still answers for this situation. It is never shown as finished.
@@ -77,7 +112,7 @@ means the current page still answers for this situation. It is never shown as fi
 The rejection list includes a car whose commitment is unclear (more than one open commitment root).
 A pending cash balance approval counts as waiting only while it can still be approved.
 
-The query returns no amount, name, reference or free text.
+The query returns no amount, name, reference or free text, except in the close's blockers (below).
 
 Before approval the recorded status decides the step: `DRAFT` is `SEND`, `PENDING_DOCS` is `START_REVIEW`,
 `UNDER_REVIEW` is `APPROVE`. On a financed deal the rail must also show the application or the credit decision as the
@@ -86,6 +121,23 @@ approval `FINANCE_COMPANY` on a financed deal or `APPROVER` on a cash deal.
 
 Moving a deal from review back to documents is not offered. No screen offers it today, and its permission is an open
 question.
+
+### The required papers
+
+`COMPLETE_PAPERS` is offered only when a document command would accept this person on a required paper still
+outstanding: one that applies to the deal and is neither verified nor waived, a rule with no row included. The approval
+check and the query share that list.
+
+- A missing or rejected paper takes `create:finance_application` or `verify:finance_documents`; an uploaded one only the
+  second. A new file on an uploaded paper moves it nowhere, so it is not counted. A rule with no row also needs the
+  deal's quote.
+- Before approval it joins `also` and `now` does not change. On an approved deal whose live stage is the papers it is
+  `now`, unless the close is the step (above), where it joins `also`.
+- A person who holds a papers permission and cannot move one is told `DOCUMENT_VERIFIER` when every outstanding paper is
+  uploaded, otherwise `CUSTOMER`. Anyone else is told `CUSTOMER`, and nothing is evaluated for them.
+- Without the deal's own quote the lender's papers cannot be known: a paper this person can move is still `DO`,
+  otherwise the answer is `UNKNOWN`.
+- A cash deal owes no papers. A stopped deal and a closed one are not offered them.
 
 ## Who may do what
 
@@ -112,8 +164,10 @@ perform the step's command. For handover that is a person who may hand over.
 - The day the page passes must be the organisation's day, with a refresh just after its midnight. Settle this before
   delivery step 6.
 - A failure to read the stages themselves fails the query, as `dealCockpit` does. The page's error boundary handles it.
-- Paperwork required after approval keeps the deal on the document step, so the query answers `NOT_COVERED` although the
-  handover command would accept.
+- Paperwork required after approval keeps the deal on the papers step, so the query answers `COMPLETE_PAPERS` and does
+  not offer the handover, although that command would accept.
+- On an approved deal whose live stage comes before the papers, they are not offered although the commands accept them.
+- The document commands do not refuse a rejected deal. It is stopped, so the query offers it nothing.
 - When the cash terms cannot be worked out on a cash deal, or on a deal whose mode is unknown, the handover command still
   accepts it. The query answers `UNKNOWN`, which is stricter than the command, until the command's check covers it
   (SCRUM-1214).

@@ -21,11 +21,11 @@ Method precedent (the existing guardrail pattern, so no new framework): `eslint.
 | 3 | No NOSONAR, coverage-ignore pragma or `@ts-nocheck` (owner rule) | No. `quality/guardrails/ratchets.mjs` counts only `any`, `as unknown as`, `@ts-ignore`, `@ts-expect-error` | Yes | ADDED `autoflow/no-suppression-comments` |
 | 4 | A scenario that cannot run is a failure, never a skip; no `.only` (SCRUM-760) | Partly: `scripts/regression/scenarioRecord.test.ts` for scenario-bound files only | Yes | ADDED `autoflow/no-skipped-or-focused-tests` |
 | 5 | No fixed sleeps in Playwright; wait on the condition (flaky `playwright`/`local-scenarios` reds, ruling 2026-10-28) | No | Yes | ADDED `autoflow/no-fixed-sleep` |
-| 6 | Touching a client file with a baselined contract-skew call needs evidence renewal (PR 919, 902) | Late: `type-check` job step "Contract-skew renewal evidence coverage" | Yes (blob compare) | Follow-up: fast pre-push script in the `lint` job |
-| 7 | `package.json` / lockfile / workspace change needs the three pins in `test-utils/supplierNavigationAudit` renewed (PR 916, 880) | Late: `scripts/intelligence/supplierNavigationDoors.test.ts` | Yes (hash compare) | Follow-up: same fast script, message names `EXECUTION_INPUTS` and `closurePins.ts` |
+| 6 | Touching a client file with a baselined contract-skew call needs evidence renewal (PR 919, 902) | Late: `type-check` job step "Contract-skew renewal evidence coverage" | Yes (blob compare) | Before a push: `preflight --quick`, `baseline-evidence` |
+| 7 | `package.json` / lockfile / workspace change needs the three pins in `test-utils/supplierNavigationAudit` renewed (PR 916, 880) | Late: `scripts/intelligence/supplierNavigationDoors.test.ts` | Yes (hash compare) | Before a push: `preflight --quick`, `execution-pins`, message names `EXECUTION_INPUTS` and `closurePins.ts` |
 | 8 | `errors.ts` / `convexTest.ts` change needs `scripts/intelligence` pin renewal (PR 931, SCRUM-997) | Late: closure pin tests | Yes (hash compare) | Follow-up: same fast script |
-| 9 | New public money command or table needs `economicCommandClassification` and `orgResetReferences` pins (SCRUM-1054) | Late: `scripts/economicCommandCensus.test.ts`, `orgFinancialResetReferenceCoverage.test.ts` | Yes | Follow-up: guardrail kind that names the missing registry |
-| 10 | Edits to `convex/domains/deal/*` need `protectedSourcePins` post-images (PR 962) | Late: `scripts/protectedSourcePins.test.ts` | Yes | Follow-up: fast script |
+| 9 | New public money command or table needs `economicCommandClassification` and `orgResetReferences` pins (SCRUM-1054) | Late: `scripts/economicCommandCensus.test.ts`, `orgFinancialResetReferenceCoverage.test.ts` | Yes | Before a push: `preflight --quick`, `inventories` |
+| 10 | Edits to `convex/domains/deal/*` need `protectedSourcePins` post-images (PR 962) | Late: `scripts/protectedSourcePins.test.ts` | Yes | Before a push: `preflight --quick`, `inventories` |
 | 11 | Test helper named `use*` called at module top level (PR 940) | Yes: `react-hooks/rules-of-hooks` in `pnpm lint` | Yes | None |
 | 12 | `@ts-expect-error` over an `.mjs` import is "unused" (PR 932) | Yes: root `tsc` | Yes | None |
 | 13 | Mutations built only from `convex/functions.ts` | Yes: `eslint.config.mjs` `no-restricted-imports` | Yes | None |
@@ -57,6 +57,10 @@ All four custom rules live in the `autoflow` plugin (`quality/eslint/autoflowRul
 | `autoflow/no-fixed-sleep` | every source file | "`await expect(locator).toBeVisible()`, `page.waitForResponse(...)` or `expect.poll(...)`" |
 | `no-restricted-syntax` (built in) | `convex/adminOrgs.ts` | "Write each `ORGANIZATION_DELETION_STEPS` entry as a literal object" |
 
+### Added 2026-12-23 (SCRUM-1237)
+
+`autoflow/no-check-then-use-file` (every source file): a path checked with `existsSync`, `statSync`, `lstatSync` or `accessSync` (or their promise forms) and then read or written in the same function. CodeQL `js/file-system-race` refused this on PRs 1067, 1073 and 1107, after CI had run; the message names the fix at edit time. It compares the argument text, so it does not see a check and a use in different functions, a path rebuilt as a second expression, or `rename`, `unlink`, `copyFile` and `createReadStream`. The 41 files that already did this are grandfathered; the gate-path ones among them are not edited by this change.
+
 ## Grandfathered files
 
 `quality/eslint/grandfathered.json` lists the files that already broke a rule when it landed, so no existing code is flagged. It may only shrink: `quality/eslint/autoflowRules.test.ts` re-enables each rule on its listed files and fails when a file no longer breaks it. Adding an entry to get a change through is not allowed; fix the code the message names.
@@ -69,5 +73,5 @@ All four custom rules live in the `autoflow` plugin (`quality/eslint/autoflowRul
 ## Residual gaps
 
 - A pull request can edit `grandfathered.json` or the rule configuration. This is the same residual risk `quality/guardrails/check.mjs` documents for itself; the edit is visible in review, and the shrink-only test fails when a listed file stops breaking its rule.
-- Rows 6 to 10 are late checks that a fast script could move into the `lint` job. They need pin-renewal knowledge and are left as follow-up tickets rather than widened into this change.
+- Rows 6 to 10 are late checks in CI. Since 2026-12-23, `preflight.mjs --quick` runs the local form of rows 6, 7, 9 and 10, and a Claude session cannot push without it (`2026-12-23-scrum1151-push-needs-preflight.md`). Row 8 is still a follow-up.
 - Row 16 is the most frequent correction in agent briefs and needs a hook, not lint.

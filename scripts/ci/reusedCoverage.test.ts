@@ -9,6 +9,8 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { findBaseCoverageRun, type GhResponse } from "./selectUnitTests.mjs";
 import { restamp, runCli } from "./restampReusedCoverage.mjs";
+import { validateSonarMainCoverage } from "../validateSonarMainCoverage.mjs";
+import { createHash } from "node:crypto";
 
 const BASE = "a".repeat(40);
 const MERGE = "b".repeat(40);
@@ -129,5 +131,94 @@ describe("runCli", () => {
 
   test("exit 1 for missing arguments", () => {
     expect(runCli([], env, sink().out)).toBe(1);
+  });
+});
+
+describe("restamp in queue-reuse mode", () => {
+  // convex/ is inside the validator's source allow-list.
+  const LCOV = "SF:convex/a.ts\nDA:1,1\nend_of_record\n";
+  const env = {
+    GITHUB_SHA: BASE,
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_WORKFLOW: "Tests",
+    GITHUB_RUN_ID: "90",
+    GITHUB_RUN_ATTEMPT: "1",
+    // Sonar Main's validator accepts only the canonical repository.
+    GITHUB_REPOSITORY: "aalzriqat/Auto",
+  };
+  const queued = (over: Record<string, unknown> = {}) => ({
+    sha: BASE,
+    run_id: "77",
+    run_attempt: "2",
+    workflow: "Tests",
+    repository: "aalzriqat/Auto",
+    event_name: "merge_group",
+    mode: "full",
+    lcovBytes: Buffer.byteLength(LCOV),
+    lcovSha256: createHash("sha256").update(LCOV).digest("hex"),
+    ...over,
+  });
+  const report = (manifest: unknown) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "queue-reuse-"));
+    const dir = path.join(root, "coverage");
+    fs.mkdirSync(dir);
+    fs.mkdirSync(path.join(root, "convex"));
+    fs.writeFileSync(path.join(root, "convex", "a.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(dir, "lcov.info"), LCOV);
+    if (manifest !== undefined) {
+      fs.writeFileSync(path.join(dir, "coverage-provenance.json"), typeof manifest === "string" ? manifest : JSON.stringify(manifest));
+    }
+    return { root, dir };
+  };
+  const stamp = (dir: string, baseAttempt = "2") => restamp({ dir, baseSha: BASE, baseRunId: "77", baseAttempt, env, mode: "queue-reuse" });
+
+  test.each(["", "0", "x"])("refuses %j as the expected attempt", (attempt) => {
+    expect(() => stamp(report(queued()).dir, attempt)).toThrow(/attempt/);
+  });
+
+  test("stamps the report with this run's identity and where it came from, and Sonar Main's checks pass", () => {
+    const { root, dir } = report(queued());
+    stamp(dir);
+    const provenance = JSON.parse(fs.readFileSync(path.join(dir, "coverage-provenance.json"), "utf8"));
+    expect(provenance).toMatchObject({ sha: BASE, event_name: "push", run_id: "90", mode: "queue-reuse", reusedFromSha: BASE, reusedFromRunId: "77" });
+    const producerContext = { runId: 90, runAttempt: 1, headSha: BASE, workflowName: "Tests", repository: "aalzriqat/Auto", event: "push", ref: "refs/heads/main", artifactId: 5 };
+    expect(() => validateSonarMainCoverage({ coverageDir: dir, checkoutRoot: root, expectedSha: BASE, producerContext, expectedRepo: "aalzriqat/Auto" })).not.toThrow();
+  });
+
+  test.each<[string, unknown]>([
+    ["no manifest", undefined],
+    ["a manifest that is not JSON", "{"],
+    ["a manifest that is null", "null"],
+    ["another SHA", queued({ sha: MERGE })],
+    ["another run id", queued({ run_id: "78" })],
+    ["another attempt's report", queued({ run_attempt: "1" })],
+    ["no attempt", queued({ run_attempt: undefined })],
+    ["no run id", queued({ run_id: undefined })],
+    ["another workflow", queued({ workflow: "Other" })],
+    ["another repository", queued({ repository: "x/r" })],
+    ["a push run", queued({ event_name: "push" })],
+    ["a docs-only report", queued({ mode: "docs-only" })],
+    ["another byte length", queued({ lcovBytes: 1 })],
+    ["no byte length", queued({ lcovBytes: undefined })],
+    ["another SHA-256", queued({ lcovSha256: "0".repeat(64) })],
+    ["no SHA-256", queued({ lcovSha256: undefined })],
+  ])("refuses %s and stamps nothing", (_label, manifest) => {
+    const { dir } = report(manifest);
+    expect(() => stamp(dir)).toThrow();
+    expect(fs.existsSync(path.join(dir, "tested-merge-sha.txt"))).toBe(false);
+  });
+
+  test("refuses a queue run of another commit than the pushed one", () => {
+    const { dir } = report(queued({ sha: MERGE }));
+    expect(() => restamp({ dir, baseSha: MERGE, baseRunId: "77", baseAttempt: "2", env, mode: "queue-reuse" })).toThrow(/pushed commit/);
+  });
+
+  test("the command line takes the mode, checks the queue run's manifest and refuses an unknown mode", () => {
+    const out = { log: () => {}, error: () => {} };
+    expect(runCli([report(queued()).dir, BASE, "77", "queue-reuse", "2"], env, out)).toBe(0);
+    expect(runCli([report(queued()).dir, BASE, "77", "queue-reuse", "1"], env, out)).toBe(1);
+    expect(runCli([report(queued({ mode: "docs-only" })).dir, BASE, "77", "queue-reuse", "2"], env, out)).toBe(1);
+    expect(runCli([report(queued()).dir, BASE, "77", "full", "2"], env, out)).toBe(1);
   });
 });
