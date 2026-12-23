@@ -7,16 +7,22 @@ import { pathToFileURL } from "node:url";
 /** Owner's target, 2026-12-16. */
 export const TARGET_PER_DAY = 80;
 const DAY_MS = 86_400_000;
-const PR_NUMBER = /\(#(\d+)\)$/;
+/** GitHub's subjects for a squash merge and for a merge commit. */
+const PR_SUBJECT = /\(#\d+\)$|^Merge pull request #\d+ from /;
+/** GitHub's revert title and the conventional one, not every title that starts with the word. */
+const REVERT_SUBJECT = /^(?:Revert "|revert(?:\([^)]*\))?!?: )/i;
 
 /** @typedef {{ sha: string, date: string, subject: string, body: string }} Commit */
 
 /** Commits of main, newest first. @param {string} [cwd] @returns {Commit[]} */
 export function readMain(cwd) {
-  const format = "--format=%H%x1f%cI%x1f%s%x1f%b%x1e";
-  const log = execFileSync("git", ["log", "origin/main", "--first-parent", format], {
-    cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024,
-  });
+  const git = (/** @type {string[]} */ ...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  if (git("rev-parse", "--is-shallow-repository").trim() !== "false") {
+    throw new Error("This clone has no full history, so the count would be too low. Run: git fetch --unshallow origin");
+  }
+  // The full name, because a local branch can also be called origin/main.
+  const log = git("log", "refs/remotes/origin/main", "--first-parent", "--format=%H%x1f%cI%x1f%s%x1f%b%x1e");
   return log.split("\x1e").map((entry) => entry.trim()).filter(Boolean).map((entry) => {
     const [sha, date, subject, body = ""] = entry.split("\x1f");
     return { sha, date, subject, body };
@@ -25,13 +31,12 @@ export function readMain(cwd) {
 
 /**
  * A squash commit also carries the messages of its branch, and a branch can revert its own commits.
- * So the text counts only when the commit it names is on main.
- * @param {Commit} commit @param {string[]} mainShas
+ * So git's own line counts only when the commit it names is on main.
+ * @param {Commit} commit @param {Set<string>} mainShas
  */
 function isRevert(commit, mainShas) {
-  if (/^revert\b/i.test(commit.subject)) return true;
-  return [...commit.body.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)]
-    .some(([, sha]) => mainShas.some((onMain) => onMain.startsWith(sha)));
+  if (REVERT_SUBJECT.test(commit.subject)) return true;
+  return [...commit.body.matchAll(/^This reverts commit ([0-9a-f]{40})\b/gm)].some(([, sha]) => mainShas.has(sha));
 }
 
 /** The last `days` complete UTC days, oldest first. @param {Commit[]} commits @param {number} days @param {Date} now */
@@ -40,11 +45,11 @@ export function mergeRate(commits, days, now) {
   const perDay = Array.from({ length: days }, (_, i) => ({
     day: new Date(today - (days - i) * DAY_MS).toISOString().slice(0, 10), merged: 0,
   }));
-  const mainShas = commits.map(({ sha }) => sha);
+  const mainShas = new Set(commits.map(({ sha }) => sha));
   const reverts = [];
   for (const commit of commits) {
     const row = perDay.find(({ day }) => day === new Date(commit.date).toISOString().slice(0, 10));
-    if (!row || !PR_NUMBER.test(commit.subject)) continue;
+    if (!row || !PR_SUBJECT.test(commit.subject)) continue;
     row.merged += 1;
     if (isRevert(commit, mainShas)) reverts.push(commit.subject);
   }
@@ -63,10 +68,17 @@ export function report({ perDay, merged, reverts }) {
   ].join("\n");
 }
 
+/** Null means the arguments are wrong. @param {string[]} args @returns {number | null} */
+export function parseDays(args) {
+  if (args.length === 0) return 7;
+  const [flag, value] = args;
+  if (args.length !== 2 || flag !== "--days" || !/^[1-9]\d{0,2}$/.test(value) || Number(value) > 366) return null;
+  return Number(value);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [flag, value] = process.argv.slice(2);
-  const days = flag === undefined ? 7 : Number(value);
-  if ((flag !== undefined && flag !== "--days") || !Number.isInteger(days) || days < 1 || days > 366) {
+  const days = parseDays(process.argv.slice(2));
+  if (days === null) {
     console.error("usage: node scripts/metrics/mergeRate.mjs [--days <1 to 366>]");
     process.exit(2);
   }
