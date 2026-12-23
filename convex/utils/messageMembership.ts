@@ -42,7 +42,7 @@ export function participantState(ctx: QueryCtx, conversationId: Id<"dmConversati
 
 /**
  * The member's conversations in one dealership, newest activity first. `complete` is false when some could not be read; the
- * dealership's newest conversations are then read too, so the head of the list is still the newest activity.
+ * dealership's newest conversations are then read too, so a chat with recent activity is still at the head of the list.
  * Reads at most 301 rows and 300 conversations, plus, only when incomplete, 100 conversations and their rows.
  */
 export async function readMemberConversations(

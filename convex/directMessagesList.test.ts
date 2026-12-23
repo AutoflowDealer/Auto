@@ -108,15 +108,29 @@ describe("chat list by membership", () => {
   });
 
   test("past the read limit the count is not called exact and the newest activity is still first", async () => {
-    const { org, aliceId, bobId, conversation, asBob } = await setup();
-    // Joined first, so it falls outside the newest 300 participant rows, but it is the newest activity.
+    const { org, aliceId, bobId, carolId, conversation, asBob } = await setup();
+    // Joined first, so it falls outside the newest 300 participant rows, but it is Bob's newest activity.
     const oldButActive = await conversation(org.orgId, [aliceId, bobId], NOW + 1_000_000);
     for (let i = 0; i < 300; i++) await conversation(org.orgId, [aliceId, bobId], NOW - 1_000_000 + i);
+    // Newer still, and between two colleagues only.
+    const notMine = await conversation(org.orgId, [aliceId, carolId], NOW + 2_000_000);
 
     const result = await asBob.query(api.directMessages.listMyConversations, { orgId: org.orgId, limit: 300 });
 
     expect(result.conversations[0]?._id).toBe(oldButActive);
+    expect(result.conversations.map((c) => c._id)).not.toContain(notMine);
     expect(result).toMatchObject({ hasMore: true, unreadCount: 301, unreadIsExact: false });
+  });
+
+  test("a new group is in the list of every member", async () => {
+    const { org, bobId, carolId, asAlice, asBob, asCarol } = await setup();
+    const { createGroup, listConversations } = api.directMessages;
+    const group = await asAlice.mutation(createGroup, { orgId: org.orgId, name: "Sales", memberIds: [bobId, carolId] });
+
+    for (const member of [asAlice, asBob, asCarol]) {
+      const list = await member.query(listConversations, { orgId: org.orgId });
+      expect(list.map((c) => c._id)).toEqual([group]);
+    }
   });
 
   test("with no read headroom left the list is not called complete and still has the newest chats", async () => {
@@ -227,6 +241,15 @@ describe("marks stop at the message the person saw", () => {
     await markDelivered(first);
     expect(await statuses()).toEqual(["delivered", "delivered"]);
     expect(await unread()).toBe(1);
+  });
+
+  test("reading an earlier message leaves a later delivered one delivered", async () => {
+    const { asBob, conversationId, first, second, statuses } = await setupThread();
+
+    await asBob.mutation(api.directMessages.markDelivered, { conversationId, seenMessageId: second });
+    await asBob.mutation(api.directMessages.markRead, { conversationId, seenMessageId: first });
+
+    expect(await statuses()).toEqual(["delivered", "seen"]);
   });
 
   test("seeing the newest message clears the unread badge even if the preview time is later", async () => {
