@@ -55,6 +55,10 @@ async function findSuperseded({ env, fetchImpl, readFile }) {
   });
 }
 
+/** @param {{env?: Record<string, string | undefined>,
+ * fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ * readFile?: (file: string, encoding: "utf8") => string,
+ * appendFile?: (file: string, text: string) => void, log?: (line: string) => void}} [options] */
 export async function checkSwarmHead({
   env = process.env,
   fetchImpl = fetch,

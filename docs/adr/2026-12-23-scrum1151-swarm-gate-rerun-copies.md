@@ -53,10 +53,13 @@ copy" is needed, and none is made.
 - A copy that the listing did not show yet keeps the old content. If that is a
   success, `armed` stops the jobs that ask it, readers see records that differ,
   and `finish` lists again.
-- `scenarioCompletionState.mjs` accepts several records only when `head_sha`,
-  `external_id`, `status`, `conclusion` and `output.summary` are equal. It then
-  uses the record with the lowest id. Otherwise it still throws
-  `SCENARIO_COMPLETION_CHECKS_AMBIGUOUS`.
+- The readers `scenarioCompletionState.mjs`, `scenarioCompletionContext.mjs`,
+  `scenarioCompletionEvidence.mjs` and `trustedBrowserSource.mjs` accept several
+  records only when `head_sha`, `external_id`, `status`, `conclusion` and
+  `output.summary` are equal. They then use the record with the lowest id.
+  Otherwise they refuse, as before.
+- `scripts/verify/report.mjs` uses the records only to find the newest run. It
+  takes no conclusion from them and checks that run's own verdict.
 
 **Superseded head.** The start job asks GitHub for the pull requests into `main`
 from the branch of the triggering run, in every state. The run is superseded when
@@ -87,6 +90,10 @@ plan job and the publishing job do not start, so the rest is skipped.
 
 - A head that moves after the start job is still refused by the later freshness
   steps, and that run is red. It concerns only the old head.
+- A swarm for an old head still joins the concurrency group of its pull request
+  before the start job looks at the head. A late re-run for an old head can
+  therefore cancel the running swarm of the current head, as it can today. The
+  cancelled swarm has written no success, so that swarm must be re-run.
 - A re-run copies a success as a success. Until the next invocation, the copy
   says what the original says.
 - Any workflow with `checks: write` can still change these records. That risk was
