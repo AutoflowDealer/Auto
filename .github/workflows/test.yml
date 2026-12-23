@@ -256,8 +256,7 @@ jobs:
         echo "runner: nproc=$(nproc) mem=$(free -m | awk '/^Mem:/{print $2}')MiB cpu.max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo n/a)"
         mkdir -p coverage-timings
         if [ "${{ matrix.slice }}" = "1" ]; then pnpm test:unified-deal-authority; fi
-        AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/unit node scripts/runVitestCoverageShards.mjs unit
-        AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/sonar node scripts/runVitestCoverageShards.mjs sonar
+        AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs node scripts/runVitestCoverageShards.mjs once
       env:
         NODE_ENV: test
         AUTOFLOW_COVERAGE_PHASE: run
@@ -269,8 +268,7 @@ jobs:
         # SCRUM-752: two batch processes at a time on the 4-core runner. Each
         # keeps its own blob, coverage directory and the heap limit below; the
         # runner refuses more than two, a bound set from measured peak memory
-        # (2.75 GB for a whole slice). Unit and Sonar still run one after the
-        # other.
+        # (2.75 GB for a whole slice).
         VITEST_COVERAGE_CONCURRENCY: "2"
         # Coverage runs are split into bounded Vitest shards and merged before
         # threshold enforcement. Keep headroom for the final V8 coverage merge;
