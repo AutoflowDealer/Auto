@@ -47,12 +47,12 @@ export function DealFinancialOverview({
 }>) {
   const cur = summary.currency;
   // SCRUM-1068 D11: part of the purchase amount was settled by set-off (no cash); the received note says so,
-  // its amount isolated left to right like every figure on the screen.
+  // its amount isolated like every figure on the screen.
   const setOffNote =
     setOffMinor !== null && setOffMinor > 0 ? (
       <>
         {` · ${t("OverviewFinancierSetOffNote")}: `}
-        <bdi dir="ltr" data-testid="overview-financier-set-off">{money(setOffMinor, cur)}</bdi>
+        <Amount testId="overview-financier-set-off">{money(setOffMinor, cur)}</Amount>
       </>
     ) : null;
   const m = (minor: number | null): string | null => (minor === null ? null : money(minor, cur));
@@ -477,9 +477,9 @@ export function DealerPreparationSection({
         <h4 id="deal-preparation-heading" className={groupHeading}>
           {t("CostBasisPreparation")}
         </h4>
-        <bdi dir="ltr" className="shrink-0 whitespace-nowrap font-bold tabular-nums" data-testid="deal-preparation-total">
-          {money(preparation.totalMinor, cur)}
-        </bdi>
+        <span className="shrink-0 font-bold">
+          <Amount testId="deal-preparation-total">{money(preparation.totalMinor, cur)}</Amount>
+        </span>
       </div>
       {preparation.lineDetail === "WITHHELD" ? (
         <p className={sectionNote} data-testid="deal-preparation-lines-withheld">

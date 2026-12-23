@@ -61,10 +61,10 @@ describe("SCRUM-1068 D11 overview: the received figure and a set-off", () => {
     const fact = screen.getByTestId("overview-financier-received");
     const note = `${dictionary.OverviewFinancierReceivedNote} · ${dictionary.OverviewFinancierSetOffNote}: 1,200 JOD`;
     expect(within(fact).getByText((_, element) => element?.tagName === "SPAN" && element.textContent === note)).toBeTruthy();
-    // The amount reads left to right inside Arabic text, isolated like every figure on the screen.
+    // Isolated like every figure on the screen: the whole amount, and its number left to right inside it.
     const amount = within(fact).getByTestId("overview-financier-set-off");
     expect(amount.tagName).toBe("BDI");
-    expect(amount.getAttribute("dir")).toBe("ltr");
+    expect(amount.querySelector('bdi[dir="ltr"]')?.textContent).toBe("1,200");
     expect(amount.textContent).toBe("1,200 JOD");
     cleanup();
     render(<DealFinancialOverview summary={summary} money={money} setOffMinor={0} t={t} />);

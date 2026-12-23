@@ -350,8 +350,7 @@ describe("SCRUM-1068: the set-off after the receipt is confirmed", () => {
     expect(receivedFact.textContent).toContain("OverviewFinancierSetOffNote");
     const isolated = within(receivedFact).getByTestId("overview-financier-set-off");
     expect(isolated.tagName).toBe("BDI");
-    expect(isolated.getAttribute("dir")).toBe("ltr");
-    expect(isolated.textContent).toContain("1,200");
+    expect(isolated.querySelector('bdi[dir="ltr"]')?.textContent).toBe("1,200");
   });
 });
 

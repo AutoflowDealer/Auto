@@ -21,10 +21,10 @@ export const rowButton = cn(outlineButton, "h-auto w-fit whitespace-normal text-
  * "9,000 د.أ": the number, then its currency, in the direction the currency is written in. Beside an Arabic currency a
  * minus would jump to the far side of its digits, so a signed number is isolated on its own.
  */
-export function Amount({ children }: Readonly<{ children: string }>) {
+export function Amount({ children, testId }: Readonly<{ children: string; testId?: string }>) {
   const gap = /^\d/.test(children) ? -1 : children.lastIndexOf(" ");
   return (
-    <bdi className="whitespace-nowrap tabular-nums">
+    <bdi className="whitespace-nowrap tabular-nums" data-testid={testId}>
       {gap === -1 ? children : <><bdi dir="ltr">{children.slice(0, gap)}</bdi>{children.slice(gap)}</>}
     </bdi>
   );

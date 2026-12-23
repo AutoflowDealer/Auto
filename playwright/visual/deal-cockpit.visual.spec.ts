@@ -63,8 +63,8 @@ const SECTIONS = ["money", "costs", "finance", "car", "papers", "log"] as const;
  * reason. The reason is checked against a hand-written literal, not the dictionary the render used.
  */
 const FINALIZE_WAITS_LITERAL: Readonly<Record<(typeof LOCALES)[number], string>> = {
-  en: "Closing readiness could not be checked right now, so the deal can't be closed yet. Try again shortly.",
-  ar: "تعذّر فحص جاهزية الإغلاق الآن، لذا لا يمكن إغلاق الصفقة بعد. حاول مجددًا بعد قليل.",
+  en: "Do not close yet: the check did not finish",
+  ar: "لا تسكّر البيع لسا، الفحص ما اكتمل",
 };
 
 /**
@@ -76,23 +76,34 @@ const FINALIZE_NEEDS_ACCESS_LITERAL: Readonly<Record<(typeof LOCALES)[number], s
   ar: "دورك يسمح بإغلاق الصفقات لكنه لا يسمح بعرض طلبات التمويل، لذا لا يمكن فحص جاهزية إغلاق هذه الصفقة لك. اطلب من المسؤول إضافة صلاحية عرض طلبات التمويل إلى دورك.",
 };
 
-/** The withheld-close states painted below: each reason, and whether a readiness panel is expected. */
+/** The one button the step panel may carry while the close is withheld: reading again. Hand-written literal. */
+const CHECK_AGAIN_LITERAL: Readonly<Record<(typeof LOCALES)[number], string>> = {
+  en: "Check again",
+  ar: "افحص مرة ثانية",
+};
+/** Any button that would close the sale, whichever of its two names it carries. */
+const CLOSE_BUTTON_NAME = /Review and close|Close the deal|راجع وسكّر البيع|إغلاق الصفقة/;
+
+/** The withheld-close states painted below: each reason, its one button if any, and whether a readiness panel is expected. */
 const WITHHELD_CLOSE_VARIANTS: ReadonlyArray<{
   suffix: string;
   title: string;
   literal: Readonly<Record<(typeof LOCALES)[number], string>>;
+  action: Readonly<Record<(typeof LOCALES)[number], string>> | null;
   panelTestId: string | null;
 }> = [
   {
     suffix: "-readiness-unreadable",
     title: "readiness unreadable withholds the close with its reason",
     literal: FINALIZE_WAITS_LITERAL,
+    action: CHECK_AGAIN_LITERAL,
     panelTestId: "closing-readiness-service-unavailable",
   },
   {
     suffix: "-readiness-access",
     title: "no readiness access withholds the close and names the missing access",
     literal: FINALIZE_NEEDS_ACCESS_LITERAL,
+    action: null,
     panelTestId: null,
   },
 ];
@@ -459,8 +470,12 @@ for (const variant of WITHHELD_CLOSE_VARIANTS) {
 
             const nextStep = page.getByTestId("deal-next-step");
             await expect(nextStep).toBeVisible();
-            // Withheld: no step action in the panel, and the reason reads exactly the literal.
-            await expect(nextStep.getByTestId("deal-next-step-action")).toHaveCount(0);
+            // Withheld: the panel never offers the close (at most the button that reads again), and the reason reads
+            // exactly the literal.
+            const stepAction = nextStep.getByTestId("deal-next-step-action");
+            await expect(stepAction).toHaveCount(variant.action ? 1 : 0);
+            if (variant.action) await expect(stepAction).toHaveText(variant.action[locale]);
+            await expect(nextStep.getByRole("button", { name: CLOSE_BUTTON_NAME })).toHaveCount(0);
             const reason = nextStep.getByText(variant.literal[locale]);
             await expect(reason).toBeVisible();
             await expectInsideMain(main, reason, "withheld reason");
