@@ -1479,7 +1479,8 @@ export async function runRehearsalCases(ctx) {
         amount: 1200,
       });
 
-      await ownerMust("mutation", "collections:depositCheque", { orgId, chequeId });
+      // SCRUM-974: each cheque command says what it reviewed. This customer cheque records no face.
+      await ownerMust("mutation", "collections:depositCheque", { orgId, chequeId, expectedStatus: "HELD", expectedFace: null });
       const denom = await orgDenomination({ orgId, ownerMust });
       const clearingBankId = await ownerMust("mutation", "bankAccounts:create", {
         orgId,
@@ -1511,6 +1512,8 @@ export async function runRehearsalCases(ctx) {
         chequeId,
         bankAccountId: clearingBankId,
         idempotencyKey: `rehearsal-rv1-clear-${stamp}`,
+        expectedStatus: "DEPOSITED",
+        expectedFace: null,
       });
 
       // THE CLEARING, ON THE BOOKS. The cleared cheque is a collection payment
@@ -3058,6 +3061,7 @@ export async function runRehearsalCases(ctx) {
         applicationId,
         disbursedAmountMinor: net,
         idempotencyKey: `rehearsal-fd1-nobank-${stamp}`,
+        expectedChequeId: null,
       });
       if (noBank.ok) fail("a BANK_TRANSFER receipt that named no bank was accepted (a bank must never be defaulted)");
       if (!/Select the bank account the finance company's payment was received into/i.test(String(noBank.error ?? ""))) {
@@ -3075,6 +3079,7 @@ export async function runRehearsalCases(ctx) {
         disbursedAmountMinor: net - dealerCost,
         idempotencyKey: `rehearsal-fd1-short-${stamp}`,
         bankAccountId: receiptBankAccountId,
+        expectedChequeId: null,
       });
       if (wrongAmount.ok) fail("a SHORT receipt (net of the dealer's own cost) was accepted on a deal where the company transfers the full approved amount");
       if (!/not what this financing company owes/i.test(String(wrongAmount.error ?? ""))) {
@@ -3089,6 +3094,8 @@ export async function runRehearsalCases(ctx) {
         disbursedAmountMinor: net,
         idempotencyKey: `rehearsal-fd1-receipt-${stamp}`,
         bankAccountId: receiptBankAccountId,
+        // SCRUM-974: paid by bank transfer, so the command saw no cheque.
+        expectedChequeId: null,
       };
       await ownerMust("mutation", "applications:confirmDisbursement", confirmArgs);
       await ownerMust("mutation", "applications:confirmDisbursement", confirmArgs);
