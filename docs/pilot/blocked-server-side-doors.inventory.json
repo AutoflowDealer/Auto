@@ -1885,6 +1885,16 @@
   "reason": "import column mapping preferences"
  },
  {
+  "door": "leadLifecycle.bringBack",
+  "class": "NON_FINANCIAL",
+  "reason": "CRM lead rows"
+ },
+ {
+  "door": "leadLifecycle.markLost",
+  "class": "NON_FINANCIAL",
+  "reason": "CRM lead rows"
+ },
+ {
   "door": "leads.addNote",
   "class": "NON_FINANCIAL",
   "reason": "CRM lead rows"

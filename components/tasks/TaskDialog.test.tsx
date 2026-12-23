@@ -1,61 +1,49 @@
 /**
  * SCRUM-1207: a dialog left open must not write an old priority back. An update carries `priority` only when the person
- * changed it in this dialog. Real dialog and LanguageProvider; the Convex hooks, org context and picker fields are replaced.
+ * changed it in this dialog, whatever a colleague saved meanwhile. Real dialog and fields; only the language is replaced.
  */
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { Doc } from "@/convex/_generated/dataModel";
-import { LanguageProvider } from "@/components/providers/LanguageProvider";
+import type { Id } from "@/convex/_generated/dataModel";
 import { TaskDialog } from "./TaskDialog";
+import type { Task } from "./taskDays";
+import type { TaskEdit } from "./useTaskQueue";
 
-const fixture = vi.hoisted(() => ({ mutate: vi.fn(async () => undefined) }));
-
-vi.mock("convex/react", () => ({
-  useQuery: () => [],
-  usePaginatedQuery: () => ({ results: [], status: "Exhausted" }),
-  useMutation: () => fixture.mutate,
-}));
-vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
-vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("./TaskFields", () => ({
-  DueField: () => null,
-  TaskLookup: () => null,
-  TaskChoice: (props: { label: string; value?: string; change: (value: string) => void; options: [string, string][] }) => (
-    <select aria-label={props.label} value={props.value} onChange={(event) => props.change(event.target.value)}>
-      {props.options.map(([id, name]) => (
-        <option key={id} value={id}>
-          {name}
-        </option>
-      ))}
-    </select>
-  ),
+vi.mock("@/components/providers/LanguageProvider", () => ({
+  useLanguage: () => ({ locale: "en", isRtl: false, t: (key: string) => key }),
 }));
 
-beforeEach(() => {
-  fixture.mutate.mockClear();
-  vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} });
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
-
+const me = "user_1" as Id<"users">;
 const task = {
-  _id: "task_1", _creationTime: 1, orgId: "org_1", assignedTo: "user_1", title: "Call", dueDate: 1_800_000_000_000,
-  status: "PENDING", priority: "LOW",
-} as unknown as Doc<"tasks">;
+  _id: "task_1", _creationTime: 1, orgId: "org_1", assignedTo: me, title: "Call", dueDate: 1_800_000_000_000,
+  status: "PENDING", priority: "LOW", assigneeName: "Rami", customerName: null, vehicleName: null, canOpenLead: false,
+} as unknown as Task;
+const access = { create: true, edit: true, remove: false, customers: false, vehicles: false, people: false };
+const edited = vi.fn<(task: Task, edit: TaskEdit) => Promise<boolean>>(async () => true);
 
-const dialog = (current: Doc<"tasks">) => (
-  <LanguageProvider>
-    <TaskDialog open onOpenChange={() => undefined} task={current} />
-  </LanguageProvider>
+const dialog = (current: Task) => (
+  <TaskDialog
+    orgId={"org_1" as Id<"organizations">}
+    task={current}
+    me={me}
+    timeZone="Asia/Amman"
+    access={access}
+    onAdd={async () => true}
+    onEdit={edited}
+    onClose={() => {}}
+  />
 );
 
 async function save() {
-  fireEvent.submit(document.getElementById("task-editor")!);
-  await waitFor(() => expect(fixture.mutate).toHaveBeenCalledTimes(1));
-  return (fixture.mutate.mock.calls[0] as unknown as [{ title: string; priority?: string }])[0];
+  fireEvent.click(screen.getByRole("button", { name: "WorkSave" }));
+  await waitFor(() => expect(edited).toHaveBeenCalledTimes(1));
+  return edited.mock.calls[0][1];
 }
+
+afterEach(() => {
+  cleanup();
+  edited.mockClear();
+});
 
 test("an edit of the title sends no priority, even after someone else changed it", async () => {
   const view = render(dialog(task));
@@ -69,7 +57,7 @@ test("an edit of the title sends no priority, even after someone else changed it
 
 test("a priority changed in the dialog is sent", async () => {
   render(dialog(task));
-  fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "MEDIUM" } });
+  fireEvent.click(screen.getByLabelText("WorkYes"));
 
-  expect((await save()).priority).toBe("MEDIUM");
+  expect((await save()).priority).toBe("HIGH");
 });

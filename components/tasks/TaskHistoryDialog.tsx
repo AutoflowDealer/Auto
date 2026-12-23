@@ -1,76 +1,65 @@
 "use client";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { useOrg } from "@/components/providers/OrgProvider";
-import { useLanguage } from "@/components/providers/LanguageProvider";
-import { ActionDialog } from "@/components/ui/ActionDialog";
-import { History } from "lucide-react";
-import type { Task } from "./useTaskQueue";
-const labels: Record<string, string> = {
-  CREATE: "Created",
-  UPDATE: "Updated",
-  RESCHEDULE: "Rescheduled",
-  CANCEL: "Cancelled",
-  STATUS_CHANGE: "StatusChanged",
-};
-export function TaskHistoryDialog({
-  open,
-  onOpenChange,
-  task,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  task: Task;
-}) {
-  const { activeOrgId } = useOrg();
-  const { t, locale } = useLanguage();
-  const history = useQuery(
-    api.tasks.getHistory,
-    activeOrgId && task ? { orgId: activeOrgId, taskId: task._id } : "skip",
-  );
+import type { Id } from "@/convex/_generated/dataModel";
+import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
+import { skeletonBar } from "@/components/page-kit/styles";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
+import { Facts } from "./TaskList";
+import type { Task } from "./taskDays";
+import { dayText, logText, timeText, type Said } from "./taskWords";
+import { WorkDialog } from "./WorkDialog";
+
+function History({ orgId, task, said }: { orgId: Id<"organizations">; task: Task; said: Said }) {
+  const { t } = said;
+  const history = useQuery(api.tasks.getHistory, { orgId, taskId: task._id });
+  if (history === undefined)
+    return (
+      <div role="status" className="space-y-3">
+        <span className="sr-only">{t("Loading")}</span>
+        <div className={cn(skeletonBar, "h-5 w-2/3")} />
+        <div className={cn(skeletonBar, "h-4 w-1/3")} />
+      </div>
+    );
+  if (history.length === 0) return <p>{t("WorkHistoryNone")}</p>;
   return (
-    <ActionDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t("TaskHistory")}
-      icon={History}
-      description={task.title}
-    >
-      {!history?.length ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t(history ? "NoHistoryFound" : "LoadingHistory")}
-        </p>
-      ) : (
-        <ol className="ms-2 space-y-6 border-s ps-5">
-          {history.map((entry) => (
-            <li key={entry._id} className="relative text-sm">
-              <span className="absolute -start-[26px] top-1.5 size-2.5 rounded-full bg-indigo-500 ring-4 ring-card" />
-              <div className="flex flex-wrap items-center gap-2">
-                <strong>{t(labels[entry.action] ?? entry.action)}</strong>
-                <bdi>{entry.userName}</bdi>
-              </div>
-              <time className="text-xs text-muted-foreground">
-                {new Date(entry._creationTime).toLocaleString(
-                  locale === "ar" ? "ar-JO" : "en-GB",
-                  {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                    numberingSystem: "latn",
-                  },
-                )}
-              </time>
-              <p className="mt-2">
-                <bdi>{entry.details}</bdi>
+    <ol className="border-t">
+      {history.map((entry) => {
+        const { done, changes } = logText(t, entry);
+        return (
+          <li key={entry._id} className="border-b py-3">
+            <p className="font-bold">{done}</p>
+            {changes.map((change) => (
+              <p key={change}>{change}</p>
+            ))}
+            {entry.note && (
+              <p>
+                <bdi>{entry.note}</bdi>
               </p>
-              {entry.note && (
-                <p className="mt-2 rounded-lg bg-muted p-3">
-                  {t("QueueNote")} · <bdi>{entry.note}</bdi>
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-    </ActionDialog>
+            )}
+            <p className="text-sm text-muted-foreground">
+              <Facts facts={[<bdi key="who">{entry.userName}</bdi>, dayText(said, entry._creationTime), timeText(said, entry._creationTime)]} />
+            </p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Who did what to a task, newest first. */
+export function TaskHistoryDialog({ orgId, task, said, onClose }: Readonly<{
+  orgId: Id<"organizations">;
+  task: Task;
+  said: Said;
+  onClose: () => void;
+}>) {
+  return (
+    <WorkDialog title={said.t("WorkHistory")} about={<bdi className="font-bold">{task.title}</bdi>} onClose={onClose}>
+      <OptionalWidgetBoundary widget="task-history" fallback={<p role="alert">{said.t("WorkHistoryFailed")}</p>}>
+        <History orgId={orgId} task={task} said={said} />
+      </OptionalWidgetBoundary>
+    </WorkDialog>
   );
 }

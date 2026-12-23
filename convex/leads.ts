@@ -8,6 +8,8 @@ import { PERMISSIONS } from "./utils/permissions";
 import { projectOptionalVehicleForRole } from "./utils/vehicleCostVisibility";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
+import { stageChangePatch } from "./utils/leadStageHelpers";
+import { unansweredMessages } from "../lib/leads/waitingForReply";
 import {
   MAX_NOTE_LENGTH,
   recordLeadActivity,
@@ -272,19 +274,23 @@ export const customerMessages = query({
         .collect(),
     ]);
 
-    const merged = [
+    const all = [
       ...igEvents.map((ev) => ({ platform: "instagram" as const, ev })),
       ...fbEvents.map((ev) => ({ platform: "facebook" as const, ev })),
-    ]
+    ];
+    const merged = all
       .filter(({ ev }) => Boolean(ev.text?.trim()))
       .sort((a, b) => b.ev._creationTime - a.ev._creationTime);
+    const waiting = new Set<string>(unansweredMessages(all.map(({ platform, ev }) => ({ ...ev, platform }))).map((ev) => ev._id));
 
     return {
       total: merged.length,
       // An auto-reply is not an answer — a canned "thanks, we'll be in touch"
       // shouldn't make a question look handled, so only a manual reply counts.
       unansweredCount: merged.filter(({ ev }) => !ev.manualRepliedAt).length,
+      waitingCount: waiting.size,
       messages: merged.slice(0, MAX_CUSTOMER_MESSAGES).map(({ platform, ev }) => ({
+        waiting: waiting.has(ev._id),
         id: ev._id,
         platform,
         kind: ev.kind,
@@ -450,7 +456,7 @@ export const update = mutation({
     if (args.assignedUserId !== undefined) patch.assignedUserId = args.assignedUserId;
     if (args.vehicleId !== undefined) patch.vehicleId = args.vehicleId;
     if (args.source !== undefined) patch.source = args.source.trim();
-    if (args.stage !== undefined) patch.stage = args.stage;
+    if (args.stage !== undefined) Object.assign(patch, stageChangePatch(lead.stage, args.stage));
     if (args.notes !== undefined) patch.notes = args.notes;
 
     // Diff before patching, while `lead` still holds the old values. The count
