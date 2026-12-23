@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "@/components/ui/sonner";
 
 type EntityType = "vehicle" | "customer" | "lead";
@@ -25,9 +25,14 @@ interface Props {
   entityId?: string;
   /** Callback to retrieve current values so parent can include them on save */
   onChange?: (values: Record<string, string>) => void;
+  /**
+   * What the person typed stays when the stored values change meanwhile, and `onChange` hears only of
+   * the fields that now differ from what is stored. A field they emptied is there as "".
+   */
+  onlyEdits?: boolean;
 }
 
-export function CustomFieldsSection({ orgId, entityType, entityId, onChange }: Props) {
+export function CustomFieldsSection({ orgId, entityType, entityId, onChange, onlyEdits = false }: Props) {
   const fields = useQuery(api.orgCustomFields.list, {
     orgId: orgId as Id<"organizations">,
     entityType,
@@ -39,23 +44,30 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange }: P
       : "skip"
   );
 
+  const stored = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const v of existingValues ?? []) {
+      map[v.fieldId] = v.value;
+    }
+    return map;
+  }, [existingValues]);
+  // Every value of the form, or with `onlyEdits` only the ones typed here.
   const [values, setValues] = useState<Record<string, string>>({});
+  const shown = onlyEdits ? { ...stored, ...values } : values;
 
   // Load existing values when editing
   useEffect(() => {
-    if (existingValues) {
-      const map: Record<string, string> = {};
-      for (const v of existingValues) {
-        map[v.fieldId] = v.value;
-      }
-      setValues(map);
-    }
-  }, [existingValues]);
+    if (existingValues && !onlyEdits) setValues(stored);
+  }, [existingValues, stored, onlyEdits]);
 
+  const reported = useMemo(
+    () => (onlyEdits ? Object.fromEntries(Object.entries(values).filter(([id, value]) => value !== (stored[id] ?? ""))) : values),
+    [onlyEdits, values, stored],
+  );
   // Notify parent on every change
   useEffect(() => {
-    onChange?.(values);
-  }, [values]); // eslint-disable-line react-hooks/exhaustive-deps
+    onChange?.(reported);
+  }, [reported]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeFields = fields?.filter((f: Doc<"orgCustomFields">) => f.isActive) ?? [];
   if (activeFields.length === 0) return null;
@@ -79,7 +91,7 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange }: P
             </Label>
             {field.fieldType === "select" ? (
               <Select
-                value={values[field._id] ?? ""}
+                value={shown[field._id] ?? ""}
                 onValueChange={(v) => handleChange(field._id, v)}
               >
                 <SelectTrigger>
@@ -94,7 +106,7 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange }: P
             ) : (
               <Input
                 type={field.fieldType === "number" ? "number" : field.fieldType === "date" ? "date" : "text"}
-                value={values[field._id] ?? ""}
+                value={shown[field._id] ?? ""}
                 onChange={(e) => handleChange(field._id, e.target.value)}
                 placeholder={field.fieldName}
               />
@@ -109,8 +121,11 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange }: P
 /**
  * Persist custom field values after saving an entity.
  * Call this once you have the entityId (after insert/update).
+ *
+ * By default a failure is only shown, and empty values are left out. With `onlyEdits`, for values that
+ * come from a section with the same prop, the caller gets the failure, and "" clears the field.
  */
-export function useSaveCustomFieldValues() {
+export function useSaveCustomFieldValues({ onlyEdits = false }: { onlyEdits?: boolean } = {}) {
   const setValues = useMutation(api.orgCustomFields.setValues);
 
   return async (
@@ -120,7 +135,7 @@ export function useSaveCustomFieldValues() {
     values: Record<string, string>
   ) => {
     const entries = Object.entries(values)
-      .filter(([, v]) => v !== "")
+      .filter(([, v]) => onlyEdits || v !== "")
       .map(([fieldId, value]) => ({ fieldId: fieldId as Id<"orgCustomFields">, value }));
 
     if (entries.length === 0) return;
@@ -133,6 +148,7 @@ export function useSaveCustomFieldValues() {
         values: entries,
       });
     } catch (err) {
+      if (onlyEdits) throw err;
       toast.error(err);
     }
   };
