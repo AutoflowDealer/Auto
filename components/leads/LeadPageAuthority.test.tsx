@@ -111,7 +111,6 @@ afterEach(() => {
 const page = () => <OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>;
 const press = (name: string | RegExp, within_: Pick<typeof screen, "getByRole"> = screen) => fireEvent.click(within_.getByRole("button", { name }));
 const dialog = () => within(screen.getByRole("dialog"));
-const status = () => screen.getByRole("region", { name: /./, description: undefined, hidden: false });
 const top = () => document.querySelector<HTMLElement>("section[aria-labelledby=lead-status]")!;
 const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
 

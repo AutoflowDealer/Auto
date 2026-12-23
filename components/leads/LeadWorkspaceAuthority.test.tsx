@@ -270,6 +270,18 @@ test("a failed read is not a lead that does not exist", () => {
   expect(screen.queryByText("This lead is not at this dealership.")).toBeNull();
 });
 
+test("trying again lets go of the read that failed, and only that one, then asks for it anew", async () => {
+  state.answers["leads:customerMessages"] = new Error("no messages");
+  render(page());
+  state.asked = [];
+  press("Try again", within(now()));
+  expect(state.asked).toContain("leads:get");
+  expect(state.asked).not.toContain("leads:customerMessages");
+  state.answers["leads:customerMessages"] = nothingWritten;
+  await waitFor(() => expect(state.asked).toContain("leads:customerMessages"));
+  expect(now().textContent).not.toContain("we do not know whether they are waiting");
+});
+
 test("the history says stages, sources and reasons in words", () => {
   state.answers["leadActivities:listForLead"] = [
     step("UPDATED", { field: "lostReason", fromValue: "PRICE_TOO_HIGH", toValue: "CHANGED_MIND" }),

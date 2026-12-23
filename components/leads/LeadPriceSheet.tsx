@@ -47,7 +47,7 @@ export function LeadPriceSheet({ page: { orgId, said }, lead, price }: Readonly<
           customerName={name}
           vehicleSummary={lead.car?.name ?? t("UnknownVehicle")}
           estimatedPrice={price}
-          dateStr={leadDate(Date.now(), locale)}
+          dateStr={leadDate(said.now, locale)}
           orgBranding={{
             name: settings?.dealershipName,
             legalName: settings?.legalCompanyName,

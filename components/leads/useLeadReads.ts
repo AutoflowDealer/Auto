@@ -34,48 +34,49 @@ const LOADING = { state: "loading" } as const;
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
 const LET_GO_MS = 50;
 
-/**
- * Several reads that may each fail on their own: `useQueries` hands a failure back where
- * `useQuery` throws it, so the rest of the page stands. `queries` must keep its identity.
- */
-function useReads<T extends Record<string, unknown>>(widget: string, queries: RequestForQueries): { [K in keyof T]: Read<T[K]> } {
+/** `letGo` is the read being let go of. Each hook leaves it out of its requests until it is null again. */
+function useAskAgain() {
   const [letGo, setLetGo] = useState<string | null>(null);
-  const asked = useMemo(() => {
-    if (letGo === null) return queries;
-    return Object.fromEntries(Object.entries(queries).filter(([name]) => name !== letGo));
-  }, [queries, letGo]);
-  const answers: Record<string, unknown> = useQueries(asked);
-  const failures = Object.values(answers).filter((answer): answer is Error => answer instanceof Error && !isNotOnList(answer));
-  const [failure] = failures;
-  useEffect(() => {
-    if (failure) reportWidgetError(widget, failure);
-  }, [widget, failure]);
-  const retry = useCallback((name: string) => {
+  const askAgain = useCallback((name: string) => {
     setLetGo(name);
     setTimeout(() => setLetGo(null), LET_GO_MS);
   }, []);
-  const read = (name: string): Read<unknown> => {
+  return { letGo, askAgain };
+}
+
+/**
+ * Several reads that may each fail on their own: `useQueries` hands a failure back where
+ * `useQuery` throws it, so the rest of the page stands. Each hook calls `useQueries` itself, on requests
+ * written out in place: the contract-skew check cannot follow a request map through a helper (SCRUM-711).
+ */
+function useAnswers(widget: string, answers: Record<string, unknown>, askAgain: (name: string) => void) {
+  const failure = Object.values(answers).find((answer): answer is Error => answer instanceof Error && !isNotOnList(answer));
+  useEffect(() => {
+    if (failure) reportWidgetError(widget, failure);
+  }, [widget, failure]);
+  return function read<T>(name: string): Read<T> {
     const answer = answers[name];
     if (answer === undefined) return LOADING;
     return answer instanceof Error
-      ? { state: "failed", error: answer, retry: () => retry(name) }
-      : { state: "ready", data: answer };
+      ? { state: "failed", error: answer, retry: () => askAgain(name) }
+      : { state: "ready", data: answer as T };
   };
-  return Object.fromEntries(Object.keys(queries).map((name) => [name, read(name)])) as { [K in keyof T]: Read<T[K]> };
 }
 
 export const dataOf = <T>(read: Read<T> | undefined): T | null => (read?.state === "ready" ? read.data : null);
 
 /** Who waits for an answer, and how many have gone quiet: both counted by the server over the whole list. */
 export function useListReads(orgId: OrgId) {
+  const { letGo, askAgain } = useAskAgain();
   const queries = useMemo(
     (): RequestForQueries => ({
-      waiting: { query: api.leadReplies.waiting, args: { orgId } },
-      quiet: { query: api.dashboardShowroom.quietLeads, args: { orgId } },
+      ...(letGo === "waiting" ? {} : { waiting: { query: api.leadReplies.waiting, args: { orgId } } }),
+      ...(letGo === "quiet" ? {} : { quiet: { query: api.dashboardShowroom.quietLeads, args: { orgId } } }),
     }),
-    [orgId],
+    [orgId, letGo],
   );
-  return useReads<{ waiting: WaitingLeads; quiet: QuietLeads }>("leads-attention", queries);
+  const read = useAnswers("leads-attention", useQueries(queries), askAgain);
+  return { waiting: read<WaitingLeads>("waiting"), quiet: read<QuietLeads>("quiet") };
 }
 
 export type LeadHistory = FunctionReturnType<typeof api.leadActivities.listForLead>;
@@ -84,29 +85,37 @@ export type LeadRelations = FunctionReturnType<typeof api.customers.getRelations
 
 /** One lead and what belongs to it. Its history is kept, and readable, after it is removed. */
 export function useOneLead(orgId: OrgId, leadId: Id<"leads">) {
+  const { letGo, askAgain } = useAskAgain();
   const queries = useMemo(
     (): RequestForQueries => ({
-      lead: { query: api.leads.get, args: { orgId, leadId } },
-      messages: { query: api.leads.customerMessages, args: { orgId, leadId } },
-      history: { query: api.leadActivities.listForLead, args: { orgId, leadId } },
+      ...(letGo === "lead" ? {} : { lead: { query: api.leads.get, args: { orgId, leadId } } }),
+      ...(letGo === "messages" ? {} : { messages: { query: api.leads.customerMessages, args: { orgId, leadId } } }),
+      ...(letGo === "history" ? {} : { history: { query: api.leadActivities.listForLead, args: { orgId, leadId } } }),
     }),
-    [orgId, leadId],
+    [orgId, leadId, letGo],
   );
-  return useReads<{ lead: FunctionReturnType<typeof api.leads.get>; messages: LeadMessages; history: LeadHistory }>("lead", queries);
+  const read = useAnswers("lead", useQueries(queries), askAgain);
+  return {
+    lead: read<FunctionReturnType<typeof api.leads.get>>("lead"),
+    messages: read<LeadMessages>("messages"),
+    history: read<LeadHistory>("history"),
+  };
 }
 
 /** The customer's tasks and quotes, for someone who may see customers; and the sale of a lead that bought. */
 export function useAroundLead(orgId: OrgId, { customerId, wonLeadId }: { customerId?: Id<"customers">; wonLeadId?: Id<"leads"> }) {
+  const { letGo, askAgain } = useAskAgain();
   const queries = useMemo(
     (): RequestForQueries => ({
-      ...(customerId && { relations: { query: api.customers.getRelations, args: { orgId, customerId } } }),
-      ...(wonLeadId && { sale: { query: api.leads.getLinkedSale, args: { orgId, leadId: wonLeadId } } }),
+      ...(customerId && letGo !== "relations" ? { relations: { query: api.customers.getRelations, args: { orgId, customerId } } } : {}),
+      ...(wonLeadId && letGo !== "sale" ? { sale: { query: api.leads.getLinkedSale, args: { orgId, leadId: wonLeadId } } } : {}),
     }),
-    [orgId, customerId, wonLeadId],
+    [orgId, customerId, wonLeadId, letGo],
   );
-  return useReads<{ relations?: LeadRelations; sale?: FunctionReturnType<typeof api.leads.getLinkedSale> }>("lead-around", queries) as {
-    relations?: Read<LeadRelations>;
-    sale?: Read<FunctionReturnType<typeof api.leads.getLinkedSale>>;
+  const read = useAnswers("lead-around", useQueries(queries), askAgain);
+  return {
+    relations: customerId ? read<LeadRelations>("relations") : undefined,
+    sale: wonLeadId ? read<FunctionReturnType<typeof api.leads.getLinkedSale>>("sale") : undefined,
   };
 }
 
@@ -147,12 +156,15 @@ export function useLeadPage(): LeadPage | null {
   const { membership, hasPermission } = usePermissions();
   const { t, locale } = useLanguage();
   const now = useNow();
+  const { letGo, askAgain } = useAskAgain();
   const queries = useMemo(
-    (): RequestForQueries => (activeOrgId ? { stages: { query: api.orgPipelineStages.list, args: { orgId: activeOrgId } } } : {}),
-    [activeOrgId],
+    (): RequestForQueries =>
+      activeOrgId && letGo === null ? { stages: { query: api.orgPipelineStages.list, args: { orgId: activeOrgId } } } : {},
+    [activeOrgId, letGo],
   );
+  const read = useAnswers("lead-stage-names", useQueries(queries), askAgain);
   // Names only: while they are missing, or cannot be read, the usual words stand in.
-  const stages = dataOf(useReads<{ stages: FunctionReturnType<typeof api.orgPipelineStages.list> }>("lead-stage-names", queries).stages);
+  const stages = dataOf(read<FunctionReturnType<typeof api.orgPipelineStages.list>>("stages"));
   if (!activeOrgId || !membership) return null;
   const rowOf = (stage: LeadStage) => stages?.find(({ stageKey }) => stageKey === stage);
   const sells = hasPermission(P.CREATE_SALES) || hasPermission(P.CREATE_SALES_REQUEST);

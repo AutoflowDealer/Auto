@@ -104,12 +104,14 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">)
     /** `onCustomer` hears of a person who was put on file, so that a second try does not add them twice. */
     async add(lead: NewLead, customFields: Record<string, string>, onCustomer: (id: Id<"customers">) => void): Promise<boolean> {
       return save(async () => {
-        let customerId = lead.customer;
-        if (typeof customerId !== "string") {
-          customerId = await createCustomer({ orgId, ...customerId });
+        const { customer, vehicleId, assignedUserId, source, notes } = lead;
+        let customerId: Id<"customers">;
+        if (typeof customer === "string") customerId = customer;
+        else {
+          const { firstName, lastName, phone } = customer;
+          customerId = await createCustomer({ orgId, firstName, lastName, phone });
           onCustomer(customerId);
         }
-        const { vehicleId, assignedUserId, source, notes } = lead;
         const leadId = await createLead({ orgId, customerId, vehicleId, assignedUserId, source, stage: "NEW", notes });
         await saveCustomFields(orgId, "lead", leadId, customFields);
       }, "ProspectSaidAdded");
