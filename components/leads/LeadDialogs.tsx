@@ -14,7 +14,7 @@ import { LeadCarField,sellersKnown, Team, type Person } from "./LeadFields";
 import type { LeadStage } from "./LeadStage";
 import { SocialConversationDialog } from "./SocialConversationDialog";
 import { isClosed, isolated, LOST_REASONS, type Lead, type LostReason } from "./leadView";
-import type { CurrentLead, FollowUp, LeadEditor } from "./useLeadEditor";
+import type { CurrentLead, FollowUp, LeadEditor, Left } from "./useLeadEditor";
 import { useDealerClock, type LeadPage } from "./useLeadReads";
 
 export type OpenLeadDialog =
@@ -193,6 +193,22 @@ function noteProblem(note: string, t: (key: string) => string): string | undefin
 const NEXT_DAYS = { no: null, tomorrow: 1, week: 7 } as const;
 const MORNING = "10:00";
 
+/** The fields of a record. Once a part of it is saved they stay as entered, under what is still missing. */
+function Entered({ left, children }: Readonly<{ left: Left | null; children: ReactNode }>) {
+  return (
+    <>
+      {left && (
+        <p role="status" className="rounded-xl bg-(--show-panel) px-4 py-3 font-bold sm:col-span-full">
+          {left.said}
+        </p>
+      )}
+      <fieldset disabled={Boolean(left)} className="contents">
+        {children}
+      </fieldset>
+    </>
+  );
+}
+
 /** What came of a call or a visit, and when to speak again. */
 function LogDialog({ lead, page, editor, onClose }: OneLead) {
   const { access, said } = page;
@@ -202,7 +218,9 @@ function LogDialog({ lead, page, editor, onClose }: OneLead) {
   const [note, setNote] = useState("");
   const [next, setNext] = useState<keyof typeof NEXT_DAYS>("no");
   const [tried, setTried] = useState(false);
+  const [left, setLeft] = useState<Left | null>(null);
   async function submit() {
+    if (left) return left.retry();
     setTried(true);
     if (!spoke || note.trim().length > NOTE_LENGTH) return false;
     const what = t(spoke === "yes" ? "ProspectLogSpoke" : "ProspectLogNoAnswer");
@@ -215,10 +233,11 @@ function LogDialog({ lead, page, editor, onClose }: OneLead) {
             dueDate: firstInstantOf(daysLater({ date: wallTimeOf(Date.now(), timeZone).date, time: MORNING }, days), timeZone),
             assignedTo: lead.seller?.id ?? access.me,
           };
-    return editor.log(lead, note.trim() ? `${what}: ${note.trim()}` : what, spoke === "yes", again);
+    return editor.log(lead, note.trim() ? `${what}: ${note.trim()}` : what, spoke === "yes", again, setLeft);
   }
   return (
-    <WorkDialog title={t("ProspectLogTitle")} about={<Who leads={[lead]} page={page} />} ok={t("ProspectRecord")} onSubmit={submit} onClose={onClose}>
+    <WorkDialog title={t("ProspectLogTitle")} about={<Who leads={[lead]} page={page} />} ok={t(left ? "ProspectTryRest" : "ProspectRecord")} onSubmit={submit} onClose={onClose}>
+      <Entered left={left}>
       <ChoiceField
         wide
         label={t("ProspectLogResult")}
@@ -244,6 +263,7 @@ function LogDialog({ lead, page, editor, onClose }: OneLead) {
           ]}
         />
       )}
+      </Entered>
     </WorkDialog>
   );
 }
@@ -254,23 +274,27 @@ function DriveDialog({ lead, page, editor, onClose, timeZone }: OneLead & { time
   const [when, setWhen] = useState(() => nextHour(Date.now(), timeZone));
   const [seller, setSeller] = useState<string>(lead.seller?.id ?? access.me);
   const [tried, setTried] = useState(false);
+  const [left, setLeft] = useState<Left | null>(null);
   const dueDate = instantOf(when, timeZone);
   const me: Person = { id: access.me, name: t("WorkMe") };
   const known = [me, ...sellersKnown(lead).filter(({ id }) => id !== access.me)];
   async function submit(people: readonly Person[]) {
+    if (left) return left.retry();
     setTried(true);
     const assignedTo = people.find(({ id }) => id === seller)?.id;
     if (dueDate === null || !assignedTo) return false;
     const title = interpolate(t("ProspectDriveTask"), { name: lead.name || t("UnknownCustomer") });
-    return editor.drive(lead, { title, dueDate, assignedTo }, access.edit);
+    return editor.drive(lead, { title, dueDate, assignedTo }, access.edit, setLeft);
   }
   return (
     <Team orgId={orgId} access={access} known={known}>
       {(people, failed) => (
-        <WorkDialog title={t("ProspectDriveTitle")} about={<Who leads={[lead]} page={page} />} note={t("ProspectDriveNote")} ok={t("ProspectDriveOk")} onSubmit={() => submit(people)} onClose={onClose}>
-          <WhenFields value={when} onChange={setWhen} error={tried && dueDate === null ? whenProblem(said, when) : undefined} />
-          <SelectField wide label={t("ProspectDriveWho")} value={seller} onChange={setSeller} options={people.map(({ id, name }) => [id, name] as const)} />
-          {failed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{t("WorkPeopleFailed")}</p>}
+        <WorkDialog title={t("ProspectDriveTitle")} about={<Who leads={[lead]} page={page} />} note={t("ProspectDriveNote")} ok={t(left ? "ProspectTryRest" : "ProspectDriveOk")} onSubmit={() => submit(people)} onClose={onClose}>
+          <Entered left={left}>
+            <WhenFields value={when} onChange={setWhen} error={tried && dueDate === null ? whenProblem(said, when) : undefined} />
+            <SelectField wide label={t("ProspectDriveWho")} value={seller} onChange={setSeller} options={people.map(({ id, name }) => [id, name] as const)} />
+            {failed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{t("WorkPeopleFailed")}</p>}
+          </Entered>
         </WorkDialog>
       )}
     </Team>

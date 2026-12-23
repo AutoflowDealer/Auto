@@ -277,6 +277,50 @@ test("a test drive moves on a lead that was not that far yet", async () => {
   expect(state.sent[1].args).toEqual({ orgId: "org1", leadId: "l1", stage: "TEST_DRIVE" });
 });
 
+/** The server refuses this write once; `sentNames` is what was asked of it, in order. */
+function refuseOnce(write: string) {
+  state.meanwhile = (name) => {
+    if (name !== write) return;
+    state.meanwhile = null;
+    throw new Error("The server is not answering");
+  };
+}
+const sentNames = () => state.sent.map(({ name }) => name);
+
+test.each([
+  ["leads:update", "The stage was not changed."],
+  ["tasks:create", "The task to call again was not added."],
+])("when %s fails after a call was recorded, the form stays and a second try does only that", async (write, missing) => {
+  state.answers["leads:get"] = theLead({ stage: "NEW" });
+  render(page());
+  press("Record what happened");
+  fireEvent.click(dialog().getByRole("radio", { name: "We spoke" }));
+  fireEvent.click(dialog().getByRole("radio", { name: "Tomorrow" }));
+  refuseOnce(write);
+  press("Record", dialog());
+  await waitFor(() => expect(dialog().getByRole("status").textContent).toBe(`The note was saved. ${missing}`));
+  // The other one was still tried, and what was entered is still to be seen.
+  expect(sentNames()).toEqual(["leads:addNote", "leads:update", "tasks:create"]);
+  expect(dialog().getByRole("radio", { name: "Tomorrow" })).toHaveProperty("checked", true);
+  state.sent = [];
+  press("Try the rest again", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(sentNames()).toEqual([write]);
+});
+
+test("when the stage fails after a drive time was set, the form stays and a second try adds no second task", async () => {
+  state.answers["leads:get"] = theLead({ stage: "NEW" });
+  render(page());
+  press("Set a time");
+  refuseOnce("leads:update");
+  press("Set the time", dialog());
+  await waitFor(() => expect(dialog().getByRole("status").textContent).toBe("The task was added, but the stage was not changed"));
+  state.sent = [];
+  press("Try the rest again", dialog());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(sentNames()).toEqual(["leads:update"]);
+});
+
 function openStages() {
   openRow("How far along");
   press("Change the stage");

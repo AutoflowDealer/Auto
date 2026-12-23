@@ -43,6 +43,11 @@ export type NewLead = Readonly<{
   notes?: string;
 }>;
 export type FollowUp = Readonly<{ title: string; dueDate: number; assignedTo: Id<"users"> }>;
+/** What was saved of a record and what was not: the words for it, and a second try that does only the rest. */
+export type Left = Readonly<{ said: string; retry: () => Promise<boolean> }>;
+type OnLeft = (left: Left) => void;
+/** A write that follows the first one. `missing` names it when the words for the whole do not. */
+type FollowStep = Readonly<{ run: () => Promise<unknown>; missing?: string }>;
 
 const before = (stage: LeadStage, other: LeadStage) => LEAD_STAGES.indexOf(stage) < LEAD_STAGES.indexOf(other);
 
@@ -129,16 +134,28 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
     if (live && before(live.stage, stage)) await update(live, { stage });
   }
 
-  /** What follows the first write. When only this fails, the first is still saved, and that is what is said. */
-  async function andThen(steps: readonly (() => Promise<unknown>)[], done: string, partly: string): Promise<true> {
-    try {
-      for (const step of steps) await step();
-      toast.success(t(done));
-    } catch (error) {
-      console.error(error);
-      toast.warning(t(partly));
+  /**
+   * What follows the first write. Each step is tried whatever became of the others. When some fail, what
+   * is missing is said, and `onLeft` is handed a second try that does only those.
+   */
+  async function andThen(steps: readonly FollowStep[], done: string, saved: string, onLeft: OnLeft): Promise<boolean> {
+    const left: FollowStep[] = [];
+    for (const step of steps) {
+      try {
+        await step.run();
+      } catch (error) {
+        console.error(error);
+        left.push(step);
+      }
     }
-    return true;
+    if (left.length === 0) {
+      toast.success(t(done));
+      return true;
+    }
+    const said = [saved, ...left.flatMap(({ missing }) => missing ?? [])].map((key) => t(key)).join(" ");
+    toast.warning(said);
+    onLeft({ said, retry: () => andThen(left, done, saved, onLeft) });
+    return false;
   }
 
   return {
@@ -201,7 +218,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
     reopen: (lead: Lead, assignedUserId: Id<"users"> | undefined) =>
       save(() => bringBack({ orgId, leadId: lead.id, action: "reopen", assignedUserId }), "ProspectSaidReopened"),
     /** The note comes first: it is what happened. A new lead we spoke to is no longer new. */
-    async log(lead: Lead, note: string, spoke: boolean, next: FollowUp | null): Promise<boolean> {
+    async log(lead: Lead, note: string, spoke: boolean, next: FollowUp | null, onLeft: OnLeft): Promise<boolean> {
       try {
         await addNote({ orgId, leadId: lead.id, note });
       } catch (error) {
@@ -210,22 +227,23 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
       }
       return andThen(
         [
-          ...(spoke ? [() => moveOn(lead, "CONTACTED")] : []),
-          ...(next ? [() => taskFor(lead, next)] : []),
+          ...(spoke ? [{ run: () => moveOn(lead, "CONTACTED"), missing: "ProspectStageNotMoved" }] : []),
+          ...(next ? [{ run: () => taskFor(lead, next), missing: "ProspectTaskNotAdded" }] : []),
         ],
         next ? "ProspectSaidLoggedNext" : "ProspectSaidLogged",
         "ProspectSaidLoggedPart",
+        onLeft,
       );
     },
     /** A test drive is a task at its time, and the lead stands at "test drive" unless it is already further. */
-    async drive(lead: Lead, task: FollowUp, canEdit: boolean): Promise<boolean> {
+    async drive(lead: Lead, task: FollowUp, canEdit: boolean, onLeft: OnLeft): Promise<boolean> {
       try {
         await taskFor(lead, task);
       } catch (error) {
         toast.error(refusalText(error, t));
         return false;
       }
-      return andThen(canEdit ? [() => moveOn(lead, "TEST_DRIVE")] : [], "ProspectSaidDrive", "ProspectSaidDrivePart");
+      return andThen(canEdit ? [{ run: () => moveOn(lead, "TEST_DRIVE") }] : [], "ProspectSaidDrive", "ProspectSaidDrivePart", onLeft);
     },
     addTask: (lead: Lead, task: Omit<FunctionArgs<typeof api.tasks.create>, "orgId" | "status">) =>
       save(
