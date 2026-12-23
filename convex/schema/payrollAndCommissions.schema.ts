@@ -224,5 +224,6 @@ export const payrollAndCommissionsTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_run", ["runId"])
-    .index("by_org_user", ["orgId", "userId"]),
+    .index("by_org_user", ["orgId", "userId"])
+    .index("by_org_user_run", ["orgId", "userId", "runId"]),
 };

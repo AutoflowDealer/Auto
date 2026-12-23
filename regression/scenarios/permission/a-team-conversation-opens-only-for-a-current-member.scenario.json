@@ -1,0 +1,65 @@
+{
+  "id": "a-team-conversation-opens-only-for-a-current-member",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "directMessages.createGroup",
+      "input": {
+        "members": "TWO"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "directMessages.listMessages",
+      "input": {
+        "membership": "REMOVED"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "directMessages.listMessages",
+      "input": {
+        "membership": "ADDED_AGAIN"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "afterRemoval.refused",
+      "value": true
+    },
+    {
+      "observable": "afterReturn.messageCount",
+      "value": 1
+    }
+  ],
+  "matrixRow": "SCRUM1238-conversation-membership",
+  "impl": {
+    "file": "convex/directMessagesMembership.test.ts",
+    "testName": "a member who is added again reads the conversation again"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1238-conversation-membership",
+    "firstSeen": "2026-12-23"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "77dad5c87d9bbb89cf63480038de4dcafa2206466bdb0c567a1cad0676971b66"
+}

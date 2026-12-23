@@ -6,7 +6,8 @@ on:
   pull_request:
     branches: [ "main" ]
   # Merge queue (docs/adr/2026-12-16-merge-queue-readiness.md): every required job must report on the queue's commit.
-  # The unit selector runs the FULL suite for any event but pull_request, so a merge group is never docs-only.
+  # The unit selector runs the FULL suite in a merge group, so a merge group is never docs-only. A push to main may
+  # re-use that run (docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md).
   merge_group:
     types: [checks_requested]
     branches: [ "main" ]
@@ -33,9 +34,13 @@ concurrency:
 jobs:
   # SCRUM-1025: decides what the unit jobs below run. Not a required check; the
   # required jobs read its output and fail closed if it did not succeed.
-  #   full       push to main and ANY doubt: any path outside the docs-only
-  #              allow-list, any file status other than added/modified/deleted,
-  #              an unreadable change list, no reusable base coverage report
+  #   full       merge queue, any other push to main and ANY doubt: any path outside
+  #              the docs-only allow-list, any file status other than
+  #              added/modified/deleted, an unreadable change list, no reusable
+  #              base coverage report
+  #   queue-reuse  first attempt of a push to main whose exact commit already
+  #              passed every test in its merge-queue run; no test runs and that
+  #              run's coverage report is re-used
   #   docs-only  pull request touching only documentation no test reads (allowed
   #              location AND a non-code extension); the coverage report of the
   #              base commit is re-used
@@ -55,6 +60,8 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
       base_run_id: ${{ steps.select.outputs.base_run_id }}
       base_sha: ${{ steps.select.outputs.base_sha }}
+      base_artifact_id: ${{ steps.select.outputs.base_artifact_id }}
+      base_attempt: ${{ steps.select.outputs.base_attempt }}
       # SCRUM-1149: off | shadow | on, parsed by the selector from the variable below.
       affected_switch: ${{ steps.select.outputs.affected_switch }}
     steps:
@@ -184,7 +191,9 @@ jobs:
     # `needs` failed SATISFIES a required check, so without always() a failed
     # plan would let every slice pass. The first step turns any non-success plan
     # into a real failure.
-    if: always()
+    # ADR 2026-12-23: the one skip. A push to main that re-uses the merge-queue
+    # run starts no slice. A failed plan has an empty mode, so slices still run.
+    if: "always() && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit-plan.outputs.mode == 'queue-reuse')"
     runs-on: ubuntu-latest
     # SCRUM-1149: slices hung for 3 hours or more under the 360-minute default; the
     # slowest measured healthy slice test step is 19.9 min.
@@ -210,6 +219,7 @@ jobs:
           full|docs-only) ;;
           *) echo "::error::unit-plan produced no valid mode ('$PLAN_MODE')."; exit 1 ;;
         esac
+        # queue-reuse is refused above on purpose: it only ever skips the slices.
         if [ "$PLAN_MODE" = "docs-only" ]; then
           echo "docs-only change: nothing to test in this slice (the base commit's coverage is re-used by the aggregator)."
         fi
@@ -297,7 +307,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # docs-only: download the base commit's coverage-report from its own run.
+      # docs-only and queue-reuse: download another run's coverage-report.
       actions: read
     env:
       PLAN_MODE: ${{ needs.unit-plan.outputs.mode }}
@@ -313,12 +323,19 @@ jobs:
           echo "::error::unit-plan concluded '$PLAN_RESULT'; the coverage cannot be trusted."
           exit 1
         fi
-        if [ "$SLICES_RESULT" != "success" ]; then
+        # ADR 2026-12-23: queue-reuse is valid only for a push to main whose
+        # slices were skipped. Every other combination needs every slice green.
+        if [ "$PLAN_MODE" = "queue-reuse" ]; then
+          if [ "$GITHUB_EVENT_NAME" != "push" ] || [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$SLICES_RESULT" != "skipped" ]; then
+            echo "::error::queue-reuse is only for a push to main with skipped slices (event '$GITHUB_EVENT_NAME', ref '$GITHUB_REF', slices '$SLICES_RESULT')."
+            exit 1
+          fi
+        elif [ "$SLICES_RESULT" != "success" ]; then
           echo "::error::Coverage slices concluded '$SLICES_RESULT'; every slice must succeed."
           exit 1
         fi
         case "$PLAN_MODE" in
-          full|docs-only) ;;
+          full|docs-only|queue-reuse) ;;
           *) echo "::error::unit-plan produced no valid mode ('$PLAN_MODE')."; exit 1 ;;
         esac
 
@@ -327,31 +344,31 @@ jobs:
         persist-credentials: false
 
     - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       with:
         version: 11.13.0
 
     - name: Use Node.js
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: '22.21.1'
         cache: 'pnpm'
 
     - name: Install dependencies
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       run: pnpm install --frozen-lockfile --ignore-scripts
 
-    # docs-only needs the pinned Node for the re-stamp step but no install, so no
-    # pnpm cache (setup-node's pnpm cache needs pnpm on the PATH).
-    - name: Use Node.js (docs-only, no package cache)
-      if: env.PLAN_MODE == 'docs-only'
+    # A re-used report needs the pinned Node for the re-stamp step but no install,
+    # so no pnpm cache (setup-node's pnpm cache needs pnpm on the PATH).
+    - name: Use Node.js (re-used coverage, no package cache)
+      if: env.PLAN_MODE == 'docs-only' || env.PLAN_MODE == 'queue-reuse'
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: '22.21.1'
 
     - name: Download coverage maps
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
         pattern: coverage-maps-*
@@ -364,7 +381,7 @@ jobs:
     # then merges the maps: unit with the repository thresholds, then Sonar with
     # its zero-threshold scope, which leaves `coverage/` as it was.
     - name: Merge coverage from every slice
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       run: |
         set -euo pipefail
         node scripts/runVitestCoverageShards.mjs unit
@@ -390,7 +407,7 @@ jobs:
     # Runs once, here, after the slice merge has written coverage/lcov.info; no
     # always(), so a failed slice or merge still fails closed.
     - name: Mobile coverage for Sonar
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       run: |
         pnpm mobile:coverage:sonar
         node scripts/appendMobileLcov.mjs
@@ -401,7 +418,7 @@ jobs:
     # out-of-scope report; no always(). Needs the trusted validator to accept
     # packages/shared/src/ (SCRUM-552 part A).
     - name: Shared coverage for Sonar
-      if: env.PLAN_MODE != 'docs-only'
+      if: env.PLAN_MODE == 'full'
       run: |
         pnpm shared:coverage:sonar
         node scripts/appendSharedLcov.mjs
@@ -409,10 +426,11 @@ jobs:
         NODE_ENV: test
 
     # SCRUM-1025 docs-only: the code of this merge equals the code of its base
-    # commit, whose full push run already produced a coverage-report. The plan
-    # only chooses docs-only when it found that run (successful, on main, on
-    # exactly the base sha, artifact unexpired); otherwise the mode is full.
-    - name: Re-use the base commit's coverage report (docs-only)
+    # commit, whose push run (full, or itself a queue re-use) already produced a
+    # coverage-report. The plan only chooses docs-only when it found that run
+    # (successful, on main, on exactly the base sha, artifact unexpired);
+    # otherwise the mode is full.
+    - name: Re-use another run's coverage report (docs-only)
       if: env.PLAN_MODE == 'docs-only'
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
@@ -421,18 +439,48 @@ jobs:
         github-token: ${{ github.token }}
         run-id: ${{ needs.unit-plan.outputs.base_run_id }}
 
-    - name: Re-stamp the re-used coverage for this merge (docs-only)
-      id: restamp
-      if: env.PLAN_MODE == 'docs-only'
+    # queue-reuse (ADR 2026-12-23): the source is the merge-queue run of this
+    # exact commit, and the report is the one artifact the plan job selected.
+    # An empty `artifact-ids` would download every artifact of the run, so the
+    # ids are checked first.
+    - name: Require a looked-up queue artifact before download (queue-reuse)
+      if: env.PLAN_MODE == 'queue-reuse'
+      env:
+        ARTIFACT_ID: ${{ needs.unit-plan.outputs.base_artifact_id }}
+        RUN_ID: ${{ needs.unit-plan.outputs.base_run_id }}
+        ATTEMPT: ${{ needs.unit-plan.outputs.base_attempt }}
       run: |
         set -euo pipefail
-        node scripts/ci/restampReusedCoverage.mjs coverage "$BASE_SHA" "$BASE_RUN_ID"
+        for value in "$ARTIFACT_ID" "$RUN_ID" "$ATTEMPT"; do
+          if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The plan job did not give a positive integer artifact id, run id and attempt; refusing to download."
+            exit 1
+          fi
+        done
+
+    - name: Download the queue run's coverage report by artifact id (queue-reuse)
+      if: env.PLAN_MODE == 'queue-reuse'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        artifact-ids: ${{ needs.unit-plan.outputs.base_artifact_id }}
+        path: coverage
+        merge-multiple: true
+        github-token: ${{ github.token }}
+        run-id: ${{ needs.unit-plan.outputs.base_run_id }}
+
+    - name: Re-stamp the re-used coverage for this run (docs-only, queue-reuse)
+      id: restamp
+      if: env.PLAN_MODE == 'docs-only' || env.PLAN_MODE == 'queue-reuse'
+      run: |
+        set -euo pipefail
+        node scripts/ci/restampReusedCoverage.mjs coverage "$BASE_SHA" "$BASE_RUN_ID" "$PLAN_MODE" "$BASE_ATTEMPT"
       env:
         BASE_RUN_ID: ${{ needs.unit-plan.outputs.base_run_id }}
         BASE_SHA: ${{ needs.unit-plan.outputs.base_sha }}
+        BASE_ATTEMPT: ${{ needs.unit-plan.outputs.base_attempt }}
 
     - name: Record the tested merge for trusted Sonar
-      if: always() && steps.slices.outcome == 'success' && env.PLAN_MODE != 'docs-only'
+      if: always() && steps.slices.outcome == 'success' && env.PLAN_MODE == 'full'
       # Records tested SHA and run metadata for trusted Sonar workflows (both PR and main).
       # On PR, GITHUB_SHA is the tested merge; on push to main, GITHUB_SHA is the pushed commit.
       # This file is a staleness and provenance guard, verified before SonarCloud analysis.
@@ -469,9 +517,9 @@ jobs:
 
     - name: Upload coverage report
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-      # A docs-only run uploads only what the re-stamp step wrote: without it the
-      # directory holds the base commit's unstamped files.
-      if: always() && steps.slices.outcome == 'success' && (env.PLAN_MODE != 'docs-only' || steps.restamp.outcome == 'success')
+      # A re-used report is uploaded only after the re-stamp step succeeded:
+      # without it the directory holds the other run's unstamped files.
+      if: always() && steps.slices.outcome == 'success' && (env.PLAN_MODE == 'full' || steps.restamp.outcome == 'success')
       with:
         name: coverage-report
         path: coverage/
@@ -490,7 +538,13 @@ jobs:
         BASE_SHA: ${{ needs.unit-plan.outputs.base_sha }}
         BASE_RUN_ID: ${{ needs.unit-plan.outputs.base_run_id }}
         RUNS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs
+        RESTAMP_OUTCOME: ${{ steps.restamp.outcome }}
       run: |
+        if [ "${RESTAMP_OUTCOME:-}" = "success" ]; then
+          REUSE="Its coverage report was re-stamped for this run."
+        else
+          REUSE="Its coverage report was NOT re-stamped for this run; this check fails."
+        fi
         {
           if [ "$PLAN_RESULT" != "success" ]; then
             echo "## Test selection: unknown"
@@ -500,7 +554,10 @@ jobs:
           echo "## Test selection: ${PLAN_MODE:-unknown}"
           case "${PLAN_MODE:-}" in
             docs-only)
-              echo "**Docs-only: no unit test ran in this run.** The coverage report was RE-USED from base commit \`${BASE_SHA}\` (run ${BASE_RUN_ID}: ${RUNS_URL}/${BASE_RUN_ID}) and re-stamped for this merge."
+              echo "**Docs-only: no unit test ran in this run.** The coverage source is base commit \`${BASE_SHA}\` (run ${BASE_RUN_ID}: ${RUNS_URL}/${BASE_RUN_ID}). ${REUSE}"
+              ;;
+            queue-reuse)
+              echo "**Queue re-use: no unit test slice ran in this run.** Every unit test passed on this exact commit \`${BASE_SHA}\` in merge-queue run ${BASE_RUN_ID} (${RUNS_URL}/${BASE_RUN_ID}). ${REUSE}"
               ;;
             full)
               echo "Full suite."

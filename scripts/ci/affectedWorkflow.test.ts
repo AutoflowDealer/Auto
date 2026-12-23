@@ -68,10 +68,11 @@ describe("unit-plan reads the switch", () => {
 });
 
 describe("shadow only: the unit jobs cannot consume a reduced plan yet", () => {
-  test("slices and the aggregator accept no mode but full and docs-only", () => {
-    for (const name of ["unit-and-integration-slice", "unit-and-integration"]) {
+  test("slices run only full and docs-only, the aggregator also queue-reuse, and neither accepts affected", () => {
+    const accepted = { "unit-and-integration-slice": "full|docs-only) ;;", "unit-and-integration": "full|docs-only|queue-reuse) ;;" };
+    for (const [name, modes] of Object.entries(accepted)) {
       const text = JSON.stringify(workflow.jobs[name].steps);
-      expect(text, name).toContain("full|docs-only) ;;");
+      expect(text, name).toContain(modes);
       expect(text, name).not.toMatch(/affected\)/);
     }
   });
