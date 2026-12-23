@@ -3,8 +3,9 @@
  *
  * The monitor (.github/workflows/contract-skew.yml) judges main. A pull request or merge group is judged only on
  * what it changed, so that a release that moves the live spec does not block every open change. It fails for drift in
- * its own client files or baseline shards, and when the comparison did not complete. Everything else is a warning,
- * and a warning is never a pass.
+ * its own client files or baseline shards, when the comparison did not complete, and when coverage is incomplete for a
+ * reason in the checked-out code or at a call in a file it edits. Everything else is a warning, and a warning is never
+ * a pass.
  *
  *   node scripts/contractSkew/prVerdict.mjs --exit-code <cli exit> --report <cli --json> --changed <NUL list>
  */
@@ -24,6 +25,24 @@ const OWN_FILE_FIX = new Map([
   ["multiplicity", { what: "Number of calls differs from the reviewed number", fix: "update its entry in" }],
 ]);
 const SHARD_KINDS = new Set(["malformed", "duplicate", "untrusted-baseline"]);
+
+// Reasons that start from the deployed spec, not from the checked-out code (coverageAccounting.mjs). Failing every
+// change for them would also fail the change that repairs the backend. A kind that is not listed here fails.
+const DEPLOYED_SPEC_KINDS = new Set(["deployed-validator-gap", "unclassifiable"]);
+
+/**
+ * @param {unknown} reasons  `coverageReasons` of the report
+ * @returns {import("./coverageAccounting.mjs").ReasonCall[] | null} the calls to hold against the changed files, or
+ * null when any part of the incomplete coverage is not explained by the deployed spec alone
+ */
+function callsOnlyTheDeployedSpecExplains(reasons) {
+  if (!Array.isArray(reasons) || !reasons.length) return null;
+  const explained = reasons.every(
+    (reason) =>
+      DEPLOYED_SPEC_KINDS.has(reason?.kind) && reason.calls?.length > 0 && reason.calls.every((/** @type {any} */ call) => typeof call?.file === "string")
+  );
+  return explained ? reasons.flatMap((reason) => reason.calls) : null;
+}
 
 /**
  * @typedef {{ status: "PASS" | "WARNING" | "FAIL", failures: string[], warnings: string[] }} Verdict
@@ -75,12 +94,27 @@ export function prVerdict({ exitCode, report, changedFiles }) {
 
   // Exit 7 and 5 outrank these in cli.mjs, so the causes are read whatever the exit code.
   if (exitCode === 6 || causes.unscannedClientFiles > 0) failures.push("COVERAGE GAP: a client file that calls Convex is in no scanned surface.");
+  const changed = new Set(changedFiles);
   if (exitCode === 9 || causes.coverageIncomplete.length > 0) {
-    failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${causes.coverageIncomplete.join("; ")}`);
+    const messages = causes.coverageIncomplete.join("; ");
+    const calls = callsOnlyTheDeployedSpecExplains(report.coverageReasons);
+    const edited = calls?.filter((call) => changed.has(call.file)) ?? [];
+    if (!calls) {
+      failures.push(`COVERAGE INCOMPLETE: not every call could be accounted for. ${messages}`);
+    } else if (edited.length) {
+      const named = new Set(edited.map((call) => `${call.file}:${call.line} ${call.identifier}`));
+      failures.push(
+        `COVERAGE INCOMPLETE: this change edits a client file with a call that cannot be compared with the deployed backend: ${[...named].join(", ")}. ` +
+          `Release a backend whose validator can be compared (not args: null, v.record() or an empty union), in a change that does not edit this file. ${messages}`
+      );
+    } else {
+      warnings.push(
+        `Coverage is incomplete only because of the deployed backend, and this change does not edit the client files of those calls. Those calls were not checked. ${messages}`
+      );
+    }
   }
   if (exitCode === 10 && drift.length === 0) failures.push("The comparison reported evidence drift but the report lists none.");
 
-  const changed = new Set(changedFiles);
   const shardChanged = changedFiles.some((file) => file.startsWith(`${BASELINE_DIRECTORY}/`));
   details.forEach((/** @type {import("./baseline.mjs").DriftDetail} */ detail, /** @type {number} */ index) => {
     const own = OWN_FILE_FIX.get(detail.kind);

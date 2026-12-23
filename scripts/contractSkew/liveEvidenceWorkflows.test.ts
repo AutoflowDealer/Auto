@@ -204,6 +204,10 @@ describe("type-check compares the change's calls with the deployed backend", () 
     });
     expect(step().run).not.toMatch(/--spec |--current|--allow-workstation|\$\{\{/);
   });
+  test("the GitHub calls before the comparison are time-boxed", () => {
+    expect(named(job.steps, "Find the live spec of the last production release")["timeout-minutes"]).toBe(5);
+    expect(named(job.steps, "Download the live spec of that release")["timeout-minutes"]).toBe(5);
+  });
   test("its failure cannot be ignored", () => {
     expect(step()["continue-on-error"]).toBeUndefined();
     expect(job["continue-on-error"]).toBeUndefined();

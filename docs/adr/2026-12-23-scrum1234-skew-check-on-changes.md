@@ -30,7 +30,10 @@ that it edits. A comparison that did not run is never reported as a pass.
 | --- | --- |
 | A new, stale, or recounted entry whose client file or shard the change edits | Fails |
 | A malformed, duplicate, or refused baseline, and the change edits a shard | Fails |
-| Coverage gap (6) or incomplete coverage (9), also behind exit 7 or 5 | Fails |
+| Coverage gap (6), also behind exit 7 or 5 | Fails |
+| Incomplete coverage (9) with any reason from the checked-out code (no call sites, unresolved call sites, census gaps or orphans, blind surfaces), or with an unknown reason | Fails |
+| Incomplete coverage only from the deployed spec, at a call in a file the change edits | Fails, and names the call |
+| Incomplete coverage only from the deployed spec, in files the change does not edit | Warns that those calls were not checked |
 | Tooling failure (1), usage error (2), unknown code, unreadable report, empty diff | Fails |
 | Drift that the change does not cause, expired entries, changed contracts | Warns |
 | Calls the deployed backend refuses (7, 5) | Warns. `main` and the release decide |
@@ -38,8 +41,19 @@ that it edits. A comparison that did not run is never reported as a pass.
 
 ## Limits
 
-- Exit 9 can come from the deployed spec (a validator the control cannot read),
-  not from the change. It fails here all the same.
+- A deployed validator that the comparison cannot read would otherwise block
+  every change, also the change that repairs it. So the report carries
+  `coverageReasons`, and only a reason from the deployed spec can warn. The
+  repair must not edit the client file of that call, or the check fails it.
+  `main` and the release still refuse exit 9.
+- A deployed break that cannot be classified (`unclassifiable`) is treated as a
+  reason from the deployed spec. It needs a current spec, which this job does
+  not supply.
+- The `locate` step ends with 0 and "nothing was checked" when the GitHub API
+  answers with an error or a request times out (30 seconds each). The download
+  step cannot fail the job. Both have `timeout-minutes: 5`. If `locate` reaches
+  that limit through many slow but successful requests, the step fails and
+  `type-check` is red.
 - Exit 3 also covers a crash inside the comparator. It only warns, so a change
   that crashes the detector passes this step. The detector's tests are the guard.
 - "Contract changed" also covers an entry whose recorded cause no longer matches,

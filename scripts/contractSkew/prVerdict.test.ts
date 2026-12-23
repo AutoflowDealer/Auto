@@ -20,7 +20,8 @@ const unprovenOfRun = fixture.messages.map((message) => {
 const loaded = (entries: unknown[]) => ({ ok: true as const, entries });
 const state = evaluateBaseline(unprovenOfRun, loaded([]));
 
-const reportOf = (drift: { problems: string[]; details: unknown[] }, causes: Record<string, unknown> = {}) => ({
+const reportOf = (drift: { problems: string[]; details: unknown[] }, causes: Record<string, unknown> = {}, coverageReasons: unknown[] = []) => ({
+  coverageReasons,
   baseline: { drift: drift.problems, details: drift.details },
   causes: { provenBreaks: 0, standingDefects: 0, unscannedClientFiles: 0, coverageIncomplete: [], evidenceDrift: drift.problems, ...causes },
 });
@@ -134,6 +135,46 @@ describe("exit codes and refusals", () => {
   });
   test.each([0, 3])("an empty changed-file list fails, exit %i", (code) => {
     expect(run(code, reportOf(none), []).status).toBe("FAIL");
+  });
+});
+
+describe("incomplete coverage: what only the deployed backend causes", () => {
+  const call = { file: "components/Edited.tsx", line: 12, identifier: "vehicles.js:update" };
+  const gap = { kind: "deployed-validator-gap", calls: [call] };
+  const incomplete = (reasons: unknown[], exitCode: number, changedFiles: string[]) => {
+    const causes = { coverageIncomplete: ["a message"], provenBreaks: exitCode === 7 ? 1 : 0 };
+    return run(exitCode, reportOf(none, causes, reasons), changedFiles);
+  };
+
+  describe.each([9, 7])("exit %i", (code) => {
+    test.each([gap, { ...gap, kind: "unclassifiable" }])("$kind in a file the change does not edit is a warning", (reason) => {
+      const result = incomplete([reason], code, unrelated);
+      expect(result).toMatchObject({ status: "WARNING", failures: [] });
+      expect(result.warnings.join("\n")).toContain("a message");
+    });
+    test.each([gap, { ...gap, kind: "unclassifiable" }])("$kind in a file the change edits fails, naming the call", (reason) => {
+      const result = incomplete([reason], code, [call.file]);
+      expect(result.status).toBe("FAIL");
+      expect(result.failures.join("\n")).toContain(`${call.file}:${call.line} ${call.identifier}`);
+    });
+    test("a gap next to a reason from the checked-out code fails", () => {
+      expect(incomplete([gap, { kind: "census-gaps" }], code, unrelated).status).toBe("FAIL");
+    });
+  });
+
+  test.each(["no-call-sites", "unresolved-call-sites", "census-gaps", "census-orphans", "blind-surfaces", "validator-gap", "a-new-reason"])(
+    "%s fails, whatever the change edits",
+    (kind) => {
+      expect(incomplete([{ kind, calls: [call] }], 9, unrelated).status).toBe("FAIL");
+    }
+  );
+  test.each([
+    ["no reasons", []],
+    ["no calls", [{ kind: "deployed-validator-gap" }]],
+    ["an empty call list", [{ kind: "deployed-validator-gap", calls: [] }]],
+    ["a call without a file", [{ kind: "deployed-validator-gap", calls: [{ line: 1 }] }]],
+  ])("%s fails", (_name, reasons) => {
+    expect(incomplete(reasons, 9, unrelated).status).toBe("FAIL");
   });
 });
 

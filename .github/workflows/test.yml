@@ -599,6 +599,8 @@ jobs:
     - name: Find the live spec of the last production release
       id: deployed
       if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      # An API that does not answer ends `locate` with 0 and "nothing was checked".
+      timeout-minutes: 5
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json
@@ -606,7 +608,8 @@ jobs:
     - name: Download the live spec of that release
       id: download
       if: ${{ steps.deployed.outputs.run_id != '' }}
-      # A failed download is judged by the next step, as "nothing was checked".
+      # A failed or timed-out download is judged by the next step, as "nothing was checked".
+      timeout-minutes: 5
       continue-on-error: true
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
       with:
