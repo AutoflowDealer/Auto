@@ -174,7 +174,7 @@ describe("event-driven scenario completion targets", () => {
 
 describe("local scenario candidate identity", () => {
   const input = () => ({ pull: structuredClone(pull), run: structuredClone(localRun),
-    mergeRef: structuredClone(mergeRef), merge: structuredClone(merge), repositoryId, workflowId: 30 });
+    mergeRef: structuredClone(mergeRef), merge: structuredClone(merge), repositoryId, workflowId: 30, baseSha });
 
   it("preserves the producing local run and attempt, independent of the completion controller", () => {
     expect(resolveLocalScenarioCandidate(input())).toEqual({

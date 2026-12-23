@@ -48,6 +48,10 @@ Closing readiness is not the whole close. `finalizeDeal` also refuses on the sup
 the expected payment, the live cheque, the quote, the papers and cost access. The close therefore gets its own generator
 from `finalizeDeal`, which calls the readiness evaluator as one of its entries.
 
+The close's first group (`closeRefusals.ts`) is its own workflow: approval, deal mode, deposit request, handover,
+expected payment, registered cheque and dealer figures; a deal that is not approved gets that entry only. An
+`UNAVAILABLE` shortfall is recorded state the person can fix, so it is listed, as at handover. The later groups follow.
+
 A status change has three groups, because the permission checks sit between them: the transition itself, the rejection,
 and the approval. The rule on approving one's own deal belongs to the approval group, since it depends on the person and
 the recorded deal, not only on a permission.
