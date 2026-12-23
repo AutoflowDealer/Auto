@@ -226,6 +226,7 @@ import type * as domains_deal_cockpitSetOffRequest from "../domains/deal/cockpit
 import type * as domains_deal_cockpitSettlement from "../domains/deal/cockpitSettlement.js";
 import type * as domains_deal_cockpitWorkflow from "../domains/deal/cockpitWorkflow.js";
 import type * as domains_deal_dealDeposits from "../domains/deal/dealDeposits.js";
+import type * as domains_deal_dealPageStatusStep from "../domains/deal/dealPageStatusStep.js";
 import type * as domains_deal_expectedPayment from "../domains/deal/expectedPayment.js";
 import type * as domains_deal_finalizationPosting from "../domains/deal/finalizationPosting.js";
 import type * as domains_deal_finalizeDeal from "../domains/deal/finalizeDeal.js";
@@ -545,6 +546,7 @@ import type * as utils_manualJournalValidation from "../utils/manualJournalValid
 import type * as utils_marketplaceMatching from "../utils/marketplaceMatching.js";
 import type * as utils_marketplaceWeeklyReportEmail from "../utils/marketplaceWeeklyReportEmail.js";
 import type * as utils_materialization from "../utils/materialization.js";
+import type * as utils_messageView from "../utils/messageView.js";
 import type * as utils_metaText from "../utils/metaText.js";
 import type * as utils_money from "../utils/money.js";
 import type * as utils_notifications from "../utils/notifications.js";
@@ -736,6 +738,7 @@ import type * as utils_supplierRegistry from "../utils/supplierRegistry.js";
 import type * as utils_supplierSettledRows from "../utils/supplierSettledRows.js";
 import type * as utils_supplierSettlement from "../utils/supplierSettlement.js";
 import type * as utils_supplierSettlementContainment from "../utils/supplierSettlementContainment.js";
+import type * as utils_taskRows from "../utils/taskRows.js";
 import type * as utils_tenancy from "../utils/tenancy.js";
 import type * as utils_trafficSource from "../utils/trafficSource.js";
 import type * as utils_transactionReadHeadroom from "../utils/transactionReadHeadroom.js";
@@ -1012,6 +1015,7 @@ declare const fullApi: ApiFromModules<{
   "domains/deal/cockpitSettlement": typeof domains_deal_cockpitSettlement;
   "domains/deal/cockpitWorkflow": typeof domains_deal_cockpitWorkflow;
   "domains/deal/dealDeposits": typeof domains_deal_dealDeposits;
+  "domains/deal/dealPageStatusStep": typeof domains_deal_dealPageStatusStep;
   "domains/deal/expectedPayment": typeof domains_deal_expectedPayment;
   "domains/deal/finalizationPosting": typeof domains_deal_finalizationPosting;
   "domains/deal/finalizeDeal": typeof domains_deal_finalizeDeal;
@@ -1331,6 +1335,7 @@ declare const fullApi: ApiFromModules<{
   "utils/marketplaceMatching": typeof utils_marketplaceMatching;
   "utils/marketplaceWeeklyReportEmail": typeof utils_marketplaceWeeklyReportEmail;
   "utils/materialization": typeof utils_materialization;
+  "utils/messageView": typeof utils_messageView;
   "utils/metaText": typeof utils_metaText;
   "utils/money": typeof utils_money;
   "utils/notifications": typeof utils_notifications;
@@ -1522,6 +1527,7 @@ declare const fullApi: ApiFromModules<{
   "utils/supplierSettledRows": typeof utils_supplierSettledRows;
   "utils/supplierSettlement": typeof utils_supplierSettlement;
   "utils/supplierSettlementContainment": typeof utils_supplierSettlementContainment;
+  "utils/taskRows": typeof utils_taskRows;
   "utils/tenancy": typeof utils_tenancy;
   "utils/trafficSource": typeof utils_trafficSource;
   "utils/transactionReadHeadroom": typeof utils_transactionReadHeadroom;

@@ -444,7 +444,7 @@ describe.each([
     lane: "swarm",
     file: "browser-attack-swarm.yml",
     producerJob: "prepare",
-    staged: 4,
+    staged: 5,
     value: "${{ needs.prepare.outputs.base_dependencies }}",
     mainRef: "refs/autoflow/swarm-main",
   },
