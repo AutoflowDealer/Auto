@@ -100,6 +100,8 @@ check and the query share that list.
   `now`.
 - A person who holds a papers permission and cannot move one is told `DOCUMENT_VERIFIER` when every outstanding paper is
   uploaded, otherwise `CUSTOMER`. Anyone else is told `CUSTOMER`, and nothing is evaluated for them.
+- Without the deal's own quote the lender's papers cannot be known: a paper this person can move is still `DO`,
+  otherwise the answer is `UNKNOWN`.
 - A cash deal owes no papers. A stopped deal and a closed one are not offered them.
 
 ## Who may do what

@@ -269,7 +269,15 @@ describe("papers the commands refuse for another reason", () => {
       const expected = await commandsAccept(d, as, papers);
       expect(expected).toBe(papers[0] === "MISSING");
       await lay(d, papers);
-      expect(offered(await quietly(d, as))).toBe(expected);
+      // Where the papers are the step, having nothing to move without the quote cannot say whom the deal waits on.
+      if (phase === "approved" && !expected) {
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        expect((await decide(d, as))!.now).toEqual({ kind: "UNKNOWN", action: "COMPLETE_PAPERS" });
+        expect(logged).toHaveBeenCalled();
+        logged.mockRestore();
+      } else {
+        expect(offered(await quietly(d, as))).toBe(expected);
+      }
     }
   });
 
@@ -287,6 +295,20 @@ describe("papers the commands refuse for another reason", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect((await decide(d, as))!.now).toEqual({ kind: "UNKNOWN", action: "COMPLETE_PAPERS" });
     expect(logged).toHaveBeenCalled();
+
+    // A known paper for all lenders waits for a verifier, but the lender's own missing paper cannot be known.
+    await lay(d, ["UPLOADED"]);
+    await d.t.run(async (ctx) => {
+      const ruleId = await ctx.db.insert("companyDocumentRules",
+        { orgId: d.orgId, companyId, documentName: "Lender paper", isRequired: true });
+      await ctx.db.insert("applicationDocuments",
+        { orgId: d.orgId, applicationId: d.applicationId, ruleId, status: "MISSING" });
+    });
+    logged.mockClear();
+    expect((await decide(d, as))!.now).toEqual({ kind: "UNKNOWN", action: "COMPLETE_PAPERS" });
+    expect(logged).toHaveBeenCalled();
+    // A known paper that this person can move is still theirs to do.
+    expect((await decide(d, await person(d, VERIFY)))!.now).toEqual({ kind: "DO", action: "COMPLETE_PAPERS" });
     logged.mockRestore();
   });
 });

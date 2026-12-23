@@ -6,13 +6,18 @@ import { requireTenantAuth, requireOwner, requireOwnedRow } from "./utils/tenanc
 import { readActiveApplicationDocuments } from "./utils/activeApplicationDocuments";
 import { documentRuleAppliesToDeal, isCashDeal } from "./utils/cashDealApplication";
 import { IN_FLIGHT_FINANCE_STATUSES, SETTLED_FINANCE_STATUSES } from "./utils/financeStatuses";
-import { PERMISSIONS, hasAnyPermission, isSystemOwnerRole } from "./utils/permissions";
+import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import { checkTenantWriteLimit } from "./rateLimit";
 import { notifyUser } from "./utils/notifications";
 import {
   assertStoredFileAllowed,
   FINANCE_DOCUMENT_CONTENT_TYPES,
 } from "./utils/storageValidation";
+
+function hasAnyPermission(role: { permissions: string[]; isSystemOwnerRole?: boolean; name: string }, permissions: string[]) {
+  return isSystemOwnerRole(role) || permissions.some((permission) => role.permissions.includes(permission));
+}
+
 
 // --- Rules ---
 
