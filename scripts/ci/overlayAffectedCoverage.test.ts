@@ -11,6 +11,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { changedPaths, overlayLcov, runCli } from "./overlayAffectedCoverage.mjs";
 
 const { validateLcovSources } = createRequire(import.meta.url)("../validateLcovSources.cjs");
@@ -70,7 +71,7 @@ let repo = "";
 let baseSha = "";
 let headSha = "";
 const git = (...args: string[]) =>
-  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], {
+  execFileSync(resolveTrustedGitExecutable(), ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], {
     encoding: "utf8",
   }).trim();
 const write = (file: string, text: string) => {

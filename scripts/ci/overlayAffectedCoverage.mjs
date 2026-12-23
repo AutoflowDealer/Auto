@@ -23,8 +23,23 @@ const SHA = /^[0-9a-f]{40}$/;
 const BASE_MODES = ["full", "queue-reuse", "docs-only"];
 
 /**
- * The records of one LCOV text by source path. A record is its `TN:`/`SF:` lines up to `end_of_record`
- * (geninfo(1), tracefile format). Anything that does not parse as that throws.
+ * The source path and normalised text of one record: its `TN:`/`SF:` lines up to `end_of_record`
+ * (geninfo(1), tracefile format).
+ * @param {string[]} lines @param {(reason: string) => never} refuse @returns {[string, string]}
+ */
+function parseRecord(lines, refuse) {
+  if (!/^(TN:|SF:|end_of_record$)/.test(lines[0])) refuse(`has text outside a record: ${JSON.stringify(lines[0])}`);
+  const at = lines.findIndex((line) => line.startsWith("SF:"));
+  const next = lines.findIndex((line, index) => at !== -1 && index > at && /^(TN|SF):/.test(line));
+  if (next !== -1 || lines.at(-1) !== "end_of_record") refuse("has a record without end_of_record");
+  if (at === -1) refuse("has a record without SF");
+  const source = lines[at].slice(3).replaceAll("\\", "/");
+  const record = lines.with(at, `SF:${source}`).join("\n");
+  return [source, `${record}\n`];
+}
+
+/**
+ * The records of one LCOV text by source path. Anything that does not parse as a list of records throws.
  * @param {string} text @param {string} label @returns {Map<string, string>}
  */
 function parseRecords(text, label) {
@@ -33,29 +48,19 @@ function parseRecords(text, label) {
   };
   const records = new Map();
   let lines = [];
-  let source;
-  for (let line of text.replace(/\r\n/g, "\n").split("\n")) {
-    if (lines.length === 0) {
-      if (line === "") continue;
-      if (!/^(TN:|SF:|end_of_record$)/.test(line)) refuse(`has text outside a record: ${JSON.stringify(line)}`);
-    }
-    if (line.startsWith("TN:") || line.startsWith("SF:")) {
-      if (source !== undefined) refuse(`has a record without end_of_record: ${source}`);
-      if (line.startsWith("SF:")) {
-        source = line.slice(3).replaceAll("\\", "/");
-        line = `SF:${source}`;
-      }
-    }
+  const close = () => {
+    const [source, record] = parseRecord(lines, refuse);
+    if (records.has(source)) refuse(`names a file more than once: ${source}`);
+    records.set(source, record);
+    lines = [];
+  };
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    if (lines.length === 0 && line === "") continue;
     lines.push(line);
-    if (line === "end_of_record") {
-      if (source === undefined) refuse("has a record without SF");
-      if (records.has(source)) refuse(`names a file more than once: ${source}`);
-      records.set(source, `${lines.join("\n")}\n`);
-      lines = [];
-      source = undefined;
-    }
+    if (line === "end_of_record") close();
   }
-  if (lines.length > 0) refuse("has a record without end_of_record");
+  // Lines after the last end_of_record are never a whole record, so this throws.
+  if (lines.length > 0) close();
   if (records.size === 0) refuse("has no SF record");
   return records;
 }
