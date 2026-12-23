@@ -1,10 +1,17 @@
 import type { ClosingReadinessCheckKey } from "@/lib/closingReadinessReasonCodes";
 import { closingReasonText, type ClosingReadinessView } from "../DealClosingReadinessList";
 import type { DealCockpitData } from "../DealStagePresentation";
-import { fill, isolated, known, type T } from "./dealPageText";
+import type { MoneyLocale } from "@/lib/moneyDisplay";
+import { gapsInWords, type CostGap } from "./dealCostGaps";
+import { fill, isolated, known, toName, type T } from "./dealPageText";
 import type { DealSectionKey } from "./useDealSections";
 
-export type RowAction = Readonly<{ label: string; onPress: () => void }>;
+export type RowAction = Readonly<{
+  label: string;
+  onPress: () => void;
+  /** It only shows a section and does no step, so it is a row's button and never the page's main one. */
+  opensOnly?: true;
+}>;
 export type MissingItem = Readonly<{
   id: string;
   title: string;
@@ -58,17 +65,33 @@ function rowAction(t: T, row: string, links: Links): RowAction | undefined {
   }
   const place = ROW_PLACE[row];
   const onPress = place && links.open(place.section);
-  return onPress && { label: t(place.label), onPress };
+  return onPress && { label: t(place.label), onPress, opensOnly: true };
 }
 
-/** An expected cost nobody recorded, for a deal whose closing check gave no verdict to say so. */
-export function costsItem(t: T, links: Links): MissingItem {
+/** The checks' ways of saying that a cost has no amount yet. */
+const AMOUNT_MISSING: ReadonlySet<string | undefined> = new Set([
+  "COSTS_AWAITING_ACTUAL", "HANDOVER_COSTS_NO_ACTUAL", "CONFIGURED_FEES_MISSING",
+]);
+
+/** Expected costs nobody recorded: the one by its name and what it should be, or how many. */
+export function costsItem({ gaps, links, t, locale }: Readonly<{
+  gaps: readonly CostGap[];
+  links: Links;
+  t: T;
+  locale: MoneyLocale;
+}>): MissingItem {
+  const row = { id: "closing-COSTS", done: false, action: rowAction(t, "COSTS", links) };
+  const [only] = gaps;
+  if (!only || gaps.length > 1) {
+    const detail = fill(t, "DealPageCostsCounted", { counted: gapsInWords(gaps, t, locale) });
+    return { ...row, title: t("DealPageCheck_COSTS"), detail };
+  }
   return {
-    id: "closing-COSTS",
-    title: t("DealPageCheck_COSTS"),
-    done: false,
-    detail: t("DealPageCostsUnrecorded"),
-    action: rowAction(t, "COSTS", links),
+    ...row,
+    title: only.name,
+    detail: only.expected === undefined
+      ? t("DealPageCostNoAmount")
+      : fill(t, "DealPageCostExpected", { amount: only.expected }),
   };
 }
 
@@ -76,13 +99,15 @@ export function costsItem(t: T, links: Links): MissingItem {
  * The server's closing checks as rows. Before the handover only what is missing is listed; the handover's own check
  * (its accounting month cannot be known yet) is left out there, because the panel is already asking for the handover.
  */
-export function closingItems({ readiness, failed, covered, beforeHandover, links, t }: Readonly<{
+export function closingItems({ readiness, failed, covered, beforeHandover, costGaps, links, locale, t }: Readonly<{
   readiness: ClosingReadinessView | undefined;
   failed: boolean;
   /** Checks the panel's sentence already covers. */
   covered: ReadonlySet<string>;
   beforeHandover: boolean;
+  costGaps: readonly CostGap[];
   links: Links;
+  locale: MoneyLocale;
   t: T;
 }>): MissingItem[] {
   if (failed) {
@@ -99,7 +124,7 @@ export function closingItems({ readiness, failed, covered, beforeHandover, links
       title: t("DealPageCloseCheckRow"),
       done: false,
       detail: why.text,
-      action: finance && { label: t("DealPageOpenFinance"), onPress: finance },
+      action: finance && { label: t("DealPageOpenFinance"), onPress: finance, opensOnly: true },
     }];
   }
   const rows = new Map<string, { done: boolean; reasons: string[] }>();
@@ -110,7 +135,7 @@ export function closingItems({ readiness, failed, covered, beforeHandover, links
     // A key this build does not know yet is still a check, and still shown.
     const row = CHECK_ROW[check.key] ?? "UNKNOWN";
     const entry = rows.get(row) ?? { done: true, reasons: [] };
-    if (!done && check.reason) {
+    if (!done && check.reason && !(costGaps.length > 0 && AMOUNT_MISSING.has(check.reasonCode))) {
       const said = known(t, `DealPageWhy_${check.reasonCode}`)
         ?? closingReasonText(t, check.reasonCode, check.reasonParams, check.reason).text;
       // Two checks can say the same thing about the costs.
@@ -118,24 +143,31 @@ export function closingItems({ readiness, failed, covered, beforeHandover, links
     }
     rows.set(row, { done: entry.done && done, reasons: entry.reasons });
   }
-  return [...rows].map(([row, { done, reasons }]) => ({
-    id: `closing-${row}`,
-    title: t(`DealPageCheck_${row}`),
-    done,
-    detail: reasons.length > 0 ? reasons.join(" ") : undefined,
-    action: done ? undefined : rowAction(t, row, links),
-  }));
+  return [...rows].map(([row, { done, reasons }]) => {
+    const item: MissingItem = {
+      id: `closing-${row}`,
+      title: t(`DealPageCheck_${row}`),
+      done,
+      detail: reasons.length > 0 ? reasons.join(" ") : undefined,
+      action: done ? undefined : rowAction(t, row, links),
+    };
+    if (row !== "COSTS" || done || costGaps.length === 0) return item;
+    // The server says that amounts are missing; the costs themselves say which. Its other reasons stay.
+    return reasons.length === 0
+      ? costsItem({ gaps: costGaps, links, t, locale })
+      : { ...item, detail: [`${gapsInWords(costGaps, t, locale)}.`, ...reasons].join(" ") };
+  });
 }
 
 /** Who the finance company pays, while the server says it must be chosen before the close. */
 export function routeItem({ deal, choose, t }: Readonly<{ deal: DealCockpitData; choose: (() => void) | undefined; t: T }>): MissingItem[] {
   if (!("supplierSettlementRouteRequired" in deal) || !deal.supplierSettlementRouteRequired) return [];
-  const supplier = deal.money?.parties.find((party) => party.party === "SUPPLIER")?.name;
+  const owner = deal.money?.parties.find((party) => party.party === "SUPPLIER")?.name || t("DealPageCarOwner");
   return [{
     id: "route",
     title: t("DealPageRouteQuestion"),
     done: false,
-    detail: fill(t, "DealPageRouteDetail", { name: supplier ? isolated(supplier) : t("DealPageCarOwner") }),
+    detail: fill(t, "DealPageRouteDetail", { name: isolated(owner), toName: toName(owner) }),
     action: choose && { label: t("DealPageChoose"), onPress: choose },
   }];
 }

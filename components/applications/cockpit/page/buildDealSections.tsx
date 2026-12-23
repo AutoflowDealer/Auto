@@ -96,8 +96,8 @@ export function buildDealSections(input: Input): SectionView[] {
     const readable = costs || costsFailed || saleExpenses;
     let line: SectionSummary = { text: t("DealPageBeforeCloseSummary") };
     if (costsFailed) line = { text: t("DealPagePartFailed"), missing: true };
-    else if (costs) line = costsSummary(costs.costs, costs.loading, input.custodyMoney, t);
-    else if (saleExpenses && shownMoney) line = saleCostsSummary(saleExpenses, shownMoney, t);
+    else if (costs) line = costsSummary(costs, t, locale);
+    else if (saleExpenses && shownMoney) line = saleCostsSummary(saleExpenses, shownMoney, t, locale);
     sections.push({
       key: "costs",
       title: t(readable ? "DealPageSectionCosts" : "DealPageSectionBeforeClose"),

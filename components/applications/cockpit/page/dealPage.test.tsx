@@ -105,6 +105,23 @@ describe("the handover: the server's answer wins", () => {
     expect(within(panel()).queryByRole("button", { name: "سجّل التسليم" })).toBeNull();
   });
 
+  // Opening a section is not the step: nobody can put the approved figures right from there.
+  test("a stop nobody can put right on this page has no main button; one they can, has", () => {
+    const quoteDepositReceipts = {
+      orgId: "org_1", quoteId: "q1", receiptQuoteId: "q1", canRecord: true, hasPendingRequest: false,
+    } as unknown as PageProps["quoteDepositReceipts"];
+    const stopped = (code: StopCode) => page({
+      workflowAction: handOver, quoteDepositReceipts, financingPlan: { hidden: false } as never,
+      handoverDecision: handoverStopped("ACCOUNTING", [code]),
+    });
+    stopped("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE");
+    expect(panel().textContent).toContain(DO_NOT);
+    expect(screen.queryByTestId("deal-next-step-action")).toBeNull();
+    cleanup();
+    stopped("FIRST_PAYMENT_PROOF_MISSING");
+    expect(screen.getByTestId("deal-next-step-action").textContent).toBe("سجّل دفعة العميل");
+  });
+
   test("the unpostable approval is said with the server's own figures", () => {
     page({
       deal: financedDeal({ money: { forward: { dueMinor: 0, depositMinor: 0, approvalExcessMinor: 250_000, contributionMinor: 0, onBooksMinor: 0 } } }),
@@ -199,6 +216,65 @@ describe("what else is missing", () => {
     expect(screen.getByRole("button", { name: /^المصاريف/, expanded: true })).toBeTruthy();
   });
 
+  test("the one cost nobody recorded is named, on the row and beside the costs, with what it should be", () => {
+    page({ workflowAction: handOver, handoverDecision: mayHandOver, handoverCosts: costsOf("FEE_MISSING") });
+    const row = screen.getByTestId("deal-missing-closing-COSTS");
+    expect(row.textContent).toContain("رسوم التنفيذ");
+    expect(row.textContent).toContain("المتوقع 500 د.أ");
+    expect(screen.getByRole("button", { name: /^المصاريف/ }).textContent).toContain("رسوم التنفيذ");
+  });
+
+  test("a cost without a name of its own is said by its kind, never by the system's code", () => {
+    const costs = costsOf("FEE_MISSING");
+    const [line] = costs.costs!.lines;
+    page({
+      workflowAction: handOver, handoverDecision: mayHandOver,
+      handoverCosts: { ...costs, costs: { ...costs.costs!, lines: [{ ...line!, feeType: "SOMETHING_NEW", description: undefined }] } },
+    });
+    const row = screen.getByTestId("deal-missing-closing-COSTS");
+    expect(row.textContent).toContain(dictionaries.ar.FeeTypeOtherClosing);
+    expect(document.body.textContent).not.toContain("SOMETHING_NEW");
+  });
+
+  test("several unrecorded costs are counted: a line, the execution fee and a fee the company expects", () => {
+    const costs = costsOf("FEE_MISSING");
+    page({
+      workflowAction: handOver, handoverDecision: mayHandOver,
+      handoverCosts: {
+        ...costs,
+        costs: {
+          ...costs.costs!,
+          executionFee: { expectedMinor: 200_000, boundFeeId: null, unrecorded: true, withheld: false, eligibleFeeIds: [] },
+          expected: {
+            source: "COMPANY_RULE_SNAPSHOT", currency: "JOD", expectedTotalMinor: 50_000, expectedTotalReason: null,
+            actualTotalMinor: 0, differenceMinor: 50_000, unplannedLineIds: [],
+            rows: [{
+              templateIndex: 0, feeType: "STAMPS", description: undefined, expectedAmountMinor: 50_000,
+              expectedAmountReason: null, duplicateIdentity: false, actual: null,
+            }],
+          },
+        },
+      },
+    });
+    expect(screen.getByTestId("deal-missing-closing-COSTS").textContent).toContain("ناقص 3 مصاريف");
+    expect(screen.getByRole("button", { name: /^المصاريف/ }).textContent).toContain("ناقص 3 مصاريف");
+  });
+
+  test("a cost the closing check also reports keeps the check's other reasons", () => {
+    page({
+      workflowAction: handOver, handoverDecision: mayHandOver, handoverCosts: costsOf("FEE_MISSING"),
+      closingChecklist: {
+        readiness: readinessOf("BLOCKED", [
+          { key: "COSTS_CLOSABLE", status: "BLOCKED", reason: "x", reasonCode: "COSTS_AWAITING_ACTUAL" },
+          { key: "HANDOVER_COSTS_PAID", status: "BLOCKED", reason: "y", reasonCode: "HANDOVER_COSTS_UNPAID" },
+        ] as never),
+      },
+    });
+    const row = screen.getByTestId("deal-missing-closing-COSTS");
+    expect(row.textContent).toContain("رسوم التنفيذ");
+    expect(row.textContent).toContain(dictionaries.ar.DealPageWhy_HANDOVER_COSTS_UNPAID);
+  });
+
   test("missing papers are listed beside the ready ones", () => {
     const deal = financedDeal({ status: "PENDING_DOCS", stages: stagesAt("DELIVERY_ACTIONS", "BLOCKED") });
     page({ deal: { ...deal, documents: deal.documents.map((doc, at) => (at === 1 ? { ...doc, status: "MISSING" as const } : doc)) } });
@@ -245,6 +321,18 @@ describe("where the money is", () => {
     const cell = screen.getByTestId("deal-money-customer-held");
     expect(cell.textContent).toContain("مش معروف");
     expect(cell.textContent).not.toMatch(/(^|\D)0(\D|$)/);
+  });
+
+  test("before the close, the finance company's figure is what it will pay, and the approved value only without one", () => {
+    const financier = (fundedPortionMinor: number | null) => overviewOf({
+      approvedPurchaseAmountMinor: 9_000_000,
+      financier: { receivedMinor: null, fundedPortionMinor, outstanding: { state: "NOT_YET_RECEIVABLE" } },
+    });
+    page({ financialOverview: loaded(financier(8_100_000)) });
+    expect(screen.getByTestId("deal-money-financier").textContent).toMatch(/8,100.*لسا ما دفعت/);
+    cleanup();
+    page({ financialOverview: loaded(financier(null)) });
+    expect(screen.getByTestId("deal-money-financier").textContent).toMatch(/9,000.*القيمة اللي وافقت عليها/);
   });
 
   test("figures that failed to load say so, and the rest of the page works", () => {

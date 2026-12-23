@@ -3,6 +3,7 @@ import type { ClosingReadinessView } from "../DealClosingReadinessList";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
 import type { DealCockpitData } from "../DealStagePresentation";
 import type { SettlementDenominationDetail, WorkflowAction } from "../DealWorkflowAction";
+import type { CostGap } from "./dealCostGaps";
 import { coveredChecks, stopRemedy, stopText, waitingTurn, type HandoverAnswer, type StopCode } from "./dealHandoverAnswer";
 import { closingItems, costsItem, paperItems, routeItem, type MissingItem, type MissingList, type RowAction } from "./dealMissingItems";
 import type { DealProfitView } from "./dealPageMoney";
@@ -44,8 +45,8 @@ export type NowPanelInput = Readonly<{
   open: (section: DealSectionKey) => (() => void) | undefined;
   /** Who the finance company pays: asked on the panel itself while it stops the close, otherwise behind `choose`. */
   route: Readonly<{ onPanel: boolean; choose?: () => void }>;
-  /** A cost the deal expects has no recorded amount. */
-  costsUnrecorded: boolean;
+  /** Costs the deal expects that have no recorded amount. */
+  costGaps: readonly CostGap[];
   checkAgain: () => void;
   profit: DealProfitView;
   summary: FinancialSummaryData | undefined;
@@ -59,7 +60,6 @@ export type NowPanelInput = Readonly<{
 const PAPER_STAGES: ReadonlySet<string> = new Set(["APPLICATION", "CREDIT_DECISION", "DELIVERY_ACTIONS"]);
 type Main = Pick<NowPanel, "turn" | "title" | "why" | "main" | "second" | "denomination">;
 
-const isRow = (item: MissingItem | undefined): item is MissingItem & { action: RowAction } => item?.action !== undefined;
 const list = (id: string, title: string, items: readonly MissingItem[]): MissingList[] =>
   items.length > 0 ? [{ id, title, items }] : [];
 
@@ -128,8 +128,11 @@ function remedyFor(code: StopCode, { open, recordCustomerPayment, t }: NowPanelI
     return papers && { label: t("DealPageDo_CompleteDocumentsAction_do"), onPress: papers };
   }
   const finance = open("finance");
-  return finance && { label: t("DealPageOpenFinance"), onPress: finance };
+  return finance && { label: t("DealPageOpenFinance"), onPress: finance, opensOnly: true };
 }
+
+/** A main button does the step. One that only shows a section would promise what nobody can do from there. */
+const doesTheStep = (action: RowAction | undefined) => (action?.opensOnly ? undefined : action);
 
 /** The handover. The server's answer decides it; without one, the page never says that the car is ready. */
 function handoverStep(input: NowPanelInput): Main {
@@ -153,7 +156,7 @@ function handoverStep(input: NowPanelInput): Main {
         turn: waitingTurn(t, handover.waitingOn),
         title: t("DealPageDoNotHandOver"),
         why: first ? [stopText(t, first, { deal, summary, money })] : [],
-        main: first && remedyFor(first, input),
+        main: first && doesTheStep(remedyFor(first, input)),
       };
     }
     case "UNKNOWN":
@@ -197,7 +200,7 @@ function closingStep(input: NowPanelInput, rows: readonly MissingItem[]): Main {
         main: { label: t("DealPageCheckAgain"), onPress: checkAgain },
       };
     case "FinalizeNeedsClosingReadiness": {
-      const next = rows.filter((row) => !row.done).find(isRow);
+      const next = rows.find((row) => !row.done && doesTheStep(row.action));
       return { turn: t("DealPageTurnBefore"), title: t("DealPageCannotCloseYet"), why: [t("DealPageCannotCloseWhy")], main: next?.action };
     }
     case "FinalizeNeedsPermission":
@@ -259,18 +262,20 @@ function finishedPanel({ profit, money, t }: NowPanelInput): NowPanel {
 
 /** What must be true before the sale closes, from the server's own checks. */
 function beforeClose(input: NowPanelInput, handedOver: boolean): MissingItem[] {
-  const { deal, closing, handover, open, recordInvoice, route, action, t } = input;
+  const { deal, closing, handover, open, recordInvoice, route, action, costGaps, locale, t } = input;
   const links = { open, recordInvoice };
   const covered = coveredChecks(!handedOver && handover.kind === "STOPPED" ? handover.stops : []);
   const figuresSaid = !handedOver && handover.kind === "STOPPED" && handover.stops.includes("HANDOVER_APPROVAL_FIGURES_UNPOSTABLE");
   // The same excess that stops the handover stops the closing check from giving any verdict: one fact, said once.
   const sameFact = figuresSaid && (closing.readiness?.unavailableReasonCode?.startsWith("EXCESS_") ?? false);
   const checks = closing.asked && !sameFact
-    ? closingItems({ readiness: closing.readiness, failed: closing.failed, covered, beforeHandover: !handedOver, links, t })
+    ? closingItems({
+        readiness: closing.readiness, failed: closing.failed, covered, beforeHandover: !handedOver, costGaps, links, locale, t,
+      })
     : [];
   const items = [...(route.onPanel ? [] : routeItem({ deal, choose: route.choose, t })), ...checks];
   const verdictOnCosts = (closing.readiness?.checks.length ?? 0) > 0;
-  if (input.costsUnrecorded && !verdictOnCosts) items.push(costsItem(t, links));
+  if (costGaps.length > 0 && !verdictOnCosts) items.push(costsItem({ gaps: costGaps, links, t, locale }));
   if (handedOver && "expectedPaymentRegistered" in deal && action?.actionKey !== "RegisterExpectedPaymentAction") {
     items.unshift({
       id: "method",

@@ -24,10 +24,10 @@ import { DealPanelExceptions, DEPOSITS_ID } from "./page/DealPanelExceptions";
 import { DealSection } from "./page/DealSection";
 import { DealSteps } from "./page/DealSteps";
 import { dealCorrections } from "./page/dealCorrections";
+import { unrecordedCosts } from "./page/dealCostGaps";
 import { handoverAnswer } from "./page/dealHandoverAnswer";
 import { dealJourney } from "./page/dealPageJourney";
 import { dealMoneyView, dealProfit } from "./page/dealPageMoney";
-import { costsUnrecorded } from "./page/dealSectionSummaries";
 import { resolveStepAction } from "./page/resolveStepAction";
 import { useDealPageClock } from "./page/useDealPageClock";
 import { reveal, ROUTE_ID, useDealSections, type DealSectionKey } from "./page/useDealSections";
@@ -181,7 +181,7 @@ export function DealCockpitView(
       onPanel: routeOnPanel,
       choose: settlementRoute && !routeOnPanel ? () => sections.goTo("finance", ROUTE_ID) : undefined,
     },
-    costsUnrecorded: costsUnrecorded(handoverCosts?.costs),
+    costGaps: unrecordedCosts(handoverCosts, t),
     checkAgain: () => window.location.reload(),
     profit,
     summary,
@@ -212,6 +212,7 @@ export function DealCockpitView(
             t={t}
           />
         }
+        locale={locale}
         t={t}
       />
       <DealSteps steps={dealJourney(deal)} t={t} />

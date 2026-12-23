@@ -2,7 +2,7 @@ import type { MoneyLocale } from "@/lib/moneyDisplay";
 import type { DealCockpitViewProps } from "../DealCockpitViewProps";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
 import { isFinishedStageState, type DealCockpitData } from "../DealStagePresentation";
-import type { HandoverCostsData } from "../handoverCosts/types";
+import { gapsInWords, unrecordedCosts } from "./dealCostGaps";
 import { isPaperMissing } from "./dealMissingItems";
 import type { DealProfitView } from "./dealPageMoney";
 import { isAwaitingApproval } from "./dealPageJourney";
@@ -11,33 +11,25 @@ import { counted, fill, isolated, type T } from "./dealPageText";
 /** The one line beside a closed section. `missing` marks something somebody still has to do there. */
 export type SectionSummary = Readonly<{ text: string; missing?: boolean }>;
 
-type Costs = HandoverCostsData | undefined;
-type MoneyIn = NonNullable<DealCockpitViewProps["custodyMoney"]>;
-
-/** The server lists a cost nobody has put an amount on yet: a line, the execution fee, or one the company's rules expect. */
-export function costsUnrecorded(costs: Costs): boolean {
-  if (!costs) return false;
-  return (
-    (costs.summary?.linesAwaitingActual ?? 0) > 0 ||
-    costs.executionFee?.unrecorded === true ||
-    (costs.expected?.rows.some((row) => row.actual === null) ?? false)
-  );
-}
-
 const PAID: ReadonlySet<string | undefined> = new Set(["PAID_CUSTODY", "PAID_DIRECT", "ZERO_ACTUAL"]);
 
-export function costsSummary(costs: Costs, loading: boolean, moneyIn: MoneyIn | undefined, t: T): SectionSummary {
+export function costsSummary(
+  panel: NonNullable<DealCockpitViewProps["handoverCosts"]>,
+  t: T,
+  locale: MoneyLocale,
+): SectionSummary {
+  const { costs, loading } = panel;
   if (loading) return { text: t("DealPageChecking") };
   if (!costs) return { text: t("DealPagePartFailed") };
-  if (costsUnrecorded(costs)) return { text: t("DealPageCostsUnrecorded"), missing: true };
+  const gaps = unrecordedCosts(panel, t);
+  if (gaps.length > 0) return { text: gapsInWords(gaps, t, locale), missing: true };
   if (!costs.summary) return { text: t("DealPageCostsUnreadable"), missing: true };
   const currency = costs.lines[0]?.currency;
   if (costs.summary.lineCount === 0 || currency === undefined) return { text: t("DealPageCostsNone") };
-  if (!moneyIn) return { text: t("DealPageCostsConfirm") };
   const allPaid = costs.lines.every((line) => PAID.has(line.handoverPayment));
   return {
     text: fill(t, allPaid ? "DealPageCostsAllPaid" : "DealPageCostsSoFar", {
-      amount: moneyIn(costs.summary.actualTotalMinor, currency),
+      amount: panel.money(costs.summary.actualTotalMinor, currency),
     }),
   };
 }
@@ -47,8 +39,12 @@ export function saleCostsSummary(
   expenses: NonNullable<DealCockpitData["money"]>["expenses"],
   money: (minor: number) => string,
   t: T,
+  locale: MoneyLocale,
 ): SectionSummary {
-  if (expenses.awaitingActuals > 0) return { text: t("DealPageCostsUnrecorded"), missing: true };
+  if (expenses.awaitingActuals > 0) {
+    // The server says how many here, not which.
+    return { text: counted(t, locale, "DealPageCostsMissing", expenses.awaitingActuals), missing: true };
+  }
   if (expenses.lines.length === 0) return { text: t("DealPageCostsNone") };
   return { text: fill(t, "DealPageCostsSoFar", { amount: money(expenses.actualTotalMinor) }) };
 }

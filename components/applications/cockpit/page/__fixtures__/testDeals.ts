@@ -153,6 +153,30 @@ export function financedDeal(
 
 const NO_PROFIT: FinancialSummaryData["profit"] = { available: false, reason: "ExpensesAwaitingActual" };
 
+/** What the costs come to, recorded and still expected. The cost list and the figures are both read from here. */
+const COST_TOTALS = {
+  NONE: { recorded: 0, waiting: 0 },
+  PAID: { recorded: 300 * JOD, waiting: 0 },
+  FEE_MISSING: { recorded: 0, waiting: 500 * JOD },
+};
+type CostState = keyof typeof COST_TOTALS;
+
+/** The same costs as `costsOf`, as the figures serve them. */
+export function outlayOf(costs: CostState): FinancialSummaryData["dealerOutlay"] {
+  const { recorded, waiting } = COST_TOTALS[costs];
+  return {
+    plannedContributionMinor: 0,
+    recordedCostsMinor: recorded,
+    recordedCostsReason: null,
+    awaitingActuals: waiting > 0 ? 1 : 0,
+    knownCommittedMinor: recorded,
+    expectedCostsRemainingMinor: waiting,
+    expectedCostsReason: null,
+    totalExpectedMinor: recorded + waiting,
+    aggregateReason: null,
+  };
+}
+
 export function overviewOf(changes: Partial<FinancialSummaryData> = {}): FinancedDealOverviewData {
   return {
     financialSummary: {
@@ -169,17 +193,7 @@ export function overviewOf(changes: Partial<FinancialSummaryData> = {}): Finance
         fundedPortionMinor: 13_500 * JOD,
         outstanding: { state: "ESTIMATED_PRE_RECEIVABLE", amountMinor: 15_000 * JOD, basis: "EXPECTED_DEALER_REMITTANCE" },
       },
-      dealerOutlay: {
-        plannedContributionMinor: 0,
-        recordedCostsMinor: 0,
-        recordedCostsReason: null,
-        awaitingActuals: 0,
-        knownCommittedMinor: 0,
-        expectedCostsRemainingMinor: 200 * JOD,
-        expectedCostsReason: null,
-        totalExpectedMinor: 200 * JOD,
-        aggregateReason: null,
-      },
+      dealerOutlay: outlayOf("NONE"),
       supplier: { consigned: false, direction: "NOT_INVOLVED", amountMinor: null, route: "UNKNOWN" },
       unreadable: [],
       profit: NO_PROFIT,
@@ -213,9 +227,9 @@ export function readinessOf(
 type Costs = NonNullable<PageProps["handoverCosts"]>;
 type CostLine = NonNullable<Costs["costs"]>["lines"][number];
 
-const costLine = (id: string, description: string, actual: number | undefined): CostLine => ({
-  _id: id,
-  feeType: "OTHER",
+const costLine = (feeType: string, description: string, actual: number | undefined): CostLine => ({
+  _id: feeType,
+  feeType,
   currency: "JOD",
   description,
   estimatedAmountMinor: actual === undefined ? 500 * JOD : actual * JOD,
@@ -229,21 +243,23 @@ const inJod = (minor: number, currency: string) => `${(minor / JOD).toLocaleStri
 const done = async () => {};
 
 /** Costs as the cost read serves them. The server adds the total up; here the fixture says it. */
-export function costsOf(lines: "NONE" | "PAID" | "FEE_MISSING"): Costs {
+export function costsOf(lines: CostState): Costs {
   const rows = {
     NONE: [],
-    PAID: [costLine("fee", "رسوم التنفيذ", 180), costLine("transfer", "نقل الملكية", 120)],
-    FEE_MISSING: [costLine("fee", "رسوم التنفيذ", undefined)],
+    PAID: [costLine("FINANCE_COMPANY_FEE", "رسوم التنفيذ", 180), costLine("OWNERSHIP_TRANSFER", "نقل الملكية", 120)],
+    FEE_MISSING: [costLine("FINANCE_COMPANY_FEE", "رسوم التنفيذ", undefined)],
   }[lines];
+  const { recorded, waiting } = COST_TOTALS[lines];
   return {
     loading: false,
     costs: {
       lines: rows,
       summary: {
         lineCount: rows.length,
-        estimatedTotalMinor: 0,
-        actualTotalMinor: lines === "PAID" ? 300 * JOD : 0,
-        linesAwaitingActual: lines === "FEE_MISSING" ? 1 : 0,
+        // Every line, recorded or not, carries what it was expected to cost.
+        estimatedTotalMinor: recorded + waiting,
+        actualTotalMinor: recorded,
+        linesAwaitingActual: waiting > 0 ? 1 : 0,
         linesAwaitingReconciliation: 0,
       },
       summaryUnavailable: null,

@@ -2,17 +2,19 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { CarShape, carShapeFor } from "@/components/page-kit/CarShape";
+import type { MoneyLocale } from "@/lib/moneyDisplay";
 import type { DealCockpitData } from "../DealStagePresentation";
 import { isCashDeal } from "./dealPageJourney";
-import { fill, isolated, type T } from "./dealPageText";
+import { companyName, fill, isolated, type T } from "./dealPageText";
 
 /** The car, who is buying it, who pays for it, and the deal's number: the four things that name a deal. */
-export function DealPageHead({ deal, number, backHref, menu, t }: Readonly<{
+export function DealPageHead({ deal, number, backHref, menu, locale, t }: Readonly<{
   deal: DealCockpitData;
   /** The issued deal number; null for a deal that has none yet, which then shows none. */
   number: string | null;
   backHref: string | undefined;
   menu: ReactNode;
+  locale: MoneyLocale;
   t: T;
 }>) {
   const profile = deal.vehicle?.profile ?? null;
@@ -22,7 +24,7 @@ export function DealPageHead({ deal, number, backHref, menu, t }: Readonly<{
   const facts = [deal.customer?.name ? isolated(deal.customer.name) : null];
   if (isCashDeal(deal)) facts.push(t("DealPageCashSale"));
   else if (deal.financeCompanyName) {
-    facts.push(fill(t, "DealPageFinancedBy", { company: isolated(deal.financeCompanyName) }));
+    facts.push(fill(t, "DealPageFinancedBy", { company: companyName(deal.financeCompanyName, locale) }));
   }
   const people = facts
     .filter((fact) => fact !== null)

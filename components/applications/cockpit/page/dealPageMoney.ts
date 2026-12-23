@@ -3,7 +3,7 @@ import type { FinancialSummaryData } from "../DealFinancialOverview";
 import type { HeadlineProfit } from "../DealProfitPresentation";
 import type { DealCockpitData } from "../DealStagePresentation";
 import { isAwaitingApproval, isCashDeal, isDealClosed } from "./dealPageJourney";
-import { fill, isolated, type T } from "./dealPageText";
+import { fill, isolated, toName, type T } from "./dealPageText";
 
 /** One figure, or the words that stand where there is none. Never a zero for a figure nobody has. */
 export type MoneyCell = Readonly<{
@@ -91,7 +91,9 @@ function customerCells({ deal, money, t }: Context, summary: FinancialSummaryDat
 }
 
 function financierCell({ deal, money, t }: Context, summary: FinancialSummaryData): MoneyCell {
-  const { outstanding, receivedMinor } = summary.financier;
+  const { outstanding, receivedMinor, fundedPortionMinor } = summary.financier;
+  // What the company itself pays. The approved value also holds the customer's first payment.
+  const pays = fundedPortionMinor ?? summary.approvedPurchaseAmountMinor;
   const label = t("DealPageFinancier");
   const cell = (value: MoneyCell["value"], note?: string): MoneyCell => ({ id: "financier", label, value, note });
   if (deal.status === "REJECTED") return cell({ word: t("DealPageFinancierRejected") }, t("DealPageNoFinancing"));
@@ -114,10 +116,11 @@ function financierCell({ deal, money, t }: Context, summary: FinancialSummaryDat
     case "ESTIMATED_PRE_RECEIVABLE":
       return cell({ amount: money(outstanding.amountMinor) }, t("DealPagePaysAfterClose"));
     case "NONE_DIRECT_ROUTE":
-      return summary.approvedPurchaseAmountMinor === null
+      return pays === null
         ? cell({ word: t("DealPagePaysOwner") })
-        : cell({ amount: money(summary.approvedPurchaseAmountMinor) }, t("DealPagePaysOwner"));
+        : cell({ amount: money(pays) }, t("DealPagePaysOwner"));
     case "NOT_YET_RECEIVABLE":
+      if (fundedPortionMinor !== null) return cell({ amount: money(fundedPortionMinor) }, t("DealPageHasNotPaid"));
       if (summary.approvedPurchaseAmountMinor !== null) {
         return cell({ amount: money(summary.approvedPurchaseAmountMinor) }, t("DealPageApprovedValue"));
       }
@@ -146,11 +149,12 @@ function otherCells({ deal, money, t }: Context): MoneyCell[] {
   const supplier = deal.money?.parties.find((party) => party.party === "SUPPLIER");
   // A null amount is the cost of the car withheld from this person: the cell is left out, not emptied.
   if (supplier && supplier.amountMinor !== null) {
-    const name = supplier.name ? isolated(supplier.name) : t("DealPageCarOwner");
+    const owner = supplier.name || t("DealPageCarOwner");
+    const name = isolated(owner);
     if (supplier.position === "DEALERSHIP_OWES") {
       cells.push({
         id: "supplier",
-        label: fill(t, "DealPageWeOwe", { name }),
+        label: fill(t, "DealPageWeOwe", { name, toName: toName(owner) }),
         value: { amount: money(supplier.amountMinor) },
         note: t("DealPageForTheCar"),
       });
