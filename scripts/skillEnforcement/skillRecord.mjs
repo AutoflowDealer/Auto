@@ -384,6 +384,16 @@ function verify(body, branch, io) {
   return `skill record verified: ${claimed.lines.length} lines`;
 }
 
+/** A body file that does not exist yet is empty; any other read error stands. */
+function readOrEmpty(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw error;
+  }
+}
+
 function parseArgs(argv) {
   const options = { sessions: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -410,7 +420,7 @@ export function run(argv, io) {
     const sessions = options.sessions.length > 0 ? options.sessions : [io.sessionId].filter(Boolean);
     if (sessions.length === 0) throw new Refusal("No session: pass --session <id>.");
     const record = generate(sessions, { branch, generatedAt: io.git("rev-parse", branch).trim() }, io);
-    if (options.write) writeFileSync(options.write, withRecord(existsSync(options.write) ? readFileSync(options.write, "utf8") : "", record));
+    if (options.write) writeFileSync(options.write, withRecord(readOrEmpty(options.write), record));
     io.log(record);
     return 0;
   } catch (error) {

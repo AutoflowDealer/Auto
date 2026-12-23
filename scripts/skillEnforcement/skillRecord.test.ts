@@ -275,6 +275,12 @@ describe("the command", () => {
     expect(out.join("\n")).toContain(`- tdd | session ${SESSION} | agent a9 | call c1 |`);
     expect(run(["--verify", "--body", body], io)).toBe(0);
   });
+  test("a body file that does not exist yet is created, and another read error stands", () => {
+    const { io, body } = setup(session());
+    expect(run(["--write", body], io)).toBe(0);
+    expect(run(["--verify", "--body", body], io)).toBe(0);
+    expect(() => run(["--write", dir], io)).toThrow(/EISDIR/);
+  });
   test("verify refuses an edited line or an edited report", () => {
     const { io, body } = setup(session());
     writeFileSync(body, "");
