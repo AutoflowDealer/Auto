@@ -16,7 +16,7 @@ import { NativeSelect } from "./TaskFields";
 import { FinishedTaskRow,OpenTaskRow, TaskGroups, type RowContext } from "./TaskList";
 import { groupTasks, type DueSummary, type Task } from "./taskDays";
 import { dayText, headline, tasksText, type Said, type Scope } from "./taskWords";
-import { useDueSummary, useFinishedTasks } from "./useTaskReads";
+import { useDueSummary, useFinishedTasks, useTimeZoneAlone } from "./useTaskReads";
 
 const PAGE_SIZE = 100;
 const quietLink =
@@ -31,6 +31,8 @@ export type BoardProps = Readonly<{
   context: Omit<RowContext, "named" | "said">;
   /** The words and the dealership's clock: the one this board's read said, or else one known from elsewhere. */
   say: (timeZone: string | null, dayStart?: number) => Said;
+  /** The dealership's settings, which may say the clock, are not here yet. */
+  settingsComing: boolean;
   /** Keeps a clock a read said, for when the other board's read fails. */
   onTimeZone: (timeZone: string) => void;
   /** The open dialog, on the same clock as the page it was opened from. */
@@ -318,10 +320,12 @@ function OpenList({ rows, status, loadMore, due, scope, context }: {
 }
 
 /** Open tasks: what is needed now, then every one of them by day. */
-export function OpenTasks({ orgId, me, scope, onScope, context: given, say, onTimeZone, dialogs }: BoardProps) {
+export function OpenTasks({ orgId, me, scope, onScope, context: given, say, settingsComing, onTimeZone, dialogs }: BoardProps) {
   const assignedTo = scope === "mine" ? me : undefined;
   const { read: due, timeZone } = useDueSummary({ orgId, assignedTo });
-  useKeptTimeZone(timeZone, onTimeZone);
+  const clockMissing = due.state === "failed" && !settingsComing && say(timeZone).timeZone === null;
+  const askedAlone = useTimeZoneAlone(orgId, me, clockMissing);
+  useKeptTimeZone(timeZone ?? askedAlone, onTimeZone);
   const { results, status, loadMore } = usePaginatedQuery(
     api.tasks.list,
     { orgId, assignedTo, status: "PENDING", byDue: true },
@@ -360,9 +364,9 @@ export function OpenTasks({ orgId, me, scope, onScope, context: given, say, onTi
         <BoardSkeleton label={t("WorkLoading")} />
       ) : (
         <>
-          {/* That a day is free is said once a row or the end of the list bears the counts out. */}
+          {/* That a day is free is said only once the whole list was read. */}
           {known &&
-            (first || allRead || waiting ? (
+            (allRead || waiting ? (
               <Status due={known} first={first} scope={scope} onScope={onScope} context={context} />
             ) : (
               <StatusPanel id="work-status" sentence={t("WorkHeadUnread")}>

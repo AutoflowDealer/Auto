@@ -89,6 +89,19 @@ export function useDueSummary({ orgId, assignedTo }: Asked): OnClock<Read<DueSum
   return { timeZone, read: nextDay !== undefined && asOf >= nextDay ? { state: "refreshing" } : read };
 }
 
+/**
+ * Only the dealership's clock, asked for while it is `needed` because nothing else said it. The finished tasks'
+ * answer carries it; the week around the year 1970 has no task in it, so nothing is read for the rest of the answer.
+ */
+export function useTimeZoneAlone(orgId: Id<"organizations">, me: Id<"users">, needed: boolean): string | null {
+  const queries = useMemo((): RequestForQueries => {
+    if (!needed) return {};
+    return { clock: { query: api.tasks.finished, args: { orgId, assignedTo: me, asOf: 0 } } };
+  }, [orgId, me, needed]);
+  const answer: FinishedTasks | Error | undefined = useQueries(queries).clock;
+  return answer instanceof Error ? null : (answer?.timeZone ?? null);
+}
+
 /** Tasks finished or dropped in the dealership's last seven days, those whose closing time was kept. */
 export function useFinishedTasks({ orgId, assignedTo }: Asked): OnClock<Read<FinishedTasks>> {
   const { asOf, askAgain } = useAsOf();
