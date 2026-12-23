@@ -5,7 +5,13 @@
 import { chequeFace, type LiveChequeView } from "@/convex/utils/fcCheque";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { isConvexError } from "@/lib/errors";
-import { formatMoneyDisplay, moneyDisplayScale, type MoneyLocale } from "@/lib/moneyDisplay";
+import {
+  formatExactMinorAmount,
+  formatMoneyDisplay,
+  moneyDisplayLabel,
+  moneyDisplayScale,
+  type MoneyLocale,
+} from "@/lib/moneyDisplay";
 
 export type { LiveChequeView };
 
@@ -44,6 +50,10 @@ export function reviewedChequeRow(cheque: StoredCheque) {
  */
 export function formatChequeFace(face: Face, locale: MoneyLocale): string | null {
   if (!face?.currency) return null;
+  // From the integer itself: dividing into major units first can lose the last minor unit of a large face.
+  const figure = formatExactMinorAmount(face.amountMinor, face.currency);
+  if (figure !== "—") return `${figure}\u00A0${moneyDisplayLabel(face.currency, locale)}`;
+  // A currency outside the application's table (or a stored value that is no safe integer) still shows a figure.
   return formatMoneyDisplay(face.amountMinor / 10 ** moneyDisplayScale(face.currency), face.currency, locale);
 }
 
