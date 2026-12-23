@@ -32,7 +32,7 @@ export function useOlderQuotes(orgId: Id<"organizations">, scope: Scope) {
             query: api.quoteBoard.older,
             args: {
               orgId,
-              mine: scope === "mine" ? true : undefined,
+              mine: scope === "mine",
               paginationOpts: { cursor: ask.cursor, numItems: ask.size },
             },
           },

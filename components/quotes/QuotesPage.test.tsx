@@ -496,7 +496,7 @@ describe("what is over", () => {
       numItems > 6 ? older(["part"], { complete: false }) : older(["a", "b"]);
     render(<SalesHomePage />);
     expect(askedFor("quoteBoard:open")).toBeUndefined();
-    expect(askedFor("quoteBoard:older")).toEqual({ orgId: "org1", paginationOpts: { cursor: null, numItems: 6 } });
+    expect(askedFor("quoteBoard:older")).toEqual({ orgId: "org1", mine: false, paginationOpts: { cursor: null, numItems: 6 } });
     expect(screen.queryByText(/Kia part/)).toBeNull();
     expect(screen.getByText("That is all of them.")).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "customer B" } });
