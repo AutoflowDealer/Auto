@@ -218,6 +218,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // stage or check and prints no value the backend returned. The explorer step gains
   // --deals and an 8m limit.
   // Previous pin ff60eba9f457c361b830c723addfceb8b4592553ec01ebe6b83455455f00bf9c.
+  // SCRUM-1178: also runs on push to main, and a started run is no longer cancelled by the
+  // next one; two roles run at a time. It still runs only main. No step, secret, grant or checkout
+  // changed. Previous pin 2031319934f9fb4537be956d2371bb97beb7d66132767a064cda6786112ed623.
   "bombadil-explorer-signed-in.yml":
-    "2031319934f9fb4537be956d2371bb97beb7d66132767a064cda6786112ed623",
+    "4c065abe2914394d3271c6695ccde9f7f2f06318e21a4ce712fb6043286b21a3",
 };
