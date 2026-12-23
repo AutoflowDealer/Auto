@@ -2,6 +2,13 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { adAttributionValidator } from "./ads.schema";
 
+export const leadLostReason = v.union(
+  v.literal("PRICE_TOO_HIGH"),
+  v.literal("BOUGHT_ELSEWHERE"),
+  v.literal("STOPPED_REPLYING"),
+  v.literal("CHANGED_MIND")
+);
+
 export const customerPipelineTables = {
   customers: defineTable({
     orgId: v.id("organizations"),
@@ -74,6 +81,9 @@ export const customerPipelineTables = {
       v.literal("LOST")
     ),
     notes: v.optional(v.string()),
+    // Why and when a LOST lead was lost. Older lost rows have neither.
+    lostReason: v.optional(leadLostReason),
+    lostAt: v.optional(v.number()),
     createdBy: v.optional(v.id("users")),
     updatedAt: v.optional(v.number()),
     updatedBy: v.optional(v.id("users")),
