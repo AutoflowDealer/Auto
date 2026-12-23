@@ -27,6 +27,7 @@ vi.mock("convex/react", async importOriginal => ({
     return undefined;
   },
   useMutation: () => vi.fn(),
+  useQueries: () => ({}),
   usePaginatedQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => {
     world.calls.push({ name: getFunctionName(ref), args });
     return { results: [], status: "Exhausted", loadMore: vi.fn() };
