@@ -291,7 +291,11 @@ function chatStopped(opened: Lead, live: Lead | null | undefined, t: (key: strin
 }
 
 /** The one open dialog. Each kind is only for someone who may do it, whatever opened it. */
-export function LeadDialogs({ dialog, ...shared }: Shared & Readonly<{ dialog: OpenLeadDialog }>) {
+export function LeadDialogs({ dialog, unchecked, ...shared }: Shared & Readonly<{
+  dialog: OpenLeadDialog;
+  /** The read of the open lead failed: whose chat it is now is not known. */
+  unchecked?: boolean;
+}>) {
   const { page, editor, onClose } = shared;
   const { orgId, access, said } = page;
   const { t } = said;
@@ -304,7 +308,7 @@ export function LeadDialogs({ dialog, ...shared }: Shared & Readonly<{ dialog: O
           open
           customerId={lead.customerId}
           recipient={lead.name}
-          stopped={chatStopped(lead, shared.current(lead.id), t)}
+          stopped={unchecked ? t("ProspectChatUnchecked") : chatStopped(lead, shared.current(lead.id), t)}
           onOpenChange={(open) => !open && onClose()}
         />
       </OptionalWidgetBoundary>

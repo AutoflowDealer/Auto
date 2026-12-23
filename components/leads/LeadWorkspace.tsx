@@ -234,6 +234,7 @@ function One({ page, leadId }: Readonly<{ page: LeadPage; leadId: Id<"leads"> }>
   const [dialog, setDialog] = useState<OpenLeadDialog | null>(null);
   // Anything but the server's own "not on the list" is a failure, never "not found".
   const gone = lead.state === "failed" && isNotOnList(lead.error);
+  const failed = lead.state === "failed" && !gone;
   const live = lead.state === "ready" ? leadFromDetail(lead.data) : gone ? null : undefined;
   const current: CurrentLead = (id) => (id === leadId ? live : undefined);
   const editor = useLeadEditor(page, current);
@@ -242,9 +243,9 @@ function One({ page, leadId }: Readonly<{ page: LeadPage; leadId: Id<"leads"> }>
       {lead.state === "loading" && <LeadBones />}
       {lead.state === "ready" && <OnList page={page} open={setDialog} detail={lead.data} messages={messages} history={history} />}
       {gone && <OffList page={page} editor={editor} leadId={leadId} history={history} />}
-      {lead.state === "failed" && !gone && <LeadFailure back={<Back page={page} />} onRetry={lead.retry} />}
+      {failed && <LeadFailure back={<Back page={page} />} onRetry={lead.retry} />}
       {/* Beside the page and not inside it: what is being typed stays when the lead is removed meanwhile. */}
-      {dialog && <LeadDialogs dialog={dialog} page={page} editor={editor} current={current} onClose={() => setDialog(null)} />}
+      {dialog && <LeadDialogs dialog={dialog} unchecked={failed} page={page} editor={editor} current={current} onClose={() => setDialog(null)} />}
     </>
   );
 }

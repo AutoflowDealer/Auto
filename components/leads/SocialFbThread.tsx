@@ -8,7 +8,8 @@ import { leadDate } from "./leadDates";
 interface SocialFbThreadProps {
   fbMessages: Doc<"facebookMessages">[] | undefined;
   syncing: boolean;
-  handleSyncHistory: () => void | Promise<void>;
+  /** Absent while nothing may be done from the chat. */
+  handleSyncHistory?: () => void | Promise<void>;
   t: ReturnType<typeof useLanguage>["t"];
   locale: ReturnType<typeof useLanguage>["locale"];
 }
@@ -31,20 +32,22 @@ export function SocialFbThread({
                 String(fbMessages.length),
               )}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 gap-1 text-xs px-2"
-          onClick={handleSyncHistory}
-          disabled={syncing}
-        >
-          {syncing ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
-          ) : (
-            <RefreshCw className="h-3 w-3" />
-          )}
-          {syncing ? t("Loading") : t("ChatInboxSync")}
-        </Button>
+        {handleSyncHistory && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 gap-1 text-xs px-2"
+            onClick={handleSyncHistory}
+            disabled={syncing}
+          >
+            {syncing ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3 w-3" />
+            )}
+            {syncing ? t("Loading") : t("ChatInboxSync")}
+          </Button>
+        )}
       </div>
 
       {fbMessages !== undefined && fbMessages.length === 0 && !syncing && (

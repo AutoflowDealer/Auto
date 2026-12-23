@@ -36,6 +36,8 @@ vi.mock("convex/react", async () => {
           return { enabled: true };
         case "aiDrafts:getDraft":
           return { status: "ready", text: "Hello" };
+        case "facebookEngagement:listFbMessages":
+          return [];
         case "socialInbox:listEventsForCustomer":
           return fixture.events ?? ["dm", "comment"].map((kind) => ({
             _id: kind,
@@ -199,6 +201,24 @@ test("what was typed while a public reply was on its way stays when the comment 
   expect(
     screen.getByPlaceholderText<HTMLInputElement>("WriteAReply").value,
   ).toBe("And one more thing");
+});
+test("a stopped chat offers no car to link", () => {
+  render(
+    <SocialConversationDialog open stopped="Gone" customerId={customerId} onOpenChange={vi.fn()} />,
+  );
+  expect(screen.queryByRole("combobox", { name: "SelectVehicle" })).toBeNull();
+});
+test("a stopped chat fetches no history, by itself or by a button", () => {
+  render(
+    <SocialConversationDialog
+      open
+      stopped="Gone"
+      conversationKey={{ customerId, platform: "facebook", conversationKind: "dm", conversationPostId: null }}
+      onOpenChange={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "ChatInboxSync" })).toBeNull();
+  expect(fixture.write).not.toHaveBeenCalled();
 });
 test("a reply on its way cannot be sent again by starting another one", () => {
   fixture.write.mockImplementation(() => new Promise(() => {}));

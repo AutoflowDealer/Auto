@@ -340,6 +340,7 @@ const replyBox = () => dialog().getByPlaceholderText<HTMLInputElement>("Write a 
 test.each([
   ["got another customer", theLead({ customerId: "c2", customer: { _id: "c2", firstName: "Sara", lastName: "Ali" } }), /changed to .*Sara Ali/],
   ["was removed", new Error(NOT_HERE), /was removed from the list/],
+  ["could not be read again", new Error("The server is not answering"), /could not check this lead/],
 ])("an open chat of a lead that %s sends nothing more and keeps what was typed", async (_, lead, why) => {
   const view = waitingLead();
   press("Open the chat and reply");

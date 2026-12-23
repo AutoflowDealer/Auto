@@ -65,7 +65,11 @@ const leadDeskMessages = defineBilingualMessages({
     "This lead was removed from the list while this chat was open, so nothing can be sent from here. What you wrote is still here to copy.",
     "هالمهتم انشال من القائمة والمحادثة مفتوحة، فما بتقدر تبعث من هون. اللي كتبته لسا موجود إذا بدك تنسخه.",
   ],
-  ProspectReplyFailed: ["The reply box could not be loaded.", "ما قدرنا نجيب خانة الرد."],
+  ProspectChatUnchecked: [
+    "We could not check this lead, so nothing can be sent from here. Copy what you wrote, close this and try again.",
+    "ما قدرنا نتأكد من هالمهتم، فما بتقدر تبعث من هون. انسخ اللي كتبته، وسكّر، وجرّب كمان مرة.",
+  ],
+  ProspectReplyFailed:["The reply box could not be loaded.", "ما قدرنا نجيب خانة الرد."],
   ProspectUnanswered_one: ["1 message without a reply", "رسالة وحدة بدون رد"],
   ProspectUnanswered_two: ["2 messages without a reply", "رسالتين بدون رد"],
   ProspectUnanswered_few: ["{n} messages without a reply", "{n} رسايل بدون رد"],

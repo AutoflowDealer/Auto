@@ -139,7 +139,7 @@ export function SocialConversationDialog({
 
   // Auto-trigger history sync the first time the dialog opens with no messages.
   useEffect(() => {
-    if (!isFbDm || !activeOrgId || !effectiveCustomerId) return;
+    if (!isFbDm || !activeOrgId || !effectiveCustomerId || stopped) return;
     if (fbMessages === undefined) return; // still loading
     if (fbMessages.length > 0 || autoSyncedRef.current) return;
     autoSyncedRef.current = true;
@@ -147,7 +147,7 @@ export function SocialConversationDialog({
     fetchFbHistory({ orgId: activeOrgId, customerId: effectiveCustomerId })
       .catch(() => {})
       .finally(() => setSyncing(false));
-  }, [isFbDm, fbMessages, activeOrgId, effectiveCustomerId, fetchFbHistory]);
+  }, [isFbDm, fbMessages, activeOrgId, effectiveCustomerId, stopped, fetchFbHistory]);
 
   // Reset auto-sync flag when dialog closes so re-open re-syncs if still empty.
   useEffect(() => {
@@ -195,7 +195,7 @@ export function SocialConversationDialog({
   const dmEvent = events?.find((e) => e.kind === "dm");
 
   const handleLinkVehicle = async (vehicleId: string) => {
-    if (!activeOrgId || !effectiveCustomerId) return;
+    if (!activeOrgId || !effectiveCustomerId || stopped) return;
     setLinkingVehicle(true);
     try {
       await setConversationVehicle({
@@ -220,7 +220,7 @@ export function SocialConversationDialog({
   };
 
   const handleSyncHistory = async () => {
-    if (!activeOrgId || !effectiveCustomerId) return;
+    if (!activeOrgId || !effectiveCustomerId || stopped) return;
     setSyncing(true);
     try {
       const result = await fetchFbHistory({ orgId: activeOrgId, customerId: effectiveCustomerId });
@@ -250,7 +250,7 @@ export function SocialConversationDialog({
   const body = (
     <>
         {/* Manager-only: vehicle linker */}
-        {isManager && anyUnlinked && vehicles && (
+        {isManager && anyUnlinked && vehicles && !stopped && (
           <SocialVehicleLinker flows={!ck} vehicles={vehicles} conversationVehicleId={conversationVehicleId} vehicleSuggestion={vehicleSuggestion} linkingVehicle={linkingVehicle} linkVehicle={linkVehicle} handleLinkVehicle={handleLinkVehicle} t={t} locale={locale} />
         )}
 
@@ -259,7 +259,7 @@ export function SocialConversationDialog({
           {/* ── Facebook DM: full Messenger-style thread ── */}
           {isFbDm ? (
             <>
-              <SocialFbThread fbMessages={fbMessages} syncing={syncing} handleSyncHistory={handleSyncHistory} t={t} locale={locale} />
+              <SocialFbThread fbMessages={fbMessages} syncing={syncing} handleSyncHistory={stopped ? undefined : handleSyncHistory} t={t} locale={locale} />
             </>
           ) : (
             /* ── All other conversations: event-based view ── */
