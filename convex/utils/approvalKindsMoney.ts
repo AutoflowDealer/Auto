@@ -130,6 +130,7 @@ const payroll = tableKind<Doc<"payrollRuns">>({
       // No total for anyone: approval recalculates the run, so the saved total may not be what is approved.
       details: async () => ({
         subject: `${row.periodMonth}/${row.periodYear}`,
+        requestType: row.status,
         ...(env.has(PERMISSIONS.VIEW_PAYROLL)
           ? { reason: row.reapprovalReason }
           : { withheld: ["FIGURES" as const] }),
