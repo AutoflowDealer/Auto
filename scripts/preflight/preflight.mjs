@@ -496,7 +496,7 @@ export async function main(argv, root = REPO_ROOT, deps = undefined) {
   try {
     dropRecord(root);
   } catch (error) {
-    console.error(`preflight FAILED: cannot remove the older preflight record: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`preflight FAILED: cannot clear the older preflight record: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
   try {

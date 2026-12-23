@@ -1,6 +1,6 @@
 // @vitest-environment node
 // SCRUM-1151 step 4: `--quick`, and the record a run leaves for the push gate.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -166,15 +166,23 @@ describe("an older pass when the run cannot start", () => {
     }
   };
 
-  it.each([false, true])("is removed, even with no git and no writable record (linked worktree: %s)", async (linked) => {
+  // Emptied, not removed: Windows lets a file that another program shares for writing be truncated but not deleted.
+  it.each([false, true])("is emptied, even with no git and no writable record (linked worktree: %s)", async (linked) => {
     const { root, record } = setup(linked);
     writeFileSync(record, '{"passed":true}');
+    expect(await quietly(root)).toBe(1);
+    expect(readFileSync(record, "utf8")).toBe("");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("creates no record when there was none", async () => {
+    const { root, record } = setup(false);
     expect(await quietly(root)).toBe(1);
     expect(existsSync(record)).toBe(false);
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("fails the run when it cannot be removed", async () => {
+  it("fails the run when it cannot be emptied", async () => {
     const { root, record } = setup(false);
     mkdirSync(record);
     const passing = { ...noGit, git: (a: string[]) => (a[0] === "merge-base" ? "abc\n" : ""), writeText: () => undefined };

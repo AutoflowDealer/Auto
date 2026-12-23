@@ -3,7 +3,7 @@
  * the worktree's own git directory, and which paths are documentation (SCRUM-1151 step 4,
  * docs/adr/2026-12-23-scrum1151-push-needs-preflight.md). Node built-ins only, so the hook stays cheap to start.
  */
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, truncateSync } from "node:fs";
 import path from "node:path";
 
 const RECORD_FILE = "autoflow-preflight.json";
@@ -22,8 +22,9 @@ export function isDocsPath(p) {
 }
 
 /**
- * Removes the record of the worktree at `root`, without git: git may be what is broken. `.git` is the git directory, or, in a
- * linked worktree, a file naming it (https://git-scm.com/docs/gitrepository-layout). Throws when a record is there and stays.
+ * Empties the record of the worktree at `root`, without git: git may be what is broken. `.git` is the git directory, or, in a
+ * linked worktree, a file naming it (https://git-scm.com/docs/gitrepository-layout). Emptied, not removed: Windows refuses to
+ * delete a file another program holds open for writing, but lets it be truncated. Throws when a record is there and stays.
  * @param {string} root
  */
 export function dropRecord(root) {
@@ -33,7 +34,11 @@ export function dropRecord(root) {
   } catch {
     // a directory, or nothing there
   }
-  rmSync(path.join(gitDir, RECORD_FILE), { force: true });
+  try {
+    truncateSync(path.join(gitDir, RECORD_FILE));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
 }
 
 /**

@@ -19,7 +19,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
-import { needsNoRecord, pushPreflightProblem, withoutRedirections } from "./pushPreflight.mjs";
+import { pushPreflightProblem, withoutComments } from "./pushPreflight.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 const UNKNOWN_BASE = { sensitive: ["(changed files unknown)"], gate: [], code: ["(unknown)"] };
@@ -391,20 +391,6 @@ function expandsCommandOrSubcommand(command) {
 }
 
 const unknownStep = (step) => ({ step, all: false, dirs: [], opaque: false, paths: [], unknown: true });
-/** The commit and push assumed for a command with a part the scan cannot read; marked so they are not taken for seen ones. */
-const fallbackSteps = () => [{ ...unknownStep("commit"), fallback: true }, { ...unknownStep("push"), fallback: true }];
-
-/** Whether the directory after `before` cannot be told: `pushd`/`popd`, or a `cd` in a parenthesis group that has closed. */
-function losesDirectory(before) {
-  const text = before.replace(/"[^"]*"|'[^']*'/g, "_");
-  if (/(?:^|[;&|(\n{]|\b(?:then|do|else))\s*(?:pushd|popd)\b/.test(text)) return true;
-  const open = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "(") open.push(i);
-    else if (text[i] === ")" && open.length && text.slice(open.pop(), i).match(CD)) return true;
-  }
-  return false;
-}
 
 /**
  * Commit, push and PR steps named in a shell command. Each has -a/--all, the
@@ -443,8 +429,6 @@ export function gitSteps(original) {
       paths: args.paths,
       unknown: args.unknown,
       ...(mentions[m.index] === " " && { mention: true }),
-      ...(step === "push" && losesDirectory(before) && { lostDir: true }),
-      ...(step === "push" && needsNoRecord(splitArgs(withoutRedirections(command.slice(m.index + m[0].length)))) && { noRecord: true }),
     });
   }
   if (/\bgh\s+pr\s+create\b/.test(command)) steps.push({ ...unknownStep("pr"), unknown: false });
@@ -452,9 +436,9 @@ export function gitSteps(original) {
   const dequoted = scan.replace(/["']/g, "");
   const words = normalizeWords(scan);
   if (UNPARSEABLE.some((re) => re.test(scan) || re.test(dequoted)) || mayBeAlias(words) || ALIAS_CONFIG.test(dequoted)) {
-    steps.push(...fallbackSteps());
+    steps.push(unknownStep("commit"), unknownStep("push"));
   }
-  if (expandsCommandOrSubcommand(original)) steps.push(...fallbackSteps());
+  if (expandsCommandOrSubcommand(original)) steps.push(unknownStep("commit"), unknownStep("push"));
   // A quoted or escaped command word (`"git" push`, `g"it" push`, `git "push"`) is the same
   // command to the shell. Steps seen only after normalising are unknown: the files cannot be read.
   const seen = normalizeWords(command);
@@ -536,17 +520,20 @@ export function stepsFor(input, exe = gitExecutable()) {
   return [];
 }
 
-/** Why a `git push` in the command still needs a preflight run, or null. A heredoc body is text, not a push. */
+/** Why a `git push` in the command is refused, or null. A heredoc body is text, not a push. */
 function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
-  // Only a shell command has `command`; the GitHub API tools push no local commit.
-  const steps = gitSteps(String(ti.command ?? "").replace(HEREDOC, "$1"));
-  return pushPreflightProblem(steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
+  const command = String(ti.command ?? "");
+  const text = command.replace(HEREDOC, "$1");
+  // A comment's apostrophe would hide what follows it, and in a command with a comment nothing is taken for a mention.
+  const code = withoutComments(text);
+  const steps = gitSteps(code).map((s) => (code === text ? s : { ...s, mention: false }));
+  return pushPreflightProblem(command, steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
 }
 
 export function decide(input, transcriptText, exe = gitExecutable()) {
   const steps = stepsFor(input, exe);
-  // Every push the preflight rule can judge is among these steps, so other commands are not parsed a second time.
-  const preflight = steps.some((s) => s.step === "push") ? preflightProblem(input, exe) : null;
+  // Only a shell command pushes local commits; the GitHub API tools do not.
+  const preflight = input.tool_name === "Bash" ? preflightProblem(input, exe) : null;
   if (steps.length === 0) return preflight;
   const have = invokedSkills(transcriptText);
   const problems = [];

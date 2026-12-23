@@ -1,15 +1,27 @@
 // @vitest-environment node
-// SCRUM-1151 step 4: a readable `git push` of a branch that changes code needs a passing preflight record for HEAD
-// (docs/adr/2026-12-23-scrum1151-push-needs-preflight.md). Real throwaway repositories; every refusal has a matching
-// allowance, so a gate that always blocks or never blocks turns a test red.
+// SCRUM-1151 step 4: a `git push` of a branch that changes code needs a passing preflight record for HEAD, and is judged by
+// it only as a command on its own (docs/adr/2026-12-23-scrum1151-push-needs-preflight.md). Real throwaway repositories;
+// every refusal has a matching allowance, so a gate that always blocks or never blocks turns a test red.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { classifyPaths } from "./policy.mjs";
 import { pushPreflightProblem } from "./pushPreflight.mjs";
 import { decide, gitExecutable, gitSteps } from "./skillGate.mjs";
+
+// The hook gives each of its git calls 3 seconds. On a loaded machine that would turn these tests red for the wrong reason,
+// so their calls run without it; the limits asked for are kept, and a timeout itself is tested with an injected git.
+const askedTimeouts = vi.hoisted(() => [] as Array<number | undefined>);
+vi.mock("node:child_process", async (load) => {
+  const real = await load<typeof import("node:child_process")>();
+  const execFileSync = (file: string, args: string[], options: { timeout?: number }) => {
+    askedTimeouts.push(options.timeout);
+    return real.execFileSync(file, args, { ...options, timeout: undefined });
+  };
+  return { ...real, default: real, execFileSync };
+});
 
 const exe = gitExecutable() as string;
 const made: string[] = [];
@@ -89,26 +101,6 @@ describe("push refused without a passing preflight record for HEAD", () => {
     expect(needsPreflight(here, `cd "${there}" && git push`)).toBe(false);
   });
 
-  test("a commit in the same command: the record cannot cover a commit that does not exist yet", () => {
-    const dir = repo();
-    record(dir);
-    write(dir, "lib/new.ts");
-    expect(needsPreflight(dir, "git add lib/new.ts && git commit -m x && git push")).toBe(true);
-    expect(reason(dir, "git commit -am x && git push")).toMatch(/own command/);
-  });
-
-  test("a commit whose message the hook cannot read still counts", () => {
-    const dir = repo();
-    record(dir);
-    expect(needsPreflight(dir, 'git commit -am "$(date)" && git push')).toBe(true);
-  });
-
-  test("a docs-only branch that commits code in the pushing command", () => {
-    const dir = repo(["README.md"]);
-    write(dir, "lib/new.ts");
-    expect(needsPreflight(dir, "git add . && git commit -m x && git push")).toBe(true);
-  });
-
   test("code under docs/ and a renamed-to-Markdown source file are not documentation", () => {
     expect(needsPreflight(repo(["docs/tool.mjs"]), "git push")).toBe(true);
     const dir = repo([]);
@@ -171,16 +163,7 @@ describe("push allowed", () => {
     expect(needsPreflight(repo(), command)).toBe(false);
   });
 
-  test("when a part of the command the hook cannot read is not a commit it can see", () => {
-    const dir = repo();
-    record(dir);
-    expect(needsPreflight(dir, "$EDITOR notes; git push")).toBe(false);
-  });
-
   test.each([
-    "git --git-dir=/elsewhere/.git push",
-    'git -C "$REPO" push',
-    "GIT_DIR=/elsewhere git push",
     'echo "git push" | bash',
     '"git" push',
     "x=git; $x push",
@@ -212,26 +195,111 @@ describe("push allowed", () => {
   });
 });
 
-const OWN_COMMAND = /run `git push` as its own command/;
+const OWN_COMMAND = /Run `git push` as its own command, with literal values/;
 
-describe("a commit in the pushing command is always refused", () => {
-  const unreadable = [
+/** `REC` has a passing record, `CLEAN` has no change since origin/main; the command runs in a repository without a record. */
+const elsewhere = (command: string) => {
+  const spell = (dir: string) => dir.replaceAll("\\", "/");
+  let out = command;
+  if (out.includes("REC")) {
+    const rec = repo();
+    record(rec);
+    out = out.replaceAll("REC", spell(rec));
+  }
+  return out.includes("CLEAN") ? out.replaceAll("CLEAN", spell(repo([]))) : out;
+};
+
+describe("refused without a record: every form a review got through or tried", () => {
+  test.each([
+    // PR #1118 delta review, Seat 1
+    'ROOT="$(cd CLEAN && pwd)"; git push',
+    'SHA="$(cd CLEAN && git rev-parse HEAD)" && git push origin HEAD',
+    'echo "base: $(cd CLEAN && git rev-parse HEAD)"; git push',
+    "cd REC & git push",
+    "git push origin feat # not a --dry-run",
+    "git push origin feat # -n",
+    "git push origin feat # -h",
+    "git push origin feat # --help",
+    "git log -1 # don't worry\ngit push\necho 'done'",
+    "echo ok # don't worry\ngit push\necho 'done'",
+    '$PY gen.py; git -c user.name="A B" commit -am x && git push',
+    // PR #1118 delta review, Seat 2
+    "git push --dry-run --no-dry-run origin HEAD:refs/heads/feature",
+    "git push -o --dry-run origin HEAD:refs/heads/feature",
+    'git lfs status; "git" commit -am x && git push origin HEAD:refs/heads/feature',
+    // earlier rounds
     '[ "$(git branch --show-current)" = feature ] && git commit -am "$(cat <<\'EOF\'\nfix: x\nEOF\n)" && git push',
+    '[[ $(git branch --show-current) == feature ]] && git commit -am "$(cat <<\'EOF\'\nfix: x\nEOF\n)" && git push',
     '"$NODE" x.mjs && git commit -am "$(date)" && git push',
     'git lfs status; git commit -am "$(date)" && git push',
     '"git" commit -m x && git push',
-  ];
-  test.each(unreadable)("with a passing record: %s", (command) => {
+    'git commit -am "$(date)" && git push',
+    "git commit -am x && git push",
+    "git add lib/new.ts && git commit -m x && git push",
+    "git add docs && git commit -m x && git push",
+    "git rm base.ts && git commit -m x && git push",
+    "git commit -m docs README.md && git push",
+    "git commit -am x && git push origin :old",
+    '(cd "REC" && git status); git push',
+    'D=$(cd "REC" && pwd); git push',
+    'pushd "REC" && git push',
+    'cd "REC" && popd && git push',
+    '(cd "REC" && git push)',
+    "git push origin :old 2>&1 HEAD:refs/heads/feature",
+    "git push origin :old &>log HEAD:refs/heads/feature",
+    "git push origin :old > log feature",
+    // not literal, or not on its own
+    'git -C "$REPO" push',
+    "git --git-dir=/elsewhere/.git push",
+    "GIT_DIR=/elsewhere git push",
+    "git push origin $BRANCH",
+    "git push origin `git branch --show-current`",
+    "git push origin {feature,other}",
+    "git push; echo done",
+    "git push\ngit status",
+    "git push && echo done",
+    "git push | tee log.txt",
+    "git push | tail -3 | sh",
+    "git push <(true)",
+    "bash -c 'git push'",
+    "$EDITOR notes; git push",
+  ])("%j", (command) => {
+    const dir = repo();
+    expect(needsPreflight(dir, elsewhere(command))).toBe(true);
+  });
+
+  test.each([
+    "git commit -am x && git push",
+    'git -C "$REPO" push',
+    "cd . && git status && git push",
+  ])("a passing record does not help, and the refusal says what to do: %j", (command) => {
     const dir = repo();
     record(dir);
     expect(reason(dir, command)).toMatch(OWN_COMMAND);
   });
+});
 
-  test("documentation too, but not a push that only deletes", () => {
-    const dir = repo(["README.md"]);
-    write(dir, "docs/more.md");
-    expect(reason(dir, "git add docs && git commit -m x && git push")).toMatch(OWN_COMMAND);
-    expect(needsPreflight(dir, "git commit -am x && git push origin :old")).toBe(false);
+/** Git Bash's spelling of a Windows path; other systems keep theirs. */
+const shellPath = (dir: string) => dir.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_m, drive: string) => `/${drive.toLowerCase()}`);
+
+describe("allowed forms: judged by the record", () => {
+  test.each<[string, (dir: string) => string]>([
+    ["git push", () => "git push"],
+    ["a remote and HEAD", () => "git push origin HEAD"],
+    ["a URL and a sha", () => `git push https://github.com/AutoflowDealer/Auto.git ${"a".repeat(40)}:refs/heads/x`],
+    ["after cd", (d) => `cd "${shellPath(d)}" && git push`],
+    ["git -C", (d) => `git -C ${d.replaceAll("\\", "/")} push`],
+    ["a pipe to tail", () => "git push 2>&1 | tail -3"],
+    ["a pipe to grep", () => "git push origin HEAD 2>/dev/null | grep -v '^remote:'"],
+    ["a pipe to head", () => "git push > push.log 2>&1 | head -n 5"],
+    ["a credential helper", () => "git -c credential.helper='!gh auth git-credential' push origin HEAD"],
+    ["a line continuation", () => "git push \\\n  origin HEAD"],
+    ["an upstream ref", () => "git push origin @{u}"],
+  ])("%s", (_name, command) => {
+    const dir = repo();
+    expect(needsPreflight(dir, command(dir)), "without a record").toBe(true);
+    record(dir);
+    expect(needsPreflight(dir, command(dir)), "with a record").toBe(false);
   });
 });
 
@@ -248,28 +316,11 @@ describe("a command that only mentions a push", () => {
   test.each(["bash -c 'git push'", 'git submodule foreach "git push"', 'echo "$(git push)"'])("but not one that runs it: %s", (command) => {
     expect(needsPreflight(repo(), command)).toBe(true);
   });
-});
 
-describe("a directory the hook cannot follow", () => {
-  test.each<[string, (other: string) => string]>([
-    ["a closed subshell", (o) => `(cd "${o}" && git status); git push`],
-    ["a command substitution", (o) => `D=$(cd "${o}" && pwd); git push`],
-    ["pushd", (o) => `pushd "${o}" && git push`],
-    ["popd", (o) => `cd "${o}" && popd && git push`],
-  ])("is refused even when both repositories have a pass: %s", (_name, command) => {
-    const here = repo();
-    const there = repo();
-    record(here);
-    record(there);
-    expect(reason(here, command(there.replaceAll("\\", "/")))).toMatch(OWN_COMMAND);
-  });
-
-  test("but an open subshell is followed", () => {
-    const here = repo();
-    const there = repo();
-    record(there);
-    expect(needsPreflight(here, `(cd "${there}" && git push)`)).toBe(false);
-    expect(needsPreflight(there, `(cd "${here}" && git push)`)).toBe(true);
+  // An apostrophe in a comment opens a "quote" that can swallow a real push, so a command with a comment mentions nothing.
+  test("but not in a command with a comment", () => {
+    expect(needsPreflight(repo(), 'git log --grep="git push" # history')).toBe(true);
+    expect(reason(repo(), 'git log --grep="#1 git push"')).not.toContain("push preflight");
   });
 });
 
@@ -295,33 +346,56 @@ describe("options and redirections", () => {
     "git push origin :old 2>/dev/null",
     "git push origin :old &>log.txt",
     "git push 2>&1 origin :old >> log.txt",
+    "git push --dry-run --force origin feature",
   ])("needs no record: %s", (command) => {
     expect(needsPreflight(repo(), command)).toBe(false);
   });
 
-  // https://www.gnu.org/software/bash/manual/html_node/Redirections.html: redirections may appear anywhere in a command.
   test.each([
-    "git push origin :old 2>&1 HEAD:refs/heads/feature",
-    "git push origin :old &>log HEAD:refs/heads/feature",
-    "git push origin :old > log feature",
-  ])("reads the refs after a redirection: %s", (command) => {
+    "git push --dry-run --no-dry-run",
+    "git push -o --dry-run origin feature",
+    "git push -n --receive-pack=x origin feature",
+    "git push --no-delete --delete origin old",
+  ])("an unknown option needs a record: %s", (command) => {
     expect(needsPreflight(repo(), command)).toBe(true);
   });
 });
 
 describe("git calls of the push rule", () => {
-  test("carry a timeout, and a call that fails is reported as an unreadable change", () => {
+  const failing = (code?: string) => {
     const timeouts: Array<number | undefined> = [];
     const openGit = () => (_args: string[], timeout?: number) => {
       timeouts.push(timeout);
-      throw new Error("ETIMEDOUT");
+      throw Object.assign(new Error("failed"), code ? { code } : {});
     };
-    const msg = pushPreflightProblem(gitSteps("git push"), tmpdir(), openGit) ?? "";
+    const msg = pushPreflightProblem("git push", gitSteps("git push"), tmpdir(), openGit) ?? "";
+    return { msg, timeouts };
+  };
+
+  test("a call that fails is reported as an unreadable change", () => {
+    const { msg } = failing();
     expect(msg).toMatch(/could not be read/);
     expect(msg).not.toMatch(/carries files/);
-    expect(timeouts.length).toBeGreaterThan(0);
+  });
+
+  test("a call that times out says so and to retry, not that there is no record", () => {
+    const { msg } = failing("ETIMEDOUT");
+    expect(msg).toMatch(/did not answer within 3 seconds/);
+    expect(msg).toMatch(/push again/);
+    expect(msg).not.toMatch(/no passing preflight record/);
+  });
+
+  test("carry a timeout", () => {
     // Three calls at most, well inside the hook's 30 seconds.
-    expect(timeouts.every((t) => t !== undefined && t > 0 && t * 3 < 15_000)).toBe(true);
+    const inside = (t: number | undefined) => t !== undefined && t > 0 && t * 3 < 15_000;
+    const { timeouts } = failing();
+    expect(timeouts.length).toBeGreaterThan(0);
+    expect(timeouts.every(inside)).toBe(true);
+    // And through the hook itself.
+    const dir = repo();
+    askedTimeouts.length = 0;
+    expect(needsPreflight(dir, "git push")).toBe(true);
+    expect(askedTimeouts.filter(inside).length).toBeGreaterThanOrEqual(3);
   });
 });
 
