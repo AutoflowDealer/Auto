@@ -18,7 +18,11 @@ const workflow = parse(
     path.resolve(process.cwd(), ".github/workflows/bombadil-explorer-signed-in.yml"),
     "utf8",
   ),
-) as { on: Record<string, unknown>; jobs: { roles: { steps: Step[] } } };
+) as {
+  on: Record<string, unknown>;
+  concurrency: { "cancel-in-progress": boolean };
+  jobs: { roles: { if: string; strategy: { "max-parallel": number }; steps: Step[] } };
+};
 const steps = workflow.jobs.roles.steps;
 const runOf = (name: string) => steps.find((step) => step.name === name)?.run ?? "";
 
@@ -88,11 +92,26 @@ describe("signed-in explorer workflow: the deal seed", () => {
     );
   });
 
-  it("gives the explorer eight minutes, and still has no push trigger", () => {
+  it("gives the explorer eight minutes", () => {
     expect(stepNamed("Explore the signed-in surface as the role")?.env?.BOMBADIL_TIME_LIMIT).toBe("8m");
-    expect(Object.keys(workflow.on).sort((a, b) => a.localeCompare(b))).toEqual([
-      "schedule",
-      "workflow_dispatch",
-    ]);
+  });
+});
+
+describe("signed-in explorer workflow: when it runs", () => {
+  it("runs on pushes to main, nightly and by hand, never for a pull request", () => {
+    expect(workflow.on).toEqual({
+      push: { branches: ["main"] },
+      schedule: [{ cron: "43 3 * * *" }],
+      workflow_dispatch: null,
+    });
+    expect(workflow.jobs.roles.if).toBe("github.ref == 'refs/heads/main'");
+  });
+
+  it("lets a started run finish when the next merge lands, so frequent merges still give a verdict", () => {
+    expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  });
+
+  it("holds at most two runners at a time, so an advisory run leaves more of them for the required checks", () => {
+    expect(workflow.jobs.roles.strategy["max-parallel"]).toBe(2);
   });
 });
