@@ -240,6 +240,7 @@ export const inventoryTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_status", ["orgId", "status"])
+    .index("by_org_resolvedAt", ["orgId", "resolvedAt"])
     .index("by_vehicle", ["vehicleId"]),
 
   vehicleEdits: defineTable({
@@ -281,6 +282,7 @@ export const inventoryTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_status", ["orgId", "status"])
+    .index("by_org_resolvedAt", ["orgId", "resolvedAt"])
     .index("by_org_vehicle", ["orgId", "vehicleId"]),
 
   test_drives: defineTable({

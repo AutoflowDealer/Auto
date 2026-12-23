@@ -124,6 +124,7 @@ import type * as aiAdmin from "../aiAdmin.js";
 import type * as aiAssistant from "../aiAssistant.js";
 import type * as aiDrafts from "../aiDrafts.js";
 import type * as applications from "../applications.js";
+import type * as approvalFeed from "../approvalFeed.js";
 import type * as approvals from "../approvals.js";
 import type * as bankAccounts from "../bankAccounts.js";
 import type * as bankBalanceBackfill from "../bankBalanceBackfill.js";
@@ -373,6 +374,9 @@ import type * as utils_activeApplicationDocuments from "../utils/activeApplicati
 import type * as utils_approvalExcessLeg from "../utils/approvalExcessLeg.js";
 import type * as utils_approvalExcessPlan from "../utils/approvalExcessPlan.js";
 import type * as utils_approvalExcessProfit from "../utils/approvalExcessProfit.js";
+import type * as utils_approvalKindsMoney from "../utils/approvalKindsMoney.js";
+import type * as utils_approvalKindsSales from "../utils/approvalKindsSales.js";
+import type * as utils_approvalShared from "../utils/approvalShared.js";
 import type * as utils_auditLog from "../utils/auditLog.js";
 import type * as utils_authorityDispatchScheduler from "../utils/authorityDispatchScheduler.js";
 import type * as utils_bankAccountGuards from "../utils/bankAccountGuards.js";
@@ -908,6 +912,7 @@ declare const fullApi: ApiFromModules<{
   aiAssistant: typeof aiAssistant;
   aiDrafts: typeof aiDrafts;
   applications: typeof applications;
+  approvalFeed: typeof approvalFeed;
   approvals: typeof approvals;
   bankAccounts: typeof bankAccounts;
   bankBalanceBackfill: typeof bankBalanceBackfill;
@@ -1157,6 +1162,9 @@ declare const fullApi: ApiFromModules<{
   "utils/approvalExcessLeg": typeof utils_approvalExcessLeg;
   "utils/approvalExcessPlan": typeof utils_approvalExcessPlan;
   "utils/approvalExcessProfit": typeof utils_approvalExcessProfit;
+  "utils/approvalKindsMoney": typeof utils_approvalKindsMoney;
+  "utils/approvalKindsSales": typeof utils_approvalKindsSales;
+  "utils/approvalShared": typeof utils_approvalShared;
   "utils/auditLog": typeof utils_auditLog;
   "utils/authorityDispatchScheduler": typeof utils_authorityDispatchScheduler;
   "utils/bankAccountGuards": typeof utils_bankAccountGuards;

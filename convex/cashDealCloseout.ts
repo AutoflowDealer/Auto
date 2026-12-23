@@ -47,13 +47,13 @@ const cashNoCostAction = v.union(
   v.object({ state: v.literal("AWAITING_APPROVAL"), canDeclare: v.literal(false), confirmVersion: v.number() }),
 );
 
-function currentNoCostDeclaration(app: Doc<"financeApplications">) {
+export function currentNoCostDeclaration(app: Doc<"financeApplications">) {
   const declaration = app.cashNoCostCloseout;
   return declaration && !declaration.invalidated && declaration.declaredBy === app.salespersonId
     ? declaration : null;
 }
 
-async function noCostAction(
+export async function noCostAction(
   ctx: QueryCtx,
   app: Doc<"financeApplications">,
   actor: { userId: Id<"users">; canCreate: boolean; canApprove: boolean },

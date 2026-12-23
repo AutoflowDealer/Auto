@@ -541,5 +541,7 @@ export const financeApplicationsTables = {
     .index("by_org_vehicle", ["orgId", "vehicleId"])
     .index("by_org_reconciliation", ["orgId", "needsFinancingReconciliation"])
     // SCRUM-1067: the manual financier names already used in an organisation.
-    .index("by_org_manual_financier_key", ["orgId", "manualApproval.financierNameKey"]),
+    .index("by_org_manual_financier_key", ["orgId", "manualApproval.financierNameKey"])
+    // SCRUM-1207: the approvals history, newest "no costs" confirmation first.
+    .index("by_org_noCostConfirmedAt", ["orgId", "cashNoCostCloseout.confirmation.at"]),
 };

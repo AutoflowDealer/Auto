@@ -193,7 +193,8 @@ export const payrollAndCommissionsTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_period", ["orgId", "periodYear", "periodMonth"])
-    .index("by_org_status", ["orgId", "status"]),
+    .index("by_org_status", ["orgId", "status"])
+    .index("by_org_approvedAt", ["orgId", "approvedAt"]),
 
   payrollItems: defineTable({
     orgId: v.id("organizations"),
