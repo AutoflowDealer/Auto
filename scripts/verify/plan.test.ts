@@ -71,6 +71,14 @@ describe("verify plan", () => {
     }
   });
 
+  test("a backend module also reaches the screens that read it through another module", () => {
+    // The Deals list calls sales and applications; applications imports collections.
+    const result = plan("convex/collections.ts");
+    const count = (feature: string) => result.cells.filter((cell) => cell.feature === feature).length;
+    expect(result.scope).toBe("ALL");
+    expect([count("sale-wizard"), count("accounting"), count("deals-list")]).toEqual([24, 24, 12]);
+  });
+
   test("a screen changed directly keeps every combination beside a shared file", () => {
     const result = plan("app/(dashboard)/[orgId]/settings/layout.tsx", "components/sales/QuotePrintTemplate.tsx");
     const count = (feature: string) => result.cells.filter((cell) => cell.feature === feature).length;

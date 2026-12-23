@@ -49,6 +49,7 @@ vi.mock("@/components/ui/select", async () => {
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    useQueries: () => ({}),
     useQuery: (reference: never, args: unknown) => {
       if (args === "skip") return undefined;
       const name = getFunctionName(reference);
