@@ -29,8 +29,11 @@ export type LotDialog =
   | { kind: "edit" | "details" | "history" | "archive" | "gallery"; car: LotCar }
   | { kind: "status"; cars: readonly LotCar[] };
 
-/** The list of cars: what is loaded, what is shown of it, what is chosen, and which dialog is open. */
-export function useLotQueue(page: LotPage, { filters, linkedTo, saved, change }: LotChoice) {
+/** Which dialog is open. It is kept above the list, so a failed read of the list does not close it. */
+export type OpenDialog = Readonly<{ dialog: LotDialog | null; setDialog: (dialog: LotDialog | null) => void }>;
+
+/** The list of cars: what is loaded, what is shown of it, and what is chosen. */
+export function useLotQueue(page: LotPage, { filters, linkedTo, saved, change }: LotChoice, { dialog, setDialog }: OpenDialog) {
   const { orgId, access, said } = page;
 
   const { results, status, loadMore } = usePaginatedQuery(api.vehicles.list, { orgId }, { initialNumItems: PAGE_SIZE });
@@ -70,7 +73,6 @@ export function useLotQueue(page: LotPage, { filters, linkedTo, saved, change }:
   const [view, setView] = useStoredViewPreference(`autoflow:${orgId}:vehicle-view`, "table", VEHICLE_VIEW_OPTIONS);
   const [picking, setPicking] = useState(false);
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
-  const [dialog, setDialog] = useState<LotDialog | null>(null);
 
   /** How many cars a choice holds, or null while the list cannot say. */
   function countOf(one: VehicleStatusFilter): number | null {

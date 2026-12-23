@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   refuse: [] as unknown[],
   said: [] as string[],
   opened: {} as Record<string, Record<string, unknown>>,
+  formsMounted: 0,
   locale: "en" as "en" | "ar",
   paging: "Exhausted",
   loadMore: [] as number[],
@@ -72,9 +73,16 @@ vi.mock("@/components/ui/sonner", () => ({
   toast: { success: (text: string) => state.said.push(text), error: (text: string) => state.said.push(text) },
 }));
 // The car's own dialogs have tests of their own. Here it matters what they are told.
-vi.mock("@/components/vehicles/VehicleDialog", () => ({
-  VehicleDialog: (told: Record<string, unknown>) => { state.opened.edit = told; return null; },
-}));
+vi.mock("@/components/vehicles/VehicleDialog", async () => {
+  const { useEffect } = await import("react");
+  return {
+    VehicleDialog: (told: Record<string, unknown>) => {
+      useEffect(() => void (state.formsMounted += 1), []);
+      state.opened.edit = told;
+      return null;
+    },
+  };
+});
 vi.mock("@/components/vehicles/VehicleDetailsDialog", () => ({
   VehicleDetailsDialog: (told: Record<string, unknown>) => { state.opened.details = told; return null; },
 }));
@@ -451,6 +459,21 @@ test("a request for a new price also says what else it would change", () => {
   state.permissions = OWNER.filter((one) => one !== "view:cost_price");
   render(<VehiclesPage />);
   expect(screen.getByText("Would also change: colour")).toBeTruthy();
+});
+
+test("a car's open form stays as it is while the list fails and is asked for again", () => {
+  const view = render(<VehiclesPage />);
+  press(/Start with the oldest/);
+  const mounted = state.formsMounted;
+  const cars = state.answers["vehicles:list"];
+  state.answers["vehicles:list"] = new Error("down");
+  view.rerender(<VehiclesPage />);
+  expect(screen.getByText("Could not load the cars.")).toBeTruthy();
+  expect(state.opened.edit).toMatchObject({ open: true, vehicle: { _id: "Old" } });
+  state.answers["vehicles:list"] = cars;
+  press("Try again");
+  expect(state.opened.edit).toMatchObject({ open: true, vehicle: { _id: "Old" } });
+  expect(state.formsMounted).toBe(mounted);
 });
 
 test("a search survives a list that failed and was asked for again", () => {

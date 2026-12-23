@@ -11,14 +11,14 @@ import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS as P } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { LotBones, RowBones } from "./LotBones";
-import { LotDialogs } from "./LotDialogs";
+import { CarDialogs, ListDialog } from "./LotDialogs";
 import { LotRequests, waitingRequests } from "./LotRequests";
 import { LotCard, LotRow } from "./LotRow";
 import { LIST_ID, LotStatus } from "./LotStatus";
 import { LotTools, PickedCars } from "./LotTools";
 import { isHere } from "./lotView";
 import { useLotChoice, type LotChoice } from "./useLotChoice";
-import { useLotQueue, type LotQueue } from "./useLotQueue";
+import { useLotQueue, type LotDialog, type LotQueue, type OpenDialog } from "./useLotQueue";
 import { useNow, type LotAccess, type LotPage } from "./useLotReads";
 
 /** The ways to add a car, for whoever may use them. An import compares costs, so it also needs the right to see them. */
@@ -82,8 +82,8 @@ function CarList({ q }: Readonly<{ q: LotQueue }>) {
   );
 }
 
-function Lot({ page, choice }: Readonly<{ page: LotPage; choice: LotChoice }>) {
-  const q = useLotQueue(page, choice);
+function Lot({ page, choice, open }: Readonly<{ page: LotPage; choice: LotChoice; open: OpenDialog }>) {
+  const q = useLotQueue(page, choice, open);
   const { t } = page.said;
   const counts = q.counts.state === "ready" ? q.counts.data : null;
   // One main button on the page: adding a car has it only while nothing else asks for this person.
@@ -112,7 +112,7 @@ function Lot({ page, choice }: Readonly<{ page: LotPage; choice: LotChoice }>) {
           </>
         )}
       </section>
-      <LotDialogs q={q} />
+      <ListDialog q={q} />
     </PageFrame>
   );
 }
@@ -142,13 +142,18 @@ function LotBoundary({ children }: Readonly<{ children: ReactNode }>) {
   );
 }
 
-/** One dealership's cars. What this person chose to see is kept here, above the part that starts over. */
+/** One dealership's cars. What this person chose to see or opened is kept here, above the part that starts over. */
 function LotOfOrg({ page }: Readonly<{ page: LotPage }>) {
   const choice = useLotChoice(page.orgId, page.said.t);
+  const [dialog, setDialog] = useState<LotDialog | null>(null);
+  const open: OpenDialog = { dialog, setDialog };
   return (
-    <LotBoundary>
-      <Lot page={page} choice={choice} />
-    </LotBoundary>
+    <>
+      <LotBoundary>
+        <Lot page={page} choice={choice} open={open} />
+      </LotBoundary>
+      <CarDialogs access={page.access} open={open} />
+    </>
   );
 }
 

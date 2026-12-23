@@ -12,8 +12,8 @@ import { ApprovalsDialog } from "./LotRequests";
 import { STATUS_CHOICES, type LotCar, type StatusChoice } from "./lotView";
 import { carText, stateWord } from "./lotWords";
 import { useLotChanges, type LotChanges } from "./useLotChanges";
-import type { LotQueue } from "./useLotQueue";
-import type { LotPage } from "./useLotReads";
+import type { LotQueue, OpenDialog } from "./useLotQueue";
+import type { LotAccess, LotPage } from "./useLotReads";
 
 type StatusProps = Readonly<{
   cars: readonly LotCar[];
@@ -103,18 +103,17 @@ function SaveViewDialog({ q, onClose }: Readonly<{ q: LotQueue; onClose: () => v
 
 /**
  * The car's own dialogs are today's; they get their new look with the car's page. They stay mounted while closed:
- * each holds the key of an attempt that got no answer, and the next try must send that same key.
+ * each holds the key of an attempt that got no answer, and the next try must send that same key. They also sit
+ * outside the part of the page that starts over after a failed read, so what is typed in them stays.
  */
-function CarDialogs({ q }: Readonly<{ q: LotQueue }>) {
-  const { dialog } = q;
-  const { access } = q.page;
+export function CarDialogs({ access, open: { dialog, setDialog } }: Readonly<{ access: LotAccess; open: OpenDialog }>) {
   const form = dialog?.kind === "add" || dialog?.kind === "edit";
   // The form keeps its car while it closes, so that it does not turn into the form for a new one on its way out.
   const [edited, setEdited] = useState<LotCar | null>(null);
   const car = dialog?.kind === "edit" ? dialog.car : dialog?.kind === "add" ? null : edited;
   if (car !== edited) setEdited(car);
   const whenClosed = (open: boolean) => {
-    if (!open) q.setDialog(null);
+    if (!open) setDialog(null);
   };
   return (
     <>
@@ -141,17 +140,8 @@ function CarDialogs({ q }: Readonly<{ q: LotQueue }>) {
   );
 }
 
-/** The one dialog that is open, beside the ones that wait closed. */
-export function LotDialogs({ q }: Readonly<{ q: LotQueue }>) {
-  return (
-    <>
-      <CarDialogs q={q} />
-      <ListDialog q={q} />
-    </>
-  );
-}
-
-function ListDialog({ q }: Readonly<{ q: LotQueue }>) {
+/** The dialogs that work on the list itself. */
+export function ListDialog({ q }: Readonly<{ q: LotQueue }>) {
   const { page, dialog } = q;
   const { said } = page;
   const { t } = said;

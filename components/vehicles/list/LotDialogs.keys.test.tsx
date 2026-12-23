@@ -4,7 +4,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { LotQueue } from "./useLotQueue";
+import type { LotDialog } from "./useLotQueue";
 
 const state = vi.hoisted(() => ({
   sent: [] as { name: string; args: Record<string, unknown> }[],
@@ -38,7 +38,7 @@ vi.mock("@/components/vehicles/VehicleHistoryDialog", () => ({
   VehicleHistoryDialog: ({ open, vehicle }: Told) => <p data-testid="history">{open ? `open on ${vehicle?._id}` : `closed on ${vehicle}`}</p>,
 }));
 
-import { LotDialogs } from "./LotDialogs";
+import { CarDialogs } from "./LotDialogs";
 
 vi.stubGlobal("ResizeObserver", class {
   observe() {}
@@ -46,12 +46,8 @@ vi.stubGlobal("ResizeObserver", class {
   disconnect() {}
 });
 
-const page = {
-  orgId: "org1",
-  access: { create: true, askCreate: false, edit: true, askEdit: false, remove: true, cost: true },
-  said: { t: (key: string) => key, locale: "en", now: 0, timeZone: "Asia/Amman", currency: "JOD" },
-};
-const dialogs = (dialog: unknown) => <LotDialogs q={{ page, dialog, setDialog: () => {}, mark: () => {} } as unknown as LotQueue} />;
+const access = { create: true, askCreate: false, edit: true, askEdit: false, remove: true, cost: true };
+const dialogs = (dialog: unknown) => <CarDialogs access={access} open={{ dialog: dialog as LotDialog | null, setDialog: () => {} }} />;
 
 beforeEach(() => {
   state.sent = [];

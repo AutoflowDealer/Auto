@@ -196,6 +196,18 @@ export function VehicleDetailsDialog({
     setRefundChoiceByDeposit({});
   }, [detailsSessionId]);
 
+  // The customer, deposit and expiry belong to one vehicle. The next vehicle starts empty; reopening the
+  // same one keeps them, so an unconfirmed attempt can be sent again as it was.
+  const reservedVehicleId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!detailsSessionId || detailsSessionId === reservedVehicleId.current) return;
+    reservedVehicleId.current = detailsSessionId;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Another vehicle is another reservation.
+    setReservationCustomerId("");
+    setReservationDeposit("");
+    setReservationExpiresAt("");
+  }, [detailsSessionId]);
+
   // Prefill the expiry field from the org's configured hold period (falls
   // back to 3 days) — still editable, so a specific reservation can override it.
   useEffect(() => {
