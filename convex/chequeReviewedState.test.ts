@@ -662,6 +662,16 @@ describe("what each mix of permissions is served about the cheque", () => {
     expect(await served(cleared, cleared.actors.blindManager.as)).toEqual(hidden);
   });
 
+  test("a system owner without an explicit manage:finance is still served the attestation target", async () => {
+    const d = await legacyDeal("target-owner");
+    await d.t.run(async (ctx) => {
+      for (const role of (await ctx.db.query("roles").collect()).filter((row) => row.name === "OWNER")) {
+        await ctx.db.patch(role._id, { permissions: role.permissions.filter((permission) => permission !== "manage:finance") });
+      }
+    });
+    expect((await served(d)).attestTarget).toMatchObject({ id: d.first._id, face: null });
+  });
+
   test("another organization's member is served nothing about the deal", async () => {
     const d = await legacyDeal("target-foreign");
     const orgId = await d.t.run(async (ctx) => {
