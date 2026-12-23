@@ -71,11 +71,13 @@ export function useFinancedCockpitReads({
     const args = { orgId, applicationId };
     return {
       overview: { query: api.dealOverview.financedDealOverview, args },
-      ...(canViewApplications && {
-        documents: { query: api.documents.getForApplication, args },
-        history: { query: api.documents.getHistoryForApplication, args },
-      }),
-      ...(canViewDealCosts && { costs: { query: api.financeDealCosts.listDealCosts, args } }),
+      ...(canViewApplications
+        ? {
+            documents: { query: api.documents.getForApplication, args },
+            history: { query: api.documents.getHistoryForApplication, args },
+          }
+        : {}),
+      ...(canViewDealCosts ? { costs: { query: api.financeDealCosts.listDealCosts, args } } : {}),
     };
   }, [hasDeal, canViewApplications, canViewDealCosts, orgId, applicationId]);
   const results = useQueries(queries);
