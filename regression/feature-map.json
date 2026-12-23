@@ -597,7 +597,7 @@
           "covers": "render",
           "file": "playwright/role-audit/roles.spec.ts",
           "testName": null,
-          "gap": "nightly role matrix only; no per-PR browser proof"
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
         },
         {
           "covers": "interaction",
@@ -744,7 +744,7 @@
         "en",
         "ar"
       ],
-      "money": false,
+      "money": true,
       "readyMarker": null,
       "proof": [
         {
@@ -761,6 +761,11 @@
           "covers": "interaction",
           "file": "playwright/tests/leads.spec.ts",
           "testName": "can create a lead tied to a customer"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens the vehicle picker, which shows selling prices"
         }
       ]
     },
@@ -1109,7 +1114,7 @@
           "covers": "render",
           "file": "playwright/role-audit/roles.spec.ts",
           "testName": null,
-          "gap": "nightly role matrix only; no per-PR browser proof"
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
         },
         {
           "covers": "interaction",
@@ -1165,7 +1170,7 @@
           "covers": "render",
           "file": "playwright/role-audit/roles.spec.ts",
           "testName": null,
-          "gap": "the render check is in the nightly role matrix only"
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
         },
         {
           "covers": "interaction",
