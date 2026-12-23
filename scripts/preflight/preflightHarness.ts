@@ -20,11 +20,30 @@ export const okApi = (): ApiStub => ({ ok: true, problems: [], expectedCount: 1 
 
 export const PIN_SOURCE = `const EXECUTION_INPUTS = [\n  {\n    "file": "package.json",\n    "hash": "aa"\n  },\n  {\n    "file": "tsconfig.json",\n    "hash": "bb"\n  }\n];\n\nfunction other() {}\n`;
 
+export const PACKAGE_JSON = JSON.stringify({
+  scripts: {
+    typecheck: "tsc --noEmit",
+    "typecheck:convex": "tsc -p convex/tsconfig.json --noEmit",
+    "typecheck:contract-skew": "tsc -p scripts/contractSkew/tsconfig.json --noEmit",
+  },
+});
+
+export const PIN_MANIFEST = `export const PINS = [\n  {\n    file: "convex/applications.ts",\n    bytes: 1,\n  },\n  {\n    file: "lib/pinnedOutsideConvex.ts",\n    bytes: 2,\n  },\n] as const;\n`;
+
+/** The files the steps read as data, each with its own shape. */
+export const defaultReadText = (p: string): string => {
+  const file = p.replaceAll("\\", "/");
+  if (file.endsWith("/package.json")) return PACKAGE_JSON;
+  if (file.endsWith("/protectedSourcePinManifest.ts")) return PIN_MANIFEST;
+  return PIN_SOURCE;
+};
+
 /** The inventory test files that exist in the real repository, as directory listings. */
 export const defaultReadDir = (dir: string): string[] => {
   const d = dir.replaceAll("\\", "/");
   if (d.endsWith("/scripts/regression")) return ["pilotDoorInventory.test.ts", "other.test.ts"];
-  if (d.endsWith("/scripts")) return ["tenantWriteGuard.test.ts", "tenantWriteGuardDelegation.test.ts", "economicCommandCensus.test.ts", "economicCommandCensusDomainIndex.test.ts", "unrelated.test.ts"];
+  if (d.endsWith("/scripts/intelligence")) return ["permissionMatrix.test.ts", "permissionMatrix.ts"];
+  if (d.endsWith("/scripts")) return ["orgFinancialResetReferenceCoverage.test.ts", "purgeImpactMapCensus.test.ts", "protectedSourcePins.test.ts", "tenantWriteGuard.test.ts", "tenantWriteGuardDelegation.test.ts", "economicCommandCensus.test.ts", "economicCommandCensusDomainIndex.test.ts", "unrelated.test.ts"];
   throw new Error(`unexpected readDir ${dir}`);
 };
 
@@ -84,7 +103,7 @@ export async function run(opts: {
         return typeof o === "function" ? o() : (o ?? fallback);
       },
       exists: opts.existing ?? (() => true),
-      readText: opts.readText ?? (() => PIN_SOURCE),
+      readText: opts.readText ?? defaultReadText,
       readDir: opts.readDir ?? defaultReadDir,
       checkApiDts: opts.api ?? okApi,
       now: (() => { let t = 0; return () => (t += 5); })(),
