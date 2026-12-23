@@ -123,24 +123,20 @@ const FORMS: FormSpec[] = [
   {
     id: "task",
     route: "tasks",
-    trigger: /^Schedule Task$/,
-    title: /^Create Task$/,
-    submit: /^Create Task$/,
-    success: /Task created successfully/,
+    trigger: /^New task$/,
+    title: /^New task$/,
+    submit: /^Add the task$/,
+    success: /Task added/,
     // tasks:create's only free-text arguments (convex/tasks.ts create args).
-    argKeys: { "Task Title *": "title", "Description / Notes": "description" },
-    // The form defaults the due date to now, and the 5-minute alarm cron then
-    // notifies and emails the assignee (convex/crons.ts runTriggerAlarms).
+    argKeys: { "What has to be done?": "title", "Note (optional)": "description" },
+    // The form defaults the due time to the next hour, and the 5-minute alarm cron
+    // then notifies and emails the assignee (convex/crons.ts runTriggerAlarms).
     // Two years out, a disposable preview never reaches it (Codex F614-03).
-    prepare: async (dialog, page) => {
-      const year = new Date().getFullYear() + 2;
-      await dialog.getByRole("button", { name: /\b20\d\d\b/ }).first().click();
-      const next = page.getByRole("button", { name: /next month/i });
-      if (!(await appeared(next, 5_000))) return "date picker did not open";
-      for (let i = 0; i < 24; i++) await next.click();
-      await page.getByRole("gridcell", { name: "15", exact: true }).first().click();
-      await page.keyboard.press("Escape"); // closes the date popover only
-      return (await appeared(dialog.getByRole("button", { name: new RegExp(`\\b${year}\\b`) }), 5_000)) || `due date did not move to ${year}`;
+    prepare: async (dialog) => {
+      const date = `${new Date().getFullYear() + 2}-01-15`;
+      const day = dialog.getByLabel("Which day?", { exact: true });
+      await day.fill(date);
+      return (await day.inputValue()) === date || `due date did not move to ${date}`;
     },
   },
   {

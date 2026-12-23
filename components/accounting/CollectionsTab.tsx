@@ -12,7 +12,6 @@ import {
   HandCoins,
   Landmark,
   List,
-  Loader2,
   Plus,
   RotateCcw,
   ShieldCheck,
@@ -52,13 +51,14 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { toast } from "@/components/ui/sonner";
 import { ReceiptBankSelect, useReceiptBankOptions } from "./ReceiptBankSelect";
 import { ClearChequeBankDialog } from "./ClearChequeBankDialog";
+import { ChequeRowActions } from "./collections/ChequeRowActions";
 import { CashDrawerPanel } from "./collections/CashDrawerPanel";
 import { PaymentLinksPanel } from "./collections/PaymentLinksPanel";
 import { InstallmentCalendar } from "./collections/InstallmentCalendar";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { isConvexError } from "@/lib/errors";
-import { collectionActionErrorMessage } from "./collections/collectionActionErrorMessage";
+import { collectionActionErrorMessage, formatStoredChequeFace, reviewedChequeRow, toastChequeActionError } from "./collections/collectionActionErrorMessage";
 import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
 import { MoneySurfaceErrorBoundary } from "./MoneySurfaceErrorBoundary";
 import { isClearedChequeReturnDisabled } from "@/convex/utils/postDeliveryDoorContainment";
@@ -197,7 +197,7 @@ export function CollectionsTab() {
     if (!confirmed) return;
     setBusyChequeAction({ id: cheque._id, action: "deposit" });
     try {
-      await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id });
+      await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id, ...reviewedChequeRow(cheque) });
       toast.success(t("CollectionToastChequeDeposited" as any));
     } catch (error) {
       toast.error(collectionActionErrorMessage(error, locale, t));
@@ -429,67 +429,20 @@ export function CollectionsTab() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="text-right font-semibold">{formatCurrency(cheque.amount)}</TableCell>
+                      <TableCell className="text-right font-semibold">{formatStoredChequeFace(cheque, locale) ?? formatCurrency(cheque.amount)}</TableCell>
                       <TableCell className="text-right">
-                        {canManage && (() => {
-                          const isDepositing = busyChequeAction?.id === cheque._id && busyChequeAction?.action === "deposit";
-                          const isChequeBusy = busyChequeAction?.id === cheque._id;
-                          return (
-                            <div className="flex flex-col items-end gap-1">
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={cheque.status !== "HELD" || isChequeBusy}
-                                onClick={() => runChequeAction(cheque)}
-                              >
-                                {isDepositing && <Loader2 className="me-1 h-3.5 w-3.5 animate-spin" />}
-                                {t("Deposit" as any)}
-                              </Button>
-                              {!cheque.isFinanceCompanyCheque && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={(cheque.status !== "HELD" && cheque.status !== "DEPOSITED") || isChequeBusy}
-                                onClick={() => setClearTarget(cheque)}
-                              >
-                                {t("Clear" as any)}
-                              </Button>
-                              )}
-                              {!(cheque.isFinanceCompanyCheque && cheque.status === "CLEARED") && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={["RETURNED", "REPLACED", "CANCELLED"].includes(cheque.status) || isChequeBusy || returnBlockedByPilot(cheque)}
-                                onClick={() => setReturnTarget(cheque)}
-                              >
-                                {t("Return" as any)}
-                              </Button>
-                              )}
-                              {returnBlockedByPilot(cheque) && !cheque.isFinanceCompanyCheque && (
-                              <span className="text-xs text-muted-foreground" data-testid="cheque-return-pilot-disabled">
-                                {t("ServerError_CLEARED_CHEQUE_RETURN_PILOT_DISABLED" as any)}
-                              </span>
-                              )}
-                              {!cheque.isFinanceCompanyCheque && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={["CLEARED", "CANCELLED"].includes(cheque.status) || isChequeBusy}
-                                onClick={() => setReplaceTarget(cheque)}
-                              >
-                                {t("Replace" as any)}
-                              </Button>
-                              )}
-                            </div>
-                            {cheque.isFinanceCompanyCheque && (
-                              <span className="text-xs text-muted-foreground">
-                                {t("FcHandledFromDeal" as any)}
-                              </span>
-                            )}
-                            </div>
-                          );
-                        })()}
+                        {canManage && (
+                          <ChequeRowActions
+                            cheque={cheque}
+                            isBusy={busyChequeAction?.id === cheque._id}
+                            isDepositing={busyChequeAction?.id === cheque._id && busyChequeAction?.action === "deposit"}
+                            returnBlocked={returnBlockedByPilot(cheque)}
+                            onDeposit={() => runChequeAction(cheque)}
+                            onClear={() => setClearTarget(cheque)}
+                            onReturn={() => setReturnTarget(cheque)}
+                            onReplace={() => setReplaceTarget(cheque)}
+                          />
+                        )}
                       </TableCell>
                     </TableRow>
                   ))
@@ -711,7 +664,7 @@ export function CollectionsTab() {
         <ReturnChequeDialog key={returnTarget?._id ?? "closed"} cheque={returnTarget}
           onOpenChange={(open) => !open && setReturnTarget(null)} />
         <ClearChequeBankDialog orgId={activeOrgId} chequeId={clearTarget?._id ?? null}
-          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""}
+          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""} reviewed={clearTarget ? reviewedChequeRow(clearTarget) : undefined}
           onClose={() => setClearTarget(null)}
           onCleared={() => toast.success(t("CollectionToastChequeCleared" as any))} />
         <ReconciliationDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />
@@ -1321,7 +1274,7 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
         setUncertainReturn(false);
         setAttemptedFeeBankName("");
       } else {
-        await returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined });
+        await returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined, ...reviewedChequeRow(cheque) });
       }
       toast.success(t("CollectionToastChequeReturned" as any));
       onOpenChange(false);
@@ -1339,7 +1292,7 @@ function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null
         // every keyed economic input fixed while retrying the original command.
         if (cheque.status === "CLEARED") setUncertainReturn(true);
       }
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toastChequeActionError(error, locale, t, () => onOpenChange(false));
     } finally {
       setSubmitting(false);
     }
@@ -1419,7 +1372,7 @@ function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | nul
     try {
       await replaceCheque({
         orgId: activeOrgId,
-        chequeId: cheque._id,
+        chequeId: cheque._id, ...reviewedChequeRow(cheque),
         bank,
         chequeNumber,
         chequeDate: dateInputToMs(chequeDate),
@@ -1431,7 +1384,7 @@ function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | nul
       setChequeNumber("");
       setAmount("");
     } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toastChequeActionError(error, locale, t, () => onOpenChange(false));
     } finally {
       setSubmitting(false);
     }
