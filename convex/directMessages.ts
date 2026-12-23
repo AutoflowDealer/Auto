@@ -1,4 +1,3 @@
-import type { MutationCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { v } from "convex/values";
@@ -7,7 +6,18 @@ import { requireTenantAuth, requireAuth } from "./utils/tenancy";
 import { Doc, Id } from "./_generated/dataModel";
 import { notifyUser } from "./utils/notifications";
 import { assertAttachableRecord, withReceipts, withVisibleRecords } from "./utils/messageView";
+import {
+  MEMBER_CONVERSATION_LIMIT,
+  describeConversations,
+  isUnread,
+  markTime,
+  readMemberConversations,
+} from "./utils/messageMembership";
 import { messageRecordValidator } from "./schema/internalMessaging.schema";
+
+/** `listConversations` returns at most this many, as it always has. */
+const LIST_LIMIT = 100;
+const LIST_PAGE = 50;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -20,105 +30,43 @@ function ensureMember(
   }
 }
 
-async function latestMessageCreationTime(
-  ctx: MutationCtx,
-  conversationId: Id<"dmConversations">,
-) {
-  const latestMessage = await ctx.db
-    .query("dmMessages")
-    .withIndex("by_conversation", (q) => q.eq("conversationId", conversationId))
-    .order("desc")
-    .first();
-
-  return latestMessage?._creationTime ?? 0;
-}
-
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
-/** List all conversations the current user is a member of, sorted by latest activity. */
+/** The current user's newest conversations, sorted by latest activity. */
 export const listConversations = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
-
-    const all = await ctx.db
-      .query("dmConversations")
-      .withIndex("by_org_lastMessageAt", (q) => q.eq("orgId", args.orgId))
-      .order("desc")
-      .take(100);
-
-    const mine = all.filter((c) => c.memberIds.includes(user._id));
-
-    // Attach participant state (unread indicator) for each conversation
-    const results = await Promise.all(
-      mine.map(async (conv) => {
-        const state = await ctx.db
-          .query("dmParticipantState")
-          .withIndex("by_conversation_user", (q) =>
-            q.eq("conversationId", conv._id).eq("userId", user._id),
-          )
-          .unique();
-
-        const hasUnread =
-          conv.lastMessageSenderId !== undefined &&
-          conv.lastMessageAt > (state?.lastReadAt ?? 0) &&
-          conv.lastMessageSenderId !== user._id;
-
-        // Fetch member info for display
-        const members = await Promise.all(
-          conv.memberIds.map(async (uid) => {
-            const u = await ctx.db.get(uid);
-            return u
-              ? { _id: u._id, name: u.name ?? u.email, imageUrl: u.imageUrl }
-              : null;
-          }),
-        );
-
-        return {
-          ...conv,
-          members: members.filter(Boolean),
-          hasUnread,
-          isMuted: state?.isMuted ?? false,
-          lastDeliveredAt: state?.lastDeliveredAt ?? 0,
-        };
-      }),
-    );
-
-    return results;
+    const { items } = await readMemberConversations(ctx, args.orgId, user._id);
+    return describeConversations(ctx, items.slice(0, LIST_LIMIT), user._id);
   },
 });
 
-/** Count conversations with unread messages (for the sidebar badge). */
+/** The same list, `limit` at a time, with whether more exist and whether the unread count covers every conversation. */
+export const listMyConversations = query({
+  args: { orgId: v.id("organizations"), limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const { user } = await requireTenantAuth(ctx, args.orgId);
+    const { items, complete } = await readMemberConversations(ctx, args.orgId, user._id);
+    const asked = Math.floor(args.limit || LIST_PAGE); // NaN and 0 fall back to the default
+    const limit = Math.min(Math.max(asked, 1), MEMBER_CONVERSATION_LIMIT);
+
+    return {
+      conversations: await describeConversations(ctx, items.slice(0, limit), user._id),
+      hasMore: items.length > limit || !complete,
+      unreadCount: items.filter((item) => isUnread(item, user._id)).length,
+      unreadIsExact: complete,
+    };
+  },
+});
+
+/** Count conversations with unread messages (for the sidebar badge). A lower bound past the member read limit. */
 export const getUnreadCount = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
-
-    const all = await ctx.db
-      .query("dmConversations")
-      .withIndex("by_org_lastMessageAt", (q) => q.eq("orgId", args.orgId)).order("desc") // newest, as listConversations
-      .take(100);
-
-    const mine = all.filter((c) => c.memberIds.includes(user._id));
-
-    let count = 0;
-    for (const conv of mine) {
-      const state = await ctx.db
-        .query("dmParticipantState")
-        .withIndex("by_conversation_user", (q) =>
-          q.eq("conversationId", conv._id).eq("userId", user._id),
-        )
-        .unique();
-
-      if (
-        conv.lastMessageSenderId !== undefined &&
-        conv.lastMessageAt > (state?.lastReadAt ?? 0) &&
-        conv.lastMessageSenderId !== user._id
-      ) {
-        count++;
-      }
-    }
-    return count;
+    const { items } = await readMemberConversations(ctx, args.orgId, user._id);
+    return items.filter((item) => isUnread(item, user._id)).length;
   },
 });
 
@@ -475,7 +423,7 @@ export const sendMessage = mutation({
 
 /** Mark the latest incoming conversation activity as delivered to this user's active client. */
 export const markDelivered = mutation({
-  args: { conversationId: v.id("dmConversations") },
+  args: { conversationId: v.id("dmConversations"), seenMessageId: v.optional(v.id("dmMessages")) },
   handler: async (ctx, args) => {
     const user = await requireAuth(ctx);
 
@@ -492,11 +440,7 @@ export const markDelivered = mutation({
       )
       .unique();
 
-    const deliveredAt = Math.max(
-      Date.now(),
-      conv.lastMessageAt,
-      await latestMessageCreationTime(ctx, args.conversationId),
-    );
+    const deliveredAt = await markTime(ctx, conv, args.seenMessageId);
     if (state) {
       if ((state.lastDeliveredAt ?? 0) >= deliveredAt) return;
       await ctx.db.patch(state._id, { lastDeliveredAt: deliveredAt });
@@ -513,7 +457,7 @@ export const markDelivered = mutation({
 
 /** Mark the current user as having read the conversation (triggers "seen" receipts). */
 export const markRead = mutation({
-  args: { conversationId: v.id("dmConversations") },
+  args: { conversationId: v.id("dmConversations"), seenMessageId: v.optional(v.id("dmMessages")) },
   handler: async (ctx, args) => {
     const user = await requireAuth(ctx);
 
@@ -528,23 +472,18 @@ export const markRead = mutation({
       )
       .unique();
 
-    const now = Math.max(
-      Date.now(),
-      conv.lastMessageAt,
-      await latestMessageCreationTime(ctx, args.conversationId),
-    );
-    const deliveredAt = now;
+    const upTo = await markTime(ctx, conv, args.seenMessageId);
+    const lastReadAt = Math.max(state?.lastReadAt ?? 0, upTo);
+    const lastDeliveredAt = Math.max(state?.lastDeliveredAt ?? 0, upTo);
     if (state) {
-      await ctx.db.patch(state._id, {
-        lastDeliveredAt: deliveredAt,
-        lastReadAt: now,
-      });
+      if (state.lastReadAt === lastReadAt && state.lastDeliveredAt === lastDeliveredAt) return;
+      await ctx.db.patch(state._id, { lastDeliveredAt, lastReadAt });
     } else {
       await ctx.db.insert("dmParticipantState", {
         conversationId: args.conversationId,
         userId: user._id,
-        lastDeliveredAt: deliveredAt,
-        lastReadAt: now,
+        lastDeliveredAt,
+        lastReadAt,
       });
     }
   },
