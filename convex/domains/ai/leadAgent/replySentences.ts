@@ -3,6 +3,7 @@
  * send, copied from `docs/lead-agent/reply-sentences.md`; a test keeps the two
  * equal. No sentence may state an amount of money.
  */
+import type { ReplyKey } from "../../../utils/leadAgentVocabulary";
 import type { DraftLocale } from "../draftAnswers";
 
 export const REPLY_SENTENCES = {
@@ -74,9 +75,9 @@ export const REPLY_SENTENCES = {
     ar: "بعتنالك رسالة عالخاص.",
     en: "We've sent you a private message.",
   },
-} as const satisfies Record<string, Record<DraftLocale, string>>;
+} as const satisfies Record<ReplyKey, Record<DraftLocale, string>>;
 
-export type ReplyKey = keyof typeof REPLY_SENTENCES;
+export type { ReplyKey };
 
 /** Cut from `location` when a value is missing; each must match the location sentence above exactly. */
 export const LOCATION_CLAUSES: Record<DraftLocale, { address: string; hours: string }> = {

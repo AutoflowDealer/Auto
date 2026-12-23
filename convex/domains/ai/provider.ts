@@ -40,6 +40,9 @@ export type ExpenseProviderResult =
   | { ok: false; reason: DraftProviderFailureReason };
 export type ExpenseProvider = (request: DraftProviderRequest) => Promise<ExpenseProviderResult>;
 
+/** The same seam for the lead agent: raw JSON text, parsed by `parseLeadReading`. It never throws. */
+export type LeadReadingProvider = (request: DraftProviderRequest) => Promise<ExpenseProviderResult>;
+
 /** Result of the admin "test connection" action: ok, or one fixed code. */
 export const connectionTestResultValidator = v.union(
   v.object({ ok: v.literal(true) }),
