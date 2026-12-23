@@ -15,13 +15,11 @@ import { cn } from "@/lib/utils";
 type Props = Readonly<{
   orgId: Id<"organizations">;
   wording: Wording;
-  /** Whether this person may see cars. Without it a sale is named by its customer. */
-  cars: boolean;
   price: (amount: number) => string;
   onOpen: (sale: Id<"sales">) => void;
 }>;
 
-function Rows({ orgId, wording: { t, locale }, cars, price, onOpen }: Props) {
+function Rows({ orgId, wording: { t, locale }, price, onOpen }: Props) {
   const { results, status } = usePaginatedQuery(api.sales.list, { orgId }, { initialNumItems: 5 });
   if (status === "LoadingFirstPage")
     return (
@@ -39,13 +37,13 @@ function Rows({ orgId, wording: { t, locale }, cars, price, onOpen }: Props) {
           <li key={sale._id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b py-3 [overflow-wrap:anywhere]">
             <div className="min-w-0 flex-[1_1_240px]">
               <p className="flex flex-wrap justify-between gap-x-4 font-bold">
-                <bdi>{cars ? sale.vehicleSummary : sale.customerName}</bdi>
+                <bdi>{sale.vehicleSummary}</bdi>
                 <bdi>{price(sale.salePrice)}</bdi>
               </p>
               <p className="text-sm text-muted-foreground">
                 <Facts
                   facts={[
-                    cars && <bdi key="customer">{sale.customerName}</bdi>,
+                    <bdi key="customer">{sale.customerName}</bdi>,
                     <bdi key="date">{new Date(sale.saleDate).toLocaleDateString(locale === "ar" ? "ar-JO" : "en-GB")}</bdi>,
                     sale.salespersonName && <bdi key="seller">{t("QuoSoldBy").replace("{name}", () => sale.salespersonName)}</bdi>,
                   ]}
@@ -55,7 +53,7 @@ function Rows({ orgId, wording: { t, locale }, cars, price, onOpen }: Props) {
             <button
               type="button"
               aria-haspopup="dialog"
-              aria-label={`${t("QuoSeeSale")}: ${cars ? sale.vehicleSummary : sale.customerName}`}
+              aria-label={`${t("QuoSeeSale")}: ${sale.vehicleSummary}`}
               onClick={() => onOpen(sale._id)}
               className={outlineButton}
             >

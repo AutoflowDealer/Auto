@@ -45,7 +45,8 @@ function unmoved(step: OpenQuote["step"], now: Pick<FunctionReturnType<typeof ap
   if (now.supersededAt !== undefined) return false;
   if (step === "SEND") return now.status === "DRAFT";
   if (step === "CUSTOMER_ANSWER") return now.status === "SHARED";
-  return now.status !== "EXPIRED";
+  if (step === "CLOSE" || step === "CONFIRM_DEPOSIT") return now.status !== "EXPIRED";
+  return now.status === "ACCEPTED";
 }
 
 /** Reads the quote again just before it is answered, so a colleague's answer is not written over. */

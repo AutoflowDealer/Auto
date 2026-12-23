@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { counted, type Wording } from "@/components/dashboard/showroom/wording";
 import { outlineButton, panel } from "@/components/page-kit/styles";
@@ -129,14 +129,13 @@ export function AskedManager({ orgId, wording, price, onResume, onAsk }: Readonl
   );
 }
 
-export function SaleQuestionDialog({ question, current, orgId, t, onClose }: Readonly<{
+export function SaleQuestionDialog({ question, orgId, t, onClose }: Readonly<{
   question: SaleQuestion;
-  /** The draft as it is now. There is one for each person, so a new one takes the place of the one asked about. */
-  current: Draft | null | undefined;
   orgId: Id<"organizations">;
   t: Wording["t"];
   onClose: () => void;
 }>) {
+  const convex = useConvex();
   const clearDraft = useMutation(api.wizardDrafts.clearDraft);
   const withdraw = useMutation(api.approvals.cancelMyApproval);
   const { refusal, attempt } = useAnswer(t);
@@ -150,7 +149,9 @@ export function SaleQuestionDialog({ question, current, orgId, t, onClose }: Rea
       onSubmit={() =>
         attempt(async () => {
           if (question.kind === "draft") {
-            if (current?._id !== question.draft._id || current.savedAt !== question.draft.savedAt) throw new Moved(t("QuoDraftMoved"));
+            // Each person has one draft, so a new one takes the place of the one asked about.
+            const now = await convex.query(api.wizardDrafts.getMyDraft, { orgId });
+            if (now?._id !== question.draft._id || now.savedAt !== question.draft.savedAt) throw new Moved(t("QuoDraftMoved"));
             await clearDraft({ orgId });
           } else await withdraw({ orgId, requestId: question.request._id });
           toast.success(t(draft ? "QuoSaidDeleted" : "QuoSaidWithdrawn"));

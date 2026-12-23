@@ -442,10 +442,10 @@ describe("a new sale", () => {
   test("a draft that is not the one asked about is not deleted", async () => {
     const draft = { _id: "d1", paymentType: "CASH", currentStep: 2, wizardData: {}, savedAt: NOW - DAY };
     state.answers["wizardDrafts:getMyDraft"] = draft;
-    const view = render(<SalesHomePage />);
+    render(<SalesHomePage />);
     press("Delete the draft");
+    // The page still shows the old draft: the answer changes only for the read made before the deletion.
     state.answers["wizardDrafts:getMyDraft"] = { ...draft, savedAt: NOW };
-    view.rerender(<SalesHomePage />);
     await act(async () => press("Delete it", dialog()));
     expect(state.sent).toEqual([]);
     expect(within(dialog()).getByRole("alert").textContent).toContain("it was not deleted");
@@ -474,13 +474,12 @@ describe("what is over", () => {
     expect(screen.getByText("trail of s1")).toBeTruthy();
   });
 
-  test("without the permission to see cars a sale is named by its customer", () => {
+  test("the last sales are shown only to a person who may see cars", () => {
     state.permissions = ["view:sales", "view:customers"];
     state.answers["sales:list"] = SOLD;
     render(<SalesHomePage />);
-    press("Last sales");
-    expect(screen.getByRole("button", { name: "See how it went: Buyer" })).toBeTruthy();
-    expect(document.body.textContent).not.toContain("2018 Kia");
+    expect(screen.getByText("Older quotes")).toBeTruthy();
+    expect(screen.queryByText("Last sales")).toBeNull();
   });
 
   test("a notification opens its sale", () => {

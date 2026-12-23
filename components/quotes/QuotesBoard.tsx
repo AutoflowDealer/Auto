@@ -13,7 +13,7 @@ import type { Approvals } from "./UnfinishedSale";
 
 const TURNS = ["US", "ACCOUNTANT", "CUSTOMER"] as const satisfies readonly OpenQuote["waitingOn"][];
 const ROWS = 20;
-/** Enough to show how many, without a second line of cars. */
+/** Enough to show how many on one line. They shrink to fit, so none is hidden on a phone. */
 const PICTURED = 10;
 
 function Pictures({ rows }: { rows: Board["rows"] }) {
@@ -22,10 +22,10 @@ function Pictures({ rows }: { rows: Board["rows"] }) {
   return (
     <div
       aria-hidden
-      className="mb-5 flex max-h-9 flex-wrap items-end gap-3 overflow-hidden [--car-surface:var(--show-panel)]"
+      className="mb-5 flex items-end gap-1 [--car-surface:var(--show-panel)] sm:gap-3"
     >
       {[...ours, ...others].slice(0, PICTURED).map((row) => (
-        <span key={row.quoteId} className="w-16 pb-1">
+        <span key={row.quoteId} className="min-w-0 max-w-16 flex-1 pb-1">
           <CarShape
             shape={carShapeFor({ make: "", model: row.vehicle ?? "" })}
             tone={row.waitingOn === "US" ? "sold" : "waiting"}
