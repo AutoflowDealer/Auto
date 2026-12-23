@@ -1,28 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import {
-  readVehicleListLink,
-  VEHICLE_VIEW_OPTIONS,
-  type VehicleSavedView,
-  type VehicleStatusFilter,
-} from "@/components/vehicles/vehicleListView";
+import { VEHICLE_VIEW_OPTIONS, type VehicleSavedView, type VehicleStatusFilter } from "@/components/vehicles/vehicleListView";
 import { useHighlightRow } from "@/hooks/useHighlightRow";
 import { useStoredViewPreference } from "@/hooks/useStoredViewPreference";
 import {
+  daysHere,
   filtersOfView,
   hasStatus,
+  holdsEvery,
   holdsEveryCarHere,
+  isHere,
   isOver,
   lotList,
   needsMore,
   NO_FILTERS,
   type LotCar,
-  type LotFilters,
 } from "./lotView";
-import { useLotCounts, useLotFacts, useLotRequests, useRefreshKey, type LotPage } from "./useLotReads";
-import { useSavedViews } from "./useSavedViews";
+import type { LotChoice } from "./useLotChoice";
+import { useLotCounts, useLotFacts, useLotRequests, useReadTurn, type LotPage } from "./useLotReads";
 
 const PAGE_SIZE = 100;
 /** The server calls a car long here from this many days, until its own number is in. */
@@ -34,28 +30,14 @@ export type LotDialog =
   | { kind: "status"; cars: readonly LotCar[] };
 
 /** The list of cars: what is loaded, what is shown of it, what is chosen, and which dialog is open. */
-export function useLotQueue(page: LotPage) {
+export function useLotQueue(page: LotPage, { filters, linkedTo, saved, change }: LotChoice) {
   const { orgId, access, said } = page;
-  const params = useSearchParams();
-  const target = params.get("highlightId");
-  const [filters, setFilters] = useState<LotFilters>(() => {
-    const { status, minAgeDays } = readVehicleListLink(params);
-    return { ...NO_FILTERS, status: status === "ALL" ? NO_FILTERS.status : status, minAgeDays };
-  });
-  // A link that names one car may name a sold one, so it opens on every car. It can also arrive while the page is open.
-  const [linkedTo, setLinkedTo] = useState<string | null>(null);
-  const [seenTarget, setSeenTarget] = useState<string | null>(null);
-  if (target !== seenTarget) {
-    setSeenTarget(target);
-    setLinkedTo(target);
-    if (target) setFilters({ ...NO_FILTERS, status: "ALL" });
-  }
 
   const { results, status, loadMore } = usePaginatedQuery(api.vehicles.list, { orgId }, { initialNumItems: PAGE_SIZE });
   const cars: readonly LotCar[] = results;
-  const { refreshKey, retry } = useRefreshKey(said);
-  const counts = useLotCounts(orgId, refreshKey, retry);
-  const { factOf, waitingUnsure } = useLotFacts(orgId, cars, refreshKey);
+  const turn = useReadTurn(said);
+  const counts = useLotCounts(orgId, turn);
+  const { factOf, waitingUnsure } = useLotFacts(orgId, cars, turn);
   const requests = useLotRequests(orgId, access.edit);
   const known = counts.state === "ready" ? counts.data : null;
   const longDays = known?.longInStockDays ?? LONG_DAYS;
@@ -79,23 +61,21 @@ export function useLotQueue(page: LotPage) {
   // Which cars are old is the server's answer, so that choice waits for it.
   const agesComing = filters.status === "LONG" && cars.some((car) => !isOver(car) && factOf(car).state === "loading");
 
+  // Pages or ages are still on their way, and the list cannot be believed before they are in.
+  const finding = walking || agesComing || counting;
+  const listed = !finding && status !== "LoadingFirstPage";
+  // A car whose age could not be read may be an old one, so a list of the old ones may then miss it.
+  const agesRead = filters.status !== "LONG" || cars.every((car) => !isHere(car) || daysHere(factOf(car)) !== null);
+
   const [view, setView] = useStoredViewPreference(`autoflow:${orgId}:vehicle-view`, "table", VEHICLE_VIEW_OPTIONS);
-  const saved = useSavedViews(orgId, said.t);
   const [picking, setPicking] = useState(false);
   const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<LotDialog | null>(null);
 
-  function change(next: Partial<LotFilters>) {
-    setFilters({ ...filters, ...next });
-    setLinkedTo(null);
-    saved.setActiveId("");
-  }
-
   /** How many cars a choice holds, or null while the list cannot say. */
   function countOf(one: VehicleStatusFilter): number | null {
     if (one === "LONG") return known?.complete ? known.longInStock : null;
-    if (one === "UNSOLD" || one === "SOURCING" ? !allRead : !allHere) return null;
-    return cars.filter((car) => hasStatus(car, one, seen)).length;
+    return holdsEvery(one, { allRead, allHere }) ? cars.filter((car) => hasStatus(car, one, seen)).length : null;
   }
 
   return {
@@ -107,13 +87,16 @@ export function useLotQueue(page: LotPage) {
     counts,
     requests,
     waitingUnsure,
-    retryFacts: retry,
+    retryFacts: turn.retry,
     status,
     loadMore: () => loadMore(PAGE_SIZE),
     allRead,
     allHere,
-    /** Pages or ages are still on their way, and the list cannot be believed before they are in. */
-    finding: walking || agesComing || counting,
+    nothingAtAll: allRead && cars.length === 0,
+    /** The rows are in view. Until then only their outlines are, and nothing can be said about them. */
+    listed,
+    /** No car that fits the choice can be missing from the rows, so their number is exact. */
+    complete: holdsEvery(filters.status, { allRead, allHere }) && agesRead,
     filters,
     change,
     clear: () => change({ ...NO_FILTERS, sort: filters.sort }),
@@ -142,7 +125,7 @@ export function useLotQueue(page: LotPage) {
       setMarked(new Set());
     },
     /** Only cars in view can be chosen, so nothing out of sight is ever changed. */
-    picked: picking ? shown.filter(({ _id }) => marked.has(_id)) : [],
+    picked: picking && listed ? shown.filter(({ _id }) => marked.has(_id)) : [],
     toggle: (id: string) => {
       const next = new Set(marked);
       if (!next.delete(id)) next.add(id);

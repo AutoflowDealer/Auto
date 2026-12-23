@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   locale: "en" as "en" | "ar",
   paging: "Exhausted",
   loadMore: [] as number[],
+  /** What every change waits for before it is answered. */
+  slow: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("convex/react", async () => {
@@ -44,6 +46,7 @@ vi.mock("convex/react", async () => {
     },
     useMutation: (ref: never) => async (args: Record<string, unknown>) => {
       state.sent.push({ name: getFunctionName(ref), args });
+      await state.slow;
       if (state.refuse.includes(args.vehicleId ?? args.requestId)) throw new Error("refused");
     },
     useConvex: () => ({ query: async () => null }),
@@ -56,7 +59,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => params,
   useRouter: () => ({ push: () => {}, replace: () => {} }),
 }));
-const params = new URLSearchParams();
+let params = new URLSearchParams();
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
@@ -104,8 +107,9 @@ async function choose(id: string, action: string) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.spyOn(console, "error").mockImplementation(() => {});
+  params = new URLSearchParams();
   Object.assign(state, {
-    permissions: OWNER, asked: [], sent: [], refuse: [], said: [], opened: {}, locale: "en", paging: "Exhausted", loadMore: [],
+    slow: undefined, permissions: OWNER, asked: [], sent: [], refuse: [], said: [], opened: {}, locale: "en", paging: "Exhausted", loadMore: [],
     answers: {
       "memberships:getMyMembership": () => ({ userId: "me", permissions: state.permissions, isSystemOwnerRole: false }),
       "orgSettings:get": { timezone: "Asia/Amman", currency: "JOD" },
@@ -121,6 +125,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -318,6 +323,176 @@ test("cars wait until the older pages are in, and stop once every car here is", 
   expect(state.loadMore).toEqual([100]);
   press("Show more");
   expect(state.loadMore).toEqual([100, 100]);
+});
+
+test("no amount is shown in a guessed currency, and a chosen car's file names the dealership's own", () => {
+  state.answers["orgSettings:get"] = undefined;
+  const view = render(<VehiclesPage />);
+  expect(text()).not.toMatch(/JOD|10,000/);
+  // Null is an answer: this person may not read the settings, and the server's default applies.
+  state.answers["orgSettings:get"] = null;
+  view.rerender(<VehiclesPage />);
+  expect(row("Old").textContent).toContain("JOD");
+  state.answers["orgSettings:get"] = { timezone: "Asia/Amman", currency: "USD" };
+  view.rerender(<VehiclesPage />);
+  expect(row("Old").textContent).toContain("USD");
+  press("More");
+  press("Choose several");
+  press("Choose all shown");
+  let file = "";
+  vi.stubGlobal("Blob", class { constructor(parts: string[]) { file = parts.join(""); } });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:cars", revokeObjectURL: () => {} }));
+  press("Download as a file");
+  expect(file).toContain('"Price (USD)"');
+  expect(file).not.toContain("JOD");
+});
+
+test("cars cannot be chosen before they are shown", () => {
+  state.paging = "CanLoadMore";
+  state.answers["vehicles:list"] = [car("Young", 10)];
+  const view = render(<VehiclesPage />);
+  press("More");
+  press("Choose several");
+  expect(row("Young")).toBeNull();
+  expect((button("Choose all shown") as HTMLButtonElement).disabled).toBe(true);
+  state.answers["vehicles:list"] = [car("Young", 10), car("Old", 70)];
+  view.rerender(<VehiclesPage />);
+  expect((button("Choose all shown") as HTMLButtonElement).disabled).toBe(false);
+});
+
+test("a result that may miss a car says so far, and one that cannot is exact", () => {
+  state.paging = "CanLoadMore";
+  render(<VehiclesPage />);
+  // Every car here is loaded, but one on order may be further back.
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Tucson" } });
+  expect(screen.getByText("No car matches so far")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+  press(/^For sale/);
+  expect(screen.getByText("2 cars", { selector: "[role=status]" })).toBeTruthy();
+});
+
+test("the old cars are not counted exactly while one car's age is unknown", () => {
+  state.answers["vehicleStock:rows"] = rows([facts("Old", 70)], { notRead: ["Young"] });
+  render(<VehiclesPage />);
+  press(/^60 days and more/);
+  expect(screen.getByText("1 car so far")).toBeTruthy();
+});
+
+test("a count of waiting requests that is not complete says at least", () => {
+  state.permissions = SALES;
+  state.answers["vehicleStock:counts"] = counts({ waitingCars: 3, waitingComplete: false });
+  const view = render(<VehiclesPage />);
+  expect(screen.getByText("At least 3 cars have a request waiting for the manager.")).toBeTruthy();
+  state.answers["vehicleStock:counts"] = counts({ waitingCars: 3 });
+  view.rerender(<VehiclesPage />);
+  expect(screen.getByText("3 cars have a request waiting for the manager.")).toBeTruthy();
+});
+
+test("yesterday's numbers are not shown as today's while today's are on their way", async () => {
+  state.answers["vehicleStock:rows"] = rows([facts("Old", 70)], { notRead: ["Young"] });
+  render(<VehiclesPage />);
+  state.answers["vehicleStock:counts"] = undefined;
+  state.answers["vehicleStock:rows"] = undefined;
+  // Another try on the same day keeps what is known.
+  press("Try again");
+  expect(text()).toContain("You have 2 cars");
+  expect(text()).toContain("Here for 70 days");
+  vi.setSystemTime(NOW + DAY);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(text()).not.toContain("You have 2 cars");
+  expect(text()).not.toContain("Here for 70 days");
+});
+
+const colourAndPrice = {
+  _id: "e1", _creationTime: NOW, type: "UPDATE", user: { name: "Samer" }, vehicle: car("Old", 70),
+  payload: { sellingPrice: 9_000, color: "Blue", purchasePrice: 6_500 },
+};
+
+test("requests that stop being readable while they are being answered are not called answered", () => {
+  state.answers["vehicleEdits:listPending"] = [colourAndPrice];
+  const view = render(<VehiclesPage />);
+  press("Review the requests");
+  state.answers["vehicleEdits:listPending"] = new Error("down");
+  view.rerender(<VehiclesPage />);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("Could not check if any request is waiting for you.")).toBeTruthy();
+  expect(dialog.queryByText("No request is waiting any more.")).toBeNull();
+  state.answers["vehicleEdits:listPending"] = undefined;
+  view.rerender(<VehiclesPage />);
+  expect(dialog.queryByText("No request is waiting any more.")).toBeNull();
+  state.answers["vehicleEdits:listPending"] = [];
+  view.rerender(<VehiclesPage />);
+  expect(dialog.getByText("No request is waiting any more.")).toBeTruthy();
+});
+
+test("an answer on its way still holds the buttons after the dialog was closed and opened again", async () => {
+  let arrive = () => {};
+  state.slow = new Promise<void>((resolve) => { arrive = resolve; });
+  state.answers["vehicleEdits:listPending"] = [colourAndPrice];
+  render(<VehiclesPage />);
+  press("Review the requests");
+  press(/^Approve:/);
+  press("Close", screen.getByRole("dialog"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  press("Review the requests");
+  expect((button(/^Approve:/) as HTMLButtonElement).disabled).toBe(true);
+  expect((button(/^Reject:/) as HTMLButtonElement).disabled).toBe(true);
+  arrive();
+  await waitFor(() => expect((button(/^Reject:/) as HTMLButtonElement).disabled).toBe(false));
+  expect(state.sent).toHaveLength(1);
+});
+
+test("a request for a new price also says what else it would change", () => {
+  state.answers["vehicleEdits:listPending"] = [colourAndPrice];
+  const view = render(<VehiclesPage />);
+  expect(text()).toContain("The price now is");
+  expect(text()).toContain("Would also change: colour, what it cost");
+  view.unmount();
+  state.permissions = OWNER.filter((one) => one !== "view:cost_price");
+  render(<VehiclesPage />);
+  expect(screen.getByText("Would also change: colour")).toBeTruthy();
+});
+
+test("a search survives a list that failed and was asked for again", () => {
+  const view = render(<VehiclesPage />);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Old" } });
+  const cars = state.answers["vehicles:list"];
+  state.answers["vehicles:list"] = new Error("down");
+  view.rerender(<VehiclesPage />);
+  expect(screen.queryByRole("searchbox")).toBeNull();
+  state.answers["vehicles:list"] = cars;
+  press("Try again");
+  expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("Old");
+  expect(row("Young")).toBeNull();
+});
+
+test("a link followed on the open page is obeyed, and one that asks for every car shows the sold ones too", () => {
+  state.answers["vehicles:list"] = [car("Young", 10), car("Old", 70, { status: "RESERVED" }), car("Gone", 90, { status: "SOLD" })];
+  state.answers["vehicleStock:counts"] = counts({ reserved: 1 });
+  const view = render(<VehiclesPage />);
+  const shown = () => ["Young", "Old", "Gone"].filter((id) => row(id));
+  expect(shown()).toEqual(["Young", "Old"]);
+  params = new URLSearchParams("status=RESERVED");
+  view.rerender(<VehiclesPage />);
+  expect(shown()).toEqual(["Old"]);
+  params = new URLSearchParams("status=AVAILABLE&minAge=5");
+  view.rerender(<VehiclesPage />);
+  expect(shown()).toEqual(["Young"]);
+  params = new URLSearchParams("status=ALL");
+  view.rerender(<VehiclesPage />);
+  expect(shown()).toEqual(["Young", "Old", "Gone"]);
+  params = new URLSearchParams();
+  view.rerender(<VehiclesPage />);
+  expect(shown()).toEqual(["Young", "Old"]);
+});
+
+test("an empty dealership still has its export and its saved choices", () => {
+  Object.assign(state.answers, { "vehicles:list": [], "vehicleStock:counts": counts({ inStock: 0, longInStock: 0 }), "vehicleStock:rows": rows([]) });
+  render(<VehiclesPage />);
+  press("More");
+  expect(button("Export")).toBeTruthy();
+  expect(button("Save this choice")).toBeTruthy();
+  expect(screen.queryByRole("searchbox")).toBeNull();
 });
 
 test("the same page speaks Arabic", () => {

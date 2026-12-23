@@ -6,6 +6,7 @@ import { NativeSelect } from "@/components/tasks/TaskFields";
 import { VehicleExportButton } from "@/components/vehicles/VehicleExportButton";
 import type { AgingFilter, VehicleStatusFilter } from "@/components/vehicles/vehicleListView";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 import { carsAsCsv, OLDEST_FIRST, SORTS, STATUS_CHOICES, type LotSort } from "./lotView";
 import { stateWord } from "./lotWords";
@@ -113,9 +114,11 @@ function MoreChoices({ q }: Readonly<{ q: LotQueue }>) {
             </button>
           ))}
         </div>
-        <button type="button" aria-pressed={q.picking} onClick={() => q.setPicking(!q.picking)} className={cn(pill, pressed)}>
-          {t("LotPickSome")}
-        </button>
+        {!q.nothingAtAll && (
+          <button type="button" aria-pressed={q.picking} onClick={() => q.setPicking(!q.picking)} className={cn(pill, pressed)}>
+            {t("LotPickSome")}
+          </button>
+        )}
         <button type="button" aria-haspopup="dialog" onClick={() => q.setDialog({ kind: "saveView" })} className={pill}>
           {t("LotSaveView")}
         </button>
@@ -146,27 +149,30 @@ export function LotTools({ q }: Readonly<{ q: LotQueue }>) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2.5">
-        <input
-          type="search"
-          aria-label={t("LotSearch")}
-          placeholder={t("LotSearch")}
-          value={filters.search}
-          onChange={(event) => q.change({ search: event.target.value })}
-          className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
-        />
+        {/* With no cars there is nothing to search, but saved choices and the export stay in reach. */}
+        {!q.nothingAtAll && (
+          <input
+            type="search"
+            aria-label={t("LotSearch")}
+            placeholder={t("LotSearch")}
+            value={filters.search}
+            onChange={(event) => q.change({ search: event.target.value })}
+            className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
+          />
+        )}
         <button type="button" aria-expanded={more} aria-controls="lot-more" onClick={() => setMore(!more)} className={cn(outlineButton, "gap-2 px-3.5 @min-[640px]:px-4")}>
           <SlidersHorizontal aria-hidden className="size-4" />
           <span className="@max-[640px]:sr-only">{t("LotMore")}</span> {chosen > 0 && <span className="font-medium">{chosen}</span>}
         </button>
-        <StatusChips q={q} />
+        {!q.nothingAtAll && <StatusChips q={q} />}
       </div>
       <div id="lot-more" hidden={!more}>
         {more && <MoreChoices q={q} />}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
-        {(q.narrowed || q.finding) && (
+        {(q.narrowed || !q.listed) && (
           <p role="status" className={cn("text-muted-foreground", q.narrowed ? q.shown.length === 0 && "font-bold text-foreground" : "sr-only")}>
-            {q.finding ? t("LoadingInventory") : q.allRead || q.allHere ? found : interpolate(t("LotFoundSoFar"), { cars: found })}
+            {!q.listed ? t("LoadingInventory") : q.complete ? found : interpolate(t("LotFoundSoFar"), { cars: found })}
           </p>
         )}
         {filters.minAgeDays !== null && (
@@ -187,7 +193,7 @@ export function LotTools({ q }: Readonly<{ q: LotQueue }>) {
   );
 }
 
-const CSV_HEADERS = ["VIN", "Year", "Make", "Model", "Trim", "Status", "VehicleCsvPriceJod", "VehicleCsvInventoryAgeDays"] as const;
+const CSV_HEADERS = ["VIN", "Year", "Make", "Model", "Trim", "Status", "VehicleCsvPrice", "VehicleCsvInventoryAgeDays"] as const;
 
 /** What can be done with several cars at once. It stays in view while they are being chosen. */
 export function PickedCars({ q }: Readonly<{ q: LotQueue }>) {
@@ -198,7 +204,8 @@ export function PickedCars({ q }: Readonly<{ q: LotQueue }>) {
   const all = q.shown.length > 0 && picked.length === q.shown.length;
 
   function download() {
-    const text = carsAsCsv(picked, CSV_HEADERS.map((key) => t(key)), (status) => stateWord(said, status), said.now);
+    const headers = CSV_HEADERS.map((key) => interpolate(t(key), { currency: moneyDisplayLabel(said.currency, said.locale) }));
+    const text = carsAsCsv(picked, headers, (status) => stateWord(said, status), said.now);
     // The mark at the start tells Excel the file is UTF-8, so Arabic stays readable.
     const url = URL.createObjectURL(new Blob([`\ufeff${text}`], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
@@ -213,7 +220,8 @@ export function PickedCars({ q }: Readonly<{ q: LotQueue }>) {
       <p role="status" className="px-1 font-bold">
         {picked.length > 0 ? counted(said, "LotCars", picked.length) : t("LotPickHint")}
       </p>
-      <button type="button" onClick={() => q.mark(all ? [] : q.shown.map(({ _id }) => _id))} className={pill}>
+      {/* Rows still on their way cannot be chosen: nobody has seen them yet. */}
+      <button type="button" disabled={!q.listed} onClick={() => q.mark(all ? [] : q.shown.map(({ _id }) => _id))} className={cn(pill, "disabled:opacity-60")}>
         {t(all ? "LotPickNone" : "LotPickAll")}
       </button>
       {picked.length > 0 && (

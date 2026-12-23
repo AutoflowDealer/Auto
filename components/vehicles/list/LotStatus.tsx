@@ -128,8 +128,7 @@ export function LotStatus({ q, requestsWait, addCars }: Readonly<{
   const counts = q.counts.data;
   const { inStock, longInStock, waitingCars } = counts;
   const mayChange = access.edit || access.askEdit;
-  const nothingAtAll = q.allRead && q.cars.length === 0;
-  const { sentence, turn, calm, unsure } = lotHeadline(said, counts, { nothingAtAll, requestsWait, mayChange });
+  const { sentence, turn, calm, unsure } = lotHeadline(said, counts, { nothingAtAll: q.nothingAtAll, requestsWait, mayChange });
   if (inStock === 0 && counts.complete) {
     const how = access.create ? (access.cost ? "LotEmptyHow" : "LotEmptyOne") : "LotEmptyWait";
     return (
@@ -179,7 +178,9 @@ export function LotStatus({ q, requestsWait, addCars }: Readonly<{
       )}
       {!access.edit && waitingCars > 0 && (
         <p className="mb-5 text-muted-foreground">
-          {counted(said, "LotOthersWait", waitingCars, { cars: counted(said, "LotCars", waitingCars) })}
+          {counted(said, counts.waitingComplete ? "LotOthersWait" : "LotOthersWaitSome", waitingCars, {
+            cars: counted(said, "LotCars", waitingCars),
+          })}
         </p>
       )}
       {counts.complete && (

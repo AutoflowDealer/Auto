@@ -115,8 +115,14 @@ export function lotList(cars: readonly LotCar[], filters: LotFilters, seen: Seen
   return cars.filter((car) => matches(car, filters, seen)).sort(orders[filters.sort]);
 }
 
-/** Choices the count of cars here answers on its own: every match is in once every car here is. */
-const HERE_ONLY = new Set<VehicleStatusFilter>(["UNSOLD", "LONG", "AVAILABLE", "RESERVED", "IN_INSPECTION", "IN_REPAIR"]);
+/** Choices that hold only cars here: every match is in once every car here is. */
+const HERE_ONLY = new Set<VehicleStatusFilter>(["LONG", "AVAILABLE", "RESERVED", "IN_INSPECTION", "IN_REPAIR"]);
+/** The list also stops at every car here for UNSOLD, though a car on order may still be further back. */
+const STOPS_AT_HERE = new Set<VehicleStatusFilter>([...HERE_ONLY, "UNSOLD"]);
+
+/** Whether every car a status can hold is loaded, so that counting the loaded ones is exact. */
+export const holdsEvery = (status: VehicleStatusFilter, { allRead, allHere }: Readonly<{ allRead: boolean; allHere: boolean }>) =>
+  allRead || (allHere && HERE_ONLY.has(status));
 
 /**
  * Whether more pages must be read before the list can be believed. Cars arrive newest first, so the oldest,
@@ -132,7 +138,7 @@ export function needsMore({ filters, allHere, counted, linked }: Readonly<{
   /** A link names one car: looking for it is another reader's work. */
   linked: boolean;
 }>): boolean {
-  if (filters.status === "ALL" ? !linked : !HERE_ONLY.has(filters.status)) return true;
+  if (filters.status === "ALL" ? !linked : !STOPS_AT_HERE.has(filters.status)) return true;
   if (allHere) return false;
   const narrowed =
     filters.search.trim() !== "" ||

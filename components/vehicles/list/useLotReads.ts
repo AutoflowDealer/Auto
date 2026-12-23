@@ -50,34 +50,36 @@ function dayNumber(timeZone: string, now: number): number {
   return year * 10_000 + month * 100 + day;
 }
 
-/** The number the day's reads carry. The server ignores it, so another number is simply another try. */
-export function useRefreshKey({ timeZone, now }: LotSaid) {
+/** The day the reads are for, and the number they carry. The server ignores it, so another number is simply another try. */
+export function useReadTurn({ timeZone, now }: LotSaid) {
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
-  return { refreshKey: dayNumber(timeZone, now) * 100 + (attempt % 100), retry };
+  const day = dayNumber(timeZone, now);
+  return { day, refreshKey: day * 100 + (attempt % 100), retry };
 }
+type ReadTurn = ReturnType<typeof useReadTurn>;
 
-/** The server's count over the whole lot. The last one stays in view while a new day's is on its way. */
-export function useLotCounts(orgId: OrgId, refreshKey: number, retry: () => void): Read<LotCounts> {
+/** The server's count over the whole lot. It stays in view during another try, but never passes for a new day's count. */
+export function useLotCounts(orgId: OrgId, { day, refreshKey, retry }: ReadTurn): Read<LotCounts> {
   const queries = useMemo(
     (): RequestForQueries => ({ counts: { query: api.vehicleStock.counts, args: { orgId, refreshKey } } }),
     [orgId, refreshKey],
   );
   const answer: LotCounts | Error | undefined = useQueries(queries).counts;
   const failure = answer instanceof Error ? answer.message : null;
-  const [held, setHeld] = useState<LotCounts | null>(null);
-  if (answer && !(answer instanceof Error) && answer !== held) setHeld(answer);
+  const [held, setHeld] = useState<{ day: number; data: LotCounts } | null>(null);
+  if (answer && !(answer instanceof Error) && (answer !== held?.data || day !== held.day)) setHeld({ day, data: answer });
   useEffect(() => {
     if (failure !== null) reportWidgetError("vehicle-counts", new Error(failure));
   }, [failure]);
   if (failure !== null) return { state: "failed", retry };
-  const data = answer instanceof Error ? null : (answer ?? held);
+  const data = answer instanceof Error ? null : (answer ?? (held?.day === day ? held.data : null));
   return data ? { state: "ready", data } : { state: "loading" };
 }
 
 type StockAnswer = FunctionReturnType<typeof api.vehicleStock.rows>;
 type Lot = ReturnType<typeof useStockFacts>[number];
-type Held = Readonly<{ seen: readonly unknown[]; facts: ReadonlyMap<string, Fact>; waitingUnsure: boolean }>;
+type Held = Readonly<{ day: number; seen: readonly unknown[]; facts: ReadonlyMap<string, Fact>; waitingUnsure: boolean }>;
 
 const LOADING: Fact = { state: "loading" };
 const UNKNOWN: Fact = { state: "unknown" };
@@ -105,18 +107,21 @@ export function mergeFacts(before: ReadonlyMap<string, Fact>, lots: readonly Lot
 }
 
 /** Days here, last price and waiting requests of the loaded cars. Sold and archived cars need none of it. */
-export function useLotFacts(orgId: OrgId, cars: readonly LotCar[], refreshKey: number) {
+export function useLotFacts(orgId: OrgId, cars: readonly LotCar[], { day, refreshKey }: ReadTurn) {
   const ids = useMemo(() => cars.filter((car) => !isOver(car)).map(({ _id }) => _id), [cars]);
   const lots = useStockFacts(orgId, ids, refreshKey);
-  const [held, setHeld] = useState<Held>({ seen: [], facts: new Map(), waitingUnsure: false });
+  const [held, setHeld] = useState<Held>({ day, seen: [], facts: new Map(), waitingUnsure: false });
   // Set while rendering, as React documents for what follows from an earlier render: rows never blink empty.
   const seen = lots.flatMap((lot) => [lot.asked, markOf(lot)]);
-  if (seen.length !== held.seen.length || seen.some((one, index) => one !== held.seen[index])) {
+  if (day !== held.day || seen.length !== held.seen.length || seen.some((one, index) => one !== held.seen[index])) {
     const answers = lots.map(({ answer }) => answer).filter((answer) => answer !== undefined && !(answer instanceof Error));
+    // Days here are counted by the day, so yesterday's are not carried into today.
+    const sameDay = day === held.day;
     setHeld({
+      day,
       seen,
-      facts: mergeFacts(held.facts, lots),
-      waitingUnsure: answers.length > 0 ? answers.some((answer) => !(answer as StockAnswer).waitingComplete) : held.waitingUnsure,
+      facts: mergeFacts(sameDay ? held.facts : new Map(), lots),
+      waitingUnsure: answers.length > 0 ? answers.some((answer) => !(answer as StockAnswer).waitingComplete) : sameDay && held.waitingUnsure,
     });
   }
   const failure = lots.map(({ answer }) => answer).find((answer): answer is Error => answer instanceof Error)?.message ?? null;

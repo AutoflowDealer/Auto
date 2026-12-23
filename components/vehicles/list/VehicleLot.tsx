@@ -17,6 +17,7 @@ import { LotCard, LotRow } from "./LotRow";
 import { LIST_ID, LotStatus } from "./LotStatus";
 import { LotTools, PickedCars } from "./LotTools";
 import { isHere } from "./lotView";
+import { useLotChoice, type LotChoice } from "./useLotChoice";
 import { useLotQueue, type LotQueue } from "./useLotQueue";
 import { useNow, type LotAccess, type LotPage } from "./useLotReads";
 
@@ -62,10 +63,10 @@ function Doubts({ q }: Readonly<{ q: LotQueue }>) {
 function CarList({ q }: Readonly<{ q: LotQueue }>) {
   const { t } = q.page.said;
   // Cars come newest first and the oldest go on top, so rows wait until none can push them down.
-  if (q.finding || q.status === "LoadingFirstPage") return <RowBones />;
+  if (!q.listed) return <RowBones />;
   if (q.shown.length === 0)
     // Older pages may still hold a match, so "none" is said only when they were read. A search says it over the list.
-    return !q.narrowed && (q.allRead || q.allHere) ? <p className="py-6 font-bold">{t("NoVehiclesFound")}</p> : null;
+    return !q.narrowed && q.complete ? <p className="py-6 font-bold">{t("NoVehiclesFound")}</p> : null;
   return q.view === "cards" ? (
     <ul className="mt-4 grid gap-4 @min-[560px]:grid-cols-2 @min-[900px]:grid-cols-3">
       {q.shown.map((car) => (
@@ -81,10 +82,9 @@ function CarList({ q }: Readonly<{ q: LotQueue }>) {
   );
 }
 
-function Lot({ page }: Readonly<{ page: LotPage }>) {
-  const q = useLotQueue(page);
+function Lot({ page, choice }: Readonly<{ page: LotPage; choice: LotChoice }>) {
+  const q = useLotQueue(page, choice);
   const { t } = page.said;
-  const nothingAtAll = q.allRead && q.cars.length === 0;
   const counts = q.counts.state === "ready" ? q.counts.data : null;
   // One main button on the page: adding a car has it only while nothing else asks for this person.
   const requestsWait = q.requests?.state === "failed" || waitingRequests(page, q.requests).length > 0;
@@ -95,25 +95,23 @@ function Lot({ page }: Readonly<{ page: LotPage }>) {
       <PageHead title={t("LotTitle")} note={t("LotNote")} action={!emptyHere && <AddCars q={q} main={calm} />} />
       <LotRequests q={q} />
       <LotStatus q={q} requestsWait={requestsWait} addCars={<AddCars q={q} main={!requestsWait} />} />
-      {!nothingAtAll && (
-        <section aria-labelledby={LIST_ID}>
-          <h2 id={LIST_ID} tabIndex={-1} className="sr-only">
-            {t("LotList")}
-          </h2>
-          <LotTools q={q} />
-          <CarList q={q} />
-          <Doubts q={q} />
-          <PickedCars q={q} />
-          {!q.finding && !q.allRead && q.status !== "LoadingFirstPage" && (
-            <>
-              <p className="mt-4 text-muted-foreground">{t(q.allHere ? "LotRestMissing" : "LotOlderMissing")}</p>
-              <button type="button" disabled={q.status !== "CanLoadMore"} onClick={q.loadMore} className={cn(outlineButton, "mt-2 w-full disabled:opacity-60")}>
-                {t("WorkMore")}
-              </button>
-            </>
-          )}
-        </section>
-      )}
+      <section aria-labelledby={LIST_ID}>
+        <h2 id={LIST_ID} tabIndex={-1} className="sr-only">
+          {t("LotList")}
+        </h2>
+        <LotTools q={q} />
+        {!q.nothingAtAll && <CarList q={q} />}
+        <Doubts q={q} />
+        <PickedCars q={q} />
+        {q.listed && !q.allRead && (
+          <>
+            <p className="mt-4 text-muted-foreground">{t(q.allHere ? "LotRestMissing" : "LotOlderMissing")}</p>
+            <button type="button" disabled={q.status !== "CanLoadMore"} onClick={q.loadMore} className={cn(outlineButton, "mt-2 w-full disabled:opacity-60")}>
+              {t("WorkMore")}
+            </button>
+          </>
+        )}
+      </section>
       <LotDialogs q={q} />
     </PageFrame>
   );
@@ -144,15 +142,26 @@ function LotBoundary({ children }: Readonly<{ children: ReactNode }>) {
   );
 }
 
+/** One dealership's cars. What this person chose to see is kept here, above the part that starts over. */
+function LotOfOrg({ page }: Readonly<{ page: LotPage }>) {
+  const choice = useLotChoice(page.orgId, page.said.t);
+  return (
+    <LotBoundary>
+      <Lot page={page} choice={choice} />
+    </LotBoundary>
+  );
+}
+
 /** Every car of the dealership: which have been here too long, what waits for an answer, and the list itself. */
 export function VehicleLot() {
   const { activeOrgId } = useOrg();
   const { membership, hasPermission } = usePermissions();
   const { t, locale } = useLanguage();
-  // Null for someone who may not see the settings: the server's own defaults then apply.
+  // Null for someone who may not see the settings: the server's own defaults then apply. Undefined is not an answer
+  // yet, and an amount in a guessed currency would be wrong.
   const settings = useOrgSettings();
   const now = useNow();
-  if (!activeOrgId || !membership) return <LotBones />;
+  if (!activeOrgId || !membership || settings === undefined) return <LotBones />;
   const access: LotAccess = {
     create: hasPermission(P.CREATE_VEHICLES),
     askCreate: hasPermission(P.CREATE_VEHICLES_REQUEST),
@@ -166,9 +175,5 @@ export function VehicleLot() {
     access,
     said: { t, locale, now, timeZone: resolveOrgTimeZone(settings?.timezone), currency: settings?.currency || "JOD" },
   };
-  return (
-    <LotBoundary key={activeOrgId}>
-      <Lot page={page} />
-    </LotBoundary>
-  );
+  return <LotOfOrg key={activeOrgId} page={page} />;
 }
