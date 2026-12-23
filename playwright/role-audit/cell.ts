@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { mainNavigation, settingsEntry, settingsNavigation } from "../../lib/navigation";
+import { mainNavigation, settingsNavigation } from "../../lib/navigation";
 import { authenticatedConvexClient } from "../utils";
 import { openHuntPage, readHuntAttestation, type Attestation } from "./runtime";
 import { dismissAuditNavigation, requireReadyScreen } from "./readiness";
@@ -13,7 +13,6 @@ import { SCREEN_AUDIT_ROUTES as routes, ROLE_ROUTE_GUARDS as routePermissions, R
 import { servedDeployments } from "../scenarios/formExplorer/attestedPreview";
 
 export const navigation = [...mainNavigation, ...settingsNavigation];
-export { settingsEntry };
 export const locales = ["en", "ar"] as const;
 export const viewports = [
   { name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 375, height: 812 },

@@ -122,7 +122,7 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
   }, 120_000);
 
   test.each([
-    ["PR static browser gate", visualConfig,["audit-navigation-dismissal.spec.ts", "bill-of-sale-capture.spec.ts"]],
+    ["PR static browser gate", visualConfig, ["audit-navigation-dismissal.spec.ts", "bill-of-sale-capture.spec.ts"]],
     ["role audit", roleConfig, "audit-navigation-dismissal.spec.ts"],
   ] as const)("anonymous controls retain their exact scope in the %s", (_name, config, testMatch) => {
     const project = config.projects?.find(item => item.name === "audit-controls");

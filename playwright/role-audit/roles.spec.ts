@@ -9,7 +9,8 @@ import { USER_AUTH_FILE, authenticatedConvexClient, testDataSuffix } from "../ut
 import { newContainedContext } from "../containedContext";
 import { probe, TENANT_REFUSAL } from "../../scripts/intelligence/browserSwarmBoundaryOracle";
 import { SCREEN_AUDIT_ROUTES as routes } from "../fixtures/screenAuditRoutes";
-import { attachPublicEvidence, checkAuditCell, locales, navigation, readAuditAttestation, settingsEntry, viewports } from "./cell";
+import { settingsEntry } from "../../lib/navigation";
+import { attachPublicEvidence, checkAuditCell, locales, navigation, readAuditAttestation, viewports } from "./cell";
 
 let attestation: Attestation;
 
