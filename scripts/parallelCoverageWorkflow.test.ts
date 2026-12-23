@@ -3,10 +3,13 @@
  * parallel coverage slices. These assertions pin the parts that make it fail
  * closed; losing any one of them lets a partial census report green.
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { SLICE_COUNT } from "./ci/queueTestsRun.mjs";
 
 type Step = {
   name?: string;
@@ -59,7 +62,7 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
 
   test("the aggregator's first step also refuses an invalid plan mode, exactly like the slice's", () => {
     expect(aggregator.steps[0].env?.PLAN_RESULT).toBe("${{ needs.unit-plan.result }}");
-    expect(aggregator.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\) ;;\s+\*\) echo[^\n]*exit 1 ;;/);
+    expect(aggregator.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\|queue-reuse\) ;;\s+\*\) echo[^\n]*exit 1 ;;/);
     expect(slices.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\) ;;\s+\*\) echo[^\n]*exit 1 ;;/);
   });
 
@@ -124,7 +127,7 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
     expect(JSON.stringify(merge.env)).not.toContain("LOCAL_IDENTITY");
     expect(download.with?.["run-id"]).toBeUndefined();
     expect(download.with?.["github-token"]).toBeUndefined();
-    expect(download.if).toBe("env.PLAN_MODE != 'docs-only'");
+    expect(download.if).toBe("env.PLAN_MODE == 'full'");
     // Both sides name the same directory; the raw blobs are never uploaded.
     expect(sliceEnv?.AUTOFLOW_COVERAGE_MAP_DIR).toBe("coverage-maps");
     expect(merge.env?.AUTOFLOW_COVERAGE_MAP_DIR).toBe("coverage-maps");
@@ -176,7 +179,7 @@ describe("shorter PR checks (SCRUM-1025)", () => {
   });
   test("a slice runs even when the plan failed and its first step fails it", () => {
     expect(slices.needs).toBe("unit-plan");
-    expect(slices.if).toBe("always()");
+    expect(slices.if).toContain("always() && ");
     const first = slices.steps[0];
     expect(first.name).toBe("Require a successful plan");
     expect(first.if).toBeUndefined();
@@ -185,22 +188,26 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(first.run).toMatch(/full\|docs-only\) ;;[\s\S]*exit 1/);
   });
 
-  test("only STEPS are skipped for docs-only: no job-level skip, no path filter", () => {
+  test("only STEPS are skipped for docs-only: no path filter, and only a queue re-use on main skips the slice job", () => {
     const triggers = (parseYaml(fs.readFileSync(path.resolve(__dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as { on: Record<string, Record<string, unknown> | null> }).on;
     for (const event of ["push", "pull_request"]) {
       expect(Object.keys(triggers[event] ?? {}), event).not.toEqual(expect.arrayContaining(["paths"]));
       expect(Object.keys(triggers[event] ?? {}), event).not.toEqual(expect.arrayContaining(["paths-ignore"]));
     }
+    expect(aggregator.if).toBe("always()");
+    // A failed plan has an empty mode, so its slices still run and fail.
+    expect(slices.if).toBe("always() && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.unit-plan.outputs.mode == 'queue-reuse')");
     for (const job of [slices, aggregator]) {
-      expect(job.if).toBe("always()");
       expect(job.env?.PLAN_MODE).toBe("${{ needs.unit-plan.outputs.mode }}");
     }
     const run = step(slices, "Run unit + integration tests with coverage");
     expect(run.if).toBe(docsOnlyGuard);
     expect(step(slices, "Upload coverage maps").if).toBe(docsOnlyGuard);
-    expect(step(aggregator, "Merge coverage from every slice").if).toBe(docsOnlyGuard);
-    expect(step(aggregator, "Mobile coverage for Sonar").if).toBe(docsOnlyGuard);
-    expect(step(aggregator, "Shared coverage for Sonar").if).toBe(docsOnlyGuard);
+    // The aggregator installs, merges and measures only for the full suite.
+    for (const name of ["Download coverage maps", "Merge coverage from every slice", "Mobile coverage for Sonar", "Shared coverage for Sonar", "Install dependencies", "Use Node.js"]) {
+      expect(step(aggregator, name).if, name).toBe("env.PLAN_MODE == 'full'");
+    }
+    expect(aggregator.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup@")).map((s) => s.if)).toEqual(["env.PLAN_MODE == 'full'"]);
   });
 
   test("there is no impacted mode, no selection input and no schedule or manual trigger in Tests", () => {
@@ -217,27 +224,30 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(select.if).toBeUndefined();
     expect(plan.steps.some((candidate) => /pnpm/.test(`${candidate.run ?? ""}${candidate.uses ?? ""}`))).toBe(false);
   });
-  test("docs-only re-uses the base commit's coverage and re-stamps it for this merge", () => {
-    const reuse = step(aggregator, "Re-use the base commit's coverage report (docs-only)");
-    expect(reuse.if).toBe("env.PLAN_MODE == 'docs-only'");
+  const reused = "env.PLAN_MODE == 'docs-only' || env.PLAN_MODE == 'queue-reuse'";
+  const DOWNLOAD = "Re-use another run's coverage report (docs-only, queue-reuse)";
+  const STAMP = "Re-stamp the re-used coverage for this run (docs-only, queue-reuse)";
+
+  test("docs-only and queue-reuse re-use another run's coverage and re-stamp it for this run", () => {
+    const reuse = step(aggregator, DOWNLOAD);
+    expect(reuse.if).toBe(reused);
     expect(reuse.with?.name).toBe("coverage-report");
     expect(reuse.with?.["run-id"]).toBe("${{ needs.unit-plan.outputs.base_run_id }}");
     expect(aggregator.permissions?.actions).toBe("read");
-    const stamp = step(aggregator, "Re-stamp the re-used coverage for this merge (docs-only)");
-    expect(stamp.run).toContain("scripts/ci/restampReusedCoverage.mjs");
-    expect(step(aggregator, "Record the tested merge for trusted Sonar").if).toContain(docsOnlyGuard);
+    const stamp = step(aggregator, STAMP);
+    expect(stamp.run).toContain('scripts/ci/restampReusedCoverage.mjs coverage "$BASE_SHA" "$BASE_RUN_ID" "$PLAN_MODE"');
+    expect(step(aggregator, "Record the tested merge for trusted Sonar").if).toContain("env.PLAN_MODE == 'full'");
     expect(step(aggregator, "Upload coverage report").if).toContain("steps.slices.outcome == 'success'");
   });
 
-  test("docs-only: the re-stamp runs on the pinned Node, and only a successful re-stamp is uploaded", () => {
-    const node = step(aggregator, "Use Node.js (docs-only, no package cache)");
-    expect(node.if).toBe("env.PLAN_MODE == 'docs-only'");
+  test("the re-stamp runs on the pinned Node, and only a successful re-stamp is uploaded", () => {
+    const node = step(aggregator, "Use Node.js (re-used coverage, no package cache)");
+    expect(node.if).toBe(reused);
     expect(node.with?.["node-version"]).toBe("22.21.1");
     expect(node.with?.cache).toBeUndefined();
-    const stamp = step(aggregator, "Re-stamp the re-used coverage for this merge (docs-only)");
-    expect(stamp.id).toBe("restamp");
+    expect(step(aggregator, STAMP).id).toBe("restamp");
     const upload = step(aggregator, "Upload coverage report");
-    expect(upload.if).toBe("always() && steps.slices.outcome == 'success' && (env.PLAN_MODE != 'docs-only' || steps.restamp.outcome == 'success')");
+    expect(upload.if).toBe("always() && steps.slices.outcome == 'success' && (env.PLAN_MODE == 'full' || steps.restamp.outcome == 'success')");
   });
 
   test("the banner never says Full suite for a failed plan or an unknown mode", () => {
@@ -262,6 +272,7 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(banner.if).toBe("always()");
     expect(banner.run ?? "").toContain("GITHUB_STEP_SUMMARY");
     expect(banner.run ?? "").toContain("no unit test ran");
+    expect(banner.run ?? "").toMatch(/queue-reuse\)\s+echo "[^\n]*no unit test ran in this run[^\n]*merge-queue run \$\{BASE_RUN_ID\}[^\n]*\$\{RUNS_URL\}\/\$\{BASE_RUN_ID\}/);
   });
 
   test("every required check name other than the slices is unchanged and still a job of this workflow", () => {
@@ -270,4 +281,48 @@ describe("shorter PR checks (SCRUM-1025)", () => {
       expect(workflow.jobs[job].name, job).toBeUndefined();
     }
   });
+});
+
+describe("a push to main re-uses the merge queue's result (ADR 2026-12-23)", () => {
+  test("the queue lookup and the matrix agree on the slice count", () => {
+    expect(SLICE_COUNT).toBe(slices.strategy?.matrix?.slice?.length);
+  });
+
+  // The aggregator's first step, extracted from test.yml and executed under bash once per row.
+  const events = ["push", "pull_request", "merge_group"];
+  const refs = ["refs/heads/main", "refs/heads/feature"];
+  const modes = ["full", "docs-only", "queue-reuse", "", "affected"];
+  const plans = ["success", "failure"];
+  const sliceResults = ["success", "failure", "cancelled", "skipped"];
+  const rows = events.flatMap((event) =>
+    refs.flatMap((ref) =>
+      modes.flatMap((mode) => plans.flatMap((plan) => sliceResults.map((slice) => [event, ref, mode, plan, slice]))),
+    ),
+  );
+
+  test("it accepts skipped slices only for a queue re-use on a push to main, and success otherwise", () => {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "aggregator-step-"));
+    try {
+      fs.writeFileSync(path.join(work, "step.sh"), aggregator.steps[0].run as string);
+      const script = rows
+        .map(([event, ref, mode, plan, slice]) =>
+          `( export GITHUB_EVENT_NAME='${event}' GITHUB_REF='${ref}' PLAN_MODE='${mode}' PLAN_RESULT='${plan}' SLICES_RESULT='${slice}'; bash -e step.sh ) >/dev/null 2>&1; echo $?`,
+        )
+        .join("\n");
+      fs.writeFileSync(path.join(work, "table.sh"), script);
+      const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
+      const result = spawnSync(bash, ["table.sh"], { cwd: work, encoding: "utf8" });
+      const statuses = result.stdout.trim().split("\n");
+      expect(statuses).toHaveLength(rows.length);
+      const accepted = rows.filter((_row, index) => statuses[index] === "0");
+      const expected = rows.filter(([event, ref, mode, plan, slice]) => {
+        if (plan !== "success") return false;
+        if (mode === "queue-reuse") return slice === "skipped" && event === "push" && ref === "refs/heads/main";
+        return (mode === "full" || mode === "docs-only") && slice === "success";
+      });
+      expect(accepted).toEqual(expected);
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

@@ -136,7 +136,7 @@ describe("shadow code can never change a required plan", () => {
     roots.push(dir);
     fs.mkdirSync(path.join(dir, "scripts", "ci"), { recursive: true });
     fs.copyFileSync(path.join(SCRIPTS, "trustedGit.mjs"), path.join(dir, "scripts", "trustedGit.mjs"));
-    for (const name of ["selectUnitTests.mjs", "unitTestSelection.mjs", "affectedPlan.mjs", "affectedSelection.mjs", "affectedGraph.mjs", "affectedShadowChild.mjs"]) {
+    for (const name of ["selectUnitTests.mjs", "queueTestsRun.mjs", "unitTestSelection.mjs", "affectedPlan.mjs", "affectedSelection.mjs", "affectedGraph.mjs", "affectedShadowChild.mjs"]) {
       fs.copyFileSync(path.join(SCRIPTS, "ci", name), path.join(dir, "scripts", "ci", name));
     }
     const graphFile = path.join(dir, "scripts", "ci", "affectedGraph.mjs");
@@ -171,12 +171,13 @@ describe("shadow code can never change a required plan", () => {
     expect(broken.affectedFile).toBeNull();
   });
 
-  // The parent awaits no shadow module: it has no dynamic import at all, and its only repo imports are the two origin/main already had.
-  test("the parent selectUnitTests.mjs has no dynamic import and statically imports only built-ins, trustedGit and unitTestSelection", () => {
+  // The parent awaits no shadow module: it has no dynamic import at all, and its only repo imports are required-plan modules.
+  test("the parent selectUnitTests.mjs has no dynamic import and statically imports only built-ins, trustedGit, queueTestsRun and unitTestSelection", () => {
     const source = fs.readFileSync(path.join(path.resolve(__dirname), "selectUnitTests.mjs"), "utf8");
     expect(source.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/\bimport\s*\(/);
     const specifiers = [...source.matchAll(/^import [^;]*? from "([^"]+)";/gm)].map((m) => m[1]);
-    expect(specifiers.filter((s) => !s.startsWith("node:")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(["../trustedGit.mjs", "./unitTestSelection.mjs"]);
+    expect(specifiers.filter((s) => !s.startsWith("node:")).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))).toEqual(["../trustedGit.mjs", "./queueTestsRun.mjs", "./unitTestSelection.mjs"]);
+    expect(fs.readFileSync(path.join(path.resolve(__dirname), "queueTestsRun.mjs"), "utf8")).not.toMatch(/^import [^;]*? from "(?!node:)/m);
     const selection = fs.readFileSync(path.join(path.resolve(__dirname), "unitTestSelection.mjs"), "utf8");
     expect(selection).not.toMatch(/^import /m);
   });
