@@ -530,6 +530,7 @@ import type * as utils_importLimits from "../utils/importLimits.js";
 import type * as utils_instagramApi from "../utils/instagramApi.js";
 import type * as utils_journalReportEligibility from "../utils/journalReportEligibility.js";
 import type * as utils_leadActivity from "../utils/leadActivity.js";
+import type * as utils_leadAgentVocabulary from "../utils/leadAgentVocabulary.js";
 import type * as utils_leadAssignment from "../utils/leadAssignment.js";
 import type * as utils_leadStageHelpers from "../utils/leadStageHelpers.js";
 import type * as utils_ledgerCalendar from "../utils/ledgerCalendar.js";
@@ -716,6 +717,7 @@ import type * as utils_socialOwnNumberBootstrap from "../utils/socialOwnNumberBo
 import type * as utils_socialOwnNumberContacts from "../utils/socialOwnNumberContacts.js";
 import type * as utils_socialOwnNumberWrites from "../utils/socialOwnNumberWrites.js";
 import type * as utils_socialOwnNumbers from "../utils/socialOwnNumbers.js";
+import type * as utils_socialPostVehicle from "../utils/socialPostVehicle.js";
 import type * as utils_storageValidation from "../utils/storageValidation.js";
 import type * as utils_subledgerAllocations from "../utils/subledgerAllocations.js";
 import type * as utils_subscriptionFeatures from "../utils/subscriptionFeatures.js";
@@ -1317,6 +1319,7 @@ declare const fullApi: ApiFromModules<{
   "utils/instagramApi": typeof utils_instagramApi;
   "utils/journalReportEligibility": typeof utils_journalReportEligibility;
   "utils/leadActivity": typeof utils_leadActivity;
+  "utils/leadAgentVocabulary": typeof utils_leadAgentVocabulary;
   "utils/leadAssignment": typeof utils_leadAssignment;
   "utils/leadStageHelpers": typeof utils_leadStageHelpers;
   "utils/ledgerCalendar": typeof utils_ledgerCalendar;
@@ -1503,6 +1506,7 @@ declare const fullApi: ApiFromModules<{
   "utils/socialOwnNumberContacts": typeof utils_socialOwnNumberContacts;
   "utils/socialOwnNumberWrites": typeof utils_socialOwnNumberWrites;
   "utils/socialOwnNumbers": typeof utils_socialOwnNumbers;
+  "utils/socialPostVehicle": typeof utils_socialPostVehicle;
   "utils/storageValidation": typeof utils_storageValidation;
   "utils/subledgerAllocations": typeof utils_subledgerAllocations;
   "utils/subscriptionFeatures": typeof utils_subscriptionFeatures;
