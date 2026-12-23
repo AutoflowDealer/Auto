@@ -1,320 +1,213 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useForm, Controller } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
+import { useState, type ReactNode } from "react";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useOrg } from "@/components/providers/OrgProvider";
+import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { toast } from "@/components/ui/sonner";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { ActionDialog } from "@/components/ui/ActionDialog";
-import { CalendarPlus, Pencil } from "lucide-react";
-import {
-  taskSchema,
-  type TaskFormValues,
-  type TaskDialogProps,
-} from "./task.schema";
-import { DueField, TaskChoice, TaskLookup } from "./TaskFields";
-import { getCodedErrorMessage } from "@/lib/errors";
+import { ChoiceField, FindField, NoteField, SelectField, TextField, WhenFields } from "./TaskFields";
+import { WorkDialog } from "./WorkDialog";
+import { instantOf, nextHour, type Task } from "./taskDays";
+import { taskSchema } from "./task.schema";
+import type { NewTask, TaskAccess, TaskEdit } from "./useTaskQueue";
 
-export function TaskDialog({ open, onOpenChange, task }: TaskDialogProps) {
-  const { activeOrgId } = useOrg();
+type OrgId = Id<"organizations">;
+type Person = { id: Id<"users">; name: string };
+type Linked<T extends "customers" | "vehicles"> = { id: Id<T>; name: string } | null;
+
+/** The rest of the team, for someone who may see it. The form works without it. */
+function OtherPeople({ orgId, known, children }: {
+  orgId: OrgId;
+  known: readonly Person[];
+  children: (people: readonly Person[]) => ReactNode;
+}) {
+  const { results } = usePaginatedQuery(api.memberships.list, { orgId }, { initialNumItems: 100 });
+  const others = results.map(({ userId, userName }) => ({ id: userId, name: userName }));
+  return children([...known, ...others.filter(({ id }) => !known.some((person) => person.id === id))]);
+}
+
+/** The search did not work. What was chosen before stays chosen. */
+function FindFailed({ label }: { label: string }) {
   const { t } = useLanguage();
-  const { results: memberships, status } = usePaginatedQuery(
-    api.memberships.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-    { initialNumItems: 100 },
-  );
-  const { results: customers } = usePaginatedQuery(
-    api.customers.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-    { initialNumItems: 100 },
-  );
-  const vehicles = useQuery(
-    api.vehicles.listAll,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-  );
-  const createTask = useMutation(api.tasks.create);
-  const updateTask = useMutation(api.tasks.update);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const {
-    register,
-    control,
-    setValue,
-    getValues,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<TaskFormValues>({
-    resolver: zodResolver(taskSchema),
-    defaultValues: {
-      title: task?.title ?? "",
-      description: task?.description || "",
-      dueDate: task ? new Date(task.dueDate) : new Date(),
-      assignedTo: task?.assignedTo ?? "",
-      customerId: task?.customerId || "none",
-      vehicleId: task?.vehicleId || "none",
-      communicationMethod: task?.communicationMethod || "none",
-      priority: task?.priority || "none",
-      status: task?.status ?? "PENDING",
-    },
-  });
-  const firstMember = memberships?.find((m) => m.userId)?.userId;
-  useEffect(() => {
-    if (!task && firstMember && !getValues("assignedTo"))
-      setValue("assignedTo", firstMember);
-  }, [task, firstMember, getValues, setValue]);
-  const onSubmit = async (values: TaskFormValues) => {
-    if (!activeOrgId) return;
-    setIsSubmitting(true);
-    try {
-      const dueDate = values.dueDate.getTime();
-      const status = values.status as "PENDING" | "COMPLETED" | "CANCELLED";
-      const customerId =
-        values.customerId === "none"
-          ? undefined
-          : (values.customerId as Id<"customers">);
-      const vehicleId =
-        values.vehicleId === "none"
-          ? undefined
-          : (values.vehicleId as Id<"vehicles">);
-      const communicationMethod =
-        values.communicationMethod === "none"
-          ? undefined
-          : (values.communicationMethod as "PHONE" | "EMAIL" | "FAX");
-      const priority =
-        values.priority === "none"
-          ? undefined
-          : (values.priority as "HIGH" | "MEDIUM" | "LOW");
-
-      if (task) {
-        await updateTask({
-          orgId: activeOrgId,
-          taskId: task._id,
-          title: values.title,
-          description: values.description,
-          dueDate: dueDate,
-          assignedTo: values.assignedTo as Id<"users">,
-          customerId: customerId === undefined ? null : customerId,
-          vehicleId: vehicleId === undefined ? null : vehicleId,
-          status: status,
-          priority: priority,
-          communicationMethod: communicationMethod,
-        });
-        toast.success(t("TaskUpdatedSuccess") || "Task updated successfully");
-      } else {
-        await createTask({
-          orgId: activeOrgId,
-          title: values.title,
-          description: values.description,
-          dueDate: dueDate,
-          assignedTo: values.assignedTo as Id<"users">,
-          customerId: customerId,
-          vehicleId: vehicleId,
-          status: status,
-          priority: priority,
-          communicationMethod: communicationMethod,
-        });
-        toast.success(t("TaskCreatedSuccess") || "Task created successfully!");
-      }
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(getCodedErrorMessage(error, t) ?? t("TaskSaveFail"));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const submit = t(task ? "SaveChanges" : "CreateTask");
   return (
-    <ActionDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      wide
-      icon={task ? Pencil : CalendarPlus}
-      title={t(task ? "EditTask" : "CreateTask")}
-      description={t(task ? "UpdateTaskDesc" : "CreateTaskDesc")}
-      actions={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => onOpenChange(false)}
-          >
-            {t("Cancel")}
-          </Button>
-          <Button
-            type="submit"
-            form="task-editor"
-            disabled={isSubmitting || status === "LoadingFirstPage"}
-          >
-            {isSubmitting ? t("Saving") : submit}
-          </Button>
-        </>
-      }
+    <div role="alert">
+      <p className="mb-1.5 font-bold">{label}</p>
+      <p className="text-[0.9375rem] text-(--show-amber-text)">{t("WorkFindFailed")}</p>
+    </div>
+  );
+}
+
+function CustomerField({ orgId, chosen, onChoose }: {
+  orgId: OrgId;
+  chosen: Linked<"customers">;
+  onChoose: (customer: Linked<"customers">) => void;
+}) {
+  const { t } = useLanguage();
+  const [asked, setAsked] = useState("");
+  const customers = useQuery(api.customers.selectorOptions, asked ? { orgId, search: asked } : "skip");
+  const found = customers?.map((one) => ({ id: one._id, name: `${one.firstName} ${one.lastName}`.trim(), detail: one.phone }));
+  return (
+    <FindField
+      label={t("WorkAboutCustomer")}
+      placeholder={t("WorkFindCustomer")}
+      chosen={chosen}
+      onChoose={(match) => onChoose(found?.find(({ id }) => id === match?.id) ?? null)}
+      asked={asked}
+      onAsk={setAsked}
+      found={found}
+    />
+  );
+}
+
+function CarField({ orgId, chosen, onChoose }: {
+  orgId: OrgId;
+  chosen: Linked<"vehicles">;
+  onChoose: (car: Linked<"vehicles">) => void;
+}) {
+  const { t } = useLanguage();
+  const [asked, setAsked] = useState("");
+  const vehicles = useQuery(api.vehicles.selectorOptions, asked ? { orgId, search: asked } : "skip");
+  const found = vehicles?.map((one) => ({ id: one._id, name: `${one.year} ${one.make} ${one.model}`, detail: one.vin }));
+  return (
+    <FindField
+      label={t("WorkAboutCar")}
+      placeholder={t("WorkFindCar")}
+      chosen={chosen}
+      onChoose={(match) => onChoose(found?.find(({ id }) => id === match?.id) ?? null)}
+      asked={asked}
+      onAsk={setAsked}
+      found={found}
+    />
+  );
+}
+
+/**
+ * A new task, or what a task says and who does it. Its time is changed on its own, with a reason, and so is
+ * whether it is finished. The task's link to a customer or car this person may not see is left as it is.
+ */
+export function TaskDialog({ orgId, task, me, timeZone, access, onAdd, onEdit, onClose }: Readonly<{
+  orgId: OrgId;
+  task?: Task;
+  me: Id<"users">;
+  timeZone: string;
+  access: TaskAccess;
+  onAdd: (task: NewTask) => Promise<boolean>;
+  onEdit: (task: Task, edit: TaskEdit) => Promise<boolean>;
+  onClose: () => void;
+}>) {
+  const { t } = useLanguage();
+  const [title, setTitle] = useState(task?.title ?? "");
+  const [note, setNote] = useState(task?.description ?? "");
+  const [who, setWho] = useState<string>(task?.assignedTo ?? me);
+  const [urgent, setUrgent] = useState<"yes" | "no">(task?.priority === "HIGH" ? "yes" : "no");
+  const [when, setWhen] = useState(() => nextHour(Date.now(), timeZone));
+  const [customer, setCustomer] = useState<Linked<"customers">>(
+    task?.customerId && task.customerName ? { id: task.customerId, name: task.customerName } : null,
+  );
+  const [car, setCar] = useState<Linked<"vehicles">>(
+    task?.vehicleId && task.vehicleName ? { id: task.vehicleId, name: task.vehicleName } : null,
+  );
+  const [missing, setMissing] = useState<readonly string[]>([]);
+  const known: Person[] = [{ id: me, name: t("WorkMe") }];
+  if (task && task.assignedTo !== me) known.push({ id: task.assignedTo, name: task.assigneeName });
+
+  /** Null when nothing changed: the link then stays as it is, seen by this person or not. */
+  function linkChange<T extends string>(before: T | undefined, name: string | null | undefined, now: T | undefined) {
+    if ((name ? before : undefined) === now) return undefined;
+    return now ?? null;
+  }
+
+  async function submit(people: readonly Person[]) {
+    const dueDate = task ? task.dueDate : instantOf(when, timeZone);
+    const checked = taskSchema.safeParse({
+      title: title.trim(),
+      assignedTo: people.some(({ id }) => id === who) ? who : "",
+      dueDate: dueDate === null ? undefined : new Date(dueDate),
+      status: "PENDING",
+    });
+    setMissing(checked.success ? [] : checked.error.issues.map((issue) => String(issue.path[0])));
+    const assignedTo = people.find(({ id }) => id === who)?.id;
+    if (!checked.success || dueDate === null || !assignedTo) return false;
+    if (!task)
+      return onAdd({
+        title: title.trim(),
+        description: note.trim() || undefined,
+        assignedTo,
+        dueDate,
+        priority: urgent === "yes" ? "HIGH" : undefined,
+        customerId: customer?.id,
+        vehicleId: car?.id,
+      });
+    const wasUrgent = task.priority === "HIGH";
+    return onEdit(task, {
+      title: title.trim(),
+      description: note.trim(),
+      assignedTo,
+      // The server cannot clear a priority, so a task that is no longer urgent becomes a normal one.
+      priority: urgent === "yes" ? "HIGH" : wasUrgent ? "MEDIUM" : undefined,
+      customerId: linkChange(task.customerId, task.customerName, customer?.id),
+      vehicleId: linkChange(task.vehicleId, task.vehicleName, car?.id),
+    });
+  }
+
+  const form = (people: readonly Person[], peopleFailed = false) => (
+    <WorkDialog
+      title={t(task ? "WorkEditTitle" : "WorkNew")}
+      ok={t(task ? "WorkSave" : "WorkAddIt")}
+      onSubmit={() => submit(people)}
+      onClose={onClose}
     >
-      <form
-        id="task-editor"
-        onSubmit={handleSubmit(onSubmit)}
-        className="grid grid-cols-2 gap-3 text-sm font-medium [&_label]:grid [&_label]:min-w-0 [&_label]:gap-2"
-      >
-        <label className="col-span-2">
-          {t("TaskTitle")} *
-          <Input
-            placeholder={t("TaskTitlePlaceholder")}
-            {...register("title")}
-            required
-            aria-invalid={!!errors.title}
-          />
-          {errors.title && <span role="alert">{t("QueueRequired")}</span>}
-        </label>
-        <div className="col-span-2 grid gap-4 sm:grid-cols-2">
-          <Controller
-            name="dueDate"
-            control={control}
-            render={({ field }) => (
-              <DueField value={field.value} change={field.onChange} />
-            )}
-          />
-          {status === "LoadingFirstPage" ? (
-            <p role="status">{t("Loading")}</p>
-          ) : (
-            <Controller
-              control={control}
-              name="assignedTo"
-              render={({ field }) => (
-                <TaskLookup
-                  label={t("AssignTo") + " *"}
-                  placeholder={t("SelectTeamMember")}
-                  value={field.value}
-                  change={field.onChange}
-                  error={!!errors.assignedTo}
-                  options={(memberships ?? []).map((m) => ({
-                    id: m.userId,
-                    name: m.userName,
-                    detail: m.roleName,
-                  }))}
-                />
-              )}
-            />
-          )}
-        </div>
-        <div className="min-w-0">
-          <Controller
-            name="priority"
-            control={control}
-            render={({ field }) => (
-              <TaskChoice
-                label={t("Priority")}
-                value={field.value}
-                change={field.onChange}
-                options={[
-                  ["none", t("QueueUnspecified")],
-                  ["HIGH", t("High")],
-                  ["MEDIUM", t("Medium")],
-                  ["LOW", t("Low")],
-                ]}
-              />
-            )}
-          />
-        </div>
-        {task ? (
-          <Controller
-            name="status"
-            control={control}
-            render={({ field }) => (
-              <TaskChoice
-                label={t("Status") + " *"}
-                value={field.value}
-                change={field.onChange}
-                options={[
-                  ["PENDING", t("TaskPending")],
-                  ["COMPLETED", t("TaskCompleted")],
-                  ...(task.status === "CANCELLED"
-                    ? [["CANCELLED", t("Cancelled")] as [string, string]]
-                    : []),
-                ]}
-              />
-            )}
-          />
-        ) : (
-          <div className="grid gap-2">
-            <span>{t("Status")}</span>
-            <span className="flex h-9 items-center gap-2 text-sm font-medium">
-              <span className="size-2 rounded-full bg-amber-500" />
-              {t("TaskPending")}
-            </span>
-          </div>
-        )}
-        <fieldset className="col-span-2 grid min-w-0 gap-3 rounded-xl border bg-muted/25 p-3 grid-cols-2">
-          <legend className="px-1 font-semibold">{t("QueueLinks")}</legend>
-          <Controller
-            name="customerId"
-            control={control}
-            render={({ field }) => (
-              <TaskLookup
-                clearable
-                label={t("RelatedCustomer")}
-                placeholder={t("SelectCustomer")}
-                value={field.value}
-                change={field.onChange}
-                options={(customers ?? []).map((c) => ({
-                  id: c._id,
-                  name: c.firstName + " " + c.lastName,
-                  detail: c.phone,
-                }))}
-              />
-            )}
-          />
-          <Controller
-            name="vehicleId"
-            control={control}
-            render={({ field }) => (
-              <TaskLookup
-                clearable
-                label={t("RelatedVehicle")}
-                placeholder={t("SelectVehicle")}
-                value={field.value}
-                change={field.onChange}
-                options={(vehicles ?? []).map((v) => ({
-                  id: v._id,
-                  name: [v.year, v.make, v.model].join(" "),
-                  detail: v.vin,
-                }))}
-              />
-            )}
-          />
-          <div className="col-span-2">
-            <Controller
-              name="communicationMethod"
-              control={control}
-              render={({ field }) => (
-                <TaskChoice
-                  label={t("PreferredCommunication")}
-                  value={field.value}
-                  change={field.onChange}
-                  options={[
-                    ["none", t("QueueUnspecified")],
-                    ["PHONE", t("Phone")],
-                    ["EMAIL", t("Email")],
-                    ["FAX", t("Fax")],
-                  ]}
-                />
-              )}
-            />
-          </div>
-        </fieldset>
-        <label className="col-span-2">
-          {t("DescriptionNotes")}
-          <textarea
-            className="min-h-16 w-full rounded-lg border bg-background px-3 py-2 font-normal"
-            placeholder={t("TaskDetailsPlaceholder")}
-            {...register("description")}
-          />
-        </label>
-      </form>
-    </ActionDialog>
+      <TextField
+        wide
+        label={t("WorkWhat")}
+        placeholder={t("WorkWhatHint")}
+        value={title}
+        onChange={setTitle}
+        error={missing.includes("title") ? t("WorkNeedWhat") : undefined}
+      />
+      <SelectField
+        label={t("WorkWho")}
+        value={who}
+        onChange={setWho}
+        options={people.map(({ id, name }) => [id, name] as const)}
+        error={missing.includes("assignedTo") ? t("WorkNeedWho") : undefined}
+      />
+      <ChoiceField
+        label={t("WorkIsUrgent")}
+        value={urgent}
+        onChange={setUrgent}
+        options={[
+          ["no", t("WorkNo")],
+          ["yes", t("WorkYes")],
+        ]}
+      />
+      {peopleFailed && <p className="text-[0.9375rem] text-(--show-amber-text) sm:col-span-full">{t("WorkPeopleFailed")}</p>}
+      {!task && (
+        <WhenFields
+          value={when}
+          onChange={setWhen}
+          error={missing.includes("dueDate") ? t("WorkNeedWhen") : undefined}
+        />
+      )}
+      {access.customers && (
+        <OptionalWidgetBoundary widget="task-customer-search" fallback={<FindFailed label={t("WorkAboutCustomer")} />}>
+          <CustomerField orgId={orgId} chosen={customer} onChoose={setCustomer} />
+        </OptionalWidgetBoundary>
+      )}
+      {access.vehicles && (
+        <OptionalWidgetBoundary widget="task-car-search" fallback={<FindFailed label={t("WorkAboutCar")} />}>
+          <CarField orgId={orgId} chosen={car} onChoose={setCar} />
+        </OptionalWidgetBoundary>
+      )}
+      <NoteField optional label={t("WorkNote")} value={note} onChange={setNote} />
+    </WorkDialog>
+  );
+  if (!access.people) return form(known);
+  return (
+    <OptionalWidgetBoundary widget="task-people" fallback={form(known, true)}>
+      <OtherPeople orgId={orgId} known={known}>
+        {(people) => form(people)}
+      </OtherPeople>
+    </OptionalWidgetBoundary>
   );
 }

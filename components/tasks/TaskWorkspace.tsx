@@ -1,372 +1,433 @@
-import { QueueTile } from "@/components/ui/QueueTile";
-import { useState } from "react";
-import { createPortal, flushSync } from "react-dom";
-import {
-  CalendarDays,
-  ClipboardList,
-  AlarmClock,
-  Clock3,
-  Search,
-  Printer,
-  Plus,
-  CheckCheck,
-  ChevronDown,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
-import { OverviewPanel, IconTile } from "@/components/ui/OverviewPanel";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/sonner";
-import { TaskList } from "./TaskList";
-import { taskBucket, type Queue, type TaskView } from "./useTaskQueue";
+"use client";
+import Link from "next/link";
+import { useState, type ReactNode } from "react";
+import { usePaginatedQuery } from "convex/react";
+import { ChevronDown } from "lucide-react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
+import { StatusPanel } from "@/components/page-kit/StatusPanel";
+import { mainButton, outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
+import { counted, weekday } from "@/components/dashboard/showroom/wording";
+import { useTableControls } from "@/hooks/useTableControls";
+import { cn } from "@/lib/utils";
+import { PrintTasks } from "./PrintTasks";
+import { NativeSelect } from "./TaskFields";
+import { FinishedTaskRow,OpenTaskRow, TaskGroups, type RowContext } from "./TaskList";
+import { groupTasks, type DueSummary, type Task } from "./taskDays";
+import { dayText, headline, tasksText, type Said, type Scope } from "./taskWords";
+import { useDueSummary, useFinishedTasks } from "./useTaskReads";
+import { LIST_HEADING_ID } from "./WorkDialog";
 
-const shortcuts = [
-  ["Open", ClipboardList, "text-teal-200"],
-  ["Late", AlarmClock, "text-rose-200"],
-  ["Today", Clock3, "text-amber-200"],
-  ["Later", CalendarDays, "text-sky-200"],
-] as const;
-function Summary({ q }: { q: Queue }) {
+const PAGE_SIZE = 100;
+const quietLink =
+  "inline-flex min-h-11 items-center text-muted-foreground underline decoration-(--show-pill) underline-offset-4 hover:text-foreground";
+const pressed = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-(--show-page)";
+
+export type BoardProps = Readonly<{
+  orgId: Id<"organizations">;
+  me: Id<"users">;
+  scope: Scope;
+  onScope: (scope: Scope) => void;
+  context: Omit<RowContext, "named" | "said">;
+  /** The words and the dealership's clock, once the server has said where its day starts. */
+  say: (dayStart?: number) => Said;
+  /** The open dialog, on the same clock as the page it was opened from. */
+  dialogs: (said: Said) => ReactNode;
+}>;
+
+function ScopeSwitch({ scope, onScope, t }: Pick<BoardProps, "scope" | "onScope"> & Pick<Said, "t">) {
   return (
-    <OverviewPanel
-      featured
-      className="grid grid-cols-2 gap-1 p-1 sm:p-2 sm:grid-cols-4"
-    >
-      {shortcuts.map(([key, icon, color]) => (
-        <QueueTile key={key} active={q.view === key} controls="task-queue"
-          onClick={() => q.setView(key)} icon={icon} color={color}
-          label={q.t("Queue" + key)} count={q.counts[key]} />
+    <div role="group" aria-label={t("WorkWhose")} className="flex flex-wrap gap-2">
+      {(["mine", "team"] as const).map((one) => (
+        <button
+          key={one}
+          type="button"
+          aria-pressed={scope === one}
+          onClick={() => onScope(one)}
+          className={cn(outlineButton, pressed)}
+        >
+          {t(one === "mine" ? "WorkMine" : "WorkTeam")}
+        </button>
       ))}
-    </OverviewPanel>
+    </div>
   );
 }
-function Choice({
-  label,
-  options,
-  value,
-  change,
-}: {
-  label: string;
-  options: [string, string][];
-  value: string;
-  change: (key: string) => void;
-}) {
+
+export function BoardSkeleton({ label }: Readonly<{ label: string }>) {
   return (
-    <label className="relative block min-w-0">
-      <span className="sr-only">{label}</span>
-      <select
-        className="h-10 w-full appearance-none truncate rounded-lg border bg-card ps-3 pe-8 text-sm focus-visible:ring-2 focus-visible:ring-ring dark:[color-scheme:dark]"
-        value={value}
-        onChange={(e) => change(e.target.value)}
-      >
-        {options.map(([key, text]) => (
-          <option value={key} key={key}>
-            {text}
-          </option>
-        ))}
-      </select>
-      <ChevronDown className="pointer-events-none absolute end-2 top-3 size-4 text-muted-foreground" />
-    </label>
-  );
-}
-function Controls({ q }: { q: Queue }) {
-  const [expanded, setExpanded] = useState(false);
-  const { t, controls } = q;
-  const staff: [string, string][] = [
-    ["all", t("QueueEveryone")],
-    ...q.people.map(([id, name]): [string, string] => [
-      id,
-      name || t("NoAssigned"),
-    ]),
-  ];
-  const priorities: [string, string][] = [
-    ["all", t("AllPriorities")],
-    ["HIGH", t("High")],
-    ["MEDIUM", t("Medium")],
-    ["LOW", t("Low")],
-  ];
-  const order: [string, string][] = [
-    ["dueDate-asc", t("QueueSoon")],
-    ["dueDate-desc", t("QueueLast")],
-    ["priority-desc", t("QueueHigh")],
-    ["priority-asc", t("QueueLow")],
-  ];
-  const active = [
-    {
-      label: t("AssignedTo"),
-      options: staff,
-      value: q.assignee,
-      clear: () => q.setAssignee("all"),
-    },
-    {
-      label: t("Priority"),
-      options: priorities,
-      value: q.priority,
-      clear: () => q.setPriority("all"),
-    },
-    {
-      label: t("QueueSort"),
-      options: order,
-      value: controls.sortKey + "-" + controls.sortDir,
-      clear: () => controls.setSort("dueDate", "asc"),
-    },
-  ].filter((item) => item.value !== item.options[0][0]);
-  const count = active.length;
-  return (
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-[minmax(14rem,2fr)_repeat(4,minmax(0,1fr))]">
-      <div className="relative col-span-2 md:col-span-4 xl:col-span-1">
-        <Search className="absolute start-3 top-3 size-4 text-muted-foreground" />
-        <Input
-          type="search"
-          aria-label={t("QueueSearch")}
-          placeholder={t("QueueSearch")}
-          value={controls.search}
-          onChange={(e) => controls.setSearch(e.target.value)}
-          className="h-10 rounded-lg ps-9"
-        />
+    <div className="space-y-7">
+      <p role="status" className="sr-only">
+        {label}
+      </p>
+      <div aria-hidden className={cn(panel, "space-y-4 px-[18px] py-[22px] @min-[640px]:p-8")}>
+        <div className={cn(skeletonBar, "h-5 w-1/3")} />
+        <div className={cn(skeletonBar, "h-9 w-4/5")} />
+        <div className={cn(skeletonBar, "h-5 w-1/2")} />
+        <div className={cn(skeletonBar, "h-11 w-40")} />
       </div>
-      {count > 0 && (
-        <div className="col-span-2 flex flex-wrap gap-1 md:hidden">
-          {active.map(({ label, options, value, clear }) => {
-            const text = options.find(([id]) => id === value)?.[1] || label;
-            return (
-              <button
-                key={label}
-                type="button"
-                aria-label={[t("QueueRemoveFilter"), label, text].join(" · ")}
-                className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 text-xs font-medium text-indigo-800 dark:text-indigo-200"
-                onClick={clear}
-              >
-                <bdi className="[overflow-wrap:anywhere]">{text}</bdi>
-                <X className="size-3.5 shrink-0" />
-              </button>
-            );
-          })}
-        </div>
-      )}
-      <Choice
-        label={t("QueueView")}
-        value={q.view}
-        change={(v) => q.setView(v as TaskView)}
-        options={[
-          "Open",
-          "Late",
-          "Today",
-          "Later",
-          "Closed",
-          "Cancelled",
-          "All",
-        ].map((v) => [v, t("Queue" + v)])}
-      />
-      <Button
-        type="button"
-        variant={count ? "secondary" : "outline"}
-        className="h-10 rounded-lg md:hidden"
-        aria-controls="queue-filters"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <SlidersHorizontal />
-        {t("QueueFilters")}
-        {count > 0 && (
-          <span className="rounded-full bg-primary px-2 text-primary-foreground">
-            {count}
-          </span>
-        )}
-      </Button>
-      <div
-        id="queue-filters"
-        className={expanded ? "contents" : "hidden md:contents"}
-      >
-        <Choice
-          label={t("AssignedTo")}
-          value={q.assignee}
-          change={q.setAssignee}
-          options={staff}
-        />
-        <Choice
-          label={t("Priority")}
-          value={q.priority}
-          change={q.setPriority}
-          options={priorities}
-        />
-        <Choice
-          label={t("QueueSort")}
-          value={controls.sortKey + "-" + controls.sortDir}
-          change={(v) => {
-            const [key, dir] = v.split("-");
-            controls.setSort(key, dir === "desc" ? "desc" : "asc");
-          }}
-          options={order}
-        />
+      <div aria-hidden>
+        {[0, 1, 2, 3].map((row) => (
+          <div key={row} className="flex items-center justify-between gap-6 border-t py-4">
+            <div className="flex-1 space-y-2">
+              <div className={cn(skeletonBar, "h-5 w-1/2")} />
+              <div className={cn(skeletonBar, "h-4 w-1/3")} />
+            </div>
+            <div className={cn(skeletonBar, "h-11 w-24")} />
+          </div>
+        ))}
       </div>
     </div>
   );
 }
-function PrintTasks({ q }: { q: Queue }) {
-  const [printing, setPrinting] = useState(false);
-  const { t } = q;
-  async function print() {
-    try {
-      flushSync(() => setPrinting(true));
-      await document.fonts.ready;
-      if (document.getElementById("tasks-print")) window.print();
-    } catch {
-      toast.error(t("QueuePrintFail"));
-    } finally {
-      setPrinting(false);
-    }
-  }
+
+/** Today and the six days after it. A phone keeps the rest of the week closed under one line. */
+function Week({ days, said }: { days: DueSummary["days"]; said: Said }) {
+  const { t, locale, timeZone } = said;
+  const name = (start: number, index: number) => (index === 0 ? t("WorkToday") : weekday(locale, start, timeZone));
+  const what = (day: DueSummary["days"][number]) => (day.count === 0 ? t("WorkFree") : tasksText(said, "WorkTasks", day));
+  const ahead = days.slice(1).reduce(
+    (sum, day) => ({ count: sum.count + day.count, capped: sum.capped || day.capped }),
+    { count: 0, capped: false },
+  );
   return (
     <>
-      <Button
-        disabled={!q.rows.length || printing}
-        variant="outline"
-        aria-label={t("QueuePrint")}
-        title={t("QueuePrint")}
-        className="h-10 rounded-xl max-sm:w-10"
-        onClick={print}
-      >
-        <Printer />
-        <span className="max-sm:hidden">{t("QueuePrint")}</span>
-      </Button>
-      {printing &&
-        createPortal(
-          <div
-            id="tasks-print"
-            className="hidden"
-            dir={q.locale === "ar" ? "rtl" : "ltr"}
+      <ol aria-label={t("WorkWeek")} className="mt-6 hidden grid-cols-7 gap-2 @min-[720px]:grid">
+        {days.map((day, index) => (
+          <li
+            key={day.start}
+            className={cn(
+              "min-w-0 rounded-[14px] border px-2 py-2.5 text-center text-sm leading-[1.45] [overflow-wrap:anywhere]",
+              index === 0 && day.count > 0 && "border-transparent bg-(--show-cash) text-(--show-page) [&_small]:text-(--show-cash-soft)",
+              index > 0 && (day.count > 0 ? "bg-(--show-page)" : "border-dashed text-muted-foreground"),
+              index === 0 && day.count === 0 && "border-transparent bg-[#eaf3ee] text-[#2c664c] dark:bg-[#1a2b22] dark:text-[#93d3b2]",
+            )}
           >
-            <style>{`@media print{body>:not(#tasks-print){display:none!important}html,body{overflow:visible!important;height:auto!important;background:white!important}#tasks-print{display:block!important;color:black}#tasks-print li{break-inside:avoid}}`}</style>
-            <h1 className="text-xl font-bold">
-              {t("Tasks")} · {t("Queue" + q.view)} ({q.rows.length})
-            </h1>
-            {q.status !== "Exhausted" && <p>{t("QueueLoaded")}</p>}
-            <ol className="divide-y">
-              {q.rows.map((task) => (
-                <li
-                  className="py-3 text-sm [overflow-wrap:anywhere]"
-                  key={task._id}
-                >
-                  <strong>{task.title}</strong> ·{" "}
-                  {t("Queue" + taskBucket(task, q.today))} ·{" "}
-                  {new Date(task.dueDate).toLocaleString(
-                    q.locale === "ar" ? "ar-JO" : "en-GB",
-                  )}
-                  <p>
-                    {task.assigneeName} · {task.customerName}{" "}
-                    {task.priority &&
-                      t(
-                        task.priority === "HIGH"
-                          ? "High"
-                          : task.priority === "LOW"
-                            ? "Low"
-                            : "Medium",
-                      )}
-                  </p>
-                  <p>{task.description}</p>
-                  <p>{task.statusNote}</p>
-                </li>
-              ))}
-            </ol>
-          </div>,
-          document.body,
-        )}
+            <b className="block text-base">{name(day.start, index)}</b>
+            <small className="block text-sm">{dayText(said, day.start)}</small>
+            <small className="block text-sm">{what(day)}</small>
+          </li>
+        ))}
+      </ol>
+      <details className="group mt-5 border-t @min-[720px]:hidden">
+        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-2.5 pt-2 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
+          <b>{t("WorkSeeWeek")}</b>
+          <span className="text-sm text-muted-foreground">{what({ start: 0, ...ahead })}</span>
+          <ChevronDown aria-hidden className="ms-auto size-5 text-muted-foreground group-open:rotate-180" />
+        </summary>
+        <dl>
+          {days.slice(1).map((day, index) => (
+            <div key={day.start} className="flex justify-between gap-3 border-t py-2">
+              <dt>
+                {name(day.start, index + 1)} {dayText(said, day.start)}
+              </dt>
+              <dd className={day.count > 0 ? "font-bold" : "text-muted-foreground"}>{what(day)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </>
   );
 }
-export function TaskWorkspace({ q }: { q: Queue }) {
-  const { t, controls } = q;
-  const loading = q.status === "LoadingFirstPage" || !q.orgId;
+
+/** What is needed now, whose turn it is, and the one task to start with. */
+function Status({ due, first, scope, onScope, context }: {
+  due: DueSummary;
+  first: Task | undefined;
+  scope: Scope;
+  onScope: (scope: Scope) => void;
+  context: RowContext;
+}) {
+  const { said, access, open, orgId } = context;
+  const { t } = said;
+  const { turn, calm, sentence, values } = headline(said, scope, due, first);
+  const facts = first && [first.customerName, first.vehicleName, first.description].filter(Boolean);
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 pb-6">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight rtl:tracking-normal">
-          {t("Tasks")}
-        </h1>
-        <div className="flex items-center gap-2">
-          {!loading && !q.empty && <PrintTasks q={q} />}
-          {q.canCreate && (
-            <Button
-              className="h-10 rounded-xl bg-indigo-700 font-semibold text-white hover:bg-indigo-800"
-              onClick={() => q.select({ kind: "create" })}
-            >
-              <Plus />
-              {t("ScheduleTask")}
-            </Button>
-          )}
+    <StatusPanel id="work-status" turn={turn} calm={calm} sentence={sentence} values={values}>
+      {!calm && first && (
+        <div className="[overflow-wrap:anywhere]">
+          <p className="text-lg font-bold">
+            <bdi>{first.title}</bdi>
+          </p>
+          {facts?.map((fact) => (
+            <p key={fact} className="text-[0.9375rem] text-muted-foreground">
+              <bdi>{fact}</bdi>
+            </p>
+          ))}
+          <div className="mt-4 flex flex-wrap gap-2.5">
+            {access.edit && (
+              <button type="button" aria-haspopup="dialog" onClick={() => open({ kind: "done", task: first })} className={mainButton}>
+                {t("WorkMarkDone")}
+              </button>
+            )}
+            {first.canOpenLead && first.leadId ? (
+              <Link prefetch={false} href={`/${orgId}/leads/${first.leadId}`} className={outlineButton}>
+                {t("WorkOpenLead")}
+              </Link>
+            ) : (
+              access.customers &&
+              first.customerId &&
+              first.customerName && (
+                <button type="button" aria-haspopup="dialog" onClick={() => open({ kind: "contact", task: first })} className={outlineButton}>
+                  {t("WorkContact")}
+                </button>
+              )
+            )}
+          </div>
         </div>
-      </header>
-      {loading ? (
-        <OverviewPanel>
-          <p role="status">{t("LoadingTasks")}</p>
-        </OverviewPanel>
-      ) : q.empty ? (
-        <OverviewPanel featured className="items-start gap-3 sm:p-8">
-          <IconTile icon={CalendarDays} color="bg-teal-300/10 text-teal-200" />
-          <h2 className="text-xl font-bold">{t("QueueEmpty")}</h2>
-          {q.canCreate && (
-            <p className="text-sm text-indigo-100">{t("QueueEmptyHint")}</p>
-          )}
-        </OverviewPanel>
+      )}
+      {first ? (
+        <Week days={due.days} said={said} />
       ) : (
         <>
-          <Summary q={q} />
-          <OverviewPanel className="p-3 sm:p-5">
-            <div className="mb-2 sm:mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="flex items-center gap-2 text-lg font-semibold">
-                {t("QueueHeading")}
-                <span
-                  role="status"
-                  className="rounded-full bg-muted px-2 text-sm tabular-nums"
-                >
-                  {q.rows.length}
-                </span>
-              </h2>
-              {q.status !== "Exhausted" && (
-                <span role="status" className="text-xs text-muted-foreground">
-                  {t(
-                    controls.isAutoLoading || q.status === "LoadingMore"
-                      ? "QueueLoading"
-                      : "QueueLoaded",
-                  )}
-                </span>
-              )}
-              {q.filters && (
-                <Button size="sm" variant="ghost" onClick={q.clear}>
-                  {t("QueueReset")}
-                </Button>
-              )}
-            </div>
-            <Controls q={q} />
-            <div id="task-queue" className="mt-2 border-t">
-              {q.rows.length ? (
-                <TaskList q={q} />
-              ) : (
-                !controls.isAutoLoading && (
-                  <div className="grid justify-items-center gap-3 py-10 text-sm">
-                    <CheckCheck className="text-teal-600" />
-                    {t("QueueNone")}
-                    <Button variant="outline" onClick={q.clear}>
-                      {t("QueueReset")}
-                    </Button>
-                  </div>
-                )
-              )}
-            </div>
-            {!controls.isAutoLoading && q.status === "CanLoadMore" && (
-              <Button
-                className="mt-2 w-full"
-                variant="outline"
-                onClick={() => q.loadMore(100)}
-              >
-                {t("LoadMore")}
-              </Button>
-            )}
-          </OverviewPanel>
+          {access.create && <p className="text-muted-foreground">{t("WorkNoneNote")}</p>}
+          {scope === "mine" && (
+            <button type="button" onClick={() => onScope("team")} className={cn(outlineButton, "mt-4")}>
+              {t("WorkSeeTeam")}
+            </button>
+          )}
         </>
       )}
+    </StatusPanel>
+  );
+}
+
+type Only = "all" | "late" | "urgent";
+
+/** The list, with ways to narrow it. Narrowing reads every open task first, so what it finds is all there is. */
+function OpenList({ rows, status, loadMore, due, scope, context }: {
+  rows: Task[];
+  status: ReturnType<typeof usePaginatedQuery>["status"];
+  loadMore: (count: number) => void;
+  due: DueSummary | null;
+  scope: Scope;
+  context: RowContext;
+}) {
+  const { said } = context;
+  const { t } = said;
+  const [only, setOnly] = useState<Only>("all");
+  const [person, setPerson] = useState("");
+  const { search, setSearch, rows: matching = [], isAutoLoading } = useTableControls<Task>({
+    data: rows,
+    searchFields: (task) => [
+      task.title,
+      task.description,
+      task.customerName,
+      task.vehicleName,
+      task.assigneeName,
+      task.statusNote,
+    ],
+    pagination: { status, loadMore, batchSize: PAGE_SIZE, exhaustWhen: only !== "all" || person !== "" },
+  });
+  const people = [...new Map(rows.map((task) => [task.assignedTo as string, task.assigneeName] as const))];
+  const lateEnd = due?.days[0].start;
+  const shown = matching.filter(
+    (task) =>
+      (person === "" || task.assignedTo === person) &&
+      (only !== "urgent" || task.priority === "HIGH") &&
+      (only !== "late" || lateEnd === undefined || task.dueDate < lateEnd),
+  );
+  const narrowed = search.trim() !== "" || only !== "all" || person !== "";
+  const filters: Only[] = lateEnd === undefined ? ["all", "urgent"] : ["all", "late", "urgent"];
+  const label = { all: "WorkAll", late: "WorkLate", urgent: "WorkUrgent" } as const;
+  function showAll() {
+    setSearch("");
+    setOnly("all");
+    setPerson("");
+  }
+  return (
+    <section aria-labelledby={LIST_HEADING_ID}>
+      <h2 id={LIST_HEADING_ID} tabIndex={-1} className="sr-only">
+        {t("WorkAllOpen")}
+      </h2>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <input
+          type="search"
+          aria-label={t("WorkSearch")}
+          placeholder={t("WorkSearch")}
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
+        />
+        <div role="group" aria-label={t("WorkShow")} className="flex flex-wrap gap-2">
+          {filters.map((one) => (
+            <button
+              key={one}
+              type="button"
+              aria-pressed={only === one}
+              onClick={() => setOnly(one)}
+              className={cn(outlineButton, pressed, "px-4")}
+            >
+              {t(label[one])}
+            </button>
+          ))}
+        </div>
+        {scope === "team" && people.length > 1 && (
+          <NativeSelect
+            aria-label={t("WorkWhoDoes")}
+            value={person}
+            onChange={setPerson}
+            options={[["", t("WorkEveryone")], ...people]}
+            className="min-h-11 w-full max-w-56 rounded-full border border-(--show-pill) bg-(--show-page) ps-4 py-1 font-bold focus-visible:outline-2 focus-visible:outline-(--show-accent-text) dark:[color-scheme:dark]"
+          />
+        )}
+        <div className="ms-auto">
+          {shown.length > 0 && (
+            <PrintTasks tasks={shown} heading={t("Tasks")} partial={status !== "Exhausted"} said={said} />
+          )}
+        </div>
+      </div>
+      <div role="status" className="text-muted-foreground">
+        {narrowed && <p className="pt-4">{isAutoLoading ? t("WorkFinding") : counted(said, "WorkFound", shown.length)}</p>}
+      </div>
+      {narrowed && !isAutoLoading && shown.length === 0 && (
+        <button type="button" onClick={showAll} className={cn(outlineButton, "mt-3")}>
+          {t("WorkShowAll")}
+        </button>
+      )}
+      {due ? (
+        <TaskGroups groups={groupTasks(shown, due)} narrowed={narrowed} context={context} />
+      ) : (
+        <ul className="mt-5 border-t">
+          {shown.map((task) => (
+            <OpenTaskRow key={task._id} task={task} context={context} dated />
+          ))}
+        </ul>
+      )}
+      {!isAutoLoading && status !== "Exhausted" && (
+        <button
+          type="button"
+          disabled={status !== "CanLoadMore"}
+          onClick={() => loadMore(PAGE_SIZE)}
+          className={cn(outlineButton, "mt-4 w-full")}
+        >
+          {t("WorkMore")}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** Open tasks: what is needed now, then every one of them by day. */
+export function OpenTasks({ orgId, me, scope, onScope, context: given, say, dialogs }: BoardProps) {
+  const assignedTo = scope === "mine" ? me : undefined;
+  const due = useDueSummary({ orgId, assignedTo });
+  const { results, status, loadMore } = usePaginatedQuery(
+    api.tasks.list,
+    { orgId, assignedTo, status: "PENDING", byDue: true },
+    { initialNumItems: PAGE_SIZE },
+  );
+  const known = due.state === "ready" ? due.data : null;
+  const said = say(known?.days[0].start);
+  const { t } = said;
+  const context: RowContext = { ...given, said, named: scope === "team" };
+  const loading = status === "LoadingFirstPage" || due.state === "loading";
+  const first = results[0];
+  const waiting = known !== null && known.late.count + known.days[0].count > 0;
+  return (
+    <PageFrame className="space-y-6">
+      <PageHead
+        title={t("Tasks")}
+        note={t(scope === "mine" ? "WorkIntroMine" : "WorkIntroTeam")}
+        action={
+          given.access.create && (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => given.open({ kind: "create" })}
+              // One main button on the page: the first task's, while there is one to do.
+              className={!loading && !(waiting && given.access.edit) ? mainButton : outlineButton}
+            >
+              {t("WorkNew")}
+            </button>
+          )
+        }
+      />
+      <ScopeSwitch scope={scope} onScope={onScope} t={t} />
+      {loading ? (
+        <BoardSkeleton label={t("WorkLoading")} />
+      ) : (
+        <>
+          {known ? (
+            <Status due={known} first={first} scope={scope} onScope={onScope} context={context} />
+          ) : (
+            <StatusPanel id="work-status" turn={t("WorkTurnUnknown")} sentence={t("WorkHeadUnknown")}>
+              {first && <p className="text-muted-foreground">{t("WorkUnknownNote")}</p>}
+              <button type="button" onClick={due.state === "failed" ? due.retry : undefined} className={cn(outlineButton, "mt-4")}>
+                {t("WorkRetry")}
+              </button>
+            </StatusPanel>
+          )}
+          {first && (
+            <OpenList
+              key={scope}
+              rows={results}
+              status={status}
+              loadMore={loadMore}
+              due={known}
+              scope={scope}
+              context={context}
+            />
+          )}
+        </>
+      )}
+      <p>
+        <Link prefetch={false} href={`/${orgId}/tasks?view=done`} className={quietLink}>
+          {t("WorkSeeFinished")}
+        </Link>
+      </p>
+      {dialogs(said)}
+    </PageFrame>
+  );
+}
+
+/** Tasks finished or dropped lately, each with its day, and the way to put one back. */
+export function FinishedTasks({ orgId, me, scope, onScope, context: given, say, dialogs }: BoardProps) {
+  const said = say();
+  const { t } = said;
+  const read = useFinishedTasks({ orgId, assignedTo: scope === "mine" ? me : undefined }, said.timeZone);
+  const context: RowContext = { ...given, said, named: scope === "team" };
+  return (
+    <PageFrame className="space-y-6">
+      <div>
+        <Link prefetch={false} href={`/${orgId}/tasks`} className={quietLink}>
+          {t("WorkBackToTasks")}
+        </Link>
+        <PageHead title={t("WorkFinishedTitle")} note={t("WorkFinishedNote")} />
+      </div>
+      <ScopeSwitch scope={scope} onScope={onScope} t={t} />
+      {read.state === "loading" && <BoardSkeleton label={t("WorkLoading")} />}
+      {read.state === "failed" && <LoadFailure said={said} onRetry={read.retry} />}
+      {read.state === "ready" && (
+        <section aria-labelledby={LIST_HEADING_ID}>
+          <h2 id={LIST_HEADING_ID} tabIndex={-1} className="sr-only">
+            {t("WorkFinishedTitle")}
+          </h2>
+          {read.data.rows.length === 0 ? (
+            <p className={cn(panel, "px-[18px] py-[22px] font-bold @min-[640px]:px-8")}>{t("WorkFinishedNone")}</p>
+          ) : (
+            <ul className="border-t">
+              {read.data.rows.map((task) => (
+                <FinishedTaskRow key={task._id} task={task} context={context} />
+              ))}
+            </ul>
+          )}
+          {read.data.capped && <p className="mt-3 text-muted-foreground">{t("WorkFinishedCapped")}</p>}
+        </section>
+      )}
+      {dialogs(said)}
+    </PageFrame>
+  );
+}
+
+/** Nothing was read: said so, never shown as an empty list. */
+export function LoadFailure({ said: { t }, onRetry }: Readonly<{ said: Pick<Said, "t">; onRetry: () => void }>) {
+  return (
+    <div role="alert" className={cn(panel, "px-[18px] py-[22px] @min-[640px]:p-8")}>
+      <p className="text-lg font-bold">{t("WorkFailed")}</p>
+      <button type="button" onClick={onRetry} className={cn(outlineButton, "mt-4")}>
+        {t("WorkRetry")}
+      </button>
     </div>
   );
 }
