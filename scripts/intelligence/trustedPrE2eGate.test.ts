@@ -206,18 +206,46 @@ describe("SCRUM-757 check publication", () => {
     expect(hub.records[0].conclusion).toBe("failure");
   });
 
-  it("revokes every duplicate and refuses later certification without adding checks", async () => {
+  // SCRUM-1151: re-running a workflow copies its check runs under new ids.
+  const written = (record: object) => {
+    const { head_sha, external_id, status, conclusion, output } = record as Record<string, unknown>;
+    return { head_sha, external_id, status, conclusion, output };
+  };
+
+  it("revokes a copy left by a re-run at begin and certifies both again at finish", async () => {
+    const hub = github();
+    const gate = await load();
+    await gate.publishPrE2eCheck(hub.api, { ...publishInput(100), mode: "finish", verdict: success });
+    hub.insert({ ...hub.records[0], id: 502 }, swarm(100));
+
+    const begun = await gate.publishPrE2eCheck(hub.api, { ...publishInput(100, 2), mode: "begin" });
+    expect(begun.outcome).toBe("written");
+    expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
+
+    const finished = await gate.publishPrE2eCheck(hub.api, {
+      ...publishInput(100, 2), mode: "finish", verdict: success,
+    });
+    expect(finished.outcome).toBe("written");
+    expect(hub.records.map((record) => record.conclusion)).toEqual(["success", "success"]);
+    expect(written(hub.records[1])).toEqual(written(hub.records[0]));
+    expect(hub.records.map((record) => record.external_id)).toEqual(["g5:42:100:2", "g5:42:100:2"]);
+    expect(hub.writes().filter((call) => call.startsWith("POST"))).toHaveLength(1);
+    expect(hub.records).toHaveLength(2);
+  });
+
+  it("leaves no success on any record when finish carries a failure verdict", async () => {
     const hub = github();
     hub.insert({}, swarm(100));
     hub.insert({}, swarm(200));
-    const gate = await load();
-    for (const runId of [100, 200]) {
-      expect((await gate.publishPrE2eCheck(hub.api, {
-        ...publishInput(runId), mode: "finish", verdict: success,
-      })).outcome).toBe("quarantined");
-      expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
-      expect(hub.records).toHaveLength(2);
-    }
+    const result = await (await load()).publishPrE2eCheck(hub.api, {
+      ...publishInput(200), mode: "finish",
+      verdict: { conclusion: "failure", reason: "counted suite failed" },
+    });
+    expect(result.outcome).toBe("written");
+    expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
+    expect(written(hub.records[1])).toEqual(written(hub.records[0]));
+    expect(hub.publications.every((body) => body.conclusion === "failure")).toBe(true);
+    expect(hub.records).toHaveLength(2);
   });
 
   it("revokes before rejecting an invalid trusted attempt", async () => {

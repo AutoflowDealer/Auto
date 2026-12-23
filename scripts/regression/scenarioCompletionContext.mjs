@@ -1,4 +1,4 @@
-import { PR_E2E_CHECK } from "../intelligence/trustedPrE2eGate.mjs";
+import { PR_E2E_CHECK, agreedRecord } from "../intelligence/trustedPrE2eGate.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
 const positiveId = value => Number.isSafeInteger(value) && value > 0;
@@ -76,7 +76,7 @@ async function browserTargets({ run, api, repositoryId, repository }) {
     }
     const publications = payload.check_runs.filter(check => check?.name === PR_E2E_CHECK && check.app?.slug === "github-actions");
     if (!publications.some(check => publicationPointsAt(check, pull, run))) continue;
-    if (publications.length !== 1) throw new Error("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
+    if (!agreedRecord(publications)) throw new Error("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
     const live = await api(`/pulls/${pull.number}`);
     if (currentPull(live, repositoryId, repository) && live.number === pull.number && live.head.sha === pull.head.sha) {
       targets.push(target(live));

@@ -234,7 +234,7 @@ export const OWN_RECORD_CONFIRM_DELAYS_MS = [1000, 2000];
 // Bounded confirmation of a record this invocation created. Never writes.
 // Each attempt reads the record by id, then re-lists; the first success wins.
 // Every distinct same-name record seen by ANY observation (the initial listing,
-// each re-list, the read by id) is kept by id, so duplicate detection sees all.
+// each re-list, the read by id) is kept by id, so that all of them are written.
 async function confirmOwnRecord(api, id, headSha, initial, sleep, delays) {
   const observed = new Map(initial.map((record) => [record.id, record]));
   for (let attempt = 0; attempt <= delays.length; attempt++) {
@@ -274,18 +274,26 @@ export async function gateIsArmed(api, headSha) {
   );
 }
 
-async function quarantine(api, records, reasons, detailsUrl) {
+/**
+ * A workflow re-run copies check runs under new ids (SCRUM-1151), so a reader
+ * accepts several records only while they say the same thing.
+ * @returns the record with the lowest id, or null when there is none or they differ.
+ */
+export function agreedRecord(records) {
+  const claim = (record) =>
+    JSON.stringify([record.head_sha, record.external_id, record.status, record.conclusion, record.output?.summary]);
+  const [first, ...rest] = [...records].sort((left, right) => left.id - right.id);
+  return first && rest.every((record) => claim(record) === claim(first)) ? first : null;
+}
+
+async function revoke(api, records, detailsUrl) {
   const body = {
     status: "completed",
     conclusion: "failure",
     details_url: detailsUrl,
     output: {
-      title: "Authenticated PR gate records are unproven or duplicated",
-      summary:
-        (records.length > 1
-          ? "Duplicate same-name GitHub Actions checks cannot certify this head. Push a new commit. Reasons: "
-          : "Previous check content is revoked. Only a fresh trusted evaluation may certify this head. Reasons: ") +
-        reasons.join("; "),
+      title: "Authenticated PR gate content is revoked",
+      summary: "Previous check content is revoked. Only a fresh trusted evaluation may certify this head.",
     },
   };
   for (const record of records) {
@@ -293,7 +301,6 @@ async function quarantine(api, records, reasons, detailsUrl) {
       continue;
     await api("PATCH", `/check-runs/${record.id}`, body);
   }
-  return { outcome: "quarantined", record: records[0] };
 }
 
 // The caller serializes initialize, begin and finish for a head with one Actions
@@ -303,7 +310,7 @@ async function quarantine(api, records, reasons, detailsUrl) {
  * mode: "initialize" | "begin" | "reset" | "finish",
  * verdict?: {conclusion: string, reason: string} | null, summary?: string, detailsUrl?: string,
  * ownRecordId?: number, sleep?: (ms: number) => Promise<void>, confirmDelaysMs?: number[]}} options
- * @returns {Promise<{outcome: "written" | "quarantined" | "unconfirmed", record?: Record<string, unknown>}>} */
+ * @returns {Promise<{outcome: "written" | "unconfirmed", record?: Record<string, unknown>}>} */
 export async function publishPrE2eCheck(
   api,
   {
@@ -323,9 +330,9 @@ export async function publishPrE2eCheck(
   let records = await listGateRecords(api, headSha);
   // A record this very invocation POSTed moments ago was observed missing from
   // the commit listing. If this invocation has an own id that is not listed, a
-  // POST could create a second record and quarantine the head forever, so it
-  // never POSTs: it confirms the record (bounded, read-only) and applies every
-  // rule below to the merged set, or refuses with zero writes.
+  // POST could create a second record that says something else, so it never
+  // POSTs: it confirms the record (bounded, read-only) and applies every rule
+  // below to the merged set, or refuses with zero writes.
   if (
     Number.isSafeInteger(ownRecordId) &&
     ownRecordId > 0 &&
@@ -337,13 +344,10 @@ export async function publishPrE2eCheck(
     if (!confirmed) return { outcome: "unconfirmed" };
     records = confirmed;
   }
-  if (records.length > 1)
-    return quarantine(api, records, ["more than one same-name record exists"], detailsUrl);
-  const previous = records[0];
-  // Revoke before parsing identity or doing anything that might throw. Even a
-  // missing, forged, future or perfectly plausible marker cannot prevent this.
-  if (previous)
-    await quarantine(api, records, ["previous content cannot be attributed to this invocation"], detailsUrl);
+  // All same-name records (re-run copies included) are treated as one. None is
+  // trusted, only replaced. Revoke before parsing identity or doing anything that
+  // might throw: a missing, forged, future or plausible marker cannot prevent it.
+  await revoke(api, records, detailsUrl);
   if (!MODES.has(mode)) throw new Error("Unknown gate publication mode.");
   if (!Number.isSafeInteger(runId) || runId <= 0)
     throw new Error("Trusted run identity is unavailable.");
@@ -351,7 +355,7 @@ export async function publishPrE2eCheck(
   const attempt = Number(attemptMatch?.[1]);
   if (!Number.isSafeInteger(attempt) || attempt <= 0)
     throw new Error("Trusted run attempt is unavailable.");
-  if (!previous && mode === "reset")
+  if (!records.length && mode === "reset")
     throw new Error("There is no gate record to reset.");
 
   const pending = mode === "begin" || mode === "reset" || mode === "initialize";
@@ -371,8 +375,12 @@ export async function publishPrE2eCheck(
       text: `g5-publisher:${runId}:${attempt}`,
     },
   };
-  const record = previous
-    ? await api("PATCH", `/check-runs/${previous.id}`, body)
-    : await api("POST", "/check-runs", { ...body, head_sha: headSha });
-  return { outcome: "written", record };
+  if (!records.length)
+    return { outcome: "written", record: await api("POST", "/check-runs", { ...body, head_sha: headSha }) };
+  // A failed write throws and can leave the records differing; readers refuse
+  // such a set, and the next invocation rewrites all of them.
+  const written = [];
+  for (const previous of records)
+    written.push(await api("PATCH", `/check-runs/${previous.id}`, body));
+  return { outcome: "written", record: written[0] };
 }

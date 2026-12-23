@@ -202,7 +202,6 @@ const safeJson = (value) =>
     .replaceAll("<", "\\u003c");
 
 const REFUSALS = {
-  quarantined: "The PR gate has unproven or duplicate records; it stays failed.",
   unconfirmed:
     "The gate record created by this run could not be confirmed; rerun the admission job.",
 };
