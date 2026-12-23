@@ -11,8 +11,8 @@ const SHARED = [
   /^app\/(.*\/)?layout\.(tsx|ts|jsx|js)$/,
   /^components\/(ui|providers)\//,
   /^components\/ConvexClientProvider\.tsx$/,
-  /^convex\/schema\.ts$/,
-  /^convex\/utils\//,
+  // Every backend file: modules import and call each other, which the map's sources do not follow.
+  /^convex\//,
 ];
 const VIEWPORTS = { desktop: { width: 1440, height: 900 }, phone: { width: 375, height: 812 } };
 const FULL_MATRIX = [["en", "desktop"], ["en", "phone"], ["ar", "desktop"], ["ar", "phone"]];

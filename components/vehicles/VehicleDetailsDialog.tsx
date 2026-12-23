@@ -43,9 +43,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEffect, useState, useRef } from "react";
 import { TestDriveDialog } from "@/components/test_drives/TestDriveDialog";
+import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drives/TestDriveButtons";
 import { WorkOrderDialog } from "@/components/work_orders/WorkOrderDialog";
 import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab";
-import { VehicleMarketingTab } from "@/components/vehicles/VehicleMarketingTab";
+import { MarketingSection } from "@/components/vehicles/MarketingSection";
+import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
+import { useVehicleDetailsTabs, type VehicleDetailsGroup } from "@/hooks/useVehicleDetailsTabs";
 import { EmptyState } from "@/components/ui/empty-state";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -69,8 +72,6 @@ interface VehicleDetailsDialogProps {
   canViewPurchasePrice: boolean;
 }
 
-type VehicleDetailsGroup = "overview" | "sales_activity" | "operations" | "financials" | "marketing";
-
 export function VehicleDetailsDialog({
   vehicle,
   open,
@@ -85,6 +86,7 @@ export function VehicleDetailsDialog({
   const canEditVehicles = !permissionsLoading && hasPermission(PERMISSIONS.EDIT_VEHICLES);
   const canViewCustomers = !permissionsLoading && hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const canCreateVehicles = !permissionsLoading && hasPermission(PERMISSIONS.CREATE_VEHICLES);
+  const marketingAccess = useVehicleMarketingAccess(open);
   // Correcting a posted cost returns the cost, so it needs both permissions (SCRUM-650).
   const canCorrectCost =
     !permissionsLoading &&
@@ -178,7 +180,8 @@ export function VehicleDetailsDialog({
   // authority as recording one (SCRUM-444). Reserving without a deposit does not.
   const [reservationExpiresAt, setReservationExpiresAt] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
+  const [chosenGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
+  const { offered, activeGroup } = useVehicleDetailsTabs(chosenGroup, marketingAccess, setActiveGroup);
 
   // Closing the dialog, or looking at another vehicle, clears the chosen
   // methods: the next open starts with none chosen (SCRUM-469). It deliberately
@@ -434,7 +437,7 @@ export function VehicleDetailsDialog({
         <div className="flex-1 flex flex-col min-h-0">
           <div className="px-6 border-b overflow-x-auto shrink-0">
             <nav aria-label={t("VehicleDetailsSections")} className="bg-transparent h-12 p-0 -mb-px flex w-max min-w-full justify-start">
-              {(!permissionsLoading && hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO)) && (
+              {offered.overview && (
                 <button
                   type="button"
                   aria-current={activeGroup === "overview" ? "page" : undefined}
@@ -444,7 +447,7 @@ export function VehicleDetailsDialog({
                   {t("Overview" as any)}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_LEADS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_TEST_DRIVES) || hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO))) && (
+              {offered.sales_activity && (
                 <button
                   type="button"
                   aria-current={activeGroup === "sales_activity" ? "page" : undefined}
@@ -457,7 +460,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_TASKS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_WORK_ORDERS))) && (
+              {offered.operations && (
                 <button
                   type="button"
                   aria-current={activeGroup === "operations" ? "page" : undefined}
@@ -467,7 +470,7 @@ export function VehicleDetailsDialog({
                   {t("Operations")}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_EXPENSES) || hasPermission(PERMISSIONS.VIEW_VEHICLE_VALUATIONS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO))) && (
+              {offered.financials && (
                 <button
                   type="button"
                   aria-current={activeGroup === "financials" ? "page" : undefined}
@@ -480,7 +483,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {(!permissionsLoading && hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO)) && (
+              {offered.marketing && (
                 <button
                   type="button"
                   aria-current={activeGroup === "marketing" ? "page" : undefined}
@@ -840,7 +843,7 @@ export function VehicleDetailsDialog({
               <h2 className="text-base font-semibold mb-4">{t("TestDrives")}</h2>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-semibold text-sm">{t("TestDrivesRecord" as any) || "Test Drives Record"}</h3>
-                <Button size="sm" onClick={() => { setSelectedTestDrive(null); setTestDriveOpen(true); }}>{t("LogTestDrive" as any) || "Log Test Drive"}</Button>
+                <LogTestDriveButton onClick={() => { setSelectedTestDrive(null); setTestDriveOpen(true); }} />
               </div>
               {!relations ? (
                 <div className="space-y-3 mt-4">
@@ -868,13 +871,7 @@ export function VehicleDetailsDialog({
                       {td.notes && (
                         <p className="text-xs mt-2 italic border-t pt-2 border-border/50">&ldquo;{td.notes}&rdquo;</p>
                       )}
-                      {!td.endTime && (
-                        <div className="mt-3 flex justify-end">
-                          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setSelectedTestDrive(td); setTestDriveOpen(true); }}>
-                            {t("CompleteDrive" as any)}
-                          </Button>
-                        </div>
-                      )}
+                      {!td.endTime && <CompleteDriveButton onClick={() => { setSelectedTestDrive(td); setTestDriveOpen(true); }} />}
                     </div>
                   ))}
                 </div>
@@ -1229,10 +1226,7 @@ export function VehicleDetailsDialog({
                 )}
               </div>
             </section>
-            <section hidden={activeGroup !== "marketing"} className="m-0 rounded-lg border p-4 focus-visible:outline-none">
-              <h2 className="text-base font-semibold mb-4">{t("Marketing")}</h2>
-              <VehicleMarketingTab vehicleId={vehicle._id} />
-            </section>
+            {offered.marketing && <MarketingSection vehicleId={vehicle._id} allowed={marketingAccess === "allowed"} hidden={activeGroup !== "marketing"} />}
           </div>
         </div>
       </DialogContent>

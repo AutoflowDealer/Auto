@@ -46,7 +46,7 @@ afterAll(() => {
 
 const byName = (a: string, b: string) => a.localeCompare(b);
 let runs = 0;
-function output(verdict: object | null) {
+function output(verdict: unknown) {
   runs += 1;
   const out = path.join(root, `run${runs}`);
   const write = (file: string, text: string) => {
