@@ -20,6 +20,19 @@ When evidence shows the same agent mistake has occurred twice in this repo, invo
 
 Invocation is enforced, not optional. A session hook (`.claude/settings.json`) blocks commit, push and PR creation until the skills required for the touched paths have been invoked, and the required `skill-evidence` PR check fails a money, permission or gate PR whose body lacks a filled `## Skill evidence` section (red run, `/simplify` output, Seat 1 session and model, Seat 2 model and effort). See the Enforcement section of `.claude/skills/README.md`. These checks never write `review-evidence/*.json`.
 
+### Checks no tool makes for you
+
+Repeated agent mistakes that no lint rule can decide (SCRUM-1237). Check each one that applies, both when writing and when reviewing.
+
+- A new or changed checker has a test for empty, missing and partial input, each expecting it to fail. Structured input (YAML, JSON, source code) is read with its real parser, not a pattern.
+- A link stored on a row is not trusted: before the linked row is shown, returned, restored or copied, compare its `orgId` (or use `requireOwnedRow`). The test plants a second organisation's row in the link.
+- A query that says whether an action is allowed calls the same exported predicate the mutation calls, and a test shows both refusing the same case.
+- A redesign or split lists each control and behaviour of the old screen in the PR, and each has a test or a recorded ruling that drops it.
+- Every "refuses", "always" or "never" in a PR body or ADR points to the test or line that does it. Otherwise remove it.
+- `maximumRowsRead` and `maximumBytesRead` do not bound a page when the client sends an end cursor. Prove a read limit on a real local backend; `convex-test` applies it and the real backend does not.
+- A screen says "none", "off" or "not connected" only after every read behind that sentence has answered. Its test renders once with each read still pending.
+- A step that holds a credential, or whose logs are public, reports the stage and exit code, never the other system's text. Its test plants a canary value and finds it in no output or artifact.
+
 ### Issue tracker
 
 User-invoked `to-spec`, `to-tickets`, `wayfinder` and `implement-spec` use this project's existing Jira workflow. See `docs/agents/issue-tracker.md`, and the `implement-spec` conditions in `.claude/skills/README.md`. This setup does not adopt other upstream workflows or change the rules and gates above or below this section.
