@@ -61,7 +61,7 @@ Because the job logs are public, a failure prints only the seed's own messages: 
 
 - `bootstrapE2EOrganization` is unchanged. Workflows that do not opt in, including the accounting rehearsal that needs an empty ledger, see no difference.
 - The script must not run on a backend the accounting rehearsal will use.
-- The signed-in explorer workflow calls it and reads the output file. The role-audit workflow needs a later change to do the same.
+- The signed-in explorer workflow and the role audit (`pilot-role-audit.yml`) call it and read the output file. The role audit opens both deal pages for every role, locale and viewport (`playwright/role-audit/deal-pages.spec.ts`). The candidate role audit in `browser-attack-swarm.yml` does not seed, and its results say the deal cells are not part of that run.
 - Cash on hand ends below zero (21,000 paid out, 12,500 received), as it does in the accounting rehearsal. A later check that treats negative cash as a defect must allow for this.
 - No production function, schema, permission or deploy step changes.
 
