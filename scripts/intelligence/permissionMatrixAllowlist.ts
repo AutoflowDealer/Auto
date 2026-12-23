@@ -134,6 +134,7 @@ export const MEMBER_ONLY_ALLOWLIST: AllowEntry[] = [
     "convex/notifications.ts:markAsRead",
     "convex/notifications.ts:markAllAsRead",
     "convex/notifications.ts:archive",
+    "convex/notifications.ts:archiveRead", // archives only the caller's own read rows, through the org + user index
     "convex/pushSubscriptions.ts:subscribe",
     "convex/pushSubscriptions.ts:unsubscribe",
     "convex/pushSubscriptions.ts:listMyDevices",

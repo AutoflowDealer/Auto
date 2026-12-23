@@ -543,9 +543,9 @@ import type * as utils_manualJournalValidation from "../utils/manualJournalValid
 import type * as utils_marketplaceMatching from "../utils/marketplaceMatching.js";
 import type * as utils_marketplaceWeeklyReportEmail from "../utils/marketplaceWeeklyReportEmail.js";
 import type * as utils_materialization from "../utils/materialization.js";
+import type * as utils_messageView from "../utils/messageView.js";
 import type * as utils_metaText from "../utils/metaText.js";
 import type * as utils_money from "../utils/money.js";
-import type * as utils_messageView from "../utils/messageView.js";
 import type * as utils_notifications from "../utils/notifications.js";
 import type * as utils_openingAccountPolicy from "../utils/openingAccountPolicy.js";
 import type * as utils_openingAdvanceBasis from "../utils/openingAdvanceBasis.js";
@@ -1329,9 +1329,9 @@ declare const fullApi: ApiFromModules<{
   "utils/marketplaceMatching": typeof utils_marketplaceMatching;
   "utils/marketplaceWeeklyReportEmail": typeof utils_marketplaceWeeklyReportEmail;
   "utils/materialization": typeof utils_materialization;
+  "utils/messageView": typeof utils_messageView;
   "utils/metaText": typeof utils_metaText;
   "utils/money": typeof utils_money;
-  "utils/messageView": typeof utils_messageView;
   "utils/notifications": typeof utils_notifications;
   "utils/openingAccountPolicy": typeof utils_openingAccountPolicy;
   "utils/openingAdvanceBasis": typeof utils_openingAdvanceBasis;
