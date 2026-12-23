@@ -3,14 +3,22 @@
 // TRUST MODEL. The allowance (thresholds, exemptions, generated/migration lists,
 // size ceilings, grandfathered imports) is read from the TARGET branch with
 // `git`, never from the PR tree, so a PR cannot raise its own allowance:
-//   pull_request : origin/$GITHUB_BASE_REF
+//   pull_request : the merge base of HEAD and origin/$GITHUB_BASE_REF
 //   push         : the pre-push SHA (github.event.before via GUARDRAILS_PUSH_BEFORE);
 //                  a missing/zero SHA or a non-fast-forward push fails closed
+//   otherwise    : the merge base of HEAD and origin/main (merge_group, local)
+//   --base <ref> : exactly that ref
+// Why the merge base (SCRUM-1235): CI checks out GitHub's merge commit (the PR
+// merged into the target as it was at the push), but fetches the target when the
+// job starts, which may be newer. The merge base is the target commit the tree
+// was merged with, so a later change on the target cannot fail the PR. The limits
+// can then be older than the target's tip; the merge queue runs this check again
+// on a commit built on the current target.
+// https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request
 // On bootstrap (target has no guardrail files) the PR's config is checked
 // against the pinned owner policy (rules.mjs BOOTSTRAP_POLICY) and may exclude
 // only files that already exist on the target. Prettier options always come
 // from the target.
-//   local        : origin/main, or --base <ref>
 // The PR tree's config/baseline are the NEXT target: they are checked for
 // completeness against disk and may only tighten. Residual risk: a PR can edit
 // this checker or the workflow step itself; that is visible in review only.
@@ -96,6 +104,25 @@ function resolveCommit(cwd, ref) {
     );
   }
   return result.stdout.toString("utf8").trim();
+}
+
+/**
+ * The ref and the commit that hold the allowance. An explicit --base and the
+ * pre-push SHA are used as given; a target branch is read at its merge base with
+ * HEAD (see the trust model above).
+ */
+function resolveTrustedBase(cwd, env, explicit) {
+  const ref = resolveBaseRef(env, explicit);
+  const commit = resolveCommit(cwd, ref);
+  if (explicit || ref === env.GUARDRAILS_PUSH_BEFORE) return { ref, commit };
+  const mergeBase = git(cwd, ["merge-base", "HEAD", commit]);
+  if (mergeBase.status !== 0) {
+    throw new Error(
+      `Trusted base "${ref}" has no merge base with HEAD. In CI the checkout needs the full ` +
+        "history (fetch-depth: 0). Refusing to fall back to the PR tree.",
+    );
+  }
+  return { ref, commit: mergeBase.stdout.toString("utf8").trim() };
 }
 
 /** File text at a commit, or null when the path does not exist there. */
@@ -378,8 +405,7 @@ function measureCountPins({ cwd, baseCommit, inventory, readDisk, targetBlobs, t
  *   bootstrapPolicy?: { maxLines: number, productionRoots: string[], extensions: string[] } }} options
  */
 export async function runGuardrails({ cwd, env = process.env, base, log = () => {}, bootstrapPolicy }) {
-  const baseRef = resolveBaseRef(env, base);
-  const baseCommit = resolveCommit(cwd, baseRef);
+  const { ref: baseRef, commit: baseCommit } = resolveTrustedBase(cwd, env, base);
   if (!base && env.GITHUB_EVENT_NAME === "push" &&
     git(cwd, ["merge-base", "--is-ancestor", baseCommit, "HEAD"]).status !== 0) {
     throw new Error(`Pre-push SHA ${baseCommit} is not an ancestor of HEAD (non-fast-forward push); refusing.`);
@@ -479,7 +505,9 @@ async function main() {
   const cwd = gitText(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
   const base = argValue(args, "--base");
   if (args.includes("--write-baseline")) {
-    const baseline = await writeBaseline(cwd, argValue(args, "--source") ?? "HEAD", resolveBaseRef(process.env, base));
+    // The same commit the check reads, so a branch behind the target writes a baseline it accepts.
+    const { commit: baseCommit } = resolveTrustedBase(cwd, process.env, base);
+    const baseline = await writeBaseline(cwd, argValue(args, "--source") ?? "HEAD", baseCommit);
     console.log(
       `wrote ${BASELINE_PATH}: ${Object.keys(baseline.sizeCeilings).length} size ceilings, ` +
         `${baseline.importGrandfather.length} grandfathered imports @ ${baseline.sourceCommit}`,
