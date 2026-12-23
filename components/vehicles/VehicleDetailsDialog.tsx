@@ -64,6 +64,7 @@ import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { DepositReceiptBankPicker, useDepositReceiptBankOptions } from "@/components/deposits/DepositReceiptBankPicker";
 import { OpeningCostBadge, hasOpeningCost } from "@/components/vehicles/OpeningCostBadge";
+import { ExpenseAmount, ExpenseTotalRow, WorkOrderTotal } from "@/components/vehicles/VehicleRelationAmounts";
 
 interface VehicleDetailsDialogProps {
   vehicle: Doc<"vehicles"> | null;
@@ -793,15 +794,10 @@ export function VehicleDetailsDialog({
                         )}
                         {exp.notes && <p className="text-xs mt-1 italic">{exp.notes}</p>}
                       </div>
-                      <span className="font-semibold text-destructive">{exp.amount.toLocaleString()} JOD</span>
+                      <ExpenseAmount amount={exp.amount} />
                     </div>
                   ))}
-                  <div className="pt-2 border-t flex justify-between items-center">
-                    <span className="text-sm font-semibold">{t("TotalExpenses" as any) || "Total Expenses"}</span>
-                    <span className="font-bold text-destructive">
-                      {relations.expenses.reduce((sum, e) => sum + e.amount, 0).toLocaleString()} JOD
-                    </span>
-                  </div>
+                  <ExpenseTotalRow expenses={relations.expenses} />
                 </div>
               )}
             </section>
@@ -896,7 +892,9 @@ export function VehicleDetailsDialog({
                     <button
                       key={wo._id}
                       type="button"
-                      className="w-full text-start bg-muted/30 p-4 rounded-lg border text-sm hover:bg-muted/50 transition-colors cursor-pointer"
+                      className="w-full text-start bg-muted/30 p-4 rounded-lg border text-sm enabled:hover:bg-muted/50 transition-colors enabled:cursor-pointer"
+                      // The editor saves every task cost back, so it opens only on a row that carries them.
+                      disabled={wo.totalCost === undefined}
                       onClick={() => { setSelectedWorkOrder(wo); setWorkOrderOpen(true); }}
                     >
                       <div className="flex justify-between items-start mb-2">
@@ -911,7 +909,7 @@ export function VehicleDetailsDialog({
 
                       <div className="flex justify-between items-center mt-3 pt-3 border-t border-border/50">
                         <span className="text-muted-foreground text-xs">{wo.tasks.length} task{wo.tasks.length !== 1 && 's'}</span>
-                        <span className="font-semibold text-primary">{t("Total" as any)}: {wo.totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })} JOD</span>
+                        <WorkOrderTotal totalCost={wo.totalCost} />
                       </div>
                     </button>
                   ))}
