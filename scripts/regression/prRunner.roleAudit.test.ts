@@ -47,10 +47,13 @@ const roleSources = (override: Record<string, ReturnType<typeof roleReport> | nu
   return report ? [{ configName: `role-audit-${role}`, report }] : [];
 });
 
-function withListing<T>(callback: () => T): T {
-  // As in the repository, only the role audit config lists the audit spec.
-  const listed = (file: string) => ({ errors: [], config: configOf(file), suites: [{ specs: [{ ...(file === "playwright.role-audit.config.ts" ? { file: "audit-role-access.spec.ts", title: TITLE } : { file: "other.spec.ts", title: "other" }),
-    tests: [{ projectId: "role-regressions", status: "skipped", results: [] }] }] }] });
+function withListing<T>(callback: () => T, alsoListOther: string[] = []): T {
+  // As in the repository, only the role audit config lists the audit spec, and it also collects other specs.
+  const spec = (name: string, title: string) => ({ file: name, title, tests: [{ projectId: "role-regressions", status: "skipped", results: [] }] });
+  const listed = (file: string) => ({ errors: [], config: configOf(file), suites: [{ specs: [
+    file === "playwright.role-audit.config.ts" ? spec("audit-role-access.spec.ts", TITLE) : spec("other.spec.ts", "other"),
+    ...(alsoListOther.includes(file) ? [spec("other.spec.ts", "other")] : []),
+  ] }] });
   vi.mocked(spawnSync).mockImplementation((command, args, options) => {
     if (Array.isArray(args) && args.includes("--list")) {
       const file = path.basename(args[args.indexOf("--config") + 1]);
@@ -86,6 +89,14 @@ describe("SCRUM-1223 role audit evidence in the regression library", () => {
   it("does not take a report from another config as a role's evidence", () => {
     expect(judge(roleSources({ SALES: reportOf("playwright.config.ts", execution()) }))).toBe("PLAYWRIGHT_CONFIG_MISMATCH");
     expect(judge([{ configName: "tests", report: reportOf("playwright.config.ts", execution()) }])).toBe("ROLE_AUDIT_EVIDENCE_NOT_JOINED");
+  });
+
+  it("does not demand a role config run from another record whose spec that config also collects", () => {
+    const other = { ...record, id: "other", impl: { file: "playwright/tests/other.spec.ts", testName: "other" } };
+    const own = { ...reportOf("playwright.config.ts", null), suites: [{ specs: [{ file: "other.spec.ts", title: "other", tests: [execution()] }] }] };
+    const sources = [{ configName: "tests", report: own }, ...roleSources()];
+    const code = withListing(() => evaluatePlaywright([other] as never, sources as never, root)[0].code, ["playwright.role-audit.config.ts"]);
+    expect(code).toBe("PASS");
   });
 
   it("the full tier accepts the six role reports beside its required reports", () => {

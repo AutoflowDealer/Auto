@@ -283,7 +283,7 @@ function collectionRefusal(found, inventory, binding) {
 /** Judge-owned discovery; execution JSON is consistency-checked, not authenticated. */
 export function evaluatePlaywright(records, sources, root) {
   const inventory = discoverPlaywright(sources, root);
-  return judgeByRole(records, sources, (subset, reports) => evaluateBrowserRecords(subset, reports, root, inventory));
+  return judgeByRole(records, sources, inventory, (subset, reports, listed) => evaluateBrowserRecords(subset, reports, root, listed));
 }
 
 // The trusted authenticated job has already run independent discovery with the
@@ -485,7 +485,7 @@ export function collectScenarioExecutions({ root, config, execute = runVitest, c
     issues.push(...prReportProblems(playwrightReports, reports, discovery, requirePrReports));
   }
   const localBrowserVerdicts = tier === "full" || playwrightReports.length > 0
-    ? judgeByRole(selection.browserSelected, playwrightReports, (subset, chosen) => evaluateBrowserRecords(subset, chosen, root, discovery))
+    ? judgeByRole(selection.browserSelected, playwrightReports, discovery, (subset, chosen, listed) => evaluateBrowserRecords(subset, chosen, root, listed))
     : null;
   const mayJoin = tier === "pr" && localBrowserVerdicts && resolveBrowserReplays && !issues.length && !selection.changedFilesUnavailable;
   const joined = mayJoin ? joinMissingTrustedReplays(localBrowserVerdicts, selection.browserSelected, resolveBrowserReplays) : localBrowserVerdicts;
