@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { test, expect, type Browser, type TestInfo } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 const ROOT = resolve(__dirname, "../..");
 const RUN = resolve(ROOT, "test-results/radix-direction", `run-${Date.now()}-${process.pid}`);
 let bundle: string;
@@ -43,7 +44,7 @@ async function replay(browser: Browser, testInfo: TestInfo, { locale, width }: V
     await expect(popup).toBeVisible();
     await expect(popup).toHaveCSS("opacity", "1");
     expect(await popup.evaluate(element => document.getElementById("root")?.contains(element))).toBe(false);
-    await page.screenshot({ path: testInfo.outputPath("select-open.png") });
+    await captureWithDiagnostics(page, { path: testInfo.outputPath("select-open.png") }, () => testInfo.outputPath("capture-failure.json"));
     await expect.soft(trigger).toHaveCSS("direction", direction);
     await expect.soft(popup).toHaveCSS("direction", direction);
     await page.keyboard.press("Escape");
