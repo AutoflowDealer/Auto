@@ -356,8 +356,10 @@ describe("vehicle facts", () => {
   }
 
   test("a reply about a car keeps the facts it used after the car is sold", async () => {
-    const { t, d } = await ready({ vehicle: { vin: "LC0C14DA5S0000001" } });
-    const used = { vin: "LC0C14DA5S0000001", ...SEEDED_FACTS };
+    // Values no other test seeds, so a row that stores a constant instead of the car's own value fails.
+    const own = { vin: "LC0C14DA5S0000001", mileage: 37_250, color: "Pearl White", transmission: "CVT" };
+    const { t, d } = await ready({ vehicle: own });
+    const used = { ...SEEDED_FACTS, ...own };
     expect(await recordedFacts(t, d)).toStrictEqual(used);
     await t.run((ctx) => ctx.db.patch(d.vehicleId, { status: "SOLD", mileage: 9000 }));
     expect((await rows(t))[0].vehicleFacts).toStrictEqual(used);
