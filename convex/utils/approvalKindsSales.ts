@@ -11,7 +11,9 @@ import { fromMinorUnits } from "./money";
 import { PERMISSIONS } from "./permissions";
 import { isCashBalanceApprovalDisabled } from "./saleDebtContainment";
 import { canReadVehicleCost, projectVehicleEditPayloadForRole } from "./vehicleCostVisibility";
-import { parseVehicleSourceType, vehicleRequestCost, vehicleUpdateCost } from "./vehicleSourceShape";
+import {
+  parseVehicleSourceType, requestedVehicleSourceTypeChange, vehicleRequestCost, vehicleUpdateCost,
+} from "./vehicleSourceShape";
 
 const profit = tableKind<Doc<"profitApprovalRequests">>({
   kind: "PROFIT",
@@ -78,19 +80,24 @@ const vehicleEdit = tableKind<Doc<"vehicleEdits">>({
         .some((field) => row.payload[field] !== undefined && shown[field] === undefined);
       // The cost `vehicleEdits.resolve` would record for the ownership this request leads to.
       let cost: ReturnType<typeof vehicleUpdateCost>;
+      // Approval refuses an edit that changes who owns the car, whoever answers it.
+      let changesOwnership = false;
       if (row.type === "CREATE") {
         cost = vehicleRequestCost(parseVehicleSourceType(row.payload.sourceType) === "SOURCED", row.payload);
       } else if (vehicle) {
-        cost = vehicleUpdateCost(vehicle, row.payload);
+        changesOwnership = requestedVehicleSourceTypeChange(vehicle, row.payload) !== null;
+        if (!changesOwnership) cost = vehicleUpdateCost(vehicle, row.payload);
       }
+      // A block that comes from the cost would tell a role without cost that the two costs differ.
+      const seesCost = canReadVehicleCost(env.role);
       return {
         requestType: row.type,
         vehicleId: vehicle?._id,
         vehicleLabel: vehicleTitle(vehicle) ?? vehicleTitle(shown),
         amount: shown.sellingPrice,
         currency: shown.sellingPrice === undefined ? undefined : await env.currency(),
-        approvalBlocked: cost === "REFUSED" ? true : undefined,
-        purchaseCost: cost === "REFUSED" || !canReadVehicleCost(env.role) ? undefined : cost,
+        approvalBlocked: changesOwnership || (seesCost && cost === "REFUSED") ? true : undefined,
+        purchaseCost: seesCost && cost !== "REFUSED" ? cost : undefined,
         minimumProfit: shown.minimumProfit,
         reason: shown.notes,
         ...(kept ? { withheld: ["COST" as const] } : {}),

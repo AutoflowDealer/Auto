@@ -127,10 +127,11 @@ const payroll = tableKind<Doc<"payrollRuns">>({
       askedAt: row.createdAt,
       askedBy: row.createdBy,
       waitsForOther: paidByIt,
+      // No total for anyone: approval recalculates the run, so the saved total may not be what is approved.
       details: async () => ({
         subject: `${row.periodMonth}/${row.periodYear}`,
         ...(env.has(PERMISSIONS.VIEW_PAYROLL)
-          ? { amount: fromMinorUnits(row.totalNetMinor, row.currency), currency: row.currency, reason: row.reapprovalReason }
+          ? { reason: row.reapprovalReason }
           : { withheld: ["FIGURES" as const] }),
       }),
     };
