@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/applications/cockpit/SaleDealCockpit.tsx",
-      "callSiteId": "components/applications/cockpit/SaleDealCockpit.tsx:105:5",
+      "callSiteId": "components/applications/cockpit/SaleDealCockpit.tsx:122:29",
       "functionId": "deposits:quoteAllocation",
       "contractPath": "quoteId",
       "kind": "TYPE_UNKNOWN",
