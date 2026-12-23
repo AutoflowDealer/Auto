@@ -10,6 +10,7 @@ import {
   MEMBER_CONVERSATION_LIMIT,
   countUnread,
   describeConversations,
+  isUnread,
   listedConversationValidator,
   markTime,
   participantState,
@@ -145,16 +146,8 @@ export const getConversation = query({
       }),
     );
 
-    const myState = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) =>
-        q.eq("conversationId", args.conversationId).eq("userId", user._id),
-      )
-      .unique();
-    const hasUnread =
-      conv.lastMessageSenderId !== undefined &&
-      conv.lastMessageAt > (myState?.lastReadAt ?? 0) &&
-      conv.lastMessageSenderId !== user._id;
+    const myState = await participantState(ctx, args.conversationId, user._id);
+    const hasUnread = isUnread({ conversation: conv, state: myState }, user._id);
 
     // Typing indicators from other members
     const now = Date.now();
