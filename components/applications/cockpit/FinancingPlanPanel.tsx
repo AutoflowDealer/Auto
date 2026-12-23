@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Eye, EyeOff, Landmark } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
+import { Amount, groupHeading, Row, rowList, sectionNote } from "./SectionRows";
 
 /**
  * The CUSTOMER'S financing plan, as the quote recorded it.
@@ -56,76 +56,58 @@ export function FinancingPlanPanel({
 
   const money = (value: number | undefined) =>
     value === undefined ? (
-      <span className="text-muted-foreground">{t("FactUnavailable")}</span>
+      t("FactUnavailable")
     ) : (
-      <bdi className="tabular-nums" dir="ltr">
-        {formatMajor(value, plan.currency)}
-      </bdi>
+      <Amount>{formatMajor(value, plan.currency)}</Amount>
     );
 
   return (
-    <Card data-testid="deal-financing-plan">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-            <Landmark className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-            {t("FinancingPlanHeading")}
-          </CardTitle>
-        <p className="text-xs text-muted-foreground">{t("FinancingPlanNote")}</p>
-      </CardHeader>
-      <CardContent>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-          {plan.financierName && (
+    <div data-testid="deal-financing-plan">
+      <h4 className={groupHeading}>{t("FinancingPlanHeading")}</h4>
+      <p className={sectionNote}>{t("FinancingPlanNote")}</p>
+      <dl className={rowList}>
+        {plan.financierName && (
+          <Row label={t("FinancingProvider")}>
+            <bdi>{plan.financierName}</bdi>
+          </Row>
+        )}
+        <Row label={t("CustomerPrice")}>{money(plan.vehiclePrice)}</Row>
+        <Row label={t("DownPaymentLabel")}>{money(plan.downPayment)}</Row>
+        <Row label={t("FinancedAmountLabel")}>{money(plan.totalFinancedAmount)}</Row>
+        <Row label={t("TermLabel")}>
+          {plan.termMonths === undefined ? (
+            t("FactUnavailable")
+          ) : (
             <>
-              <dt className="text-muted-foreground">{t("FinancingProvider")}</dt>
-              <dd className="text-end font-medium">
-                <bdi>{plan.financierName}</bdi>
-              </dd>
+              <bdi className="tabular-nums" dir="ltr">
+                {plan.termMonths}
+              </bdi>{" "}
+              {t("MonthsUnit")}
             </>
           )}
-          <dt className="text-muted-foreground">{t("CustomerPrice")}</dt>
-          <dd className="text-end font-medium">{money(plan.vehiclePrice)}</dd>
-          <dt className="text-muted-foreground">{t("DownPaymentLabel")}</dt>
-          <dd className="text-end font-medium">{money(plan.downPayment)}</dd>
-          <dt className="text-muted-foreground">{t("FinancedAmountLabel")}</dt>
-          <dd className="text-end font-medium">{money(plan.totalFinancedAmount)}</dd>
-          <dt className="text-muted-foreground">{t("TermLabel")}</dt>
-          <dd className="text-end font-medium">
-            {plan.termMonths === undefined ? (
-              <span className="text-muted-foreground">{t("FactUnavailable")}</span>
-            ) : (
-              <>
-                <bdi className="tabular-nums" dir="ltr">
-                  {plan.termMonths}
-                </bdi>{" "}
-                {t("MonthsUnit")}
-              </>
-            )}
-          </dd>
-          <dt className="text-muted-foreground">{t("InstallmentLabel")}</dt>
-          <dd className="text-end font-semibold">{money(plan.monthlyInstallment)}</dd>
-          {plan.nationalId && (
-            <>
-              <dt className="text-muted-foreground">{t("NationalIdLabel")}</dt>
-              <dd className="flex items-center justify-end gap-1.5 font-medium">
-                <bdi className="tabular-nums" dir="ltr" data-testid="deal-financing-plan-national-id">
-                  {identifierShown ? plan.nationalId : maskIdentifier(plan.nationalId)}
-                </bdi>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6"
-                  aria-pressed={identifierShown}
-                  aria-label={t(identifierShown ? "HideNationalId" : "ShowNationalId")}
-                  onClick={() => setIdentifierShown((shown) => !shown)}
-                >
-                  {identifierShown ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </Button>
-              </dd>
-            </>
-          )}
-        </dl>
-      </CardContent>
-    </Card>
+        </Row>
+        <Row label={t("InstallmentLabel")}>{money(plan.monthlyInstallment)}</Row>
+        {plan.nationalId && (
+          <Row label={t("NationalIdLabel")}>
+            <span className="flex items-center justify-end gap-1.5">
+              <bdi className="tabular-nums" dir="ltr" data-testid="deal-financing-plan-national-id">
+                {identifierShown ? plan.nationalId : maskIdentifier(plan.nationalId)}
+              </bdi>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="-my-2 size-11 shrink-0"
+                aria-pressed={identifierShown}
+                aria-label={t(identifierShown ? "HideNationalId" : "ShowNationalId")}
+                onClick={() => setIdentifierShown((shown) => !shown)}
+              >
+                {identifierShown ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </Button>
+            </span>
+          </Row>
+        )}
+      </dl>
+    </div>
   );
 }

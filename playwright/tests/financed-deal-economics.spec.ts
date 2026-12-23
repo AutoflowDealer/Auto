@@ -21,6 +21,7 @@ import {
   recordApprovedAmount,
   recordQuotation,
 } from "../fixtures/financedDeal";
+import { anyOf, closedMark, exactlyOneOf, openDealSections } from "../fixtures/dealPageEither";
 import { displayedAmount } from "../fixtures/displayedAmount";
 import { confirmDisbursement } from "../fixtures/dealScenarios";
 import { newDealLifecycleContext } from "../fixtures/dealLifecycleContext";
@@ -167,9 +168,10 @@ test.describe("recording a financed deal's economics through the interface", () 
 
         // The salesperson is NOT offered the approval — the server would refuse
         // it, and an action that only produces a refusal is not offered.
+        await openDealSections(page);
         await expect(
           page.getByRole("button", {
-            name: copy.RecordApprovedPurchaseAction,
+            name: exactlyOneOf(copy.RecordApprovedPurchaseAction, copy.DealPageDo_RecordApprovedPurchaseAction_do),
           }),
         ).toHaveCount(0);
 
@@ -227,7 +229,7 @@ test.describe("recording a financed deal's economics through the interface", () 
         const nextStep = managerPage.getByTestId("deal-next-step");
         // The checklist can use the same translated name as the primary action.
         const primaryAction = nextStep.getByTestId("deal-next-step-action");
-        await expect(nextStep).toContainText(copy.StageHandover);
+        await expect(nextStep).toContainText(anyOf(copy.StageHandover, copy.DealPageHandoverPlainTitle));
 
         // The sale is recognised on the handover date, which the server stamps
         // with its own clock when the handover is confirmed, and it refuses to
@@ -238,7 +240,7 @@ test.describe("recording a financed deal's economics through the interface", () 
         const periodWindow = await ensureOpenAccountingPeriod(setupPage);
 
         await primaryAction
-          .and(nextStep.getByRole("button", { name: copy.RegisterHandoverAction, exact: true }))
+          .and(nextStep.getByRole("button", { name: exactlyOneOf(copy.RegisterHandoverAction, copy.DealPageDo_RegisterHandoverAction_do) }))
           .click();
         const handoverDialog = managerPage.getByRole("dialog");
         // The one-way door, stated before it closes. `reopenApproval` refuses once
@@ -262,8 +264,7 @@ test.describe("recording a financed deal's economics through the interface", () 
         // block now names the step AFTER handover and offers it.
         const expectedPayment = primaryAction.and(
           nextStep.getByRole("button", {
-            name: copy.RegisterExpectedPaymentAction,
-            exact: true,
+            name: exactlyOneOf(copy.RegisterExpectedPaymentAction, copy.DealPageDo_RegisterExpectedPaymentAction_do),
           }),
         );
         await expect(expectedPayment).toBeVisible();
@@ -285,12 +286,9 @@ test.describe("recording a financed deal's economics through the interface", () 
         // The close is withheld first, and says why, rather than offered and
         // refused. Check the whole block so an unexpected close control also fails.
         const close = nextStep.getByRole("button", {
-          name: copy.FinalizeDealAction,
-          exact: true,
+          name: exactlyOneOf(copy.FinalizeDealAction, copy.DealPageDo_FinalizeDealAction_do),
         });
-        await expect(nextStep).toContainText(
-          copy.FinalizeNeedsClosingReadiness,
-        );
+        await expect(nextStep).toContainText(anyOf(copy.FinalizeNeedsClosingReadiness, copy.DealPageCannotCloseYet));
         await expect(close).toHaveCount(0);
 
         // No costs were borne: that is stated as a zero-cost line, then checked.
@@ -365,14 +363,9 @@ test.describe("recording a financed deal's economics through the interface", () 
           .getByRole("button", { name: copy.ConfirmFinalizeAction })
           .click();
 
-        // The deal is closed: the record's own status, exactly, in the deal's
-        // header — not the word appearing somewhere on the page — and there is
-        // no close left to offer.
-        await expect(
-          managerPage
-            .getByTestId("deal-header")
-            .getByText(copy.Closed, { exact: true }),
-        ).toBeVisible();
+        // The deal is closed: its closing step is done — not the word appearing
+        // somewhere on the page — and there is no close left to offer.
+        await expect(closedMark(managerPage, locale)).toBeVisible();
         await expect(close).toHaveCount(0);
 
         const client = await authenticatedConvexClient(managerPage);
@@ -395,20 +388,16 @@ test.describe("recording a financed deal's economics through the interface", () 
         });
         expect(sale.status).toBe("COMPLETED");
         await managerPage.reload();
-        await expect(
-          managerPage
-            .getByTestId("deal-header")
-            .getByText(copy.Closed, { exact: true }),
-        ).toBeVisible();
+        await expect(closedMark(managerPage, locale)).toBeVisible();
 
         await test.step("Confirm the bank transfer and verify its posted journal", async () => {
           await confirmDisbursement(managerPage, "BANK_TRANSFER", { locale, bank });
           const owner = await authenticatedConvexClient(setupPage);
           await expectPostedFinancedReceipt(owner, route, saleId, bank, 13_000);
           await managerPage.reload();
-          await expect(managerPage.getByTestId("deal-header").getByText(copy.Closed, { exact: true })).toBeVisible();
+          await expect(closedMark(managerPage, locale)).toBeVisible();
           await expect(
-            managerPage.getByTestId("deal-next-step").getByRole("button", { name: copy.ConfirmDisbursement }),
+            managerPage.getByTestId("deal-next-step").getByRole("button", { name: exactlyOneOf(copy.ConfirmDisbursement, copy.DealPageDo_ConfirmDisbursement_do) }),
           ).toHaveCount(0);
         });
       } finally {

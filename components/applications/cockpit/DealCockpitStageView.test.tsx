@@ -1,16 +1,12 @@
 /**
- * SCRUM-417 UX PR 4 (O3) -- the clickable rail, the deep link and the back chip.
+ * SCRUM-966 corrections of completed finance steps, and the `?stage=` deep link.
  *
- * (Fixture scaffolding is shared in spirit with DealCockpitRailOrder.test.tsx.)
- *
- * SCRUM-417 UX PR 2 (S1) -- the RENDERED rail shows the executable order.
- *
- * Real `deriveDealStages` output is rendered through the real container, so the
- * order, the node numbers and the "Stage n / 8" kicker are all read off what an
- * operator would see. The server's order is pinned elsewhere and not touched.
+ * Real `deriveDealStages` output is rendered through the real container, so what
+ * is offered is read off what an operator would see.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { openOptions } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { deriveDealStages } from "@/convex/utils/financingEconomics";
 import type { DealStageFacts } from "@/convex/utils/financingEconomics";
@@ -175,21 +171,23 @@ afterEach(() => {
   stubs.recordQuotation.mockClear();
 });
 
-const node = (key: string) => screen.getByTestId(`deal-stage-node-${key}`);
+/** A correction of a passed step, as the Options menu offers it: the menu is opened first. */
+const correction = (name: string) => {
+  openOptions();
+  return screen.queryByRole("menuitem", { name });
+};
+const choose = (name: string) => fireEvent.click(correction(name)!);
 
 describe("SCRUM-966 completed finance steps on an open deal", () => {
   test.each([
     ["APPROVED_PURCHASE", "approve:finance_application", "CorrectApprovedPurchaseAction", "ReopenApprovedPurchaseTitle", "ReopenApprovalWhatHappensNext"],
     ["APPRAISAL", "review:finance_application", "ReplaceAppraisalAction", "ReplaceAppraisalTitle", "ReappraisalReopensApproval"],
-  ])("%s opens the existing correction with its impact visible before submission", (stage, permission, action, title, impact) => {
+  ])("%s opens the existing correction with its impact visible before submission", (_stage, permission, action, title, impact) => {
     permissions.add("view:finance_applications");
     permissions.add(permission);
     renderDeal({});
-    fireEvent.click(node(stage));
-    const step = within(screen.getByTestId("deal-stage-view"));
-    fireEvent.click(step.getByRole("button", { name: action }));
+    choose(action);
     expect(screen.getByRole("dialog", { name: title }).textContent).toContain(impact);
-    expect(node("HANDOVER").getAttribute("aria-current")).toBe("step");
   });
 
   test.each([
@@ -200,10 +198,8 @@ describe("SCRUM-966 completed finance steps on an open deal", () => {
     permissions.add("view:finance_applications");
     if (canApprove) permissions.add("approve:finance_application");
     renderDeal(overrides, { salespersonId });
-    fireEvent.click(node("APPROVED_PURCHASE"));
-    const step = within(screen.getByTestId("deal-stage-view"));
-    expect(step.queryByRole("button", { name: "CorrectApprovedPurchaseAction" })).toBeNull();
-    expect(step.queryByRole("button", { name: "CorrectDeliveredApprovalAction" })).toBeNull();
+    expect(correction("CorrectApprovedPurchaseAction")).toBeNull();
+    expect(correction("CorrectDeliveredApprovalAction")).toBeNull();
   });
 
   test("corrects a delivered deal's approval with the evidence reference and reviewed economics stamp", async () => {
@@ -216,9 +212,8 @@ describe("SCRUM-966 completed finance steps on an open deal", () => {
         economicsStamp: "reviewed-delivered-figures",
       },
     });
-    fireEvent.click(node("APPROVED_PURCHASE"));
     const action = "CorrectDeliveredApprovalAction";
-    fireEvent.click(within(screen.getByTestId("deal-stage-view")).getByRole("button", { name: action }));
+    choose(action);
     const dialog = within(screen.getByRole("dialog", { name: action }));
     expect(dialog.getByText("CorrectDeliveredApprovalDesc")).toBeTruthy();
     fireEvent.change(dialog.getByLabelText("ApprovedAmountLabel"), { target: { value: "12600" } });
@@ -243,9 +238,7 @@ describe("SCRUM-966 completed finance steps on an open deal", () => {
     permissions.add("create:finance_application");
     permissions.add("approve:finance_application");
     renderDeal(overrides);
-    fireEvent.click(node("APPRAISAL"));
-    fireEvent.click(within(screen.getByTestId("deal-stage-view"))
-      .getByRole("button", { name: "CorrectSubmittedQuotationAction" }));
+    choose("CorrectSubmittedQuotationAction");
     const withdrawal = within(screen.getByRole("dialog", { name: "ReopenApprovedPurchaseTitle" }));
     expect(withdrawal.getByText("ReopenForQuotationImpact")).toBeTruthy();
     fireEvent.change(withdrawal.getByLabelText("ReopenApprovalReasonLabel"), {
@@ -268,94 +261,18 @@ describe("SCRUM-966 completed finance steps on an open deal", () => {
     permissions.add("view:finance_applications");
     permissions.add("create:finance_application");
     const approved = renderDeal({});
-    fireEvent.click(node("APPRAISAL"));
-    expect(within(screen.getByTestId("deal-stage-view"))
-      .queryByRole("button", { name: "CorrectSubmittedQuotationAction" })).toBeNull();
+    expect(correction("CorrectSubmittedQuotationAction")).toBeNull();
     approved.unmount();
 
     renderDeal({ approvedDealerPurchaseAmountMinor: undefined });
-    fireEvent.click(node("APPRAISAL"));
-    fireEvent.click(within(screen.getByTestId("deal-stage-view"))
-      .getByRole("button", { name: "CorrectSubmittedQuotationAction" }));
+    choose("CorrectSubmittedQuotationAction");
     expect(screen.getByRole("dialog", { name: "RecordQuotationTitle" })).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "ReopenApprovedPurchaseTitle" })).toBeNull();
   });
 });
 
-/** Every flow zone in the grid, in order -- the live panels and cards. */
-const zones = () => Array.from(document.querySelectorAll<HTMLElement>("[data-zone]"));
-
-describe("O3 -- the rail is real buttons", () => {
-  test("every node is a button; only the live one is aria-current", () => {
-    renderDeal({});
-    const buttons = within(screen.getByTestId("deal-stage-rail")).getAllByRole("button");
-    expect(buttons).toHaveLength(8);
-    expect(buttons.filter((b) => b.getAttribute("aria-current") === "step")).toHaveLength(1);
-    expect(node("HANDOVER").getAttribute("aria-current")).toBe("step");
-  });
-
-  test("clicking the live node is normal: no view card, no chip", () => {
-    renderDeal({});
-    fireEvent.click(node("HANDOVER"));
-    expect(screen.queryByTestId("deal-stage-view")).toBeNull();
-    expect(screen.queryByTestId("deal-stage-view-back")).toBeNull();
-  });
-
-  test("a past step opens read-only, with its state, a back chip, and no action of its own", () => {
-    renderDeal({});
-    fireEvent.click(node("APPLICATION"));
-    const view = screen.getByTestId("deal-stage-view");
-    expect(view.getAttribute("data-mode")).toBe("past");
-    expect(view.getAttribute("data-stage")).toBe("APPLICATION");
-    expect(within(view).queryByTestId("deal-stage-view-needs")).toBeNull();
-    // The live step is still there, still current, still the only aria-current.
-    expect(screen.getByTestId("deal-next-step").textContent).toContain("StageHandover");
-    expect(node("HANDOVER").getAttribute("aria-current")).toBe("step");
-    expect(node("APPLICATION").getAttribute("aria-current")).toBeNull();
-    expect(node("APPLICATION").getAttribute("aria-label")).toContain("StageViewing");
-  });
-
-  test("a future step says what it will need and who acts", () => {
-    renderDeal({});
-    fireEvent.click(node("SETTLEMENT"));
-    const view = screen.getByTestId("deal-stage-view");
-    expect(view.getAttribute("data-mode")).toBe("future");
-    expect(within(view).getByTestId("deal-stage-view-needs").textContent).toContain("StageNeedsSettlement");
-    expect(within(view).getByTestId("deal-stage-view-owner").textContent).toContain("StageOwnerDealership");
-  });
-
-  test("the back chip returns to the live step and clears the view", () => {
-    renderDeal({});
-    fireEvent.click(node("SETTLEMENT"));
-    fireEvent.click(screen.getByTestId("deal-stage-view-back"));
-    expect(screen.queryByTestId("deal-stage-view")).toBeNull();
-    expect(screen.getByTestId("deal-next-step").textContent).toContain("StageHandover");
-  });
-
-  test("clicking the live node while viewing another step also returns", () => {
-    renderDeal({});
-    fireEvent.click(node("APPLICATION"));
-    fireEvent.click(node("HANDOVER"));
-    expect(screen.queryByTestId("deal-stage-view")).toBeNull();
-  });
-
-  test("viewing a step never unmounts or remounts what was already on screen", () => {
-    renderDeal({});
-    const before = zones();
-    expect(before.length).toBeGreaterThan(1);
-    const rail = screen.getByTestId("deal-stage-rail");
-    const live = screen.getByTestId("deal-next-step");
-    fireEvent.click(node("APPLICATION"));
-    fireEvent.click(node("SETTLEMENT"));
-    fireEvent.click(node("CREDIT_DECISION"));
-    fireEvent.click(screen.getByTestId("deal-stage-view-back"));
-    // The very same DOM nodes, not equal-looking new ones.
-    for (const element of before) expect(document.body.contains(element)).toBe(true);
-    expect(screen.getByTestId("deal-stage-rail")).toBe(rail);
-    expect(screen.getByTestId("deal-next-step")).toBe(live);
-    expect(zones()).toEqual(before);
-  });
-});
+const openedSections = () =>
+  Array.from(document.querySelectorAll('button[id^="deal-section-"][aria-expanded="true"]')).map((button) => button.id);
 
 describe("O3 -- the ?stage= deep link", () => {
   const link = (value: string | null) => {
@@ -363,37 +280,20 @@ describe("O3 -- the ?stage= deep link", () => {
     return { value, onChange } satisfies StageDeepLink;
   };
 
-  test("a valid link opens that step's view on load", () => {
+  test("a valid link opens the section that holds that step", () => {
     renderDeal({}, { stageDeepLink: link("SETTLEMENT") });
-    expect(screen.getByTestId("deal-stage-view").getAttribute("data-stage")).toBe("SETTLEMENT");
+    expect(openedSections()).toEqual(["deal-section-finance-button"]);
   });
 
-  test.each(["NOPE", "", "handover", "__proto__", "HANDOVER"])("%j falls back to the live step", (value) => {
+  test.each(["NOPE", "", "handover", "__proto__", "HANDOVER"])("%j opens nothing", (value) => {
     renderDeal({}, { stageDeepLink: link(value) });
-    expect(screen.queryByTestId("deal-stage-view")).toBeNull();
-    expect(screen.getByTestId("deal-next-step").textContent).toContain("StageHandover");
+    expect(openedSections()).toEqual([]);
   });
 
-  test("clicking a node writes the key; the live node and the chip clear it", () => {
-    const deepLink = link(null);
+  test("a link to the live step is cleared: the page already shows it", () => {
+    const deepLink = link("HANDOVER");
     renderDeal({}, { stageDeepLink: deepLink });
-    fireEvent.click(node("APPLICATION"));
-    expect(deepLink.onChange).toHaveBeenLastCalledWith("APPLICATION");
-    fireEvent.click(node("HANDOVER"));
     expect(deepLink.onChange).toHaveBeenLastCalledWith(null);
-  });
-
-  test("the chip clears the link", () => {
-    const deepLink = link("APPLICATION");
-    renderDeal({}, { stageDeepLink: deepLink });
-    fireEvent.click(screen.getByTestId("deal-stage-view-back"));
-    expect(deepLink.onChange).toHaveBeenLastCalledWith(null);
-  });
-
-  test("a link changes only the VIEW: the live stage and its action are untouched", () => {
-    renderDeal({}, { stageDeepLink: link("SETTLEMENT") });
-    expect(node("HANDOVER").getAttribute("aria-current")).toBe("step");
-    expect(screen.getByTestId("deal-next-step").textContent).toContain("StageHandover");
   });
 });
 describe("ROUND 2 -- the redirect to the sale keeps the viewed step", () => {

@@ -18,6 +18,7 @@ export const wordsIn = (language: Language): T => {
 };
 
 export const step = (actionKey: string, rest: Partial<WorkflowAction> = {}): WorkflowAction => ({
+  stageKey: "HANDOVER",
   actionKey,
   onStart: vi.fn(),
   ...rest,

@@ -127,6 +127,8 @@ export type DirectPaymentBankOptions =
         currency: string;
       }>;
       truncated: boolean;
+      /** The list could not be read: it is empty, and that does not mean there is no bank. */
+      failed?: boolean;
     }
   | undefined;
 

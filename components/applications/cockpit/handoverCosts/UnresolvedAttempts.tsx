@@ -24,7 +24,7 @@ export function UnresolvedAttempts({
         <div
           key={attempt.intent.intentId}
           role="status"
-          className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+          className="space-y-2 text-(--show-amber-text)"
           data-testid="deal-handover-costs-uncertain"
           data-intent={attempt.intent.intentId}
         >
@@ -51,7 +51,7 @@ export function UnresolvedAttempts({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
+              size="lg"
               disabled={submittingAny}
               onClick={() => onAcknowledge(attempt.intent.intentId)}
             >
@@ -60,7 +60,7 @@ export function UnresolvedAttempts({
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="lg"
               disabled={submittingAny}
               onClick={() => void onRetry(attempt.intent, attempt.values)}
             >

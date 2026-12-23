@@ -9,7 +9,9 @@
  * that a cash deal (no overview) keeps its accounting result.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
+import { sectionId } from "./page/useDealSections";
 import type { Id } from "@/convex/_generated/dataModel";
 import { salesAr, salesEn } from "@/lib/i18n/domains/sales";
 import type { DealCockpitData } from "./DealStagePresentation";
@@ -31,6 +33,7 @@ vi.mock("@/hooks/useCurrency", () => ({
 vi.mock("@/components/accounting/AccountingTabShared", () => ({ scaleForCurrency: () => 3 }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
+  useQueries: () => ({}),
   useQuery: (ref: Parameters<typeof import("convex/react").useQuery>[0]) =>
     commissionRead.enabled && getFunctionName(ref) === "dealCommissions:forSale" ? {
       currency: "JOD", saleStatus: "COMPLETED", salePending: false, totalMinor: 125_000,
@@ -247,17 +250,18 @@ describe("one canonical profit on the financed cockpit", () => {
       } };
       render(<DealCockpitView deal={stockDeal()} onRecordSupplierReceipt={async () => {}}
         financialOverview={{ data, loading: false }} custodyMoney={money} />);
-      expect(screen.getAllByText(locale === "en" ? en : ar).length).toBeGreaterThan(0);
       expect(screen.queryByText("2,110 JOD")).toBeNull();
+      // Last in each render, so the money assertions are checked first: the refusal itself must be said.
+      expect(screen.getAllByText(locale === "en" ? en : ar).length).toBeGreaterThan(0);
       cleanup();
       const cash = cashDeal();
       if (cash.dealKind !== "CASH" || !cash.money) throw new Error("Expected cash money");
       render(<DealCockpitView deal={{ ...cash, money: {
         ...cash.money, managementNetProfit: { available: false, reason },
       } }} onRecordSupplierReceipt={async () => {}} />);
-      expect(screen.getAllByText(locale === "en" ? en : ar).length).toBeGreaterThan(0);
       expect(screen.queryByText("2,800 JOD")).toBeNull();
       expect(screen.queryByText("3,000 JOD")).toBeNull();
+      expect(screen.getAllByText(locale === "en" ? en : ar).length).toBeGreaterThan(0);
       cleanup();
     }
   });
@@ -281,14 +285,15 @@ describe("one canonical profit on the financed cockpit", () => {
       } };
       render(<DealCockpitView deal={deal} onRecordSupplierReceipt={async () => {}}
         financialOverview={deal.dealKind === "FINANCED" ? { data, loading: false } : undefined} custodyMoney={money} />);
-      expect(screen.getAllByText(dictionary.ProfitCostAccessRequired).length).toBeGreaterThan(0);
-      const supplierFact = screen.getByText("Restricted supplier").closest("p")?.parentElement;
+      const supplierFact = screen.getByText("Restricted supplier").closest("dt")?.parentElement;
       if (!supplierFact) throw new Error("Expected supplier fact");
       expect(within(supplierFact).queryByText("0 JOD")).toBeNull();
       expect(within(supplierFact).getByText(locale === "en"
         ? "This amount requires permission to view vehicle cost."
         : "عرض هذا المبلغ يتطلب صلاحية عرض تكلفة السيارة.")).toBeTruthy();
       expect(screen.queryByText("9,900 JOD")).toBeNull();
+      // Last, so the money assertions above are checked first: the refusal itself must be said.
+      expect(screen.getAllByText(dictionary.ProfitCostAccessRequired).length).toBeGreaterThan(0);
       cleanup();
     }
   });
@@ -330,7 +335,10 @@ describe("one canonical profit on the financed cockpit", () => {
     const dictionary = locale === "ar" ? salesAr : salesEn;
     expect(screen.getAllByText(dictionary.LinePreparationExpenses).length).toBeGreaterThan(0);
     expect(screen.getAllByText(dictionary.DealCommissionsRegisteredToDate).length).toBeGreaterThan(0);
-    for (const amount of screen.getAllByText(/1,009\.200 (JOD|JD)/)) {
+    // The figures inside the open money section; the closed section's one-line summary is a plain sentence.
+    const figures = document.getElementById(sectionId("money"));
+    if (!figures) throw new Error("Expected the money section");
+    for (const amount of within(figures).getAllByText(/1,009\.200 (JOD|JD)/)) {
       expect(amount.closest("bdi")).not.toBeNull();
     }
   });
@@ -350,7 +358,9 @@ describe("one canonical profit on the financed cockpit", () => {
     expect(screen.queryByText(salesEn.ProfitNotCalculable)).toBeNull();
     // Facts and breakdown carry the STOCK lines, including the vehicle cost.
     expect(screen.getAllByText(salesEn.LineVehicleCost).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText("− 9,800 JOD").length).toBeGreaterThanOrEqual(1);
+    // A signed amount is isolated on its own inside the figure, so it is read as the whole <bdi>.
+    const cost = (_: string, element: Element | null) => element?.tagName === "BDI" && element.textContent === "− 9,800 JOD";
+    expect(screen.getAllByText(cost).length).toBeGreaterThanOrEqual(1);
     // The overview's own net-profit row agrees with the headline.
     expect(within(screen.getByTestId("overview-net-profit")).getByText("2,110 JOD")).toBeTruthy();
   });
@@ -380,12 +390,14 @@ describe("one canonical profit on the financed cockpit", () => {
           custodyMoney={money}
         />
       );
-      expect(screen.getByTestId("deal-financial-overview-withheld")).toBeTruthy();
-      expect(screen.getByText(salesEn.ProfitOverviewWithheld)).toBeTruthy();
       // Neither the consignment reason nor any figure from the cockpit's own profit paints.
       expect(screen.queryByText(salesEn.ProfitNeedsSupplierSettlement)).toBeNull();
       expect(screen.queryByTestId("deal-financial-overview-loading")).toBeNull();
       expect(screen.queryByTestId("deal-financial-overview")).toBeNull();
+      expect(screen.queryByText("2,110 JOD")).toBeNull();
+      // Last, so the money assertions above are checked first: the withholding itself must be said.
+      expect(screen.getByTestId("deal-financial-overview-withheld")).toBeTruthy();
+      expect(screen.getByText(salesEn.ProfitOverviewWithheld)).toBeTruthy();
       cleanup();
     }
   });

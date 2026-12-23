@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import { isChangedSinceReview, reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
-import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
@@ -11,6 +11,7 @@ import {
   isConvexError,
 } from "@/lib/errors";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
+import { useSideReadResult } from "./useSideReadResult";
 import { receiptDueAfterSetOff } from "./forwardSetOffFigures";
 import {
   disbursementReturnReflected,
@@ -108,12 +109,13 @@ export function useDealDisbursementActions({
   // refusal keeps a changed bank from double-posting after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
   const confirmDisbursementKeyIntentRef = useRef("");
-  const disbursementBankOptions = useQuery(
-    api.applications.listDisbursementBankOptions,
-    confirmingDisbursement && canConfirmFinanceDisbursement
-      ? { orgId, applicationId }
-      : "skip",
-  );
+  const bankQueries = useMemo((): RequestForQueries => {
+    if (!confirmingDisbursement || !canConfirmFinanceDisbursement) return {};
+    return { read: { query: api.applications.listDisbursementBankOptions, args: { orgId, applicationId } } };
+  }, [confirmingDisbursement, canConfirmFinanceDisbursement, orgId, applicationId]);
+  const bankRead: FunctionReturnType<typeof api.applications.listDisbursementBankOptions> | Error | undefined =
+    useQueries(bankQueries).read;
+  const { data: disbursementBankOptions, failed: disbursementBanksFailed } = useSideReadResult(bankRead);
   const setConfirmingDisbursementObserved = (open: boolean) => {
     if (open) {
       setConfirmObservedVersion(observedDisbursementVersion);
@@ -473,6 +475,7 @@ export function useDealDisbursementActions({
           options: disbursementBankOptions?.banks,
           value: disbursementBankId,
           onChange: setDisbursementBankId,
+          failed: disbursementBanksFailed,
           truncated: disbursementBankOptions?.truncated === true,
           receivableMissing:
             disbursementBankOptions?.receivableMissing === true,

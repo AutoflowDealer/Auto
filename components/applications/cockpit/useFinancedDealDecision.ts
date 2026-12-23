@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -10,6 +10,7 @@ import type { FinanceDecisionFacts } from "./FinanceCompanyDecisionCard";
 import type { AppraisalProviderType } from "./RecordAppraisalDialog";
 import type { ApprovalSubmission } from "./RecordApprovedPurchaseDialog";
 import { toQuotationCalculation } from "./RecordSubmittedQuotationDialog";
+import { useSideReadResult } from "./useSideReadResult";
 
 export function useFinancedDealDecision({
   orgId,
@@ -70,10 +71,14 @@ export function useFinancedDealDecision({
    * the whole screen — a caller with `view:sales` on a custom role would have
    * white-screened the cockpit instead of merely not seeing this card.
    */
-  const economics = useQuery(
-    api.financingEconomics.getEconomics,
-    canViewApplications && deal ? { orgId, applicationId } : "skip",
-  );
+  const asksEconomics = Boolean(canViewApplications && deal);
+  const economicsQueries = useMemo((): RequestForQueries => {
+    if (!asksEconomics) return {};
+    return { read: { query: api.financingEconomics.getEconomics, args: { orgId, applicationId } } };
+  }, [asksEconomics, orgId, applicationId]);
+  const economicsRead: FunctionReturnType<typeof api.financingEconomics.getEconomics> | Error | undefined =
+    useQueries(economicsQueries).read;
+  const { data: economics, failed: economicsFailed } = useSideReadResult(economicsRead);
   const economicsApp = economics?.application ?? null;
   /**
    * The supplier concession basis (SCRUM-766 PR-C), asked for ONLY when there is
@@ -82,17 +87,21 @@ export function useFinancedDealDecision({
    * `useQuery` during render would white-screen the cockpit. `eligible: false`
    * (stock car, several vehicles, no supplier on record) maps to no field.
    */
-  const supplierConcessionBasis = useQuery(
-    api.financingEconomics.supplierConcessionBasis,
+  const asksBasis = Boolean(
     canViewApplications &&
       !permissionsLoading &&
       access.viewFinance &&
       access.viewCostPrice &&
       deal &&
-      typeof deal.money?.shortfall?.totalMinor === "number"
-      ? { orgId, applicationId }
-      : "skip",
+      typeof deal.money?.shortfall?.totalMinor === "number",
   );
+  const basisQueries = useMemo((): RequestForQueries => {
+    if (!asksBasis) return {};
+    return { read: { query: api.financingEconomics.supplierConcessionBasis, args: { orgId, applicationId } } };
+  }, [asksBasis, orgId, applicationId]);
+  const basisRead: FunctionReturnType<typeof api.financingEconomics.supplierConcessionBasis> | Error | undefined =
+    useQueries(basisQueries).read;
+  const { data: supplierConcessionBasis, failed: basisFailed } = useSideReadResult(basisRead);
   // Stable identity: the dialog lists this in an effect's dependencies.
   const concessionEntitlementMinor = supplierConcessionBasis?.eligible
     ? supplierConcessionBasis.entitlementMinor
@@ -190,22 +199,33 @@ export function useFinancedDealDecision({
    * names no rate; the screen stops holding a second opinion.
    */
   const ltvMissing = economics?.requiresLtvPercent === true;
-  const suggestion = useQuery(
-    api.financingEconomics.suggestQuotationForApplication,
-    canOfferQuotation ? { orgId, applicationId } : "skip",
-  );
+  const suggestionQueries = useMemo((): RequestForQueries => {
+    if (!canOfferQuotation) return {};
+    return {
+      read: { query: api.financingEconomics.suggestQuotationForApplication, args: { orgId, applicationId } },
+    };
+  }, [canOfferQuotation, orgId, applicationId]);
+  const suggestionRead:
+    | FunctionReturnType<typeof api.financingEconomics.suggestQuotationForApplication>
+    | Error
+    | undefined = useQueries(suggestionQueries).read;
+  const { data: suggestion, failed: suggestionFailed } = useSideReadResult(suggestionRead);
 
   // SCRUM-766 PR-B: the evidence list is read for every deal a caller the server would let read it
   // can see, NOT only while an agreement is held: a payment confirmed against an earlier agreement
   // (reopen / reapproval to a zero-to-finance-company split) must stay visible and correctable.
   const agreedToFinanceCompanyMinor =
     economicsApp?.customerGapToFinanceCompanyMinor ?? 0;
-  const customerPayments = useQuery(
-    api.customerFinanceCompanyPayments.listPayments,
-    economicsApp !== null && !permissionsLoading && access.viewFinance
-      ? { orgId, applicationId }
-      : "skip",
-  );
+  const asksPayments = economicsApp !== null && !permissionsLoading && access.viewFinance;
+  const paymentQueries = useMemo((): RequestForQueries => {
+    if (!asksPayments) return {};
+    return { read: { query: api.customerFinanceCompanyPayments.listPayments, args: { orgId, applicationId } } };
+  }, [asksPayments, orgId, applicationId]);
+  const paymentsRead:
+    | FunctionReturnType<typeof api.customerFinanceCompanyPayments.listPayments>
+    | Error
+    | undefined = useQueries(paymentQueries).read;
+  const { data: customerPayments, failed: paymentsFailed } = useSideReadResult(paymentsRead);
   const confirmCustomerFinanceCompanyPayment = useMutation(
     api.customerFinanceCompanyPayments.confirmPayment,
   );
@@ -297,7 +317,8 @@ export function useFinancedDealDecision({
           // calculation exists" would let the dialog label a figure
           // MANUAL_ENTRY — a claim about provenance — during the window before
           // the suggestion arrives.
-          calculation: toQuotationCalculation(canOfferQuotation, suggestion),
+          // A calculation that failed is not one still coming: the dialog says there is none and takes a typed figure.
+          calculation: toQuotationCalculation(canOfferQuotation && !suggestionFailed, suggestion),
           appraisal: usableAppraisal
             ? {
                 id: usableAppraisal._id as string,
@@ -457,5 +478,11 @@ export function useFinancedDealDecision({
         }
       : undefined;
 
-  return { economics, economicsApp, supplierBasis, financeDecision };
+  return {
+    economics,
+    economicsApp,
+    supplierBasis,
+    financeDecision,
+    failed: economicsFailed || basisFailed || suggestionFailed || paymentsFailed,
+  };
 }

@@ -1,7 +1,10 @@
 "use client";
 
 import type { api } from "@/convex/_generated/api";
+import { DealNetProfitFact } from "./DealNetProfitFact";
 import { Fact } from "./DealOverviewFact";
+import { cn } from "@/lib/utils";
+import { Amount, groupHeading, Row, rowLine, rowList, rowWarning, sectionNote } from "./SectionRows";
 
 /** The overview payload exactly as `dealOverview.financedDealOverview` serves it. */
 export type FinancedDealOverviewData = NonNullable<
@@ -32,8 +35,16 @@ export function DealFinancialOverview({
   summary,
   money,
   setOffMinor = null,
+  showProfit = true,
   t,
-}: Readonly<{ summary: FinancialSummaryData; money: Formatter; setOffMinor?: number | null; t: T }>) {
+}: Readonly<{
+  summary: FinancialSummaryData;
+  money: Formatter;
+  setOffMinor?: number | null;
+  /** False for someone who may not see the profit or the car's cost: those rows are left out, not emptied. */
+  showProfit?: boolean;
+  t: T;
+}>) {
   const cur = summary.currency;
   // SCRUM-1068 D11: part of the purchase amount was settled by set-off (no cash); the received note says so,
   // its amount isolated left to right like every figure on the screen.
@@ -156,15 +167,15 @@ export function DealFinancialOverview({
 
   return (
     <section aria-labelledby="deal-overview-heading" data-testid="deal-financial-overview">
-      <h3 id="deal-overview-heading" className="text-xs font-normal text-muted-foreground">
+      <h4 id="deal-overview-heading" className={groupHeading}>
         {t("OverviewHeading")}
-      </h3>
+      </h4>
       {unreadable.size > 0 && (
-        <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="overview-unreadable-alert">
+        <p role="alert" className={rowWarning} data-testid="overview-unreadable-alert">
           {t("OverviewUnreadableAlert")}
         </p>
       )}
-      <dl className="divide-y divide-border">
+      <dl className={rowList}>
         <Fact
           testId="overview-sale-price"
           label={t("OverviewCustomerSalePrice")}
@@ -322,23 +333,28 @@ export function DealFinancialOverview({
           }
           emphasis
         />
-        <Fact testId="overview-supplier" label={t("OverviewSupplierDue")} value={supplierValue} note={supplierNote} />
-        <Fact
-          testId="overview-net-profit"
-          label={
-            summary.profit.available && summary.profit.amountMinor < 0
-              ? summary.profit.basis === "MANAGEMENT_ESTIMATE" && summary.profit.classification !== "ACTUAL_UNPOSTABLE"
-                ? t("LossEstimated")
-                : t("LossActual")
-              : t("OverviewNetProfit")
-          }
-          value={summary.profit.available ? money(summary.profit.amountMinor, cur) : null}
-          tone={summary.profit.available ? (summary.profit.amountMinor < 0 ? "loss" : summary.profit.amountMinor > 0 ? "profit" : undefined) : undefined}
-          note={summary.profit.available ? undefined : t("ProfitNotCalculable")}
-          emphasis
-        />
+        {(showProfit || supplierValue !== null) && (
+          <Fact testId="overview-supplier" label={t("OverviewSupplierDue")} value={supplierValue} note={supplierNote} />
+        )}
+        {showProfit && (
+          <DealNetProfitFact profit={summary.profit} money={(minor) => money(minor, cur)} t={t} />
+        )}
       </dl>
     </section>
+  );
+}
+
+/** One expense behind a total: plain, so it does not read as another total. */
+function SpendRow({ title, date, amount }: Readonly<{ title: string; date: string; amount: string }>) {
+  return (
+    <div className={cn("flex items-baseline justify-between gap-5 ps-4 text-muted-foreground", rowLine)}>
+      <dt className="min-w-0 break-words">
+        <bdi>{title}</bdi> · <bdi dir="ltr">{date}</bdi>
+      </dt>
+      <dd>
+        <Amount>{amount}</Amount>
+      </dd>
+    </div>
   );
 }
 
@@ -363,10 +379,10 @@ export function VehicleCostBasisSection({
     }[basis.reason];
     return (
       <section aria-labelledby="deal-cost-basis-heading" data-testid="deal-cost-basis">
-        <h3 id="deal-cost-basis-heading" className="text-xs font-normal text-muted-foreground">
+        <h4 id="deal-cost-basis-heading" className={groupHeading}>
           {t("CostBasisHeading")}
-        </h3>
-        <p className="mt-1 text-sm text-muted-foreground">{t(reasonKey)}</p>
+        </h4>
+        <p className={sectionNote}>{t(reasonKey)}</p>
       </section>
     );
   }
@@ -384,62 +400,41 @@ export function VehicleCostBasisSection({
 
   return (
     <section aria-labelledby="deal-cost-basis-heading" data-testid="deal-cost-basis" className="space-y-1">
-      <h3 id="deal-cost-basis-heading" className="text-xs font-normal text-muted-foreground">
+      <h4 id="deal-cost-basis-heading" className={groupHeading}>
         {t("CostBasisHeading")}
-      </h3>
-      <dl className="divide-y divide-border text-sm">
-        <div className="flex items-baseline justify-between gap-4 py-1.5">
-          <dt className="min-w-0 text-muted-foreground">
-            {basis.consigned ? t("CostBasisBaseConsigned") : t("CostBasisBase")}
-          </dt>
-          <dd className="shrink-0 whitespace-nowrap">
-            <bdi dir="ltr" className="tabular-nums">{money(basis.baseMinor, cur)}</bdi>
-          </dd>
-        </div>
+      </h4>
+      <dl className={rowList}>
+        <Row label={basis.consigned ? t("CostBasisBaseConsigned") : t("CostBasisBase")}>
+          <Amount>{money(basis.baseMinor, cur)}</Amount>
+        </Row>
         {basis.landedCostMinor !== null && basis.landedCostMinor > 0 && (
-          <div className="flex items-baseline justify-between gap-4 py-1.5">
-            <dt className="text-muted-foreground">{t("CostBasisLanded")}</dt>
-            <dd className="shrink-0 whitespace-nowrap">
-              <bdi dir="ltr" className="tabular-nums">{money(basis.landedCostMinor, cur)}</bdi>
-            </dd>
-          </div>
+          <Row label={t("CostBasisLanded")}>
+            <Amount>{money(basis.landedCostMinor, cur)}</Amount>
+          </Row>
         )}
-        <div className="py-1.5">
-          <div className="flex items-baseline justify-between gap-4">
-            <dt className="text-muted-foreground">{t("CostBasisExpenses")}</dt>
-            <dd className="shrink-0 whitespace-nowrap">
-              <bdi dir="ltr" className="tabular-nums">{money(basis.eligibleExpensesMinor, cur)}</bdi>
-            </dd>
-          </div>
-          {basis.lineDetail === "WITHHELD" ? (
-            <p className="text-xs text-muted-foreground" data-testid="deal-cost-basis-lines-withheld">
-              {t("CostBasisLinesWithheld")}
-            </p>
-          ) : basis.expenses.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("CostBasisNoExpenses")}</p>
-          ) : (
-            <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-              {basis.expenses.map((row) => (
-                <li key={row.id} className="flex items-baseline justify-between gap-3">
-                  <span className="min-w-0 truncate">
-                    <bdi>{row.title}</bdi> · <bdi dir="ltr">{formatDate(row.date)}</bdi>
-                  </span>
-                  <bdi dir="ltr" className="tabular-nums">{money(row.capitalizedMinor, cur)}</bdi>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="flex items-baseline justify-between gap-4 py-1.5 font-medium" data-testid="deal-cost-basis-total">
-          <dt>{t("CostBasisTotal")}</dt>
-          <dd className="shrink-0 whitespace-nowrap">
-            <bdi dir="ltr" className="tabular-nums">{money(basis.totalBeforeDealMinor, cur)}</bdi>
-          </dd>
-        </div>
+        <Row
+          label={t("CostBasisExpenses")}
+          note={
+            basis.lineDetail === "WITHHELD" ? (
+              <span data-testid="deal-cost-basis-lines-withheld">{t("CostBasisLinesWithheld")}</span>
+            ) : basis.expenses.length === 0 ? (
+              t("CostBasisNoExpenses")
+            ) : undefined
+          }
+        >
+          <Amount>{money(basis.eligibleExpensesMinor, cur)}</Amount>
+        </Row>
+        {basis.lineDetail !== "WITHHELD" &&
+          basis.expenses.map((row) => (
+            <SpendRow key={row.id} title={row.title} date={formatDate(row.date)} amount={money(row.capitalizedMinor, cur)} />
+          ))}
+        <Row strong label={t("CostBasisTotal")} testId="deal-cost-basis-total">
+          <Amount>{money(basis.totalBeforeDealMinor, cur)}</Amount>
+        </Row>
       </dl>
-      <p className="text-xs text-muted-foreground">{t("CostBasisRule")}</p>
+      <p className={sectionNote}>{t("CostBasisRule")}</p>
       {excludedText && (
-        <p className="text-xs text-muted-foreground" data-testid="deal-cost-basis-excluded">
+        <p className={sectionNote} data-testid="deal-cost-basis-excluded">
           {t("CostBasisExcluded")}: {excludedText}
         </p>
       )}
@@ -468,43 +463,38 @@ export function DealerPreparationSection({
     }[preparation.reason];
     return (
       <section aria-labelledby="deal-preparation-heading" data-testid="deal-preparation">
-        <h3 id="deal-preparation-heading" className="text-xs font-normal text-muted-foreground">
+        <h4 id="deal-preparation-heading" className={groupHeading}>
           {t("CostBasisPreparation")}
-        </h3>
-        <p className="mt-1 text-sm text-muted-foreground">{t(reasonKey)}</p>
+        </h4>
+        <p className={sectionNote}>{t(reasonKey)}</p>
       </section>
     );
   }
   const cur = preparation.currency;
   return (
     <section aria-labelledby="deal-preparation-heading" data-testid="deal-preparation" className="space-y-1">
-      <div className="flex items-baseline justify-between gap-4">
-        <h3 id="deal-preparation-heading" className="text-xs font-normal text-muted-foreground">
+      <div className={cn(rowList, "flex items-baseline justify-between gap-5")}>
+        <h4 id="deal-preparation-heading" className={groupHeading}>
           {t("CostBasisPreparation")}
-        </h3>
-        <bdi dir="ltr" className="shrink-0 whitespace-nowrap text-sm font-medium tabular-nums" data-testid="deal-preparation-total">
+        </h4>
+        <bdi dir="ltr" className="shrink-0 whitespace-nowrap font-bold tabular-nums" data-testid="deal-preparation-total">
           {money(preparation.totalMinor, cur)}
         </bdi>
       </div>
       {preparation.lineDetail === "WITHHELD" ? (
-        <p className="text-xs text-muted-foreground" data-testid="deal-preparation-lines-withheld">
+        <p className={sectionNote} data-testid="deal-preparation-lines-withheld">
           {t("CostBasisLinesWithheld")}
         </p>
       ) : preparation.expenses.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{t("CostBasisPreparationNone")}</p>
+        <p className={sectionNote}>{t("CostBasisPreparationNone")}</p>
       ) : (
-        <ul className="space-y-0.5 text-xs text-muted-foreground">
+        <dl className={rowList}>
           {preparation.expenses.map((row) => (
-            <li key={row.id} className="flex items-baseline justify-between gap-3">
-              <span className="min-w-0 truncate">
-                <bdi>{row.title}</bdi> · <bdi dir="ltr">{formatDate(row.date)}</bdi>
-              </span>
-              <bdi dir="ltr" className="shrink-0 whitespace-nowrap tabular-nums">{money(row.netMinor, cur)}</bdi>
-            </li>
+            <SpendRow key={row.id} title={row.title} date={formatDate(row.date)} amount={money(row.netMinor, cur)} />
           ))}
-        </ul>
+        </dl>
       )}
-      <p className="text-xs text-muted-foreground">{t("CostBasisPreparationNote")}</p>
+      <p className={sectionNote}>{t("CostBasisPreparationNote")}</p>
     </section>
   );
 }

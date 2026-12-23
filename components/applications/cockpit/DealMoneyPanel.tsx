@@ -1,8 +1,5 @@
 import type { ReactNode } from "react";
-import { Receipt, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   DealFinancialOverview,
@@ -19,6 +16,8 @@ import {
   type SummaryEvidence,
 } from "./DealProfitPresentation";
 import type { DealCockpitData } from "./DealStagePresentation";
+import { feeTypeLabelKey } from "./handoverCosts/constants";
+import { groupHeading, Row, rowButton, rowList, rowWarning, sectionNote } from "./SectionRows";
 
 const PARTY_LABEL: Record<string, string> = {
   CUSTOMER: "PartyCustomer",
@@ -51,8 +50,8 @@ const PARTY_FACT_LABEL: Record<string, string> = {
 };
 
 /**
- * One tile per party the server names, with the supplier's settlement action
- * beside the claim it settles. `onSettleSupplier` is present only when the
+ * One row per party the server names, with the supplier's settlement action
+ * under the claim it settles. `onSettleSupplier` is present only when the
  * SERVER would accept the command from this caller. `supplierGuidance` takes
  * the action's place when the server has said WHY it would not — a disputed
  * claim is still owed, and the tile must say what to do about it rather than
@@ -72,7 +71,7 @@ function DealPartyFacts({
   t: (key: string) => string;
 }>) {
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+    <dl className={rowList}>
       {parties.map((party) => {
         const positioned =
           party.position !== "NOT_INVOLVED" && party.position !== "UNKNOWN";
@@ -80,13 +79,13 @@ function DealPartyFacts({
         if (party.party === "SUPPLIER") {
           if (onSettleSupplier) {
             settlement = (
-              <Button size="sm" className="h-9" onClick={onSettleSupplier}>
+              <Button variant="outline" className={rowButton} onClick={onSettleSupplier}>
                 {t("SettleSupplierAction")}
               </Button>
             );
           } else if (supplierGuidance) {
             settlement = (
-              <p role="status" className="text-xs text-muted-foreground">
+              <p role="status" className={sectionNote}>
                 {supplierGuidance}
               </p>
             );
@@ -133,7 +132,7 @@ function DealPartyFacts({
           />
         );
       })}
-    </div>
+    </dl>
   );
 }
 
@@ -164,10 +163,7 @@ function CustomerInvoiceFact({
   if (!invoice || invoice.state === "NONE") return null;
   const noteKey = INVOICE_NOTE_KEY[invoice.state];
   return (
-    <div
-      className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2"
-      data-testid="deal-customer-invoice"
-    >
+    <dl className={rowList} data-testid="deal-customer-invoice">
       <MoneyFact
         label={t("CustomerInvoiceBalance")}
         value={
@@ -179,7 +175,7 @@ function CustomerInvoiceFact({
         note={noteKey ? t(noteKey) : undefined}
         t={t}
       />
-    </div>
+    </dl>
   );
 }
 
@@ -206,7 +202,7 @@ function AppraisalGapNote({
   else if (amountMinor !== undefined && amountMinor > 0)
     value = <Money>{money(amountMinor)}</Money>;
   return (
-    <p className="text-xs text-muted-foreground">
+    <p className={sectionNote}>
       {t("AppraisalGapLabel")}: {value}
     </p>
   );
@@ -223,9 +219,12 @@ export function DealMoneyPanel({
   parties,
   overview,
   customerInvoice,
+  showProfit = true,
   renderCommissions,
   t,
 }: Readonly<{
+  /** False for someone who may not see the profit: no line of it is drawn, not even to say it is withheld. */
+  showProfit?: boolean;
   money: (minor: number) => string;
   /** The employee commissions row, supplied by the container that holds the permissions. */
   renderCommissions?: DealCommissionsSlot;
@@ -288,124 +287,101 @@ export function DealMoneyPanel({
   let headline: ReactNode;
   if (canonicalProfit === "LOADING") {
     headline = (
-      <div className="space-y-2" data-testid="deal-financial-overview-loading">
-        <p className="text-sm text-muted-foreground">
-          {t("NetDealershipProfit")}
-        </p>
-        <Skeleton className="h-9 w-40" />
-        <p className="text-xs text-muted-foreground">{t("OverviewLoading")}</p>
-      </div>
+      <dl className={rowList} data-testid="deal-financial-overview-loading">
+        <Row strong label={t("NetDealershipProfit")} note={t("OverviewLoading")}>
+          <Skeleton className="h-6 w-32" />
+        </Row>
+      </dl>
     );
   } else if (canonicalProfit === "WITHHELD") {
     // The legacy consignment figure cannot fill in for an unreadable overview.
     // It uses a different derivation and would contradict the server's refusal.
     headline = (
-      <div className="space-y-1" data-testid="deal-financial-overview-withheld">
-        <p className="text-sm text-muted-foreground">
-          {t("NetDealershipProfit")}
-        </p>
-        <p className="text-2xl font-semibold text-muted-foreground">
+      <dl className={rowList} data-testid="deal-financial-overview-withheld">
+        <Row strong label={t("NetDealershipProfit")} note={t("ProfitOverviewWithheld")}>
           {t("ProfitNotCalculable")}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {t("ProfitOverviewWithheld")}
-        </p>
-      </div>
+        </Row>
+      </dl>
     );
   } else {
     headline = <ProfitHeadline profit={canonicalProfit} money={money} t={t} />;
   }
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Wallet className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-          {t("FinancialSummaryHeading")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {headline}
-        {renderCommissions?.({
-          profitMinor:
-            typeof canonicalProfit !== "string" &&
-            canonicalProfit.available &&
-            canonicalProfit.lines.some((line) => line.key === "COMMISSIONS")
-              ? canonicalProfit.amountMinor
-              : null,
-          money,
-          t,
-        })}
-        {overview && !overview.loading && overview.data?.financialSummary && (
-          <DealFinancialOverview
-            summary={overview.data.financialSummary}
-            money={overview.moneyIn}
-            setOffMinor={overview.setOffMinor}
+    <div className="space-y-6">
+      {showProfit && headline}
+      {showProfit && renderCommissions?.({
+        profitMinor:
+          typeof canonicalProfit !== "string" &&
+          canonicalProfit.available &&
+          canonicalProfit.lines.some((line) => line.key === "COMMISSIONS")
+            ? canonicalProfit.amountMinor
+            : null,
+        money,
+        t,
+      })}
+      {overview && !overview.loading && overview.data?.financialSummary && (
+        <DealFinancialOverview
+          summary={overview.data.financialSummary}
+          money={overview.moneyIn}
+          setOffMinor={overview.setOffMinor}
+          showProfit={showProfit}
+          t={t}
+        />
+      )}
+      {/* One row per served line of the deal itself, then one per party the server names. */}
+      {showProfit && typeof canonicalProfit !== "string" && !overview?.data?.financialSummary && (
+        <DealSummaryFacts profit={canonicalProfit} summary={summary} money={money} t={t} />
+      )}
+      {parties && (
+        <div>
+          <h4 className={groupHeading}>{t("DealPartiesHeading")}</h4>
+          <DealPartyFacts
+            parties={parties.items}
+            onSettleSupplier={parties.onSettleSupplier}
+            supplierGuidance={parties.supplierGuidance}
+            money={money}
             t={t}
           />
-        )}
-        {/* One fact per served line of the deal itself, then one per party the server names. */}
-        {typeof canonicalProfit !== "string" &&
-          !overview?.data?.financialSummary && (
-            <DealSummaryFacts
-              profit={canonicalProfit}
-              summary={summary}
+          {parties.appraisalGap && (
+            <AppraisalGapNote
+              amountMinor={parties.appraisalGap.amountMinor}
+              unavailable={parties.appraisalGap.unavailable}
               money={money}
               t={t}
             />
           )}
-        {parties && (
-          <div className="space-y-2">
-            <h3 className="text-xs font-normal text-muted-foreground">
-              {t("DealPartiesHeading")}
-            </h3>
-            <DealPartyFacts
-              parties={parties.items}
-              onSettleSupplier={parties.onSettleSupplier}
-              supplierGuidance={parties.supplierGuidance}
-              money={money}
-              t={t}
-            />
-            {parties.appraisalGap && (
-              <AppraisalGapNote
-                amountMinor={parties.appraisalGap.amountMinor}
-                unavailable={parties.appraisalGap.unavailable}
-                money={money}
-                t={t}
-              />
-            )}
-          </div>
-        )}
-        <CustomerInvoiceFact invoice={customerInvoice} money={money} t={t} />
-        {typeof canonicalProfit !== "string" && (
-          <ProfitBreakdown
-            profit={canonicalProfit}
-            money={money}
-            t={t}
-            beforeCommissions={
-              overview?.data?.financialSummary?.profitBeforeCommissions?.available
-                ? overview.data.financialSummary.profitBeforeCommissions
-                : null
-            }
-          />
-        )}
-        {overview?.data?.vehicleCostBasis && (
-          <VehicleCostBasisSection
-            basis={overview.data.vehicleCostBasis}
-            money={overview.moneyIn}
-            formatDate={overview.formatDate}
-            t={t}
-          />
-        )}
-        {overview?.data?.dealerPreparation && (
-          <DealerPreparationSection
-            preparation={overview.data.dealerPreparation}
-            money={overview.moneyIn}
-            formatDate={overview.formatDate}
-            t={t}
-          />
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      )}
+      <CustomerInvoiceFact invoice={customerInvoice} money={money} t={t} />
+      {showProfit && typeof canonicalProfit !== "string" && (
+        <ProfitBreakdown
+          profit={canonicalProfit}
+          money={money}
+          t={t}
+          beforeCommissions={
+            overview?.data?.financialSummary?.profitBeforeCommissions?.available
+              ? overview.data.financialSummary.profitBeforeCommissions
+              : null
+          }
+        />
+      )}
+      {overview?.data?.vehicleCostBasis && (
+        <VehicleCostBasisSection
+          basis={overview.data.vehicleCostBasis}
+          money={overview.moneyIn}
+          formatDate={overview.formatDate}
+          t={t}
+        />
+      )}
+      {overview?.data?.dealerPreparation && (
+        <DealerPreparationSection
+          preparation={overview.data.dealerPreparation}
+          money={overview.moneyIn}
+          formatDate={overview.formatDate}
+          t={t}
+        />
+      )}
+    </div>
   );
 }
 
@@ -419,48 +395,23 @@ export function DealActualExpenses({
   t: (key: string) => string;
 }>) {
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Receipt className="h-4 w-4 shrink-0 text-money-out" aria-hidden />
-          {t("ActualExpensesHeading")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        {expenses.lines.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {t("NoExpensesRecorded")}
-          </p>
-        ) : (
-          expenses.lines.map((fee) => (
-            <div
-              key={fee.id}
-              className="flex items-center justify-between gap-4 text-sm"
-            >
-              <span className="text-muted-foreground">
-                <bdi>{fee.description || fee.feeType}</bdi>
-              </span>
-              <span>
-                {fee.actualAmountMinor === undefined ? (
-                  <span className="text-muted-foreground">—</span>
-                ) : (
-                  <Money>{money(fee.actualAmountMinor)}</Money>
-                )}
-              </span>
-            </div>
-          ))
-        )}
-        <Separator />
-        <div className="flex items-center justify-between gap-4 font-medium">
-          <span>{t("ActualExpensesHeading")}</span>
+    <div className="space-y-2">
+      {expenses.lines.length === 0 && <p className={sectionNote}>{t("NoExpensesRecorded")}</p>}
+      <dl className={rowList}>
+        {expenses.lines.map((fee) => (
+          <Row key={fee.id} label={<bdi>{fee.description || t(feeTypeLabelKey(fee.feeType))}</bdi>}>
+            {fee.actualAmountMinor === undefined ? "—" : <Money>{money(fee.actualAmountMinor)}</Money>}
+          </Row>
+        ))}
+        <Row strong label={t("ActualExpensesHeading")}>
           <Money>{money(expenses.actualTotalMinor)}</Money>
-        </div>
-        {expenses.awaitingActuals > 0 && (
-          <p className="text-xs text-amber-700 dark:text-amber-400">
-            <bdi>{expenses.awaitingActuals}</bdi> {t("ExpensesAwaitingActuals")}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+        </Row>
+      </dl>
+      {expenses.awaitingActuals > 0 && (
+        <p className={rowWarning}>
+          <bdi>{expenses.awaitingActuals}</bdi> {t("ExpensesAwaitingActuals")}
+        </p>
+      )}
+    </div>
   );
 }

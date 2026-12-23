@@ -19,6 +19,7 @@ import {
   type CustodyMember,
   type CustodyMovementValues,
 } from "./DealCustodyDialogs";
+import type { DirectPaymentBankOptions } from "./handoverCosts/types";
 
 /**
  * عهدة الموظف — cash handed to an employee to pay a deal's handover costs,
@@ -116,7 +117,9 @@ export type DealCustodyActions = Readonly<{
    * has answered — an empty picker is a dead end, not a choice.
    */
   members: ReadonlyArray<CustodyMember> | undefined;
-  bankOptions?: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
+  /** That read failed: the doors stay shut, and the section says so instead of looking busy. */
+  membersFailed?: boolean;
+  bankOptions?: DirectPaymentBankOptions;
   /** Live employee-paid lines with an actual, not yet charged to any record. */
   eligibleFees: ReadonlyArray<CustodyEligibleFee>;
   scaleOf: (currency: string) => number;
@@ -624,7 +627,7 @@ export function DealCustodyPanel({
               {canStart && !openRecord && (
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={membersLoading} onClick={() => openDialog({ kind: "PLAN" })} data-testid="custody-plan-button">
-                    {membersLoading && <Loader2 className="h-4 w-4 animate-spin me-1.5" aria-hidden />}
+                    {membersLoading && !actions?.membersFailed && <Loader2 className="h-4 w-4 animate-spin me-1.5" aria-hidden />}
                     {t(plan ? "CustodyChangeHandler" : "CustodyAssignHandler")}
                   </Button>
                   <Button

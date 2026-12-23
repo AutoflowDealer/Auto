@@ -77,10 +77,14 @@ export async function recordCashSale(page: Page, vehicle?: { model: string }, de
 
     // And it actually arrives: the sale-keyed deal route is new in SCRUM-29, so
     // this is the only place that proves it resolves and renders in a browser
-    // rather than in jsdom. "Status history" is present for every deal, at every
-    // permission level — the money panel is not, so it is the wrong thing to
-    // wait on here.
+    // rather than in jsdom. The log section is present for every deal, at every
+    // permission level — the money is not, so it is the wrong thing to wait on
+    // here.
     await openDeal.click();
     await expect(page).toHaveURL(/\/sales\/[^/]+\/deal$/);
-    await expect(page.getByText(copy.StatusLogHeading)).toBeVisible();
+    // Either page: the trusted rehearsal runs main's copy of this file against
+    // the branch under test.
+    await expect(
+      page.locator("#deal-section-log-button").or(page.getByText(copy.StatusLogHeading)).first(),
+    ).toBeVisible();
 }

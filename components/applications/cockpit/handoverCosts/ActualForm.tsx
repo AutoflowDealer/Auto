@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { economicDateInputToMs, economicTodayDateInput } from "@/lib/dateInput";
 import type { HandoverCostLine, ActualHandoverCost } from "./types";
-import { FEE_TYPE_LABEL } from "./constants";
+import { feeTypeLabelKey } from "./constants";
 import { parseMajor, AmountRefusal } from "./amountInput";
 import { useFeeInputLimits } from "./feeInputLimitsContext";
 
@@ -68,10 +68,10 @@ export function ActualForm({
       <p className="font-medium">
         {t("RecordActualCost")}
         {" · "}
-        {t(FEE_TYPE_LABEL[line.feeType] ?? line.feeType)}
+        {t(feeTypeLabelKey(line.feeType))}
       </p>
       {line.estimatedAmountMinor !== undefined && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-muted-foreground">
           {t("CostEstimated")}:{" "}
           <bdi dir="ltr" className="tabular-nums">
             {line.estimatedAmountMinor / Math.pow(10, scale)} {line.currency}
@@ -80,7 +80,7 @@ export function ActualForm({
         </p>
       )}
       {line.status === "RECONCILED" && (
-        <p className="text-xs text-amber-700 dark:text-amber-400">
+        <p className="text-(--show-amber-text)">
           {t("CostReconciledEditNote")}
         </p>
       )}
@@ -124,7 +124,7 @@ export function ActualForm({
         </div>
       </div>
       {error && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {error}
         </p>
       )}
@@ -132,7 +132,7 @@ export function ActualForm({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={submitting}
           onClick={onCancel}
         >
@@ -140,7 +140,7 @@ export function ActualForm({
         </Button>
         <Button
           type="submit"
-          size="sm"
+          size="lg"
           disabled={submitting || amountMinor === null}
         >
           {submitting && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}

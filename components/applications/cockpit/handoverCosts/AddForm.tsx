@@ -112,7 +112,7 @@ export function AddForm({
 
   return (
     <form
-      className="space-y-3 rounded-md border border-dashed p-3"
+      className="space-y-3"
       data-testid="deal-handover-cost-add"
       data-intent={intent.intentId}
       onSubmit={(event) => {
@@ -154,16 +154,16 @@ export function AddForm({
         });
       }}
     >
-      <p className="text-sm font-medium">{t("AddHandoverCost")}</p>
-      <p className="text-xs text-muted-foreground">{t("AdditionalCostNote")}</p>
+      <p className="font-bold">{t("AddHandoverCost")}</p>
+      <p className="text-muted-foreground">{t("AdditionalCostNote")}</p>
       {dealClosed && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-muted-foreground">
           {t("HandoverCostAfterCloseNote")}
         </p>
       )}
       {attempted && (
         <p
-          className="text-xs text-amber-700 dark:text-amber-400"
+          className="text-(--show-amber-text)"
           data-testid="deal-handover-cost-add-frozen"
         >
           {t(
@@ -293,14 +293,14 @@ export function AddForm({
                 </option>
               ))}
             </select>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-muted-foreground">
               {t("CostTreatmentNote")}
             </p>
           </div>
         </div>
       </fieldset>
       {error && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {error}
         </p>
       )}
@@ -308,7 +308,7 @@ export function AddForm({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={submitting}
           onClick={onCancel}
         >
@@ -316,7 +316,7 @@ export function AddForm({
         </Button>
         <Button
           type="submit"
-          size="sm"
+          size="lg"
           disabled={
             submitting ||
             (!attempted && (amountMinor === null || payerGone || payerUnchosen))

@@ -69,7 +69,7 @@ function rowAction(t: T, row: string, links: Links): RowAction | undefined {
 }
 
 /** The checks' ways of saying that a cost has no amount yet. */
-const AMOUNT_MISSING: ReadonlySet<string | undefined> = new Set([
+const AMOUNT_MISSING: ReadonlySet<string | null | undefined> = new Set([
   "COSTS_AWAITING_ACTUAL", "HANDOVER_COSTS_NO_ACTUAL", "CONFIGURED_FEES_MISSING",
 ]);
 

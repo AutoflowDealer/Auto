@@ -12,6 +12,7 @@ import {
   resolveOrgId,
   testDataSuffix,
 } from "../utils";
+import { exactlyOneOf, openDealSections, sectionHeadings } from "./dealPageEither";
 import { openPeriodCovering, type DisplayedPeriodRow } from "./periodCoverage";
 import { utcMonthPeriodsCovering, type UtcMonthPeriod } from "./utcMonthPeriod";
 
@@ -374,17 +375,19 @@ export async function approveCreditDecision(
   await dismissOverlays(managerPage);
   await hideFloatingButtons(managerPage);
   const nextStep = managerPage.getByTestId("deal-next-step");
-  await nextStep.getByRole("button", { name: copy.MarkUnderReview }).click();
+  await nextStep.getByRole("button", { name: exactlyOneOf(copy.MarkUnderReview, copy.DealPageDo_MarkUnderReview_do) }).click();
   await nextStep
-    .getByRole("button", { name: copy.RecordCreditDecisionAction })
+    .getByRole("button", { name: exactlyOneOf(copy.RecordCreditDecisionAction, copy.DealPageDo_RecordCreditDecisionAction_do) })
     .click();
   const decision = managerPage.getByRole("dialog");
   await decision.getByRole("radio", { name: copy.CreditDecisionApproved }).click();
   await decision.getByRole("button", { name: copy.RecordCreditDecisionConfirm }).click();
   await expect(decision).not.toBeVisible();
-  // Read back off the HEADER badge rather than off the button that made it —
+  // Read back off the record rather than off the button that made it —
   // a closed dialog proves the click landed, not that the application moved.
-  await expect(managerPage.getByTestId("deal-header")).toContainText(copy.Approved);
+  const client = await authenticatedConvexClient(managerPage);
+  const route = applicationDealRoute(managerPage.url());
+  await expect.poll(async () => (await client.query(api.applications.get, route))?.status).toBe("APPROVED");
 }
 
 /** Records what the dealership SENT the finance company, from the deal cockpit. */
@@ -394,6 +397,7 @@ export async function recordQuotation(page: Page, dealUrl: string, locale: Local
   await dismissOverlays(page);
   await hideFloatingButtons(page);
 
+  await openDealSections(page);
   await page.getByRole("button", { name: copy.RecordQuotationAction }).click();
   const dialog = page.getByRole("dialog");
   await dialog.locator("#submitted-quotation-amount").fill(QUOTATION);
@@ -435,6 +439,7 @@ export async function recordApprovedAmount(
   await managerPage.goto(dealUrl);
   await dismissOverlays(managerPage);
   await hideFloatingButtons(managerPage);
+  await openDealSections(managerPage);
   await managerPage.getByRole("button", { name: copy.RecordApprovedPurchaseAction }).click();
   const dialog = managerPage.getByRole("dialog");
   await beforeSubmit?.(dialog);
@@ -482,23 +487,23 @@ export async function buildDealWithRecordedEconomics(
 }
 
 /**
- * Open the cockpit's "Deal details" record.
+ * Open every section of the deal page.
  *
- * SCRUM-417 UX3 (#368) promotes only the LIVE step's panel under the next-step
- * card and folds every other panel into a record that starts COLLAPSED
- * (`hidden`, not unmounted). Once the approved amount is recorded the live
- * step is handover, so the finance-company decision card — and the funding
- * split it carries — is in that record and not painted until it is opened.
- * A spec that reads those figures therefore opens it first, exactly as an
- * operator would. Idempotent: it only clicks when the record is closed, so it
- * never collapses a record that is already open.
+ * The sections start closed (`hidden`, not unmounted), so a spec that reads a
+ * figure or presses a button in one opens it first, as an operator would.
+ * Idempotent: it only clicks sections that are closed.
  */
 export async function openDealDetails(page: Page): Promise<void> {
+  // The page before the sections folded the same panels behind one toggle.
   const toggle = page.getByTestId("deal-details-toggle");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await toggle.click();
+  await expect(toggle.or(sectionHeadings(page)).first()).toBeVisible();
+  if ((await toggle.count()) > 0) {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    return;
   }
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
 }
 
 /** Record a finance-company confirmation as the manager before registering handover. */

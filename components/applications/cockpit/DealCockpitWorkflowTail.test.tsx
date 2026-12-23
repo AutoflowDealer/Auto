@@ -15,7 +15,8 @@
  * a retried close is the same close.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", async () => {
@@ -219,6 +220,12 @@ function nextStepBlock(): HTMLElement {
   return screen.getByTestId("deal-next-step");
 }
 
+/** The car may leave only on the server's own answer (`api.dealPage.decision`). */
+const serverAllowsHandover = () =>
+  queryResults.set("dealPage:decision", {
+    mode: "ACTIVE", journey: [], now: { kind: "DO", action: "HAND_OVER" }, blockers: [], also: [],
+  });
+
 /** The whole tail, so a case can subtract exactly the one it is testing. */
 function grantTheWholeTail() {
   permissions.add(PERMISSIONS.REGISTER_VEHICLE_HANDOVER);
@@ -266,6 +273,7 @@ describe("the step the rail names is a step this screen can take", () => {
   test("handover is offered on the stage the rail is naming", () => {
     grantTheWholeTail();
     queryResults.set(COCKPIT_QUERY, cockpit());
+    serverAllowsHandover();
 
     renderCockpit();
 
@@ -274,8 +282,8 @@ describe("the step the rail names is a step this screen can take", () => {
     // "the screen can do it" being true of different elements is exactly the
     // state the owner hit.
     const block = nextStepBlock();
-    expect(within(block).getByText("StageHandover")).toBeTruthy();
-    expect(within(block).getByRole("button", { name: "RegisterHandoverAction" })).toBeTruthy();
+    expect(within(block).getByText("DealPageDo_RegisterHandoverAction_title")).toBeTruthy();
+    expect(within(block).getByRole("button", { name: "DealPageDo_RegisterHandoverAction_do" })).toBeTruthy();
   });
 
   test("the expected payment is offered once the vehicle has gone out", () => {
@@ -415,7 +423,7 @@ describe("a step the server would refuse is not offered as a step", () => {
 
       const block = nextStepBlock();
       expect(within(block).queryByRole("button", { name: "FinalizeDealAction" })).toBeNull();
-      expect(within(block).getByText("FinalizeNeedsClosingReadiness")).toBeTruthy();
+      expect(within(block).getByText("DealPageCannotCloseYet")).toBeTruthy();
     }
   );
 
@@ -428,7 +436,7 @@ describe("a step the server would refuse is not offered as a step", () => {
     renderCockpit();
 
     expect(within(nextStepBlock()).getByRole("button", { name: "FinalizeDealAction" })).toBeTruthy();
-    expect(within(nextStepBlock()).queryByText("FinalizeNeedsClosingReadiness")).toBeNull();
+    expect(within(nextStepBlock()).queryByText("DealPageCannotCloseYet")).toBeNull();
   });
 
   test("on a loaded READY verdict the close is offered AND submits (control)", async () => {
@@ -456,7 +464,7 @@ describe("a step the server would refuse is not offered as a step", () => {
 
     expect(screen.getByTestId("closing-readiness-loading")).toBeTruthy();
     expect(within(nextStepBlock()).queryByRole("button", { name: "FinalizeDealAction" })).toBeNull();
-    expect(screen.queryByText("FinalizeWaitsForReadiness")).toBeNull();
+    expect(screen.queryByText("DealPageCloseUnknownTitle")).toBeNull();
 
     queryResults.set("applications:getClosingReadiness", readinessVerdict("READY"));
     rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
@@ -652,9 +660,8 @@ describe("the appraisal-gap stage", () => {
     renderCockpit();
 
     const block = nextStepBlock();
-    // The blocker itself still says the gap is unresolved — true until somebody
-    // records who covers the shortfall, and the action is how they do that.
-    expect(within(block).getByText("BlockerGapUnresolved")).toBeTruthy();
+    // The panel states the shortfall in the step's own title (`DealPageDo_ResolveGapAction_title`),
+    // which an identity `t` cannot show; the action is how somebody records who covers it.
     expect(within(block).getByRole("button", { name: "ResolveGapAction" })).toBeTruthy();
     // The old dead-end explanation is gone, because it is no longer true.
     expect(within(block).queryByText("GapResolutionUnavailable")).toBeNull();
@@ -987,7 +994,7 @@ describe("the appraisal-gap stage", () => {
     // The rail names the gap, so the gap is what the block answers for. Jumping
     // the queue would be this screen overruling the rail about the deal's
     // shape, which is the drift the whole cockpit exists to prevent.
-    expect(screen.queryByRole("button", { name: "RegisterHandoverAction" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "DealPageDo_RegisterHandoverAction_do" })).toBeNull();
   });
 });
 
@@ -998,9 +1005,10 @@ describe("three permissions, not one", () => {
     // not.
     permissions.add(PERMISSIONS.REGISTER_VEHICLE_HANDOVER);
     queryResults.set(COCKPIT_QUERY, cockpit());
+    serverAllowsHandover();
 
     const { unmount } = renderCockpit();
-    expect(screen.getByRole("button", { name: "RegisterHandoverAction" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "DealPageDo_RegisterHandoverAction_do" })).toBeTruthy();
     unmount();
 
     queryResults.set(
@@ -1050,9 +1058,10 @@ describe("the mutations behind the buttons", () => {
   test("handover goes through the existing mutation, with no second write path", async () => {
     grantTheWholeTail();
     queryResults.set(COCKPIT_QUERY, cockpit());
+    serverAllowsHandover();
 
     renderCockpit();
-    fireEvent.click(screen.getByRole("button", { name: "RegisterHandoverAction" }));
+    fireEvent.click(screen.getByRole("button", { name: "DealPageDo_RegisterHandoverAction_do" }));
     fireEvent.click(await screen.findByRole("button", { name: /ConfirmHandoverAction/ }));
 
     await waitFor(() => {
@@ -1190,8 +1199,8 @@ describe("the mutations behind the buttons", () => {
     expect(toast.error).not.toHaveBeenCalled();
     expect(mutationCalls.get(FINALIZE_MUTATION)).toBeUndefined();
     expect(offered).toBeNull();
-    expect(within(block).getByText("FinalizeWaitsForReadiness")).toBeTruthy();
-    expect(within(block).queryByText("FinalizeNeedsClosingReadiness")).toBeNull();
+    expect(within(block).getByText("DealPageCloseUnknownTitle")).toBeTruthy();
+    expect(within(block).queryByText("DealPageCannotCloseYet")).toBeNull();
   });
 
   test("a close that succeeded does not lend its key to the next one", async () => {

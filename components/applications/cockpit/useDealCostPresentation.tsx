@@ -1,4 +1,5 @@
-import { useQuery } from "convex/react";
+import { useMemo } from "react";
+import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -6,7 +7,7 @@ import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import { formatMinorAmount } from "@/lib/moneyDisplay";
 import { CustodyMovementsList } from "./CustodyMovementsList";
 import type { DealCustodyActions, DealCustodyWiring } from "./DealCustodyPanel";
-import { FEE_TYPE_LABEL } from "./handoverCosts/constants";
+import { feeTypeLabelKey } from "./handoverCosts/constants";
 import type {
   HandoverCostsData,
   HandoverCostSource,
@@ -16,6 +17,7 @@ import type { ClosingReadinessRead } from "./useClosingReadiness";
 import { useDealCustodyActions } from "./useDealCustodyActions";
 import { useHandoverCostActions } from "./useHandoverCostActions";
 import { safeScaleForCurrency } from "./useDealMoneyPresentation";
+import { banksOf, useSideReadResult } from "./useSideReadResult";
 
 export function useDealCostPresentation({
   orgId,
@@ -67,10 +69,13 @@ export function useDealCostPresentation({
   // is the financed cockpit, so `deal` here is always the financed kind.
   const custodyCommandsOffered =
     canConfirmFinanceDisbursement && deal !== undefined && deal !== null;
-  const custodyCandidates = useQuery(
-    api.financeDealCosts.listCustodyCandidates,
-    custodyCommandsOffered ? { orgId } : "skip",
-  );
+  const candidateQueries = useMemo((): RequestForQueries => {
+    if (!custodyCommandsOffered) return {};
+    return { read: { query: api.financeDealCosts.listCustodyCandidates, args: { orgId } } };
+  }, [custodyCommandsOffered, orgId]);
+  const candidateRead: FunctionReturnType<typeof api.financeDealCosts.listCustodyCandidates> | Error | undefined =
+    useQueries(candidateQueries).read;
+  const { data: custodyCandidates, failed: namesFailed } = useSideReadResult(candidateRead);
 
   const custodyCommands = useDealCustodyActions({
     orgId,
@@ -98,18 +103,26 @@ export function useDealCostPresentation({
    * identity for them.
    */
   // SCRUM-54: banks a bank-method handover payment may name, in the deal's cost currency.
-  const directPaymentBankOptions = useQuery(
-    api.financeDealCosts.listDirectPaymentBankOptions,
-    app && deal && canConfirmFinanceDisbursement
-      ? { orgId, currency: dealCosts?.currency ?? economicsCurrencyCode }
-      : "skip",
-  );
-  const custodyBankOptions = useQuery(
-    api.financeDealCosts.listCustodyBankOptions,
-    app && deal && canConfirmFinanceDisbursement
-      ? { orgId, currency: dealCosts?.currency ?? economicsCurrencyCode }
-      : "skip",
-  );
+  const asksBanks = Boolean(app && deal && canConfirmFinanceDisbursement);
+  const bankCurrency = dealCosts?.currency ?? economicsCurrencyCode;
+  const directBankQueries = useMemo((): RequestForQueries => {
+    if (!asksBanks) return {};
+    return {
+      read: { query: api.financeDealCosts.listDirectPaymentBankOptions, args: { orgId, currency: bankCurrency } },
+    };
+  }, [asksBanks, orgId, bankCurrency]);
+  const directBankRead:
+    | FunctionReturnType<typeof api.financeDealCosts.listDirectPaymentBankOptions>
+    | Error
+    | undefined = useQueries(directBankQueries).read;
+  const directPaymentBankOptions = banksOf(useSideReadResult(directBankRead));
+  const custodyBankQueries = useMemo((): RequestForQueries => {
+    if (!asksBanks) return {};
+    return { read: { query: api.financeDealCosts.listCustodyBankOptions, args: { orgId, currency: bankCurrency } } };
+  }, [asksBanks, orgId, bankCurrency]);
+  const custodyBankRead: FunctionReturnType<typeof api.financeDealCosts.listCustodyBankOptions> | Error | undefined =
+    useQueries(custodyBankQueries).read;
+  const custodyBankOptions = banksOf(useSideReadResult(custodyBankRead));
   const handoverCosts =
     app && deal
       ? {
@@ -317,6 +330,7 @@ export function useDealCostPresentation({
     app && custodyCommandsOffered
       ? {
           members: custodyCandidates?.candidates,
+          membersFailed: namesFailed,
           bankOptions: custodyBankOptions,
           eligibleFees: (dealCosts?.fees ?? [])
             .filter(
@@ -330,7 +344,7 @@ export function useDealCostPresentation({
               _id: fee._id,
               label:
                 fee.description?.trim() ||
-                t(FEE_TYPE_LABEL[fee.feeType] ?? fee.feeType),
+                t(feeTypeLabelKey(fee.feeType)),
               actualAmountMinor: fee.actualAmountMinor as number,
               currency: fee.currency,
             })),
@@ -390,5 +404,5 @@ export function useDealCostPresentation({
         }
       : undefined;
 
-  return { handoverCosts, custody, custodyMoney };
+  return { handoverCosts, custody, custodyMoney, namesFailed };
 }

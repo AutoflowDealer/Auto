@@ -153,7 +153,10 @@ function papersStep(input: NowPanelInput): Main | null {
   const { papers, action, open, t } = input;
   switch (papers.kind) {
     case "DO": {
-      const onPress = (action?.actionKey === "CompleteDocumentsAction" ? action.onStart : undefined) ?? open("papers");
+      const own = action?.actionKey === "CompleteDocumentsAction" ? action : undefined;
+      // The page knows why this person cannot do it (the server does not look at the read): the other step says so.
+      if (own?.unavailableReasonKey !== undefined) return null;
+      const onPress = own?.onStart ?? open("papers");
       return {
         turn: t("DealPageTurnYou"),
         title: t("DealPageDo_CompleteDocumentsAction_title"),

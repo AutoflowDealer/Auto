@@ -158,6 +158,14 @@ describe("the customer's documents", () => {
     expect(action.onStart).toHaveBeenCalledOnce();
   });
 
+  test("COMPLETE_PAPERS for someone who cannot read the documents names the missing access and offers no button", () => {
+    // The server's DO rests on upload or verify authority alone; the list shows no control without the read.
+    const action = step("CompleteDocumentsAction", { onStart: undefined, unavailableReasonKey: "DocumentsNeedReadAccess" });
+    renderNowPanel({ ...atPapers(), decision: papersYours, action, language: "en" });
+    expect(panel().textContent).toContain(wordsIn("en")("DocumentsNeedReadAccess"));
+    expect(screen.queryByRole("button", { name: "Complete documents" })).toBeNull();
+  });
+
   test.each([
     ["en", "CUSTOMER", "Customer’s turn", "The customer’s documents are not complete"],
     ["ar", "CUSTOMER", "المطلوب هلأ من العميل", "أوراق العميل لسا ناقصة"],

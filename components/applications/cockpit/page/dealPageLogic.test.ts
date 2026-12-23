@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
 import type { Id } from "@/convex/_generated/dataModel";
-import { api } from "@/convex/_generated/api";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import type { FinancialSummaryData } from "../DealFinancialOverview";
 import type { DealCockpitData } from "../DealStagePresentation";
@@ -15,7 +14,7 @@ vi.mock("convex/react", () => ({
 }));
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 
-import { banksOf, useSideRead } from "../useSideRead";
+import { banksOf, useSideReadResult } from "../useSideReadResult";
 import { coveredChecks, handoverAnswer, waitingTurn, type WaitingOn } from "./dealHandoverAnswer";
 import { dealJourney } from "./dealPageJourney";
 import { dealMoneyView, dealProfit } from "./dealPageMoney";
@@ -111,12 +110,10 @@ describe("the server's reads", () => {
   });
 
   test("a failed side read has no data and says it failed; a skipped one has not failed", () => {
-    const skipped = renderHook(() => useSideRead(api.applications.get, "skip"));
+    const skipped = renderHook(() => useSideReadResult<never>(undefined));
     expect(skipped.result.current).toEqual({ data: undefined, failed: false });
-    reads.answer = new Error("Server Error");
-    const failed = renderHook(() =>
-      useSideRead(api.financeDealCosts.listCustodyBankOptions, { orgId: "org_1" as Id<"organizations">, currency: "JOD" }),
-    );
+    const error = new Error("Server Error");
+    const failed = renderHook(() => useSideReadResult<never>(error));
     expect(failed.result.current).toEqual({ data: undefined, failed: true });
     expect(banksOf(failed.result.current)).toEqual({ banks: [], truncated: false, failed: true });
   });
