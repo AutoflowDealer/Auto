@@ -43,8 +43,10 @@ Each listed reply shows the time, platform, customer name, car label, what the m
 ## Consequences
 
 - Rating takes one more step when the message matters. If that proves too slow, the owner can rule on showing the message.
-- Each recorded reply about a car keeps the facts the decision used: status, mileage, colour, transmission and whether the inspection was passed, plus the car's VIN when it has one. The list returns them. So the rater judges the reply against the car as it was at that moment, even if it was sold or edited later. The facts are plain values, not a link to the vehicle, because the financial reset deletes vehicles.
+- From this change on, each recorded reply about a car keeps the facts the decision saw: status, mileage, colour, transmission and whether the inspection was passed, plus the car's VIN when it has one. The list returns them. So the rater judges the reply against the car as it was at that moment, even if it was sold or edited later. The facts are plain values, not a link to the vehicle, because the financial reset deletes vehicles.
 - The stored facts show what the agent saw, not whether the vehicle record was right. The rater still compares them with the real car.
-- Two similar cars without a VIN can be told apart only by their mileage and colour.
+- Two similar cars without a VIN can be told apart only by their mileage and colour, and not at all when those match.
+- Replies recorded before this change have no stored facts.
+- The dealership name and address that a reply can state are not stored with it.
 - An empty `wrong_fact` list proves nothing by itself: the unrated list must be empty too.
 - The screen in `/admin` is a separate change. It can ship only after these functions are deployed.
