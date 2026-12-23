@@ -2,16 +2,21 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { projectSaleRow } from "./saleRowProjection";
 import { ConvexError } from "convex/values";
-import { isSystemOwnerRole, PERMISSIONS } from "./permissions";
-import { canReadVehicleCost } from "./vehicleCostVisibility";
+import { canReadExpenseMoney, canReadVehicleCost, keepOpenFields } from "./vehicleCostVisibility";
 
 /**
  * SCRUM-1242: money on a car's expense and work order rows, following the rule of the screens that own
  * them: `expenses.list` / `expenses.totalExpensesByVehicle` (`view:expenses` and `view:cost_price`)
  * and `workOrders.list` (`view:cost_price`). The row is served either way; a withheld amount is ABSENT.
  *
- * Total over the stored expense row, so a new schema field is a type error until it is classified.
+ * Each table is total over its stored row, so a new schema field is a type error until it is classified.
  */
+type ReadTier = "OPEN" | "MONEY";
+type MoneyField<Tiers> = { [K in keyof Tiers]: Tiers[K] extends "MONEY" ? K : never }[keyof Tiers];
+/** The row with its money fields optional: `keepOpenFields` drops them for a role that may not read them. */
+type RowWithOptionalMoney<Row, Tiers> =
+  Omit<Row, MoneyField<Tiers>> & Partial<Pick<Row, MoneyField<Tiers> & keyof Row>>;
+
 const EXPENSE_READ_TIER = {
   _id: "OPEN", _creationTime: "OPEN", orgId: "OPEN", branchId: "OPEN", vehicleId: "OPEN",
   title: "OPEN", date: "OPEN", category: "OPEN", isPrepaid: "OPEN", amortizationMonths: "OPEN",
@@ -20,28 +25,37 @@ const EXPENSE_READ_TIER = {
   payerId: "OPEN", notes: "OPEN", accountingTreatment: "OPEN", reversedAt: "OPEN", costBearer: "OPEN",
   isDeleted: "OPEN", deletedAt: "OPEN", deletedBy: "OPEN",
   amount: "MONEY", taxAmount: "MONEY", capitalizedAmount: "MONEY",
-} as const satisfies Record<keyof Doc<"expenses">, "OPEN" | "MONEY">;
+} as const satisfies Record<keyof Doc<"expenses">, ReadTier>;
 
-type ExpenseMoneyField = "amount" | "taxAmount" | "capitalizedAmount";
-type ExpenseRow = Omit<Doc<"expenses">, ExpenseMoneyField> & Partial<Pick<Doc<"expenses">, ExpenseMoneyField>>;
+type ExpenseRow = RowWithOptionalMoney<Doc<"expenses">, typeof EXPENSE_READ_TIER>;
 
 function projectExpenseRow(expense: Doc<"expenses">, showMoney: boolean): ExpenseRow {
-  if (showMoney) return expense;
-  return Object.fromEntries(
-    Object.entries(expense).filter(([key]) => EXPENSE_READ_TIER[key as keyof Doc<"expenses">] === "OPEN"),
-  ) as ExpenseRow;
+  return showMoney ? expense : (keepOpenFields(expense, EXPENSE_READ_TIER) as ExpenseRow);
 }
 
 type WorkOrderTask = Doc<"workOrders">["tasks"][number];
-type WorkOrderRow = Omit<Doc<"workOrders">, "totalCost" | "tasks"> & {
-  totalCost?: number;
-  tasks: Array<Omit<WorkOrderTask, "partsCost" | "laborCost"> & { partsCost?: number; laborCost?: number }>;
-};
+
+/** `tasks` is OPEN here because each task is projected with its own table. */
+const WORK_ORDER_READ_TIER = {
+  _id: "OPEN", _creationTime: "OPEN", orgId: "OPEN", vehicleId: "OPEN", status: "OPEN", title: "OPEN",
+  tasks: "OPEN", expenseId: "OPEN", notes: "OPEN", isDeleted: "OPEN", deletedAt: "OPEN", deletedBy: "OPEN",
+  totalCost: "MONEY",
+} as const satisfies Record<keyof Doc<"workOrders">, ReadTier>;
+
+const WORK_ORDER_TASK_READ_TIER = {
+  id: "OPEN", description: "OPEN", mechanicName: "OPEN", completed: "OPEN", partsCost: "MONEY", laborCost: "MONEY",
+} as const satisfies Record<keyof WorkOrderTask, ReadTier>;
+
+type WorkOrderTaskRow = RowWithOptionalMoney<WorkOrderTask, typeof WORK_ORDER_TASK_READ_TIER>;
+type WorkOrderRow =
+  Omit<RowWithOptionalMoney<Doc<"workOrders">, typeof WORK_ORDER_READ_TIER>, "tasks"> & { tasks: WorkOrderTaskRow[] };
 
 function projectWorkOrderRow(workOrder: Doc<"workOrders">, showCost: boolean): WorkOrderRow {
   if (showCost) return workOrder;
-  const { totalCost: _totalCost, tasks, ...rest } = workOrder;
-  return { ...rest, tasks: tasks.map(({ partsCost: _partsCost, laborCost: _laborCost, ...task }) => task) };
+  return {
+    ...(keepOpenFields(workOrder, WORK_ORDER_READ_TIER) as WorkOrderRow),
+    tasks: workOrder.tasks.map((task) => keepOpenFields(task, WORK_ORDER_TASK_READ_TIER) as WorkOrderTaskRow),
+  };
 }
 
 export async function readVehicleRelations(
@@ -104,7 +118,7 @@ export async function readVehicleRelations(
     .take(200);
 
   const showCost = canReadVehicleCost(role);
-  const showExpenseMoney = showCost && (isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_EXPENSES));
+  const showExpenseMoney = canReadExpenseMoney(role);
 
   const enrichedExpenses = await Promise.all(
     expenses.map(async (exp) => {

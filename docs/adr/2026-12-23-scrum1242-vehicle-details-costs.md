@@ -18,7 +18,7 @@ that every public function checks access itself.
 
 The system owner reads all of them. Calling `getRelations` still needs `view:vehicles`.
 
-`EXPENSE_READ_TIER` is an allowlist over the stored expense row, so a new expense field is a type error until it is classified.
+`EXPENSE_READ_TIER`, `WORK_ORDER_READ_TIER` and `WORK_ORDER_TASK_READ_TIER` are allowlists over the stored rows, so a new field on an expense, a work order or a work order task is a type error until it is classified.
 
 ## Roles
 

@@ -17,7 +17,7 @@ export function ExpenseTotalRow({ expenses }: { expenses: ReadonlyArray<{ amount
   if (amounts.length !== expenses.length) return null;
   return (
     <div className="pt-2 border-t flex justify-between items-center">
-      <span className="text-sm font-semibold">{t("TotalExpenses" as Parameters<typeof t>[0]) || "Total Expenses"}</span>
+      <span className="text-sm font-semibold">{t("TotalExpenses")}</span>
       <span className="font-bold text-destructive">{amounts.reduce((sum, amount) => sum + amount, 0).toLocaleString()} JOD</span>
     </div>
   );
@@ -28,7 +28,7 @@ export function WorkOrderTotal({ totalCost }: { totalCost: number | undefined })
   if (totalCost === undefined) return null;
   return (
     <span className="font-semibold text-primary">
-      {t("Total" as Parameters<typeof t>[0])}: {totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })} JOD
+      {t("Total")}: {totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })} JOD
     </span>
   );
 }
