@@ -535,7 +535,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
     // Admission has no preflight run to judge, so a pending suite says it is waiting.
     if (plan.inScope && event.workflow_run?.conclusion !== "success")
       verdict = { conclusion: "failure", reason: awaitingSuite && !event.workflow_run
-        ? "The authenticated suite has no result yet. This check stays failed until it does."
+        ? "The authenticated suite has no result yet. It runs only after the PR preflight succeeds, and this check stays failed until it passes."
         : "The secret-free PR preflight did not succeed." };
   } catch {
     // Error objects may contain token-bearing requests or candidate text.

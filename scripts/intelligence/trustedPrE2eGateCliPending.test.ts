@@ -12,7 +12,7 @@ import { reportVerdict } from "./trustedPrE2eGateCli.mjs";
 const AWAITING =
   "Awaiting the trusted authenticated suite; the head stays uncertified until finish.";
 const NO_RESULT_YET =
-  "The authenticated suite has no result yet. This check stays failed until it does.";
+  "The authenticated suite has no result yet. It runs only after the PR preflight succeeds, and this check stays failed until it passes.";
 const PREFLIGHT_FAILED = "The secret-free PR preflight did not succeed.";
 
 function report(verdict: Parameters<typeof reportVerdict>[0]) {
