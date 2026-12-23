@@ -6,6 +6,7 @@ import { expectAppError } from "../test-utils/expectAppError";
 import { seedDealership } from "../test-utils/aiDraftsFixture";
 import type { AiTest } from "../test-utils/aiDraftsFixture";
 import schema from "./schema";
+import type { PaginationOptions } from "convex/server";
 import type { Infer } from "convex/values";
 import { leadShadowVerdictValidator } from "./schema/ai.schema";
 import { api } from "./_generated/api";
@@ -76,7 +77,7 @@ const stored = (t: AiTest, id: Id<"leadAgentShadowReplies">) => t.run((ctx) => c
 const ratingAudits = async (t: AiTest) =>
   (await t.run((ctx) => ctx.db.query("adminAuditLog").take(20))).filter((row) => row.action === "lead_agent.shadow_rating");
 
-async function list(c: Ctx, filter?: "unrated" | Verdict, paginationOpts: { numItems: number; cursor: string | null } = firstPage) {
+async function list(c: Ctx, filter?: "unrated" | Verdict, paginationOpts: PaginationOptions = firstPage) {
   return await c.asAdmin.query(api.aiAdmin.listLeadAgentShadowReplies, { orgId: c.d.orgId, filter, paginationOpts });
 }
 
@@ -114,6 +115,17 @@ describe("the list", () => {
     const mine = await insertReply(c);
     await insertReply(c, { orgId: await otherOrg(c.t) });
     expect((await list(c)).page.map((row) => row._id)).toEqual([mine]);
+  });
+
+  test("a filtered list holds one dealership's rows only", async () => {
+    const c = await admin();
+    const orgId = await otherOrg(c.t);
+    const unrated = await insertReply(c);
+    const correct = await insertReply(c, { verdict: "correct" });
+    await insertReply(c, { orgId });
+    await insertReply(c, { orgId, verdict: "correct" });
+    expect((await list(c, "unrated")).page.map((row) => row._id)).toEqual([unrated]);
+    expect((await list(c, "correct")).page.map((row) => row._id)).toEqual([correct]);
   });
 
   test("returns exactly the allowed fields, never the message, phone, external id, model or token counts", async () => {
@@ -214,6 +226,22 @@ describe("the list", () => {
     // Everything but the oldest, newest first.
     expect(result.page.map((row) => row._id)).toEqual(inserted.slice(1).reverse());
     expect(result.isDone).toBe(false);
+  });
+
+  // endCursor overrides numItems, so only the server's row limit bounds this read.
+  test("a distant endCursor and a caller's own row limit cannot widen a page past 100 rows", async () => {
+    const c = await admin();
+    for (let index = 0; index < 160; index += 1) await insertReply(c);
+    let cursor: string | null = null;
+    for (let pass = 0; pass < 3; pass += 1) {
+      const result: Awaited<ReturnType<typeof list>> = await list(c, undefined, { numItems: 50, cursor });
+      expect(result.page).toHaveLength(50);
+      expect(result.pageStatus).not.toBe("SplitRequired");
+      cursor = result.continueCursor;
+    }
+    const wide = await list(c, undefined, { numItems: 1, cursor: null, endCursor: cursor, maximumRowsRead: 1000000 });
+    expect(wide.page).toHaveLength(100);
+    expect(wide.pageStatus).toBe("SplitRequired");
   });
 });
 

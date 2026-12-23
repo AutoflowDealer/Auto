@@ -14,6 +14,8 @@ import { boundedCount } from "../../../utils/paginationBounds";
 import { assertOrgAcceptsAiWrites } from "../settings";
 
 const MAX_PAGE_SIZE = 50;
+/** `endCursor` overrides `numItems`, so this bounds the read. Above the page size, so a refreshed page can grow. */
+const MAX_ROWS_READ = 2 * MAX_PAGE_SIZE;
 
 /** `unrated` is a recorded reply with no verdict yet. */
 export const leadShadowFilterValidator = v.union(v.literal("unrated"), ...leadShadowVerdictValidator.members);
@@ -88,7 +90,7 @@ export async function readLeadShadowReplies(
   const numItems = boundedCount(args.paginationOpts.numItems, MAX_PAGE_SIZE);
   const result = await shadowReplies(ctx, args.orgId, args.filter)
     .order("desc")
-    .paginate({ ...args.paginationOpts, numItems });
+    .paginate({ ...args.paginationOpts, numItems, maximumRowsRead: MAX_ROWS_READ });
   return { ...result, page: await Promise.all(result.page.map((row) => toView(ctx, row))) };
 }
 
