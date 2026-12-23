@@ -382,9 +382,33 @@ test("when only the counts failed, the clock the finished list said is used by s
   expect(clockControls()).toEqual(ALL_CONTROLS);
 });
 
+test("someone who cannot see the settings and comes straight here gets the clock when only the counts failed", async () => {
+  state.answers["tasks:dueSummary"] = new Error("too slow");
+  state.answers["orgSettings:get"] = undefined;
+  state.answers["tasks:finished"] = { timeZone: "America/New_York", rows: [], capped: false };
+  const page = render(<TasksPage />);
+  // The settings may still say it, so nothing more is asked yet.
+  expect(askedFor("tasks:finished")).toBeUndefined();
+
+  state.answers["orgSettings:get"] = null;
+  page.rerender(<TasksPage />);
+  // A day long before the dealership: the answer carries its clock and no task.
+  expect(askedFor("tasks:finished")).toEqual({ orgId: "org1", assignedTo: "me", asOf: 0 });
+  await waitFor(() => expect(row("Task noon").textContent).toContain("04:00"));
+  expect(clockControls()).toEqual(ALL_CONTROLS);
+});
+
+test("the finished list is not read for its clock when the counts came", () => {
+  state.answers["orgSettings:get"] = null;
+  render(<TasksPage />);
+  expect(screen.getByRole("button", { name: "New task" })).toBeTruthy();
+  expect(askedFor("tasks:finished")).toBeUndefined();
+});
+
 test("when nothing said the dealership's clock, no time is shown or asked for", () => {
   state.answers["tasks:dueSummary"] = new Error("too slow");
   state.answers["orgSettings:get"] = null;
+  state.answers["tasks:finished"] = new Error("too slow");
   render(<TasksPage />);
   expect(screen.getByRole("heading", { name: "We could not tell what is late and what is due today." })).toBeTruthy();
   expect(screen.getByText("Task noon")).toBeTruthy();
@@ -425,6 +449,12 @@ test("no open tasks is said only when every page was read and the counts agree",
   press("Show more");
   unread.rerender(<TasksPage />);
   expect(screen.getByText("Task tomorrow")).toBeTruthy();
+  // Rows came and there may be more: still no word that today is free.
+  expect(screen.getByRole("heading", { name: "There is more of the list to load." })).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/You have nothing|Nothing is needed/);
+  state.paging = "Exhausted";
+  unread.rerender(<TasksPage />);
+  expect(screen.getByRole("heading", { name: "You have nothing today. Your next task is tomorrow." })).toBeTruthy();
   unread.unmount();
   state.loadMore = () => {};
   state.answers["tasks:list"] = [];

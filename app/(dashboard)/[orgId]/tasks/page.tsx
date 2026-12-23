@@ -74,6 +74,7 @@ function Board({ orgId, me, access }: { orgId: Id<"organizations">; me: Id<"user
     onScope: setScope,
     context: { orgId, access, open },
     say,
+    settingsComing: settings === undefined,
     onTimeZone: setSaidBefore,
     dialogs: (said) =>
       dialog && (
