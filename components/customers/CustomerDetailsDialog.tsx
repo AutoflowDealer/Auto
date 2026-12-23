@@ -218,7 +218,7 @@ export function CustomerDetailsDialog({
             </DialogDescription>
           </DialogHeader>
           {customer && (
-            <div className={taskContext ? "mt-4 flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2 [&>a]:h-10 [&>a]:rounded-lg [&>button]:h-10 max-sm:[&>a:first-child]:col-span-2" : "mt-4 flex flex-wrap gap-2"}>
+            <div className={taskContext ? "mt-4 flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2 [&>a]:h-11 [&>a]:rounded-lg [&>button]:h-11 max-sm:[&>a:first-child]:col-span-2" : "mt-4 flex flex-wrap gap-2"}>
               {customer.phone && <Button asChild variant="outline" size="sm"><a href={`tel:${customer.phone}`}><Phone className="h-4 w-4 me-2" />{t("Call")}{taskContext && <bdi dir="ltr">{customer.phone}</bdi>}</a></Button>}
               {whatsAppUrl && <Button asChild variant="outline" size="sm"><a href={whatsAppUrl} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4 me-2" />{t("WhatsApp")}</a></Button>}
               {customer.email && <Button asChild variant="outline" size="sm"><a href={`mailto:${customer.email}`}><Mail className="h-4 w-4 me-2" />{t("Email")}</a></Button>}
