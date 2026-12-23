@@ -108,15 +108,16 @@ No record is added for Bombadil itself in this slice: an active browser record m
 
 The second slice explores the real app once per product role (OWNER, MANAGER, SALES, RECEPTION, ACCOUNTANT,
 SENIOR_ACCOUNTANT). Spec: `signed-in-surface.spec.ts`. Rules: `scripts/bombadil/signedInRules.ts`. Workflow:
-`.github/workflows/bombadil-explorer-signed-in.yml` (nightly and manual, main only; one job per role; advisory).
+`.github/workflows/bombadil-explorer-signed-in.yml` (on push to main, nightly and manual, main only; one job per role; advisory).
 
 The seeded deals (SCRUM-1178). After the bootstrap, `scripts/e2eDealSeed.mjs` makes one cash and one financed deal and
 writes their page addresses to a file on the runner. Both are sale pages: the financed deal is finalized, and its
 application page only redirects to the sale. The runner takes that file as `--deals`. If it is missing, broken
 or belongs to another organisation, every role is CANNOT_RUN. There is no run without the deals.
 
-There is no push trigger yet. The workflow runs on main only, so the first run with the seeded deals is after this
-change merges. The push trigger returns in its own change once a run has shown every deal-capable role on a deal.
+When it runs on push. A started run is left to finish when the next change merges, and only the newest waiting run
+follows it. So under frequent merges some commits get no run of their own: a red run points at every change since the
+last finished run, not only at its own commit.
 
 How a role is set up. The job gives each role its own disposable local Convex backend, moves the approver seat to
 the role with `scripts/e2ePreviewBootstrap.mjs --set-role approver <ROLE>`, and attests the seat with
@@ -285,8 +286,8 @@ Required screens, derived from the guard table: OWNER deals and accounting; MANA
 SENIOR_ACCOUNTANT accounting.
 
 What PASS does not prove: it does not prove any number is right (it never sees the ledger). It does not prove the
-deal workspace of a seeded deal looks right in states the run did not visit. The seeded deals have not yet been seen in a
-real run, so whether each role can load them is unproven. RECEPTION cannot open deals and gets no deal entry. A guard
+deal workspace of a seeded deal looks right in states the run did not visit. All six roles first passed in run
+51227415536 (2026-12-23, commit 7908d1f67), with each of the five deal-capable roles on both deals loaded. RECEPTION cannot open deals and gets no deal entry. A guard
 that never shows the denial is only caught while the run stays on that screen,
 and a probe that never saw the denial heading is CANNOT_RUN. Phone viewport and Arabic exploration are out of scope (the language toggle can still be
 clicked at random). The run is not reproducible from a seed.
@@ -297,8 +298,7 @@ One viewport (1024x768); no backend oracle.
 
 1. A deal page versus Sales & Profit report money check through a custom action.
 2. PR-time execution inside the trusted swarm.
-3. Restore the push trigger once a run has shown every deal-capable role on a deal.
-4. Phone viewport and Arabic exploration.
+3. Phone viewport and Arabic exploration.
 
 ## Sources
 
