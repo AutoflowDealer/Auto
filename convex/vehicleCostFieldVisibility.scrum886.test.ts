@@ -679,19 +679,21 @@ test("scenario sale-trail-supplier-payable-amount-is-cost-tier: sales.getSaleTra
   }
 });
 
-test("scenario sale-row-revenue-and-commission-base-tiers: financedNetRevenue needs view:cost_price and commissionBase needs view:finance; cost and finance roles still receive them", async () => {
+test("scenario sale-row-revenue-and-commission-base-tiers: financedNetRevenue needs view:cost_price and view:finance, commissionBase needs view:finance", async () => {
   const s = await seedRealistic();
   // Expected from DEFAULT_ROLE_TEMPLATES (permissionsFor), not from the projection under test.
   const expected: Array<[RoleName, { revenue: boolean; base: boolean }]> = [
     ["SALES", { revenue: false, base: false }],
     ["CUSTOM", { revenue: false, base: false }],
     ["ACCOUNTANT", { revenue: false, base: true }],
-    ["MANAGER", { revenue: true, base: false }],
+    ["MANAGER", { revenue: false, base: false }],
     ["OWNER", { revenue: true, base: true }],
   ];
   for (const [role, may] of expected) {
-    expect(permissionsFor(role).includes("view:cost_price") || role === "OWNER", `${role} cost grant`).toBe(may.revenue);
-    expect(permissionsFor(role).includes("view:finance") || role === "OWNER", `${role} finance grant`).toBe(may.base);
+    const mayCost = permissionsFor(role).includes("view:cost_price") || role === "OWNER";
+    const mayFinance = permissionsFor(role).includes("view:finance") || role === "OWNER";
+    expect(mayCost && mayFinance, `${role} cost and finance grants`).toBe(may.revenue);
+    expect(mayFinance, `${role} finance grant`).toBe(may.base);
     const consigned = (await s.members[role].as.query(api.sales.get, { orgId: s.orgId, saleId: s.consignedSaleId })) as Record<string, unknown>;
     const owned = (await s.members[role].as.query(api.sales.get, { orgId: s.orgId, saleId: s.ownedSaleId })) as Record<string, unknown>;
     if (may.revenue) {
@@ -708,7 +710,7 @@ test("scenario sale-row-revenue-and-commission-base-tiers: financedNetRevenue ne
   }
 });
 
-test("the sale projection classifies financedNetRevenue as COST and commissionBase as FINANCE", () => {
+test("the sale projection serves financedNetRevenue only to cost and finance readers together, commissionBase to finance", () => {
   const stored = {
     _id: "s1",
     salePrice: 1,
@@ -720,7 +722,8 @@ test("the sale projection classifies financedNetRevenue as COST and commissionBa
   expect(projectSaleRow(stored, role(["view:sales", "view:finance"]))).toEqual({
     _id: "s1", salePrice: 1, commissionBase: stored.commissionBase,
   });
-  expect(projectSaleRow(stored, role(["view:sales", "view:cost_price"]))).toEqual({
-    _id: "s1", salePrice: 1, financedNetRevenue: stored.financedNetRevenue,
+  expect(projectSaleRow(stored, role(["view:sales", "view:cost_price"]))).toEqual({ _id: "s1", salePrice: 1 });
+  expect(projectSaleRow(stored, role(["view:sales", "view:cost_price", "view:finance"]))).toEqual({
+    _id: "s1", salePrice: 1, financedNetRevenue: stored.financedNetRevenue, commissionBase: stored.commissionBase,
   });
 });
