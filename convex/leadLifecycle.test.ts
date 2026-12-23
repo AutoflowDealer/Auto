@@ -2,7 +2,7 @@ import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -30,7 +30,12 @@ async function setup(permissions: string[] = MANAGER, lead: Partial<Doc<"leads">
   return { t, ...seeded, asUser, read };
 }
 
-const LOST = { stage: "LOST" as const, lostReason: "PRICE_TOO_HIGH" as const, lostAt: 5 };
+const car = (orgId: Id<"organizations">) => ({
+  orgId, vin: "LIFE0000000000001", make: "Kia", model: "Rio", year: 2019, color: "Black",
+  fuelType: "Gasoline", transmission: "Automatic", mileage: 10, sellingPrice: 9000, status: "SOLD" as const,
+});
+
+const LOST = {stage: "LOST" as const, lostReason: "PRICE_TOO_HIGH" as const, lostAt: 5 };
 const removed = { isDeleted: true, deletedAt: 5, deletedBy: "someone" };
 
 describe("leadLifecycle.markLost", () => {
@@ -46,6 +51,33 @@ describe("leadLifecycle.markLost", () => {
     const trail = await t.run((ctx) => ctx.db.query("leadActivities").collect());
     expect(trail).toEqual([
       expect.objectContaining({ action: "STAGE_CHANGED", fromValue: "NEGOTIATION", toValue: "LOST", note: "BOUGHT_ELSEWHERE" }),
+    ]);
+  });
+
+  test("the same reason on an already lost lead changes nothing", async () => {
+    const { t, orgId, leadId, asUser, read } = await setup(SALES, LOST);
+    const before = await read();
+
+    await asUser.mutation(api.leadLifecycle.markLost, { orgId, leadId, reason: "PRICE_TOO_HIGH" });
+
+    expect(await read()).toEqual(before);
+    const written = await t.run(async (ctx) => [
+      ...(await ctx.db.query("leadActivities").collect()),
+      ...(await ctx.db.query("notifications").collect()),
+    ]);
+    expect(written).toEqual([]);
+  });
+
+  test("another reason is recorded as a change of the reason and keeps the time of the loss", async () => {
+    const { t, orgId, leadId, asUser, read } = await setup(SALES, LOST);
+
+    await asUser.mutation(api.leadLifecycle.markLost, { orgId, leadId, reason: "CHANGED_MIND" });
+
+    expect(await read()).toMatchObject({ lostReason: "CHANGED_MIND", lostAt: 5 });
+    expect(await t.run((ctx) => ctx.db.query("leadActivities").collect())).toEqual([
+      expect.objectContaining({
+        action: "UPDATED", field: "lostReason", fromValue: "PRICE_TOO_HIGH", toValue: "CHANGED_MIND",
+      }),
     ]);
   });
 
@@ -159,6 +191,78 @@ describe("leadLifecycle.bringBack", () => {
     await t.run((ctx) => ctx.db.patch(saleId, { status: "CANCELLED" }));
     await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
     expect((await read())?.stage).toBe("CONTACTED");
+  });
+
+  test("refuses a lost lead whose customer bought the car in a sale without a lead", async () => {
+    const { t, orgId, userId, customerId, leadId, asUser, read } = await setup(SALES, LOST);
+    const saleId = await t.run(async (ctx) => {
+      const vehicleId = await ctx.db.insert("vehicles", car(orgId));
+      await ctx.db.patch(leadId, { vehicleId });
+      return ctx.db.insert("sales", {
+        orgId, vehicleId, customerId, salespersonId: userId, salePrice: 9000, saleDate: 5, status: "COMPLETED",
+      });
+    });
+
+    await expect(asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId })).rejects.toThrow("sale");
+
+    await t.run((ctx) => ctx.db.patch(saleId, { status: "CANCELLED" }));
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+    expect((await read())?.stage).toBe("CONTACTED");
+  });
+
+  test("does not count another organisation's sale", async () => {
+    const { t, userId, customerId, orgId, leadId, asUser, read } = await setup(SALES, LOST);
+    await t.run(async (ctx) => {
+      const rival = await ctx.db.insert("organizations", { name: "Rival", createdAt: 1 });
+      const vehicleId = await ctx.db.insert("vehicles", car(rival));
+      await ctx.db.insert("sales", {
+        orgId: rival, vehicleId, customerId, leadId, salespersonId: userId, salePrice: 9000, saleDate: 5, status: "COMPLETED",
+      });
+    });
+
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+
+    expect((await read())?.stage).toBe("CONTACTED");
+  });
+
+  test("clears a salesperson who left and a car that was removed, and records both", async () => {
+    const { t, orgId, leadId, asUser, read } = await setup(SALES, LOST);
+    await t.run(async (ctx) => {
+      const gone = await ctx.db.insert("users", { clerkId: "gone", email: "g@test.com", name: "Gone" });
+      const vehicleId = await ctx.db.insert("vehicles", { ...car(orgId), isDeleted: true });
+      await ctx.db.patch(leadId, { assignedUserId: gone, vehicleId });
+    });
+
+    await asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId });
+
+    const lead = await read();
+    expect(lead?.assignedUserId).toBeUndefined();
+    expect(lead?.vehicleId).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query("leadActivities").collect())).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ action: "UNASSIGNED", field: "assignedUserId", fromValue: "Gone" }),
+        expect.objectContaining({ field: "vehicleId", fromValue: "2019 Kia Rio" }),
+      ])
+    );
+  });
+
+  test("refuses a chosen salesperson who is leaving", async () => {
+    const { t, orgId, userId, leadId, asUser } = await setup(SALES, LOST);
+    const leaving = await t.run(async (ctx) => {
+      const leaving = await ctx.db.insert("users", { clerkId: "leaving", email: "l@test.com", name: "L" });
+      const mine = await ctx.db
+        .query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+        .unique();
+      await ctx.db.insert("memberships", {
+        orgId, userId: leaving, roleId: mine!.roleId, offboardingStatus: "PENDING_EXTERNAL_REMOVAL",
+      });
+      return leaving;
+    });
+
+    await expect(
+      asUser.mutation(api.leadLifecycle.bringBack, { orgId, leadId, assignedUserId: leaving })
+    ).rejects.toThrow("member");
   });
 
   test("refuses when the customer was removed", async () => {

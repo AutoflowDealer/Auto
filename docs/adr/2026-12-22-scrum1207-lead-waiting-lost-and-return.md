@@ -7,19 +7,28 @@
    `view:leads`, as `leads.customerMessages` already is (no `socialInbox` plan
    gate). It does not narrow by salesperson: no role does that today.
 2. A message waits when a person has not answered it. An automatic reply is not
-   an answer. A direct-message reply answers every message of that chat received
-   before it; a comment reply answers only that comment. `customerMessages` and
-   the list use the same function (`lib/leads/waitingForReply.ts`).
-3. Past 1,000 newest messages per platform, or past the open-lead cap, the answer
-   says `complete: false`. It never looks complete when it is not.
+   an answer. A chat is one sender on one platform. A direct-message reply answers
+   the message that carries it and everything before it in that chat, so a message
+   that arrived while the reply was being sent still waits. A comment reply answers
+   only that comment. A message without text can carry a reply but never waits.
+   `customerMessages.waitingCount` and the list use the same function
+   (`lib/leads/waitingForReply.ts`). `customerMessages.unansweredCount` keeps its
+   earlier meaning (messages without their own reply) for the screen in use today.
+3. The list reads chats by customer: the 300 customers whose leads were most
+   recently worked, and the 50 newest messages of each platform for each. A lead
+   whose customer has more says `capped: true`, and its counts are a lower bound.
+   Past 300 customers, past the open-lead cap, or when the messages read hold no
+   text but more exist, the answer says `complete: false`.
 4. A lost reason is one of four fixed values. A lead that is not lost carries no
    reason and no lost time. An older lost row has neither, and no date is
-   invented for it.
-5. A bought lead cannot be marked lost. A lost lead with a sale that is not
-   cancelled cannot be brought back. A lead whose customer was removed cannot be
-   brought back.
+   invented for it. Marking a lost lead again with the same reason changes nothing.
+5. A bought lead cannot be marked lost. A lost lead cannot be brought back when a
+   sale that is not cancelled names it, or names no lead and is for its customer
+   and car. A lead whose customer was removed cannot be brought back.
 6. A lost lead that comes back is `CONTACTED`: an earlier stage such as
    `RESERVED` may no longer be true. A removed lead comes back at its own stage.
+   A salesperson who left and a car that was removed are cleared from a lead that
+   comes back, and the history records it.
 
 ## Who may do what
 

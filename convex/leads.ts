@@ -274,18 +274,23 @@ export const customerMessages = query({
         .collect(),
     ]);
 
-    const merged = [
+    const all = [
       ...igEvents.map((ev) => ({ platform: "instagram" as const, ev })),
       ...fbEvents.map((ev) => ({ platform: "facebook" as const, ev })),
-    ]
+    ];
+    const merged = all
       .filter(({ ev }) => Boolean(ev.text?.trim()))
       .sort((a, b) => b.ev._creationTime - a.ev._creationTime);
+    const waiting = new Set<string>(unansweredMessages(all.map(({ platform, ev }) => ({ ...ev, platform }))).map((ev) => ev._id));
 
     return {
       total: merged.length,
-      // The same rule as the list's `leadReplies.waiting`.
-      unansweredCount: unansweredMessages(merged.map(({ platform, ev }) => ({ ...ev, platform }))).length,
+      // An auto-reply is not an answer — a canned "thanks, we'll be in touch"
+      // shouldn't make a question look handled, so only a manual reply counts.
+      unansweredCount: merged.filter(({ ev }) => !ev.manualRepliedAt).length,
+      waitingCount: waiting.size,
       messages: merged.slice(0, MAX_CUSTOMER_MESSAGES).map(({ platform, ev }) => ({
+        waiting: waiting.has(ev._id),
         id: ev._id,
         platform,
         kind: ev.kind,

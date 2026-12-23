@@ -2,7 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { mutation } from "./functions";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
+import { requireOrgMember, requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
 import { checkTenantWriteLimit } from "./rateLimit";
@@ -39,6 +39,46 @@ async function notifyLeadChanged(
   }
 }
 
+/** A sale that is not cancelled: the lead's own, or one of its customer and car that names no lead. */
+async function hasSale(ctx: MutationCtx, lead: Doc<"leads">) {
+  const own = await ctx.db
+    .query("sales")
+    .withIndex("by_lead", (q) => q.eq("leadId", lead._id))
+    .filter((q) =>
+      q.and(
+        q.eq(q.field("orgId"), lead.orgId),
+        q.neq(q.field("isDeleted"), true),
+        q.neq(q.field("status"), "CANCELLED")
+      )
+    )
+    .first();
+  if (own) return true;
+  if (!lead.vehicleId) return false;
+
+  // Same fallback as `leads.getLinkedSale`, for sales recorded without a lead.
+  const unlinked = await ctx.db
+    .query("sales")
+    .withIndex("by_org_customer", (q) => q.eq("orgId", lead.orgId).eq("customerId", lead.customerId))
+    .filter((q) =>
+      q.and(
+        q.eq(q.field("leadId"), undefined),
+        q.eq(q.field("vehicleId"), lead.vehicleId),
+        q.neq(q.field("isDeleted"), true),
+        q.neq(q.field("status"), "CANCELLED")
+      )
+    )
+    .first();
+  return unlinked !== null;
+}
+
+async function isMember(ctx: MutationCtx, orgId: Id<"organizations">, userId: Id<"users">) {
+  const membership = await ctx.db
+    .query("memberships")
+    .withIndex("by_org_user", (q) => q.eq("orgId", orgId).eq("userId", userId))
+    .unique();
+  return membership !== null && !membership.offboardingStatus;
+}
+
 export const markLost = mutation({
   args: { orgId: v.id("organizations"), leadId: v.id("leads"), reason: leadLostReason },
   handler: async (ctx, args) => {
@@ -48,6 +88,7 @@ export const markLost = mutation({
 
     const now = Date.now();
     const alreadyLost = lead.stage === "LOST";
+    if (alreadyLost && lead.lostReason === args.reason) return;
     await ctx.db.patch(lead._id, {
       stage: "LOST",
       lostReason: args.reason,
@@ -59,12 +100,16 @@ export const markLost = mutation({
     await recordLeadActivity(ctx, {
       orgId: args.orgId,
       leadId: lead._id,
-      action: alreadyLost ? "UPDATED" : "STAGE_CHANGED",
       actorUserId: user._id,
-      field: "stage",
-      fromValue: lead.stage,
-      toValue: "LOST",
-      note: args.reason,
+      ...(alreadyLost
+        ? { action: "UPDATED" as const, field: "lostReason", fromValue: lead.lostReason, toValue: args.reason }
+        : {
+            action: "STAGE_CHANGED" as const,
+            field: "stage",
+            fromValue: lead.stage,
+            toValue: "LOST",
+            note: args.reason,
+          }),
     });
     await notifyLeadChanged(ctx, lead);
   },
@@ -87,28 +132,24 @@ export const bringBack = mutation({
     if (!customer || customer.orgId !== args.orgId || customer.isDeleted) {
       throw new ConvexError("The customer of this lead was removed.");
     }
-    if (lost) {
-      const sale = await ctx.db
-        .query("sales")
-        .withIndex("by_lead", (q) => q.eq("leadId", lead._id))
-        .filter((q) => q.and(q.neq(q.field("isDeleted"), true), q.neq(q.field("status"), "CANCELLED")))
-        .first();
-      if (sale) throw new ConvexError("This lead already has a sale recorded.");
+    if (lost && (await hasSale(ctx, lead))) {
+      throw new ConvexError("This lead already has a sale recorded.");
     }
 
     const { assignedUserId } = args;
-    if (assignedUserId) {
-      const membership = await ctx.db
-        .query("memberships")
-        .withIndex("by_org_user", (q) => q.eq("orgId", args.orgId).eq("userId", assignedUserId))
-        .unique();
-      if (!membership) throw new ConvexError("Assigned user is not a member of this organization.");
-    }
+    if (assignedUserId) await requireOrgMember(ctx, args.orgId, assignedUserId);
     const newAssigneeId = assignedUserId !== lead.assignedUserId ? assignedUserId : undefined;
+    // A lead must not come back pointing at someone who left or a car that was removed.
+    const assigneeLeft =
+      !assignedUserId && lead.assignedUserId !== undefined && !(await isMember(ctx, args.orgId, lead.assignedUserId));
+    const car = lead.vehicleId ? await ctx.db.get(lead.vehicleId) : null;
+    const carRemoved = lead.vehicleId !== undefined && (!car || car.orgId !== args.orgId || car.isDeleted);
 
     const patch = {
       ...(lost ? { stage: "CONTACTED" as const, lostReason: undefined, lostAt: undefined } : {}),
       ...(newAssigneeId ? { assignedUserId: newAssigneeId } : {}),
+      ...(assigneeLeft ? { assignedUserId: undefined } : {}),
+      ...(carRemoved ? { vehicleId: undefined } : {}),
     };
     await recordLeadActivity(ctx, {
       orgId: args.orgId,

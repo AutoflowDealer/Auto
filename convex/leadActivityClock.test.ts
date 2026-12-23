@@ -51,13 +51,16 @@ describe("lead changes move the lead's activity time", () => {
   });
 
   test("an automatic stage change", async () => {
-    const { t, leadId } = await setup();
+    const { t, userId, leadId } = await setup();
+    await t.run((ctx) => ctx.db.patch(leadId, { updatedBy: userId }));
 
     await t.run((ctx) => advanceLeadStage(ctx, { leadId, targetStage: "TEST_DRIVE", trigger: "Test drive logged" }));
 
     const lead = await t.run((ctx) => ctx.db.get(leadId));
     expect(lead?.stage).toBe("TEST_DRIVE");
     expect(lead?.updatedAt).toBeGreaterThan(LONG_AGO);
+    // Nobody made this change, so the last person to edit is not shown beside its time.
+    expect(lead?.updatedBy).toBeUndefined();
   });
 
   test("a stage that does not move leaves the time alone", async () => {

@@ -344,7 +344,30 @@ describe("leads.customerMessages — read-only social summary", () => {
     });
 
     const result = await asUser.query(api.leads.customerMessages, { orgId, leadId });
-    expect(result.unansweredCount).toBe(0);
+    expect(result.waitingCount).toBe(0);
+    expect(result.messages.map((m: any) => m.waiting)).toEqual([false, false]);
+    // The screen that is live today counts every message without its own reply.
+    expect(result.unansweredCount).toBe(1);
+  });
+
+  test("a reply on a message without text answers the chat", async () => {
+    const { t, orgId, customerId, asUser } = await setup();
+
+    const leadId = await asUser.mutation(api.leads.create, {
+      orgId, customerId, source: "Instagram DM",
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("instagramEvents", {
+        orgId, customerId, kind: "dm", externalId: "ig5", text: "Price?", senderInstagramId: "sender_5",
+      });
+      await ctx.db.insert("instagramEvents", {
+        orgId, customerId, kind: "dm", externalId: "ig6", senderInstagramId: "sender_5",
+        manualRepliedAt: Date.now(),
+      });
+    });
+
+    const result = await asUser.query(api.leads.customerMessages, { orgId, leadId });
+    expect(result).toMatchObject({ total: 1, unansweredCount: 1, waitingCount: 0 });
   });
 
   test("returns nothing for a lead with no social history", async () => {

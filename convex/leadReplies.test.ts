@@ -3,7 +3,6 @@ import { describe, expect, test } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { MAX_EVENTS_PER_PLATFORM } from "./leadReplies";
 
 async function setup(permissions: string[] = ["view:leads"]) {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
@@ -24,7 +23,7 @@ type Seeded = Awaited<ReturnType<typeof setup>>;
 function message(
   { t, orgId, customerId }: Seeded,
   id: string,
-  extra: { kind?: "dm" | "comment"; postId?: string; manualRepliedAt?: number; autoRepliedAt?: number; customerId?: Id<"customers">; text?: string } = {}
+  extra: { kind?: "dm" | "comment"; postId?: string; manualRepliedAt?: number; autoRepliedAt?: number; customerId?: Id<"customers">; text?: string; senderInstagramId?: string } = {}
 ) {
   return t.run((ctx) =>
     ctx.db.insert("instagramEvents", {
@@ -57,6 +56,7 @@ describe("leadReplies.waiting", () => {
         lastMessageAt: events[1]._creationTime,
         unansweredCount: 2,
         waitingSince: events[0]._creationTime,
+        capped: false,
       },
     ]);
   });
@@ -71,7 +71,7 @@ describe("leadReplies.waiting", () => {
     expect(row.unansweredCount).toBe(0);
     expect(row.waitingSince).toBeNull();
     const lead = await seeded.asUser.query(api.leads.customerMessages, { orgId: seeded.orgId, leadId: seeded.leadId });
-    expect(lead.unansweredCount).toBe(0);
+    expect(lead.waitingCount).toBe(0);
   });
 
   test("a reply to one comment does not answer another", async () => {
@@ -109,23 +109,146 @@ describe("leadReplies.waiting", () => {
     await expect(seeded.asUser.query(api.leadReplies.waiting, { orgId: rival })).rejects.toThrow();
   });
 
-  test("says it is incomplete past the message limit", async () => {
+  test("a reply in one sender's chat does not answer another sender's chat", async () => {
+    const seeded = await setup();
+    await message(seeded, "from the other account", { senderInstagramId: "other" });
+    await message(seeded, "replied to", { manualRepliedAt: Date.now() });
+
+    expect((await waiting(seeded)).leads[0].unansweredCount).toBe(1);
+  });
+
+  test("a message that arrived while the reply was being sent still waits", async () => {
+    const seeded = await setup();
+    // The reply is stamped on the newest message at send time, with a later clock.
+    await message(seeded, "asked", { manualRepliedAt: Date.now() + 60_000 });
+    await message(seeded, "arrived during the send");
+
+    const events = await seeded.t.run((ctx) => ctx.db.query("instagramEvents").collect());
+    const [row] = (await waiting(seeded)).leads;
+
+    expect(row.unansweredCount).toBe(1);
+    expect(row.waitingSince).toBe(events[1]._creationTime);
+  });
+
+  test("a reply on a message without text answers the chat, and only text is counted", async () => {
+    const seeded = await setup();
+    await message(seeded, "price?");
+    await message(seeded, "photo", { text: "", manualRepliedAt: Date.now() });
+
+    const events = await seeded.t.run((ctx) => ctx.db.query("instagramEvents").collect());
+
+    expect((await waiting(seeded)).leads).toEqual([
+      expect.objectContaining({ unansweredCount: 0, waitingSince: null, lastMessageAt: events[0]._creationTime }),
+    ]);
+  });
+
+  test("a customer who only sent messages without text is not listed", async () => {
+    const seeded = await setup();
+    await message(seeded, "photo", { text: "" });
+
+    expect((await waiting(seeded)).leads).toEqual([]);
+  });
+
+  test("a reply on Instagram does not answer Facebook", async () => {
     const seeded = await setup();
     const { t, orgId, customerId } = seeded;
-    const fill = (count: number, from: number) =>
-      t.run(async (ctx) => {
-        for (let index = from; index < from + count; index++) {
-          await ctx.db.insert("facebookEvents", {
-            orgId, customerId, kind: "comment", externalId: `f${index}`, text: "x", senderFacebookId: "s",
-          });
-        }
-      });
+    await t.run((ctx) =>
+      ctx.db.insert("facebookEvents", {
+        orgId, customerId, kind: "dm", externalId: "fb", text: "on facebook", senderFacebookId: "s",
+      })
+    );
+    await message(seeded, "on instagram", { manualRepliedAt: Date.now() });
 
-    await fill(MAX_EVENTS_PER_PLATFORM, 0);
-    expect((await waiting(seeded)).complete).toBe(true);
-    await fill(1, MAX_EVENTS_PER_PLATFORM);
-    const over = await waiting(seeded);
-    expect(over.complete).toBe(false);
-    expect(over.leads[0].unansweredCount).toBe(MAX_EVENTS_PER_PLATFORM);
+    expect((await waiting(seeded)).leads[0].unansweredCount).toBe(1);
+  });
+
+  test("another organisation's messages do not touch an open lead of one's own", async () => {
+    const seeded = await setup();
+    const { t, customerId } = seeded;
+    await message(seeded, "mine");
+    await t.run(async (ctx) => {
+      const rival = await ctx.db.insert("organizations", { name: "Rival", createdAt: 1 });
+      await ctx.db.insert("instagramEvents", {
+        orgId: rival, customerId, kind: "dm", externalId: "r", text: "theirs",
+        senderInstagramId: "s", manualRepliedAt: Date.now(),
+      });
+    });
+
+    expect((await waiting(seeded)).leads).toEqual([expect.objectContaining({ unansweredCount: 1 })]);
+  });
+
+  test("lists both leads of one customer", async () => {
+    const seeded = await setup();
+    const { t, orgId, customerId, leadId } = seeded;
+    const second = await t.run((ctx) =>
+      ctx.db.insert("leads", { orgId, customerId, source: "x", stage: "CONTACTED" })
+    );
+    await message(seeded, "hello");
+
+    const { leads } = await waiting(seeded);
+
+    expect(leads.map((row) => row.leadId).sort()).toEqual([leadId, second].sort());
+    expect(leads.map((row) => row.unansweredCount)).toEqual([1, 1]);
+  });
+
+  test("an older chat is still found behind many newer messages of others", async () => {
+    const seeded = await setup();
+    const { t, orgId } = seeded;
+    await message(seeded, "old question");
+    await t.run(async (ctx) => {
+      const other = await ctx.db.insert("customers", { orgId, firstName: "Busy", lastName: "Buyer" });
+      for (let index = 0; index < 1001; index++) {
+        await ctx.db.insert("instagramEvents", {
+          orgId, customerId: other, kind: "comment", externalId: `n${index}`, text: "x", senderInstagramId: "n",
+        });
+      }
+    });
+
+    const result = await waiting(seeded);
+
+    expect(result.leads).toEqual([expect.objectContaining({ leadId: seeded.leadId, unansweredCount: 1 })]);
+    expect(result.complete).toBe(true);
+  }, 60_000);
+
+  test("says a lead is capped past 50 messages of one platform", async () => {
+    const seeded = await setup();
+    for (let index = 0; index < 50; index++) await message(seeded, `m${index}`);
+    expect((await waiting(seeded)).leads[0]).toMatchObject({ unansweredCount: 50, capped: false });
+
+    await message(seeded, "one more");
+
+    const result = await waiting(seeded);
+    expect(result.leads[0]).toMatchObject({ unansweredCount: 50, capped: true });
+    expect(result.complete).toBe(true);
+  });
+
+  test("is incomplete when the capped messages hold no text", async () => {
+    const seeded = await setup();
+    await message(seeded, "old question");
+    for (let index = 0; index < 50; index++) await message(seeded, `photo${index}`, { text: "" });
+
+    expect(await waiting(seeded)).toEqual({ leads: [], complete: false });
+  });
+
+  test("reads 300 customers, the most recently worked first, and says when there are more", async () => {
+    const seeded = await setup();
+    const { t, orgId, leadId } = seeded;
+    await message(seeded, "least recently worked");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(leadId, { updatedAt: 1 });
+      for (let index = 0; index < 300; index++) {
+        const customerId = await ctx.db.insert("customers", { orgId, firstName: "C", lastName: `${index}` });
+        await ctx.db.insert("leads", { orgId, customerId, source: "x", stage: "NEW", updatedAt: 1000 + index });
+        await ctx.db.insert("instagramEvents", {
+          orgId, customerId, kind: "dm", externalId: `c${index}`, text: "x", senderInstagramId: `c${index}`,
+        });
+      }
+    });
+
+    const result = await waiting(seeded);
+
+    expect(result.complete).toBe(false);
+    expect(result.leads).toHaveLength(300);
+    expect(result.leads.map((row) => row.leadId)).not.toContain(leadId);
   }, 60_000);
 });

@@ -29,7 +29,8 @@ export async function advanceLeadStage(
   if (lead.stage === "WON" || lead.stage === "LOST") return;
   if (stageIndex(lead.stage) >= stageIndex(args.targetStage)) return;
 
-  await ctx.db.patch(args.leadId, { stage: args.targetStage, updatedAt: Date.now() });
+  // No person made this change, so the last editor is not shown beside its time.
+  await ctx.db.patch(args.leadId, { stage: args.targetStage, updatedAt: Date.now(), updatedBy: undefined });
 
   await recordLeadActivity(ctx, {
     orgId: lead.orgId,
