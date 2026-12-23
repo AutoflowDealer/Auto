@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -50,7 +50,14 @@ export function SaleDealCockpit({
   orgId,
   saleId,
   stageDeepLink,
-}: Readonly<{ orgId: Id<"organizations">; saleId: Id<"sales">; stageDeepLink?: StageDeepLink }>) {
+  invoiceReceipts,
+}: Readonly<{
+  orgId: Id<"organizations">;
+  saleId: Id<"sales">;
+  stageDeepLink?: StageDeepLink;
+  /** Receipts against the customer's invoice, drawn with the deal's other papers. */
+  invoiceReceipts?: ReactNode;
+}>) {
   const deal = useQuery(api.sales.dealCockpit, { orgId, saleId });
   const recordSupplierReceipt = useRecordDealSupplierReceipt(orgId);
   const updateSale = useSaveDraft();
@@ -141,6 +148,7 @@ export function SaleDealCockpit({
         applicationId={financingApplicationId}
         canonicalizeUrl={false}
         stageDeepLink={stageDeepLink}
+        invoiceReceipts={invoiceReceipts}
       />
     );
   }
@@ -205,6 +213,7 @@ export function SaleDealCockpit({
         deal={deal}
         stageDeepLink={stageDeepLink}
         backHref={`/${orgId}/deals`}
+        invoiceReceipts={invoiceReceipts}
         workflowAction={cashAction}
         cashCancel={cashCancel}
         stageCorrection={correctableDraft ? {

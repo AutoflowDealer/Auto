@@ -6,7 +6,10 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { buildFinancedDealMoney } from "./financedDealMoneyPresentation";
-import { Skeleton } from "@/components/ui/skeleton";
+import { isLiveStageState } from "./DealStagePresentation";
+import { DealPageLoading } from "./page/DealPageStates";
+import { useDealPageClock } from "./page/useDealPageClock";
+import { useDealPageDecision } from "./page/useDealPageDecision";
 import { toast } from "@/components/ui/sonner";
 import { buildFinancedDealWorkflow } from "./financedDealWorkflow";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
@@ -75,29 +78,7 @@ export function DealCockpitView(props: DealCockpitViewProps) {
   );
 }
 
-export function useSaleDealPermissions() {
-  const { hasPermission, isLoading: permissionsLoading } = usePermissions();
-  return {
-    permissionsLoading,
-    // Cash and financed deals settle suppliers through the same finance mutation.
-    canSettleSupplier:
-      !permissionsLoading && hasPermission(PERMISSIONS.MANAGE_FINANCE),
-    canWriteSale:
-      !permissionsLoading &&
-      hasPermission(PERMISSIONS.CREATE_SALES) &&
-      hasPermission(PERMISSIONS.EDIT_SALES),
-    canReadSaleForm:
-      !permissionsLoading &&
-      hasPermission(PERMISSIONS.VIEW_CUSTOMERS) &&
-      hasPermission(PERMISSIONS.VIEW_VEHICLES) &&
-      hasPermission(PERMISSIONS.VIEW_USERS),
-    // SCRUM-969: what `sales.update` demands to cancel a sale (the server still decides).
-    canCancelCashDeal: !permissionsLoading && hasPermission(PERMISSIONS.EDIT_SALES) && hasPermission(PERMISSIONS.APPROVE_REQUESTS),
-    canViewSales: hasPermission(PERMISSIONS.VIEW_SALES),
-    canViewFinance: hasPermission(PERMISSIONS.VIEW_FINANCE),
-  };
-}
-
+export { useSaleDealPermissions } from "./useSaleDealPermissions";
 export { dealStatusBadgeKey } from "./DealCockpitHeader";
 
 export type { DealCockpitData } from "./DealStagePresentation";
@@ -108,7 +89,10 @@ export function DealCockpit({
   applicationId,
   canonicalizeUrl = true,
   stageDeepLink,
+  invoiceReceipts,
 }: Readonly<{
+  /** The finalized sale's invoice receipts, supplied by the sale's own route. */
+  invoiceReceipts?: DealCockpitViewProps["invoiceReceipts"];
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
   /** The `?stage=` deep link, owned by the route (SCRUM-417 UX4, O3). View selection only. */
@@ -130,13 +114,21 @@ export function DealCockpit({
     !permissionsLoading && hasPermission(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
   const canViewDealCosts =
     canViewApplications && hasPermission(PERMISSIONS.VIEW_COST_PRICE);
-  const { deal, app, documents, documentHistory, dealCosts, overview } =
+  const { deal, app, documents, documentHistory, dealCosts, overview, failed } =
     useFinancedCockpitReads({
       orgId,
       applicationId,
       canViewApplications,
       canViewDealCosts,
     });
+  // Asked only while the car is what the deal waits for: the one step the server answers today.
+  const { day } = useDealPageClock();
+  const handoverDecision = useDealPageDecision({
+    orgId,
+    applicationId,
+    asOfDay: day,
+    enabled: deal?.stages.some((stage) => stage.key === "HANDOVER" && isLiveStageState(stage.state)) ?? false,
+  });
   const { economics, economicsApp, supplierBasis, financeDecision } =
     useFinancedDealLetterDecision({
       orgId,
@@ -415,7 +407,7 @@ export function DealCockpit({
     !!deal && quoteMode === "CASH" && hasPermission(PERMISSIONS.VIEW_SALES);
 
   // Keep the redirect fallback below all hooks.
-  if (finalizedSaleId) return <Skeleton className="h-64 w-full" />;
+  if (finalizedSaleId) return <DealPageLoading />;
 
   const disbursementPresentation = buildDealDisbursementPresentation({
     deal,
@@ -488,9 +480,12 @@ export function DealCockpit({
         handoverCosts={handoverCosts}
         financialOverview={
           deal
-            ? { data: overview ?? undefined, loading: overview === undefined }
+            ? { data: overview ?? undefined, loading: overview === undefined && !failed.overview }
             : undefined
         }
+        handoverDecision={handoverDecision}
+        failedReads={failed}
+        invoiceReceipts={invoiceReceipts}
         custody={custody}
         custodyMoney={custodyMoney}
         workflowAction={workflowAction}

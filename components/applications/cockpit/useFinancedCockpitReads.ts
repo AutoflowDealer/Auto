@@ -1,4 +1,6 @@
-import { useQuery } from "convex/react";
+import { useMemo } from "react";
+import { useQueries, useQuery, type RequestForQueries } from "convex/react";
+import type { FunctionReference, FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 
@@ -45,33 +47,54 @@ export function useFinancedCockpitReads({
    * the authority did not. No new economic command exists on this screen.
    */
   const app = useQuery(api.applications.get, { orgId, applicationId });
-  const documents = useQuery(
-    api.documents.getForApplication,
-    canViewApplications && deal ? { orgId, applicationId } : "skip",
-  );
-  // Round 3 (S417-R3-1): files kept for requirements removed after the upload,
-  // view only — the same permission and the same skip as the active list.
-  const documentHistory = useQuery(
-    api.documents.getHistoryForApplication,
-    canViewApplications && deal ? { orgId, applicationId } : "skip",
-  );
-  // The bundled cost read requires both grants, including while permissions load.
-  const dealCosts = useQuery(
-    api.financeDealCosts.listDealCosts,
-    canViewDealCosts && deal ? { orgId, applicationId } : "skip",
-  );
-
   /**
-   * The financial overview — a sibling read model composed on the server from
-   * the cockpit's own money payload plus the vehicle's pre-deal cost basis.
-   * Gated by the same permission the cockpit itself takes (view:sales); the
-   * server withholds each half by its own permission (view:finance,
-   * view:cost_price) and returns null for it, never a zero.
+   * The side reads, answered without throwing (`useQueries` hands an error back
+   * as a value): one that fails costs its own part of the page, not the page.
+   *
+   * - `history`, round 3 (S417-R3-1): files kept for requirements removed after
+   *   the upload, view only, on the active list's permission.
+   * - `costs` requires both grants, including while permissions load.
+   * - `overview` is composed on the server from the cockpit's own money payload
+   *   plus the vehicle's pre-deal cost basis, on the permission the cockpit
+   *   itself takes (view:sales). The server withholds each half by its own
+   *   permission and returns null for it, never a zero.
    */
-  const overview = useQuery(
-    api.dealOverview.financedDealOverview,
-    deal ? { orgId, applicationId } : "skip",
-  );
+  const hasDeal = Boolean(deal);
+  const queries = useMemo((): RequestForQueries => {
+    if (!hasDeal) return {};
+    const args = { orgId, applicationId };
+    return {
+      overview: { query: api.dealOverview.financedDealOverview, args },
+      ...(canViewApplications && {
+        documents: { query: api.documents.getForApplication, args },
+        history: { query: api.documents.getHistoryForApplication, args },
+      }),
+      ...(canViewDealCosts && { costs: { query: api.financeDealCosts.listDealCosts, args } }),
+    };
+  }, [hasDeal, canViewApplications, canViewDealCosts, orgId, applicationId]);
+  const results = useQueries(queries);
+  const documents: Read<typeof api.documents.getForApplication> = results.documents;
+  const history: Read<typeof api.documents.getHistoryForApplication> = results.history;
+  const costs: Read<typeof api.financeDealCosts.listDealCosts> = results.costs;
+  const overview: Read<typeof api.dealOverview.financedDealOverview> = results.overview;
 
-  return { deal, app, documents, documentHistory, dealCosts, overview };
+  return {
+    deal,
+    app,
+    documents: answered(documents),
+    documentHistory: answered(history),
+    dealCosts: answered(costs),
+    overview: answered(overview),
+    failed: {
+      documents: documents instanceof Error || history instanceof Error,
+      costs: costs instanceof Error,
+      overview: overview instanceof Error,
+    },
+  };
+}
+
+type Read<Query extends FunctionReference<"query">> = FunctionReturnType<Query> | Error | undefined;
+
+function answered<Value>(read: Value | Error | undefined): Value | undefined {
+  return read instanceof Error ? undefined : read;
 }
