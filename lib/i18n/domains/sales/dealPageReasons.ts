@@ -31,7 +31,7 @@ export const dealPageReasons = defineBilingualMessages({
   DealPageWhy_HANDOVER_COSTS_UNPAID: ["Record how each cost was paid.", "سجّل كيف اندفع كل مصروف."],
   DealPageWhy_CONFIGURED_FEES_MISSING: [
     "A finance company fee has no amount. If it was not charged, record a zero.",
-    "في رسم لشركة التمويل بدون مبلغ. إذا الشركة ما أخذته، سجّل صفر.",
+    "في رسم لشركة التمويل بدون مبلغ. إذا ما في رسم على هالصفقة، سجّل صفر.",
   ],
   DealPageWhy_CUSTODY_OPEN: ["The employee’s cash has not been settled yet.", "العهدة اللي مع الموظف لسا ما تسكّرت."],
   DealPageWhy_FIRST_PAYMENT_PROOF_MISSING: ["Not received in full yet.", "لسا ما وصلت كاملة."],
