@@ -63,6 +63,7 @@ export function github() {
   let listingFailure: { page: number; times: number; skip: number } | undefined;
   let getOverride: Rec | undefined;
   const lag = new Map<number, number>();
+  const patchFailures = new Set<number>();
   const api = async (
     method: string,
     route: string,
@@ -132,6 +133,9 @@ export function github() {
       if (getOverride) return getOverride;
     }
     const record = records.find((entry) => `/check-runs/${entry.id}` === route);
+    if (method === "PATCH" && record && patchFailures.delete(record.id)) {
+      throw new Error("GitHub gate request failed.");
+    }
     if (!record) throw new Error("no such check");
     Object.assign(record, body);
     return record;
@@ -178,6 +182,10 @@ export function github() {
       getOverride = record;
     },
     clearLag: () => lag.clear(),
+    /** The next PATCH of this record throws and leaves it unchanged. */
+    failPatch: (id: number) => {
+      patchFailures.add(id);
+    },
     /** The next `times` requests for listing page `page` throw (a 5xx or timeout). */
     failListingPage: (page: number, times: number, skip = 0) => {
       listingFailure = { page, times, skip };

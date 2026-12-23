@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PR_E2E_CHECK } from "../intelligence/trustedPrE2eGate.mjs";
+import { PR_E2E_CHECK, agreedRecord } from "../intelligence/trustedPrE2eGate.mjs";
 import { matchesTrustedG5Artifact, matchesTrustedRunArtifact } from "../intelligence/trustedG5Artifact.mjs";
 import { ROLE_AUDIT_ROLES, isProtectedReplayBinding, isTrustedOpeningReplayBinding, isTrustedRoleReplayBinding } from "../intelligence/trustedBrowserReplayPolicy.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
@@ -32,8 +32,8 @@ function inventory(payload, field) {
 function publishedAttempt(api, { headSha, prNumber }) {
   const published = api(`/commits/${headSha}/check-runs?check_name=${PR_E2E_CHECK}&filter=all&per_page=100`);
   const matches = inventory(published, "check_runs").filter(check => check?.name === PR_E2E_CHECK && check?.app?.slug === "github-actions");
-  if (matches.length !== 1) return null;
-  const [check] = matches;
+  const check = agreedRecord(matches);
+  if (!check) return null;
   if (check.head_sha !== headSha || check.status !== "completed") return null;
   const match = new RegExp(`^g5:${prNumber}:([1-9][0-9]{0,14}):([1-9][0-9]{0,14})$`).exec(check.external_id ?? "");
   return match ? { check, runId: Number(match[1]), attempt: Number(match[2]) } : null;

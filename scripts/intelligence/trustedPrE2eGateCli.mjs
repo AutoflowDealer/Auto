@@ -201,16 +201,11 @@ const safeJson = (value) =>
     .replaceAll("`", "\\u0060")
     .replaceAll("<", "\\u003c");
 
-const REFUSALS = {
-  quarantined: "The PR gate has unproven or duplicate records; it stays failed.",
-  unconfirmed:
-    "The gate record created by this run could not be confirmed; rerun the admission job.",
-};
 // A job that publishes nothing must not look green.
-const refusal = (outcome) => ({
+const refusal = () => ({
   conclusion: "failure",
   refusal: true,
-  reason: REFUSALS[outcome] ?? "The PR gate could not be updated.",
+  reason: "The gate record created by this run could not be confirmed; rerun the admission job.",
 });
 
 async function isCurrentEvidenceArtifact(api, env) {
@@ -437,7 +432,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       mode,
       summary: "Trusted scope evaluation pending.",
     });
-    return outcome === "written" ? undefined : refusal(outcome);
+    return outcome === "written" ? undefined : refusal();
   }
   // Only initialize creates a record that this same invocation later updates.
   // GitHub's commit listing lags a fresh POST, so the id is carried explicitly
@@ -449,8 +444,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       mode,
       summary: "Trusted scope evaluation pending.",
     });
-    if (outcome !== "written")
-      return refusal(outcome);
+    if (outcome !== "written") return refusal();
     ownRecordId = record?.id;
   }
   let verdict = {
@@ -568,7 +562,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
     summary: summary + replaySummary,
     ownRecordId,
   });
-  if (outcome !== "written") return refusal(outcome);
+  if (outcome !== "written") return refusal();
   if (replaySummary) appendFileSync(env.GITHUB_STEP_SUMMARY, replaySummary);
   return awaitingSuite ? { ...verdict, awaitingSuite } : verdict;
 }
