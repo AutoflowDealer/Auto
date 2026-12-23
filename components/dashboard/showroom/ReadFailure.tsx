@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import type { Read } from "./types";
@@ -8,12 +9,12 @@ function Unavailable({ label, onRetry }: { label: string; onRetry: () => void })
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
       <p>
-        <span className="font-semibold">{label}</span>{" "}
+        <span className="font-bold">{label}</span>{" "}
         <span className="text-muted-foreground">{t("FigureUnavailable")}</span>
       </p>
       <button
         type="button"
-        className="min-h-11 rounded-full border border-(--show-pill) px-5 text-sm font-medium hover:border-(--show-pill-hover)"
+        className={outlineButton}
         onClick={onRetry}
       >
         {t("ReportTryAgain")}
@@ -35,7 +36,7 @@ export function ReadFailure({ widget, label, read, as: Tag = "div" }: Readonly<{
   as?: "div" | "li";
 }>) {
   return (
-    <Tag className={Tag === "li" ? "border-t py-3.5" : "rounded-[26px] bg-(--show-panel) px-4 py-6 @min-[640px]:px-7"}>
+    <Tag className={Tag === "li" ? "border-t py-3.5 last:border-b" : `${panel} px-[18px] py-[22px] @min-[640px]:px-8`}>
       <OptionalWidgetBoundary widget={widget} fallback={<Unavailable label={label} onRetry={read.retry} />}>
         <Rethrow error={read.error} />
       </OptionalWidgetBoundary>
@@ -51,7 +52,7 @@ export function DashboardPanel({ label, children }: Readonly<{ label: string; ch
       widget="dashboard-panel"
       resetKey={String(attempt)}
       fallback={
-        <div className="rounded-[26px] border bg-card p-6">
+        <div className="rounded-[22px] border bg-card p-6">
           <Unavailable label={label} onRetry={() => setAttempt((count) => count + 1)} />
         </div>
       }

@@ -1,0 +1,181 @@
+{
+  "id": "a-reviewed-state-with-no-named-cheque-is-refused",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedStatus": "HELD"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": null,
+        "expectedStatus": "HELD"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.confirmDisbursement",
+      "input": {
+        "expectedChequeId": null,
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedStatus": "HELD"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedFace": null
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedChequeId": null,
+        "expectedStatus": "HELD"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "applications.correctExpectedPayment",
+      "input": {
+        "expectedChequeId": null,
+        "expectedFace": {
+          "amountMinor": 12500000,
+          "currency": "JOD"
+        }
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step1.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step1.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step2.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step2.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step3.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step3.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step4.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step4.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step5.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step5.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step6.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step6.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step7.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step7.writes.rowCount",
+      "value": 0
+    },
+    {
+      "observable": "step8.refusalCode",
+      "value": "VALIDATION_FAILED"
+    },
+    {
+      "observable": "step8.writes.rowCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM974-reviewed-cheque",
+  "impl": {
+    "file": "convex/chequeReviewedState.test.ts",
+    "testName": "a status or face with no named cheque is refused as invalid by confirm and correct"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum974-reviewed-cheque",
+    "firstSeen": "2026-12-22"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "0ca841f70eb14f51933533e73db49f4cee3c2b6968371a4a80ca62d3fd3e024f"
+}

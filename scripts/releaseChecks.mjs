@@ -26,6 +26,23 @@ const PER_PAGE = 100;
 const RELEASE_CHECK = "trusted-accounting-release-verdict";
 const TRUSTED_REHEARSAL_WORKFLOW = ".github/workflows/trusted-accounting-rehearsal.yml";
 
+/**
+ * Drops a check run that was read twice. The list is newest first (measured, not documented), so a run created between
+ * two page requests pushes the last row of one page onto the next. A row is a repeat only when its id and every field
+ * this file decides on (name, app slug, check suite, details_url, status, conclusion) match an earlier row. A change in
+ * any of them under one id, a second id, and rows without an id all stay.
+ */
+function withoutRepeats(runs) {
+  const seen = new Set();
+  return runs.filter((run) => {
+    if (!Number.isSafeInteger(run.id) || run.id <= 0) return true;
+    const identity = JSON.stringify([run.id, run.name, run.app?.slug, run.check_suite?.id, run.details_url, run.status, run.conclusion]);
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+}
+
 async function readCheckRuns(api, sha, filter) {
   const found = [];
   for (let page = 1; page <= MAX_PAGES; page += 1) {
@@ -36,7 +53,7 @@ async function readCheckRuns(api, sha, filter) {
     const runs = response.body.check_runs ?? [];
     found.push(...runs);
     // The page length, not total_count, determines whether another page exists.
-    if (runs.length < PER_PAGE) return { ok: true, runs: found };
+    if (runs.length < PER_PAGE) return { ok: true, runs: withoutRepeats(found) };
     if (page === MAX_PAGES) {
       return {
         ok: false,
