@@ -429,7 +429,8 @@ describe("SCRUM-644 S3b-2 test-file admission", () => {
     expect(body.match(/continue;/g)?.length).toBe(5);
     expect(body).toContain("if (!/\\.test\\.tsx?$/.test(entry.name)) continue;");
     expect(body).toContain("if (candidate === authorityTest) continue;");
-    expect(runner).toContain('const authorityTest = "convex/unifiedDealFeeAuthority.test.ts";');
+    expect(runner).toMatch(/import \{[^}]*\bAUTHORITY_TEST as authorityTest\b[^}]*\} from "\.\/coverageSlicePlan\.mjs";/);
+    expect(readFileSync(path.join(ROOT, "scripts/coverageSlicePlan.mjs"), "utf8")).toContain('export const AUTHORITY_TEST = "convex/unifiedDealFeeAuthority.test.ts";');
     expect(runner).toMatch(/runVitest\(\[\s*"run",\s*authorityTest,/);
     expect(isAdmittedTestFile("convex/unifiedDealFeeAuthority.test.ts")).toBe(true);
 
