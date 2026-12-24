@@ -4,7 +4,7 @@ Status: accepted for SCRUM-1247. Tests: `convex/quoteBoard.test.ts`, "closing a 
 
 ## Invariant
 
-`quotes.updateQuoteStatus` does not set a quote to `EXPIRED` while a sale or a finance application made from it is live.
+`quotes.updateQuoteStatus` does not set a quote to `EXPIRED` while a sale or a finance application made from it is live. The rule applies at the moment the quote is closed.
 
 A quote with the status `EXPIRED` takes no further deposit (`readQuoteDepositIntake` in `convex/utils/depositRequestGuards.ts`). Closing the quote under a running deal would therefore stop the deal's next deposit request. The check runs in the same transaction as the write, so a deal opened at the same moment is either seen by it or makes Convex run the write again. That is a property of Convex transactions. No test shows it, because `convex-test` runs mutations one at a time.
 

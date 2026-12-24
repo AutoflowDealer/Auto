@@ -55,7 +55,7 @@ export async function linksOf(ctx: QueryCtx, quote: Doc<"quotes">) {
 }
 
 /**
- * EXPIRED is the last status of a quote, and a quote with that status takes no further deposit. So it is refused:
+ * A quote with the status EXPIRED takes no further deposit, unless it is revived. So the status is refused:
  * - while a deposit request waits on the quote, until that is confirmed, rejected or withdrawn (SCRUM-444 DA-03);
  * - while a sale or an application made from the quote is live, because closing it would stop that deal;
  * - when the history is too long to read, because it was not shown to be free of a live deal.

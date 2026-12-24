@@ -456,15 +456,16 @@ describe("closing a quote that a deal was opened on", () => {
     }
   });
 
-  test("finds the live deal behind newer rows that are over", async () => {
+  // Applications are read newest first and sales oldest first, so in both cases the ended row is read first.
+  test("finds the live deal behind a row that is over", async () => {
     const s = await seed();
     const applied = await s.quote({ status: "ACCEPTED" });
     await s.application(applied, "APPROVED");
     await s.application(applied, "CANCELLED");
     await expect(setStatus(s, applied, "EXPIRED")).rejects.toThrow(/QUOTE_HAS_LIVE_DEAL/);
     const sold = await s.quote({ status: "ACCEPTED" });
-    await s.sale(sold);
     await s.sale(sold, { status: "CANCELLED" });
+    await s.sale(sold);
     await expect(setStatus(s, sold, "EXPIRED")).rejects.toThrow(/QUOTE_HAS_LIVE_DEAL/);
   });
 
