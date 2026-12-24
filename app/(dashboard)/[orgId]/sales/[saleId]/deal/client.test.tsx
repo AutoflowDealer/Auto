@@ -5,6 +5,7 @@
  * alert in the panel's place and never take the deal cockpit down with it. The
  * boundary is keyed by org + sale, so moving to another deal clears it.
  */
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
@@ -27,8 +28,13 @@ vi.mock("@/components/applications/cockpit/useStageDeepLink", () => ({
   useStageDeepLink: () => undefined,
 }));
 vi.mock("@/components/applications/cockpit/SaleDealCockpit", () => ({
-  SaleDealCockpit: ({ orgId, saleId }: { orgId: string; saleId: string }) =>
-    <div data-testid="cockpit">{`${orgId}/${saleId}`}</div>,
+  // The deal page draws the panel inside its papers section, so it arrives as a slot.
+  SaleDealCockpit: ({ orgId, saleId, invoiceReceipts }: { orgId: string; saleId: string; invoiceReceipts?: ReactNode }) => (
+    <>
+      <div data-testid="cockpit">{`${orgId}/${saleId}`}</div>
+      {invoiceReceipts}
+    </>
+  ),
 }));
 vi.mock("@/components/applications/cockpit/DealInvoiceReceiptsPanel", () => ({
   DealInvoiceReceiptsPanel: ({ orgId, saleId }: { orgId: string; saleId: string }) => {

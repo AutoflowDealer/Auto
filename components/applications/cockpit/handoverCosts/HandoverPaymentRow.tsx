@@ -1,5 +1,6 @@
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { rowButton, rowNote, rowWarning } from "../SectionRows";
 import type {
   DealStopped,
   HandoverCostLine,
@@ -72,7 +73,7 @@ export function HandoverPaymentRow({
     if (!postingHold) return null;
     return (
       <p
-        className="mt-2 text-xs text-amber-700 dark:text-amber-400"
+        className={cn("mt-1", rowWarning)}
         data-testid={testId}
         data-state="REVERSAL_PENDING"
       >
@@ -94,24 +95,15 @@ export function HandoverPaymentRow({
           ? state
           : "PAID_CUSTODY_UNCONFIRMED";
     return (
-      <div className="mt-2 text-xs" data-testid={testId} data-state={shown}>
-        <Badge
-          variant="outline"
-          className={
-            settled
-              ? "border-emerald-300 text-emerald-700 dark:border-emerald-700 dark:text-emerald-400"
-              : "text-muted-foreground"
-          }
-        >
-          {t(
-            dealStopped !== null
-              ? stoppedLabel
-              : settled
-                ? "HandoverPaymentPaidCustody"
-                : "HandoverPaymentCustodyRecorded",
-          )}
-        </Badge>
-      </div>
+      <p className={rowNote} data-testid={testId} data-state={shown}>
+        {t(
+          dealStopped !== null
+            ? stoppedLabel
+            : settled
+              ? "HandoverPaymentPaidCustody"
+              : "HandoverPaymentCustodyRecorded",
+        )}
+      </p>
     );
   }
   if (state === "PAID_DIRECT") {
@@ -140,20 +132,11 @@ export function HandoverPaymentRow({
     // the line is shown as waiting, never as paid.
     return (
       <div
-        className="mt-2 space-y-1 text-xs"
+        className={cn("mt-2", rowNote)}
         data-testid={testId}
         data-state={shown}
       >
-        <Badge
-          variant="outline"
-          className={
-            queued
-              ? "border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400"
-              : settled
-                ? "border-emerald-300 text-emerald-700 dark:border-emerald-700 dark:text-emerald-400"
-                : "text-muted-foreground"
-          }
-        >
+        <span className={queued ? rowWarning : undefined}>
           {t(
             dealStopped !== null
               ? stoppedLabel
@@ -163,9 +146,10 @@ export function HandoverPaymentRow({
                   ? "HandoverPaymentPaidDirect"
                   : "HandoverPaymentRecordedUnconfirmed",
           )}
-        </Badge>
+        </span>
         {paid && (
-          <span className="ms-2 text-muted-foreground">
+          <span>
+            {" · "}
             {t(`PaymentMethod_${paid.method}`)}
             {" · "}
             <bdi dir="ltr" className="tabular-nums">
@@ -180,12 +164,10 @@ export function HandoverPaymentRow({
           </span>
         )}
         {queued && (
-          <p className="text-amber-700 dark:text-amber-400">
-            {t("HandoverPaymentQueuedNote")}
-          </p>
+          <p className={rowWarning}>{t("HandoverPaymentQueuedNote")}</p>
         )}
         {!dealClosed && (
-          <p className="text-muted-foreground">
+          <p>
             {t(
               dealStopped !== null
                 ? "DirectPaymentChangeNoteStopped"
@@ -199,7 +181,7 @@ export function HandoverPaymentRow({
   if (state === "NO_ACTUAL") {
     return (
       <p
-        className="mt-2 text-xs text-amber-700 dark:text-amber-400"
+        className={cn("mt-1", rowWarning)}
         data-testid={testId}
         data-state={state}
       >
@@ -214,7 +196,7 @@ export function HandoverPaymentRow({
     return (
       <p
         role="alert"
-        className="mt-2 text-xs font-medium text-destructive"
+        className={cn("mt-1", rowWarning)}
         data-testid={testId}
         data-state={state}
       >
@@ -238,7 +220,7 @@ export function HandoverPaymentRow({
     return (
       <p
         role="alert"
-        className="mt-2 text-xs font-medium text-destructive"
+        className={cn("mt-1", rowWarning)}
         data-testid={testId}
         data-state={state}
       >
@@ -257,22 +239,17 @@ export function HandoverPaymentRow({
     dealStopped === null;
   return (
     <div
-      className="mt-2 space-y-2 text-xs"
+      className="mt-1 space-y-2"
       data-testid={testId}
       data-state={state}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <Badge
-          variant="outline"
-          className="border-amber-300 text-amber-700 dark:border-amber-700 dark:text-amber-400"
-        >
-          {t("HandoverPaymentUnpaid")}
-        </Badge>
+        <span className={rowWarning}>{t("HandoverPaymentUnpaid")}</span>
         {payable && !dealClosed && canRecord && !paying && (
           <Button
             type="button"
-            size="sm"
             variant="outline"
+            className={rowButton}
             disabled={busy}
             onClick={onOpen}
             data-testid={`${testId}-record`}

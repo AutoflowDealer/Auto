@@ -47,6 +47,9 @@ function assertUsable(map) {
   }
 }
 
+/** The driver fills in the dealership only. It has no address for one car or one customer. */
+const canOpen = (feature) => !feature.route.replace("[orgId]", "").includes("[");
+
 /**
  * Which screens have a changed file among their sources, and which file (the first by name, so the order
  * of the change list does not matter) makes the plan cover every other screen too.
@@ -101,23 +104,28 @@ export function planVerify({ changed, map }) {
     const reason = "only documentation no test reads changed";
     return { scope: "NOT_APPLICABLE", reason, cells: [], changedPending: [], notExercised: [] };
   }
-  const { direct, wideBecause } = select(code, map.features);
+  const screens = map.features.filter(canOpen);
+  // A file that only a screen of one record uses belongs to no screen here, so the plan covers them all.
+  const { direct, wideBecause } = select(code, screens);
+  const { direct: changedScreens } = select(code, map.features);
+  const unopened = map.features.filter((feature) => !canOpen(feature) && (wideBecause || changedScreens.has(feature)));
   // A screen changed directly gets every combination; the others are added by a wide plan, with two.
-  const cells = map.features.flatMap((feature) => {
+  const cells = screens.flatMap((feature) => {
     if (direct.has(feature)) return cellsFor(feature, map.roles, FULL_MATRIX);
     return wideBecause ? cellsFor(feature, map.roles, WIDE_MATRIX) : [];
   });
   if (!cells.length) throw new CannotPlan("no cell is required for a code change");
   const changedPending = [...new Set(code.filter((file) => map.pending.includes(file)))].sort(byName);
-  const narrowed = wideBecause && direct.size < map.features.length;
+  const narrowed = wideBecause && direct.size < screens.length;
   const notExercised = [
     ...changedPending.map((file) => `${file}: changed, but not mapped`),
     `${map.pending.length} pages are not mapped`,
+    ...unopened.map(({ route }) => `${route}: needs the address of one record, so no cell opens it`),
     ...(narrowed ? ["on screens with no changed source, Arabic desktop and English phone are left to the full run"] : []),
   ];
   return {
     scope: wideBecause ? "ALL" : "SELECTED",
-    reason: wideBecause ? `${wideBecause} is shared or belongs to no mapped screen` : "every changed file belongs to a mapped screen",
+    reason: wideBecause ? `${wideBecause} is shared or belongs to no mapped screen a plan can open` : "every changed file belongs to a mapped screen",
     cells,
     changedPending,
     notExercised,

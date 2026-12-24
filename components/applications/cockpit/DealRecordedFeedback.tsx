@@ -47,7 +47,7 @@ export function DealRecordedFeedback({
   // the live one) -- and nothing is announced for it: the announcer speaks
   // transitions of the view, not the removal of a line. With no step on screen (a
   // finished or stopped deal) it goes to what IS there: the stopped notice, else
-  // the toggle that opens the completed stages, else the deal header.
+  // the deal header.
   const dismissRecorded = () => {
     onDismiss?.();
     const target =
@@ -55,7 +55,6 @@ export function DealRecordedFeedback({
         '[data-testid="deal-stage-view"] h2, [data-testid="deal-next-step"] h2'
       ) ??
       document.querySelector<HTMLElement>('[data-testid="deal-stopped"]') ??
-      document.querySelector<HTMLElement>('[data-testid="deal-stages-toggle"]') ??
       document.querySelector<HTMLElement>('[data-testid="deal-header"]');
     if (!target) return;
     // A button is already focusable; a heading, a paragraph or the header is not.

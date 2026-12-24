@@ -79,27 +79,27 @@ async function openBlockedInstallmentQuote(page: Page) {
   return { model };
 }
 
-async function respondOnApprovalsPage(page: Page, model: string, action: "Approve" | "Reject") {
+async function respondOnApprovalsPage(page: Page, model: string, action: "Approve" | "Refuse") {
   await gotoOrgRoute(page, "approvals");
 
-  // listPendingApprovals requires APPROVE_REQUESTS; without it the query throws,
-  // useQuery stays undefined and the page renders its spinner forever. Assert
-  // the list resolved before looking for the card, so a permissions problem
-  // reports as a permissions problem.
+  // The server gives a person only what they may decide: without APPROVE_REQUESTS a price never
+  // appears here. Assert that the list arrived before looking for the request, so a permissions
+  // problem reports as a permissions problem.
+  const first = page.locator('section[aria-labelledby="approval-first"]');
   await expect(
-    page.getByTestId("approval-card").first().or(page.getByText("No pending approvals")),
-    "The approvals list never resolved. The QA fixture most likely lacks the approve:requests permission, which makes listPendingApprovals throw and leaves the page on its loading spinner."
+    first.or(page.getByText("No requests are waiting for you.")),
+    "The approvals list never arrived. The QA fixture most likely lacks the approve:requests permission."
   ).toBeVisible();
 
-  const card = page.getByTestId("approval-card").filter({ hasText: model });
-  await expect(card).toBeVisible();
-
-  // The inbox is a queue of rows: the decision is made in the row's Review dialog.
-  await card.getByRole("button", { name: /^Review/ }).click();
-  const review = page.getByRole("dialog");
-  await review.getByRole("button", { name: action, exact: true }).click();
-  await review.getByTestId("commit-decision").click();
-  await expect(card).not.toBeVisible();
+  // The oldest request is the panel on top; a later one is a row that opens in place.
+  const row = page.getByTestId("approval-row-PROFIT").filter({ hasText: model });
+  const request = first.filter({ hasText: model }).or(row);
+  await expect(request).toBeVisible();
+  if ((await row.count()) > 0) await row.locator("summary").click();
+  const answer = action === "Approve" ? /^Approve/ : /^Refuse$/;
+  await request.getByRole("button", { name: answer }).click();
+  await page.getByRole("dialog").getByRole("button", { name: answer }).click();
+  await expect(request).toHaveCount(0);
 }
 
 test.describe("profit approval gate", () => {
@@ -112,7 +112,7 @@ test.describe("profit approval gate", () => {
     ).toBeVisible();
 
     const managerPage = await context.newPage();
-    await respondOnApprovalsPage(managerPage, model, "Reject");
+    await respondOnApprovalsPage(managerPage, model, "Refuse");
     await managerPage.close();
 
     // The wizard is subscribed to checkPendingApproval, so the verdict lands

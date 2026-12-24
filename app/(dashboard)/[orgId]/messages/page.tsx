@@ -7,9 +7,5 @@ interface Props {
 
 export default async function MessagesPage({ params }: Props) {
   const { orgId } = await params;
-  return (
-    <div className="absolute inset-0 overflow-hidden">
-      <MessagesPageClient orgId={orgId as Id<"organizations">} />
-    </div>
-  );
+  return <MessagesPageClient orgId={orgId as Id<"organizations">} />;
 }

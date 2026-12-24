@@ -3,6 +3,7 @@ import type { MutationCtx } from "../_generated/server";
 import { pendingSaleInvoiceReceiptMinor } from "../accounting/invoiceReceiptReservation";
 import { getOrgCurrency } from "../accounting/workflowHooks";
 import { getReceivableOutstandingMinor } from "../utils/subledgerAllocations";
+import { assertValidAccountingDate } from "../utils/accountingDate";
 import { assertNoOpenSaleInvoiceForUnlinkedReceipt } from "../utils/cashSalePilotGate";
 import { AppErrorCode, throwAppError } from "../utils/errors";
 import { assertChequeAsReviewed, FC_RETURN_MESSAGES, isFcLineage, type ReviewedState } from "../utils/fcCheque";
@@ -117,6 +118,7 @@ export async function registerChequeInTransaction(
   }
 ) {
   assertPositiveAmount(args.amount);
+  assertValidAccountingDate(args.chequeDate, "Cheque date");
   if (!args.bank.trim() || !args.chequeNumber.trim()) {
     throw new ConvexError("Bank and cheque number are required.");
   }

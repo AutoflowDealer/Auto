@@ -243,21 +243,8 @@ const financeApplicationTerms = defineBilingualMessages({
 });
 
 const financeApplicationNavigation = defineBilingualMessages({
-  SalesPortal: ["Sales Portal", "بوابة المبيعات"],
-  StartNewSale: ["Start a New Sale", "بدء عملية بيع جديدة"],
-  ChoosePaymentType: [
-    "Choose a payment type to launch a guided 3-step quote wizard — select the vehicle, find or create the customer, then generate the quote.",
-    "اختر نوع الدفع لبدء معالج الأسعار المكون من 3 خطوات - اختر المركبة، ابحث عن العميل أو أضفه، ثم قم بإنشاء عرض السعر.",
-  ],
   CashSale: ["Cash Sale", "بيع نقدي"],
-  FullPaymentUpfront: ["Full payment upfront. No financing calculations.", "دفع كامل مقدماً. بدون حسابات تمويل."],
-  ThreeStepWizard: ["3-step wizard", "معالج من 3 خطوات"],
   Installment: ["Installment", "تقسيط"],
-  FinanceThroughCompany: [
-    "Finance through a financing company. Compare all active companies.",
-    "تمويل عن طريق شركة تمويل. قارن بين جميع الشركات النشطة.",
-  ],
-  RecentSalesTitle: ["Recent Sales", "أحدث المبيعات"],
   ExceedingBy: ["Exceeding by", "التجاوز بمقدار"],
   Approvals: ["Approvals", "الموافقات"],
 });

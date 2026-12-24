@@ -91,13 +91,13 @@ const missing = defineBilingualMessages({
   DealPageStop_FIRST_PAYMENT_CAPACITY: ["What the customer paid does not match the first payment. The accountant must check it.", "اللي دفعه العميل مش مطابق للدفعة الأولى. لازم المحاسب يراجعه."],
   DealPageStop_FIRST_PAYMENT_PROOF_MISSING: ["The first payment is not complete.", "الدفعة الأولى لسا ناقصة."],
   DealPageStop_FIRST_PAYMENT_PROOF_MISSING_of: ["The first payment is not complete. We hold {paid} and it is {first}.", "الدفعة الأولى لسا ناقصة. معنا {paid} وهي {first}."],
+  DealPageStop_FIRST_PAYMENT_PROOF_MISSING_excess: [
+    "The first payment is not complete. We hold {paid} and it is {first}. The {excess} above the approved value is ours and needs no review. If the customer paid part of it to the finance company, correct that payment instead of recording it again.",
+    "الدفعة الأولى لسا ناقصة. معنا {paid} وهي {first}. والـ {excess} الزيادة عن القيمة المعتمدة إلنا وما بدها مراجعة. إذا العميل دفع جزء منها لشركة التمويل، صحّحوا هديك الدفعة وما تسجّلوها مرة ثانية.",
+  ],
   DealPageStop_FIRST_PAYMENT_PROOF_UNAVAILABLE: ["We could not check the first payment. The accountant must check it.", "ما قدرنا نتأكد من الدفعة الأولى. لازم المحاسب يراجعها."],
   DealPageStop_CASH_HANDOVER_BALANCE_UNAPPROVED: ["The customer has not paid in full. The handover opens once they do.", "العميل لسا ما دفع كل المبلغ. بس يكمّل بينفتح التسليم."],
   DealPageStop_HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: ["The approved figures do not add up, and the accountant must check them. Hand it over now and the deal gets stuck.", "أرقام الموافقة مش مطابقة، ولازم المحاسب يراجعها. إذا سلّمتها هلأ بتعلق الصفقة."],
-  DealPageStop_HANDOVER_APPROVAL_FIGURES_UNPOSTABLE_of: [
-    "The approved value is {approved}, but the financing and the first payment together come to {excess} more. The accountant must check it. Hand it over now and the deal gets stuck.",
-    "القيمة المعتمدة {approved}، بس التمويل مع الدفعة الأولى أكثر منها بـ {excess}. لازم المحاسب يراجعها. إذا سلّمتها هلأ بتعلق الصفقة.",
-  ],
   DealPageStop_CLOSED_BY_FINALIZING_ONLY: ["The deal is closed from its own closing step.", "الصفقة بتتسكّر من خطوة الإغلاق."],
   DealPageStop_TRANSITION_NOT_ALLOWED: ["The deal cannot take this step from where it is.", "الصفقة ما بتقدر تاخد هالخطوة هلأ."],
   DealPageStop_LEFT_THE_PIPELINE: ["The deal is over.", "الصفقة خلصت."],

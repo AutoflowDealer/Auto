@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { useQuery } from "convex/react";
+import { useMemo, useState, type ReactNode } from "react";
+import { useQueries, useQuery, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { WorkflowAction } from "./DealWorkflowAction";
@@ -10,6 +11,7 @@ import { DealCommissionsRow } from "@/components/commissions/DealCommissionsRow"
 import { DealCockpit, DealCockpitView, useSaleDealPermissions } from "./DealCockpit";
 import { useRecordDealSupplierReceipt } from "./useDealSupplierSettlementActions";
 import { useCancelCashDeal } from "./useCancelCashDeal";
+import { useSideReadResult } from "./useSideReadResult";
 /**
  * The cash rail's one next step per live stage (SCRUM-417, G8) — see
  * `SaleDealCockpit`. A stage absent here offers no step. HANDOVER is not here:
@@ -50,7 +52,14 @@ export function SaleDealCockpit({
   orgId,
   saleId,
   stageDeepLink,
-}: Readonly<{ orgId: Id<"organizations">; saleId: Id<"sales">; stageDeepLink?: StageDeepLink }>) {
+  invoiceReceipts,
+}: Readonly<{
+  orgId: Id<"organizations">;
+  saleId: Id<"sales">;
+  stageDeepLink?: StageDeepLink;
+  /** Receipts against the customer's invoice, drawn with the deal's other papers. */
+  invoiceReceipts?: ReactNode;
+}>) {
   const deal = useQuery(api.sales.dealCockpit, { orgId, saleId });
   const recordSupplierReceipt = useRecordDealSupplierReceipt(orgId);
   const updateSale = useSaveDraft();
@@ -83,7 +92,13 @@ export function SaleDealCockpit({
   const cashLive = deal?.stages.find((stage) => stage.state === "CURRENT" || stage.state === "BLOCKED");
   const canCompleteSale = canWriteSale && canReadSaleForm;
   const handoverLive = cashLive?.key === "HANDOVER" && deal?.financingApplicationId == null;
-  const saleRecord = useQuery(api.sales.get, handoverLive && canCompleteSale ? { orgId, saleId } : "skip");
+  const asksSale = handoverLive && canCompleteSale;
+  const saleQueries = useMemo((): RequestForQueries => {
+    if (!asksSale) return {};
+    return { read: { query: api.sales.get, args: { orgId, saleId } } };
+  }, [asksSale, orgId, saleId]);
+  const saleRead: FunctionReturnType<typeof api.sales.get> | Error | undefined = useQueries(saleQueries).read;
+  const { data: saleRecord, failed: saleFailed } = useSideReadResult(saleRead);
   // The dialog completes a DRAFT (`completingDraft` in SaleDialog is
   // `sale.status === "PENDING"`); any other loaded status is not this step.
   const draftSale =
@@ -101,10 +116,14 @@ export function SaleDealCockpit({
    * allocation cannot be read. A draft with no quote carries no deposit
    * resolution at all and is unaffected.
    */
-  const quoteAllocation = useQuery(
-    api.deposits.quoteAllocation,
-    draftSale?.quoteId ? { orgId, quoteId: draftSale.quoteId } : "skip"
-  );
+  const draftQuoteId = draftSale?.quoteId;
+  const allocationQueries = useMemo((): RequestForQueries => {
+    if (!draftQuoteId) return {};
+    return { read: { query: api.deposits.quoteAllocation, args: { orgId, quoteId: draftQuoteId } } };
+  }, [orgId, draftQuoteId]);
+  const allocationRead: FunctionReturnType<typeof api.deposits.quoteAllocation> | Error | undefined =
+    useQueries(allocationQueries).read;
+  const { data: quoteAllocation, failed: allocationFailed } = useSideReadResult(allocationRead);
   // SCRUM-969: an applicationless sale only (a financed deal cancels through its
   // application, in `DealCockpit`). `dealKind` alone is not the test: a FINANCED
   // sale with no application also lands on this branch, and the server cancels
@@ -141,6 +160,7 @@ export function SaleDealCockpit({
         applicationId={financingApplicationId}
         canonicalizeUrl={false}
         stageDeepLink={stageDeepLink}
+        invoiceReceipts={invoiceReceipts}
       />
     );
   }
@@ -205,6 +225,8 @@ export function SaleDealCockpit({
         deal={deal}
         stageDeepLink={stageDeepLink}
         backHref={`/${orgId}/deals`}
+        invoiceReceipts={invoiceReceipts}
+        failedReads={{ actions: saleFailed || allocationFailed }}
         workflowAction={cashAction}
         cashCancel={cashCancel}
         stageCorrection={correctableDraft ? {

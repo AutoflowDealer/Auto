@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { MoreHorizontal } from "lucide-react";
 import { CarShape, carShapeFor } from "@/components/page-kit/CarShape";
 import { pageColours } from "@/components/page-kit/styles";
@@ -56,15 +57,13 @@ function Mark({ car, q }: CarProps) {
 /** The name opens the car, and the whole row is its target. */
 function Name({ car, q }: CarProps) {
   return (
-    <button
-      type="button"
-      aria-haspopup="dialog"
-      onClick={() => q.setDialog({ kind: "details", car })}
+    <Link
+      href={`/${q.page.orgId}/vehicles/${car._id}`}
       className="text-start font-bold after:absolute after:inset-0 after:rounded-lg hover:underline focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-(--show-accent-text)"
     >
       <bdi>{[car.make, car.model].filter(Boolean).join(" ") || q.page.said.t("UnknownVehicle")}</bdi>{" "}
       <bdi>{[car.year, car.trim].filter(Boolean).join(" ")}</bdi>
-    </button>
+    </Link>
   );
 }
 

@@ -1,13 +1,15 @@
 import { carName, counted, dayAndMonth } from "@/components/dashboard/showroom/wording";
 import { needsOwnershipDecision } from "@/components/vehicles/ApprovalOwnershipChooser";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { formatMoneyDisplay } from "@/lib/moneyDisplay";
+import { formatMoneyAmount, formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { isOnOrder, isOver, missingOn, type Fact, type LotCar, type LotCounts } from "./lotView";
 import type { EditRequest, LotAccess, LotSaid, StatusRequest } from "./useLotReads";
 
 /** A stored name keeps its own direction inside a sentence of the other language. */
 export const isolated = (name: string) => `\u2068${name}\u2069`;
-export const money = ({ currency, locale }: LotSaid, amount: number) => isolated(formatMoneyDisplay(amount, currency, locale));
+/** Without a known currency it is the number alone, with every decimal that a currency here can have. */
+export const money = ({ currency, locale }: LotSaid, amount: number) =>
+  isolated(currency ? formatMoneyDisplay(amount, currency, locale) : formatMoneyAmount(amount, "", 3));
 type Named = Parameters<typeof carName>[0];
 export const carText = ({ t }: LotSaid, car: Named, form: "short" | "sentence" | "full" = "full") => isolated(carName(car, t, form));
 

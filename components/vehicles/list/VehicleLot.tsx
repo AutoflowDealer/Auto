@@ -1,5 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
@@ -145,7 +146,9 @@ function LotBoundary({ children }: Readonly<{ children: ReactNode }>) {
 /** One dealership's cars. What this person chose to see or opened is kept here, above the part that starts over. */
 function LotOfOrg({ page }: Readonly<{ page: LotPage }>) {
   const choice = useLotChoice(page.orgId, page.said.t);
-  const [dialog, setDialog] = useState<LotDialog | null>(null);
+  // The page of one car leads here to answer what waits on it.
+  const answers = useSearchParams().get("approvals") === "true" && page.access.edit;
+  const [dialog, setDialog] = useState<LotDialog | null>(answers ? { kind: "approvals" } : null);
   const open: OpenDialog = { dialog, setDialog };
   return (
     <>

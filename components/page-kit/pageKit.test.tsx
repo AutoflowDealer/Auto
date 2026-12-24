@@ -28,6 +28,16 @@ test("a Latin name in an Arabic sentence stands apart from its direction", () =>
   expect([...heading.querySelectorAll("bdi")].map((name) => name.textContent)).toEqual(["Kia [GT]", "Sami (2)"]);
 });
 
+test("a deal number is never cut at its hyphen, and a name still wraps", () => {
+  render(
+    <StatusPanel id="status" sentence="{deal} {name}" values={{ deal: "D-001042", name: "Al-Rashid" }}>
+      <p>Below</p>
+    </StatusPanel>,
+  );
+  expect(screen.getByText("D-001042").className).toBe("whitespace-nowrap");
+  expect(screen.getByText("Al-Rashid").className).toBe("");
+});
+
 test("what is not one of the sentence's own places is left as it is written", () => {
   render(
     <StatusPanel id="status" sentence="{name! {__proto__} {toString} {name}" values={{ name: "Sami" }}>

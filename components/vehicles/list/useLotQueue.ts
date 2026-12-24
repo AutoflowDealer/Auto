@@ -22,11 +22,11 @@ import { useLotCounts, useLotFacts, useLotRequests, useReadTurn, type LotPage } 
 
 const PAGE_SIZE = 100;
 /** The server calls a car long here from this many days, until its own number is in. */
-const LONG_DAYS = 60;
+export const LONG_DAYS = 60;
 
 export type LotDialog =
   | { kind: "add" | "import" | "saveView" | "approvals" }
-  | { kind: "edit" | "details" | "history" | "archive" | "gallery"; car: LotCar }
+  | { kind: "edit" | "history" | "archive" | "gallery"; car: LotCar }
   | { kind: "status"; cars: readonly LotCar[] };
 
 /** Which dialog is open. It is kept above the list, so a failed read of the list does not close it. */

@@ -547,8 +547,11 @@ report success, and the aggregator re-uses the base commit's coverage report. Th
 first attempt of a push to `main` whose exact commit passed its merge-queue run is
 a `queue-reuse` run (`docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md`):
 the slices are skipped, no unit test runs, and that run's coverage report is
-re-used; "Re-run all jobs" on it runs the full suite. Any other change runs the
-full suite.
+re-used; "Re-run all jobs" on it runs the full suite. A pull request is an
+`affected` run (SCRUM-1149) only while the repository variable
+`AUTOFLOW_AFFECTED_UNIT_TESTS` is `on`, which needs the owner's approval: it runs
+the tests that the change can affect, in 2 to 24 slices. The merge queue never uses
+that mode. Any other change runs the full suite.
 
 **SonarCloud is enforced with no waiver (SCRUM-128, 2026-09-26).** The release
 needs `sonarqubecloud / SonarCloud Code Analysis` = success at the exact tip. That
