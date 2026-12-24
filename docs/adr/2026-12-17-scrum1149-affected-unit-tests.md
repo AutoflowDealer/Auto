@@ -413,7 +413,8 @@ Not verified: a run in GitHub Actions with a selection.
 - **The base is the exact base commit.** Section 4, item 6 allowed the nearest ancestor. An ancestor's report describes other code: a file that main changed in between would carry stale line numbers. The docs-only path already asks for the exact commit. The script refuses a base that is not the first parent of the tested merge.
 - **The base report must prove itself.** Its manifest must name the base commit, a whole-tree mode, and the size and SHA-256 of the file. A base in `affected` mode is refused.
 - **Lost coverage stops the step.** If the base covers a changed file that still exists and the affected run has no record of it, the step fails and names the file.
-- **A refusal writes nothing.** The script computes and checks the whole result before the first write.
+- **A record of a deleted file stops the step.** If the affected run covers a file that the merge deleted, or the old name of a renamed file, its report is of another tree.
+- **A refusal writes nothing.** The script computes and checks the whole result before the first write. A write that fails also exits 1, but it can leave part of the three files replaced.
 
 One local run laid a real partial report over the report of main commit `ff59392cc` (Tests run 51422871097, 1,304 records). The result had 1,299 records, and `validateLcovSources` accepted them. `grep -c '^SF:' lcov.info` counts the records.
 
@@ -421,7 +422,7 @@ The workflow change must do the rest:
 
 - Without a report of the exact base commit, the run must be `full`. The planner must decide this before the slices start, because the script can only fail.
 - The checkout must contain the base commit, and a step must download its report.
-- When the overlay fails, the partial `lcov.info` stays in the directory. The steps "Record the tested merge" and "Upload coverage report" run under `always()`, so both must require that the overlay succeeded.
+- When the overlay fails, the directory does not hold a usable report: after a refusal it is still the partial `lcov.info`. The steps "Record the tested merge" and "Upload coverage report" run under `always()`, so both must require that the overlay succeeded.
 - The step summary must say that the unchanged files keep the base coverage (section 4, item 4).
 - `apps/mobile` and `packages/shared` coverage comes from other jobs. The affected path must append it before the overlay, as `full` does. Otherwise a change there fails with lost coverage.
 - `coverage-summary.json` and the HTML report still describe the subset. The workflow must not present them as the coverage of the tree.

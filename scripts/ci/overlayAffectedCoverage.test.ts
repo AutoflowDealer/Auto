@@ -58,6 +58,8 @@ describe("overlayLcov", () => {
     ["a record without end_of_record", "SF:convex/a.ts\nDA:1,1\n", /without end_of_record/],
     ["a record running into the next one", `SF:convex/a.ts\n${rec("convex/b.ts", 1)}`, /without end_of_record/],
     ["two SF lines in one record", "SF:convex/a.ts\nSF:convex/b.ts\nend_of_record\n", /without end_of_record/],
+    // Sonar's reader would count this hit for the file of the previous record.
+    ["data before the SF line", "TN:\nDA:1,99\nSF:convex/a.ts\nend_of_record\n", /before its SF line/],
     ["the same file twice", rec("convex/a.ts", 1) + rec("convex\\a.ts", 1), /more than once/],
   ])("refuses %s in either input", (_label, bad, message) => {
     const good = rec("convex/ok.ts", 1);
@@ -127,7 +129,10 @@ const RESULT =
   "TN:\nSF:convex/mod.ts\nDA:1,9\nend_of_record\n" +
   "TN:\nSF:convex/new name.ts\nDA:1,3\nend_of_record\n";
 
-type Setup = { base?: string; affected?: string | null; manifest?: unknown; selection?: unknown; runId?: string; sha?: string; githubSha?: string };
+// Three bytes that are not UTF-8 and decode to one U+FFFD, which is three bytes too.
+const BAD_UTF8 = Buffer.concat([Buffer.from("TN:"), Buffer.from([0xf0, 0x90, 0x80]), Buffer.from(`\n${BASE_LCOV.slice(4)}`)]);
+
+type Setup = { base?: string | Buffer; affected?: string | null; manifest?: unknown; selection?: unknown; runId?: string; sha?: string; githubSha?: string };
 
 /** The five arguments and the environment of one command line, with real files behind them. */
 function setup(over: Setup = {}) {
@@ -160,7 +165,7 @@ const run = (over: Setup = {}) => {
   return { ...made, status, lines };
 };
 
-const manifestFor = (over: Record<string, unknown>, base = BASE_LCOV) => ({
+const manifestFor = (over: Record<string, unknown>, base: string | Buffer = BASE_LCOV) => ({
   sha: baseSha,
   mode: "full",
   lcovBytes: Buffer.byteLength(base),
@@ -185,6 +190,7 @@ describe("runCli", () => {
       sfRecords: 4,
       daRecords: 4,
       lcovBytes: Buffer.byteLength(RESULT),
+      lcovSha256: createHash("sha256").update(RESULT).digest("hex"),
     });
   });
 
@@ -205,6 +211,9 @@ describe("runCli", () => {
 
   const refusals: [string, () => Setup, RegExp][] = [
     ["a changed file that lost its coverage", () => ({ affected: rec("convex/added.ts", 2) }), /convex\/mod\.ts/],
+    ["an affected report that covers a deleted file", () => ({ affected: AFFECTED_LCOV + rec("convex/gone.ts", 1) }), /deleted files: convex\/gone\.ts/],
+    ["an affected report that covers a file's old name", () => ({ affected: AFFECTED_LCOV + rec("convex/old name.ts", 1) }), /deleted files: convex\/old name\.ts/],
+    ["a digest of the decoded text instead of the bytes", () => ({ base: BAD_UTF8, manifest: manifestFor({}, BAD_UTF8.toString("utf8")) }), /'lcovBytes'|'lcovSha256'/],
     ["no affected lcov.info", () => ({ affected: null }), /lcov\.info/],
     ["an unreadable affected report", () => ({ affected: "junk\n" }), /outside a record/],
     ["no base manifest", () => ({ manifest: undefined }), /coverage-provenance/],

@@ -6,7 +6,8 @@
  *
  *   node scripts/ci/overlayAffectedCoverage.mjs <coverage-dir> <base-coverage-dir> <base-sha> <base-run-id> <selection-file>
  *
- * Any doubt exits 1 with nothing written.
+ * A refusal exits 1 with nothing written. A write that fails also exits 1, but can leave part of the files replaced:
+ * after exit 1 the caller must not use the directory.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -33,6 +34,8 @@ function parseRecord(lines, refuse) {
   const next = lines.findIndex((line, index) => at !== -1 && index > at && /^(TN|SF):/.test(line));
   if (next !== -1 || lines.at(-1) !== "end_of_record") refuse("has a record without end_of_record");
   if (at === -1) refuse("has a record without SF");
+  // Sonar's reader counts data before the SF line for the file of the previous record.
+  if (lines.slice(0, at).some((line) => !line.startsWith("TN:"))) refuse("has a record with data before its SF line");
   const source = lines[at].slice(3).replaceAll("\\", "/");
   const record = lines.with(at, `SF:${source}`).join("\n");
   return [source, `${record}\n`];
@@ -68,16 +71,21 @@ function parseRecords(text, label) {
 /**
  * Unchanged files keep their base record (a subset run covers them only partly); changed ones take the affected
  * run's record, or none. One record per file, sorted by path. A changed file that still exists and is covered only by
- * the base throws: leaving it out would hide that its coverage is gone.
+ * the base throws: leaving it out would hide that its coverage is gone. So does an affected record of a deleted file:
+ * that report is of another tree.
  * @param {{ base: string, affected: string, changes: { status: string, path: string }[] }} input
  */
 export function overlayLcov({ base, affected, changes }) {
   const records = parseRecords(base, "base");
   const fresh = parseRecords(affected, "affected");
-  const lost = changes.filter((change) => change.status !== "D" && records.has(change.path) && !fresh.has(change.path));
-  if (lost.length > 0) {
-    throw new Error(`the affected run has no coverage for changed files the base covers: ${lost.map((change) => change.path).join(", ")}`);
-  }
+  const refuseAny = (reason, found) => {
+    if (found.length > 0) throw new Error(`the affected run ${reason}: ${found.map((change) => change.path).join(", ")}`);
+  };
+  refuseAny("covers deleted files", changes.filter((change) => change.status === "D" && fresh.has(change.path)));
+  refuseAny(
+    "has no coverage for changed files the base covers",
+    changes.filter((change) => change.status !== "D" && records.has(change.path) && !fresh.has(change.path)),
+  );
   for (const { path: file } of changes) {
     records.delete(file);
     if (fresh.has(file)) records.set(file, fresh.get(file));
@@ -108,10 +116,11 @@ function assertFirstParent(repo, baseSha, mergeSha) {
 
 /** The base directory's lcov.info, only if its own manifest shows it is the whole-tree report of `baseSha`. */
 function readBaseReport(dir, baseSha) {
-  const lcov = readFileSync(path.join(dir, "lcov.info"), "utf8");
+  // The bytes, not the decoded text: decoding replaces invalid UTF-8, and the digest must be of the file.
+  const lcov = readFileSync(path.join(dir, "lcov.info"));
   const { mode } = readMatchingManifest({ dir, lcov, expected: { sha: baseSha }, label: "base" });
   if (!BASE_MODES.includes(mode)) throw new Error("base coverage manifest field 'mode' does not match");
-  return lcov;
+  return lcov.toString("utf8");
 }
 
 /** Everything is read, checked and computed before the first write. */
