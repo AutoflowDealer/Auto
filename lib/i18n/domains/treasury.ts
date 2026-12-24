@@ -4,8 +4,8 @@ const messages = defineBilingualMessages({
   BankStatementBalance: ["Balance on bank statement", "الرصيد حسب كشف الحساب"],
   BankStatementDate: ["Bank statement date", "تاريخ كشف الحساب"],
   BankStatementBalanceHelp: [
-    "The statement amount is saved for comparison. Post the opening entry in Accounting Setup, or record how the new account was funded.",
-    "يُحفظ مبلغ كشف الحساب للمقارنة. رحّل قيد الافتتاح من إعدادات المحاسبة، أو سجّل مصدر تمويل الحساب الجديد.",
+    "The statement amount is saved for comparison. Post the opening entry under Opening balances and accounts, or record how the new account was funded.",
+    "يُحفظ مبلغ كشف الحساب للمقارنة. رحّل قيد الافتتاح من صفحة أرصدة أول يوم والحسابات، أو سجّل مصدر تمويل الحساب الجديد.",
   ],
   BankStatementAmountInvalid: [
     "Enter a valid amount with the currency's decimal precision.",

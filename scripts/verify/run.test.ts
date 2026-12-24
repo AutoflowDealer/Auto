@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 import config from "../../playwright.verify.config";
 import { cellTitle } from "./results.mjs";
-import { mapDigestOf, runVerify } from "./run.mjs";
+import { BUDGET_MS, KILL_AFTER_MS, mapDigestOf, runVerify } from "./run.mjs";
 
 const root = mkdtempSync(path.join(tmpdir(), "verify-run-"));
 mkdirSync(path.join(root, "regression"));
@@ -37,12 +37,13 @@ const ci = {
   BROWSER_EGRESS_PROXY_SERVER: "http://127.0.0.1:3129",
 };
 const attested = (role: string) => ({ orgId: "org1", approver: { membershipId: `m-${role}`, roleId: `r-${role}`, roleName: role } });
-type Options = { env: Record<string, string>; stdio?: unknown };
+type Options = { env: Record<string, string>; stdio?: unknown; timeout?: number };
 
 /** Stands in for the seat script and Playwright: writes the report Playwright would. */
-function fakeRunner({ refuseRole = "", status = "expected", exit = 0 as number | null, attest = attested as (role: string) => unknown } = {}) {
+function fakeRunner({ refuseRole = "", status = "expected", exit = 0 as number | null, attest = attested as (role: string) => unknown, results = undefined as unknown } = {}) {
   const calls: string[] = [];
   const driven: Record<string, string>[] = [];
+  const limits: { stop: string | undefined; kill: number | undefined }[] = [];
   const exec = (_command: string, args: string[], options: Options) => {
     const role = String(args.at(-1));
     if (args.includes("--set-role")) {
@@ -56,12 +57,13 @@ function fakeRunner({ refuseRole = "", status = "expected", exit = 0 as number |
     const { VERIFY_ROLE, VERIFY_REPORT: report } = options.env;
     calls.push(`drive ${VERIFY_ROLE}`);
     driven.push(options.env);
+    limits.push({ stop: args.find((arg) => arg.startsWith("--global-timeout=")), kill: options.timeout });
     const result = { status: status === "expected" ? "passed" : "failed" };
-    const spec = { title: cellTitle(cell(VERIFY_ROLE)), file: "verify.spec.ts", tests: [{ projectName: "verify", status, results: [result] }] };
+    const spec = { title: cellTitle(cell(VERIFY_ROLE)), file: "verify.spec.ts", tests: [{ projectName: "verify", status, results: results ?? [result] }] };
     writeFileSync(report, JSON.stringify({ errors: [], suites: [{ specs: [spec] }] }));
     return { status: exit };
   };
-  return { calls, driven, exec };
+  return { calls, driven, limits, exec };
 }
 
 let runs = 0;
@@ -92,6 +94,74 @@ describe("running a plan", () => {
 
   test("a failed cell is a failure", () => {
     expect(run(ci, fakeRunner({ status: "unexpected" }))).toMatchObject({ verdict: "FAIL", exitCode: 1 });
+  });
+
+  test("says in the verdict which check failed", () => {
+    const results = [{ status: "failed", steps: [{ title: "the page opens" }, { title: "the screen is ready", error: { message: "x" } }] }];
+    expect(run(ci, fakeRunner({ status: "unexpected", results })).reasons).toEqual([
+      "deals-list /[orgId]/deals OWNER en desktop ready: failed (the screen is ready)",
+      "deals-list /[orgId]/deals SALES en desktop ready: failed (the screen is ready)",
+    ]);
+  });
+
+  test("stops at its time budget with a verdict that keeps what it saw", () => {
+    const out = path.join(root, "budget");
+    const runner = fakeRunner({ status: "unexpected" });
+    // Every role takes 50 s of the 60 s.
+    let clock = 0;
+    const exec = (command: string, args: string[], options: Options) => {
+      const ended = runner.exec(command, args, options);
+      if (args.includes("test")) clock += 50_000;
+      return ended;
+    };
+    const three = { ...plan, cells: [...plan.cells, cell("MANAGER")] };
+    const verdict = runVerify({ plan: three, out, root, env: ci, exec, budgetMs: 60_000, now: () => clock });
+    expect(runner.limits.map(({ stop }) => stop)).toEqual(["--global-timeout=60000", "--global-timeout=10000"]);
+    expect(runner.limits.every(({ stop, kill }) => (kill ?? 0) > Number(stop?.split("=")[1]))).toBe(true);
+    expect(runner.calls).not.toContain("set MANAGER");
+    expect(verdict).toMatchObject({ verdict: "FAIL", exitCode: 1, executed: 2 });
+    expect(verdict.reasons).toEqual([
+      expect.stringContaining("OWNER en desktop ready: failed"),
+      expect.stringContaining("SALES en desktop ready: failed"),
+      "deals-list /[orgId]/deals MANAGER en desktop ready: no result",
+      expect.stringMatching(/^the run reached its time budget of 1 minutes: /),
+    ]);
+  });
+
+  test("starts nothing after its time budget, and lets nothing run past one hard end", () => {
+    const runner = fakeRunner();
+    // Seating the first role takes until 1 s after the 60 s.
+    let clock = 0;
+    const ends: number[] = [];
+    const exec = (command: string, args: string[], options: Options) => {
+      ends.push(clock + (options.timeout ?? Infinity));
+      clock += args.includes("--set-role") ? 61_000 : 0;
+      return runner.exec(command, args, options);
+    };
+    const verdict = runVerify({ plan, out: path.join(root, "late-seat"), root, env: ci, exec, budgetMs: 60_000, now: () => clock });
+    expect(runner.calls).toEqual(["set OWNER"]);
+    expect(ends).toEqual([60_000 + KILL_AFTER_MS]);
+    expect(verdict).toMatchObject({ verdict: "CANNOT_RUN", executed: 0 });
+  });
+
+  test("gives a program that starts late no more time than one that starts early", () => {
+    const runner = fakeRunner();
+    let clock = 0;
+    const ends = new Set<number>();
+    const exec = (command: string, args: string[], options: Options) => {
+      ends.add(clock + (options.timeout ?? Infinity));
+      clock += 9_000;
+      return runner.exec(command, args, options);
+    };
+    runVerify({ plan, out: path.join(root, "one-end"), root, env: ci, exec, budgetMs: 60_000, now: () => clock });
+    expect(runner.calls).toHaveLength(6);
+    expect([...ends]).toEqual([60_000 + KILL_AFTER_MS]);
+  });
+
+  test("the budget ends before the workflow step does", () => {
+    const workflow = readFileSync(path.resolve(import.meta.dirname, "../../.github/workflows/browser-attack-swarm.yml"), "utf8");
+    const minutes = /name: Drive the planned screens[\s\S]*?timeout-minutes: (\d+)/.exec(workflow)?.[1];
+    expect(BUDGET_MS + KILL_AFTER_MS).toBeLessThan(Number(minutes) * 60_000);
   });
 
   test("is not a pass unless the tested commit is stated and is the planned one", () => {

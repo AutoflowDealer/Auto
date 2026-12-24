@@ -122,7 +122,8 @@ SCRUM-896, owner ruling c24372), so a hunt against a deployment that has not bee
 | SOURCED configured-financier application detail | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 
 Each row describes all four stated display cells for each of the six roles;
-`PILOT_ACCOUNTING_VIEWS` enumerates the 21 Accounting states, including Overview.
+`PILOT_ACCOUNTING_VIEWS` enumerates the 21 Accounting states: the front page, and each page
+inside Accounting with its tabs.
 The role fixture creates four synthetic draft/application rows through public
 APIs as OWNER, then the audited seat follows the real list links or checks denial.
 It does not complete those fixtures or claim their monetary correctness.

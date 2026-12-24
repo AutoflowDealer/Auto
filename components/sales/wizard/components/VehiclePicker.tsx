@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { SupplierSelect } from "@/components/suppliers/SupplierSelect";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { availabilityOf, type PickerAvailability } from "../hooks/usePickerAvailability";
+import { useReplyRef } from "../hooks/useReplyRef";
 
 export type SourceVehicleData = {
   make: string;
@@ -114,6 +115,7 @@ export default function VehiclePicker({
     initialSourceData ? { ...DEFAULT_SOURCE_DATA, ...initialSourceData } : DEFAULT_SOURCE_DATA
   );
   const containerRef = useRef<HTMLDivElement>(null);
+  const onReplyRef = useReplyRef(onChange);
   const { t, isRtl } = useLanguage();
   const { activeOrgId } = useOrg();
   const currency = useMoneyDisplay();
@@ -181,12 +183,10 @@ export default function VehiclePicker({
     setIsSourcing(true);
     try {
       const newId = await onSourceVehicle(sourceData);
-      onChange(newId, sourceData.sellingPrice);
+      onReplyRef.current?.(newId, sourceData.sellingPrice);
       setOpen(false);
       setShowSourceForm(false);
       setSourceData(DEFAULT_SOURCE_DATA);
-    } catch (err: any) {
-      throw err;
     } finally {
       setIsSourcing(false);
     }

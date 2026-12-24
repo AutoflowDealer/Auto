@@ -63,6 +63,24 @@ describe("the record of a browser run", () => {
   });
 });
 
+describe("why a cell failed", () => {
+  const why = (last: object) => {
+    const spec = { title: cellTitle(cell("desktop")), file: "verify.spec.ts", tests: [{ projectName: "verify", status: "unexpected", results: [last] }] };
+    return recordFrom({ cells, reports: [{ role: "SALES", report: { suites: [{ specs: [spec] }] }, status: 1 }], head: "h", mapDigest: "m" }).cells[0].why;
+  };
+  const failed = { message: "Received string: a name on the page" };
+
+  test("is the innermost named check that failed, never the text of its error", () => {
+    const steps = [{ title: "the page opens" }, { title: "the screen is ready", error: failed, steps: [{ title: "loading has ended", error: failed }] }];
+    expect(why({ status: "failed", steps })).toBe("loading has ended");
+  });
+
+  test("is stated when no named check failed", () => {
+    expect(why({ status: "timedOut", steps: [] })).toBe("the cell ran out of time");
+    expect(why({ status: "failed", error: failed })).toBe("outside the named checks");
+  });
+});
+
 describe("what counts as a pass", () => {
   const passing = () => report([{ viewport: "desktop", status: "expected" }]);
 

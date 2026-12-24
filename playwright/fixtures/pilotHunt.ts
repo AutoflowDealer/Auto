@@ -8,29 +8,29 @@ export const PILOT_HUNT_VIEWPORTS = [
 ] as const;
 export const PILOT_EXPLORER_ROUTES = ["deals", "sales", "accounting"] as const;
 
-/** Each chain identifies a mounted subview, not just its surrounding shell. */
+/** Each is an accounting page (`/accounting/<part>`, or the front page) and the tab inside it, not just the shell. */
 export const PILOT_ACCOUNTING_VIEWS = [
-  { section: "overview", tabs: [] },
-  { section: "receivables", tabs: ["claims"] },
-  { section: "receivables", tabs: ["collections", "receivables"] },
-  { section: "receivables", tabs: ["collections", "cheques"] },
-  { section: "receivables", tabs: ["collections", "paymentLinks"] },
-  { section: "receivables", tabs: ["collections", "cashDrawer"] },
-  { section: "receivables", tabs: ["collections", "payments"] },
-  { section: "receivables", tabs: ["collections", "reports"] },
-  { section: "receivables", tabs: ["collections", "approvals"] },
-  { section: "cash", tabs: [] },
-  { section: "journal", tabs: ["register"] },
-  { section: "journal", tabs: ["manual"] },
-  { section: "reconcile", tabs: [] },
-  { section: "statements", tabs: ["trialBalance"] },
-  { section: "statements", tabs: ["incomeStatement"] },
-  { section: "statements", tabs: ["balanceSheet"] },
-  { section: "statements", tabs: ["vatReturn"] },
-  { section: "assets", tabs: ["fixedAssets"] },
-  { section: "assets", tabs: ["prepaid"] },
-  { section: "assets", tabs: ["equity"] },
-  { section: "settings", tabs: [] },
+  { part: "", tabs: [] },
+  { part: "finance-dues", tabs: [] },
+  { part: "dues", tabs: ["receivables"] },
+  { part: "cheques", tabs: ["cheques"] },
+  { part: "dues", tabs: ["paymentLinks"] },
+  { part: "drawer", tabs: ["cashDrawer"] },
+  { part: "dues", tabs: ["payments"] },
+  { part: "dues", tabs: ["reports"] },
+  { part: "dues", tabs: ["approvals"] },
+  { part: "cash", tabs: [] },
+  { part: "journal", tabs: [] },
+  { part: "manual", tabs: [] },
+  { part: "close", tabs: [] },
+  { part: "statements", tabs: ["trialBalance"] },
+  { part: "statements", tabs: ["incomeStatement"] },
+  { part: "statements", tabs: ["balanceSheet"] },
+  { part: "statements", tabs: ["vatReturn"] },
+  { part: "assets", tabs: [] },
+  { part: "prepaid", tabs: [] },
+  { part: "partners", tabs: [] },
+  { part: "setup", tabs: [] },
 ] as const;
 
 export function pilotExplorerStarts() {
@@ -69,15 +69,10 @@ export async function withLocalePage<T>(
 }
 
 /**
- * The Accounting traversal's section panel, as an XPath (no `xpath=` prefix) so a
- * unit test can evaluate the same expression against the rendered shell.
- *
- * Radix Tabs 1.1.x renders every TabsContent element and marks the inactive ones
- * `hidden` / `data-state="inactive"` (Presence force-mounts function children), so
- * the section's panel is the ACTIVE tabpanel that is not nested in another one.
+ * What an accounting page paints and no other does, as a CSS selector so that a unit test can look for it in the
+ * rendered page too (components/accounting/accountingRoutes.test.tsx).
  */
-export const PILOT_ACCOUNTING_SECTION_PANEL_XPATH =
-  '//main//*[@role="tabpanel"][@data-state="active"][not(ancestor::*[@role="tabpanel"])]';
+export const PILOT_ACCOUNTING_PAGE = (part: string) => (part ? `[data-accounting-page="${part}"]` : "#accounting-status");
 
 /** Tag that routes the G8 role-audit journeys to their own Playwright project. */
 export const PILOT_G8_ROLE_TAG = "@pilot-g8";

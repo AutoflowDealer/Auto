@@ -74,7 +74,7 @@ test("a transfer is recorded on the dashboard, and a retry after a lost response
   expect(mocks.accountsAsked[0]).toEqual(["bankAccounts:list", { orgId }]);
   expect(form.queryAllByRole("option", { name: /Closed Bank/ })).toEqual([]);
   expect(form.getByRole("link", { name: "ShowViewTransfers" }).getAttribute("href"))
-    .toBe("/dealer/accounting?section=cash#bank-transfers");
+    .toBe("/dealer/accounting/cash#bank-transfers");
 
   // Chosen the wrong way round, then swapped.
   fireEvent.change(form.getByLabelText("BankTransferFrom"), { target: { value: localBank } });
@@ -327,7 +327,7 @@ test("the way to all transfers is closed while one is being sent", async () => {
   expect(history().getAttribute("href")).toBeNull();
   expect(history().getAttribute("aria-disabled")).toBe("true");
   lose();
-  await waitFor(() => expect(history().getAttribute("href")).toBe("/dealer/accounting?section=cash#bank-transfers"));
+  await waitFor(() => expect(history().getAttribute("href")).toBe("/dealer/accounting/cash#bank-transfers"));
   expect(history().getAttribute("aria-disabled")).toBeNull();
 });
 

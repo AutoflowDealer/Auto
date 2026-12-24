@@ -1,4 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
+import type { AccountingPart } from "@/components/accounting/accountingParts";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 
@@ -29,10 +30,10 @@ export function decidesKind(can: Can, kind: Kind): boolean {
 }
 
 /** These are decided on a page of their own; this one only says that they wait, and leads there. */
-type Elsewhere = Readonly<{ path: string; page: "accounting" | "payroll"; opens: keyof Can }>;
+type Elsewhere = Readonly<{ path: `accounting/${AccountingPart}` | "payroll"; page: "accounting" | "payroll"; opens: keyof Can }>;
 const ELSEWHERE: Partial<Record<Kind, Elsewhere>> = {
-  CASH_DRAWER: { path: "accounting?section=receivables", page: "accounting", opens: "money" },
-  MANUAL_JOURNAL: { path: "accounting?section=journal", page: "accounting", opens: "money" },
+  CASH_DRAWER: { path: "accounting/drawer", page: "accounting", opens: "money" },
+  MANUAL_JOURNAL: { path: "accounting/manual", page: "accounting", opens: "money" },
   PAYROLL: { path: "payroll", page: "payroll", opens: "payroll" },
 };
 export const elsewhereOf = (kind: Kind): Elsewhere | undefined => ELSEWHERE[kind];
