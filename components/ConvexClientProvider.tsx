@@ -1,36 +1,29 @@
 "use client";
 
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { useAuth } from "@clerk/nextjs";
 import { forgetUnsent } from "@/components/messages/unsentMessages";
 
 const connect = () => new ConvexReactClient(process.env.NEXT_PUBLIC_CONVEX_URL!);
-/** The connection in use, the one it replaced, and how many there have been. */
-type Connection = Readonly<{ client: ConvexReactClient; retired: ConvexReactClient | null; count: number }>;
-const first: Connection = { client: connect(), retired: null, count: 0 };
+
+/** The connection in use and whose it is, the one it replaced, and how many there have been. */
+type Connection = Readonly<{
+  client: ConvexReactClient;
+  person: string | null;
+  retired: ConvexReactClient | null;
+  count: number;
+}>;
+const first: Connection = { client: connect(), person: null, retired: null, count: 0 };
 
 /**
- * When a person signs out, or another takes their place, nothing they wrote stays behind. Here and not in
- * the dashboard, which may be gone from the page before the change is known.
- *
- * A client keeps a write it could not send and sends it as whoever is signed in by then, whatever happens
- * to the sign-in in between. So a client with such a write is not handed on: the next person gets a new one.
+ * A client keeps a write it could not send and sends it as whoever is signed in by then. So a client with
+ * such a write is not handed on: when its person signs out or is replaced, the page gets a new one.
  */
-function ForgetTheLastPerson({ now: { client, count }, replace }: Readonly<{ now: Connection; replace: (next: Connection) => void }>) {
-  const { isLoaded, userId } = useAuth();
-  const last = useRef<string | null>(null);
-  useEffect(() => {
-    if (!isLoaded) return;
-    const person = userId ?? null;
-    if (last.current !== null && last.current !== person) {
-      forgetUnsent();
-      if (client.connectionState().inflightMutations > 0) replace({ client: connect(), retired: client, count: count + 1 });
-    }
-    last.current = person;
-  }, [isLoaded, userId, client, count, replace]);
-  return null;
+function connectionFor(now: Connection, person: string | null): Connection {
+  const waiting = now.person !== null && now.client.connectionState().inflightMutations > 0;
+  return waiting ? { client: connect(), person, retired: now.client, count: now.count + 1 } : { ...now, person };
 }
 
 export default function ConvexClientProvider({
@@ -38,18 +31,25 @@ export default function ConvexClientProvider({
 }: {
   children: ReactNode;
 }) {
+  const { isLoaded, userId } = useAuth();
   const [connection, setConnection] = useState(first);
+  // While rendering and not in an effect: the provider below must never hold the new person's sign-in
+  // together with the old client.
+  const person = isLoaded ? (userId ?? null) : connection.person;
+  if (person !== connection.person) setConnection(connectionFor(connection, person));
   const { client, retired, count } = connection;
+
+  // What one person wrote and did not send is not there for the next.
+  useEffect(() => forgetUnsent, [connection.person]);
 
   // Closed only once nothing on the page uses it: a closed client throws at whoever still asks it.
   useEffect(() => {
     if (retired) void retired.close();
   }, [retired]);
 
-  // The key builds the page again on the new connection, so nothing in it still holds the old one.
+  // The key builds the page again on the new client, so nothing in it still holds the old one.
   return (
     <ConvexProviderWithClerk key={count} client={client} useAuth={useAuth}>
-      <ForgetTheLastPerson now={connection} replace={setConnection} />
       {children}
     </ConvexProviderWithClerk>
   );

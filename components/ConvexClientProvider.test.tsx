@@ -8,6 +8,8 @@ type Client = { closed: boolean; waiting: number };
 const state = vi.hoisted(() => ({
   auth: { isLoaded: true, userId: "first" as string | null },
   inUse: null as unknown,
+  /** Every client the sign-in was given to, with the person signed in at that moment. */
+  given: [] as Array<[unknown, string | null]>,
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => state.auth }));
 vi.mock("convex/react", () => ({
@@ -26,6 +28,7 @@ vi.mock("convex/react", () => ({
 vi.mock("convex/react-clerk", () => ({
   ConvexProviderWithClerk: ({ client, children }: { client: unknown; children: ReactNode }) => {
     state.inUse = client;
+    state.given.push([client, state.auth.userId]);
     return <>{children}</>;
   },
 }));
@@ -50,6 +53,7 @@ function open() {
 
 beforeEach(() => {
   state.auth = { isLoaded: true, userId: "first" };
+  state.given = [];
 });
 afterEach(cleanup);
 
@@ -64,6 +68,7 @@ test.each([
   become(next);
   expect(unsentOf(SHELF)).toEqual({});
   expect(old.closed).toBe(true);
+  expect(state.given).not.toContainEqual([old, next]);
   expect(inUse()).not.toBe(old);
   expect(inUse()).toMatchObject({ closed: false, waiting: 0 });
 });
