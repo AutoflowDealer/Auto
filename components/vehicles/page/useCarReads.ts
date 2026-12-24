@@ -57,24 +57,28 @@ export function useCarRead(orgId: OrgId, linkValue: string): Read<CarRow> | { st
 }
 
 type PartName = "relations" | "holds" | "deposits" | "prices";
+/** A part of the car. One that this person may not see is never asked for. */
+export type PartRead<T> = Read<T> | Readonly<{ state: "refused" }>;
 export type CarParts = Readonly<{
-  relations: Read<CarRelations>;
-  holds: Read<CarHolds>;
-  deposits: Read<CarDeposits>;
-  prices: Read<CarPrices>;
+  relations: PartRead<CarRelations>;
+  holds: PartRead<CarHolds>;
+  deposits: PartRead<CarDeposits>;
+  prices: PartRead<CarPrices>;
 }>;
+/** Which parts any row of the page may use. The deposits show to everyone who may open the car. */
+export type PartAccess = Readonly<{ relations: boolean; holds: boolean; prices: boolean }>;
 
 /** What belongs to the car. One that fails says so in its own place, and the rest of the page stands. */
-export function useCarParts(orgId: OrgId, vehicleId: Id<"vehicles">): CarParts {
+export function useCarParts(orgId: OrgId, vehicleId: Id<"vehicles">, may: PartAccess): CarParts {
   const [letGo, setLetGo] = useLetGo<PartName>();
   const queries = useMemo(
     (): RequestForQueries => ({
-      ...(letGo !== "relations" ? { relations: { query: api.vehicles.getRelations, args: { orgId, vehicleId } } } : {}),
-      ...(letGo !== "holds" ? { holds: { query: api.vehicles.getReservationHistory, args: { orgId, vehicleId } } } : {}),
+      ...(may.relations && letGo !== "relations" ? { relations: { query: api.vehicles.getRelations, args: { orgId, vehicleId } } } : {}),
+      ...(may.holds && letGo !== "holds" ? { holds: { query: api.vehicles.getReservationHistory, args: { orgId, vehicleId } } } : {}),
       ...(letGo !== "deposits" ? { deposits: { query: api.deposits.listByVehicle, args: { orgId, vehicleId } } } : {}),
-      ...(letGo !== "prices" ? { prices: { query: api.vehicles.getPricingHistory, args: { orgId, vehicleId } } } : {}),
+      ...(may.prices && letGo !== "prices" ? { prices: { query: api.vehicles.getPricingHistory, args: { orgId, vehicleId } } } : {}),
     }),
-    [orgId, vehicleId, letGo],
+    [orgId, vehicleId, may.relations, may.holds, may.prices, letGo],
   );
   const answers = useQueries(queries);
   const relations: CarRelations | Error | undefined = answers.relations;
@@ -91,9 +95,9 @@ export function useCarParts(orgId: OrgId, vehicleId: Id<"vehicles">): CarParts {
     [setLetGo],
   );
   return {
-    relations: readOf("relations", relations),
-    holds: readOf("holds", holds),
+    relations: may.relations ? readOf("relations", relations) : { state: "refused" },
+    holds: may.holds ? readOf("holds", holds) : { state: "refused" },
     deposits: readOf("deposits", deposits),
-    prices: readOf("prices", prices),
+    prices: may.prices ? readOf("prices", prices) : { state: "refused" },
   };
 }

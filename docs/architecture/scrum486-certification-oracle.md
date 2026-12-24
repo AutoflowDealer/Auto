@@ -2170,7 +2170,7 @@ This is harness evidence, not real-backend, OCC, production or pilot certificati
 | Target boundary | Without view:vehicles, the server returns a plain label and null href. Foreign/deleted source has no label. The UI follows href alone with no per-row permission lookup; its statement gate remains | Backend missing-target case and EN/AR component permission cases; `source href alone controls links without a client permission lookup` |
 | Tenancy | Supplier from org B supplied to org A refuses; querying org B without membership refuses; finance permission absent refuses | Backend public-reader refusal case |
 | Safe error | Stored NaN retains the money reader's existing refusal in both views. Only unexpected navigation enrichment errors become SUPPLIER_NAVIGATION_UNAVAILABLE. UI errors remain localized, without raw technical text | Backend `invalid stored money keeps the money reader error contract` and component error cases |
-| Direct vehicle opening | Missing id or vehicle permission produces no direct record query. A supplier id outside loaded inventory opens the car's own page using vehicleLinks.getSupplierTarget, without inventory-list queries | `components/suppliers/management/SupplierVehicleTarget.test.tsx` |
+| Direct vehicle opening | Missing id or vehicle permission produces no direct record query. A supplier id outside loaded inventory opens the car's own page using vehicleLinks.getSupplierTarget, and the way there through the old list address starts no inventory-list query. The page's link back opens the list, which reads the inventory then | `components/suppliers/management/SupplierVehicleTarget.test.tsx` |
 
 ### SCRUM869-navigation-bounds
 

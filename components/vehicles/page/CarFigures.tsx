@@ -6,10 +6,7 @@ import { isOver } from "@/components/vehicles/list/lotView";
 import { hasOpeningCost } from "@/components/vehicles/OpeningCostBadge";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import type { CarPageProps } from "./carPage";
-
-/** The server sends at most this many leads of a car, so a full answer may be hiding more. */
-export const LEADS_SENT = 50;
+import { isCut, ready, type CarPageProps } from "./carPage";
 
 function Figure({ name, value, note }: Readonly<{ name: string; value: ReactNode; note?: Line | null }>) {
   return (
@@ -29,7 +26,7 @@ export function CarFigures({ access, said, car, fact, parts }: CarPageProps) {
   const cost = sourced ? car.sourceCost : car.purchasePrice;
   const age = ageLine(said, car, fact);
   const { relations } = parts;
-  const leads = relations.state === "ready" ? (relations.data.leads ?? []).length : 0;
+  const leads = ready(relations)?.leads ?? [];
   return (
     <section aria-label={t("CarFigures")}>
       <dl className="grid grid-cols-1 gap-x-7 gap-y-5 @min-[340px]:grid-cols-2 @min-[760px]:auto-cols-fr @min-[760px]:grid-flow-col @min-[760px]:grid-cols-none">
@@ -52,10 +49,10 @@ export function CarFigures({ access, said, car, fact, parts }: CarPageProps) {
                 <Waiting />
               ) : relations.state === "failed" ? (
                 t("CarUnsure")
-              ) : leads >= LEADS_SENT ? (
-                interpolate(t("CarPeopleOver"), { n: leads })
+              ) : isCut("leads", leads) ? (
+                interpolate(t("CarPeopleOver"), { n: leads.length })
               ) : (
-                counted(said, "CarPeople", leads)
+                counted(said, "CarPeople", leads.length)
               )
             }
           />

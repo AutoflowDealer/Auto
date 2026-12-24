@@ -312,6 +312,19 @@ test("requests come first, and a new car needs its owner named before it is appr
   await waitFor(() => expect(state.sent[1]).toEqual({ name: "vehicleRequests:resolve", args: { orgId: "org1", requestId: "r1", status: "APPROVED" } }));
 });
 
+test("the way here from the page of one car opens the requests at once, only for someone who may answer them", () => {
+  state.answers["vehicleRequests:listPending"] = [
+    { _id: "r1", _creationTime: NOW - DAY, requestedStatus: "IN_REPAIR", user: { name: "Lina" }, vehicle: { make: "Make", model: "Old", year: 2020, currentStatus: "AVAILABLE" } },
+  ];
+  params = new URLSearchParams("approvals=true");
+  const view = render(<VehiclesPage />);
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /^Approve: .*Old/ })).toBeTruthy();
+  view.unmount();
+  state.permissions = ["view:vehicles", "edit:vehicles:request"];
+  render(<VehiclesPage />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("requests that could not be read are not called none", () => {
   state.answers["vehicleEdits:listPending"] = new Error("down");
   render(<VehiclesPage />);

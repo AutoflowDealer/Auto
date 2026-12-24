@@ -1,11 +1,13 @@
 import { Fragment, type ReactNode } from "react";
 
 /** One kind of record inside an opened row: its name, what can be added to it, and what is in it. */
-export function Records({ title, action, empty, children }: Readonly<{
+export function Records({ title, action, empty, note, children }: Readonly<{
   title: string;
   action?: ReactNode;
   /** Said when the server answered that there are none. */
   empty?: string;
+  /** Said when some of them may be missing. Then nothing says that there are none. */
+  note?: string | false;
   children?: ReactNode;
 }>) {
   return (
@@ -14,7 +16,8 @@ export function Records({ title, action, empty, children }: Readonly<{
         <h3 className="font-extrabold">{title}</h3>
         {action}
       </div>
-      {empty ? <p className="text-muted-foreground">{empty}</p> : children}
+      {empty && !note ? <p className="text-muted-foreground">{empty}</p> : children}
+      {note && <p className="border-t py-3 text-muted-foreground">{note}</p>}
     </section>
   );
 }

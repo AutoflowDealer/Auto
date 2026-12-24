@@ -1,15 +1,23 @@
 import { dayAndMonth } from "@/components/dashboard/showroom/wording";
 import type { Fact } from "@/components/vehicles/list/lotView";
 import { isolated } from "@/components/vehicles/list/lotWords";
-import type { LotAccess, LotSaid, Read } from "@/components/vehicles/list/useLotReads";
+import type { LotAccess, LotSaid } from "@/components/vehicles/list/useLotReads";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS as P } from "@/lib/permissions";
-import type { CarHolds, CarParts, CarRelations, CarRow } from "./useCarReads";
+import type { CarHolds, CarParts, CarRelations, CarRow, PartRead } from "./useCarReads";
 
 /** What this person may see and do here. Each is checked again by the server. */
 export function carAccess(has: (permission: string) => boolean) {
   const cost = has(P.VIEW_COST_PRICE);
+  const info = has(P.VIEW_VEHICLE_INFO);
+  /** Who asked about the car, drove it, held it or bought it. */
+  const activity = info || has(P.VIEW_VEHICLE_LEADS) || has(P.VIEW_VEHICLE_TEST_DRIVES);
+  const work = has(P.VIEW_VEHICLE_TASKS) || has(P.VIEW_VEHICLE_WORK_ORDERS);
+  const expenses = has(P.VIEW_VEHICLE_EXPENSES);
   return {
+    holds: activity,
+    relations: activity || work || expenses,
+    prices: info || expenses || has(P.VIEW_VEHICLE_VALUATIONS),
     create: has(P.CREATE_VEHICLES),
     askCreate: has(P.CREATE_VEHICLES_REQUEST),
     edit: has(P.EDIT_VEHICLES),
@@ -22,12 +30,12 @@ export function carAccess(has: (permission: string) => boolean) {
     sell: has(P.VIEW_SALES) && (has(P.CREATE_SALES) || has(P.CREATE_SALES_REQUEST)),
     recordDeposit: has(P.CONFIRM_FINANCE_DISBURSEMENT),
     releaseDeposit: has(P.APPROVE_REQUESTS),
-    info: has(P.VIEW_VEHICLE_INFO),
+    info,
     leads: has(P.VIEW_VEHICLE_LEADS),
     drives: has(P.VIEW_VEHICLE_TEST_DRIVES),
     tasks: has(P.VIEW_VEHICLE_TASKS),
     orders: has(P.VIEW_VEHICLE_WORK_ORDERS),
-    expenses: has(P.VIEW_VEHICLE_EXPENSES),
+    expenses,
     valuations: has(P.VIEW_VEHICLE_VALUATIONS),
   } satisfies LotAccess & Record<string, boolean>;
 }
@@ -53,11 +61,19 @@ export type CarPageProps = Readonly<{
   open: (dialog: CarDialog) => void;
 }>;
 
-export const ready = <T>(read: Read<T>): T | null => (read.state === "ready" ? read.data : null);
+export const ready = <T>(read: PartRead<T>): T | null => (read.state === "ready" ? read.data : null);
 export const live = <T extends { isDeleted?: boolean }>(rows: readonly T[] | undefined): T[] => (rows ?? []).filter((row) => !row.isDeleted);
 
-/** The sale this car is in, or was sold with: the newest that was not cancelled. */
-export const saleOf = (relations: CarRelations | null) => relations?.sales?.find((sale) => sale.status !== "CANCELLED") ?? null;
+/** The most rows the server sends of each kind. A list this long may be missing some, so nothing is counted from it. */
+export const MOST = { sales: 20, leads: 50, expenses: 200, tasks: 200, holds: 100, prices: 100, deposits: 50 } as const;
+export const isCut = (kind: keyof typeof MOST, rows: readonly unknown[] | null | undefined) => (rows?.length ?? 0) >= MOST[kind];
+
+/** The server sets these two itself, with a sale or a hold. Nobody can choose them or move a car out of them by hand. */
+export const COMMITTED: ReadonlySet<string> = new Set(["RESERVED", "SOLD"]);
+
+/** The sale the car was sold with, or null when it is not among those that were read. */
+export const saleOf = (relations: CarRelations | null, car: CarRow) =>
+  (car.soldBySaleId && relations?.sales?.find((sale) => sale._id === car.soldBySaleId)) || null;
 export const holdOf = (holds: CarHolds | null) => holds?.find((hold) => hold.status === "ACTIVE") ?? null;
 export const isOpenOrder = (order: WorkOrder) => order.status !== "COMPLETED";
 

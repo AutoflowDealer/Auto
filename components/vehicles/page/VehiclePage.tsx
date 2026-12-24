@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ClosedRows } from "@/components/page-kit/ClosedRow";
@@ -11,7 +11,6 @@ import { carText } from "@/components/vehicles/list/lotWords";
 import { useLotFacts, useNow, useReadTurn, type LotSaid } from "@/components/vehicles/list/useLotReads";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { cn } from "@/lib/utils";
 import { AskedRow } from "./AskedRow";
@@ -19,13 +18,14 @@ import { CarBones } from "./CarBones";
 import { CarFigures } from "./CarFigures";
 import { CarNow } from "./CarNow";
 import { CarPageDialogs, type OpenedDialog } from "./CarPageDialogs";
-import { carAccess, type CarAccess, type CarDialog, type CarPageProps } from "./carPage";
+import { carAccess, COMMITTED, type CarAccess, type CarDialog, type CarPageProps } from "./carPage";
 import { CostsRow } from "./CostsRow";
 import { DetailsRow, HistoryRow, MarketingRow, ValuationsRow } from "./DetailRows";
 import { HoldRow } from "./HoldRow";
 import type { CostsDraft } from "./LandedCosts";
 import { RepairsRow } from "./RepairsRow";
 import { useCarParts, useCarRead, type CarRow } from "./useCarReads";
+import { useCarSettings } from "./useCarSettings";
 
 type Shared = Readonly<{ orgId: Id<"organizations">; access: CarAccess; said: LotSaid }>;
 
@@ -71,17 +71,15 @@ function Failure({ orgId, onRetry }: Readonly<{ orgId: string; onRetry: () => vo
   );
 }
 
-/** Changing the car itself. Someone who may not change it asks for the change. */
-function CarActions({ access, said, open }: Pick<CarPageProps, "access" | "said" | "open">) {
+/** Changing the car itself. Someone who may not change it asks for the change. The server moves no sold or held car. */
+function CarActions({ access, said, car, open }: Pick<CarPageProps, "access" | "said" | "car" | "open">) {
   const { t } = said;
+  const free = !COMMITTED.has(car.status);
+  const mayChange = access.edit || access.askEdit;
   const changes: readonly (readonly [CarDialog, string])[] = [
-    ...(access.edit || access.askEdit
-      ? ([
-          [{ kind: "edit" }, access.edit ? "LotEdit" : "LotAskEditAction"],
-          [{ kind: "status" }, access.edit ? "LotStatusAction" : "LotAskStatusAction"],
-        ] as const)
-      : []),
-    ...(access.remove ? ([[{ kind: "archive" }, "LotArchive"]] as const) : []),
+    ...(mayChange ? ([[{ kind: "edit" }, access.edit ? "LotEdit" : "LotAskEditAction"]] as const) : []),
+    ...(mayChange && free ? ([[{ kind: "status" }, access.edit ? "LotStatusAction" : "LotAskStatusAction"]] as const) : []),
+    ...(access.remove && free ? ([[{ kind: "archive" }, "LotArchive"]] as const) : []),
   ];
   if (changes.length === 0) return null;
   return (
@@ -127,14 +125,16 @@ function Car({ costs, setCosts, ...props }: CarPageProps & Drafts) {
 }
 
 /** A car that was found. Its dialogs and typed costs are kept here, so another try at a failed read does not empty them. */
-function FoundCar({ failed, archived, ...shared }: Shared & Readonly<{
+function FoundCar({ fresh, failed, archived, ...shared }: Shared & Readonly<{
   car: CarRow;
+  /** Whether `car` is what the server answers now. */
+  fresh: boolean;
   /** Set when the car was read before and the latest read failed. */
   failed: (() => void) | null;
   archived: (state: "going" | "gone" | "stayed") => void;
 }>) {
-  const { orgId, said, car } = shared;
-  const parts = useCarParts(orgId, car._id);
+  const { orgId, access, said, car } = shared;
+  const parts = useCarParts(orgId, car._id, access);
   const cars = useMemo(() => [car], [car]);
   const { factOf, waitingUnsure } = useLotFacts(orgId, cars, useReadTurn(said));
   const [opened, setOpened] = useState<OpenedDialog>(null);
@@ -154,7 +154,7 @@ function FoundCar({ failed, archived, ...shared }: Shared & Readonly<{
           setCosts={setCosts}
         />
       )}
-      <CarPageDialogs {...shared} parts={parts} opened={opened} setOpened={setOpened} archived={archived} />
+      <CarPageDialogs {...shared} fresh={fresh} parts={parts} opened={opened} setOpened={setOpened} archived={archived} />
     </>
   );
 }
@@ -165,6 +165,13 @@ function CarOfLink({ linkValue, ...shared }: Shared & Readonly<{ linkValue: stri
   const read = useCarRead(orgId, linkValue);
   const [held, setHeld] = useState<CarRow | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   // Set while rendering, as React documents for what follows from an earlier render.
   if (read.state === "ready" && read.data !== held) setHeld(read.data);
   if (read.state === "gone" && held !== null) setHeld(null);
@@ -176,8 +183,11 @@ function CarOfLink({ linkValue, ...shared }: Shared & Readonly<{ linkValue: stri
     <FoundCar
       {...shared}
       car={car}
+      fresh={read.state === "ready"}
       failed={read.state === "failed" ? read.retry : null}
       archived={(state) => {
+        // The answer may come once another page is open, and nobody asked to leave that one.
+        if (!here.current) return;
         setLeaving(state !== "stayed");
         if (state === "gone") router.push(`/${orgId}/vehicles`);
       }}
@@ -190,9 +200,7 @@ export function VehiclePage({ linkValue }: Readonly<{ linkValue: string }>) {
   const { activeOrgId } = useOrg();
   const { membership, hasPermission } = usePermissions();
   const { t, locale } = useLanguage();
-  // Null for someone who may not see the settings: the server's own defaults then apply. Undefined is not an answer
-  // yet, and an amount in a guessed currency would be wrong.
-  const settings = useOrgSettings();
+  const settings = useCarSettings();
   const now = useNow();
   if (!activeOrgId || !membership || settings === undefined) return <CarBones />;
   return (
@@ -201,7 +209,8 @@ export function VehiclePage({ linkValue }: Readonly<{ linkValue: string }>) {
       orgId={activeOrgId}
       linkValue={linkValue}
       access={carAccess((permission) => hasPermission(permission))}
-      said={{ t, locale, now, timeZone: resolveOrgTimeZone(settings?.timezone), currency: settings?.currency || "JOD" }}
+      // Without the settings the currency is not known, and an amount is then shown without one.
+      said={{ t, locale, now, timeZone: resolveOrgTimeZone(settings?.timezone), currency: settings ? settings.currency || "JOD" : "" }}
     />
   );
 }

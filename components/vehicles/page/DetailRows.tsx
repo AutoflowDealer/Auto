@@ -9,7 +9,7 @@ import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
-import { choiceText, dateText, ready, type CarPageProps } from "./carPage";
+import { choiceText, dateText, isCut, ready, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
 
 export function DetailsRow({ access, said, car, open }: CarPageProps) {
@@ -81,7 +81,7 @@ export function HistoryRow({ said, parts, open }: CarPageProps) {
     <ClosedRow title={t("CarRowHistory")} summary={last && dateText(said, last.changedAt)}>
       <Part read={parts.prices}>
         {(prices) => (
-          <Records title={t("CarPriceMoves")} empty={prices.length === 0 ? t("CarNoPriceMoves") : undefined}>
+          <Records title={t("CarPriceMoves")} empty={prices.length === 0 ? t("CarNoPriceMoves") : undefined} note={isCut("prices", prices) && t("CarNewestShown")}>
             <RecordList>
               {prices.map((move) => (
                 <Record

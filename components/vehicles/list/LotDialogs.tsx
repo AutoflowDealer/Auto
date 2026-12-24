@@ -21,19 +21,26 @@ type StatusProps = Readonly<{
   /** Some were changed and these were not: only they stay chosen. */
   onSomeFailed: (failed: readonly LotCar[]) => void;
   onClose: () => void;
+  /** Where the typing is kept when it must outlive the window. */
+  kept?: readonly [StatusTyped, (typed: StatusTyped) => void];
+  offered?: readonly StatusChoice[];
 }>;
+export type StatusTyped = Readonly<{ status: StatusChoice | ""; why: string }>;
+export const NO_STATUS: StatusTyped = { status: "", why: "" };
 
 /** A new status for one car or several. Someone who may not change it asks the manager, and may say why. */
-export function StatusDialog({ cars, page, changes, onSomeFailed, onClose }: StatusProps) {
+export function StatusDialog({ cars, page, changes, onSomeFailed, onClose, kept, offered = STATUS_CHOICES }: StatusProps) {
   const { access, said } = page;
   const { t } = said;
-  const [status, setStatus] = useState<StatusChoice | "">("");
-  const [why, setWhy] = useState("");
+  const own = useState(NO_STATUS);
+  const [typed, setTyped] = kept ?? own;
+  const { why } = typed;
   const [tried, setTried] = useState(false);
   const asks = !access.edit;
   const several = cars.length > 1;
   // Only a manager may put a car back on order.
-  const choices = STATUS_CHOICES.filter((one) => (access.edit || one !== "SOURCING") && (several || one !== cars[0]?.status));
+  const choices = offered.filter((one) => (access.edit || one !== "SOURCING") && (several || one !== cars[0]?.status));
+  const status = choices.find((one) => one === typed.status) ?? "";
 
   async function submit(): Promise<boolean> {
     setTried(true);
@@ -63,12 +70,12 @@ export function StatusDialog({ cars, page, changes, onSomeFailed, onClose }: Sta
       <SelectField
         label={t("LotNewStatus")}
         value={status}
-        onChange={(value) => setStatus(value as StatusChoice | "")}
+        onChange={(value) => setTyped({ why, status: value as StatusChoice | "" })}
         options={[["", t("SelectStatus")], ...choices.map((one) => [one, stateWord(said, one)] as const)]}
         error={tried && !status ? t("SelectStatus") : undefined}
         wide
       />
-      {asks && <NoteField label={t("LotWhy")} value={why} onChange={setWhy} optional />}
+      {asks && <NoteField label={t("LotWhy")} value={why} onChange={(value) => setTyped({ status, why: value })} optional />}
     </WorkDialog>
   );
 }

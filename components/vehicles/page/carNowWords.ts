@@ -3,7 +3,7 @@ import { daysHere } from "@/components/vehicles/list/lotView";
 import { isolated, waitingLines, type Line } from "@/components/vehicles/list/lotWords";
 import { LONG_DAYS } from "@/components/vehicles/list/useLotQueue";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { customerText, dateText, dealLink, holdOf, isOpenOrder, live, ready, saleOf, type CarPageProps } from "./carPage";
+import { customerText, dateText, dealLink, holdOf, isCut, isOpenOrder, live, ready, saleOf, type CarPageProps } from "./carPage";
 
 /** The one thing to do next. The component turns each into a link or a button. */
 export type NowStep =
@@ -34,11 +34,16 @@ function sold(props: Props): Now {
   const { orgId, access, said, car, parts } = props;
   const { t } = said;
   const { relations } = parts;
-  const sale = saleOf(ready(relations));
+  const sale = saleOf(ready(relations), car);
   const another: NowStep[] = access.create ? [{ kind: "link", words: "SourceAnotherLikeThis", href: `/${orgId}/sales?sourceLikeVehicleId=${car._id}` }] : [];
   if (!sale) {
-    const line = relations.state === "loading" ? { text: t("CarChecking") } : relations.state === "failed" ? { text: t("CarDealUnsure"), unsure: true } : { text: t("CarSoldNoDeal") };
-    return { sentence: t("CarNowSold"), lines: [line], steps: another };
+    const lines: Record<typeof relations.state, Line[]> = {
+      refused: [],
+      loading: [{ text: t("CarChecking") }],
+      failed: [{ text: t("CarDealUnsure"), unsure: true }],
+      ready: [{ text: t("CarSoldNoDeal"), unsure: true }],
+    };
+    return { sentence: t("CarNowSold"), lines: lines[relations.state], steps: another };
   }
   const named = access.customers && sale.customerName && sale.customerName !== "Unknown";
   const finished = sale.status === "COMPLETED";
@@ -58,41 +63,36 @@ function sold(props: Props): Now {
 }
 
 function held(props: Props): Now {
-  const { orgId, access, said, parts } = props;
+  const { access, said, parts } = props;
   const { t, now } = said;
-  const hold = holdOf(ready(parts.holds));
-  const sale = saleOf(ready(parts.relations));
+  // Only the hold says who the car is held for. A sale of this car may be another customer's.
+  const holds = ready(parts.holds);
+  const hold = holdOf(holds);
   const asks = waiting(props);
-  const deal: NowStep[] = sale && access.sales ? [{ kind: "link", words: "CarOpenDeal", href: dealLink(orgId, sale._id) }] : [];
   const see: NowStep[] = [{ kind: "hold", words: "CarSeeHold" }];
 
   // A deposit holds the car for as long as it is with us, whatever its date says.
-  const over = hold !== null && hold.origin !== "DEPOSIT" && !sale && hold.expiresAt !== undefined && hold.expiresAt < now;
-  if (over && parts.relations.state === "ready")
+  if (hold && hold.origin !== "DEPOSIT" && hold.expiresAt !== undefined && hold.expiresAt < now)
     return {
       sentence: t("CarNowHoldOver"),
-      values: { date: dateText(said, hold.expiresAt ?? now) },
+      values: { date: dateText(said, hold.expiresAt) },
       turn: t(access.edit ? "CarTurnYou" : "CarTurnManager"),
       lines: [{ text: interpolate(t("CarWith"), { who: customerText(said, access, hold.customerName) }) }, ...asks.lines],
       steps: [...see, ...asks.steps],
     };
 
-  const customer = access.customers ? (hold?.customerName ?? (sale?.customerName !== "Unknown" ? sale?.customerName : null)) : null;
+  const customer = access.customers && hold?.customerName && hold.customerName !== "Unknown" ? hold.customerName : null;
   const lines: Line[] = [];
   if (hold?.expiresAt) lines.push({ text: interpolate(t("CarHeldUntil"), { date: dateText(said, hold.expiresAt) }) });
-  if (sale) lines.push({ text: t("CarHeldInDeal") });
-  if (!hold && !sale) {
-    if (parts.holds.state === "loading") lines.push({ text: t("CarChecking") });
-    else if (parts.holds.state === "failed") lines.push({ text: t("CarHeldUnsure"), unsure: true });
-    else if (parts.relations.state === "ready") lines.push({ text: t("CarHeldNoRow") });
-  }
-  if (parts.relations.state === "failed") lines.push({ text: t("CarDealUnsure"), unsure: true });
+  if (parts.holds.state === "loading") lines.push({ text: t("CarChecking") });
+  if (parts.holds.state === "failed") lines.push({ text: t("CarHeldUnsure"), unsure: true });
+  if (holds && !hold && !isCut("holds", holds)) lines.push({ text: t("CarHeldNoRow") });
   return {
     sentence: t(customer ? "CarNowHeldFor" : "CarNowHeld"),
     values: customer ? { customer } : undefined,
     turn: t("CarTurnSales"),
     lines: [...lines, ...asks.lines],
-    steps: [...deal, ...see, ...asks.steps],
+    steps: [...see, ...asks.steps],
   };
 }
 
@@ -106,7 +106,7 @@ function away(props: Props, status: "IN_REPAIR" | "IN_INSPECTION"): Now {
     const { relations } = parts;
     if (relations.state === "failed") lines.push({ text: t("CarRepairUnsure"), unsure: true });
     else if (relations.state === "loading") lines.push({ text: t("CarChecking") });
-    else {
+    else if (relations.state === "ready") {
       const orders = live(relations.data.workOrders).filter(isOpenOrder);
       const titles = orders.map(({ title }) => isolated(title)).join(locale === "ar" ? "، " : ", ");
       lines.push({ text: counted(said, "CarRepairOrders", orders.length, { titles }) });

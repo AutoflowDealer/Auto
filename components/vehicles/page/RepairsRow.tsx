@@ -5,13 +5,13 @@ import { isolated, money } from "@/components/vehicles/list/lotWords";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
-import { dateText, live, ready, wordFor, type CarPageProps } from "./carPage";
+import { dateText, isCut, live, ready, wordFor, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
 import type { CarRelations } from "./useCarReads";
 
 type RowProps = CarPageProps & Readonly<{ relations: CarRelations }>;
 
-function Orders({ said, relations, open }: RowProps) {
+function Orders({ access, said, relations, open }: RowProps) {
   const { t } = said;
   const orders = live(relations.workOrders);
   return (
@@ -30,11 +30,11 @@ function Orders({ said, relations, open }: RowProps) {
             key={order._id}
             title={<bdi>{order.title}</bdi>}
             // Absent for someone who may not see it. Then nothing stands in its place.
-            side={order.totalCost === undefined ? undefined : money(said, order.totalCost)}
+            side={!access.cost || order.totalCost === undefined ? undefined : money(said, order.totalCost)}
             about={[wordFor(said, "CarOrder", order.status), dateText(said, order._creationTime), ...order.tasks.map(({ description }) => description)]}
           >
             {/* Its form saves the amounts it shows, so without them it would save them empty. */}
-            {order.totalCost !== undefined && (
+            {access.cost && order.totalCost !== undefined && (
               <button
                 type="button"
                 aria-haspopup="dialog"
@@ -56,7 +56,7 @@ function Tasks({ said, relations }: RowProps) {
   const { t } = said;
   const tasks = live(relations.tasks);
   return (
-    <Records title={t("CarTasks")} empty={tasks.length === 0 ? t("CarNoTasks") : undefined}>
+    <Records title={t("CarTasks")} empty={tasks.length === 0 ? t("CarNoTasks") : undefined} note={isCut("tasks", relations.tasks) && t("CarNotAllShown")}>
       <RecordList>
         {tasks.map((task) => (
           <Record
@@ -83,7 +83,7 @@ export function RepairsRow(props: CarPageProps) {
   const relations = ready(parts.relations);
   const summary = relations && [
     ...(access.orders ? [counted(said, "CarOrderCount", live(relations.workOrders).length)] : []),
-    ...(access.tasks ? [counted(said, "CarTaskCount", live(relations.tasks).length)] : []),
+    ...(access.tasks && !isCut("tasks", relations.tasks) ? [counted(said, "CarTaskCount", live(relations.tasks).length)] : []),
   ].join(locale === "ar" ? "، " : ", ");
   return (
     <ClosedRow title={t("CarRowRepairs")} summary={summary}>

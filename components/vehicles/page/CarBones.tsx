@@ -6,7 +6,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { RowBones } from "@/components/vehicles/list/LotBones";
 import { StatusBones } from "@/components/vehicles/list/LotStatus";
 import { cn } from "@/lib/utils";
-import type { Read } from "@/components/vehicles/list/useLotReads";
+import type { PartRead } from "./useCarReads";
 
 /** The page's shape while the car is on its way. */
 export function CarBones() {
@@ -24,8 +24,9 @@ export function CarBones() {
 }
 
 /** One part of the page: its outline until the answer is in, a way to ask again when it failed. */
-export function Part<T>({ read, children }: Readonly<{ read: Read<T>; children: (data: T) => ReactNode }>) {
+export function Part<T>({ read, children }: Readonly<{ read: PartRead<T>; children: (data: T) => ReactNode }>) {
   const { t } = useLanguage();
+  if (read.state === "refused") return null;
   if (read.state === "ready") return children(read.data);
   if (read.state === "failed") return <PartFailed onRetry={read.retry} />;
   return (

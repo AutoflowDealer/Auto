@@ -20,6 +20,14 @@ const vehiclePageMessages = defineBilingualMessages({
     "Someone changed this car while the window was open. Look at it again, then press once more.",
     "حدا غيّر على هالسيارة والشاشة مفتوحة. راجعها، وبعدين اضغط مرة ثانية.",
   ],
+  CarNotChecked: [
+    "Could not check the car now, so nothing was sent. Try again in a moment.",
+    "ما قدرنا نتأكد من السيارة هلأ، فما انبعت شي. جرّب بعد شوي.",
+  ],
+  CarStillSending: ["The first one is still being sent. Wait for its answer.", "الأول لسا عم ينبعت. استنّى جوابه."],
+  CarDriveBack: ["This test drive is already finished.", "هالتجربة خلصت من قبل."],
+  CarNewestShown: ["Only the newest are shown here. There may be older ones.", "هون بس الأحدث. ممكن يكون في أقدم منهم."],
+  CarNotAllShown: ["Not all of them are shown here. There may be more.", "مش كلهم ظاهرين هون. ممكن يكون في أكثر."],
 
   // Now
   CarTurnNone: ["Nothing is needed on it now", "ما في شي مطلوب عليها هلأ"],
@@ -46,9 +54,8 @@ const vehiclePageMessages = defineBilingualMessages({
   CarNowSold: ["It is [sold]", "[انباعت]"],
   CarNowSoldTo: ["It is [sold to {customer}]", "[انباعت لـ{customer}]"],
   CarSoldOn: ["Sold on {date}. Anything left to do is inside the deal.", "انباعت يوم {date}. إذا ضل عليها شي، بتلاقيه جوّا الصفقة."],
-  CarSoldNoDeal: ["The sale is not recorded on this car.", "البيعة مش مسجّلة على هالسيارة."],
+  CarSoldNoDeal: ["Its sale could not be found from here.", "ما لقينا بيعتها من هون."],
   CarHeldUntil: ["Held until {date}.", "محجوزة لحد {date}."],
-  CarHeldInDeal: ["Everything it needs is inside the deal.", "كل المطلوب عليها جوّا الصفقة."],
   CarHeldNoRow: ["Who it is held for is not recorded.", "لمين محجوزة مش مسجّل."],
   CarHeldUnsure: ["Could not check who it is held for.", "ما قدرنا نتأكد لمين محجوزة."],
   CarDealUnsure: ["Could not check its deal.", "ما قدرنا نتأكد من صفقتها."],
@@ -226,6 +233,7 @@ const vehiclePageMessages = defineBilingualMessages({
   CarCategory_UTILITIES: ["Water and electricity", "مي وكهربا"],
   CarCategory_SALARIES: ["Salaries", "رواتب"],
   CarCategory_FEES: ["Professional fees", "أتعاب"],
+  CarCategory_PREPAID: ["Paid ahead", "مدفوع مقدّم"],
   CarCategory_OTHER: ["Something else", "غير هيك"],
 });
 

@@ -8,7 +8,7 @@ import { VehiclePage } from "./VehiclePage";
 const NOW = Date.UTC(2026, 11, 22, 7);
 const DAY = 86_400_000;
 const INFO = ["view:vehicles", "view:vehicle_info", "view:vehicle_leads", "view:vehicle_test_drives", "view:vehicle_tasks", "view:vehicle_work_orders", "view:vehicle_expenses"];
-const MANAGER = [...INFO, "edit:vehicles", "delete:vehicles", "create:vehicles", "view:cost_price", "manage:finance", "view:customers", "view:sales", "create:sales", "approve:requests", "confirm:finance_disbursement"];
+const MANAGER = [...INFO, "view:settings", "edit:vehicles", "delete:vehicles", "create:vehicles", "view:cost_price", "manage:finance", "view:customers", "view:sales", "create:sales", "approve:requests", "confirm:finance_disbursement"];
 const SELLER = [...INFO, "edit:vehicles:request", "view:customers", "view:sales", "create:sales:request"];
 
 type Sent = { name: string; args: Record<string, unknown> };
@@ -219,14 +219,17 @@ test("a waiting request comes first, and only someone who may answer it is led t
   expect(link("See the request and answer it")).toBeUndefined();
 });
 
-test("a held car names who it is for, whose turn it is, and the way to its deal", () => {
+test("a held car names who it is for from its hold, and leads to the hold, not to a sale of another customer", () => {
   state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
   state.answers["vehicles:getReservationHistory"] = [hold()];
-  state.answers["vehicles:getRelations"] = relations({ sales: [sale()] });
+  state.answers["vehicles:getRelations"] = relations({ sales: [sale({ customerName: "Omar Haddad" })] });
   render(page());
   expect(panel()).toContain("held for Rami Saleh");
   expect(panel()).toContain("The sales team's turn");
-  expect(link("Open the deal")).toBe("/org1/sales/sale1/deal");
+  expect(panel()).not.toContain("Omar");
+  expect(link("Open the deal")).toBeUndefined();
+  press("See the reservation");
+  expect(document.activeElement?.textContent).toContain("Reservation and deposit");
 });
 
 test("a held car's customer is not named, on the page or in its rows, to someone who may not see customers", () => {
@@ -265,10 +268,10 @@ test("a reservation past its date asks for a decision; a deposit keeps the car w
   expect(panel()).toContain("held for Rami Saleh");
 });
 
-test("a sold car leads to its deal and prints its contract; a cancelled sale is not the one it was sold with", () => {
+test("a sold car leads to the deal it was sold with and prints its contract, whatever other sales it has", () => {
   const opened = vi.spyOn(window, "open").mockReturnValue(null);
-  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "SOLD" });
-  state.answers["vehicles:getRelations"] = relations({ sales: [sale({ _id: "no", status: "CANCELLED", customerName: "Omar" }), sale({ status: "COMPLETED" })] });
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "SOLD", soldBySaleId: "sale1" });
+  state.answers["vehicles:getRelations"] = relations({ sales: [sale({ _id: "no", status: "PENDING", customerName: "Omar" }), sale({ status: "COMPLETED" })] });
   render(page());
   expect(panel()).toContain("sold to Rami Saleh");
   expect(panel()).toContain("Nothing is needed on it now");
@@ -278,18 +281,21 @@ test("a sold car leads to its deal and prints its contract; a cancelled sale is 
   expect(opened).toHaveBeenCalledWith("/org1/sales/sale1/print", "_blank");
 });
 
-test("a sale is called missing only once the server answered without one", () => {
-  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "SOLD" });
+test("a sale is called not found only once the server answered without it, and then no buyer is named", () => {
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "SOLD", soldBySaleId: "older" });
   state.answers["vehicles:getRelations"] = undefined;
   const { rerender } = render(page());
-  expect(panel()).not.toContain("not recorded");
+  expect(panel()).not.toContain("could not be found");
   expect(panel()).not.toContain("Nothing is needed");
   state.answers["vehicles:getRelations"] = new Error("down");
   rerender(page());
   expect(panel()).toContain("Could not check its deal.");
-  state.answers["vehicles:getRelations"] = relations();
+  state.answers["vehicles:getRelations"] = relations({ sales: [sale({ customerName: "Omar" })] });
   rerender(page());
-  expect(panel()).toContain("The sale is not recorded on this car.");
+  expect(panel()).toContain("Its sale could not be found from here.");
+  expect(panel()).not.toContain("Omar");
+  expect(link("Open the deal")).toBeUndefined();
+  expect(button("Print the sale contract")).toBeNull();
 });
 
 test("a car in repair is the workshop's turn and names the open work; the finished and the deleted are left out", () => {
@@ -477,7 +483,7 @@ test("a status is not changed when the car moved while the window was open", asy
   const { rerender } = render(page());
   press("Change the status");
   fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), { target: { value: "IN_REPAIR" } });
-  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "IN_INSPECTION" });
   rerender(page());
   const save = () => act(async () => { fireEvent.submit(screen.getByRole("dialog").querySelector("form")!); });
   await save();
@@ -485,6 +491,27 @@ test("a status is not changed when the car moved while the window was open", asy
   expect(state.said).toEqual([dictionaries.en.CarMoved]);
   await save();
   expect(sentAs("vehicles:update").map(({ args }) => args)).toEqual([{ orgId: "org1", vehicleId: "car1", status: "IN_REPAIR" }]);
+});
+
+test("the window closes with nothing sent when the car was held meanwhile, and a held or sold car offers neither", async () => {
+  const { rerender } = render(page());
+  press("Change the status");
+  const choices = [...within(screen.getByRole("dialog")).getByRole("combobox").querySelectorAll("option")].map(({ value }) => value);
+  expect(choices).not.toContain("RESERVED");
+  expect(choices).not.toContain("SOLD");
+  fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), { target: { value: "IN_REPAIR" } });
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
+  rerender(page());
+  await act(async () => { fireEvent.submit(screen.getByRole("dialog").querySelector("form")!); });
+  expect(sentAs("vehicles:update")).toEqual([]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  for (const status of ["RESERVED", "SOLD"]) {
+    state.answers["vehicleLinks:getSupplierTarget"] = car({ status });
+    rerender(page());
+    expect(button("Edit")).toBeTruthy();
+    expect(button("Change the status")).toBeNull();
+    expect(button("Move to the archive")).toBeNull();
+  }
 });
 
 test("archiving goes back to the list, and 'not found' is not shown on the way", async () => {

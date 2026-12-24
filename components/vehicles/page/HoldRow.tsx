@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -11,14 +11,14 @@ import { outlineButton } from "@/components/page-kit/styles";
 import { toast } from "@/components/ui/sonner";
 import { HeldDepositActions } from "@/components/vehicles/HeldDepositActions";
 import { isolated, money, stateWord } from "@/components/vehicles/list/lotWords";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { getErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
+import { useKept } from "./CarAttempts";
 import { Part } from "./CarBones";
-import { customerText, dateText, holdOf, ready, wordFor, type CarPageProps } from "./carPage";
+import { customerText, dateText, holdOf, isCut, ready, wordFor, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
-import { ReserveForm, type DepositWay } from "./ReserveForm";
+import { ReserveForm } from "./ReserveForm";
 import type { CarDeposits, CarHolds } from "./useCarReads";
 import { useHeldDeposits, type HeldDeposits } from "./useHeldDeposits";
 
@@ -38,7 +38,7 @@ function Holds({ holds, busy, release, ...props }: CarPageProps & Readonly<{
   const { access, said } = props;
   const { t } = said;
   return (
-    <Records title={t("CarHolds")} empty={holds.length === 0 ? t("CarNoHolds") : undefined}>
+    <Records title={t("CarHolds")} empty={holds.length === 0 ? t("CarNoHolds") : undefined} note={isCut("holds", holds) && t("CarNewestShown")}>
       <RecordList>
         {holds.map((hold) => (
           <Record
@@ -75,23 +75,23 @@ function Holds({ holds, busy, release, ...props }: CarPageProps & Readonly<{
 
 function Deposits({ orgId, access, said, deposits, held }: CarPageProps & Readonly<{ deposits: CarDeposits; held: HeldDeposits }>) {
   const { t } = said;
-  const { code } = useMoneyDisplay();
   if (deposits.length === 0) return null;
   return (
-    <Records title={t("CarDeposits")}>
+    <Records title={t("CarDeposits")} note={isCut("deposits", deposits) && t("CarNewestShown")}>
       <RecordList>
         {deposits.map((deposit) => {
           const opening = isOpeningOriginDeposit(deposit);
           const isHeld = deposit.status === "HELD";
           const unconfirmed = held.unconfirmedOf(deposit);
           const choice = held.choiceOf(deposit);
-          const busy = held.busyId === deposit._id;
+          const busy = held.isBusy(deposit);
+          const currency = deposit.currency || said.currency;
           return (
             <Record
               key={deposit._id}
               title={
                 <>
-                  {money(said, deposit.amount)} {opening && <OpeningDepositBadge />}
+                  {money({ ...said, currency }, deposit.amount)} {opening && <OpeningDepositBadge />}
                 </>
               }
               side={wordFor(said, "CarDeposit", deposit.status)}
@@ -107,7 +107,7 @@ function Deposits({ orgId, access, said, deposits, held }: CarPageProps & Readon
                   <HeldDepositActions
                     t={t}
                     orgId={orgId}
-                    currency={code}
+                    currency={currency || undefined}
                     method={choice?.method}
                     bankAccountId={choice?.bankAccountId ?? ""}
                     onMethodChange={(method) => held.setMethod(deposit, method)}
@@ -116,9 +116,12 @@ function Deposits({ orgId, access, said, deposits, held }: CarPageProps & Readon
                     onRefund={(method, bank) => void held.refund(deposit, method, bank)}
                     onForfeit={() => void held.forfeit(deposit)}
                   />
-                  {unconfirmed && (
-                    <UnconfirmedPayoutNotice t={t} pending={unconfirmed} busy={busy} onRetry={() => held.retry(deposit)} onDismiss={() => held.dismiss(deposit)} />
-                  )}
+                </div>
+              )}
+              {/* It may have gone through, and then the deposit is no longer with us: it still has to be settled. */}
+              {unconfirmed && (
+                <div className="mt-2 [&_button]:min-h-11">
+                  <UnconfirmedPayoutNotice t={t} pending={unconfirmed} busy={busy} onRetry={() => held.retry(deposit)} onDismiss={() => held.dismiss(deposit)} />
                 </div>
               )}
             </Record>
@@ -137,12 +140,15 @@ export function HoldRow({ asked, ...props }: CarPageProps & Readonly<{
   const { orgId, access, said, car, parts } = props;
   const { t } = said;
   const held = useHeldDeposits(orgId, t);
-  const [way, setWay] = useState<DepositWay>({});
-  const [releasing, setReleasing] = useState(false);
+  const [releasing, setReleasing] = useKept(`releasing/${car._id}`, false);
   const releaseReservation = useMutation(api.vehicles.releaseReservation);
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (asked > 0) place.current?.querySelector("summary")?.focus();
+    const row = place.current?.querySelector("details");
+    if (asked === 0 || !row) return;
+    // Opened where it stands: made again, it would forget what is typed and what is being sent.
+    row.open = true;
+    row.querySelector("summary")?.focus();
   }, [asked]);
 
   async function release(reservationId: Id<"vehicleReservations">) {
@@ -161,17 +167,18 @@ export function HoldRow({ asked, ...props }: CarPageProps & Readonly<{
   const deposits = ready(parts.deposits);
   const here = deposits?.filter(({ status }) => status === "HELD").length ?? 0;
   const summary = [
-    ...(car.status === "RESERVED" || holdOf(holds) ? [t("CarHeldNow")] : holds ? [t("CarNotHeld")] : []),
-    ...(here > 0 ? [counted(said, "CarDepositsHere", here)] : []),
+    // An older hold may be missing from a full list, so only a list with room left can say that there is none.
+    ...(car.status === "RESERVED" || holdOf(holds) ? [t("CarHeldNow")] : holds && !isCut("holds", holds) ? [t("CarNotHeld")] : []),
+    ...(here > 0 && !isCut("deposits", deposits) ? [counted(said, "CarDepositsHere", here)] : []),
   ].join(said.locale === "ar" ? "، " : ", ");
-  const mayReserve = access.edit && access.customers;
+  const mayReserve = access.edit && access.customers && access.holds;
   return (
     <div ref={place}>
-      <ClosedRow key={asked} startOpen={asked > 0} keepOnceOpened title={t("CarRowHold")} summary={summary}>
+      <ClosedRow keepOnceOpened title={t("CarRowHold")} summary={summary}>
         {mayReserve &&
           (CAN_BE_RESERVED.has(car.status) ? (
             <LoadBoundary failed={t("CarPartFailed")}>
-              <ReserveForm {...props} way={way} setWay={setWay} />
+              <ReserveForm {...props} />
             </LoadBoundary>
           ) : (
             <p className="text-muted-foreground">{interpolate(t("CarReserveClosed"), { status: stateWord(said, car.status) })}</p>

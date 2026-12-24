@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/errors";
+import { useKeptForm, type KeptForm } from "@/hooks/useKeptForm";
 import { useTestDriveAccess } from "@/hooks/useTestDriveAccess";
 
 const testDriveSchema = z.object({
@@ -39,16 +40,20 @@ const testDriveSchema = z.object({
   notes: z.string().optional(),
 });
 
-type TestDriveFormValues = z.infer<typeof testDriveSchema>;
+export type TestDriveFormValues = z.infer<typeof testDriveSchema>;
 
 interface TestDriveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vehicleId: Id<"vehicles">;
   testDrive?: any | null; // Pass null for new test drive
+  /** Where the typing and "being sent" live when they must outlive this window. */
+  kept?: KeptForm<TestDriveFormValues>;
+  /** Asked when a finished drive is about to be sent: the reason not to, or null. */
+  whyNotComplete?: () => string | null;
 }
 
-export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: TestDriveDialogProps) {
+export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept, whyNotComplete }: TestDriveDialogProps) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
 
@@ -76,7 +81,6 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
 
   const createTestDrive = useMutation(api.test_drives.create);
   const completeTestDrive = useMutation(api.test_drives.complete);
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<z.infer<typeof testDriveSchema>>({
     resolver: zodResolver(testDriveSchema as any),
@@ -88,26 +92,30 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
     },
   });
 
+  const [isSubmitting, setIsSubmitting] = useKeptForm(form, open, kept);
+  const draftRef = kept?.draftRef;
+  // A window opened again while the first one is still being sent empties once that one is saved.
+  const keptSending = kept?.sending;
+
   useEffect(() => {
-    if (testDrive && open) {
-      form.reset({
-        customerId: testDrive.customerId,
-        salespersonId: testDrive.salespersonId,
-        demoPlateNumber: testDrive.demoPlateNumber || "",
-        notes: testDrive.notes || "",
-      });
-    } else if (open && !testDrive) {
-      form.reset({
-        customerId: "",
-        salespersonId: "",
-        demoPlateNumber: "",
-        notes: "",
-      });
-    }
-  }, [testDrive, open, form]);
+    if (!open) return;
+    form.reset(
+      draftRef?.current ?? {
+        customerId: testDrive?.customerId ?? "",
+        salespersonId: testDrive?.salespersonId ?? "",
+        demoPlateNumber: testDrive?.demoPlateNumber || "",
+        notes: testDrive?.notes || "",
+      },
+    );
+  }, [testDrive, open, form, draftRef, keptSending]);
 
   const onSubmit = async (values: TestDriveFormValues) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || isSubmitting) return;
+    const reason = testDrive ? whyNotComplete?.() : null;
+    if (reason) {
+      toast.error(reason);
+      return;
+    }
     setIsSubmitting(true);
     try {
       if (testDrive && !testDrive.endTime) {
@@ -132,6 +140,7 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
         });
         toast.success(t("TestDriveStartedSuccess" as any));
       }
+      if (draftRef) draftRef.current = undefined;
       onOpenChange(false);
     } catch (error) {
       toast.error(getErrorMessage(error));

@@ -1113,8 +1113,8 @@
       "proof": [
         {
           "covers": "access",
-          "file": "components/vehicles/VehiclePageRoleReads.test.tsx",
-          "testName": "%s can open a vehicle; Marketing is offered only with view:settings"
+          "file": "components/vehicles/list/VehicleLot.test.tsx",
+          "testName": "a viewer changes nothing"
         },
         {
           "covers": "render",
@@ -1216,6 +1216,11 @@
           "covers": "access",
           "file": "components/vehicles/page/VehiclePage.test.tsx",
           "testName": "without the cost permission no cost, least profit or repair cost shows, and nothing hints at one"
+        },
+        {
+          "covers": "render",
+          "file": "components/vehicles/Rt11LandedCostsVisualFixture.test.tsx",
+          "testName": "RT11 landed cost markup %s"
         },
         {
           "covers": "interaction",

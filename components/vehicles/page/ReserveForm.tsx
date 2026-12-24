@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -8,33 +8,34 @@ import { isChosenMethod } from "@/components/payments/paymentMethod";
 import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import { SelectField } from "@/components/tasks/TaskFields";
 import { toast } from "@/components/ui/sonner";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { useCarAttempts } from "./CarAttempts";
+import { useCarAttempts, useKept } from "./CarAttempts";
 import type { CarPageProps } from "./carPage";
 
 const CUSTOMERS_SENT = 100;
 const field =
   "min-h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3.5 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--show-accent-text) dark:[color-scheme:dark]";
 
-/** How a deposit would be paid. Kept by the row, so that a failed read of the form does not empty it. */
-export type DepositWay = Readonly<{ method?: PaymentMethod; bankId?: Id<"bankAccounts"> }>;
+/** How a deposit would be paid. */
+type DepositWay = Readonly<{ method?: PaymentMethod; bankId?: Id<"bankAccounts"> }>;
+const NO_WAY: DepositWay = {};
 
-/** Holds the car for a customer, with a deposit or without one. What is typed lives in <CarAttempts>. */
-export function ReserveForm({ orgId, access, said, car, way, setWay }: CarPageProps & Readonly<{ way: DepositWay; setWay: (way: DepositWay) => void }>) {
+/** Holds the car for a customer, with a deposit or without one. All of it is kept for each car in <CarAttempts>. */
+export function ReserveForm({ orgId, access, said, car }: CarPageProps) {
   const { t } = said;
   const id = useId();
   const { reservationKeys, typed } = useCarAttempts();
   const { customerId, deposit, expiresAt } = typed;
   const createReservation = useMutation(api.vehicles.createReservation);
   const customers = useQuery(api.customers.list, { orgId, paginationOpts: { numItems: CUSTOMERS_SENT, cursor: null } });
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useKept(`reserving/${car._id}`, false);
+  const [way, setWay] = useKept(`way/${car._id}`, NO_WAY);
 
   const hasDeposit = Number(deposit) > 0;
   const { method, bankId } = way;
-  const { code } = useMoneyDisplay();
-  const { required: bankRequired, options: banks } = useDepositReceiptBankOptions(orgId, hasDeposit && access.recordDeposit ? method : undefined, code);
+  // The server takes the dealership's own currency when the page does not know it.
+  const { required: bankRequired, options: banks } = useDepositReceiptBankOptions(orgId, hasDeposit && access.recordDeposit ? method : undefined, said.currency);
   const bankReady = !bankRequired || (banks?.banks.some(({ _id }) => _id === bankId) ?? false);
   const refused = saving || !customerId || (hasDeposit && (!access.recordDeposit || !isChosenMethod(method) || !bankReady));
 
@@ -139,7 +140,7 @@ export function ReserveForm({ orgId, access, said, car, way, setWay }: CarPagePr
           {t("ReservationDepositNeedsManager")}
         </p>
       )}
-      <button type="submit" disabled={refused} className={cn(outlineButton,"disabled:opacity-60")}>
+      <button type="submit" disabled={refused} className={cn(outlineButton, "disabled:opacity-60")}>
         {t("CreateReservation")}
       </button>
     </form>

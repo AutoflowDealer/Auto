@@ -8,9 +8,8 @@ import { translateLeadSourceLabel } from "@/lib/i18n/defaultLabels";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
-import { LEADS_SENT } from "./CarFigures";
 import { printContract } from "./CarNow";
-import { customerText, dateText, dealLink, live, ready, wordFor, type CarPageProps } from "./carPage";
+import { customerText, dateText, dealLink, isCut, live,ready, wordFor, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
 import type { CarRelations } from "./useCarReads";
 
@@ -20,7 +19,7 @@ function Leads({ access, said, relations }: RowProps) {
   const { t } = said;
   const leads = relations.leads ?? [];
   return (
-    <Records title={t("CarLeads")} empty={leads.length === 0 ? t("CarNoLeads") : undefined}>
+    <Records title={t("CarLeads")} empty={leads.length === 0 ? t("CarNoLeads") : undefined} note={isCut("leads", leads) && t("CarNotAllShown")}>
       <RecordList>
         {leads.map((lead) => (
           <Record
@@ -83,7 +82,7 @@ function Sales({ orgId, access, said, relations }: RowProps) {
   const { t } = said;
   const sales = relations.sales ?? [];
   return (
-    <Records title={t("CarSales")} empty={sales.length === 0 ? t("CarNoSales") : undefined}>
+    <Records title={t("CarSales")} empty={sales.length === 0 ? t("CarNoSales") : undefined} note={isCut("sales", sales) && t("CarNotAllShown")}>
       <RecordList>
         {sales.map((sale) => (
           <Record
@@ -118,8 +117,8 @@ export function AskedRow(props: CarPageProps) {
   const { access, said, parts } = props;
   const { t } = said;
   if (!access.leads && !access.drives && !access.info) return null;
-  const leads = ready(parts.relations)?.leads?.length;
-  const many = leads === undefined ? null : leads >= LEADS_SENT ? interpolate(t("CarPeopleOver"), { n: leads }) : counted(said, "CarPeople", leads);
+  const leads = ready(parts.relations)?.leads;
+  const many = !leads ? null : isCut("leads", leads) ? interpolate(t("CarPeopleOver"), { n: leads.length }) : counted(said, "CarPeople", leads.length);
   return (
     <ClosedRow title={t("CarRowAsked")} summary={access.leads && many}>
       <Part read={parts.relations}>

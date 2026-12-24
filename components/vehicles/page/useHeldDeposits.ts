@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useMutation } from "convex/react";
 import { isChosenMethod } from "@/components/payments/paymentMethod";
 import type { PaymentMethod } from "@/components/payments/PaymentMethodSelect";
@@ -13,24 +12,26 @@ type Deposit = CarDeposits[number];
 type Resolution = "REFUNDED" | "FORFEITED";
 type Choice = Readonly<{ method: PaymentMethod; bankAccountId?: string; generation: number }>;
 
+const choiceName = (deposit: Deposit) => `choice/${deposit._id}`;
+const payingName = (deposit: Deposit) => `paying/${deposit._id}`;
+
 /**
- * Giving a deposit back, or keeping it. The account the money leaves by is chosen, never assumed, and an attempt that
- * got no answer keeps its key in <CarAttempts>, so that trying again cannot pay twice.
+ * Giving a deposit back, or keeping it. The account the money leaves by is chosen, never assumed. The choice, the key
+ * and that it is being sent are kept for each deposit in <CarAttempts>, so that trying again cannot pay twice.
  */
 export function useHeldDeposits(orgId: Id<"organizations">, t: (key: string) => string) {
   const releaseDeposit = useMutation(api.deposits.release);
-  const { commandId, pendingPayouts } = useCarAttempts();
-  const [choices, setChoices] = useState<Readonly<Record<string, Choice>>>({});
-  const [busyId, setBusyId] = useState<Id<"deposits"> | null>(null);
+  const { commandId, pendingPayouts, kept, keep } = useCarAttempts();
 
   /** A choice made for an earlier part of the deposit does not count for what is left of it. */
   function choiceOf(deposit: Deposit): Choice | undefined {
-    const choice = choices[deposit._id];
+    const choice = kept[choiceName(deposit)] as Choice | undefined;
     return choice?.generation === (deposit.releaseCount ?? 0) ? choice : undefined;
   }
+  const isBusy = (deposit: Deposit) => kept[payingName(deposit)] === true;
 
   async function send(deposit: Deposit, resolution: Resolution, chosen?: PaymentMethod, chosenBank?: Id<"bankAccounts">) {
-    if (resolution === "REFUNDED" && !isChosenMethod(chosen)) return;
+    if (isBusy(deposit) || (resolution === "REFUNDED" && !isChosenMethod(chosen))) return;
     const depositId = deposit._id;
     const observedReleaseCount = deposit.releaseCount ?? 0;
     const refundMethod = resolution === "REFUNDED" ? chosen : "NONE";
@@ -39,7 +40,7 @@ export function useHeldDeposits(orgId: Id<"organizations">, t: (key: string) => 
     if (gate.status === "blocked") return;
     const intent = gate.recordedIntent ?? `release-deposit:${String(depositId)}:${resolution}:${refundMethod}:${bankAccountId ?? "none"}:gen${observedReleaseCount}`;
     pendingPayouts.record(String(depositId), { resolution, method: String(refundMethod), bankAccountId, intent });
-    setBusyId(depositId);
+    keep(payingName(deposit), true);
     try {
       await releaseDeposit({
         orgId,
@@ -56,20 +57,18 @@ export function useHeldDeposits(orgId: Id<"organizations">, t: (key: string) => 
       pendingPayouts.settleFailure(String(depositId), error, intent);
       toast.error(getErrorMessage(error));
     } finally {
-      setBusyId(null);
+      keep(payingName(deposit), false);
     }
   }
 
   return {
-    busyId,
+    isBusy,
     choiceOf,
-    setMethod: (deposit: Deposit, method: PaymentMethod) =>
-      setChoices((before) => ({ ...before, [deposit._id]: { method, generation: deposit.releaseCount ?? 0 } })),
-    setBank: (deposit: Deposit, bankAccountId: string) =>
-      setChoices((before) => {
-        const choice = before[deposit._id];
-        return choice ? { ...before, [deposit._id]: { ...choice, bankAccountId } } : before;
-      }),
+    setMethod: (deposit: Deposit, method: PaymentMethod) => keep(choiceName(deposit), { method, generation: deposit.releaseCount ?? 0 }),
+    setBank(deposit: Deposit, bankAccountId: string) {
+      const choice = choiceOf(deposit);
+      if (choice) keep(choiceName(deposit), { ...choice, bankAccountId });
+    },
     refund: (deposit: Deposit, method: PaymentMethod, bank?: Id<"bankAccounts">) => send(deposit, "REFUNDED", method, bank),
     forfeit: (deposit: Deposit) => send(deposit, "FORFEITED"),
     /** An earlier attempt whose outcome nobody knows. It has to be sent again as it was, or let go, before another. */
