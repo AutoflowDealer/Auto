@@ -107,7 +107,8 @@ const settingsRecordsMessages = defineBilingualMessages({
   SetFieldType_date: ["A date", "تاريخ"],
   SetFieldType_select: ["A choice from a list", "اختيار من قائمة"],
   SetFieldChoices: ["A choice: {choices}", "اختيار: {choices}"],
-  SetFieldChoicesMore: ["A choice: {choices} and {n} more", "اختيار: {choices} وكمان {n}"],
+  // The count stays on the line of its word.
+  SetFieldChoicesMore: ["A choice: {choices} and\u00a0{n}\u00a0more", "اختيار: {choices} وكمان\u00a0{n}"],
   /** Between two choices in one line. */
   SetFieldComma: [", ", "، "],
   SetFieldStarred:["Marked with a star", "عليها نجمة"],
@@ -143,8 +144,8 @@ const settingsRecordsMessages = defineBilingualMessages({
     "ما عاد خيار: {choices}. العميل اللي عليه هالخيار بتبيّن خانته فاضية، والجواب القديم بضل محفوظ لحد ما حدا يختار غيره.",
   ],
   SetFieldGone_lead: [
-    "No longer a choice: {choices}. A lead that has it shows this field empty, and the old answer is erased the next time that lead is edited and saved.",
-    "ما عاد خيار: {choices}. المهتم اللي عليه هالخيار بتبيّن خانته فاضية، والجواب القديم بنمحى أول ما حدا يعدّل هالمهتم ويحفظ.",
+    "No longer a choice: {choices}. A lead that has it shows this field empty, and the old answer is erased the next time that lead is edited and saved in the browser.",
+    "ما عاد خيار: {choices}. المهتم اللي عليه هالخيار بتبيّن خانته فاضية، والجواب القديم بنمحى أول ما حدا يعدّل هالمهتم ويحفظ من المتصفح.",
   ],
   SetFieldHideTitle: ["Hide this field?", "تخبّي هالخانة؟"],
   SetFieldHideNote: [
