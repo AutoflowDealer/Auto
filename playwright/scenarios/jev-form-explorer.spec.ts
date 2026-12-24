@@ -296,7 +296,7 @@ test.describe("Jev form explorer (findings advisory, writes to the preview)", ()
 
     await page.addInitScript(() => {
       localStorage.setItem("autoflow-locale", "en");
-      for (const k of ["messenger_onboarding_seen_v1", "dealer_website_onboarding_seen_v1", "feature_spotlight_seen_v3", "global_search_onboarding_seen_v1"]) {
+      for (const k of ["messenger_onboarding_seen_v1", "dealer_website_onboarding_seen_v1", "feature_spotlight_seen_v3"]) {
         localStorage.setItem(k, "1");
       }
     });
