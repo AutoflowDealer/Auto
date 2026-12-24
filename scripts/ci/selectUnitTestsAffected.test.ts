@@ -279,7 +279,10 @@ describe("shadow code can never change a required plan", () => {
     ["a summary longer than the bound", answer(GOOD, "x".repeat(200_001))],
     ["a summary that is not text", answer(GOOD, { a: 1 })],
     ["selected without a selection", answer({ ...GOOD, status: "selected" })],
-    ["a report that is an array", rawAnswer(`{"report":[],"summary":"s"}`)],
+    ["a slice count below 2", answer({ ...GOOD, sliceCount: 1 })],
+    ["a slice count above the full matrix", answer({ ...GOOD, sliceCount: 25 })],
+    ["a slice count that is a string", answer({ ...GOOD, sliceCount: "12" })],
+    ["a report that is an array",rawAnswer(`{"report":[],"summary":"s"}`)],
     ["not JSON at all", "process.stdout.write('{{');\n"],
   ])("a child answering %s gives no report and the required outputs of the switch-off run", (_name, child) => {
     const cwd = mergeRepo(CHANGE);

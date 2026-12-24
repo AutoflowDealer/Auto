@@ -562,14 +562,8 @@ describe("runVitestCoverageShards", () => {
     });
 
     test("SCRUM-752: the committed weights, batch default and workflow slice count balance the real census", async () => {
-      const { parse } = await import("yaml");
-      const workflow = parse(readFileSync(path.join(process.cwd(), ".github", "workflows", "test.yml"), "utf8")) as {
-        jobs: Record<string, { strategy: { matrix: { slice: string } } }>;
-      };
-      // A full run takes the fallback list; only an affected run has fewer slices.
-      const fallback = /\|\| '(\[[0-9,]+\])'/.exec(workflow.jobs["unit-and-integration-slice"].strategy.matrix.slice);
-      const sliceCount = (JSON.parse(fallback?.[1] ?? "[]") as number[]).length;
-      expect(sliceCount).toBeGreaterThan(1);
+      // The matrix of a full run; scripts/parallelCoverageWorkflow.test.ts pins the two together.
+      const { MAX_SLICES: sliceCount } = await import("./coverageSlicePlan.mjs");
       // The cost of one Vitest process, from the committed weights alone (not
       // from anything the runner prints), so a change to the planner cannot
       // grade its own balance.

@@ -425,7 +425,7 @@ The workflow change must do the rest:
 - The checkout must contain the base commit, and a step must download its report.
 - When the overlay fails, the directory does not hold a usable report: after a refusal it is still the partial `lcov.info`. The steps "Record the tested merge" and "Upload coverage report" run under `always()`, so both must require that the overlay succeeded.
 - The step summary must say that the unchanged files keep the base coverage (section 4, item 4).
-- `apps/mobile` and `packages/shared` coverage comes from other test runners. The affected path does not measure it. The selector refuses a change under `apps/` or `packages/`, so that run is `full`, and the overlay keeps the base records of those files.
+- `apps/mobile` and `packages/shared` coverage comes from other test runners. The affected path does not measure it. The selector refuses a change under `apps/` or `packages/`, so that run is `full`, and the overlay keeps the base records of those files. A change in root code that the mobile app imports, such as `lib/notifications`, can still be an affected run. The separate required check `mobile-and-shared` runs the mobile tests for it.
 - `coverage-summary.json` and the HTML report still describe the subset. The workflow must not present them as the coverage of the tree.
 
 ## Phase 2 workflow wiring as built
@@ -440,5 +440,16 @@ With the variable unset, `off` or `shadow`, every run is still the full suite. T
 - **Coverage thresholds** are not checked in this mode. The merge queue runs the full suite, with the thresholds.
 - **Forced full.** `scripts/coverageSlicePlan.mjs` joined `FORCE_FULL_PATHS`, because it now decides the slice count.
 - **Not a base.** An affected report has provenance mode `affected`. The overlay refuses it as a base. A queue re-use takes only a `merge_group` report, and a base report comes only from a push to `main`.
+
+- **The label `full-ci` counts from the next run of a new event.** The workflow has no `labeled` trigger, and a re-run keeps the payload of its first attempt. After you add the label, push a commit, or close and reopen the pull request.
+
+These tests hold the claims of this section:
+
+- `scripts/ci/selectUnitTestsAffected.test.ts`: any doubt gives `full`, a bad answer or a timeout of the child included.
+- `scripts/ci/affectedWorkflow.test.ts`: the matrix fallback, the selection artifact, the two uploads that need a successful overlay, and the shadow check for `full` only.
+- `scripts/runVitestCoverageShardsSelection.test.ts`: the slice count and the thresholds.
+- `scripts/ci/overlayAffectedCoverage.test.ts`: the overlay refuses a base in mode `affected`.
+- `scripts/ci/affectedSelection.test.ts`: a change under `apps/` or `packages/` is a full run.
+- `scripts/parallelCoverageWorkflow.test.ts`: the 24 slices of a full run.
 
 Not verified: no run in GitHub Actions has used the mode. `on` still needs the turn-on gate of section 6 and the owner's own approval.
