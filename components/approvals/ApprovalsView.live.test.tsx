@@ -100,7 +100,7 @@ test("while an answer is on its way the request stays as it was sent", async () 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-const REVOKED: [Request, string, string, "requests" | "carChanges", unknown, RegExp][] = [
+const REVOKED: [Request, string | RegExp, string, "requests" | "carChanges", unknown, RegExp][] = [
   [price, APPROVE_PRICE, PRICES, "requests", [], /15,400|VIN1/],
   [edit, "Approve the change", EDITS, "carChanges", [], /13,900/],
 ];
