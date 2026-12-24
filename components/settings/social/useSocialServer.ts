@@ -26,26 +26,38 @@ export function useSocialServer(orgId: Id<"organizations">) {
     disconnect: (platform: Platform) => (platform === "instagram" ? instagramOff({ orgId }) : facebookOff({ orgId })),
     choosePage: (pageId: string) => choosePage({ orgId, pageId }),
     posts: (enabled: boolean) => autoPost({ orgId, enabled }),
-    leads: (platform: Platform, wanted: Leads) => {
-      const save = platform === "instagram" ? instagramLeads : facebookLeads;
-      return save({
-        orgId,
-        leadFromCommentsEnabled: wanted.comments,
-        leadFromDmsEnabled: wanted.dms,
-        leadFromDmsRequiresMobile: wanted.onlyWithNumber,
-      });
-    },
+    // Each call is written out in full: the contract check cannot follow a bound function that is passed on.
+    leads: (platform: Platform, wanted: Leads) =>
+      platform === "instagram"
+        ? instagramLeads({
+            orgId,
+            leadFromCommentsEnabled: wanted.comments,
+            leadFromDmsEnabled: wanted.dms,
+            leadFromDmsRequiresMobile: wanted.onlyWithNumber,
+          })
+        : facebookLeads({
+            orgId,
+            leadFromCommentsEnabled: wanted.comments,
+            leadFromDmsEnabled: wanted.dms,
+            leadFromDmsRequiresMobile: wanted.onlyWithNumber,
+          }),
     /** `afterNumber` left out goes back to the built-in text, so it is always given as it should be. */
-    ready: (platform: Platform, wanted: ReadyReplies) => {
-      const save = platform === "instagram" ? instagramReady : facebookReady;
-      return save({
-        orgId,
-        enabledForDms: wanted.dms,
-        enabledForComments: wanted.comments,
-        messages: [...wanted.messages],
-        mobileReceivedMessage: wanted.afterNumber,
-      });
-    },
+    ready: (platform: Platform, wanted: ReadyReplies) =>
+      platform === "instagram"
+        ? instagramReady({
+            orgId,
+            enabledForDms: wanted.dms,
+            enabledForComments: wanted.comments,
+            messages: [...wanted.messages],
+            mobileReceivedMessage: wanted.afterNumber,
+          })
+        : facebookReady({
+            orgId,
+            enabledForDms: wanted.dms,
+            enabledForComments: wanted.comments,
+            messages: [...wanted.messages],
+            mobileReceivedMessage: wanted.afterNumber,
+          }),
     /** Texts not given stay as they are. A first payment or a company not given is forgotten. */
     smart: (wanted: SmartReplies, texts: Readonly<Partial<Record<ReplyLanguage, string>>> = {}) =>
       smartReplies({

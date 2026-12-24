@@ -5,7 +5,7 @@ import { useSideReadResult } from "@/components/applications/cockpit/useSideRead
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { buildSmartReplyText, calculateFinancingEstimate } from "@/convex/utils/smartReplyBuilder";
+import { buildSmartReplyText, calculateFinancingEstimate } from "@/lib/socialReplies";
 import type { ReplyLanguage, ReplyText } from "./socialFacts";
 
 export type Company = FunctionReturnType<typeof api.finance.listCompanies>[number];
