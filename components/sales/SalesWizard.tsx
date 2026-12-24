@@ -33,9 +33,12 @@ export interface WizardDraft {
   savedAt: number;
 }
 
-/** A review needs its customer, so a sale saved without one resumes no later than step 2. */
+/**
+ * A review needs its customer, so a sale saved without one resumes no later than step 2.
+ * No `Math.min`: the contract-skew check cannot prove the type of a step that passes through it.
+ */
 function resumeStep(draft: WizardDraft) {
-  return draft.selectedCustomerId ? draft.currentStep : Math.min(draft.currentStep, 2);
+  return draft.selectedCustomerId || draft.currentStep < 2 ? draft.currentStep : 2;
 }
 
 export function SalesWizard({
