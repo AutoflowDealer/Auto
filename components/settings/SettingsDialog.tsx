@@ -14,7 +14,7 @@ export type SaveAnswer = string | null | false;
  * "Are you sure?", or a few fields. While it saves, the button is busy and the dialog stays. When the
  * server refuses, it says why here and what was typed stays. Closing it gives the keyboard back.
  */
-export function SettingsDialog({ title, name, note, ok, onSave, onClose, children }: Readonly<{
+export function SettingsDialog({ title, name, note, ok, onSave, onClose, afterRefusal, children }: Readonly<{
   title: string;
   /** The row it is about, by its name. */
   name?: string;
@@ -23,6 +23,8 @@ export function SettingsDialog({ title, name, note, ok, onSave, onClose, childre
   ok: string;
   onSave: () => Promise<SaveAnswer>;
   onClose: () => void;
+  /** What else can be done once the server refused. `clear` takes the reason away. */
+  afterRefusal?: (clear: () => void) => ReactNode;
   children?: ReactNode;
 }>) {
   const refusalWords = useRefusalWords();
@@ -51,11 +53,13 @@ export function SettingsDialog({ title, name, note, ok, onSave, onClose, childre
           {refused}
         </p>
       )}
+      {refused && afterRefusal?.(() => setRefused(null))}
     </WorkDialog>
   );
 }
 
-const sameName = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
+/** Two names nobody could tell apart. */
+export const sameName = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
 
 /** Asks for a name: a new one, or another one for `name`. */
 export function NameDialog({ title, name, note, label, ok, taken, refuse, onSave, onClose }: Readonly<{

@@ -27,6 +27,7 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
     locale: language.locale,
   }),
 }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/org1/settings/commission" }));
 vi.mock("@/components/providers/OrgProvider", () => ({
   useOrg: () => ({ activeOrgId: "org1" }),
 }));
@@ -59,14 +60,14 @@ describe.skipIf(!GENERATE)("SCRUM-390 commission notice visual fixture", () => {
     mkdirSync(resolve(OUT_DIR!), { recursive: true });
     language.locale = locale;
     const table = dictionaries[locale] as Record<string, string>;
-    for (const key of ["CommissionMarginNoticeTitle", "CommissionMarginNoticeDesc", "ProfitAmount", "MinProfitLabel"]) {
+    for (const key of ["CommissionMarginNoticeTitle", "CommissionMarginNoticeDesc", "SetComRule", "SetComOfProfit"]) {
       expect(table[key], `${locale} dictionary lacks ${key}`).toBeTruthy();
     }
     const { container } = render(<CommissionSettingsPage />);
     const html = container.innerHTML;
     expect(html).toContain(table.CommissionMarginNoticeDesc);
-    expect(html).toContain(table.MinProfitLabel);
-    expect(html).toContain(table.ProfitAmount);
+    expect(html).toContain(table.SetComRule);
+    expect(html).toContain(table.SetComOfProfit);
     writeFileSync(resolve(OUT_DIR!, `commission-page-${locale}.html`), html);
     cleanup();
   });
