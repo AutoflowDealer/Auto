@@ -4,29 +4,29 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SettingsDialog, sameName, type SaveAnswer } from "@/components/settings/SettingsDialog";
 import { inText } from "@/components/settings/settingsChange";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCurrency } from "@/hooks/useCurrency";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { formOf, readTerms, type Company, type Problems, type TermsField, type TermsForm } from "./companyTerms";
+import { formOf, readTerms, type Company, type Kinds, type Problems, type TermsField, type TermsForm } from "./companyTerms";
 import { TermsFields } from "./TermsFields";
 import { useOpenedCompany } from "./useOpenedCompany";
+import { useOpenedCurrency } from "./useOpenedCurrency";
 import { useSendTerms } from "./useSendTerms";
-import type { Kind } from "./WhoField";
 
 type Shared = Readonly<{
   orgId: Id<"organizations">;
   /** Every company on the page, for the names already taken. */
   companies: readonly Company[];
-  kinds: readonly Kind[] | undefined;
+  kinds: Kinds;
+  /** The dealership's now. */
+  currency: string;
   onClose: () => void;
 }>;
 
 /** Reads the form on the press only: until then nothing is called wrong. */
-function useTermsCheck({ companies, kinds }: Pick<Shared, "companies" | "kinds">) {
+function useTermsCheck({ companies, kinds, currency }: Pick<Shared, "companies" | "kinds" | "currency">) {
   const { t } = useLanguage();
-  const { code } = useCurrency();
   const [problems, setProblems] = useState<Problems>({});
   function check(form: TermsForm, company?: Company) {
-    const read = readTerms({ form, company, live: kinds && new Set(kinds.map((kind) => kind.id)), currency: code });
+    const read = readTerms({ form, company, kinds, currency });
     const name = form.name.trim();
     // A name left alone stays allowed, even beside an old twin.
     const isTaken =
@@ -43,12 +43,14 @@ function useTermsCheck({ companies, kinds }: Pick<Shared, "companies" | "kinds">
   return { check, problemWith, forget: () => setProblems({}) };
 }
 
-export function AddCompanyDialog({ orgId, companies, kinds, onClose }: Shared) {
+export function AddCompanyDialog({ orgId, companies, kinds, currency: live, onClose }: Shared) {
   const { t } = useLanguage();
   const send = useSendTerms(orgId);
   const [form, setForm] = useState(() => formOf());
-  const { check, problemWith } = useTermsCheck({ companies, kinds });
+  const { currency, refusesCurrency, currencyNote } = useOpenedCurrency(live);
+  const { check, problemWith } = useTermsCheck({ companies, kinds, currency });
   async function save(): Promise<SaveAnswer> {
+    if (refusesCurrency()) return false;
     const { terms } = check(form);
     if (!terms) return false;
     await send.add(terms);
@@ -56,17 +58,20 @@ export function AddCompanyDialog({ orgId, companies, kinds, onClose }: Shared) {
   }
   return (
     <SettingsDialog title={t("FinCoAddTitle")} note={t("FinCoAddNote")} ok={t("FinCoAdd")} onSave={save} onClose={onClose}>
-      <TermsFields orgId={orgId} form={form} kinds={kinds} problemWith={problemWith} onChange={setForm} />
+      <TermsFields orgId={orgId} form={form} kinds={kinds} currency={currency} problemWith={problemWith} onChange={setForm} />
+      {currencyNote}
     </SettingsDialog>
   );
 }
 
-export function TermsDialog({ company, orgId, companies, kinds, onClose }: Shared & Readonly<{ company: Company }>) {
+export function TermsDialog({ company, orgId, companies, kinds, currency: live, onClose }: Shared & Readonly<{ company: Company }>) {
   const { t } = useLanguage();
   const send = useSendTerms(orgId);
   const { opened, form, setForm, renewedNote, offerLatest } = useOpenedCompany(company, formOf);
-  const { check, problemWith, forget } = useTermsCheck({ companies, kinds });
+  const { currency, refusesCurrency, currencyNote } = useOpenedCurrency(live);
+  const { check, problemWith, forget } = useTermsCheck({ companies, kinds, currency });
   async function save(): Promise<SaveAnswer> {
+    if (refusesCurrency()) return false;
     const { terms, changed } = check(form, opened);
     if (!terms) return false;
     if (!changed) return null;
@@ -89,7 +94,8 @@ export function TermsDialog({ company, orgId, companies, kinds, onClose }: Share
       }
     >
       {renewedNote}
-      <TermsFields orgId={orgId} form={form} opened={opened} kinds={kinds} problemWith={problemWith} onChange={setForm} />
+      <TermsFields orgId={orgId} form={form} opened={opened} kinds={kinds} currency={currency} problemWith={problemWith} onChange={setForm} />
+      {currencyNote}
     </SettingsDialog>
   );
 }

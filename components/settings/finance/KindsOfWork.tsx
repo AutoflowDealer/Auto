@@ -12,7 +12,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { translateCustomerStatusLabel } from "@/lib/i18n/defaultLabels";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { companiesLosing, type Company, type KindId } from "./companyTerms";
+import { companiesLosing, type Company, type KindId, type Kinds } from "./companyTerms";
 import { BringBackDialog } from "./StopDialogs";
 
 /** The companies a change took a kind of work from, by the names the server answered with. */
@@ -110,12 +110,14 @@ function LostNotice({ orgId, lost, companies, kinds }: Readonly<{
   orgId: Id<"organizations">;
   lost: Lost;
   companies: readonly Company[] | undefined;
-  kinds: readonly NameRow<KindId>[] | undefined;
+  kinds: Kinds;
 }>) {
   const { t, locale } = useLanguage();
   const [asking, setAsking] = useState<Company | null>(null);
-  const withName = (name: string) => companies?.find((company) => company.name === name);
-  const stopped = lost.deactivatedCompanies.filter((name) => !withName(name)?.isActive);
+  // The server answers with names only, and two companies can share one.
+  const withName = (name: string) => companies?.filter((company) => company.name === name) ?? [];
+  const isBackInUse = (named: Company[]) => named.length > 0 && named.every((company) => company.isActive);
+  const stopped = lost.deactivatedCompanies.filter((name) => !isBackInUse(withName(name)));
   const others = lost.updatedCompanies.filter((name) => !lost.deactivatedCompanies.includes(name));
   const toCompanies = `/${orgId}/settings/finance`;
   return (
@@ -123,13 +125,13 @@ function LostNotice({ orgId, lost, companies, kinds }: Readonly<{
       {(stopped.length > 0 || others.length > 0) && (
         <div className={cn(panel, "space-y-4 px-[18px] py-5")}>
           {stopped.map((name) => {
-            const company = withName(name);
+            const [company, twin] = withName(name);
             return (
               <div key={name} className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
                 <p className="min-w-0 flex-[1_1_16rem] font-bold text-(--show-amber-text) [overflow-wrap:anywhere]">
                   {interpolate(t("KindStopped"), { name: inText(name) })}
                 </p>
-                {company ? (
+                {company && !twin ? (
                   <button type="button" onClick={() => setAsking(company)} className={outlineButton}>
                     {interpolate(t("KindDecide"), { name: inText(name) })}
                   </button>

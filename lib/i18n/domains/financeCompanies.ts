@@ -17,6 +17,8 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoNeedsFee: ["{name} [has no fee written]", "{name} [ناقصها رسم التنفيذ]"],
   FinCoNeedsFeeWhy: ["A quote with it cannot be saved until you write its fee, or say it takes none.", "ما بينحفظ عرض سعر عليها لحد ما تكتب الرسم، أو تحكي إنها ما بتاخذ رسم."],
   FinCoFillFee: ["Fill in the fee", "اكتب الرسم"],
+  FinCoNeedsKind: ["{name} [accepts no kind of work shown now]", "{name} [ما بتقبل ولا نوع شغل من المبيّنين]"],
+  FinCoDecideWho: ["Decide who it accepts", "قرّر مين بتقبل"],
   FinCoNeedsAnswer: ["{name} [still needs an answer]", "{name} [ناقصها جواب]"],
   FinCoNeedsAnswerWhy: [
     "Quotes can be saved. Later, the deal needs the share it pays and how it counts the first payment, to work out the amount to ask it for.",
@@ -39,7 +41,18 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoStatus_noFee: ["Fee missing", "ناقصها الرسم"],
   FinCoStatus_stopsLater: ["Answer missing", "ناقصها جواب"],
   FinCoStatus_stopped: ["Stopped", "موقوفة"],
+  FinCoStatus_noKind: ["No kind of work shown", "ما في نوع شغل مبيّن"],
+  FinCoStatus_noMatch: ["Accepts no kind shown now", "ما بتقبل ولا نوع مبيّن"],
+  FinCoStatus_unknown: ["Not known yet", "لسا مش معروف"],
   FinCoWhy_noFee: ["No quote can be saved with it until its fee is written.", "ما بينحفظ عليها عرض سعر لحد ما ينكتب الرسم."],
+  FinCoWhy_noKind: [
+    "No quote can be saved with it while no kind of customer work is shown.",
+    "ما بينحفظ عليها عرض سعر طول ما في ولا نوع شغل مبيّن.",
+  ],
+  FinCoWhy_noMatch: [
+    "No quote can be saved with it: the kinds of work it accepts are all hidden or deleted now.",
+    "ما بينحفظ عليها عرض سعر: أنواع الشغل اللي بتقبلها كلها مخبّاية أو محذوفة هلأ.",
+  ],
   FinCoWhy_stopsLater: [
     "Quotes can be saved with it. The deal later needs what is still missing here.",
     "عروض السعر بتنحفظ عليها. بس الصفقة بعدين بدها اللي ناقص هون.",
@@ -84,14 +97,17 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoOffsetsHint: ["Until it is answered, the deal does not suggest the amount to ask for.", "لحد ما ينجاوب، الصفقة ما بتقترح المبلغ اللي بنطلبه."],
   FinCoInsurance: ["Insurance a year, %", "التأمين بالسنة، %"],
   FinCoCommission: ["Commission, {currency}", "العمولة، {currency}"],
-  FinCoOnCommission: ["Does the company take its profit on the commission too?", "الشركة بتاخذ ربح على العمولة كمان؟"],
-  FinCoOnCommissionHint: ["Until it is answered, quotes count profit on it.", "لحد ما ينجاوب، عروض السعر بتحسب عليها ربح."],
+  FinCoOnCommission: [
+    "Does the company count its profit and the insurance on the commission too?",
+    "الشركة بتحسب الربح والتأمين على العمولة كمان؟",
+  ],
+  FinCoOnCommissionHint: ["Until it is answered, quotes count both on it.", "لحد ما ينجاوب، عروض السعر بتحسبهم الثنين عليها."],
   FinCoWho: ["Whose work does it accept?", "بتقبل مين من العملاء؟"],
   FinCoWhoEveryone: ["Everyone", "الكل"],
   FinCoWhoSome: ["Only some", "ناس معيّنين"],
   FinCoWhoNobodySaid: ["Decided when you bring it back", "بتقرر لما ترجّعها"],
   FinCoWhoNoneLeft: ["Nobody on the list now", "ما ضل حدا من القائمة"],
-  FinCoKindsLoading: ["Loading the kinds of work. Try again in a moment.", "عم نجيب أنواع الشغل. جرّب بعد لحظة."],
+  FinCoKindsLoading: ["Loading the kinds of work. One moment.", "عم نجيب أنواع الشغل. لحظة."],
   FinCoNoKinds: ["No kind of work is shown now.", "ما في ولا نوع شغل مبيّن هلأ."],
   FinCoToKinds: ["Go to the kinds of work", "روح على أنواع الشغل"],
 
@@ -110,12 +126,17 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoNeedKind: ["Choose at least one kind of work.", "اختار نوع شغل واحد عالأقل."],
 
   // Changed by somebody else meanwhile
-  FinCoChangedElsewhere: [
-    "Somebody changed this company after you opened it. You can load its latest terms here; what you typed will be cleared.",
-    "حدا غيّر هالشركة بعد ما فتحتها. بتقدر تجيب آخر شروط محفوظة هون، بس اللي كتبته بنمسح.",
+  FinCoChangedElsewhere: ["Somebody changed this company after you opened it.", "حدا غيّر هالشركة بعد ما فتحتها."],
+  FinCoLatestClears: [
+    "You can load its latest terms here; what you typed will be cleared.",
+    "بتقدر تجيب آخر شروط محفوظة هون، بس اللي كتبته بنمسح.",
   ],
   FinCoTakeLatest: ["Load the latest terms", "هات آخر الشروط"],
   FinCoLatestShown: ["These are the latest saved terms.", "هاي آخر شروط محفوظة."],
+  FinCoCurrencyChanged: [
+    "The dealership's currency changed from {from} to {to} after you opened this. Close it and open it again to write the amounts in {to}.",
+    "عملة المعرض تغيّرت من {from} لـ {to} بعد ما فتحت هون. سكّر وافتح من جديد عشان تكتب المبالغ بـ {to}.",
+  ],
 
   // The fee alone
   FinCoFeeTitle: ["Its execution fee", "رسم التنفيذ عندها"],
@@ -133,11 +154,17 @@ const financeCompaniesMessages = defineBilingualMessages({
     "New quotes will not be able to use it. Quotes and deals already saved keep their terms, and you can bring it back any time.",
     "عروض السعر الجديدة ما رح تقدر تستعملها. العروض والصفقات المحفوظة بتضل على شروطها، وبتقدر ترجّعها بأي وقت.",
   ],
+  FinCoStopAlready: ["It is already stopped. Nothing is left to do here.", "هي موقوفة من قبل. ما ضل إشي تعمله هون."],
+  FinCoStopSeen: ["Understood", "تمام"],
   FinCoStopped: ["{name} is stopped now.", "وقّفنا {name}."],
   FinCoBringBack: ["Bring it back", "رجّعها"],
   FinCoBackTitle: ["Bring this company back?", "ترجّع هالشركة؟"],
   FinCoBackNote: ["It comes back with the terms saved here. Say who it accepts.", "بترجع بالشروط المحفوظة هون. احكي مين بتقبل."],
-  FinCoBack: ["{name} can be used in quotes again.", "رجعت {name} لعروض السعر."],
+  FinCoBack: ["{name} is back in use.", "رجّعنا {name}."],
+  FinCoBackNoFee: [
+    "{name} is back in use. No quote can be saved with it until its fee is written.",
+    "رجّعنا {name}. ما بينحفظ عليها عرض سعر لحد ما ينكتب الرسم.",
+  ],
 
   // The worked example
   FinCoExample: ["The same car at each company", "نفس السيارة عند كل شركة"],
@@ -148,7 +175,6 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoColCompany: ["Company", "الشركة"],
   FinCoColFinances: ["Finances", "بتموّل"],
   FinCoColInstalment: ["Instalment a month", "القسط بالشهر"],
-  FinCoFeeMissing: ["Fee missing", "ناقصها الرسم"],
   FinCoLongestTerm: ["Its longest term is {months}", "أطول مدة عندها {months}"],
 
   // The papers

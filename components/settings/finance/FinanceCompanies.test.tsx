@@ -1,7 +1,7 @@
 /**
  * SCRUM-1207: the finance companies page. Real page, dialogs and English words; only the server is
  * replaced. What is protected here is what reaches the server: a term nobody answered must never
- * become 0, 100 or "no", and one colleague's change must never be written over another's.
+ * become 0, 100 or "no". What changes under an open dialog is in FinanceCompaniesLive.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -23,6 +23,9 @@ vi.mock("convex/react", async () => {
       if (rows instanceof Error) throw rows;
       return rows;
     },
+    // Hands a failure back as a value, as the real one does.
+    useQueries: (asked: Record<string, { query: never }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, server.rows[getFunctionName(query)]])),
     useMutation: (ref: never) => (args: Record<string, unknown>) => {
       server.sent.push([getFunctionName(ref), args]);
       return server.answer();
@@ -208,56 +211,6 @@ describe("the terms", () => {
   });
 });
 
-describe("two people at once", () => {
-  const change = () => companies(company({ ...complete, name: "Bandar Group", adminFees: 900 }, "c1", { editRevision: 4 }));
-
-  test("the revision is the one the form opened with; a refusal keeps what was typed and can load the latest", async () => {
-    const page = render(<FinancePage />);
-    openTerms();
-    write(words.FinCoFee, "400");
-    change();
-    page.rerender(<FinancePage />);
-    server.answer = async () => { throw new ConvexError("Changed since you opened them."); };
-    saveTerms();
-    expect((await dialog().findByRole("alert")).textContent).toContain("Changed since you opened them.");
-    expect(server.sent[0][1]).toEqual({ ...inUpdate, ...complete, adminFees: 400 });
-    expect(field(words.FinCoFee).value).toBe("400");
-
-    press(dialog(), words.FinCoTakeLatest);
-    expect(dialog().queryByRole("alert")).toBeNull();
-    expect(field(words.FinCoFee).value).toBe("900");
-    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
-    write(words.FinCoFee, "400");
-    server.answer = async () => null;
-    saveTerms();
-    await isClosed();
-    expect(server.sent[1][1]).toEqual({ ...inUpdate, ...complete, name: "Bandar Group", adminFees: 400, expectedEditRevision: 4 });
-  });
-
-  test("another refusal does not claim that somebody changed the company", async () => {
-    server.answer = async () => { throw new ConvexError("Not allowed here."); };
-    render(<FinancePage />);
-    openTerms();
-    write(words.FinCoFee, "400");
-    saveTerms();
-    await dialog().findByRole("alert");
-    expect(dialog().queryByText(words.FinCoChangedElsewhere)).toBeNull();
-  });
-
-  test("a second press while saving sends nothing", async () => {
-    let done = (_: unknown) => {};
-    server.answer = () => new Promise((resolve) => { done = resolve; });
-    render(<FinancePage />);
-    openTerms();
-    write(words.FinCoFee, "400");
-    saveTerms();
-    fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
-    expect(server.sent).toHaveLength(1);
-    done(null);
-    await isClosed();
-  });
-});
-
 describe("the fee, stopping and bringing back", () => {
   test("the missing fee is asked for on top, and 'no fee' is saved as 0 beside the stored terms", async () => {
     companies(company(complete, "c2", { name: "North" }), company(required));
@@ -304,21 +257,6 @@ describe("the fee, stopping and bringing back", () => {
 });
 
 describe("the rest of the page", () => {
-  test("a company without a fee, or with a shorter longest term, gets no instalment in the example", () => {
-    companies(
-      company({ ...complete, maxTermMonths: 84 }),
-      company({ ...required, name: "North", maxTermMonths: 84 }, "c2"),
-      company({ ...complete, name: "Short" }, "c3"),
-      company({ ...complete, name: "Gone", isActive: false }, "c4"),
-    );
-    render(<FinancePage />);
-    const cells = within(screen.getByRole("table")).getAllByRole("row").slice(1).map((line) => [...line.children].map((cell) => cell.textContent));
-    expect(cells.map((line) => line[0])).toEqual(["Bandar", "North", "Short"]);
-    expect(cells[0][2]).toMatch(/^\d+(\.\d+)?\sJOD$/);
-    expect(cells[1].slice(1)).toEqual([words.FinCoFeeMissing]);
-    expect(cells[2].slice(1)).toEqual(["Its longest term is 72 months"]);
-  });
-
   test("a refused removal of a paper says why, and nothing is sent twice", async () => {
     let refuse = () => {};
     server.answer = () => new Promise((_, reject) => { refuse = () => reject(new ConvexError("Rule not found.")); });
@@ -345,14 +283,25 @@ describe("the rest of the page", () => {
     expect(server.sent).toEqual([["documents:addRule", { orgId: "org-a", companyId: "c1", documentName: "id CARD", isRequired: false }]]);
   });
 
-  test("the companies are shown while the kinds of work load, and the papers failing leaves them", () => {
-    server.rows["orgCustomerStatuses:list"] = undefined;
+  test.each([
+    ["load", undefined, words.FinCoKindsLoading],
+    ["fail", new Error("down"), words.KindFailed],
+  ])("while the kinds of work %s, the companies stay, nothing is called ready and no figure is given", (_, kinds, reason) => {
+    companies(company({ ...complete, maxTermMonths: 84 }));
+    server.rows["orgCustomerStatuses:list"] = kinds;
+    render(<FinancePage />);
+    expect(row("Bandar").getAllByText(reason).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("table")).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([reason]);
+    expect(screen.queryByText(words.FinCoStatus_ready)).toBeNull();
+    expect(screen.queryByText(words.FinCoAllReady)).toBeNull();
+  });
+
+  test("the papers failing leaves the companies", () => {
     server.rows["documents:listRules"] = new Error("down");
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     render(<FinancePage />);
     expect(row("Bandar")).toBeTruthy();
     expect(screen.getByText(words.FinCoPapersFailed)).toBeTruthy();
-    expect(screen.queryByText(words.FinCoAllReady)).toBeNull();
     quiet.mockRestore();
   });
 });

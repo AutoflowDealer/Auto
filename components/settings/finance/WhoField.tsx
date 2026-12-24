@@ -3,16 +3,13 @@ import Link from "next/link";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { ChoiceField } from "@/components/tasks/TaskFields";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { KindId, WhoAnswer } from "./companyTerms";
-
-export type Kind = { id: KindId; name: string };
+import { kindsUnknown, type KindId, type Kinds, type WhoAnswer } from "./companyTerms";
 
 /** Whose work the company accepts: everyone's, or some kinds from the dealership's own list. */
 export function WhoField({ orgId, value, kinds, error, onChange }: Readonly<{
   orgId: Id<"organizations">;
   value: WhoAnswer;
-  /** The kinds of work shown now; undefined while they load. */
-  kinds: readonly Kind[] | undefined;
+  kinds: Kinds;
   error?: string;
   onChange: (value: WhoAnswer) => void;
 }>) {
@@ -33,7 +30,7 @@ export function WhoField({ orgId, value, kinds, error, onChange }: Readonly<{
       />
       {value.who === "some" && !kinds && (
         <p role="status" className="text-muted-foreground">
-          {t("FinCoKindsLoading")}
+          {t(kindsUnknown(kinds))}
         </p>
       )}
       {value.who === "some" && kinds?.length === 0 && (

@@ -114,6 +114,25 @@ test("the companies the server stopped are named after, with a way to say who th
   expect(plain(document.body.textContent)).not.toContain(said(words.KindStopped, "OnlyArmy"));
 });
 
+test.each([
+  ["was stopped before", false],
+  ["is in use", true],
+])("a stopped company whose name another one has, which %s, is never opened from here", async (_, isActive) => {
+  const twin = { ...company("OnlyArmy", isActive ? ["taxi"] : [], isActive), _id: "twin" };
+  server.rows["finance:listCompanies"] = [twin, company("OnlyArmy", ["army"])];
+  render(<SourcesPage />);
+  press(row("Army"), words.SetListHide);
+  server.answer = async () => {
+    server.rows["finance:listCompanies"] = [twin, company("OnlyArmy", [], false)];
+    return { updatedCompanies: ["OnlyArmy"], deactivatedCompanies: ["OnlyArmy"] };
+  };
+  press(dialog(), words.SetListHide);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(plain(document.body.textContent)).toContain(said(words.KindStopped, "OnlyArmy"));
+  expect(screen.queryByRole("button", { name: /OnlyArmy/ })).toBeNull();
+  expect(screen.getByRole("link", { name: words.KindToCompanies }).getAttribute("href")).toBe("/org-a/settings/finance");
+});
+
 test("an empty list offers the ready one, and hiding the last shown kind warns", async () => {
   const page = render(<SourcesPage />);
   server.rows["orgCustomerStatuses:list"] = [{ _id: "army", label: "Army", order: 0, isActive: true }];

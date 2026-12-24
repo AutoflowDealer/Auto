@@ -3,30 +3,27 @@ import { useId } from "react";
 import { useTermLabel } from "@/components/accounting/openingExpensePrepaid/expensePrepaidShared";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SectionHead } from "@/components/settings/SectionHead";
-import { useCurrency } from "@/hooks/useCurrency";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
-import { EXAMPLE, exampleFor, type Company, type ExampleRow } from "./companyTerms";
+import { EXAMPLE, exampleFor, kindsUnknown, type Company, type ExampleRow, type Kinds } from "./companyTerms";
 
 const cell = "border-b py-3 pe-3 text-start align-top last:pe-0";
 // Only a long name may break inside a word: an amount cut in two reads as two amounts.
 const figure = `${cell} whitespace-nowrap`;
 
 /** The same car at every company in use, worked out as a quote works it out. */
-export function ExampleTable({ companies }: Readonly<{ companies: readonly Company[] }>) {
+export function ExampleTable({ companies, kinds, currency }: Readonly<{ companies: readonly Company[]; kinds: Kinds; currency: string }>) {
   const { t, locale } = useLanguage();
-  const { code } = useCurrency();
   const months = useTermLabel();
   const id = useId();
   const active = companies.filter((company) => company.isActive);
   if (!active.length) return null;
 
-  const money = (amount: number) => formatMoneyDisplay(amount, code, locale);
-  function whyNot(row: Extract<ExampleRow, { missing: string }>, company: Company) {
-    if (row.missing === "fee") return t("FinCoFeeMissing");
-    return row.missing === "term"
-      ? interpolate(t("FinCoLongestTerm"), { months: months(company.maxTermMonths) })
-      : t("FinCoGraceTooLong");
+  const money = (amount: number) => formatMoneyDisplay(amount, currency, locale);
+  function whyNot({ missing }: Extract<ExampleRow, { missing: string }>, company: Company) {
+    if (missing === "term") return interpolate(t("FinCoLongestTerm"), { months: months(company.maxTermMonths) });
+    if (missing === "grace") return t("FinCoGraceTooLong");
+    return t(missing === "unknown" && !kinds ? kindsUnknown(kinds) : `FinCoStatus_${missing}`);
   }
   return (
     <section aria-labelledby={id}>
@@ -51,7 +48,7 @@ export function ExampleTable({ companies }: Readonly<{ companies: readonly Compa
         </thead>
         <tbody>
           {active.map((company) => {
-            const row = exampleFor(company);
+            const row = exampleFor(company, kinds);
             return (
               <tr key={company._id}>
                 <th scope="row" className={`${cell} font-bold [overflow-wrap:anywhere]`}>

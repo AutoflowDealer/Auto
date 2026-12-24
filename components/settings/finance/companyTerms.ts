@@ -1,6 +1,6 @@
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
-import { calculateUnifiedMurabaha, isRequestedFinancingTermValid } from "@/lib/financing";
+import { calculateUnifiedMurabaha, isRequestedFinancingTermValid, matchingCustomerEligibilityStatusIds } from "@/lib/financing";
 import { PERCENT_DECIMAL_PLACES } from "@/lib/financingEconomics";
 import { moneyDisplayScale } from "@/lib/moneyDisplay";
 
@@ -15,6 +15,12 @@ export type Company = Pick<
   | "includesCommissionInDebt" | "maxFinancingLTV" | "defaultLtvPercent" | "customerFirstPaymentOffsetsUnfinancedShare"
 >;
 export type KindId = Id<"orgCustomerStatuses">;
+export type Kind = { id: KindId; name: string };
+/** The kinds of work shown now; undefined while they load, null when they could not be loaded. */
+export type Kinds = readonly Kind[] | null | undefined;
+
+/** Why the kinds of work are not known. */
+export const kindsUnknown = (kinds: null | undefined) => (kinds === null ? "KindFailed" : "FinCoKindsLoading");
 
 const NUMBER_TERMS = [
   "profitRate", "maxTermMonths", "gracePeriodMonths", "adminFees", "defaultLtvPercent", "maxFinancingLTV", "insuranceRate", "commission",
@@ -133,22 +139,22 @@ const sameKinds = (one: readonly KindId[], other: readonly KindId[]) =>
 
 export type WhoAnswer = Pick<TermsForm, "who" | "kinds">;
 
-/** Who a company accepts, as answered. `live` holds the kinds of work shown now; undefined while they load. */
-export function readWho({ who, kinds }: WhoAnswer, live: ReadonlySet<KindId> | undefined): { accepted: KindId[] } | { problem: string } {
+/** Who a company accepts, as answered. */
+export function readWho({ who, kinds }: WhoAnswer, shown: Kinds): { accepted: KindId[] } | { problem: string } {
   if (who === "") return { problem: "FinCoNeedWho" };
   if (who === "everyone") return { accepted: [] };
-  if (!live) return { problem: "FinCoKindsLoading" };
+  if (!shown) return { problem: kindsUnknown(shown) };
   // Only the ones that still exist and are shown: the server drops the others, and may stop the company.
-  const accepted = kinds.filter((id) => live.has(id));
+  const accepted = kinds.filter((id) => shown.some((kind) => kind.id === id));
   return accepted.length ? { accepted } : { problem: "FinCoNeedKind" };
 }
 
 /** Reads the whole form: what is wrong with it, or the terms to send. */
-export function readTerms({ form, company, live, currency }: Readonly<{
+export function readTerms({ form, company, kinds, currency }: Readonly<{
   form: TermsForm;
   /** As it was when the form opened. Left out for a new company. */
   company?: Company;
-  live: ReadonlySet<KindId> | undefined;
+  kinds: Kinds;
   currency: string;
 }>): { problems: Problems; terms?: Terms; changed: boolean } {
   const opened = formOf(company);
@@ -169,7 +175,7 @@ export function readTerms({ form, company, live, currency }: Readonly<{
   if (!typedName) problems.name = "SetListNeedName";
   // Left as it was, it is not sent, and so not judged either: the server keeps what it has.
   const isWhoAnswered = !company || form.who !== opened.who || !sameKinds(form.kinds, opened.kinds);
-  const who = isWhoAnswered ? readWho(form, live) : undefined;
+  const who = isWhoAnswered ? readWho(form, kinds) : undefined;
   if (who && "problem" in who) problems.who = who.problem;
 
   if (Object.keys(problems).length || profitRate === undefined || maxTermMonths === undefined || gracePeriodMonths === undefined)
@@ -191,29 +197,38 @@ export function readTerms({ form, company, live, currency }: Readonly<{
   return { problems, terms, changed };
 }
 
-/** Two different gaps: without a fee no quote can be saved; without the other two the deal stops later. */
-export type Readiness = "stopped" | "noFee" | "stopsLater" | "ready";
-export function readinessOf(company: Company): Readiness {
+/**
+ * Whether `quotes.saveQuote` would take a quote with this company. It refuses one without a fee, and one
+ * without a kind of work that is shown now and that the company accepts. "stopsLater" is another gap:
+ * the quote is saved, and the deal misses an answer later.
+ */
+export type Readiness = "stopped" | "noFee" | "unknown" | "noKind" | "noMatch" | "stopsLater" | "ready";
+export function readinessOf(company: Company, kinds: Kinds): Readiness {
   if (!company.isActive) return "stopped";
   if (company.adminFees === undefined) return "noFee";
+  if (!kinds) return "unknown";
+  if (!kinds.length) return "noKind";
+  if (!matchingCustomerEligibilityStatusIds(kinds.map((kind) => kind.id), company.acceptedStatuses).length) return "noMatch";
   if (company.defaultLtvPercent === undefined || company.customerFirstPaymentOffsetsUnfinancedShare === undefined) return "stopsLater";
   return "ready";
 }
 
 /** The car of the worked example, in the dealership's currency. */
 export const EXAMPLE = { vehiclePrice: 15000, downPayment: 1500, termMonths: 84 } as const;
-export type ExampleRow = { financed: number; instalment: number } | { missing: "fee" | "term" | "grace" };
+export type ExampleRow = { financed: number; instalment: number } | { missing: Exclude<Readiness, "stopsLater" | "ready"> | "term" | "grace" };
 
 /** What this company's quote would say for the example car, worked out as `quotes.saveQuote` does. */
-export function exampleFor(company: Company): ExampleRow {
-  if (company.adminFees === undefined) return { missing: "fee" };
+export function exampleFor(company: Company, kinds: Kinds): ExampleRow {
+  const readiness = readinessOf(company, kinds);
+  if (readiness !== "ready" && readiness !== "stopsLater") return { missing: readiness };
   if (EXAMPLE.termMonths > company.maxTermMonths) return { missing: "term" };
   if (!isRequestedFinancingTermValid({ ...EXAMPLE, gracePeriodMonths: company.gracePeriodMonths, maxTermMonths: company.maxTermMonths }))
     return { missing: "grace" };
   const { financedAmount, monthlyInstallment } = calculateUnifiedMurabaha({
     ...EXAMPLE,
     commission: company.commission ?? 0,
-    processingFees: company.adminFees,
+    // Never the 0: without a fee it returned above.
+    processingFees: company.adminFees ?? 0,
     annualProfitRate: company.profitRate,
     annualInsuranceRate: company.insuranceRate ?? 0,
     gracePeriodMonths: company.gracePeriodMonths,

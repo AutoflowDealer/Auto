@@ -54,7 +54,7 @@ afterEach(() => {
   mutations.update.mockClear();
 });
 
-const shared = { orgId: "org_1" as never, companies: [], kinds: [], onClose: () => {} };
+const shared = { orgId: "org_1" as never, companies: [], kinds: [], currency: "JOD", onClose: () => {} };
 
 function existing(rule: boolean | undefined) {
   return {

@@ -5,26 +5,23 @@ import { outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { RowActions, SettingsRow } from "@/components/settings/SettingsList";
 import { inText } from "@/components/settings/settingsChange";
-import { useCurrency } from "@/hooks/useCurrency";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
-import { readinessOf, type Company, type Readiness } from "./companyTerms";
-import type { Kind } from "./WhoField";
+import { kindsUnknown, readinessOf, type Company, type Kinds, type Readiness } from "./companyTerms";
 
 export type CompanyQuestion = "terms" | "fee" | "stop" | "back";
 
-const TONES = { stopped: "quiet", noFee: "warning", stopsLater: "warning", ready: "good" } as const satisfies Record<Readiness, string>;
+const TONES = {
+  stopped: "quiet", unknown: "quiet", noFee: "warning", noKind: "warning", noMatch: "warning", stopsLater: "warning", ready: "good",
+} as const satisfies Record<Readiness, string>;
+
+type Facts = Readonly<{ company: Company; kinds: Kinds; currency: string }>;
 
 /** One company: what it takes, and whether a quote can use it. Opening it shows its terms and what can be done. */
-export function CompanyRow({ company, kinds, onAsk }: Readonly<{
-  company: Company;
-  /** The kinds of work shown now; undefined while they load. */
-  kinds: readonly Kind[] | undefined;
-  onAsk: (what: CompanyQuestion) => void;
-}>) {
+export function CompanyRow({ company, kinds, currency, onAsk }: Facts & Readonly<{ onAsk: (what: CompanyQuestion) => void }>) {
   const { t } = useLanguage();
   const months = useTermLabel();
-  const readiness = readinessOf(company);
+  const readiness = readinessOf(company, kinds);
   const button = (what: CompanyQuestion, word: string) => (
     <button type="button" onClick={() => onAsk(what)} className={outlineButton}>
       {word}
@@ -36,8 +33,10 @@ export function CompanyRow({ company, kinds, onAsk }: Readonly<{
       note={interpolate(t("FinCoLine"), { rate: company.profitRate, months: months(company.maxTermMonths) })}
       status={{ tone: TONES[readiness], text: t(`FinCoStatus_${readiness}`) }}
     >
-      {readiness !== "ready" && <p className="text-muted-foreground">{t(`FinCoWhy_${readiness}`)}</p>}
-      <CompanyFacts company={company} kinds={kinds} />
+      {readiness !== "ready" && (
+        <p className="text-muted-foreground">{t(readiness === "unknown" && !kinds ? kindsUnknown(kinds) : `FinCoWhy_${readiness}`)}</p>
+      )}
+      <CompanyFacts company={company} kinds={kinds} currency={currency} />
       <RowActions>
         {readiness === "noFee" && button("fee", t("FinCoFillFee"))}
         {button("terms", t("FinCoTerms"))}
@@ -47,18 +46,18 @@ export function CompanyRow({ company, kinds, onAsk }: Readonly<{
   );
 }
 
-function CompanyFacts({ company, kinds }: Readonly<{ company: Company; kinds: readonly Kind[] | undefined }>) {
+/** A company's terms as they are saved. */
+export function CompanyFacts({ company, kinds, currency }: Facts) {
   const { t, locale } = useLanguage();
-  const { code } = useCurrency();
   const months = useTermLabel();
   /** Unset is said as unset: it is neither 0 nor 100. */
   const known = (value: number | undefined, words: (value: number) => string) => (value === undefined ? t("FinCoNotSet") : words(value));
-  const money = (amount: number) => formatMoneyDisplay(amount, code, locale);
+  const money = (amount: number) => formatMoneyDisplay(amount, currency, locale);
   const percent = (value: number) => `${value}%`;
 
   function whoSaid() {
     if (!company.acceptedStatuses?.length) return t(company.isActive ? "FinCoWhoEveryone" : "FinCoWhoNobodySaid");
-    if (!kinds) return t("FinCoKindsLoading");
+    if (!kinds) return t(kindsUnknown(kinds));
     const names = kinds.filter((kind) => company.acceptedStatuses?.includes(kind.id)).map((kind) => inText(kind.name));
     return names.length ? new Intl.ListFormat(locale, { type: "conjunction" }).format(names) : t("FinCoWhoNoneLeft");
   }

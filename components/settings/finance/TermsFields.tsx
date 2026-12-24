@@ -2,24 +2,23 @@
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SelectField, TextField } from "@/components/tasks/TaskFields";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCurrency } from "@/hooks/useCurrency";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
-import type { Answer, Company, NumberTerm, TermsField, TermsForm } from "./companyTerms";
-import { WhoField, type Kind } from "./WhoField";
+import type { Answer, Company, Kinds, NumberTerm, TermsField, TermsForm } from "./companyTerms";
+import { WhoField } from "./WhoField";
 
 /** Everything a finance company's terms ask. What may stay unanswered says so in its label. */
-export function TermsFields({ orgId, form, opened, kinds, problemWith, onChange }: Readonly<{
+export function TermsFields({ orgId, form, opened, kinds, currency, problemWith, onChange }: Readonly<{
   orgId: Id<"organizations">;
   form: TermsForm;
   /** The company as the form opened with it; left out for a new one. */
   opened?: Company;
-  kinds: readonly Kind[] | undefined;
+  kinds: Kinds;
+  currency: string;
   problemWith: (field: TermsField) => string | undefined;
   onChange: (form: TermsForm) => void;
 }>) {
   const { t, locale } = useLanguage();
-  const { code } = useCurrency();
   const set = (part: Partial<TermsForm>) => onChange({ ...form, ...part });
   /** What each number field needs besides its value. */
   const number = (term: NumberTerm) => ({
@@ -28,7 +27,7 @@ export function TermsFields({ orgId, form, opened, kinds, problemWith, onChange 
     inputMode: "decimal" as const,
     error: problemWith(term),
   });
-  const inMoney = (label: string) => interpolate(label, { currency: moneyDisplayLabel(code, locale) });
+  const inMoney = (label: string) => interpolate(label, { currency: moneyDisplayLabel(currency, locale) });
   /** A stored answer cannot be taken back, so "not answered yet" is offered only while it is true. */
   const yesNo = (stored: boolean | undefined): (readonly [Answer, string])[] => [
     ...(stored === undefined ? [["", t("FinCoNotAnswered")] as const] : []),

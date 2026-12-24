@@ -22,17 +22,20 @@ export function useOpenedCompany<Form>(live: Company, read: (company: Company) =
   const [opened, setOpened] = useState(live);
   const [form, setForm] = useState(() => read(live));
   const [renewals, setRenewals] = useState(0);
+  const hasChanged = revisionOf(live) !== revisionOf(opened);
 
-  function takeLatest(clear: () => void) {
+  function takeLatest() {
     setOpened(live);
     setForm(read(live));
     setRenewals((count) => count + 1);
-    clear();
   }
   return {
     opened,
     form,
     setForm,
+    /** Whether somebody else changed the company since. */
+    hasChanged,
+    takeLatest,
     /** Said over the fields once they were read again. */
     renewedNote: renewals > 0 && (
       <p key={renewals} ref={takeKeyboard} tabIndex={-1} role="status" className="font-bold outline-none sm:col-span-full">
@@ -41,10 +44,19 @@ export function useOpenedCompany<Form>(live: Company, read: (company: Company) =
     ),
     /** For <SettingsDialog afterRefusal>: only when somebody else really changed the company. */
     offerLatest: (clear: () => void) =>
-      revisionOf(live) !== revisionOf(opened) && (
+      hasChanged && (
         <div className="space-y-2.5 sm:col-span-full">
-          <p>{t("FinCoChangedElsewhere")}</p>
-          <button type="button" onClick={() => takeLatest(clear)} className={outlineButton}>
+          <p>
+            {t("FinCoChangedElsewhere")} {t("FinCoLatestClears")}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              takeLatest();
+              clear();
+            }}
+            className={outlineButton}
+          >
             {t("FinCoTakeLatest")}
           </button>
         </div>
