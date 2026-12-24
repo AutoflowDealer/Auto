@@ -210,7 +210,27 @@ describe("rating", () => {
 describe("keyboard focus after a rated reply leaves the list", () => {
   // Compared as elements: when the focus is lost it is on `body`, whose text holds every card's text.
   const cardWith = (text: string) => screen.getByText(text).closest("li");
-  const [first, second, third] = ["r1", "r2", "r3"].map((_id) => reply({ _id, replyText: `Text of ${_id}` }));
+  const five = ["r1", "r2", "r3", "r4", "r5"].map((_id) => reply({ _id, replyText: `Text of ${_id}` }));
+  const [first, second, third, fourth, fifth] = five;
+
+  /** Lists five replies, rates those at `rated` without the saves finishing, and focuses one of them. */
+  function rateAndFocus(rated: number[], focusedAt: number) {
+    stubs.save.mockReturnValue(new Promise(() => {}));
+    stubs.pages.set("unrated", done(...five));
+    const { rerender } = show();
+    const correctAt = (index: number) => button("Correct", screen.getAllByRole("listitem")[index]);
+    for (const index of rated) {
+      correctAt(index).focus();
+      fireEvent.click(correctAt(index));
+    }
+    const focused = correctAt(focusedAt);
+    focused.focus();
+    const listBecomes = (...remaining: unknown[]) => {
+      stubs.pages.set("unrated", done(...remaining));
+      rerender(<LeadShadowReplies orgId={ORG_ID} />);
+    };
+    return { focused, listBecomes };
+  }
 
   /** Rates the reply at `index`, then lets the live list drop it, as Convex does. */
   async function rateAndLeave(index: number, remaining: unknown[]) {
@@ -255,40 +275,54 @@ describe("keyboard focus after a rated reply leaves the list", () => {
   });
 
   describe("with two ratings saving at once", () => {
-    const fourth = reply({ _id: "r4", replyText: "Text of r4" });
-
-    /** Rates the first two replies, then puts the focus on the one at `focused`. */
-    function rateFirstTwo(focused: number) {
-      stubs.save.mockReturnValue(new Promise(() => {}));
-      stubs.pages.set("unrated", done(first, second, third, fourth));
-      const { rerender } = show();
-      const buttons = screen.getAllByRole("listitem").slice(0, 2).map((card) => button("Correct", card));
-      buttons.forEach((correct) => fireEvent.click(correct));
-      buttons[focused].focus();
-      return (...remaining: unknown[]) => {
-        stubs.pages.set("unrated", done(...remaining));
-        rerender(<LeadShadowReplies orgId={ORG_ID} />);
-      };
-    }
-
     test("moves on when the first one rated leaves first", () => {
-      const listBecomes = rateFirstTwo(0);
-      listBecomes(second, third, fourth);
+      const { listBecomes } = rateAndFocus([0, 1], 0);
+      listBecomes(second, third, fourth, fifth);
       expect(document.activeElement).toBe(cardWith("Text of r2"));
     });
 
     test("keeps the right place after a reply above has left", () => {
-      const listBecomes = rateFirstTwo(1);
-      listBecomes(second, third, fourth);
-      listBecomes(third, fourth);
+      const { listBecomes } = rateAndFocus([0, 1], 1);
+      listBecomes(second, third, fourth, fifth);
+      listBecomes(third, fourth, fifth);
       expect(document.activeElement).toBe(cardWith("Text of r3"));
     });
 
     test("goes to the next reply when both leave together", () => {
-      const listBecomes = rateFirstTwo(1);
-      listBecomes(third, fourth);
+      const { listBecomes } = rateAndFocus([0, 1], 1);
+      listBecomes(third, fourth, fifth);
       expect(document.activeElement).toBe(cardWith("Text of r3"));
     });
+
+    test("goes on from the reply that held the focus, not from the first one to leave", () => {
+      const { listBecomes } = rateAndFocus([0, 2], 2);
+      listBecomes(second, fourth, fifth);
+      expect(document.activeElement).toBe(cardWith("Text of r4"));
+    });
+  });
+
+  test("stays away after a click on empty space, so the page does not jump", () => {
+    const { focused, listBecomes } = rateAndFocus([0], 0);
+    focused.blur();
+    listBecomes(second, third, fourth, fifth);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("a reply that arrives after the list emptied does not take the focus", () => {
+    const { listBecomes } = rateAndFocus([0], 0);
+    listBecomes();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    listBecomes(second);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("still moves on when the person was in another window as the reply left", () => {
+    const { focused, listBecomes } = rateAndFocus([0], 0);
+    // Leaving the window fires the event, but the document keeps its active element.
+    fireEvent.focusOut(focused);
+    expect(document.activeElement).toBe(focused);
+    listBecomes(second, third, fourth, fifth);
+    expect(document.activeElement).toBe(cardWith("Text of r2"));
   });
 
   test("goes to the empty message when nothing is left", async () => {

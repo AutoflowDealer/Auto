@@ -73,35 +73,29 @@ function ReplyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
   const saveVerdict = useMutation(api.aiAdmin.rateLeadAgentShadowReply);
   const regionRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  /** Each rated reply still listed, with its place in the list. */
-  const rated = useRef(new Map<ShadowReply["_id"], number>());
+  const focusedId = useRef<ShadowReply["_id"] | null>(null);
+  const previousIds = useRef<ShadowReply["_id"][]>([]);
 
-  // When a rated reply leaves, the button that held the focus leaves with it. Move the focus to
-  // the reply now in its place, unless the person has already moved it somewhere else.
+  // When a reply leaves the list, a button that held the focus leaves with it. Move the focus to
+  // the next reply that is still listed, else to the last one, else to the region.
   useEffect(() => {
-    const left: number[] = [];
-    for (const [id, place] of rated.current) {
-      const now = results.findIndex((reply) => reply._id === id);
-      if (now === -1) {
-        rated.current.delete(id);
-        left.push(place);
-      } else {
-        rated.current.set(id, now);
-      }
-    }
-    if (left.length === 0 || document.activeElement !== document.body) return;
-    const cards = listRef.current?.children;
-    const next = cards?.[Math.min(...left, cards.length - 1)] ?? regionRef.current;
-    if (next instanceof HTMLElement) next.focus();
+    const before = previousIds.current;
+    const ids = results.map((reply) => reply._id);
+    previousIds.current = ids;
+    const gone = focusedId.current;
+    if (!gone || ids.includes(gone)) return;
+    focusedId.current = null;
+    if (document.activeElement !== document.body) return;
+    const next = before.slice(before.indexOf(gone) + 1).find((id) => ids.includes(id));
+    const card = listRef.current?.children[next ? ids.indexOf(next) : ids.length - 1];
+    (card instanceof HTMLElement ? card : regionRef.current)?.focus();
   }, [results]);
 
-  async function rate(id: ShadowReply["_id"], index: number, verdict: ShadowVerdict) {
-    rated.current.set(id, index);
+  async function rate(id: ShadowReply["_id"], verdict: ShadowVerdict) {
     try {
       await saveVerdict({ replyId: id, verdict });
       toast.success(t("AiAdminShadowRated"));
     } catch (error: unknown) {
-      rated.current.delete(id);
       // A coded refusal in the user's language, else this screen's own text: never server English.
       toast.error(getCodedErrorMessage(error, t) ?? t("AiAdminShadowRateFailed"));
     }
@@ -113,13 +107,18 @@ function ReplyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
     <div ref={regionRef} tabIndex={-1} className={`space-y-4 rounded-xl ${FOCUS_RING}`}>
       {results.length > 0 ? (
         <ul ref={listRef} className="space-y-4">
-          {results.map((reply, index) => (
+          {results.map((reply) => (
             <li
               key={reply._id}
               tabIndex={-1}
               className={`rounded-xl border border-border bg-card shadow-sm ${FOCUS_RING}`}
+              onFocus={() => { focusedId.current = reply._id; }}
+              onBlur={() => {
+                // Focus given up on purpose. Switching windows blurs too, but keeps the active element.
+                if (document.activeElement === document.body) focusedId.current = null;
+              }}
             >
-              <LeadShadowReplyCard reply={reply} onRate={(verdict) => rate(reply._id, index, verdict)} />
+              <LeadShadowReplyCard reply={reply} onRate={(verdict) => rate(reply._id, verdict)} />
             </li>
           ))}
         </ul>
