@@ -57,7 +57,10 @@ const LITERAL = {
     ar: "ما قدرنا نجيب الطلبات، فما بنعرف شو ناطر.",
   },
   costs: { en: "Is it right that nothing was spent on deal D-001042?", ar: "صح إنه ما اندفع شي على الصفقة D-001042؟" },
-  moneyOnly: { en: "Money to confirm once it has arrived.", ar: "فلوس لازم تتأكد إنها وصلت." },
+  note: {
+    en: "Team requests waiting for your decision. Payroll is approved on its own page.",
+    ar: "طلبات الفريق اللي ناطرة قرارك. الرواتب بتتوافق من صفحتها.",
+  },
   reason: {
     en: "Customer withdrew from the purchase and asked for the cheque amount back.",
     ar: "Customer withdrew from the purchase and asked for the cheque amount back.",
@@ -87,7 +90,7 @@ const STATES: ReadonlyArray<{ name: string; shows: readonly Literal[]; absent?: 
   { name: "manager-loading", shows: ["loading"], absent: ["empty", "question"], buttons: [] },
   { name: "manager-refunds-unread", shows: ["unread"], absent: ["empty"], buttons: [] },
   { name: "manager-failed", shows: ["loadFailed"], absent: ["empty", "question"], buttons: ["tryAgain"] },
-  { name: "accountant", shows: ["moneyOnly", "empty"], absent: ["question", "paused", "others"], buttons: [] },
+  { name: "accountant", shows: ["note", "empty"], absent: ["question", "paused", "others"], buttons: [] },
 ];
 let css = "";
 

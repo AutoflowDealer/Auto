@@ -143,7 +143,7 @@ export function useRest(orgId: OrgId, item: Request, keepLast = false): Read<Res
   const [last, setLast] = useState<{ answer: unknown; rest: Rest } | null>(null);
   if (!HAS_REST.has(kind)) return { state: "ready", data: {} };
   if (read.state === "ready") {
-    if (last?.answer === read.data) return { state: "ready", data: last.rest };
+    if (last && last.answer === read.data) return { state: "ready", data: last.rest };
     const rest = pick(item, read.data);
     if (rest) {
       setLast({ answer: read.data, rest });

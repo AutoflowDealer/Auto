@@ -191,8 +191,8 @@ export const approvalMessages = defineBilingualMessages({
   ApvAsk_CASH_DRAWER_EVEN: ["The cash count matches and needs a review", "عد الصندوق مطابق وناطر مراجعة"],
   // The address opens the section; the tab inside it has to be chosen, so the words name it.
   ApvWhere_CASH_DRAWER: [
-    "Reviewed in Accounting: Receivables & Collections, then Collections, then Cash Drawer.",
-    "بتتراجع من المحاسبة: الذمم والتحصيلات، بعدها التحصيلات، بعدها صندوق النقد.",
+    "Reviewed in Accounting: Receivables & Collections, then Collections, then Reports.",
+    "بتتراجع من المحاسبة: الذمم والتحصيلات، بعدها التحصيلات، بعدها التقارير.",
   ],
   ApvGo_accounting: ["Open accounting", "افتح المحاسبة"],
   ApvGo_payroll: ["Open payroll", "افتح الرواتب"],

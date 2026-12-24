@@ -275,7 +275,7 @@ test("a request of a type this page has no words for is still said in words", ()
 });
 
 const ELSEWHERE: [Request["kind"], string, string, string, string][] = [
-  ["CASH_DRAWER", "Open accounting", "/org1/accounting?section=receivables", "Cash Drawer", "does not open accounting"],
+  ["CASH_DRAWER", "Open accounting", "/org1/accounting?section=receivables", "then Reports","does not open accounting"],
   ["MANUAL_JOURNAL", "Open accounting", "/org1/accounting?section=journal", "Manual Journal", "does not open accounting"],
   ["PAYROLL", "Open payroll", "/org1/payroll", "payroll page", "does not open payroll"],
 ];
