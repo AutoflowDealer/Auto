@@ -89,6 +89,7 @@ export default function Step1QuoteSetup({
   // SCRUM-1255: one draft owns the cars, their prices and the chosen company.
   const [draft, dispatch] = useReducer(saleDraftReducer, initialData, toDraft);
   const { selectedCompanyId, manualExecutionFees, lines: vehicleItems } = draft;
+  const carsTotal = saleTotal(draft); // the one price: the form field only mirrors it
   const manualProfitRate = draft.manualProfitRate || 0;
   const manualInsuranceRate = draft.manualInsuranceRate || 0;
   const manualExecutionCommission = draft.manualExecutionCommission || 0;
@@ -147,8 +148,8 @@ export default function Step1QuoteSetup({
   const form = useForm<z.input<typeof step1Schema>, unknown, Step1Values>({
     resolver: zodResolver(step1Schema),
     defaultValues: {
-      vehicleId: initialData.vehicleId,
-      vehiclePrice: initialData.vehiclePrice,
+      vehicleId: vehicleItems[0]?.vehicleId ?? "",
+      vehiclePrice: carsTotal,
       desiredProfit: initialData.desiredProfit,
       downPayment: initialData.downPayment,
       termMonths: initialData.termMonths || 84,
@@ -167,7 +168,6 @@ export default function Step1QuoteSetup({
   };
 
   const watchedVehicleId = form.watch("vehicleId");
-  const watchedPrice = form.watch("vehiclePrice");
   const watchedProfit = form.watch("desiredProfit");
   const watchedDown = form.watch("downPayment");
   const watchedTerm = form.watch("termMonths");
@@ -197,7 +197,7 @@ export default function Step1QuoteSetup({
   // quotePayload.ts), and a manager approves exactly that price, so the gate
   // asks the backend about that price. `blocked` holds Next disabled while the
   // verdict loads, so it never flickers enabled on a below-minimum deal.
-  const quotedPrice = (Number(watchedPrice) || 0) + (Number(watchedProfit) || 0);
+  const quotedPrice = carsTotal + (Number(watchedProfit) || 0);
   // SCRUM-609 F-25: a financed quote needs something left to finance; the
   // server refuses this case, so stop here instead of at Generate.
   const downPaymentCoversPrice =
@@ -227,7 +227,7 @@ export default function Step1QuoteSetup({
         salePrice: quotedPrice,
         wizardSnapshot: {
           paymentType,
-          vehiclePrice: Number(watchedPrice) || 0,
+          vehiclePrice: carsTotal,
           desiredProfit: Number(watchedProfit) || 0,
           downPayment: Number(watchedDown) || 0,
           termMonths: Number(watchedTerm) || 84,
@@ -376,6 +376,7 @@ export default function Step1QuoteSetup({
 
     onNext({
       ...values,
+      vehiclePrice: carsTotal,
       leadId: initialData.leadId,
       vehicleItems: isCash && vehicleItems.length > 1 ? vehicleItems : undefined,
       selectedCompanyId,
@@ -620,7 +621,7 @@ export default function Step1QuoteSetup({
         {!isCash && !downPaymentCoversPrice && (
           <FinancePanel
             vehicleId={watchedVehicleId}
-            vehiclePrice={Number(watchedPrice) || 0}
+            vehiclePrice={carsTotal}
             desiredProfit={Number(watchedProfit) || 0}
             downPayment={Number(watchedDown) || 0}
             termMonths={Number(watchedTerm) || 0}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useEffect, useState } from "react";
+import { useMemo, useRef, useEffect, useLayoutEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ChevronDown, Search, Check, Truck, Loader2 } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -114,6 +114,15 @@ export default function VehiclePicker({
     initialSourceData ? { ...DEFAULT_SOURCE_DATA, ...initialSourceData } : DEFAULT_SOURCE_DATA
   );
   const containerRef = useRef<HTMLDivElement>(null);
+  // SCRUM-1255: a sourcing reply lands renders later. It goes to the onChange of
+  // the latest render (the current rows), and nowhere once this picker is gone.
+  const onReplyRef = useRef<typeof onChange | null>(onChange);
+  useLayoutEffect(() => {
+    onReplyRef.current = onChange;
+    return () => {
+      onReplyRef.current = null;
+    };
+  }, [onChange]);
   const { t, isRtl } = useLanguage();
   const { activeOrgId } = useOrg();
   const currency = useMoneyDisplay();
@@ -181,7 +190,7 @@ export default function VehiclePicker({
     setIsSourcing(true);
     try {
       const newId = await onSourceVehicle(sourceData);
-      onChange(newId, sourceData.sellingPrice);
+      onReplyRef.current?.(newId, sourceData.sellingPrice);
       setOpen(false);
       setShowSourceForm(false);
       setSourceData(DEFAULT_SOURCE_DATA);

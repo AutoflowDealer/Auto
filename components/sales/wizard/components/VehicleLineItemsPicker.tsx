@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -49,6 +50,21 @@ export function VehicleLineItemsPicker({
   const addItem = () => onChange([...items, { vehicleId: "", unitPrice: 0 }]);
   const removeItem = (index: number) => onChange(items.filter((_, i) => i !== index));
 
+  // SCRUM-1255: rows are told apart by position, so none is added or removed
+  // while a sourcing reply is still on its way to one of them.
+  const [pendingSources, setPendingSources] = useState(0);
+  const isSourcing = pendingSources > 0;
+  const sourceVehicle =
+    onSourceVehicle &&
+    (async (data: SourceVehicleData) => {
+      setPendingSources((count) => count + 1);
+      try {
+        return await onSourceVehicle(data);
+      } finally {
+        setPendingSources((count) => count - 1);
+      }
+    });
+
   const total = items.reduce((sum, item) => sum + (item.unitPrice || 0), 0);
 
   return (
@@ -62,7 +78,7 @@ export function VehicleLineItemsPicker({
               nonSelectableVehicles={nonSelectableVehicles}
               value={item.vehicleId}
               onChange={(id, price) => updateItem(index, id, price)}
-              onSourceVehicle={onSourceVehicle}
+              onSourceVehicle={sourceVehicle}
               initialSourceData={index === 0 ? initialSourceData : undefined}
             />
           </div>
@@ -72,6 +88,7 @@ export function VehicleLineItemsPicker({
               variant="ghost"
               size="icon"
               onClick={() => removeItem(index)}
+              disabled={isSourcing}
               className="mt-0.5 shrink-0"
             >
               <X className="w-4 h-4 text-muted-foreground" />
@@ -80,10 +97,17 @@ export function VehicleLineItemsPicker({
         </div>
       ))}
 
-      <Button type="button" variant="outline" size="sm" onClick={addItem} className="gap-1.5">
+      <Button type="button" variant="outline" size="sm" onClick={addItem} disabled={isSourcing} className="gap-1.5">
         <Plus className="w-3.5 h-3.5" />
         {t("AddAnotherVehicle" as any) ?? "Add another vehicle"}
       </Button>
+
+      {/* Says why the buttons are off, also after the row's form was closed. */}
+      {isSourcing && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("CreatingSourcingVehicle")}
+        </p>
+      )}
 
       {items.length > 1 && (
         <div className="flex justify-between items-center rounded-lg border border-teal-500/30 bg-teal-500/5 px-4 py-2.5 text-sm">
