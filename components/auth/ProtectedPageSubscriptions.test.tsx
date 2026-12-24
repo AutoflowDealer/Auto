@@ -19,6 +19,8 @@ import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 const state = vi.hoisted(() => ({
   membership: undefined as { roleName: string; permissions: string[] } | undefined,
   search: "",
+  /** Reads tried too early. A page's own error boundary can swallow the throw, so they are also counted. */
+  early: [] as string[],
 }));
 
 // Only the external network and navigation boundaries are replaced. Any
@@ -32,10 +34,12 @@ vi.mock("convex/react", async () => {
       const name = getFunctionName(ref);
       if (name === "organizations:listMine") return [{ _id: "org-a", name: "Synthetic Dealer" }];
       if (name === "memberships:getMyMembership") return state.membership;
+      state.early.push(name);
       throw new Error("Protected query mounted before page authority: " + name);
     },
     usePaginatedQuery: (ref: never, args: unknown) => {
       if (args === "skip") return { results: [], status: "Exhausted", loadMore: vi.fn() };
+      state.early.push(getFunctionName(ref));
       throw new Error("Protected paginated query mounted before page authority: " + getFunctionName(ref));
     },
     useMutation: () => vi.fn(),
@@ -46,7 +50,12 @@ vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(state.search),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 beforeEach(() => { vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); state.search = ""; });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  state.search = "";
+  expect(state.early.splice(0)).toEqual([]);
+});
 
 const pages = [
   { name: "expenses", permission: "view:expenses", Page: ExpensesPage, deniedRoles: ["SALES", "RECEPTION"] },
