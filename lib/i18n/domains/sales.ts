@@ -1,6 +1,7 @@
 import { refundApprovalQueueMessages, customerMoneyMountMessages } from "./sales/dealCustomerMoney";
 import { dealCommissionMessages } from "./sales/dealCommissions";
 import { quoteWizardQaMessages, quotationUnavailableMessages } from "./sales/quotationWizard";
+import { saleWizardMessages } from "./sales/saleWizard";
 import { settlementErrorMessages } from "./sales/settlementErrors";
 import { manualFinanceLetterMessages } from "./sales/manualFinanceLetter";
 import { dealUnwindMessages } from "./sales/dealUnwind";
@@ -58,6 +59,7 @@ export const salesEn = {
   ...dealDeliveryEn,
   ...lenderEvidenceEn,
   ...dealPageMessages.en,
+  ...saleWizardMessages.en,
 };
 
 export const salesAr = {
@@ -92,4 +94,5 @@ export const salesAr = {
   ...dealDeliveryAr,
   ...lenderEvidenceAr,
   ...dealPageMessages.ar,
+  ...saleWizardMessages.ar,
 };

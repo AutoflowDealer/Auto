@@ -6,6 +6,8 @@ import type { VehicleLineItem, WizardData } from "./types";
  */
 export type SaleDraft = Omit<WizardData, "vehicleId" | "vehiclePrice" | "vehicleItems"> & {
   lines: VehicleLineItem[];
+  /** An edit removed the chosen finance company: the screen says so until one is chosen. */
+  companyCleared?: boolean;
 };
 
 type ManualTerms = Partial<
@@ -20,20 +22,28 @@ type ManualTerms = Partial<
 >;
 
 export type SaleDraftAction =
-  | { type: "setLines"; lines: VehicleLineItem[] }
-  | { type: "setPrice"; price: number }
-  | { type: "setDesiredProfit"; desiredProfit: number }
+  /** `from` is the car being replaced ("" for the empty first row): gone means the answer came too late. */
+  | { type: "replaceCar"; from: string; line: VehicleLineItem }
+  | { type: "addCar"; line: VehicleLineItem }
+  | { type: "removeCar"; index: number }
+  | { type: "setPrice"; index: number; price: number }
   | { type: "setDownPayment"; downPayment: number }
   | { type: "setTermMonths"; termMonths: number }
   | { type: "toggleStatus"; statusId: string }
   | { type: "selectCompany"; companyId: string }
-  | { type: "setManual"; terms: ManualTerms };
+  | { type: "setManual"; terms: ManualTerms }
+  | { type: "setRecipient"; recipientName: string }
+  | { type: "clearFinance" }
+  | { type: "startFinance" };
+
+export const DEFAULT_TERM_MONTHS = 84;
+const NO_CAR: VehicleLineItem = { vehicleId: "", unitPrice: 0 };
 
 export function saleTotal(draft: SaleDraft): number {
   return draft.lines.reduce((sum, line) => sum + (line.unitPrice || 0), 0);
 }
 
-/** The draft as the screen holds it: a typed desired profit stays its own figure. */
+/** The stored fields as rows of cars. `fromStored` is how a saved sale is opened. */
 export function toDraft(data: WizardData): SaleDraft {
   const { vehicleId, vehiclePrice, vehicleItems, ...rest } = data;
   const lines =
@@ -77,47 +87,72 @@ export function fromStored(data: WizardData): SaleDraft {
 
 /** An edit that changes what a finance company would offer clears the chosen one. */
 function withoutCompany(draft: SaleDraft): SaleDraft {
-  return { ...draft, selectedCompanyId: undefined };
+  return { ...draft, selectedCompanyId: undefined, companyCleared: draft.companyCleared || !!draft.selectedCompanyId };
 }
 
-/**
- * A car already on the sale keeps its price: the pickers hand over the list
- * price even when the chosen car is picked again. Nothing changed, nothing cleared.
- */
-function withLines(draft: SaleDraft, picked: VehicleLineItem[]): SaleDraft {
-  const lines = picked.map(
-    (line) =>
-      draft.lines.find((held) => held.vehicleId && held.vehicleId === line.vehicleId && held.unitPrice > 0) ?? line
-  );
-  const unchanged = lines.length === draft.lines.length && lines.every((line, index) => line === draft.lines[index]);
-  return unchanged ? draft : withoutCompany({ ...draft, lines });
+const holds = (draft: SaleDraft, vehicleId: string) => draft.lines.some((line) => line.vehicleId === vehicleId);
+
+/** A car is on the sale once, and one already on it keeps the price it has. */
+function withCar(draft: SaleDraft, from: string, line: VehicleLineItem): SaleDraft {
+  const index = draft.lines.findIndex((held) => held.vehicleId === from);
+  const held = draft.lines[index];
+  if (!held) return draft;
+  if (from === line.vehicleId && !held.unitPrice) return withPrice(draft, index, line.unitPrice);
+  if (holds(draft, line.vehicleId)) return draft;
+  return withoutCompany({ ...draft, lines: draft.lines.map((row, at) => (at === index ? line : row)) });
+}
+
+function withPrice(draft: SaleDraft, index: number, price: number): SaleDraft {
+  if (draft.lines[index]?.unitPrice === price) return draft;
+  return withoutCompany({
+    ...draft,
+    lines: draft.lines.map((line, at) => (at === index ? { ...line, unitPrice: price } : line)),
+  });
+}
+
+function withStatus(draft: SaleDraft, statusId: string): SaleDraft {
+  const statuses = draft.customerStatuses ?? [];
+  const customerStatuses = statuses.includes(statusId)
+    ? statuses.filter((id) => id !== statusId)
+    : [...statuses, statusId];
+  return withoutCompany({ ...draft, customerStatuses });
+}
+
+/** Cash carries no finance figure at all (D1), so a change of mind starts finance clean. */
+function withoutFinance(draft: SaleDraft): SaleDraft {
+  const { lines, recipientName, leadId } = draft;
+  return { lines, recipientName, leadId, desiredProfit: 0, downPayment: 0, termMonths: 0 };
 }
 
 export function saleDraftReducer(draft: SaleDraft, action: SaleDraftAction): SaleDraft {
   switch (action.type) {
-    case "setLines":
-      return withLines(draft, action.lines);
+    case "replaceCar":
+      return withCar(draft, action.from, action.line);
+    case "addCar":
+      return holds(draft, action.line.vehicleId)
+        ? draft
+        : withoutCompany({ ...draft, lines: [...draft.lines, action.line] });
+    case "removeCar": {
+      const lines = draft.lines.filter((_line, index) => index !== action.index);
+      return withoutCompany({ ...draft, lines: lines.length > 0 ? lines : [NO_CAR] });
+    }
     case "setPrice":
-      return withoutCompany({
-        ...draft,
-        lines: draft.lines.map((line, index) => (index === 0 ? { ...line, unitPrice: action.price } : line)),
-      });
-    case "setDesiredProfit":
-      return withoutCompany({ ...draft, desiredProfit: action.desiredProfit });
+      return withPrice(draft, action.index, action.price);
     case "setDownPayment":
       return withoutCompany({ ...draft, downPayment: action.downPayment });
     case "setTermMonths":
       return withoutCompany({ ...draft, termMonths: action.termMonths });
-    case "toggleStatus": {
-      const statuses = draft.customerStatuses ?? [];
-      const customerStatuses = statuses.includes(action.statusId)
-        ? statuses.filter((id) => id !== action.statusId)
-        : [...statuses, action.statusId];
-      return withoutCompany({ ...draft, customerStatuses });
-    }
+    case "toggleStatus":
+      return withStatus(draft, action.statusId);
     case "selectCompany":
-      return { ...draft, selectedCompanyId: action.companyId };
+      return { ...draft, selectedCompanyId: action.companyId, companyCleared: false };
     case "setManual":
       return { ...draft, ...action.terms };
+    case "setRecipient":
+      return { ...draft, recipientName: action.recipientName };
+    case "clearFinance":
+      return withoutFinance(draft);
+    case "startFinance":
+      return draft.termMonths > 0 ? draft : { ...draft, termMonths: DEFAULT_TERM_MONTHS };
   }
 }
