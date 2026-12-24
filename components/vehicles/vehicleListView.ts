@@ -3,12 +3,13 @@ import type { Doc } from "@/convex/_generated/dataModel";
 /** The Vehicles list's filters, saved views and the filters a link may ask for. */
 export type AgingFilter = "ALL" | "0-30" | "31-60" | "61-90" | "90+";
 export type VehicleStatus = Doc<"vehicles">["status"];
-export type VehicleStatusFilter = "ALL" | VehicleStatus;
+/** `UNSOLD`: not sold and not archived. `LONG`: here as long as the server calls long, or longer. */
+export type VehicleStatusFilter = "ALL" | "UNSOLD" | "LONG" | VehicleStatus;
 export type VehicleView = "table" | "cards";
 
 export const VEHICLE_VIEW_OPTIONS = ["table", "cards"] as const;
 export const VEHICLE_STATUS_FILTERS = new Set<VehicleStatusFilter>([
-  "ALL", "AVAILABLE", "SOURCING", "RESERVED", "SOLD", "IN_INSPECTION", "IN_REPAIR", "ARCHIVED",
+  "ALL", "UNSOLD", "LONG", "AVAILABLE", "SOURCING", "RESERVED", "SOLD", "IN_INSPECTION", "IN_REPAIR", "ARCHIVED",
 ]);
 const VEHICLE_AGING_FILTERS = new Set<AgingFilter>(["ALL", "0-30", "31-60", "61-90", "90+"]);
 const VEHICLE_SORT_KEYS = new Set(["model", "price", "year", "addedDate"]);

@@ -21,6 +21,11 @@ test("an unknown status or sort is ignored", () => {
   expect(link("status=available&sort=price")).toEqual({ status: "ALL", minAgeDays: null, oldestFirst: false });
 });
 
+test.each(["UNSOLD", "LONG"])("the choice %s works in a link and in a saved view", (status) => {
+  expect(link(`status=${status}`).status).toBe(status);
+  expect(isVehicleSavedView({ id: "1", name: "Mine", search: "", status, aging: "ALL", view: "table", sortDir: "desc" })).toBe(true);
+});
+
 test("views saved before the age floor existed still load, and a broken floor does not", () => {
   const saved = { id: "1", name: "Mine", search: "", status: "ALL", aging: "ALL", view: "table", sortDir: "desc" };
   expect(isVehicleSavedView(saved)).toBe(true);

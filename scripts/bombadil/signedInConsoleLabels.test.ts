@@ -110,7 +110,7 @@ describe("the labels of this repository", () => {
       ["[optional-widget:pending-approvals]", "components/layout/OptionalWidgetBoundary.tsx"],
       ["Dashboard error boundary caught error:", "app/(dashboard)/error.tsx"],
       ["Failed to delete image from server", "components/vehicles/VehicleDialog.tsx"],
-      ["Error downloading image:", "app/(dashboard)/[orgId]/vehicles/page.tsx"],
+      ["Error downloading image:", "components/vehicles/list/LotGallery.tsx"],
       ["Vehicle export failed:", "components/vehicles/VehicleExportButton.tsx"],
     ]) {
       const { kind } = classifyConsoleMessage(`${start} ${SECRET}`, { ...where, labels });
