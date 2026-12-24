@@ -1,6 +1,6 @@
 # The Meta ads connection is an owner-pasted, read-only system-user token, sealed server-side and fenced by generation
 
-Status: Proposed. [SCRUM-1171](https://autoflowdealer.atlassian.net/browse/SCRUM-1171) slice S2 (backend only). Owner chose this path (option A) on 2026-12-21 after the design review of the OAuth version (Jira c27169, c27171).
+Status: Accepted. [SCRUM-1171](https://autoflowdealer.atlassian.net/browse/SCRUM-1171) slice S2 (backend only). Owner chose this path (option A) on 2026-12-21 after the design review of the OAuth version (Jira c27169, c27171).
 
 AutoFlow reads a dealer's Meta ad accounts with one token. The owner creates a system user in the dealer's own Meta business portfolio, assigns it the ad accounts with `ads_read`, and pastes a non-expiring token once. There is no OAuth redirect, callback, app id or app secret in this repository.
 
@@ -27,6 +27,8 @@ No mutation argument, row, log line, error or public response carries the plaint
 - **I3 Read-only.**
   - `/me/permissions` must grant `ads_read` and nothing outside `ads_read`, `public_profile`. A token with `ads_management`, `business_management` (it can write to the Business Manager API) or any other permission is refused.
   - The permission list is read to its last page. An incomplete, broken or malformed list refuses the token, so a write permission on a later page cannot be missed.
+  - A permission status outside Meta's documented `granted`, `declined` and `expired` is malformed, because it cannot be read as "not granted" ([Meta permissions edge](https://developers.facebook.com/docs/graph-api/reference/user/permissions/)).
+  - A `paging.next` URL counts only when it stays on the list being read: same origin, and a path that ends in the same edge. Another edge of the same origin is malformed.
   - Only GET exists in the client.
 - **I4 Encryption.**
   - New module `convex/ads/metaAdsCrypto.ts`: AES-256-GCM, a fresh 96-bit IV per seal ([NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final)), master key `META_ADS_ENCRYPTION_KEY` (base64, 32 bytes), AAD `meta-ads:v1:<orgId>`.
@@ -49,13 +51,26 @@ No mutation argument, row, log line, error or public response carries the plaint
 
 **Accounts.** `connect` stores discovered accounts as `pendingAccounts` on the connection row (bounded by the 1,000-account page cap; no secret, no money). `selectAccounts` requires every chosen id to be in the pending list of the current generation, or it writes nothing. The connection must be `healthy`: on `lost` the owner reconnects, on `failed` the owner reconnects or waits for the next good check. It upserts by `by_org_metaAccount` so row ids, and with them history, stay valid. Accounts left out become `lost` with reason `deselected`. A zero selection is refused (use `disconnect`).
 
-**Health cron.** A daily cron calls `checkAll`, which only lists live connections and schedules one `healthCheckOrg` per org, so one org's failure or timeout cannot stop the others ([Convex scheduled functions](https://docs.convex.dev/scheduling/scheduled-functions)). The check decrypts in memory and writes through the generation-checked mutation.
+**Health cron.** A daily cron calls `checkAll`, which looks up the connection of each org on the pilot list through `by_org`, so rows of other or disconnected orgs cannot push a live one out of the run. It only lists live connections and schedules one `healthCheckOrg` per org, so one org's failure or timeout cannot stop the others ([Convex scheduled functions](https://docs.convex.dev/scheduling/scheduled-functions)). The check decrypts in memory and writes through the generation-checked mutation.
 
-**Audit.** Connect, reconnect, select and disconnect each write one `adminAuditLog` row in the same transaction, with the actor, the org, the status, the generation and the account ids or count. The row never holds the token, the ciphertext, the iv or any part of them.
+**Audit.** Connect, reconnect, select and disconnect each write one `adminAuditLog` row in the same transaction, with the actor, the org, the status, the generation and the account ids or count. For connect, reconnect and disconnect the count is the number of accounts the stored token could read. The row never holds the token, the ciphertext, the iv or any part of them.
 
 **Deletion.** `metaAdConnections` is `NOT_APPLICABLE` in `PURGE_IMPACT_MAP` (no ledger, deal or application reference) and is appended to `ORGANIZATION_DELETION_STEPS` next to the other ads tables, so org hard delete removes the sealed token. Disconnect keeps the row (without secret) and the account, campaign and insight history.
 
 **Permission policy.** Connecting, selecting and disconnecting are owner-only. A separate "Manage ad connection" permission (D7 follow-up) is a later decision and is not added here. Holders of `view:ads_performance` read status and accounts but not the pending picker list.
+
+**Where each rule is tested.** Files are in `convex/ads/`; the quoted names are `describe` blocks.
+
+| Rule | Test |
+|---|---|
+| I1, I5 | `metaConnection.scrum1171.test.ts` "owner and pilot gates"; `metaConnectionHardening.scrum1171.test.ts` "authority is re-checked where it is written" |
+| I2 | `metaConnection.scrum1171.test.ts` "secret handling"; `metaConnectionHardening.scrum1171.test.ts` "connect request parsing…" and "log hygiene" |
+| I3 | `metaConnection.scrum1171.test.ts` "read-only token"; `metaConnectionHardening.scrum1171.test.ts` "the permission list is read to its last page" and "a paging value of the wrong shape…" |
+| I4 | `metaAdsCrypto.test.ts`; `convex/domains/ai/keyCrypto.legacyFixture.test.ts` |
+| I6 | `metaConnection.scrum1171.test.ts` and `metaHealth.scrum1171.test.ts` "generation fence…"; `metaConnectionHardening.scrum1171.test.ts` "disconnect before the first connect finishes" |
+| I7, health cron | `metaHealth.scrum1171.test.ts` "health transitions" and "daily cron"; `metaConnectionHardening.scrum1171.test.ts` "a health result is re-checked when it is written" and "the daily fan-out" |
+| Accounts | `metaConnection.scrum1171.test.ts` "selection"; `metaConnectionHardening.scrum1171.test.ts` "selection follows the current enumeration" |
+| Audit | `metaConnectionHardening.scrum1171.test.ts` "audit trail" |
 
 ## Considered Options
 
@@ -68,7 +83,7 @@ No mutation argument, row, log line, error or public response carries the plaint
 
 - The owner must issue a read-only, non-expiring system-user token. Meta decides token expiry, so a token that expires moves the connection to `lost` and the owner reconnects.
 - A deployment without `META_ADS_ENCRYPTION_KEY` or `META_ADS_PILOT_ORG_IDS` refuses every entry. Both are set on the deployment, not in the repository.
-- When a connection becomes `lost`, accounts that were not deselected become `lost` with the same reason. They return to `healthy` on a reconnect that selects them, or on a later complete enumeration that finds them.
+- When a connection becomes `lost`, accounts that were not deselected become `lost` with the same reason. They return to `healthy` on the next complete enumeration that finds them. A reconnect is one: it applies its account list to the already selected accounts in the same transaction, so an account the new token cannot read is `lost` at once.
 - `disconnect` leaves the accounts' own statuses as they were. The connection status is the truth about whether AutoFlow can read them.
 - No D8 owner notification ships in S2; the status query and `lastCheckedAt` are what the later card reads.
 - This ADR amends [the S1 read-only ADR](2026-12-21-scrum1171-ads-ai-recommends-read-only-meta.md): the scopes are `ads_read` (and `leads_retrieval` when S4 needs it), without `pages_manage_ads`.
