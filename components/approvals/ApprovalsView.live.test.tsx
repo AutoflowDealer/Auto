@@ -5,12 +5,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   ALL, APPROVE_PRICE, BALANCES, EDITS, FEED, NO_COST_LIST, NONE, PRICES, REFUNDS, balance, collection, deposit, dialog, edit, feed,
   listOf, mock, newCar, noCosts, orgId, page, press, price, push, refund, request, resetAnswers, send, status, type,
-} from "@/test-utils/approvalsPageFixture";
+} from "./__fixtures__/approvalsPageFixture";
 import type { Request } from "./approvalItems";
 
-vi.mock("convex/react", async () => (await import("@/test-utils/approvalsPageFixture")).convexReact());
+vi.mock("convex/react", async () => (await import("./__fixtures__/approvalsPageFixture")).convexReact());
 vi.mock("@/components/providers/LanguageProvider", async () => ({
-  useLanguage: (await import("@/test-utils/approvalsPageFixture")).useEnglish,
+  useLanguage: (await import("./__fixtures__/approvalsPageFixture")).useEnglish,
 }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
 vi.mock("@/hooks/useCurrency", () => ({ useCurrency: () => ({ code: "JOD" }) }));
@@ -236,7 +236,7 @@ test.each(LOST)("after a lost answer only the same one can follow, until it is k
   expect(dialog().getByText(/Send the same one again/)).toBeTruthy();
   for (const field of dialog().queryAllByRole("textbox")) expect(field.matches(":disabled")).toBe(true);
   press("Go back", dialog());
-  expect(screen.queryByRole("button", { name: /^Approve|Refuse|record it|not arrive|Confirm/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /(?:^Approve)|Refuse|record it|not arrive|Confirm/ })).toBeNull();
   press("Check your last answer");
   mock.mutate.mockRejectedValueOnce(new ConvexError("Cannot decide it now"));
   await send("Send the same again");
