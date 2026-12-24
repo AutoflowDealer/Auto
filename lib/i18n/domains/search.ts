@@ -36,7 +36,7 @@ const searchMessages = defineBilingualMessages({
 
   // The line over the results
   FindSearching: ["Searching for “{words}”…", "عم ندوّر على «{words}»…"],
-  FindBelowIs: ["Below is what we found for “{words}”.", "اللي تحت لقيناه لما كتبت «{words}»."],
+  FindBelowIs: ["Below is what we found earlier for “{words}”.", "اللي تحت لقيناه قبل شوي لما كتبت «{words}»."],
   FindCount_one: ["1 result for “{words}”", "نتيجة وحدة على «{words}»"],
   FindCount_two: ["2 results for “{words}”", "نتيجتين على «{words}»"],
   FindCount_few: ["{n} results for “{words}”", "{n} نتائج على «{words}»"],
@@ -69,7 +69,7 @@ const searchMessages = defineBilingualMessages({
     "Try it the way it was written in the system, in Arabic or English.",
     "جرّب تكتب الاسم مثل ما هو مكتوب بالنظام، عربي أو إنجليزي.",
   ],
-  FindRestShort: ["To find a name or a car, type at least two characters.", "إذا بدك اسم أو سيارة، اكتب حرفين على الأقل."],
+  FindRestShort: ["For anything but a deal number, type at least two characters.", "إذا بدك إشي غير رقم صفقة، اكتب حرفين على الأقل."],
   FindModelElsewhere: ["Only have the model? Search on the cars page", "معك الموديل بس؟ دوّر بصفحة السيارات"],
   FindPhoneElsewhere: ["Only have the phone number? Search on the customers page", "معك رقم التلفون بس؟ دوّر بصفحة العملاء"],
 

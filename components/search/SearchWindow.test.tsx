@@ -358,7 +358,7 @@ describe("while searching", () => {
     for (const wait of [0, 400]) {
       pass(wait);
       expect(links()).toHaveLength(1);
-      expect(plain()).toContain("Searching for “Kia R”… Below is what we found for “Kia”.");
+      expect(plain()).toContain("Searching for “Kia R”… Below is what we found earlier for “Kia”.");
       expect(screen.getByRole("dialog").querySelector("[aria-busy=true]")!.contains(links()[0])).toBe(true);
       expect(said()).toBe("");
     }
@@ -392,6 +392,32 @@ describe("while searching", () => {
     push(() => (state.answers.Kia = found({ vehicles: [car("2")] })));
     expect(opens()).toEqual(["/org1/vehicles/2"]);
     expect(said()).toMatch(/1 result/);
+  });
+
+  test.each([
+    ["finds a car", () => found({ vehicles: [car("1")] })],
+    ["still finds nothing", null],
+  ])("an answer from before a new permission is never said to cover it, when the search %s", (_, now) => {
+    state.answers["12"] = found();
+    openWindow(["view:sales"]);
+    search("12");
+    expect(text()).toContain("the deal number");
+    expect(text()).not.toContain("the car's make");
+    const drawn: string[] = [];
+    const seen = new MutationObserver(() => undefined);
+    seen.observe(screen.getByRole("dialog"), { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+    push(() => {
+      state.membership = { isSystemOwnerRole: false, permissions: ["view:sales", "view:vehicles"] };
+      if (now) state.answers["12"] = now();
+    });
+    for (const { oldValue, removedNodes } of seen.takeRecords()) {
+      drawn.push(oldValue ?? "", ...[...removedNodes].map((node) => node.textContent ?? ""));
+    }
+    seen.disconnect();
+    // What was drawn and then taken away again, also between two renders.
+    expect(drawn.join("\n")).not.toContain("the car's make");
+    if (now) expect(opens()).toEqual(["/org1/vehicles/1"]);
+    else expect(text()).toContain("the car's make");
   });
 
   test("the first search says that it is searching, not that nothing was found", () => {
@@ -461,7 +487,7 @@ describe("nothing found", () => {
   test("one digit was looked for among deals only", () => {
     const shown = nothing(EVERYTHING, "7");
     expect(shown).toContain("We only looked at the deal number, so");
-    expect(shown).toContain("To find a name or a car, type at least two characters.");
+    expect(shown).toContain("For anything but a deal number, type at least two characters.");
     expect(links()).toEqual([]);
   });
 

@@ -13,6 +13,8 @@ const REST_MS = 300;
 type Answer = Readonly<{
   words: string;
   found: Found | null;
+  /** What the person could search when it came. With other permissions it answers another question. */
+  scope: string;
   /** The question it answered is no longer held, so the server does not keep it up to date. */
   old?: true;
 }>;
@@ -59,40 +61,41 @@ export function useFound(orgId: Id<"organizations">, access: SearchAccess | null
     if (answer?.words === words && !answer.found) retry();
   }
 
+  const scope = access ? Object.entries(access).filter(([, may]) => may).join() : "";
   const worthAsking = access !== null && findsAnything(lookedThrough(asked, access));
   // Going back to earlier words asks again. Until that is answered, the earlier answer is only what came before.
   useEffect(() => () => setAnswer((last) => last && { ...last, old: true }), [asked, attempt, worthAsking]);
   const reading: ReactNode = asked && worthAsking && (
     <MoneySurfaceErrorBoundary
       key={`${attempt}:${asked}`}
-      fallback={<CouldNotRead words={asked} onAnswer={setAnswer} />}
+      fallback={<CouldNotRead words={asked} scope={scope} onAnswer={setAnswer} />}
     >
-      <ReadSearch orgId={orgId} words={asked} onAnswer={setAnswer} />
+      <ReadSearch orgId={orgId} words={asked} scope={scope} onAnswer={setAnswer} />
     </MoneySurfaceErrorBoundary>
   );
 
-  return { typed, type, retry, searchNow, reading, searching: whereItStands(words, access, answer) };
+  return { typed, type, retry, searchNow, reading, searching: whereItStands(words, access, scope, answer) };
 }
 
-function whereItStands(words: string, access: SearchAccess | null, answer: Answer | null): Searching {
+function whereItStands(words: string, access: SearchAccess | null, scope: string, answer: Answer | null): Searching {
   if (!words) return { state: "nothingTyped" };
   if (access && !findsAnything(lookedThrough(words, access))) return { state: "tooLittle" };
   const before = answer?.found ? { words: answer.words, found: answer.found } : null;
-  if (!access || answer?.words !== words || answer.old) return { state: "searching", words, before };
+  if (!access || answer?.words !== words || answer.scope !== scope || answer.old) return { state: "searching", words, before };
   return before ? { state: "answered", ...before } : { state: "failed" };
 }
 
-type Reading = Readonly<{ words: string; onAnswer: (answer: Answer) => void }>;
+type Reading = Readonly<{ words: string; scope: string; onAnswer: (answer: Answer) => void }>;
 
-function ReadSearch({ orgId, words, onAnswer }: Reading & Readonly<{ orgId: Id<"organizations"> }>) {
+function ReadSearch({ orgId, words, scope, onAnswer }: Reading & Readonly<{ orgId: Id<"organizations"> }>) {
   const found = useQuery(api.search.globalSearch, { orgId, query: words });
   useEffect(() => {
-    if (found !== undefined) onAnswer({ words, found });
-  }, [found, words, onAnswer]);
+    if (found !== undefined) onAnswer({ words, scope, found });
+  }, [found, words, scope, onAnswer]);
   return null;
 }
 
-function CouldNotRead({ words, onAnswer }: Reading) {
-  useEffect(() => onAnswer({ words, found: null }), [words, onAnswer]);
+function CouldNotRead({ words, scope, onAnswer }: Reading) {
+  useEffect(() => onAnswer({ words, scope, found: null }), [words, scope, onAnswer]);
   return null;
 }
