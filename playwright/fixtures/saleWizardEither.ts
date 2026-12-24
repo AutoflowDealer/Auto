@@ -30,7 +30,7 @@ const saleOpened = (page: Page, locale: Locale = "en"): Locator => {
   return page
     .getByRole("button", { name: copy.StartFresh })
     .or(page.getByRole("button", { name: copy.SelectAvailableVehicle }))
-    .or(page.getByRole("button", { name: START_AGAIN[locale], exact: true }))
+    .or(page.getByTestId("unfinished-sale"))
     .or(page.getByTestId("car-picker"));
 };
 
@@ -45,13 +45,16 @@ export async function openSale(page: Page, kind: SaleKind, locale: Locale = "en"
 
   const startFresh = page.getByRole("button", { name: copy.StartFresh });
   const selectCar = page.getByRole("button", { name: copy.SelectAvailableVehicle });
-  const startAgain = page.getByRole("button", { name: START_AGAIN[locale], exact: true });
+  const unfinished = page.getByTestId("unfinished-sale");
   const carPicker = page.getByTestId("car-picker");
   // Raced, not counted: the dialog is still arriving, and an immediate count() reads nothing.
   await expect(saleOpened(page, locale).first()).toBeVisible();
 
-  if (await startAgain.or(carPicker).first().isVisible()) {
-    if (await startAgain.isVisible()) await startAgain.click();
+  // Test ids tell the screens apart: in Arabic both "start" buttons carry the same words.
+  if (await unfinished.or(carPicker).first().isVisible()) {
+    if (await unfinished.isVisible()) {
+      await page.getByRole("button", { name: START_AGAIN[locale], exact: true }).click();
+    }
     await expect(carPicker).toBeVisible();
     return "new";
   }
@@ -73,8 +76,10 @@ export async function chooseCar(
     await picker.getByRole("button", { name: car }).click();
     return;
   }
-  await page.getByRole("button", { name: getDictionary(locale).SelectAvailableVehicle }).click();
-  await page.keyboard.type(model);
+  const copy = getDictionary(locale);
+  await page.getByRole("button", { name: copy.SelectAvailableVehicle }).click();
+  // Not keyboard.type: it goes to whatever has focus and drops letters before the search box autofocuses.
+  await page.getByPlaceholder(copy.SearchVehiclePicker).fill(model);
   await page.getByRole("button", { name: car }).click();
 }
 
@@ -132,19 +137,11 @@ export async function expectHeldAtTerms(page: Page, screen: SaleScreen): Promise
   await expect(page.getByPlaceholder(getDictionary("en").CustomerSearchPlaceholder)).toHaveCount(0);
 }
 
-/**
- * A first payment below zero is refused when the seller tries to go on. Before,
- * the field is marked invalid; now the step says why beside the terms.
- */
-export async function expectNegativeFirstPaymentRefused(page: Page, screen: SaleScreen): Promise<void> {
-  const copy = getDictionary("en");
+/** A first payment below zero is refused when the seller tries to go on. */
+export async function expectNegativeFirstPaymentRefused(page: Page): Promise<void> {
   await continueButton(page).click();
-  if (screen === "new") {
-    await expect(page.getByRole("alert").filter({ hasText: copy.DownPaymentMustBeBelowPrice })).toBeVisible();
-  } else {
-    await expect(page.locator('input[name="downPayment"]')).toHaveAttribute("aria-invalid", "true");
-  }
-  await expect(page.getByPlaceholder(copy.CustomerSearchPlaceholder)).toHaveCount(0);
+  await expect(page.locator('input[name="downPayment"]')).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByPlaceholder(getDictionary("en").CustomerSearchPlaceholder)).toHaveCount(0);
 }
 
 /** The new screen drops the chosen company when the first payment changes. */

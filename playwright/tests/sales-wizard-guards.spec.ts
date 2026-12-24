@@ -80,9 +80,9 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await page.locator('input[name="downPayment"]').fill("11100");
     await expect(page.getByTestId("finance-panel-blocked")).toBeVisible();
     await expectHeldAtTerms(page, screen);
-    // A figure below zero must be refused too.
+    // A schema error on the same field must still mark it invalid for assistive tech.
     await page.locator('input[name="downPayment"]').fill("-5");
-    await expectNegativeFirstPaymentRefused(page, screen);
+    await expectNegativeFirstPaymentRefused(page);
     await page.locator('input[name="downPayment"]').fill("3000");
     await expect(page.getByTestId("finance-panel-blocked")).toHaveCount(0);
     await chooseCompanyAgain(page, screen, COMPANY_NAME);
