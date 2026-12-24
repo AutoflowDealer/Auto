@@ -21,7 +21,7 @@ import {
 } from "./utils/facebookApi";
 import { matchIntent, detectLocale } from "./utils/smartReplyIntent";
 import { buildSmartReplyText } from "./utils/smartReplyBuilder";
-import { matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
+import { matchMessageVehicle, matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
 import { attachSharedMobileNumberToCustomer, readSettingsAndSharedMobile, applyResolvedDisplayName, splitDisplayName } from "./utils/socialMobile";
 import { nextGeneratedLeadAssignee } from "./utils/leadAssignment";
 import { recordLeadCreated, recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
@@ -763,6 +763,8 @@ export const enrichEventVehicleFromPost = internalAction({
     postId: v.optional(v.string()),
     // The comment/DM text itself — tried before fetching the post caption
     text: v.optional(v.string()),
+    // What the customer typed in a private message; absent for comments
+    typedText: v.optional(v.string()),
     // Reels surface a Video node (reel_id), not a Page Post — Video nodes
     // don't support "message"/"story"/"caption"/"name" and the Graph API
     // 400s the *entire* request if any requested field is invalid for the
@@ -774,7 +776,7 @@ export const enrichEventVehicleFromPost = internalAction({
 
     // 1. Try matching from the event text (comment body or DM message).
     if (args.text) {
-      const matchedId = matchVehicleFromText(args.text, vehicles);
+      const matchedId = matchMessageVehicle(args.text, args.typedText, vehicles);
       if (matchedId) {
         await ctx.runMutation(internal.facebookEngagement.patchEventVehicle, {
           orgId: args.orgId,

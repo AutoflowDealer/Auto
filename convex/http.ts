@@ -1368,6 +1368,7 @@ http.route({
                     `${senderId}-${optionalMetaId(messagingEvent.timestamp) ?? "unknown"}`,
                 ),
                 text: messageText,
+                typedText: senderMessageText(messagingEvent),
               },
             );
           }
@@ -1804,6 +1805,7 @@ http.route({
                 ),
                 postId: mediaId,
                 text: messageText,
+                typedText: senderMessageText(messagingEvent),
                 sourceSurface,
               },
             );

@@ -1,4 +1,5 @@
 import { Id } from "../_generated/dataModel";
+import { catalogWords, MAKE_SPELLINGS, MODEL_SPELLINGS, VEHICLE_MAKES } from "../../lib/vehicleCatalog";
 
 type VehicleRecord = {
   _id: Id<"vehicles">;
@@ -227,4 +228,191 @@ export function matchVehicleFromText(
   }
 
   return tiedBest ? undefined : best?.id;
+}
+
+// ─── A car named inside a typed message ───────────────────────────────────────
+
+type CarName = { make: string; model: string; year: number };
+
+type Mention = { name: string; start: number; end: number; spelled: string };
+
+type ReadMessage = {
+  /** Models named clearly enough to link a car. */
+  models: Set<string>;
+  /** Car names that are also ordinary words, written without their make. They never link. */
+  doubtfulModels: Set<string>;
+  makes: Set<string>;
+  years: Set<number>;
+};
+
+const MAX_NAME_WORDS = 4;
+const ORDINARY_WORD_MODELS = new Set(
+  [
+    "is", "city", "seal", "han", "leaf", "soul", "rio", "sunny", "accent", "venue", "kicks", "patrol", "compass",
+    "escape", "explorer", "focus", "fusion", "spark", "bolt", "discovery", "defender", "terrain", "sierra",
+    "dashing", "swift", "superb", "golf", "civic", "accord", "سول", "ريو", "صني", "ليف", "كونا", "كروز", "نيرو", "جولف",
+  ].map((word) => catalogWords(word).join(""))
+);
+// "bring", "seat", "small": read as a make only when one of its own models follows.
+const ORDINARY_WORD_MAKES = new Set(["جيب", "seat", "mini", "ميني"].map((word) => catalogWords(word).join("")));
+// "عبد الستار" and "أبو ستار" are people, not the E-Star.
+const PERSON_NAME_LEADERS = new Set(["عبد", "ابو"]);
+const MODEL_YEAR_WORDS = new Set(["موديل", "model"]);
+
+/** Spellings keyed by their words; a two-word name is also accepted written as one. */
+function spellingIndex(spellings: Iterable<[string, string]>): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const [spelling, name] of spellings) {
+    const words = catalogWords(spelling);
+    index.set(words.join(" "), name);
+    index.set(words.join(""), name);
+  }
+  return index;
+}
+
+const MAKE_INDEX = spellingIndex(MAKE_SPELLINGS);
+const MODEL_INDEX = spellingIndex(MODEL_SPELLINGS);
+const CATALOG_MODEL_OWNERS: ReadonlyArray<[string, string]> = VEHICLE_MAKES.flatMap((make) =>
+  make.popularModels.map((model): [string, string] => [model, make.name])
+);
+
+function textWords(text: string): string[] {
+  return catalogWords(normalizeDigits(text).normalize("NFKC"));
+}
+
+/** An Arabic word without the conjunction or preposition written onto it. */
+function withoutPrefix(word: string): string {
+  return word.replace(/^(?:[وبفكع]ال|و?لل|و(?=.{3}))/, "");
+}
+
+/** Longest names first, whole words only, never overlapping. */
+function findMentions(words: string[], index: ReadonlyMap<string, string>): Mention[] {
+  const mentions: Mention[] = [];
+  let start = 0;
+  while (start < words.length) {
+    let found: Mention | undefined;
+    for (let size = Math.min(MAX_NAME_WORDS, words.length - start); size > 0 && !found; size -= 1) {
+      const rest = words.slice(start + 1, start + size);
+      for (const head of [words[start], withoutPrefix(words[start])]) {
+        const name = index.get([head, ...rest].join(" "));
+        if (name) {
+          found = { name, start, end: start + size, spelled: [head, ...rest].join("") };
+          break;
+        }
+      }
+    }
+    if (found) mentions.push(found);
+    start = found?.end ?? start + 1;
+  }
+  return mentions;
+}
+
+function carMake(car: CarName): string {
+  const words = textWords(car.make);
+  return MAKE_INDEX.get(words.join(" ")) ?? words.join(" ");
+}
+
+function carModel(car: CarName): string {
+  const words = textWords(car.model);
+  const known = MODEL_INDEX.get(words.join(" "));
+  if (known) return known;
+  // Staff sometimes repeat the make inside the model field.
+  const [lead] = findMentions(words, MAKE_INDEX);
+  const own = lead?.start === 0 && lead.end < words.length && lead.name === carMake(car) ? words.slice(lead.end) : words;
+  return MODEL_INDEX.get(own.join(" ")) ?? own.join(" ");
+}
+
+function readYears(words: string[], models: Mention[]): Set<number> {
+  const years = new Set<number>();
+  words.forEach((word, i) => {
+    if (models.some((model) => i >= model.start && i < model.end)) return;
+    // 2000 alone is far more often an amount of money than a model year.
+    if (/^(19[89]\d|200[1-9]|20[1-3]\d)$/.test(word)) years.add(Number(word));
+    else if (/^\d{2}$/.test(word) && MODEL_YEAR_WORDS.has(words[i - 1] ?? "")) years.add(2000 + Number(word));
+  });
+  return years;
+}
+
+/** Reads the car names and model years written in a message, knowing the models of `cars`. */
+function readMessage(text: string, cars: CarName[]): ReadMessage {
+  const words = textWords(text);
+  const owners = new Set(CATALOG_MODEL_OWNERS.map(([model, make]) => `${model}|${make}`));
+  const index = new Map(MODEL_INDEX);
+  for (const car of cars) {
+    const model = carModel(car);
+    owners.add(`${model}|${carMake(car)}`);
+    // A stock model the catalogue does not list is still a name a customer can write.
+    for (const [key, name] of spellingIndex([[model, model]])) {
+      if (key && !index.has(key)) index.set(key, name);
+    }
+  }
+
+  const found = findMentions(words, index);
+  const makeMentions = findMentions(words, MAKE_INDEX).filter(
+    (make) =>
+      !ORDINARY_WORD_MAKES.has(make.spelled) ||
+      found.some((model) => model.start === make.end && owners.has(`${model.name}|${make.name}`))
+  );
+
+  const models = new Set<string>();
+  const doubtfulModels = new Set<string>();
+  for (const model of found) {
+    if (PERSON_NAME_LEADERS.has(words[model.start - 1] ?? "")) continue;
+    const afterItsMake = makeMentions.some(
+      (make) => make.end === model.start && owners.has(`${model.name}|${make.name}`)
+    );
+    // "is", "es", "v" or a bare number mean nothing without the make before them.
+    if (!afterItsMake && (model.spelled.length <= 2 || /^\d+$/.test(model.spelled))) continue;
+    if (!afterItsMake && ORDINARY_WORD_MODELS.has(model.spelled)) doubtfulModels.add(model.name);
+    else models.add(model.name);
+  }
+
+  return { models, doubtfulModels, makes: new Set(makeMentions.map((make) => make.name)), years: readYears(words, found) };
+}
+
+/**
+ * The single car a typed private message names, or undefined in any doubt:
+ * exactly one model, a named make and a written year must agree, and exactly
+ * one available car fits (or, with none available, exactly one car at all).
+ */
+export function findNamedVehicle(text: string, vehicles: VehicleRecord[]): Id<"vehicles"> | undefined {
+  const cars = vehicles.filter((car) => !car.isDeleted && car.status !== "ARCHIVED");
+  const read = readMessage(text, cars);
+  const [model, secondModel] = read.models;
+  if (!model || secondModel || read.years.size > 1) return undefined;
+  if ([...read.doubtfulModels].some((other) => other !== model)) return undefined;
+
+  const fits = cars.filter(
+    (car) =>
+      carModel(car) === model &&
+      [...read.makes].every((make) => make === carMake(car)) &&
+      [...read.years].every((year) => year === car.year)
+  );
+  const available = fits.filter((car) => car.status === "AVAILABLE");
+  const [only, another] = available.length > 0 ? available : fits;
+  return only && !another ? only._id : undefined;
+}
+
+/**
+ * The strict match on the whole event text, then, for a private message only,
+ * the car named in what the customer typed.
+ */
+export function matchMessageVehicle(
+  text: string,
+  typedText: string | undefined,
+  vehicles: VehicleRecord[]
+): Id<"vehicles"> | undefined {
+  return matchVehicleFromText(text, vehicles) ?? (typedText ? findNamedVehicle(typedText, vehicles) : undefined);
+}
+
+/** True when a message names another model or make than `car`, or a year that is not its own. */
+export function messageContradictsVehicle(text: string, car: CarName): boolean {
+  const read = readMessage(text, [car]);
+  const model = carModel(car);
+  const make = carMake(car);
+  return (
+    [...read.models, ...read.doubtfulModels].some((named) => named !== model) ||
+    [...read.makes].some((named) => named !== make) ||
+    (read.years.size > 0 && !read.years.has(car.year))
+  );
 }
