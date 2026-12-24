@@ -92,6 +92,12 @@ describe("a repeated call that links the re-invocation sentence", () => {
     const failed = builtIn.replace('"is_error":false', '"is_error":true');
     for (const before of ["", linkedNothing, failed]) refuses(join(before, again()), AFTER_T1);
   });
+  test("of /simplify is refused when a third text follows the sentence and the built-in's text", () => {
+    const withText = join(reinvokedRun("simplify", "s2", T2), simplifyCall("s2", T2).split("\n")[2]);
+    expect(calls(join(builtIn, withText, agent), AFTER_T1)).toEqual(["s2"]);
+    const third = linkedRun("simplify", "s2", "(Reload of /simplify: no work was done.)", T2).split("\n")[2];
+    refuses(join(builtIn, withText, third, agent), AFTER_T1);
+  });
   test("of /simplify is refused when the sentence names another skill or differs", () => {
     const altered = linkedRun("simplify", "s2", "(Re-invocation of /simplify - the skill instructions were previously loaded; the arguments or dynamic output below are new.)", T2);
     for (const before of [builtIn, skillRun("simplify", "s1", T1)]) {
@@ -185,7 +191,7 @@ describe("a compaction that leaves some texts to reload", () => {
     refuses(join(held, reloadList("/tdd"), again), AFTER_T1);
   });
   test("a reload list with a name that is not text holds nothing", () => {
-    for (const names of ["[null,{}]", '["unslop",null]', '[""]']) {
+    for (const names of ["[]", "[null,{}]", '["unslop",null]', '[""]', '["  "]', '["///"]', '[" unslop"]', '["unslop","two words"]']) {
       refuses(join(held, reloadList("unslop").replace('"skillsToReload":["unslop"]', `"skillsToReload":${names}`), again), AFTER_T1);
     }
   });
@@ -194,16 +200,54 @@ describe("a compaction that leaves some texts to reload", () => {
     const reload = reloadCall("tdd", "c2", T2).replace('"isMeta":true,', `"isMeta":true,${mark}`);
     expect(reload).toContain(mark);
     refuses(join(reminder([]), reloadList("tdd"), reload, again), AFTER_T1);
-  });
-  test("a repeat note does not hide a reload answer in the call's result or in a later part", () => {
-    const answer = "(Reload of /tdd: no work was done.)";
-    const inResult = again.replace('"Launching skill"', JSON.stringify([{ type: "text", text: answer }]));
+    // Every record before the repeated call that carries the mark is of that other chain, in any pair.
+    const marked = (text: string) => text.replace(/^\{/gm, `{${mark}`);
+    refuses(join(marked(held), marked(reloadList("unslop")), again), AFTER_T1);
+    refuses(join(marked(held), again), AFTER_T1);
+    refuses(join(reminder([]), marked(skillRun("tdd", "c1", T1)), reloadList("unslop"), again), AFTER_T1);
+    refuses(join(reminder([]), reloadList("tdd"), marked(reloadCall("tdd", "c2", T2)), again), AFTER_T1);
     const [callLine, resultLine, noteLine] = again.split("\n");
-    const inPart = join(callLine, resultLine, noteLine.replace("}]}}", `},${JSON.stringify({ type: "text", text: answer })}]}}`));
-    for (const run of [inResult, inPart]) {
-      expect(run).toContain(answer);
+    refuses(join(held, callLine, resultLine, marked(noteLine)), AFTER_T1);
+    // A repeated call on that chain itself reads the records of its own chain.
+    expect(calls(marked(join(held, reloadList("unslop"), again)), AFTER_T1)).toEqual(["c3"]);
+    expect(calls(join(marked(reminder([])), held, marked(reloadList("tdd")), again), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("an absent side chain mark and a false one are the same chain", () => {
+    expect(calls(join(held.replace('"uuid"', '"isSidechain":false,"uuid"'), again), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("a reminder that points at its own reload list, or whose id another record has, holds nothing", () => {
+    const cycle = held.replace('"uuid"', '"parentUuid":"reload-list-1","uuid"');
+    refuses(join(cycle, reloadList("unslop"), again), AFTER_T1);
+    refuses(join(reminder([heldEntry("unslop")]), held, reloadList("unslop"), again), AFTER_T1);
+    refuses(join(held, reloadList("unslop").replace("reload-list-1", "reminder-1"), again), AFTER_T1);
+    // A parent that is an earlier record is what Claude Code writes.
+    const user = JSON.stringify({ type: "user", uuid: "user-1", timestamp: T1, message: { content: "hello" } });
+    expect(calls(join(user, held.replace('"uuid"', '"parentUuid":"user-1","uuid"'), reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("a repeat note does not hide a reload answer in the call's result or beside the note", () => {
+    const [callLine, resultLine, noteLine] = again.split("\n");
+    const withParts = (...texts: string[]) =>
+      join(callLine, resultLine, noteLine.replace("}]}}", `},${texts.map((text) => JSON.stringify({ type: "text", text })).join(",")}]}}`));
+    const inNote = (text: string) => join(callLine, resultLine, noteLine.replace("the diff", JSON.stringify(text).slice(1, -1)));
+    const answer = "(Reload of /tdd: no work was done.)";
+    const launched = '"Launching skill: tdd"';
+    const inResult = [JSON.stringify([{ type: "text", text: answer }]), JSON.stringify(answer), '"Launching skill: unslop"', '"Launching skill"', `[${launched}]`]
+      .map((content) => again.replace(launched, content));
+    const beside = join(again, JSON.stringify({ ...JSON.parse(noteLine), message: { content: answer } }));
+    const runs = [...inResult, beside, withParts(answer), withParts("(", "Reload of /tdd: x"), withParts("(reload of /tdd: x"), withParts("the diff"),
+      inNote(answer), inNote(`  ${answer}`), inNote(answer.toLowerCase()), inNote(`( Reload  of /tdd: x`)];
+    for (const run of runs) {
+      expect(run).not.toBe(again);
       refuses(join(held, reloadList("unslop"), run), AFTER_T1);
     }
+  });
+  test("a repeat note counts as Claude Code writes it, as a string beside a result that names the skill", () => {
+    const real = (name: string) => again.replaceAll('"skill":"tdd"', `"skill":"${name}"`).replace('"Launching skill: tdd"', `"Launching skill: ${name}"`)
+      .replace(/"content":\[\{"type":"text","text":("(?:[^"\\]|\\.)*")\}\]/, '"content":$1');
+    expect(real("tdd")).toMatch(/"content":"\(Re-invocation of/);
+    for (const name of ["tdd", "/tdd"]) expect(calls(join(held, reloadList("unslop"), real(name)), AFTER_T1)).toEqual(["c3"]);
+    // The arguments of a call can speak of a reload.
+    expect(calls(join(held, real("tdd").replace("the diff", "check the (Reload of) rule")), AFTER_T1)).toEqual(["c3"]);
   });
   test("a reload is not a run and does not stop the record", () => {
     expect(calls(join(reminder([]), reloadList("tdd"), reloadCall("tdd", "c2", T2)), AFTER_T1)).toEqual([]);

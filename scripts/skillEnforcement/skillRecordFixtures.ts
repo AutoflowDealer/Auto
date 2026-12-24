@@ -28,7 +28,7 @@ export function skillRun(skill: string, id: string, timestamp = AT,
   const { name = skill, isError = false, args } = over;
   return lines(
     call(id, `msg-${id}`, "Skill", { skill: name, args }, timestamp),
-    result(id, "Launching skill", { commandName: name, success: !isError }, isError, timestamp),
+    result(id, `Launching skill: ${name}`, { commandName: name, success: !isError }, isError, timestamp),
     ...(isError ? [] : [{
       type: "user", isMeta: true, sourceToolUseID: id, timestamp,
       message: { role: "user", content: [{ type: "text", text: sourceText(skill, over) }] },
@@ -59,7 +59,7 @@ export const heldSkill = (skill: string, over: { name?: string; dir?: string; bo
 export function linkedRun(name: string, id: string, text: string, timestamp = AT, args?: unknown) {
   return lines(
     call(id, `msg-${id}`, "Skill", { skill: name, args }, timestamp),
-    result(id, "Launching skill", { commandName: name, success: true }, false, timestamp),
+    result(id, `Launching skill: ${name}`, { commandName: name, success: true }, false, timestamp),
     { type: "user", isMeta: true, sourceToolUseID: id, timestamp, message: { role: "user", content: [{ type: "text", text }] } },
   );
 }

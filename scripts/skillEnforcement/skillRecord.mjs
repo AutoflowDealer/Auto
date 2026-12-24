@@ -174,7 +174,10 @@ const repeatNotes = (name) => [
   `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`,
   `(Re-invocation of /${normSkill(name)} \u2014 the skill instructions were previously loaded; the arguments or dynamic output below are new.)`,
 ];
-const isRepeatNote = (record, name) => repeatNotes(name).some((note) => textOf(record.message?.content).startsWith(note));
+const isRepeatNote = (text, name) => repeatNotes(name).some((note) => text.startsWith(note));
+
+/** The text of a record whose content is one string or one text part, or undefined. */
+const onlyText = ({ message: { content } = {} }) => (Array.isArray(content) && content.length !== 1 ? undefined : textOf(content));
 
 /** The directory and text of a loaded skill, or undefined: the text of a built-in command names no directory. */
 function parseSource(content) {
@@ -194,21 +197,15 @@ const loadOf = (records, start) =>
   linkedTo(records, start).filter((r) => r.type === "user")
     .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
 
-const isRepeat = (records, start) => linkedTo(records, start).some((r) => isRepeatNote(r, start.name));
+const isRepeat = (records, start) => linkedTo(records, start).some((r) => isRepeatNote(textOf(r.message?.content), start.name));
 
-/**
- * True when a text starts as the built-in /simplify's does for a call with these arguments: it names them exactly,
- * then the marker follows. The texts of 259 real calls read on 2026-12-24 all had this form.
- */
+/** True when a text starts as all 259 built-in /simplify texts read on 2026-12-24 did: the call's exact arguments, then the marker. */
 function isBuiltInSimplify(text, args) {
   const target = args ? `Review target: \`${args}\`\n\n` : "";
   return text.replaceAll("\r", "").startsWith(`${target}\`/simplify \u2192 `.replaceAll("\r", ""));
 }
 
-/**
- * The built-in /simplify's text that a first call of it linked, with no source: that text names no directory.
- * Only the first linked text decides: after an unknown sentence, a later text can belong to a copy.
- */
+/** The built-in /simplify's text that a first call linked. Only the first linked text decides: after an unknown one, a later text can be a copy's. */
 function builtInLoadOf(records, start) {
   if (normSkill(start.name) !== "simplify" || isRepeat(records, start)) return undefined;
   const record = linkedTo(records, start).find((r) => r.type === "user");
@@ -232,40 +229,43 @@ function reloadOf(records, start) {
   return record && { start, record, source: parseSource(textOf(record.message.content).slice(note.length)) ?? null };
 }
 
-/** True when a text part of the call's result, or of a record that names the call, starts as a reload answer does. */
-const mentionsReload = (records, start, results) =>
-  [results.get(start.id)?.block.content, ...linkedTo(records, start).map((r) => r.message?.content)]
-    .some((content) => /^[^\S\n]*\(Reload of /m.test(textOf(content)));
+/** True for the form of all 266 repeated calls read on 2026-12-24: a result that names the skill, a note of one text, then at most the built-in's text. */
+function isPlainRepeat(records, start, results) {
+  const [note, second, ...more] = linkedTo(records, start).map((r) => (r.type === "user" && sameChain(r, start.record) && onlyText(r)) || "");
+  return results.get(start.id)?.block.content === `Launching skill: ${start.name}` && isRepeatNote(note ?? "", start.name) &&
+    !/^\s*\(\s*reload\s+of\b/im.test(note) && more.length === 0 && (second === undefined || isBuiltInSimplify(second, start.args));
+}
 
 /** True when both records belong to the same session, and both or neither to a side chain. */
 const sameChain = (a, b) => a.sessionId === b.sessionId && Boolean(a.isSidechain) === Boolean(b.isSidechain);
-
 const isReminder = (record) => record?.type === "attachment" && record.attachment?.type === "invoked_skills";
-const isReloadList = ({ attachment: { skills, skillsToReload: names } }) =>
-  Array.isArray(skills) && skills.length === 0 && Array.isArray(names) && names.every((name) => typeof name === "string" && name.trim());
+const isReloadList = ({ attachment: { skills, skillsToReload: names } }) => Array.isArray(skills) && skills.length === 0 &&
+  Array.isArray(names) && names.length > 0 && names.every((name) => typeof name === "string" && /^\/?[^\s/]\S*$/.test(name));
 
 /**
  * The place of the reminder that decides on this skill, or -1. A list of skills to reload holds no text. When it does not
- * name the skill and its parent is the reminder just before it, that reminder decides.
+ * name the skill and its parent is the reminder just before it, that reminder decides. No other record may have the parent's
+ * id, and the parent's own parent may not come after it.
  */
 function reminderFor(records, name) {
   const at = records.findLastIndex(isReminder);
   const last = records[at];
-  if (at < 0 || !isReloadList(last) || last.attachment.skillsToReload.some((listed) => normSkill(listed) === name)) return at;
+  if (at < 0 || !isReloadList(last) || last.attachment.skillsToReload.some((n) => normSkill(n).toLowerCase() === name.toLowerCase())) return at;
   const before = records.slice(0, at).findLastIndex(isReminder);
   const parent = records[before];
-  return parent?.uuid && parent.uuid === last.parentUuid && sameChain(parent, last) ? before : at;
+  const clash = (r, i) => i !== before && r.uuid && (r.uuid === parent.uuid || (i > before && r.uuid === parent.parentUuid));
+  return parent?.uuid && parent.uuid === last.parentUuid && !records.some(clash) ? before : at;
 }
 
 /**
- * The text of a repeated call's skill that the session still held.
+ * The text of a repeated call's skill that the session still held, read from the records of the call's own chain only.
  * The last text of that skill that arrived since the latest invoked-skills reminder, or since the start of a transcript
  * without one, decides, and it stops when that text's call failed or has no result, or when a reload names no directory.
  * Without such a text it stops unless a reminder has one text for the skill. A listed text without a directory must be the built-in's.
  */
 function heldSourceOf(records, start, results) {
   const name = normSkill(start.name);
-  const before = records.slice(0, records.indexOf(start.record));
+  const before = records.slice(0, records.indexOf(start.record)).filter((r) => sameChain(r, start.record));
   const at = reminderFor(before, name);
   const newer = before.slice(at + 1);
   const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
@@ -273,8 +273,7 @@ function heldSourceOf(records, start, results) {
     .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
   if (last && (last.source === null || !succeeded(last.start, results))) throw unknown("user sourceToolUseID");
   if (last) return last.source;
-  if (at < 0) throw unknown("user sourceToolUseID");
-  const listed = before[at].attachment.skills;
+  const listed = before[at]?.attachment.skills;
   const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
   const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
   if (source === null || others.length > 0 || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
@@ -288,7 +287,7 @@ function heldSourceOf(records, start, results) {
 function sourceOf(records, start, results) {
   const loaded = loadOf(records, start)?.source;
   if (loaded || start.typed) return loaded;
-  if (isRepeat(records, start) && !mentionsReload(records, start, results)) return heldSourceOf(records, start, results);
+  if (isPlainRepeat(records, start, results)) return heldSourceOf(records, start, results);
   if (builtInLoadOf(records, start)) return undefined;
   throw unknown("user sourceToolUseID");
 }
