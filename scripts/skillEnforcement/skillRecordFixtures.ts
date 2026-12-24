@@ -1,7 +1,7 @@
 /**
  * Transcript records for the skill record tests, in the shapes seen in real
  * transcripts on 2026-12-23: a repository skill links its source record with
- * `sourceToolUseID`, built-in /simplify has none, and an agent answers either in
+ * `sourceToolUseID`, built-in /simplify links a text without a directory, and an agent answers either in
  * its tool result or, in the background, in a task notification. A repeated call
  * after a compaction (Claude Code 2.1.354) links one sentence, not the text.
  */
@@ -79,10 +79,11 @@ export const typedRun = (skill: string, { body, args }: { body?: string; args?: 
   lines({ type: "user", isMeta: true, message: { content: sourceText(skill, { body }) } }),
 ].join("\n");
 
-export const simplifyCall = (id: string, timestamp = AT, args?: string) => lines(
-  call(id, `msg-${id}`, "Skill", { skill: "simplify", args }, timestamp),
-  result(id, "Launching skill: simplify", { commandName: "simplify", success: true }, false, timestamp),
-);
+/** The start of the built-in's text, which every one of 233 real calls that linked a text carried (2026-12-24). */
+export const BUILT_IN_SIMPLIFY = "Review target: `the diff`\n\n`/simplify \u2192 4 cleanup agents in parallel \u2192 apply the fixes`";
+
+/** A call of the built-in /simplify. */
+export const simplifyCall = (id: string, timestamp = AT, args?: string) => linkedRun("simplify", id, BUILT_IN_SIMPLIFY, timestamp, args);
 
 /** A foreground agent: the report sits between the harness preamble and the trailer, indented. */
 export const agentCall = (id: string, messageId: string, report: string) => lines(

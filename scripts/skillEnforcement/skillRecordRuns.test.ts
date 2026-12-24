@@ -59,7 +59,9 @@ describe("a repeated call that links the re-invocation sentence", () => {
     refuses(join(skillRun("tdd", "c1", T1), reminder([]), reinvokedRun("tdd", "c2", T2)), AFTER_T1);
   });
 
-  const builtIn = linkedRun("simplify", "s1", "Review target: the diff", T1);
+  const builtIn = simplifyCall("s1", T1);
+  /** A first call of /simplify that links no text. */
+  const linkedNothing = builtIn.split("\n").slice(0, 2).join("\n");
   const again = (make = reinvokedRun) => join(make("simplify", "s2", T2), agent);
   test.each([["re-invocation", reinvokedRun], ["loaded earlier", reloadedRun]])("of the built-in /simplify counts after its first text (%s)", (_form, make) => {
     expect(calls(join(builtIn, again(make)), AFTER_T1)).toEqual(["s2"]);
@@ -69,10 +71,28 @@ describe("a repeated call that links the re-invocation sentence", () => {
     const copy = skillRun("simplify", "s1", T1);
     expect(calls(join(copy, again(make)), AFTER_T1)).toEqual([]);
     expect(calls(join(copy, reinvokedRun("simplify", "s0", T1), again(make)), AFTER_T1)).toEqual([]);
+    // Real repeated calls can link the start of the command's text after the sentence.
+    const withText = join(reinvokedRun("simplify", "s0", T1), simplifyCall("s0", T1).split("\n")[2]);
+    expect(calls(join(copy, withText, again(make)), AFTER_T1)).toEqual([]);
   });
   test("of /simplify is refused when the first call linked nothing, failed or is not there", () => {
     const failed = builtIn.replace('"is_error":false', '"is_error":true');
-    for (const before of ["", simplifyCall("s1", T1), failed]) refuses(join(before, again()), AFTER_T1);
+    for (const before of ["", linkedNothing, failed]) refuses(join(before, again()), AFTER_T1);
+  });
+  test("of /simplify is refused when the sentence names another skill or differs", () => {
+    const altered = linkedRun("simplify", "s2", "(Re-invocation of /simplify - the skill instructions were previously loaded; the arguments or dynamic output below are new.)", T2);
+    for (const before of [builtIn, skillRun("simplify", "s1", T1)]) {
+      refuses(join(before, altered, agent), AFTER_T1);
+      refuses(join(before, reinvokedRun("simplify", "s2", T2, "tdd"), agent), AFTER_T1);
+    }
+  });
+  test("of the built-in /simplify counts when it was loaded after the reminder", () => {
+    const copy = { name: "simplify", path: "projectSettings:simplify", content: skillRun("simplify", "x").split("\n")[2] };
+    for (const held of [reminder([]), reminder([copy])]) expect(calls(join(held, builtIn, again()), AFTER_T1)).toEqual(["s2"]);
+  });
+  test("a first /simplify call that links no text of the built-in is refused", () => {
+    refuses(join(linkedNothing, agent));
+    refuses(join(linkedRun("simplify", "s1", "Review target: the diff", T1), agent));
   });
 });
 
@@ -80,11 +100,12 @@ describe("a start before the branch", () => {
   const strange = (name: string) => linkedRun(name, "c1", "A sentence that the script does not know.", T1);
   test.each(["tdd", "simplify"])("of /%s with a form that the script does not know does not stop the record", (name) => {
     const own = join(strange(name), skillRun("blast-radius", "c3", T2));
-    if (name === "tdd") expect(calls(own, AFTER_T1)).toEqual(["c3"]);
+    expect(calls(own, AFTER_T1)).toEqual(["c3"]);
     expect(calls(join(reminder([]), reinvokedRun(name, "c1", T1), skillRun("blast-radius", "c3", T2)), AFTER_T1)).toEqual(["c3"]);
   });
   test("the same form at or after the branch start stops it", () => {
     refuses(strange("tdd"));
+    refuses(strange("simplify"));
     refuses(strange("tdd"), { notBefore: Date.parse(T1) });
   });
   test("an unreadable time stops the record whenever the branch started", () => {
@@ -164,15 +185,16 @@ describe("the command, with two worktrees", () => {
   let dir = "";
   afterEach(() => dir && rmSync(dir, { recursive: true, force: true }));
 
-  test("--write and --verify choose by the same rule", () => {
+  test("--write and --verify both refuse a run for another worktree, and an empty worktree list", () => {
     dir = mkdtempSync(path.join(tmpdir(), "record-runs-"));
     const project = path.join(dir, "projects", "any-folder-name");
     mkdirSync(project, { recursive: true });
     const simplified = join(simplifyCall("s1", T1), agent);
     writeFileSync(path.join(project, `${SESSION}.jsonl`), join(touches("/work/topic-tree/a.mjs"),
       skillRun("tdd", "c1", T1, { args: "/work/other-tree" }), skillRun("tdd", "c2", T2), skillRun("tdd", "c3", T3, { args: "/work/topic-tree" }), simplified));
+    let trees = "worktree /work/topic-tree\nHEAD abc\n\nworktree /work/other-tree\nHEAD def\n";
     const git = (...args: string[]) => {
-      if (args[0] === "worktree") return "worktree /work/topic-tree\nHEAD abc\n\nworktree /work/other-tree\nHEAD def\n";
+      if (args[0] === "worktree") return trees;
       if (args[1] === "--show-toplevel") return "/work/topic-tree\n";
       if (args[0] === "rev-parse") return args[1] === "--abbrev-ref" ? "topic" : "a".repeat(40);
       if (args[0] === "reflog") return "topic@{1}";
@@ -193,5 +215,9 @@ describe("the command, with two worktrees", () => {
     };
     expect(claim("c2", T2)).toBe(0);
     expect(claim("c1", T1)).toBe(1);
+    // Exit code 2: the command could not judge the runs here.
+    trees = "";
+    expect(claim("c3", T3)).toBe(2);
+    expect(run(["--write", body], io)).toBe(2);
   });
 });

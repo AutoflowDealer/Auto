@@ -343,6 +343,7 @@ describe("the command", () => {
     writeFileSync(path.join(project, SESSION, "subagents", "agent-a9.jsonl"), text);
     const out: string[] = [];
     const git = (...args: string[]) => {
+      if (args[0] === "worktree") return "worktree /work/topic-tree\nHEAD abc\n";
       if (args[1] === "--show-toplevel") return "/work/topic-tree\n";
       if (args[0] === "rev-parse") return args[1] === "--abbrev-ref" ? "topic" : SHA40;
       if (args[0] === "reflog") return "topic@{1}";

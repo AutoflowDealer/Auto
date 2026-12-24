@@ -7,7 +7,7 @@
  *   node scripts/skillEnforcement/skillRecord.mjs --verify --body <body file> [--branch <name>]
  *
  * Exit codes: 0 done or verified, 1 refused or different, 2 not verified (a
- * transcript or the branch is missing here).
+ * transcript, the branch or the worktree list is missing here).
  *
  * The transcript format is internal to Claude Code and changes between
  * versions (https://code.claude.com/docs/en/sessions), so a shape this script
@@ -193,10 +193,15 @@ const loadOf = (records, start) =>
   linkedTo(records, start).filter((r) => r.type === "user")
     .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
 
-/** A linked text of the harness that is not a repeat note. The built-in command's own text names no directory. */
-function plainLoadOf(records, start) {
-  const record = linkedTo(records, start)
-    .find((r) => r.type === "user" && r.isMeta && textOf(r.message?.content).trim() && !isRepeatNote(r, start.name));
+const isRepeat = (records, start) => linkedTo(records, start).some((r) => isRepeatNote(r, start.name));
+
+/** A line of the built-in /simplify's own text. All 235 real calls read on 2026-12-24 linked it or a repeat note. */
+const BUILT_IN_SIMPLIFY = /(?:^|\n)`\/simplify \u2192 /;
+
+/** The built-in /simplify's text that a first call of it linked, with no source: that text names no directory. */
+function builtInLoadOf(records, start) {
+  if (normSkill(start.name) !== "simplify" || isRepeat(records, start)) return undefined;
+  const record = linkedTo(records, start).find((r) => r.type === "user" && r.isMeta && BUILT_IN_SIMPLIFY.test(textOf(r.message?.content)));
   return record && { start, record, source: undefined };
 }
 
@@ -209,8 +214,7 @@ function succeeded(start, results) {
 /**
  * The text of a repeated call's skill that the session still held.
  * The last text of that skill that arrived since the latest invoked-skills reminder, or since the start of a transcript
- * without one, decides, and it stops when that text's call failed or has no result. Without a reminder a text that names
- * no directory is the built-in /simplify's, and any other skill needs a directory.
+ * without one, decides, and it stops when that text's call failed or has no result.
  * Without such a text it stops unless a reminder has one text for the skill. A listed text without a directory must be the built-in's.
  */
 function heldSourceOf(records, start, results) {
@@ -218,9 +222,8 @@ function heldSourceOf(records, start, results) {
   const before = records.slice(0, records.indexOf(start.record));
   const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
   const newer = before.slice(at + 1);
-  const builtInByText = at < 0 && name === "simplify";
   const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
-    .map((s) => loadOf(newer, s) ?? (builtInByText ? plainLoadOf(newer, s) : undefined)).filter(Boolean)
+    .map((s) => loadOf(newer, s) ?? builtInLoadOf(newer, s)).filter(Boolean)
     .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
   if (last && !succeeded(last.start, results)) throw unknown("user sourceToolUseID");
   if (last) return last.source;
@@ -232,12 +235,16 @@ function heldSourceOf(records, start, results) {
   return source;
 }
 
-/** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
+/**
+ * What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held.
+ * Undefined for the built-in /simplify and for a typed command without a source. Stops on a Skill call that links neither.
+ */
 function sourceOf(records, start, results) {
   const loaded = loadOf(records, start)?.source;
   if (loaded || start.typed) return loaded;
-  const repeated = linkedTo(records, start).some((r) => isRepeatNote(r, start.name));
-  return repeated ? heldSourceOf(records, start, results) : undefined;
+  if (isRepeat(records, start)) return heldSourceOf(records, start, results);
+  if (builtInLoadOf(records, start)) return undefined;
+  throw unknown("user sourceToolUseID");
 }
 
 /** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
@@ -258,7 +265,7 @@ function runOf(start, context) {
   if (!succeeded(start, results)) return null;
   const source = sourceOf(records, start, results);
   if (isSimplify) {
-    // A copy of /simplify loads a source record; the built-in loads none.
+    // A copy of /simplify names its folder as the source; the built-in has none.
     if (source) return null;
     // For a typed command, the reports belong to the calls after the last call that precedes it.
     const at = records.indexOf(start.record);
@@ -266,11 +273,7 @@ function runOf(start, context) {
     const reports = simplifyReports(context, start, index);
     return { skill: "simplify", reports, unanswered: !reports };
   }
-  if (!source) {
-    if (start.typed) return null;
-    throw unknown("user sourceToolUseID");
-  }
-  return loadedRepositorySkill(source, name, skillBodies.get(name), personalDirs) ? { skill: name } : null;
+  return source && loadedRepositorySkill(source, name, skillBodies.get(name), personalDirs) ? { skill: name } : null;
 }
 
 /** The folder as a whole path segment: "auto-x" is not "auto-x-2". */
@@ -278,7 +281,7 @@ const segmentOf = (folder) => new RegExp(String.raw`[\\/]${escapeRegExp(folder)}
 
 /**
  * Every qualifying run in one transcript at or after `notBefore`; none when `folder` is given and no tool call names it.
- * A run whose arguments name another of the `worktrees` and not `folder` is not one; `here` marks arguments that name `folder`.
+ * A run whose arguments name another of the `worktrees` and not `folder` is not one; `namesFolder` marks arguments that name `folder`.
  */
 function runsIn({ session, agent, records }, { skillBodies, personalDirs, notBefore, folder, worktrees = [] }) {
   const { calls, starts } = skillStarts(records);
@@ -295,10 +298,10 @@ function runsIn({ session, agent, records }, { skillBodies, personalDirs, notBef
     // A run from before the branch, or for another worktree, is not this change's, so its form is not judged.
     if (Date.parse(time) < notBefore) return [];
     const args = typeof start.args === "string" ? start.args : "";
-    const here = Boolean(named && named.test(args));
-    if (!here && others.some((other) => other.test(args))) return [];
+    const namesFolder = Boolean(named && named.test(args));
+    if (!namesFolder && others.some((other) => other.test(args))) return [];
     const found = runOf(start, context);
-    return found ? [{ ...found, here, session, agent, call: start.id, time }] : [];
+    return found ? [{ ...found, namesFolder, session, agent, call: start.id, time }] : [];
   });
 }
 
@@ -320,7 +323,7 @@ export function buildRecord(input) {
   let unanswered = false;
   for (const skill of new Set(runs.map((r) => r.skill))) {
     const all = runs.filter((r) => r.skill === skill);
-    const named = all.filter((r) => r.here);
+    const named = all.filter((r) => r.namesFolder);
     const first = (named.length > 0 ? named : all).find((r) => !r.unanswered);
     // Only /simplify can be unanswered.
     if (first) taken.set(skill, first);
@@ -419,8 +422,12 @@ function evidenceOf(sessions, { branch, generatedAt }, io) {
   };
 }
 
-const worktreesOf = (git) =>
-  git("worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length).trim());
+/** This repository's worktrees. Git always lists at least one, so an empty list was not read and would exclude no run. */
+function worktreesOf(git) {
+  const trees = git("worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length).trim());
+  if (trees.length === 0) throw new Refusal("git worktree list names no worktree.", 2);
+  return trees;
+}
 
 /** Reports as they are published: redacted, shortened when long, and refused when one holds a key. */
 function publishable(reports, io) {
