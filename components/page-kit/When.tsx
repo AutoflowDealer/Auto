@@ -7,12 +7,22 @@ const MINUTE_MS = 60_000;
 /** Latin digits and a 24-hour clock in both languages. */
 const LOCALES = { ar: "ar-u-hc-h23-nu-latn", en: "en-GB" } as const;
 
-/** The present, moving on by itself, so that "today" turns into "yesterday" on an open page. */
+/**
+ * The present, moving on by itself, so that "today" turns into "yesterday" on an open page. It moves as
+ * each minute of the clock starts, so a new day is not noticed up to a minute late.
+ */
 export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), MINUTE_MS);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout>;
+    const waitForTheMinute = () => {
+      timer = setTimeout(() => {
+        setNow(Date.now());
+        waitForTheMinute();
+      }, MINUTE_MS - (Date.now() % MINUTE_MS));
+    };
+    waitForTheMinute();
+    return () => clearTimeout(timer);
   }, []);
   return now;
 }

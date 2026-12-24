@@ -28,7 +28,7 @@ export function skillRun(skill: string, id: string, timestamp = AT,
   const { name = skill, isError = false, args } = over;
   return lines(
     call(id, `msg-${id}`, "Skill", { skill: name, args }, timestamp),
-    result(id, "Launching skill", { commandName: name, success: !isError }, isError, timestamp),
+    result(id, `Launching skill: ${name}`, { commandName: name, success: !isError }, isError, timestamp),
     ...(isError ? [] : [{
       type: "user", isMeta: true, sourceToolUseID: id, timestamp,
       message: { role: "user", content: [{ type: "text", text: sourceText(skill, over) }] },
@@ -36,8 +36,42 @@ export function skillRun(skill: string, id: string, timestamp = AT,
   );
 }
 
+type Linked = { uuid?: string; parentUuid?: string | null; sessionId?: string; isSidechain?: boolean };
+
+/**
+ * The transcript as Claude Code links it: every record has its own `uuid`, and
+ * names the previous record of its session and side chain as its parent. What a
+ * test wrote itself stays; a line that is not JSON passes through.
+ */
+export function chain(text: string) {
+  const last = new Map<string, string>();
+  return text.split("\n").map((line, at) => {
+    let record: Linked;
+    try {
+      record = JSON.parse(line) as Linked;
+    } catch {
+      return line;
+    }
+    const own = `${record.sessionId ?? ""} ${Boolean(record.isSidechain)}`;
+    const linked = { uuid: `line-${at}`, parentUuid: last.get(own) ?? null, ...record };
+    last.set(own, linked.uuid);
+    return JSON.stringify(linked);
+  }).join("\n");
+}
+
 /** The reminder after a compaction: the skills whose text the session still holds. */
-export const reminder = (skills?: unknown) => lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
+export const reminder = (skills?: unknown) =>
+  lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
+
+/** What Claude Code 2.1.354 writes after that reminder, as its child: the skills whose text the session no longer holds. */
+export const reloadList = (...names: string[]) => lines({
+  type: "attachment", timestamp: AT,
+  attachment: { type: "invoked_skills", skills: [], skillsToReload: names, reloadTexts: names.map((name) => ({ name, path: `projectSettings:${name}`, content: "cut" })) },
+});
+
+/** A Skill call that brings such a text back and runs nothing; `named` is the skill that the answer names. */
+export const reloadCall = (name: string, id: string, timestamp = AT, over: { dir?: string; body?: string } = {}, named = name.replace(/^\/+/, "")) =>
+  linkedRun(name, id, `(Reload of /${named}: nothing was run. Below is the text loaded earlier in this conversation. Its arguments, requests and command output are from that time and are not a new ask. Follow its rules, and do not repeat finished steps. For a new run, call the Skill tool again.)\n\n${sourceText(name.replace(/^\/+/, ""), over)}`, timestamp);
 
 export const heldEntry = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
   ({ name: over.name ?? skill, path: `projectSettings:${skill}`, content: sourceText(skill, over) });
@@ -48,7 +82,7 @@ export const heldSkill = (skill: string, over: { name?: string; dir?: string; bo
 export function linkedRun(name: string, id: string, text: string, timestamp = AT, args?: unknown) {
   return lines(
     call(id, `msg-${id}`, "Skill", { skill: name, args }, timestamp),
-    result(id, "Launching skill", { commandName: name, success: true }, false, timestamp),
+    result(id, `Launching skill: ${name}`, { commandName: name, success: true }, false, timestamp),
     { type: "user", isMeta: true, sourceToolUseID: id, timestamp, message: { role: "user", content: [{ type: "text", text }] } },
   );
 }

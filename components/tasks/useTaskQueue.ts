@@ -7,7 +7,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { getCodedErrorMessage } from "@/lib/errors";
 import type { Task } from "./taskDays";
 
-export type TaskAction = "done" | "move" | "drop" | "reopen" | "edit" | "history" | "delete" | "contact";
+export type TaskAction = "done" | "move" | "drop" | "reopen" | "edit" | "history" | "delete";
 export type OpenDialog = { kind: "create" } | { kind: TaskAction; task: Task };
 
 /** What a person may do here. Each is checked again by the server. */

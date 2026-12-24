@@ -242,7 +242,7 @@ export function LeadDetails({ context, detail, messages, history, relations }: R
             lead.email && { label: t("ProspectWriteEmail"), href: `mailto:${lead.email}` },
             access.edit && { label: t("ProspectEdit"), dialog: { kind: "edit", lead } },
             !over && access.edit && access.people && { label: t(lead.seller ? "ProspectGiveOther" : "ProspectGiveOne"), dialog: { kind: "give", leads: [lead] } },
-            access.customers && { label: t("ProspectOpenCustomer"), href: `/${orgId}/customers?highlightId=${lead.customerId}` },
+            access.customers && { label: t("ProspectOpenCustomer"), href: `/${orgId}/customers/${lead.customerId}` },
           ]}
           open={open}
         />
