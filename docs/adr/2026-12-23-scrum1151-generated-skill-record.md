@@ -75,12 +75,19 @@ text, alone or after the sentence, and each text named the arguments of its own 
   record's parent, and so on (`scripts/skillEnforcement/recordPath.mjs`). Claude Code sends the model the records of that
   path, so a text on another branch was not held. The nearest list on the path decides, and only calls between it and the
   repeated call can have loaded a newer text. A link counts only when exactly one earlier record of the same session and
-  the same side chain has the id: tests "a link that no earlier record, or more than one record, answers holds nothing"
-  and "a reminder or a reload with %s belongs to another chain".
-- The result and the linked texts of a repeated call, and a loaded text, must lie below their own call. A call with two
-  results stops the record: tests "a repeated call must have one result, and its result and texts must follow it" and "a
-  loaded text that does not follow its own call does not decide".
-- The script accepts a repeated call only in the form of the 266 real ones read on 2026-12-24. The result is the string
+  the same side chain has the id. A path with one bad link holds nothing. The path must end at a record that names no
+  parent, as all real ones do: tests "a link that no earlier record, or more than one record, answers holds nothing", "is
+  empty unless every link holds" and "a reminder or a reload with %s belongs to another chain".
+- One answer can start several calls, and Claude Code then puts the text of one call beside the path. Such a text counts
+  only when its call has the same `message.id` as the next record of the path, and when it came before the next answer:
+  test "the text of a %s on another branch counts only for a call of the same answer" and the tests under "a text beside
+  the path".
+- The result of a call must be the direct child of the call, and the loaded text or the repeat note must be the direct
+  child of the result. The 267 repeated calls and 1,141 loaded texts read on 2026-12-24 have no exception. A call with two
+  results stops the record: tests "a repeated call must have one result, and its result and texts must follow it", "a
+  loaded text that does not follow its own call does not decide" and "a reload answer that does not follow its own call is
+  refused".
+- The script accepts a repeated call only in the form of the 267 real ones read on 2026-12-24. The result is the string
   "Launching skill: " with the name of the skill. The linked sentence is one text, and after it at most the text of the
   built-in may follow. Anything else stops the record, so a reload answer cannot hide in it: tests "a repeat note does
   not hide a reload answer in the call's result or beside the note", "a repeat note counts as Claude Code writes it, as a

@@ -227,9 +227,9 @@ const reloadNote = (name) =>
   `(Reload of /${normSkill(name)}: nothing was run. Below is the text loaded earlier in this conversation. Its arguments, requests and command output are from that time and are not a new ask. Follow its rules, and do not repeat finished steps. For a new run, call the Skill tool again.)\n\n`;
 
 /** The text that a reload brought back, with the record that carries it, or undefined when the start is not a reload. */
-function reloadOf({ records, paths }, start) {
+function reloadOf(records, start) {
   const note = reloadNote(start.name);
-  const record = linkedTo(records, start).find((r) => r.type === "user" && paths.isUnder(r, start.record) && textOf(r.message?.content).startsWith(note));
+  const record = linkedTo(records, start).find((r) => r.type === "user" && textOf(r.message?.content).startsWith(note));
   return record && { start, record, source: parseSource(textOf(record.message.content).slice(note.length)) ?? null };
 }
 
@@ -237,15 +237,15 @@ function reloadOf({ records, paths }, start) {
 const RELOAD_LINE = /^[^\S\r\n\u2028\u2029]*\(\s*reload\s+of\b/im;
 
 /**
- * True for the form of all 266 repeated calls read on 2026-12-24: one result, which names the skill, then a note of one
- * text, then at most the built-in /simplify's own text, each below the call.
+ * True for the form of all 267 repeated calls read on 2026-12-24: one result, which names the skill, then a note of one
+ * text, then at most the built-in /simplify's own text, each the direct child of the record before it.
  */
 function isPlainRepeat({ records, results, clashing, paths }, start) {
   const linked = linkedTo(records, start);
   const result = results.get(start.id);
   const [note = "", second = ""] = linked.map(onlyText);
   return !clashing.has(start.id) && result?.block.content === `Launching skill: ${start.name}` &&
-    [result.record, ...linked].every((r) => r.type === "user" && paths.isUnder(r, start.record)) &&
+    linked.every((r) => r.type === "user") && paths.isLine([start.record, result.record, ...linked]) &&
     isRepeatNote(note, start.name) && ![note, second].some((text) => RELOAD_LINE.test(text)) &&
     (linked.length === 1 || (linked.length === 2 && normSkill(start.name) === "simplify" && isBuiltInSimplify(second, start.args)));
 }
@@ -253,7 +253,7 @@ function isPlainRepeat({ records, results, clashing, paths }, start) {
 /**
  * The text of a repeated call's skill that the session still held, read from the call's own parent path (`recordPath.mjs`).
  * The last text of that skill that a call below the nearest invoked-skills reminder loaded decides. It stops when that
- * call failed, has no result or has two, when a text does not lie between its own call and the repeated one, or when a reload names no directory.
+ * call failed, has no result or has two, when a text does not follow its own call or was not sent with the repeated one, or when a reload names no directory.
  * Without such a text it stops unless a reminder has one text for the skill. A listed text without a directory must be the built-in's.
  */
 function heldSourceOf(context, start) {
@@ -263,10 +263,9 @@ function heldSourceOf(context, start) {
   const at = above.findIndex(isReminder);
   const newer = new Set(at < 0 ? above : above.slice(0, at));
   const loads = starts.filter((s) => newer.has(s.record) && normSkill(s.name) === name)
-    .map((s) => loadOf(records, s) ?? reloadOf(context, s) ?? builtInLoadOf(records, s)).filter(Boolean)
+    .map((s) => loadOf(records, s) ?? reloadOf(records, s) ?? builtInLoadOf(records, s)).filter(Boolean)
     .map((load) => ({ ...load, at: records.indexOf(load.record) })).sort((a, b) => a.at - b.at);
-  const end = records.indexOf(start.record);
-  if (loads.some((load) => load.at > end || !paths.isUnder(load.record, load.start.record))) throw unknown("user sourceToolUseID");
+  if (loads.some((load) => !paths.follows(load, results) || !paths.wasSent(load.record, load.start.record, start.record))) throw unknown("user sourceToolUseID");
   const last = loads.at(-1);
   if (last && (last.source === null || clashing.has(last.start.id) || !succeeded(last.start, results))) throw unknown("user sourceToolUseID");
   if (last) return last.source;
@@ -300,12 +299,13 @@ function loadedRepositorySkill(source, name, texts, personalDirs) {
 
 /** One qualifying run per start, or null. */
 function runOf(start, context) {
-  const { records, calls, results, skillBodies, personalDirs } = context;
+  const { records, calls, results, paths, skillBodies, personalDirs } = context;
   const name = normSkill(start.name).split(":").pop();
   const isSimplify = normSkill(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
   if (!succeeded(start, results)) return null;
-  if (reloadOf(context, start)) return null; // A reload runs nothing.
+  const reload = reloadOf(records, start);
+  if (reload && paths.follows(reload, results)) return null; // A reload runs nothing.
   const source = sourceOf(context, start);
   if (isSimplify) {
     // A copy of /simplify names its folder as the source; the built-in has none.

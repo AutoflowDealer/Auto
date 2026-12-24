@@ -1,7 +1,8 @@
 /**
  * The path of a transcript record: the record that it names as its parent, that
- * record's parent, and so on. Claude Code sends a model exactly the records of
- * this path, so a text outside it, such as one on another branch, was not held.
+ * record's parent, and so on, up to a record that names none. Claude Code sends a
+ * model the records of this path, so a text on another branch was not held. Only
+ * the texts of calls that ran together lie beside the path (`wasSent`).
  */
 import { normSkill } from "./policy.mjs";
 
@@ -40,19 +41,36 @@ export function recordPaths(records) {
     return up < places.get(record.uuid) && sameChain(records[up], record) ? records[up] : undefined; // False for an unknown place.
   }
 
-  /** The records above this one, nearest first, up to the first link that does not hold. */
+  /** The records above this one, nearest first. Empty unless every link holds, up to a record that names no parent. */
   function above(record) {
     const path = [];
-    for (let up = parentOf(record); up; up = parentOf(up)) path.push(up);
+    for (let at = record; (at.parentUuid ?? null) !== null; path.push(at)) {
+      at = parentOf(at);
+      if (!at) return [];
+    }
     return path;
   }
 
-  /** True when `record` is below `ancestor`. */
-  function isUnder(record, ancestor) {
-    let up = parentOf(record);
-    while (up && up !== ancestor) up = parentOf(up);
-    return up !== undefined;
+  /** True when each record is the direct parent of the next one. */
+  const isLine = (line) => line.every((record, i) => record && (i === 0 || parentOf(record) === line[i - 1]));
+
+  /** True when a loaded text is the direct child of its call's result, or of the typed command. `results` is by call id. */
+  const follows = ({ start, record }, results) =>
+    isLine(start.typed ? [start.record, record] : [start.record, results.get(start.id)?.record, record]);
+
+  /**
+   * True when Claude Code sent the model `text`, which `call` loaded, together with `record`. Either the text is on the
+   * path of `record`, or `call` ran together with other calls of one answer (`message.id`). Then the path goes on from
+   * `call` with the next record of that answer, and the text came before the path's next answer.
+   */
+  function wasSent(text, call, record) {
+    const path = above(record);
+    if (path.includes(text)) return true;
+    const below = [record, ...path].slice(0, path.indexOf(call) + 1).reverse();
+    const ofAnswer = (r) => r.type === "assistant" && r.message?.id === call.message?.id;
+    const next = below.find((r) => r.type === "assistant" && !ofAnswer(r));
+    return Boolean(call.message?.id && next) && ofAnswer(below[0]) && records.indexOf(text) < records.indexOf(next);
   }
 
-  return { parentOf, above, isUnder };
+  return { parentOf, above, isLine, follows, wasSent };
 }

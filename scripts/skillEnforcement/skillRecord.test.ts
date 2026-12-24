@@ -164,11 +164,16 @@ describe("buildRecord", () => {
     expect(names(join(heldSkill("tdd"), call, failed, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
   });
   test("of two newer loads, the one whose text arrived last decides", () => {
-    const [callA, resultA, changed] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
-    const [callB, resultB, same] = skillRun("tdd", "c2").split("\n");
+    // Two calls in one answer: the second is the child of the first, and each text follows its own call's result.
+    const link = (line: string, fields: object) => JSON.stringify({ ...JSON.parse(line), ...fields });
+    const [callA, resultA, textA] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
+    const [callB, resultB, textB] = skillRun("tdd", "c2").replace("msg-c2", "msg-c1").split("\n");
+    const start = [heldSkill("tdd"), callA, link(callB, { parentUuid: "u-c1" }),
+      link(resultA, { uuid: "rA", parentUuid: "u-c1" }), link(resultB, { uuid: "rB", parentUuid: "u-c2" })];
+    const [changed, same] = [link(textA, { uuid: "tA", parentUuid: "rA" }), link(textB, { uuid: "tB", parentUuid: "rB" })];
+    const [call, ...rest] = reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z").split("\n");
     const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
-    const again = (...texts: string[]) =>
-      names(join(heldSkill("tdd"), callA, callB, resultA, resultB, ...texts, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
+    const again = (...texts: string[]) => names(join(...start, ...texts, link(call, { parentUuid: "tB" }), ...rest), after);
     expect(again(same, changed)).toEqual([]);
     expect(again(changed, same)).toEqual(["tdd"]);
   });
