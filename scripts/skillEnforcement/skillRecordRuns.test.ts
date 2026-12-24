@@ -152,6 +152,10 @@ describe("a compaction that leaves some texts to reload", () => {
   test("an earlier compaction's reminder is not used for a reload list that stands alone", () => {
     refuses(join(held, touches("/repo/a.ts"), reloadList("unslop"), again), AFTER_T1);
   });
+  test("a second list that is not only a reload list decides alone", () => {
+    const mixed = reloadList("tdd").replace('"skills":[]', `"skills":[${JSON.stringify(heldEntry("unslop"))}]`);
+    for (const second of [reminder([]), reminder([heldEntry("unslop")]), mixed]) refuses(join(held, second, again), AFTER_T1);
+  });
   test("a reminder without a list of skills is refused, with a reload list after it too", () => {
     for (const skills of [undefined, null, "tdd", {}]) refuses(join(reminder(skills), reloadList("unslop"), again), AFTER_T1);
   });

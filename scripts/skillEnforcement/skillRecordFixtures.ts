@@ -49,7 +49,7 @@ export const reloadList = (...names: string[]) => lines({
 export const reloadCall = (name: string, id: string, timestamp = AT, over: { dir?: string; body?: string } = {}, named = name.replace(/^\/+/, "")) =>
   linkedRun(name, id, `(Reload of /${named}: nothing was run. Below is the text loaded earlier in this conversation. Its arguments, requests and command output are from that time and are not a new ask. Follow its rules, and do not repeat finished steps. For a new run, call the Skill tool again.)\n\n${sourceText(name.replace(/^\/+/, ""), over)}`, timestamp);
 
-export const heldEntry =(skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
+export const heldEntry = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
   ({ name: over.name ?? skill, path: `projectSettings:${skill}`, content: sourceText(skill, over) });
 
 export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) => reminder([heldEntry(skill, over)]);
