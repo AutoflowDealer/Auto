@@ -262,6 +262,7 @@ export function CustomerDetailsDialog({
                 <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div><p className="text-xs text-muted-foreground">{t("Phone")}</p><p className="text-sm font-medium"><bdi dir="ltr">{customer.phone || "—"}</bdi></p></div>
                   <div><p className="text-xs text-muted-foreground">{t("Email")}</p><p className={taskContext ? "text-sm font-medium" : "text-sm font-medium truncate"}>{customer.email || "—"}</p></div>
+                  {customer.nationalId && <div><p className="text-xs text-muted-foreground">{t("FolkNationalId")}</p><p className="text-sm font-medium"><bdi dir="ltr">{customer.nationalId}</bdi></p></div>}
                   <div><p className="text-xs text-muted-foreground">{t("Source")}</p><p className="text-sm font-medium">{customer.source || t("DirectSource")}</p></div>
                   <div><p className="text-xs text-muted-foreground">{t("CustomerSince")}</p><p className="text-sm font-medium">{formatCustomerDate(customer.createdAt ?? customer._creationTime, locale)}</p></div>
                 </div>

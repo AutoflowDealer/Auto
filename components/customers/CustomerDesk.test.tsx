@@ -42,7 +42,7 @@ describe("the top of the page", () => {
     usual();
     openCustomers();
     const now = screen.getByRole("region", { name: /You have 2 customers/ });
-    expect(now.textContent).toContain("One of them owes us");
+    expect(now.textContent).toContain("One customer owes us");
     expect(now.textContent).toMatch(/Needed now: .*120.* is late/);
     expect(within(now).getByRole("link", { name: "Follow up the money" }).getAttribute("href")).toContain(`/${ORG}/`);
     fireEvent.click(within(now).getByRole("button", { name: /Aida Synthetic/ }));
@@ -53,7 +53,7 @@ describe("the top of the page", () => {
     usual();
     server.answers[TOTALS] = () => undefined;
     openCustomers();
-    expect(text()).not.toMatch(/None of them owes|Nothing is needed|Needed now|Nothing is late/);
+    expect(text()).not.toMatch(/Nobody owes|Nothing is needed|Needed now|Nothing is late/);
     expect(screen.queryByRole("button", { name: "Owe us" })).toBeNull();
     expect(rowOf("Aida")).toBeTruthy();
   });
@@ -63,19 +63,32 @@ describe("the top of the page", () => {
     server.answers[TOTALS] = totalsOf(2, { complete: true });
     const page = openCustomers();
     expect(text()).toContain("Nothing is needed now");
-    expect(text()).toContain("None of them owes us anything.");
+    expect(text()).toContain("Nobody owes us anything.");
     page.changed(() => { server.answers[TOTALS] = totalsOf(2, { complete: false }); });
-    expect(text()).not.toContain("Nothing is needed now");
-    expect(text()).toContain("Some amounts could not be checked");
+    expect(text()).not.toMatch(/Nothing is needed now|Nobody owes/);
+    expect(text()).toContain("We could not count everything");
   });
 
-  test("totals that could not all be read are said to be at least that much", () => {
+  test("totals that could not all be read give no figure at all, only the way to the whole one", () => {
     usual();
-    server.answers[TOTALS] = totalsOf(9, { ...owes(500, 0, false), customers: 3, top: top(3) });
+    server.answers[TOTALS] = totalsOf(9, { ...owes(500, 500, false), customers: 3, top: top(3) });
     openCustomers();
-    expect(text()).toContain("At least 3 of them owe us");
-    expect(text()).toContain("Not everything could be checked");
-    expect(text()).not.toContain("Nothing is late");
+    const now = screen.getByRole("region", { name: /We could not count everything/ });
+    expect(now.textContent).toContain("Not everything could be checked");
+    expect(now.textContent).not.toMatch(/500|100|Debtor|at least|or more|is late|not late|in all|3 /i);
+    expect(within(now).getByRole("link", { name: "Follow up the money" }).getAttribute("href")).toContain("section=receivables");
+  });
+
+  test("someone who owes and was removed is named, but is no button to a page that refuses them", () => {
+    usual();
+    server.answers[TOTALS] = totalsOf(2, {
+      ...owes(400, 0), customers: 2,
+      top: [{ customerId: id("Aida"), name: "Aida Synthetic", amount: 300, late: 0 }, { customerId: id("Gone"), name: "Gone Synthetic", amount: 100, late: 0 }],
+    });
+    openCustomers();
+    const now = screen.getByRole("region", { name: /You have 2 customers\. Two customers owe us/ });
+    expect(now.textContent).toContain("Gone Synthetic");
+    expect(within(now).getAllByRole("button").map((one) => one.textContent)).toEqual([expect.stringContaining("Aida Synthetic")]);
   });
 
   test("totals that failed say so, keep the names, and can be tried again", () => {
@@ -87,7 +100,7 @@ describe("the top of the page", () => {
     expect(rowOf("Aida")).toBeTruthy();
     page.changed(() => { server.answers[TOTALS] = right; });
     press("Try again");
-    expect(text()).toContain("One of them owes us");
+    expect(text()).toContain("One customer owes us");
   });
 });
 
@@ -124,12 +137,12 @@ describe("one customer in the list", () => {
     expect(text()).not.toContain("Owes nothing");
   });
 
-  test("a figure that was not wholly read is said to be at least that much", () => {
+  test("a figure that was not wholly read is not shown, nor called late or not late", () => {
     usual();
-    server.answers[FACTS] = factsOf({ Aida: { owed: owes(300, 0, false), deal: noDeal } });
+    server.answers[FACTS] = factsOf({ Aida: { owed: owes(300, 300, false), deal: noDeal } });
     openCustomers();
-    expect(rowOf("Aida")?.textContent).toContain("owes us at least");
-    expect(rowOf("Aida")?.textContent).not.toContain("Not late");
+    expect(rowOf("Aida")?.textContent).toContain("Could not check what is owed");
+    expect(rowOf("Aida")?.textContent).not.toMatch(/300|owes us|late/);
   });
 
   test("a failed look-up keeps the names, says so, and can be tried again", () => {
@@ -149,7 +162,7 @@ describe("one customer in the list", () => {
     const page = openCustomers();
     page.changed(() => { server.answers[FACTS] = () => undefined; server.answers[TOTALS] = () => undefined; });
     expect(rowOf("Basel")?.textContent).toContain("Owes nothing");
-    expect(text()).toContain("One of them owes us");
+    expect(text()).toContain("One customer owes us");
   });
 
   test("without a phone it says so and offers no call or WhatsApp", () => {
@@ -229,7 +242,9 @@ describe("finding someone", () => {
     expect(asked("customers:search")).toEqual([{ orgId: ORG, search: "Fa" }]);
     expect(rowNames()).toEqual(["Faraway"]);
     expect(text()).toContain("Found one customer.");
-    find("");
+    press("Clear search");
+    expect(screen.getByLabelText<HTMLInputElement>(SEARCH).value).toBe("");
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
     expect(rowNames()).toEqual(["Aida", "Basel"]);
   });
 
@@ -247,15 +262,16 @@ describe("finding someone", () => {
     const page = openCustomers();
     const status = () => screen.getByTestId("customers-results").dataset.customersStatus;
     find("Zz");
-    expect(text()).not.toContain("Nobody by this name or number.");
+    expect(text()).not.toContain("Not found by this word.");
     expect(status()).toBe("LoadingFirstPage");
     page.changed(() => { server.answers["customers:search"] = () => []; });
-    expect(text()).toContain("Nobody by this name or number.");
+    expect(text()).toContain("Not found by this word.");
     expect(status()).toBe("Exhausted");
     server.answers["customers:search"] = failed;
     find("Zzz");
     expect(text()).toContain("The search did not work.");
-    expect(text()).not.toContain("Nobody by this name or number.");
+    expect(text()).not.toContain("Not found by this word.");
+    expect(status()).toBe("Failed");
     page.changed(() => { server.answers["customers:search"] = () => [customer("Zzz")]; });
     press("Try again");
     expect(rowNames()).toEqual(["Zzz"]);
@@ -269,6 +285,9 @@ describe("finding someone", () => {
     expect(text()).toContain("These are the first 50.");
     // The server answers about 25 customers in one read.
     expect(asked(FACTS).slice(-2).map(({ customerIds }) => (customerIds as string[]).length)).toEqual([25, 25]);
+    expect(screen.getByTestId("customers-results").dataset.customersStatus).toBe("CanLoadMore");
+    press("No phone");
+    expect(text()).toContain("These are the first 50.");
   });
 });
 
@@ -302,20 +321,24 @@ describe("the filters", () => {
     server.answers[TOTALS] = totalsOf(80, { ...owes(2000, 40), customers: 60, top: top(17) });
     server.answers["customers:get"] = ({ customerId }) => (customerId === "D1" ? failed() : customer(String(customerId)));
     openCustomers();
-    press("Show everyone who owes us");
+    expect(screen.queryByRole("button", { name: "Show everyone who owes us" })).toBeNull();
+    press("Show 17 of the 60 who owe us");
     expect(rowNames()).toHaveLength(15);
-    expect(text()).toContain("These are the 17 we know of who are the most late. 60 owe us in all.");
+    expect(text()).toContain("These are 17 of the 60 who owe us, the most late first.");
+    expect(screen.getByRole("link", { name: "See the rest in accounting" }).getAttribute("href")).toContain("section=receivables");
     expect(rowOf("Debtor 1")?.textContent).toMatch(/Their details could not be opened\..*100.*owes us/);
     press("Show more");
     expect(rowNames()).toHaveLength(17);
   });
 
-  test("Owe us with nobody in it does not say nobody when some amounts were not read", () => {
+  test("Owe us over totals that are only a part judges the customers read so far one by one", () => {
     usual();
-    server.answers[TOTALS] = totalsOf(2, { complete: false });
+    server.answers[TOTALS] = totalsOf(2, { ...owes(100, 0, false), customers: 1, top: top(1) });
     const page = openCustomers();
     press("Owe us");
-    expect(text()).toContain("We found nobody who owes us, but some amounts could not be checked.");
+    expect(rowNames()).toEqual(["Aida"]);
+    expect(text()).toContain("Out of the 2 customers we looked at.");
+    expect(text()).not.toMatch(/Nobody owes|Debtor/);
     page.changed(() => { server.answers[TOTALS] = totalsOf(2, { complete: true }); });
     expect(text()).toContain("Nobody owes us anything.");
   });
@@ -384,16 +407,56 @@ describe("a link that names a customer", () => {
   });
 });
 
-test("late is asked about once a day, by the dealership's own midnight", () => {
-  vi.useFakeTimers({ now: Date.UTC(2026, 11, 24, 20, 30) });
-  usual();
-  server.answers["orgSettings:get"] = () => ({ timezone: "Asia/Amman" });
-  openCustomers();
-  // 23:30 in Amman, then 23:50, then past midnight there.
-  const days = () => asked(TOTALS).length;
-  expect(days()).toBe(1);
-  act(() => { vi.advanceTimersByTime(20 * 60_000); });
-  expect(days()).toBe(1);
-  act(() => { vi.advanceTimersByTime(20 * 60_000); });
-  expect(days()).toBe(2);
+describe("the day that late is about", () => {
+  const times = () => asked(TOTALS).length;
+  const wait = (minutes: number) => act(() => { vi.advanceTimersByTime(minutes * 60_000); });
+  /** Reads asked from now on do not answer. */
+  const silent = () => Object.assign(server.answers, { [TOTALS]: () => undefined, [FACTS]: () => undefined });
+  function expectShown(shown: boolean) {
+    expect(text().includes("One customer owes us")).toBe(shown);
+    expect(rowOf("Basel")?.textContent?.includes("Owes nothing")).toBe(shown);
+    expect(text()).not.toMatch(/could not/i);
+  }
+  // 23:20 in Amman.
+  beforeEach(() => { vi.useFakeTimers({ now: Date.UTC(2026, 11, 24, 20, 20) }); });
+
+  test("starts at the dealership's own midnight, is asked about once, and does not show yesterday's answers", () => {
+    usual();
+    server.answers["orgSettings:get"] = () => ({ timezone: "Asia/Amman" });
+    const page = openCustomers();
+    silent();
+    wait(35);
+    expect(times()).toBe(1);
+    expectShown(true);
+    wait(10);
+    expect(times()).toBe(2);
+    expectShown(false);
+    page.changed(usual);
+    expectShown(true);
+  });
+
+  test("for someone who may not read the settings, is this device's, asked about every quarter of an hour", () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: "Asia/Amman" } as Intl.ResolvedDateTimeFormatOptions);
+    usual();
+    openCustomers();
+    silent();
+    wait(15);
+    expect(times()).toBe(2);
+    // Still the same day, so the last answer stays in view while it is read again.
+    expectShown(true);
+    wait(30);
+    expect(times()).toBe(4);
+    expectShown(false);
+  });
+
+  test("a read that failed is tried again at the next moment", () => {
+    usual();
+    const right = { ...server.answers };
+    Object.assign(server.answers, { [TOTALS]: failed, [FACTS]: failed });
+    openCustomers();
+    expect(text()).toContain("we do not know who owes us");
+    Object.assign(server.answers, right);
+    wait(15);
+    expectShown(true);
+  });
 });

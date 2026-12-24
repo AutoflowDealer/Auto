@@ -28,6 +28,8 @@ function SameCustomer({ orgId, phone, email: address, except, onOpen }: Readonly
   onOpen: (id: CustomerId) => void;
 }>) {
   const { t } = useLanguage();
+  // Opening them closes this window with what was typed in it, so that is asked first.
+  const [leavingFor, setLeavingFor] = useState<CustomerId | null>(null);
   const found = useQuery(api.customers.checkDuplicates, {
     orgId,
     phone: phone || undefined,
@@ -37,14 +39,29 @@ function SameCustomer({ orgId, phone, email: address, except, onOpen }: Readonly
   const same = found?.exactPhoneMatch || found?.exactEmailMatch;
   if (!same) return null;
   const name = nameOf(same) || t("UnknownCustomer");
+  const shown = { name: isolated(name) };
   return (
     <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-(--show-panel) px-4 py-3 sm:col-span-full">
       <p>
         {t("FolkSame")} <bdi className="font-bold">{name}</bdi>
       </p>
-      <button type="button" onClick={() => onOpen(same._id)} className={outlineButton}>
-        {interpolate(t("FolkOpen"), { name: isolated(name) })}
-      </button>
+      {leavingFor === same._id ? (
+        <div className="w-full">
+          <p className="font-bold">{t("FolkLeaveNote")}</p>
+          <div className="mt-2 flex flex-wrap gap-2.5">
+            <button type="button" onClick={() => setLeavingFor(null)} className={outlineButton}>
+              {t("FolkKeepWriting")}
+            </button>
+            <button type="button" onClick={() => onOpen(same._id)} className={outlineButton}>
+              {interpolate(t("FolkLeaveOpen"), shown)}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" onClick={() => setLeavingFor(same._id)} className={outlineButton}>
+          {interpolate(t("FolkOpen"), shown)}
+        </button>
+      )}
     </div>
   );
 }
@@ -68,6 +85,8 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
   const [values, setValues] = useState(before);
   const [ownFields, setOwnFields] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
+  // Set once the customer is on the list but their extra fields are not. From then on only those are saved.
+  const [added, setAdded] = useState<CustomerId | null>(null);
 
   const phone = values.phone === before.phone ? "" : values.phone.trim();
   const address = values.email === before.email ? "" : values.email.trim();
@@ -102,12 +121,25 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
     }
     try {
       await saveOwnFields(orgId, "customer", id, ownFields);
-      toast.success(t("CustomerAddedSuccess"));
     } catch (error) {
-      // They are on the list. The dialog closes, because a second press would add them again.
+      // They are on the list, so pressing again must not add them again.
       console.error(error);
-      toast.error(t("FolkFieldsNotSaved"));
+      setAdded(id);
+      return false;
     }
+    toast.success(t("CustomerAddedSuccess"));
+    return true;
+  }
+
+  async function addFields(id: CustomerId) {
+    try {
+      await saveOwnFields(orgId, "customer", id, ownFields);
+    } catch (error) {
+      console.error(error);
+      toast.error(t("FolkFieldsNotKept"));
+      return false;
+    }
+    toast.success(t("CustomerAddedSuccess"));
     return true;
   }
 
@@ -142,6 +174,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
   }
 
   async function submit() {
+    if (added) return addFields(added);
     setTried(true);
     if (Object.keys(mistakes).length > 0) return false;
     return customer ? change(customer) : add();
@@ -150,12 +183,17 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
   return (
     <WorkDialog
       title={t(customer ? "EditCustomer" : "AddCustomer")}
-      note={t(customer ? "FolkEditNote" : "FolkAddNote")}
-      ok={t(customer ? "FolkSave" : "AddCustomer")}
+      note={added ? undefined : t(customer ? "FolkEditNote" : "FolkAddNote")}
+      ok={t(customer || added ? "FolkSave" : "AddCustomer")}
       onSubmit={submit}
       onClose={onClose}
     >
-      {CUSTOMER_FIELDS.map(([field, label]) => (
+      {added && (
+        <p role="alert" className="rounded-xl bg-(--show-panel) px-4 py-3 font-bold sm:col-span-full">
+          <bdi>{`${values.firstName} ${values.lastName}`.trim()}</bdi>: {t("FolkFieldsNotSaved")}
+        </p>
+      )}
+      {!added && CUSTOMER_FIELDS.map(([field, label]) => (
         <TextField
           key={field}
           label={t(label)}
@@ -166,7 +204,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
           error={wrong[field] && t(wrong[field])}
         />
       ))}
-      {(asked.phone || asked.email) && (
+      {!added && (asked.phone || asked.email) && (
         <OptionalWidgetBoundary widget="customer-same" resetKey={`${asked.phone} ${asked.email}`}>
           <SameCustomer orgId={orgId} phone={asked.phone} email={asked.email} except={customer?._id} onOpen={onOpenCustomer} />
         </OptionalWidgetBoundary>

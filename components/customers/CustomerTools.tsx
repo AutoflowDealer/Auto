@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { Wording } from "@/components/dashboard/showroom/wording";
 import { outlineButton } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,7 @@ export function showsFor(access: Access, moneyRead: boolean): Show[] {
   return ["all", ...(access.money && moneyRead ? ["owe" as const] : []), ...(access.deals ? ["deal" as const] : []), "nophone"];
 }
 
-/** The search looks through every customer; the buttons narrow what is shown. */
+/** The search asks the server; the buttons narrow what is shown. */
 export function CustomerTools({ search, shows, show, onShow, said: { t } }: Readonly<{
   search: SearchRead;
   shows: readonly Show[];
@@ -21,11 +22,13 @@ export function CustomerTools({ search, shows, show, onShow, said: { t } }: Read
   onShow: (show: Show) => void;
   said: Wording;
 }>) {
+  const field = useRef<HTMLInputElement>(null);
   const typed = search.typed.trim();
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2.5">
         <input
+          ref={field}
           type="search"
           aria-label={t("FolkSearch")}
           placeholder={t("FolkSearch")}
@@ -34,8 +37,20 @@ export function CustomerTools({ search, shows, show, onShow, said: { t } }: Read
           autoComplete="off"
           value={search.typed}
           onChange={(event) => search.setTyped(event.target.value)}
-          className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[370px]"
+          className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[370px]"
         />
+        {search.typed && (
+          <button
+            type="button"
+            onClick={() => {
+              search.setTyped("");
+              field.current?.focus();
+            }}
+            className={cn(outlineButton, "px-3 @min-[640px]:px-4")}
+          >
+            {t("FolkClear")}
+          </button>
+        )}
         <div role="group" aria-label={t("FolkFilter")} className="flex flex-wrap gap-2">
           {shows.map((one) => (
             <button

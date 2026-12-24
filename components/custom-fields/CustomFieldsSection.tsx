@@ -60,16 +60,25 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange, onl
     if (existingValues && !onlyEdits) setValues(stored);
   }, [existingValues, stored, onlyEdits]);
 
-  const reported = useMemo(
-    () => (onlyEdits ? Object.fromEntries(Object.entries(values).filter(([id, value]) => value !== (stored[id] ?? ""))) : values),
-    [onlyEdits, values, stored],
-  );
+  const activeFields = useMemo(() => fields?.filter((f: Doc<"orgCustomFields">) => f.isActive) ?? [], [fields]);
+  const reported = useMemo(() => {
+    if (!onlyEdits) return values;
+    // A field that was turned off or removed after it was typed in is not on the screen, so it is not reported.
+    const edits = activeFields.flatMap(({ _id }) => {
+      const value = values[_id];
+      return value === undefined || value === (stored[_id] ?? "") ? [] : [[_id, value]];
+    });
+    return Object.fromEntries(edits) as Record<string, string>;
+  }, [onlyEdits, values, stored, activeFields]);
   // Notify parent on every change
   useEffect(() => {
     onChange?.(reported);
   }, [reported]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nor is anything on the screen once the whole section is gone.
+  useEffect(() => () => {
+    if (onlyEdits) onChange?.({});
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const activeFields = fields?.filter((f: Doc<"orgCustomFields">) => f.isActive) ?? [];
   if (activeFields.length === 0) return null;
 
   const handleChange = (fieldId: string, value: string) => {

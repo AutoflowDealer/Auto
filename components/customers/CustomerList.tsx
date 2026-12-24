@@ -1,7 +1,9 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useQuery } from "convex/react";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
+import { showroomLinks } from "@/components/dashboard/showroom/links";
 import { counted, type Wording } from "@/components/dashboard/showroom/wording";
 import { outlineButton, panel } from "@/components/page-kit/styles";
 import { api } from "@/convex/_generated/api";
@@ -9,13 +11,13 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { CustomerRow, OwingRow, type RowActions } from "./CustomerRow";
-import { SEARCH_LIMIT, useFacts, type FactsRead } from "./customerReads";
+import { SEARCH_LIMIT, useFacts, type AsOf, type FactsRead } from "./customerReads";
 import type { Show } from "./CustomerTools";
-import { dealState, factReads, owedState, type Access, type Customer, type CustomerId, type Fact, type Totals } from "./customerView";
+import { dealState, factReads, owedState, type Access, type Customer, type CustomerId, type Fact, type Owing } from "./customerView";
 
 export type ListShared = Readonly<{
   orgId: Id<"organizations">;
-  asOf: number | null;
+  asOf: AsOf | null;
   access: Access;
   said: Wording;
   actions: RowActions;
@@ -82,6 +84,7 @@ export function CustomerRows({ customers, pinned, show, searching, highlightedId
   const looking = count("loading") > 0;
   const unknown = count("unknown");
   const filtered = show !== "all";
+  const capped = customers.length >= SEARCH_LIMIT;
   const rowOf = (customer: Customer) => (
     <CustomerRow
       key={customer._id}
@@ -100,13 +103,12 @@ export function CustomerRows({ customers, pinned, show, searching, highlightedId
       <FactsFailed read={read} access={access} said={said} />
       <div role="status" className={cn(line, "empty:hidden")}>
         {searching === "looking" && <p>{t("WorkFinding")}</p>}
-        {searching === "found" && !filtered && (
-          <p>{customers.length >= SEARCH_LIMIT ? interpolate(t("FolkFirst50"), { n: customers.length }) : counted(said, "FolkFound", customers.length)}</p>
-        )}
+        {searching === "found" && capped && <p>{interpolate(t("FolkFirst50"), { n: customers.length })}</p>}
+        {searching === "found" && !filtered && !capped && <p>{counted(said, "FolkFound", customers.length)}</p>}
         {searching !== "looking" && filtered && looking && <p>{t("WorkFinding")}</p>}
         {searching !== "looking" && filtered && !looking && (
           <p>
-            {shown.length === 0 && `${t("FolkNoneHere")} `}
+            {shown.length === 0 && unknown === 0 && `${t("FolkNoneHere")} `}
             {counted(said, "FolkLooked", customers.length)}
             {unknown > 0 && ` ${counted(said, "FolkUnchecked", unknown)}`}
           </p>
@@ -134,23 +136,20 @@ export function CustomerRows({ customers, pinned, show, searching, highlightedId
   );
 }
 
-type Owes = NonNullable<Totals["owing"]>["top"][number];
+type Owes = Owing["top"][number];
 
 function ReadOwing({ who, currency, fact, ...shared }: ListShared & Readonly<{ who: Owes; currency: string; fact: Fact | undefined }>) {
   const { orgId, said, access, actions } = shared;
   const customer = useQuery(api.customers.get, { orgId, customerId: who.customerId });
-  if (!customer) return <OwingRow id={who.customerId} name={who.name} amount={who.amount} currency={currency} said={said} access={access} actions={actions} />;
+  if (!customer) return <OwingRow id={who.customerId} name={who.name} amount={who.amount} currency={currency} said={said} access={access} />;
   return <CustomerRow customer={customer} fact={fact} said={said} orgId={orgId} access={access} actions={actions} />;
 }
 
 const OWING_STEP = 15;
 
-/** Everyone the totals name as owing, the most late first. */
-export function OwingRows({ owing, currency, ...shared }: ListShared & Readonly<{
-  owing: NonNullable<Totals["owing"]>;
-  currency: string;
-}>) {
-  const { orgId, asOf, access, said, actions } = shared;
+/** Everyone the totals name as owing, the most late first. For totals that were wholly read. */
+export function OwingRows({ owing, currency, ...shared }: ListShared & Readonly<{ owing: Owing; currency: string }>) {
+  const { orgId, asOf, access, said } = shared;
   const { t } = said;
   const [upTo, setUpTo] = useState(OWING_STEP);
   const shown = owing.top.slice(0, upTo);
@@ -158,22 +157,26 @@ export function OwingRows({ owing, currency, ...shared }: ListShared & Readonly<
   if (owing.top.length === 0)
     return (
       <p role="status" className={line}>
-        {t(owing.complete && owing.customers === 0 ? "FolkNoneOwe" : "FolkNoneOweUnsure")}
+        {t("FolkNoneOwe")}
       </p>
     );
   return (
     <div className="space-y-4">
       {read.reader}
       <FactsFailed read={read} access={access} said={said} />
-      <div className={cn(line, "empty:hidden")}>
-        {owing.customers > owing.top.length && <p>{interpolate(t("FolkOwingTop"), { n: owing.top.length, total: owing.customers })}</p>}
-        {!owing.complete && <p>{t("FolkOwingUnsure")}</p>}
-      </div>
+      {owing.customers > owing.top.length && (
+        <p className={line}>
+          {interpolate(t("FolkOwingTop"), { n: owing.top.length, total: owing.customers })}{" "}
+          <Link prefetch={false} href={showroomLinks.receivables(orgId)} className="font-bold text-foreground underline underline-offset-4">
+            {t("FolkOwingRest")}
+          </Link>
+        </p>
+      )}
       <ul className={rows}>
         {shown.map((who) => (
           <MoneySurfaceErrorBoundary
             key={who.customerId}
-            fallback={<OwingRow failed id={who.customerId} name={who.name} amount={who.amount} currency={currency} said={said} access={access} actions={actions} />}
+            fallback={<OwingRow failed id={who.customerId} name={who.name} amount={who.amount} currency={currency} said={said} access={access} />}
           >
             <ReadOwing {...shared} who={who} currency={currency} fact={read.facts.get(who.customerId)} />
           </MoneySurfaceErrorBoundary>

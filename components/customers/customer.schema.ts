@@ -43,7 +43,8 @@ export function customerMistakes(
   const wrote = values.email.trim();
   if (!values.firstName.trim()) found.firstName = "FolkNeedFirst";
   if (isNew && !values.lastName.trim()) found.lastName = "FolkNeedLast";
-  if (wrote && !email.safeParse(wrote).success) found.email = "FolkBadEmail";
+  // An old email that nobody touched is not sent, so it does not stop the rest from being saved.
+  if (wrote && values.email !== before.email && !email.safeParse(wrote).success) found.email = "FolkBadEmail";
   // Two customers with an emptied email would count as having the same one, so the server cannot take it yet.
   if (!wrote && before.email) found.email = "FolkEmailStays";
   return found;

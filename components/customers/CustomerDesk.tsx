@@ -40,7 +40,8 @@ function Desk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     }),
     [],
   );
-  const close = () => setDialog(null);
+  // A window closes only itself. A save that finishes late must not close the one opened after it.
+  const close = () => setDialog((open) => (open === dialog ? null : open));
 
   return (
     <>

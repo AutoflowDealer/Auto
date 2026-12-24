@@ -8,6 +8,7 @@ export type Customer = Doc<"customers">;
 export type CustomerId = Id<"customers">;
 export type ListFacts = FunctionReturnType<typeof api.customerFacts.forList>;
 export type Totals = FunctionReturnType<typeof api.customerFacts.totals>;
+export type Owing = NonNullable<Totals["owing"]>;
 /** What the server read about one customer. "unchecked": it could not, which is never "nothing". */
 export type Fact = (ListFacts["rows"][number] & { currency: string }) | "unchecked";
 /** A customer who is not in the map is still being looked up. */
@@ -39,15 +40,17 @@ export type OwedState =
   | { state: "loading" }
   | { state: "unknown" }
   | { state: "none" }
-  | { state: "owes"; amount: number; late: number; least: boolean; currency: string };
+  | { state: "owes"; amount: number; late: number; currency: string };
 
-/** What a row may say about money. "Owes nothing" needs a whole read. */
+/**
+ * What a row may say about money: a figure only from a whole read. A part of one is not even "at
+ * least" that much, because an invoice that was not reached can replace a larger collections figure.
+ */
 export function owedState(fact: Fact | undefined): OwedState {
   if (!fact) return { state: "loading" };
-  if (fact === "unchecked" || !fact.owed) return { state: "unknown" };
-  const { amount, late, complete } = fact.owed;
-  if (amount > 0) return { state: "owes", amount, late, least: !complete, currency: fact.currency };
-  return { state: complete ? "none" : "unknown" };
+  if (fact === "unchecked" || !fact.owed?.complete) return { state: "unknown" };
+  const { amount, late } = fact.owed;
+  return amount > 0 ? { state: "owes", amount, late, currency: fact.currency } : { state: "none" };
 }
 
 export type DealState =
@@ -67,31 +70,25 @@ export function dealState(fact: Fact | undefined): DealState {
 export const dealHref = (orgId: string, { kind, id }: { kind: "APPLICATION" | "SALE"; id: string }) =>
   `/${orgId}/${kind === "SALE" ? "sales" : "applications"}/${id}/deal`;
 
-type Headline = Readonly<{ sentence: string; turn: string; calm: boolean; owes: boolean }>;
+type Headline = Readonly<{ sentence: string; turn: string; calm: boolean }>;
 
-/** The sentence at the top, and whether anything is needed. "Nobody" and "nothing late" need whole reads. */
+/**
+ * The sentences at the top, and whether anything is needed. Money is said only from a whole read.
+ * Who owes is counted apart from the customers, because someone who was removed can still owe.
+ */
 export function owingHeadline(
   wording: Wording,
   customers: number,
-  { owing, currency }: { owing: NonNullable<Totals["owing"]>; currency: string },
+  { owing, currency }: { owing: Owing; currency: string },
 ): Headline {
   const { t } = wording;
   const have = counted(wording, "FolkHave", customers);
-  if (owing.customers === 0)
-    return owing.complete
-      ? { sentence: `${have} ${t("FolkOweNobody")}`, turn: t("FolkTurnCalm"), calm: true, owes: false }
-      : { sentence: `${have} ${t("FolkOweUnsure")}`, turn: t("FolkTurnUnsure"), calm: false, owes: false };
+  if (!owing.complete) return { sentence: `${have} ${t("FolkOweUnsure")}`, turn: t("FolkTurnUnsure"), calm: false };
+  if (owing.customers === 0) return { sentence: `${have} ${t("FolkNoneOwe")}`, turn: t("FolkTurnCalm"), calm: true };
   const money = (amount: number) => moneyText(amount, currency, wording.locale);
-  const owe = counted(wording, owing.complete ? "FolkOwe" : "FolkOweLeast", owing.customers, { amount: money(owing.amount) });
-  const sentence = `${have} ${owe}`;
-  if (owing.late > 0)
-    return {
-      sentence,
-      turn: t(owing.complete ? "FolkTurnLate" : "FolkTurnLateLeast").replace("{amount}", () => money(owing.late)),
-      calm: false,
-      owes: true,
-    };
-  return { sentence, turn: t(owing.complete ? "FolkTurnNotLate" : "FolkTurnUnsure"), calm: owing.complete, owes: true };
+  const sentence = `${have} ${counted(wording, "FolkOwe", owing.customers, { amount: money(owing.amount) })}`;
+  if (owing.late > 0) return { sentence, turn: t("FolkTurnLate").replace("{amount}", () => money(owing.late)), calm: false };
+  return { sentence, turn: t("FolkTurnNotLate"), calm: true };
 }
 
 /** At most this many customers are asked about in one read of `customerFacts.forList`. */

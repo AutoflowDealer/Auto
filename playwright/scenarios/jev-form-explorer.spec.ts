@@ -180,7 +180,7 @@ const inScope = (f: FormSpec) => ONLY_FORMS.length === 0 || ONLY_FORMS.includes(
 
 /** Screens that write just by being viewed (jev-explorer.spec.ts, Codex AF-430-04). */
 const WRITES_ON_VIEW = /\/(messages|notifications|social-inbox)(\/|$|\?)/;
-const DUPLICATE_WARNING = /already exists|already has an open lead|موجود|مسجل مسبق/i;
+const DUPLICATE_WARNING = /already exists|already has an open lead|already have a customer|موجود|مسجل مسبق|عنا عميل/i;
 
 type Candidate = { form: FormSpec; field: Field; rule: Rule };
 /** Which save of an attempt: dup-variant's seed, exact control and variant, or a plain attempt. */

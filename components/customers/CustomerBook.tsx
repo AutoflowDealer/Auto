@@ -79,7 +79,8 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
 
   // A page of the list can come back empty with more behind it, so only the end of the book proves it empty.
   const empty = status === "Exhausted" && results.length === 0;
-  const now = access.money && !(empty && !owing?.customers);
+  // An empty book needs no money panel, unless somebody who was removed still owes or that is not known.
+  const now = access.money && !(empty && (!owing || (owing.complete && owing.customers === 0)));
   const shared: ListShared = { orgId, asOf, access, said, actions };
   const add = (main: boolean) => access.add && <AddButtons main={main} onAdd={onAdd} onImport={onImport} said={said} />;
 
@@ -95,7 +96,8 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
     />
   );
   if (loading) list = <RowBones />;
-  if (!search.on && show === "owe" && book && owing) list = <OwingRows {...shared} owing={owing} currency={book.currency} />;
+  // Totals that are only a part name too few people. The customers read so far are then judged one by one.
+  if (!search.on && show === "owe" && book && owing?.complete) list = <OwingRows {...shared} owing={owing} currency={book.currency} />;
   if (search.on) {
     list =
       search.found === "failed" ? (
@@ -120,19 +122,18 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
         />
       );
   }
-  const searchStatus = search.settled ? "Exhausted" : "LoadingFirstPage";
 
   return (
     <PageFrame>
-      {/* The status is not shown: it lets the browser swarm tell a finished search ("Exhausted") from one still running. */}
-      <div data-testid="customers-results" data-customers-status={search.on ? searchStatus : status} className="space-y-7">
+      {/* The status is not shown: it lets the browser swarm tell a whole answer ("Exhausted") from a failed, cut short or running one. */}
+      <div data-testid="customers-results" data-customers-status={search.on ? search.status : status} className="space-y-7">
         {totals.reader}
         {search.reader}
         {one.reader}
         <PageHead
           title={t("FolkTitle")}
           note={!access.money && book && !empty ? counted(said, "FolkHave", book.customers) : t("FolkNote")}
-          action={!empty && add(access.money ? owing?.customers === 0 : true)}
+          action={!empty && add(!access.money || Boolean(owing?.complete && owing.customers === 0))}
         />
         {loading && <p role="status" className="sr-only">{t("FolkLoading")}</p>}
         {now && (

@@ -17,6 +17,10 @@ const refuses = (words: string) => () => Promise.reject(new Error(words));
 const dialog = () => screen.queryByRole("dialog");
 const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 const save = async () => { press("Save"); await settle(); };
+const FIELDS = "orgCustomFields:list";
+const SET_FIELDS = "orgCustomFields:setValues";
+const nickname = (isActive: boolean) => () => [{ _id: "f1", fieldName: "Nickname", fieldType: "text", isActive }];
+const writeNickname = () => fireEvent.change(screen.getByPlaceholderText("Nickname"), { target: { value: "Dee" } });
 
 beforeEach(() => {
   resetServer();
@@ -73,20 +77,59 @@ describe("adding", () => {
     expect(field("First Name").value).toBe(" Dana ");
   });
 
-  test("extra fields that failed do not add the customer twice", async () => {
+  test("extra fields that failed stay written, and the next presses save only them to the same customer", async () => {
     server.writes[CREATE] = async () => id("Dana");
-    server.writes["orgCustomFields:setValues"] = refuses("synthetic failure");
-    server.answers["orgCustomFields:list"] = () => [{ _id: "f1", fieldName: "Nickname", fieldType: "text", isActive: true }];
+    server.writes[SET_FIELDS] = refuses("synthetic failure");
+    server.answers[FIELDS] = nickname(true);
     openCustomers();
     fill();
-    fireEvent.change(screen.getByPlaceholderText("Nickname"), { target: { value: "Dee" } });
+    writeNickname();
     await add();
     expect(said.good).toEqual([]);
-    expect(said.bad).toEqual([expect.stringContaining("The customer was added, but the extra fields were not saved.")]);
+    expect(screen.getByRole("alert").textContent).toContain("The customer was added, but the extra fields were not saved.");
+    expect(screen.queryByLabelText("First Name")).toBeNull();
+    expect(screen.getByPlaceholderText<HTMLInputElement>("Nickname").value).toBe("Dee");
+    await save();
+    expect(said.bad).toEqual(["The extra fields were not saved. Try again."]);
+    delete server.writes[SET_FIELDS];
+    await save();
+    expect(written(CREATE)).toHaveLength(1);
+    const sent = { orgId: ORG, entityType: "customer", entityId: "Dana", values: [{ fieldId: "f1", value: "Dee" }] };
+    expect(written(SET_FIELDS)).toEqual([sent, sent, sent]);
+    expect(said.good).toEqual(["Customer added successfully"]);
     expect(dialog()).toBeNull();
   });
 
-  test("someone with the same phone is named while typing and can be opened", async () => {
+  test.each([["turned off", nickname(false)], ["removed", () => []]])("a field that was %s after it was written is not sent", async (_, fields) => {
+    server.writes[CREATE] = async () => id("Dana");
+    server.answers[FIELDS] = nickname(true);
+    const page = openCustomers();
+    fill();
+    writeNickname();
+    page.changed(() => { server.answers[FIELDS] = fields; });
+    expect(screen.queryByPlaceholderText("Nickname")).toBeNull();
+    await add();
+    expect(written(CREATE)).toHaveLength(1);
+    expect(written(SET_FIELDS)).toEqual([]);
+  });
+
+  test("a save that finishes late closes only its own window, not the one opened since", async () => {
+    let finish = (_: unknown) => {};
+    server.writes[CREATE] = () => new Promise((resolve) => { finish = resolve; });
+    const page = openCustomers();
+    fill();
+    await add();
+    // The permission goes while it saves, which takes the window away.
+    page.changed(() => { server.permissions = ALL.filter((one) => one !== "create:customers"); });
+    await choose("Aida", "Edit");
+    type("Address (optional)", "Synthetic street");
+    finish(id("Dana"));
+    await settle();
+    expect(said.good).toEqual(["Customer added successfully"]);
+    expect(field("Address (optional)").value).toBe("Synthetic street");
+  });
+
+  test("someone with the same phone is named while typing, and opens only after the loss is accepted", async () => {
     vi.useFakeTimers();
     server.answers["customers:checkDuplicates"] = () => ({ exactPhoneMatch: customer("Aida"), exactEmailMatch: null });
     openCustomers();
@@ -94,7 +137,14 @@ describe("adding", () => {
     expect(asked("customers:checkDuplicates")).toEqual([]);
     act(() => { vi.advanceTimersByTime(600); });
     expect(dialog()?.textContent).toContain("We already have a customer with this phone or email: Aida Synthetic");
-    fireEvent.click(screen.getByRole("button", { name: /^Open .*Aida/ }));
+    const open = () => fireEvent.click(screen.getByRole("button", { name: /^Open .*Aida/ }));
+    open();
+    expect(dialog()?.textContent).toContain("What you wrote here is not saved and will be lost.");
+    press("Keep writing");
+    expect(field("First Name").value).toBe(" Dana ");
+    expect(asked("customers:get")).toEqual([]);
+    open();
+    fireEvent.click(screen.getByRole("button", { name: /^Leave it and open .*Aida/ }));
     expect(asked("customers:get")).toEqual([{ orgId: ORG, customerId: "Aida" }]);
   });
 
@@ -125,20 +175,40 @@ describe("changing", () => {
   });
 
   test("a second try after the extra fields failed sends only them", async () => {
-    server.answers["orgCustomFields:list"] = () => [{ _id: "f1", fieldName: "Nickname", fieldType: "text", isActive: true }];
+    server.answers[FIELDS] = nickname(true);
     server.answers["orgCustomFields:getValues"] = () => [];
-    server.writes["orgCustomFields:setValues"] = refuses("synthetic failure");
+    server.writes[SET_FIELDS] = refuses("synthetic failure");
     openCustomers();
     await choose("Aida", "Edit");
     type("Phone (optional)", "");
-    fireEvent.change(screen.getByPlaceholderText("Nickname"), { target: { value: "Dee" } });
+    writeNickname();
     await save();
     expect(said.bad).toEqual(["The extra fields were not saved. Try again."]);
-    delete server.writes["orgCustomFields:setValues"];
+    delete server.writes[SET_FIELDS];
     await save();
     expect(written(UPDATE)).toEqual([{ orgId: ORG, customerId: "Aida", phone: "" }]);
-    expect(written("orgCustomFields:setValues")).toHaveLength(2);
+    expect(written(SET_FIELDS)).toHaveLength(2);
     expect(dialog()).toBeNull();
+  });
+
+  test("an old email that is not a whole one stops nothing until it is changed", async () => {
+    server.list.results = [customer("Aida", { email: "aida@" })];
+    openCustomers();
+    await choose("Aida", "Edit");
+    type("Email (optional)", "aida@example");
+    await save();
+    expect(screen.getByRole("alert").textContent).toBe("This email is not complete.");
+    type("Email (optional)", "aida@");
+    type("Phone (optional)", "0790000008");
+    await save();
+    expect(written(UPDATE)).toEqual([{ orgId: ORG, customerId: "Aida", phone: "0790000008" }]);
+    expect(dialog()).toBeNull();
+  });
+
+  test("the window promises no emptied email", async () => {
+    openCustomers();
+    await choose("Aida", "Edit");
+    expect(dialog()?.textContent).toContain("A field you empty is really emptied, except the email.");
   });
 
   test("a surname may be missing, and an email on file cannot be emptied", async () => {
@@ -188,6 +258,15 @@ describe("removing", () => {
     page.changed(() => { server.permissions = ALL.filter((one) => one !== "delete:customers"); });
     expect(dialog()).toBeNull();
   });
+});
+
+test("someone who may not edit still finds the national ID in the details", () => {
+  server.permissions = ALL.filter((one) => one !== "edit:customers");
+  server.answers["customers:get"] = () => customer("Aida", { nationalId: "0000000001" });
+  server.answers["customers:getRelations"] = () => ({ sales: [], leads: [], tasks: [], quotes: [], deposits: [], depositsTruncated: false });
+  openCustomers();
+  press("Aida Synthetic");
+  expect(dialog()?.textContent).toContain("0000000001");
 });
 
 test("the name opens the customer, and one who cannot be opened says so", () => {

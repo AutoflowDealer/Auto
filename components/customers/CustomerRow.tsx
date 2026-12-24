@@ -73,19 +73,19 @@ function Owed({ fact, said }: Readonly<{ fact: Fact | undefined; said: Wording }
   if (owed.state === "loading") return <span aria-hidden className={cn(skeletonBar, "block h-5 w-24")} />;
   if (owed.state === "unknown") return <p className="font-bold text-(--show-amber-text)">{t("FolkOwedUnknown")}</p>;
   if (owed.state === "none") return <p className="text-muted-foreground">{t("FolkOwesNothing")}</p>;
-  const { amount, late, least, currency } = owed;
+  const { amount, late, currency } = owed;
   return (
     <>
       <p>
         <bdi dir="ltr" className="font-extrabold">{formatMoneyDisplay(amount, currency, locale)}</bdi>{" "}
-        <span className="text-sm text-muted-foreground">{t(least ? "FolkOwesLeast" : "FolkOwes")}</span>
+        <span className="text-sm text-muted-foreground">{t("FolkOwes")}</span>
       </p>
       {late > 0 ? (
         <p className="text-sm font-bold text-(--show-accent-text)">
-          {late >= amount && !least ? t("FolkAllLate") : interpolate(t("FolkPartLate"), { amount: moneyText(late, currency, locale) })}
+          {late >= amount ? t("FolkAllLate") : interpolate(t("FolkPartLate"), { amount: moneyText(late, currency, locale) })}
         </p>
       ) : (
-        !least && <p className="text-sm text-muted-foreground">{t("FolkNoneLate")}</p>
+        <p className="text-sm text-muted-foreground">{t("FolkNoneLate")}</p>
       )}
     </>
   );
@@ -199,8 +199,11 @@ export function CustomerRow({ customer, fact, highlighted, said, orgId, access, 
   );
 }
 
-/** Someone who owes, while or after their own details could not be read. Name and figure come with the totals. */
-export function OwingRow({ id, name, amount, currency, failed, said: { t, locale }, access, actions }: Pick<RowShared, "said" | "access" | "actions"> & Readonly<{
+/**
+ * Someone who owes, while their own details are read or after that failed. Name and figure come with
+ * the totals. The name is not a button: someone who was removed still owes, but does not open.
+ */
+export function OwingRow({ id, name, amount, currency, failed, said: { t, locale }, access }: Pick<RowShared, "said" | "access"> & Readonly<{
   id: CustomerId;
   name: string;
   amount: number;
@@ -213,7 +216,7 @@ export function OwingRow({ id, name, amount, currency, failed, said: { t, locale
       <Letter name={shown} />
       <div className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-1.5 @min-[640px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
         <div className="min-w-0">
-          {failed ? <bdi className="font-bold">{shown}</bdi> : <NameButton name={shown} onOpen={() => actions.open(id)} />}
+          <bdi className="font-bold">{shown}</bdi>
           {!failed && <span aria-hidden className={cn(skeletonBar, "mt-1 block h-4 w-28")} />}
         </div>
         <div className="min-w-0 text-[0.9375rem]">{failed && <p className="text-(--show-amber-text)">{t("FolkOneFailed")}</p>}</div>
