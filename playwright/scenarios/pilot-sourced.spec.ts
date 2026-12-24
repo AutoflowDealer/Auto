@@ -5,6 +5,7 @@ import { authenticatedConvexClient, resolveOrgId, testDataSuffix, testVin, APPRO
 import { newContainedContext } from "../containedContext";
 import { recordCashSale } from "../fixtures/cashSale";
 import { ensureFinanceCompany, openDealDetails } from "../fixtures/financedDeal";
+import { closedMark } from "../fixtures/dealPageEither";
 import {
   type FinancedScenario, scenarioCustomer, quoteFinancedDeal, startApplication,
   approveCreditDecision, recordApproved, recordQuotationAmount, prepareFinancedDealForClosing,
@@ -107,7 +108,7 @@ async function sourcedFinance(page: Page, browser: Browser, route: "THROUGH_DEAL
       expectLedgerDelta(await ledgerDelta(await authenticatedConvexClient(page), orgId, adviceBefore), {});
     }
     await managerPage.reload();
-    await expect(managerPage.getByTestId("deal-header").getByText("Closed", { exact: true })).toBeVisible();
+    await expect(closedMark(managerPage)).toBeVisible();
   } finally { await manager.close(); }
 }
 
