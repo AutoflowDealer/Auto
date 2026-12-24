@@ -1,16 +1,15 @@
 "use client";
 import { useState } from "react";
-import { useMutation } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SettingsDialog, sameName, type SaveAnswer } from "@/components/settings/SettingsDialog";
 import { inText } from "@/components/settings/settingsChange";
-import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCurrency } from "@/hooks/useCurrency";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formOf, readTerms, type Company, type Problems, type TermsField, type TermsForm } from "./companyTerms";
 import { TermsFields } from "./TermsFields";
-import { revisionOf, useOpenedCompany } from "./useOpenedCompany";
+import { useOpenedCompany } from "./useOpenedCompany";
+import { useSendTerms } from "./useSendTerms";
 import type { Kind } from "./WhoField";
 
 type Shared = Readonly<{
@@ -46,13 +45,13 @@ function useTermsCheck({ companies, kinds }: Pick<Shared, "companies" | "kinds">
 
 export function AddCompanyDialog({ orgId, companies, kinds, onClose }: Shared) {
   const { t } = useLanguage();
-  const create = useMutation(api.finance.createCompany);
+  const send = useSendTerms(orgId);
   const [form, setForm] = useState(() => formOf());
   const { check, problemWith } = useTermsCheck({ companies, kinds });
   async function save(): Promise<SaveAnswer> {
     const { terms } = check(form);
     if (!terms) return false;
-    await create({ orgId, ...terms });
+    await send.add(terms);
     return interpolate(t("SetListAdded"), { name: inText(terms.name) });
   }
   return (
@@ -64,14 +63,14 @@ export function AddCompanyDialog({ orgId, companies, kinds, onClose }: Shared) {
 
 export function TermsDialog({ company, orgId, companies, kinds, onClose }: Shared & Readonly<{ company: Company }>) {
   const { t } = useLanguage();
-  const update = useMutation(api.finance.updateCompany);
+  const send = useSendTerms(orgId);
   const { opened, form, setForm, renewedNote, offerLatest } = useOpenedCompany(company, formOf);
   const { check, problemWith, forget } = useTermsCheck({ companies, kinds });
   async function save(): Promise<SaveAnswer> {
     const { terms, changed } = check(form, opened);
     if (!terms) return false;
     if (!changed) return null;
-    await update({ id: opened._id, orgId, expectedEditRevision: revisionOf(opened), ...terms });
+    await send.change(opened, terms);
     return interpolate(t("FinCoSaved"), { name: inText(terms.name) });
   }
   return (

@@ -5,7 +5,12 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import type { Company } from "./companyTerms";
 
 /** A company from before this number was kept counts as 1, as on the server. */
-export const revisionOf = (company: Company) => company.editRevision ?? 1;
+export function revisionOf(company: Company) {
+  return company.editRevision ?? 1;
+}
+
+/** The button that was pressed goes away with the refusal, so the keyboard goes on from the note instead. */
+const takeKeyboard = (note: HTMLElement | null) => note?.focus();
 
 /**
  * The company as it was when a dialog opened, and the form read from it. A colleague's change reaches
@@ -16,12 +21,12 @@ export function useOpenedCompany<Form>(live: Company, read: (company: Company) =
   const { t } = useLanguage();
   const [opened, setOpened] = useState(live);
   const [form, setForm] = useState(() => read(live));
-  const [renewed, setRenewed] = useState(false);
+  const [renewals, setRenewals] = useState(0);
 
   function takeLatest(clear: () => void) {
     setOpened(live);
     setForm(read(live));
-    setRenewed(true);
+    setRenewals((count) => count + 1);
     clear();
   }
   return {
@@ -29,8 +34,8 @@ export function useOpenedCompany<Form>(live: Company, read: (company: Company) =
     form,
     setForm,
     /** Said over the fields once they were read again. */
-    renewedNote: renewed && (
-      <p role="status" className="font-bold sm:col-span-full">
+    renewedNote: renewals > 0 && (
+      <p key={renewals} ref={takeKeyboard} tabIndex={-1} role="status" className="font-bold outline-none sm:col-span-full">
         {t("FinCoLatestShown")}
       </p>
     ),

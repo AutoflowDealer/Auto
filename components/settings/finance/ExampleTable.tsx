@@ -8,7 +8,9 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { EXAMPLE, exampleFor, type Company, type ExampleRow } from "./companyTerms";
 
-const cell = "border-b py-3 pe-3 text-start align-top font-medium [overflow-wrap:anywhere] last:pe-0";
+const cell = "border-b py-3 pe-3 text-start align-top last:pe-0";
+// Only a long name may break inside a word: an amount cut in two reads as two amounts.
+const figure = `${cell} whitespace-nowrap`;
 
 /** The same car at every company in use, worked out as a quote works it out. */
 export function ExampleTable({ companies }: Readonly<{ companies: readonly Company[] }>) {
@@ -41,7 +43,7 @@ export function ExampleTable({ companies }: Readonly<{ companies: readonly Compa
         <thead>
           <tr className="text-[0.9375rem] text-muted-foreground">
             {["FinCoColCompany", "FinCoColFinances", "FinCoColInstalment"].map((key) => (
-              <th key={key} scope="col" className={cell}>
+              <th key={key} scope="col" className={`${cell} font-medium`}>
                 {t(key)}
               </th>
             ))}
@@ -52,7 +54,7 @@ export function ExampleTable({ companies }: Readonly<{ companies: readonly Compa
             const row = exampleFor(company);
             return (
               <tr key={company._id}>
-                <th scope="row" className={`${cell} font-bold`}>
+                <th scope="row" className={`${cell} font-bold [overflow-wrap:anywhere]`}>
                   <bdi>{company.name}</bdi>
                 </th>
                 {"missing" in row ? (
@@ -61,8 +63,8 @@ export function ExampleTable({ companies }: Readonly<{ companies: readonly Compa
                   </td>
                 ) : (
                   <>
-                    <td className={cell}>{money(row.financed)}</td>
-                    <td className={`${cell} font-bold`}>{money(row.instalment)}</td>
+                    <td className={figure}>{money(row.financed)}</td>
+                    <td className={`${figure} font-bold`}>{money(row.instalment)}</td>
                   </>
                 )}
               </tr>

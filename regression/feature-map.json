@@ -453,6 +453,7 @@
         "convex/documents.ts",
         "convex/finance.ts",
         "convex/orgCustomerStatuses.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts"
       ],
       "entryPoints": [

@@ -1,17 +1,16 @@
 "use client";
 import { useState } from "react";
-import { useMutation } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SettingsDialog, type SaveAnswer } from "@/components/settings/SettingsDialog";
 import { inText } from "@/components/settings/settingsChange";
 import { ChoiceField, TextField } from "@/components/tasks/TaskFields";
-import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCurrency } from "@/hooks/useCurrency";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { readNumber, storedTerms, type Answer, type Company } from "./companyTerms";
-import { revisionOf, useOpenedCompany } from "./useOpenedCompany";
+import { useOpenedCompany } from "./useOpenedCompany";
+import { useSendTerms } from "./useSendTerms";
 
 type FeeForm = { charges: Answer; amount: string };
 const feeOf = ({ adminFees }: Company): FeeForm => {
@@ -27,7 +26,7 @@ export function FeeDialog({ company, orgId, onClose }: Readonly<{
 }>) {
   const { t, locale } = useLanguage();
   const { code } = useCurrency();
-  const update = useMutation(api.finance.updateCompany);
+  const send = useSendTerms(orgId);
   const { opened, form, setForm, renewedNote, offerLatest } = useOpenedCompany(company, feeOf);
   const [problems, setProblems] = useState<{ charges?: string; amount?: string }>({});
 
@@ -43,7 +42,7 @@ export function FeeDialog({ company, orgId, onClose }: Readonly<{
       setProblems({ amount: t(typed.problem ?? "FinCoNeedNumber") });
       return false;
     }
-    await update({ ...storedTerms(opened), id: opened._id, orgId, expectedEditRevision: revisionOf(opened), adminFees });
+    await send.change(opened, { ...storedTerms(opened), adminFees });
     return interpolate(t("FinCoFeeSaved"), { name: inText(opened.name) });
   }
   return (

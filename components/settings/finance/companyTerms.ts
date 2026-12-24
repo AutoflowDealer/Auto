@@ -16,8 +16,14 @@ export type Company = Pick<
 >;
 export type KindId = Id<"orgCustomerStatuses">;
 
+const NUMBER_TERMS = [
+  "profitRate", "maxTermMonths", "gracePeriodMonths", "adminFees", "defaultLtvPercent", "maxFinancingLTV", "insuranceRate", "commission",
+] as const;
+export type NumberTerm = (typeof NUMBER_TERMS)[number];
+type NumberRule = Readonly<{ kind: "percent" | "share" | "months" | "money"; needed: boolean }>;
+
 /** The terms written as numbers. "share" is a percentage the server keeps above 0 and up to 100. */
-const NUMBERS = {
+const NUMBERS: Readonly<Record<NumberTerm, NumberRule>> = {
   profitRate: { kind: "percent", needed: true },
   maxTermMonths: { kind: "months", needed: true },
   gracePeriodMonths: { kind: "months", needed: true },
@@ -26,9 +32,7 @@ const NUMBERS = {
   maxFinancingLTV: { kind: "share", needed: false },
   insuranceRate: { kind: "percent", needed: false },
   commission: { kind: "money", needed: false },
-} as const;
-export type NumberTerm = keyof typeof NUMBERS;
-const NUMBER_TERMS = Object.keys(NUMBERS) as NumberTerm[];
+};
 
 /** "" while nobody has answered. */
 export type Answer = "" | "yes" | "no";
@@ -61,11 +65,17 @@ function whoOf(company: Company): Who {
 
 /** The form as it opens: a new company has nothing written for the owner. */
 export function formOf(company?: Company): TermsForm {
-  const numbers = Object.fromEntries(NUMBER_TERMS.map((term) => [term, writtenAs(company?.[term])])) as Record<NumberTerm, string>;
   const flat = company?.includesCommissionInDebt;
   return {
-    ...numbers,
     name: company?.name ?? "",
+    profitRate: writtenAs(company?.profitRate),
+    maxTermMonths: writtenAs(company?.maxTermMonths),
+    gracePeriodMonths: writtenAs(company?.gracePeriodMonths),
+    adminFees: writtenAs(company?.adminFees),
+    defaultLtvPercent: writtenAs(company?.defaultLtvPercent),
+    maxFinancingLTV: writtenAs(company?.maxFinancingLTV),
+    insuranceRate: writtenAs(company?.insuranceRate),
+    commission: writtenAs(company?.commission),
     offsets: answerOf(company?.customerFirstPaymentOffsetsUnfinancedShare),
     profitOnCommission: answerOf(flat === undefined ? undefined : !flat),
     who: company ? whoOf(company) : "",
@@ -73,10 +83,17 @@ export function formOf(company?: Company): TermsForm {
   };
 }
 
-/** What `updateCompany` asks for on every save, as it is stored; an unset term is not in it. */
-export function storedTerms(company: Company) {
-  const { name, isActive, profitRate, maxTermMonths, gracePeriodMonths } = company;
-  const optional = {
+/**
+ * What `updateCompany` asks for on every save, as it is stored. An unset term stays `undefined`, which
+ * Convex leaves out of what it sends. Who it accepts is not in it: that is sent only when answered.
+ */
+export function storedTerms(company: Company): Terms {
+  return {
+    name: company.name,
+    isActive: company.isActive,
+    profitRate: company.profitRate,
+    maxTermMonths: company.maxTermMonths,
+    gracePeriodMonths: company.gracePeriodMonths,
     adminFees: company.adminFees,
     insuranceRate: company.insuranceRate,
     commission: company.commission,
@@ -85,10 +102,8 @@ export function storedTerms(company: Company) {
     defaultLtvPercent: company.defaultLtvPercent,
     customerFirstPaymentOffsetsUnfinancedShare: company.customerFirstPaymentOffsetsUnfinancedShare,
   };
-  const set = Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== undefined)) as Partial<typeof optional>;
-  return { name, isActive, profitRate, maxTermMonths, gracePeriodMonths, ...set };
 }
-export type Terms = ReturnType<typeof storedTerms> & { acceptedStatuses?: KindId[] };
+export type Terms = Omit<Company, "_id" | "editRevision">;
 
 const DECIMALS = { percent: PERCENT_DECIMAL_PLACES, share: PERCENT_DECIMAL_PLACES, months: 0 } as const;
 

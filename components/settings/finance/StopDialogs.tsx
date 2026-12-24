@@ -8,7 +8,8 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formOf, readWho, storedTerms, type Company } from "./companyTerms";
-import { revisionOf, useOpenedCompany } from "./useOpenedCompany";
+import { useOpenedCompany } from "./useOpenedCompany";
+import { useSendTerms } from "./useSendTerms";
 import { WhoField, type Kind } from "./WhoField";
 
 type Shared = Readonly<{ company: Company; orgId: Id<"organizations">; onClose: () => void }>;
@@ -38,7 +39,7 @@ export function StopDialog({ company, orgId, onClose }: Shared) {
  */
 export function BringBackDialog({ company, orgId, kinds, onClose }: Shared & Readonly<{ kinds: readonly Kind[] | undefined }>) {
   const { t } = useLanguage();
-  const update = useMutation(api.finance.updateCompany);
+  const send = useSendTerms(orgId);
   const { opened, form, setForm, renewedNote, offerLatest } = useOpenedCompany(company, formOf);
   const [problem, setProblem] = useState<string>();
 
@@ -49,14 +50,7 @@ export function BringBackDialog({ company, orgId, kinds, onClose }: Shared & Rea
       return false;
     }
     setProblem(undefined);
-    await update({
-      ...storedTerms(opened),
-      id: opened._id,
-      orgId,
-      expectedEditRevision: revisionOf(opened),
-      isActive: true,
-      acceptedStatuses: who.accepted,
-    });
+    await send.change(opened, { ...storedTerms(opened), isActive: true, acceptedStatuses: who.accepted });
     return interpolate(t("FinCoBack"), { name: inText(opened.name) });
   }
   return (

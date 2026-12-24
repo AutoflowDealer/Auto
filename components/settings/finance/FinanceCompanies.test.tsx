@@ -172,8 +172,9 @@ describe("the terms", () => {
     render(<FinancePage />);
     press(screen, words.FinCoAdd);
     press(dialog(), words.FinCoAdd);
+    for (const reason of [words.SetListNeedName, words.FinCoNeedWho]) expect(await dialog().findByText(reason)).toBeTruthy();
+    await dialog().findByRole("button", { name: words.FinCoAdd });
     expect(server.sent).toEqual([]);
-    for (const reason of [words.SetListNeedName, words.FinCoNeedWho]) expect(dialog().getByText(reason)).toBeTruthy();
 
     write(words.FinCoName, " North ");
     write(words.FinCoRate, "4.5");
@@ -313,7 +314,7 @@ describe("the rest of the page", () => {
     render(<FinancePage />);
     const cells = within(screen.getByRole("table")).getAllByRole("row").slice(1).map((line) => [...line.children].map((cell) => cell.textContent));
     expect(cells.map((line) => line[0])).toEqual(["Bandar", "North", "Short"]);
-    expect(cells[0][2]).toMatch(/^\d+(\.\d+)? JOD$/);
+    expect(cells[0][2]).toMatch(/^\d+(\.\d+)?\sJOD$/);
     expect(cells[1].slice(1)).toEqual([words.FinCoFeeMissing]);
     expect(cells[2].slice(1)).toEqual(["Its longest term is 72 months"]);
   });
