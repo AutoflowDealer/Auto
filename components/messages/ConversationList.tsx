@@ -10,9 +10,9 @@ import { counted } from "@/components/dashboard/showroom/wording";
 import { useNow, When } from "@/components/page-kit/When";
 import { outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { FIRST_CHATS, MOST_CHATS } from "./chatLimits";
+import { FIRST_CHATS } from "./chatLimits";
+import { useOlderChats } from "./useOlderChats";
 
 type Chat = FunctionReturnType<typeof api.directMessages.listMyConversations>["conversations"][number];
 
@@ -114,16 +114,19 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
   const [older, setOlder] = useState(false);
   const term = words.trim().toLocaleLowerCase();
   const first = useQuery(api.directMessages.listMyConversations, { orgId, limit: FIRST_CHATS });
+  // `hasMore` on a shorter list means that the server stopped early, and a higher limit brings nothing.
+  const olderToGet = first?.hasMore === true && first.conversations.length >= FIRST_CHATS;
   // A search or a filter looks through the older ones too, or it would say that a chat is not there.
-  const wantsOlder = first?.hasMore === true && (older || term !== "" || only !== "all");
-  const all = useQuery(api.directMessages.listMyConversations, wantsOlder ? { orgId, limit: MOST_CHATS } : "skip");
+  const wantsOlder = olderToGet && (older || term !== "" || only !== "all");
+  const { answer: all, failed: olderFailed, tryAgain } = useOlderChats(orgId, wantsOlder);
   const chats = (all ?? first)?.conversations;
-  const gettingOlder = wantsOlder && all === undefined;
+  const gettingOlder = wantsOlder && !all && !olderFailed;
+  const someUnlisted = all ? all.hasMore : first?.hasMore === true && !olderToGet;
   if (chats === undefined) return <ListSkeleton />;
   if (chats.length === 0)
     return (
       <div className={cn(panel, "px-[18px] py-[22px]")}>
-        <p className="text-lg font-bold">{t("TalkNone")}</p>
+        <p className="text-lg font-bold">{t(someUnlisted ? "TalkSomeUnlisted" : "TalkNone")}</p>
         <p className="text-muted-foreground">{t("TalkNoneNote")}</p>
       </div>
     );
@@ -141,9 +144,11 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
   const withNew = shown.filter((chat) => chat.hasUnread).length;
   return (
     <div className="space-y-4">
-      <p role="status" className={cn("text-lg font-bold", withNew > 0 && "text-(--show-accent-text)")}>
-        {withNew > 0 ? counted({ t, locale }, "TalkWithNew", withNew) : t("TalkNothingNew")}
-      </p>
+      {shown.length > 0 && (
+        <p role="status" className={cn("text-lg font-bold", withNew > 0 && "text-(--show-accent-text)")}>
+          {withNew > 0 ? counted({ t, locale }, "TalkWithNew", withNew) : t("TalkNothingNew")}
+        </p>
+      )}
       {chats.length > 1 && (
         <>
           <input
@@ -169,7 +174,7 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
           </div>
         </>
       )}
-      {matching.length === 0 && !gettingOlder && (
+      {matching.length === 0 && !gettingOlder && !olderFailed && (
         <div>
           <p role="status" className="text-muted-foreground">
             {t("TalkNoMatch")}
@@ -198,7 +203,15 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
           {t("TalkGettingOlder")}
         </p>
       )}
-      {!gettingOlder && (shown.length < matching.length || (first?.hasMore && !wantsOlder)) && (
+      {olderFailed && (
+        <div role="alert">
+          <p className="font-bold">{t("TalkOlderFailed")}</p>
+          <button type="button" onClick={tryAgain} className={cn(outlineButton, "mt-3")}>
+            {t("WorkRetry")}
+          </button>
+        </div>
+      )}
+      {!gettingOlder && (shown.length < matching.length || (olderToGet && !wantsOlder)) && (
         <button
           type="button"
           onClick={() => (shown.length < matching.length ? setWhole(true) : setOlder(true))}
@@ -207,8 +220,8 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
           {t("TalkMore")}
         </button>
       )}
-      {all?.hasMore && shown.length === matching.length && (
-        <p className="text-muted-foreground">{interpolate(t("TalkOnlyNewest"), { count: String(MOST_CHATS) })}</p>
+      {someUnlisted && shown.length === matching.length && (
+        <p className="text-muted-foreground">{t("TalkSomeUnlisted")}</p>
       )}
     </div>
   );

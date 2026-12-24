@@ -16,6 +16,9 @@ const state = vi.hoisted(() => ({
   membership: { userId: "me" } as { userId: string } | null | undefined,
   endInView: true,
   olderPending: false,
+  olderFails: false,
+  stoppedEarly: false,
+  olderReads: [] as boolean[],
   looked: (() => {}) as (inView: boolean) => void,
 }));
 
@@ -31,12 +34,20 @@ vi.mock("convex/react", async () => {
     if (name === "directMessages:listMyConversations" && Array.isArray(answer)) {
       const limit = args.limit as number;
       if (limit > 100 && state.olderPending) return undefined;
-      return { conversations: answer.slice(0, limit), hasMore: answer.length > limit, unreadCount: 0, unreadIsExact: true };
+      const hasMore = answer.length > limit || state.stoppedEarly;
+      return { conversations: answer.slice(0, limit), hasMore, unreadCount: 0, unreadIsExact: !state.stoppedEarly };
     }
     return answer;
   };
   return {
     useQuery: read,
+    // As the real one: a failure is handed back, and kept until a render lets the read go.
+    useQueries: (queries: Record<string, { query: never; args: Record<string, unknown> }>) => {
+      state.olderReads.push("older" in queries);
+      return Object.fromEntries(
+        Object.entries(queries).map(([key, { query, args }]) => [key, state.olderFails ? new Error("down") : read(query, args)]),
+      );
+    },
     usePaginatedQuery: (ref: never, args: never) => {
       const rows = read(ref, args) as unknown[] | undefined;
       return { results: rows ?? [], status: rows ? "Exhausted" : "LoadingFirstPage", loadMore: () => {} };
@@ -85,7 +96,7 @@ beforeEach(() => {
   forgetUnsent();
   state.membership = { userId: "me" };
   state.endInView = true;
-  state.olderPending = false;
+  Object.assign(state, { olderPending: false, olderFails: false, stoppedEarly: false, olderReads: [] });
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
     observe() {
@@ -161,6 +172,7 @@ test("a chat with something new is shown even when it is an older one, and the c
 
 const manyChats = (count: number) => Array.from({ length: count }, (_, index) => chat(`chat${index}`, { name: `Group ${index}`, type: "GROUP" }));
 const listed = () => screen.queryAllByRole("listitem").length;
+const someUnlisted = "Some of your chats may not be listed here.";
 const showMore = () => fireEvent.click(screen.getByRole("button", { name: "Show more" }));
 
 test("the older chats come after the first hundred, and the list keeps its place while they do", () => {
@@ -189,6 +201,7 @@ test("a search looks through the older chats, and says there is no match only af
   const { rerender } = mount();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 119" } });
   expect(screen.queryByText("No chat matches.")).toBeNull();
+  expect(screen.queryByText("Nothing new in these chats")).toBeNull();
   expect(screen.getByText("Getting the older chats")).toBeTruthy();
   state.olderPending = false;
   rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
@@ -203,8 +216,34 @@ test("more chats than the server lists are not passed over in silence", () => {
   showMore();
   showMore();
   expect(listed()).toBe(300);
-  expect(screen.getByText("Only your newest 300 chats are listed here.")).toBeTruthy();
+  expect(screen.getByText(someUnlisted)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+});
+
+test.each([[0, null], [1, null], [2, "Group 9"]])("a list of %i that the server cut short is not called whole", (count, search) => {
+  state.answers["directMessages:listMyConversations"] = manyChats(count);
+  state.stoppedEarly = true;
+  mount();
+  if (search) fireEvent.change(screen.getByRole("searchbox"), { target: { value: search } });
+  expect(screen.getByText(someUnlisted)).toBeTruthy();
+  expect(screen.queryByText("No chats yet")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(state.olderReads).not.toContain(true);
+});
+
+test("when only the older chats fail, the rest stay and trying again asks for them anew", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(120);
+  state.olderFails = true;
+  mount();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 11" } });
+  expect(screen.getByText("The older chats could not be loaded.")).toBeTruthy();
+  expect(listed()).toBe(1);
+  state.olderFails = false;
+  state.olderReads = [];
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect([state.olderReads[0], state.olderReads.at(-1)]).toEqual([false, true]);
+  expect(screen.queryByText("The older chats could not be loaded.")).toBeNull();
+  expect(listed()).toBe(8);
 });
 
 test("chats that could not be loaded are never shown as no chats", () => {
@@ -257,7 +296,8 @@ test("a message that arrives while the reader is further up is not read", () => 
   state.chat = "c1";
   const { rerender } = mount();
   expect(sentAs("markRead")).toHaveLength(1);
-  state.looked(false);
+  // The end is pushed out of view by the new message itself: nothing said so before it came.
+  state.endInView = false;
   state.answers["directMessages:listMessages"] = [message("m2"), message("m1")];
   rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
   expect(sentAs("markRead")).toHaveLength(1);
