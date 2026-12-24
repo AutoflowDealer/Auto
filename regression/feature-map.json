@@ -1315,6 +1315,63 @@
       ]
     },
     {
+      "id": "settings-feedback",
+      "route": "/[orgId]/settings/feedback",
+      "pageFile": "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "convex/feedback.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/settings/SettingsDoors.tsx",
+          "note": "FeedbackInbox door on the Settings page"
+        },
+        {
+          "kind": "notification",
+          "from": "convex/feedback.ts",
+          "note": "feedback.replied and feedback.resolved"
+        }
+      ],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Read the status of and replies to the bug reports and feature requests you sent",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser interaction scenario tests this screen"
+        }
+      ]
+    },
+    {
       "id": "messages",
       "route": "/[orgId]/messages",
       "pageFile": "app/(dashboard)/[orgId]/messages/page.tsx",
@@ -1807,7 +1864,6 @@
     "app/(dashboard)/[orgId]/settings/billing/page.tsx",
     "app/(dashboard)/[orgId]/settings/branches/page.tsx",
     "app/(dashboard)/[orgId]/settings/custom-fields/page.tsx",
-    "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
     "app/(dashboard)/[orgId]/settings/general/page.tsx",
     "app/(dashboard)/[orgId]/settings/integrations/page.tsx",
     "app/(dashboard)/[orgId]/settings/lead-sources/page.tsx",
@@ -1828,6 +1884,7 @@
     "app/admin/marketplace-listings/page.tsx",
     "app/admin/marketplace/page.tsx",
     "app/admin/notifications/page.tsx",
+    "app/admin/organizations/[orgId]/lead-agent/page.tsx",
     "app/admin/organizations/[orgId]/page.tsx",
     "app/admin/organizations/page.tsx",
     "app/admin/page.tsx",
