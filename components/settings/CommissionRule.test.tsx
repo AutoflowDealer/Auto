@@ -147,6 +147,9 @@ describe("the steps", () => {
   });
 });
 
+/** Without the marks that keep each amount's own direction. */
+const plain = (element: HTMLElement) => (element.textContent ?? "").replace(/[\u2068\u2069]/g, "").replace(/\s/g, " ");
+
 describe("the method", () => {
   function choose(key: string) {
     render(<CommissionPage />);
@@ -181,6 +184,28 @@ describe("the method", () => {
       press("SetComChange", dialog());
       await said(en[key]);
       expect(dialog().getByRole("link").getAttribute("href")).toBe("/org-a/commissions");
+    },
+  );
+  test("to the same share for everyone: the steps that will start are listed", () => {
+    server.settings = rule("AUTO_MEMBER");
+    choose("SetComMethod_AUTO_TIERS");
+    const rows = dialog().getAllByRole("listitem").map(plain);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatch(/500 JOD.*2,000 JOD.*10%/);
+    expect(rows[1]).toMatch(/2,000 JOD.*12\.5%/);
+  });
+  test("to the same share for everyone without a step: it says what a sale then earns", () => {
+    server.settings = rule("AUTO_MEMBER", []);
+    choose("SetComMethod_AUTO_TIERS");
+    expect(plain(screen.getByRole("dialog"))).toMatch(/completed then earns 0/);
+  });
+  test.each(["SetComMethod_AUTO_TIERS", "SetComMethod_AUTO_MEMBER"])(
+    "leaving by hand for %s says what happens to completed sales, with the way to them",
+    (key) => {
+      server.settings = rule("MANUAL");
+      choose(key);
+      expect(dialog().getByRole("link").getAttribute("href")).toBe("/org-a/commissions");
+      expect(dialog().getByText(en.SetComLeaveHand)).toBeTruthy();
     },
   );
   test("another refusal does not send the owner to the commissions", async () => {

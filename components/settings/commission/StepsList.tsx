@@ -4,33 +4,35 @@ import { outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SectionHead } from "@/components/settings/SectionHead";
 import { EmptyList } from "@/components/settings/SettingsList";
-import { inText } from "@/components/settings/settingsChange";
 import { calculateCommissionFromTiers } from "@/lib/commissionRule";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 import { StepDialog } from "./StepDialog";
 import { profitIn, stepLines, type Step, type StepLine } from "./steps";
+import { useStepWords } from "./useStepWords";
 
 const RULE_ID = "commission-rule";
 
 /** The steps of the rule, lowest first, each with what it gives on one profit. */
-export function StepsList({ steps, currency, onSend }: Readonly<{
+export function StepsList({ steps, isUsed, currency, onSend }: Readonly<{
   steps: readonly Step[];
+  /** False while another method runs: the steps can be got ready, and the list says they do not count yet. */
+  isUsed: boolean;
   currency: string;
   /** Saves the whole list. */
   onSend: (steps: Step[]) => Promise<unknown>;
 }>) {
-  const { t, locale } = useLanguage();
+  const { t } = useLanguage();
+  const { money, limit, when } = useStepWords(currency);
   const [open, setOpen] = useState<{ step?: Step } | null>(null);
   const lines = stepLines(steps);
   const lowest = lines[0]?.from;
-  const money = (amount: number) => inText(formatMoneyDisplay(amount, currency, locale));
-  const when = ({ from, to }: Pick<StepLine, "from" | "to">) => {
-    if (from === undefined) return to === undefined ? t("SetComStepAll") : interpolate(t("SetComStepUnder"), { to: money(to) });
-    return to === undefined
-      ? interpolate(t("SetComStepFrom"), { from: money(from) })
-      : interpolate(t("SetComStepBetween"), { from: money(from), to: money(to) });
+  const noteOf = (line: StepLine): string | undefined => {
+    if (line.unused) return t("SetComStepRepeated");
+    const profit = profitIn(line, currency);
+    if (profit === undefined) return undefined;
+    const share = calculateCommissionFromTiers(profit, [...steps]);
+    return interpolate(t("SetComStepExample"), { profit: money(profit), share: money(share) });
   };
   const add = (
     <button type="button" onClick={() => setOpen({})} className={outlineButton}>
@@ -40,33 +42,31 @@ export function StepsList({ steps, currency, onSend }: Readonly<{
   return (
     <section aria-labelledby={lines.length ? RULE_ID : undefined}>
       {lines.length === 0 ? (
-        <EmptyList title={t("SetComEmptyTitle")} note={t("SetComEmptyNote")}>
+        <EmptyList title={t("SetComEmptyTitle")} note={t(isUsed ? "SetComEmptyNote" : "SetComIdleHint")}>
           {add}
         </EmptyList>
       ) : (
         <>
-          <SectionHead id={RULE_ID} title={t("SetComRule")} action={add} />
+          <SectionHead
+            id={RULE_ID}
+            title={t(isUsed ? "SetComRule" : "SetComIdleTitle")}
+            note={isUsed ? undefined : t("SetComIdleHint")}
+            action={add}
+          />
           <ul className="border-t">
             {lowest !== undefined && (
               <li className="flex min-h-16 flex-wrap items-center justify-between gap-x-5 border-b px-1 py-3">
-                <span className="text-[1.0625rem] font-bold">{interpolate(t("SetComStepUnder"), { to: money(lowest) })}</span>
+                <span className="text-[1.0625rem] font-bold">{interpolate(t("SetComStepUnder"), { to: limit(lowest) })}</span>
                 <span className="text-muted-foreground">{t("SetComNone")}</span>
               </li>
             )}
             {lines.map((line, at) => {
-              const profit = profitIn(line);
-              const share = calculateCommissionFromTiers(profit, [...steps]);
+              const note = noteOf(line);
               return (
                 <li key={at} className="flex min-h-16 flex-wrap items-center gap-x-5 gap-y-2 border-b px-1 py-3">
                   <div className="min-w-0 grow basis-full @min-[560px]:basis-56">
-                    <p className="text-[1.0625rem] font-bold leading-normal">
-                      {line.unused ? interpolate(t("SetComStepFrom"), { from: money(line.step.minProfitAmount) }) : when(line)}
-                    </p>
-                    <p className="text-[0.9375rem] text-muted-foreground">
-                      {line.unused
-                        ? t("SetComStepRepeated")
-                        : interpolate(t("SetComStepExample"), { profit: money(profit), share: money(share) })}
-                    </p>
+                    <p className="text-[1.0625rem] font-bold leading-normal">{when(line)}</p>
+                    {note && <p className="text-[0.9375rem] text-muted-foreground">{note}</p>}
                   </div>
                   <p className="me-auto min-w-24 leading-tight">
                     {/* Not a block of its own: that one would sit on the left in Arabic. */}
@@ -88,7 +88,9 @@ export function StepsList({ steps, currency, onSend }: Readonly<{
           <p className="mt-3 text-muted-foreground">{t("SetComRuleNote")}</p>
         </>
       )}
-      {open && <StepDialog steps={steps} step={open.step} currency={currency} onSend={onSend} onClose={() => setOpen(null)} />}
+      {open && (
+        <StepDialog steps={steps} step={open.step} isUsed={isUsed} currency={currency} onSend={onSend} onClose={() => setOpen(null)} />
+      )}
     </section>
   );
 }

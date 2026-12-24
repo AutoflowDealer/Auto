@@ -35,7 +35,10 @@ const settingsRulesMessages = defineBilingualMessages({
   SetComOfProfit: ["of the profit", "من الربح"],
   SetComNone: ["No commission", "ما في عمولة"],
   SetComEmptyTitle: ["No steps yet", "ما في درجات لسا"],
-  SetComEmptyNote: ["Until you add one, no commission is worked out on any car.", "لحد ما تضيف وحدة، ما بتنحسب عمولة على ولا سيارة."],
+  SetComEmptyNote: [
+    "Until you add one, a completed sale earns 0, and adding a step later does not change that.",
+    "لحد ما تضيف وحدة، البيعة اللي بتخلص عمولتها 0، وما بتتغيّر لو ضفت درجة بعدين.",
+  ],
   SetComAdd: ["Add a step", "ضيف درجة"],
   SetComAddOk: ["Add it", "ضيفها"],
   SetComEdit: ["Edit", "عدّل"],
@@ -52,12 +55,40 @@ const settingsRulesMessages = defineBilingualMessages({
   SetComTakenLimit: ["There is already a step at this profit. Edit that one instead.", "في درجة على هالربح من قبل. عدّلها هي."],
   SetComNowThen: ["On {profit} profit the salesperson gets {now} instead of {before}.", "على ربح {profit} البائع بياخد {now} بدل {before}."],
   SetComUnderNothing: ["Under {from} profit there is no commission.", "إذا الربح أقل من {from}، ما في عمولة."],
-  SetComLastStep: ["This is the last step. Without it, no commission is worked out.", "هاي آخر درجة. بدونها ما بتنحسب عمولة."],
-  // Read when a sale is completed (convex/utils/saleCompletion.ts), and never again once an amount is there.
-  SetComWhen: [
-    "It counts for every sale completed from now on, also for deals already open. Commissions already worked out stay as they are.",
-    "بتمشي على كل بيعة بتخلص من هلأ، حتى الصفقات المفتوحة. والعمولات اللي انحسبت بتضل مثل ما هي.",
+  // With no step the server stores 0 on a completed sale, and a later step does not change it.
+  SetComLastStep: [
+    "This is the last step. Without it a completed sale earns 0, and adding a step later does not change that.",
+    "هاي آخر درجة. بدونها البيعة اللي بتخلص عمولتها 0، وما بتتغيّر لو ضفت درجة بعدين.",
   ],
+  SetComIdleLastStep: [
+    "This is the last step. If the steps start and there is none, a completed sale earns 0.",
+    "هاي آخر درجة. إذا بلّشت الدرجات وما في ولا وحدة، البيعة اللي بتخلص عمولتها 0.",
+  ],
+  // Read when a sale is completed (convex/utils/saleCompletion.ts), and never again once an amount is there.
+  SetComFromNow: [
+    "It counts for every sale completed from now on, also for deals already open. Completed sales that have an amount keep it.",
+    "بتمشي على كل بيعة بتخلص من هلأ، حتى الصفقات المفتوحة. والبيعات الخالصة اللي إلها مبلغ، مبلغها بيضل مثل ما هو.",
+  ],
+  // sales.recalculateCommission: only a completed sale without an amount, by the rule of that day.
+  SetComWaiting: [
+    "Completed sales without an amount follow it too, once “Recalculate” is pressed for them on the Commissions page.",
+    "والبيعات الخالصة اللي ما إلها مبلغ بتمشي عليها كمان، لما تنكبس «إعادة الاحتساب» إلها بصفحة العمولات.",
+  ],
+  // The steps while another method runs
+  SetComIdleTitle: ["Steps that are not used now", "درجات مش مستعملة هلأ"],
+  SetComIdleHint: [
+    "Steps start only when the method is “The same share for everyone”. You can get them ready here first.",
+    "الدرجات بتبلّش بس لما تصير الطريقة «نفس النسبة للكل». فيك تجهّزها هون من قبل.",
+  ],
+  SetComIdleNote: [
+    "These steps are not used now. They start only when the method is “The same share for everyone”.",
+    "هالدرجات مش مستعملة هلأ. بتبلّش بس لما تصير الطريقة «نفس النسبة للكل».",
+  ],
+  SetComIdleNowThen: [
+    "Once they start: on {profit} profit the salesperson gets {now} instead of {before}.",
+    "لما تبلّش: على ربح {profit} البائع بياخد {now} بدل {before}.",
+  ],
+  SetComIdleUnder: ["Once they start: under {from} profit there is no commission.", "لما تبلّش: إذا الربح أقل من {from}، ما في عمولة."],
   SetComAdded: ["The step was added.", "ضفنا الدرجة."],
   SetComChanged: ["The step was changed.", "غيّرنا الدرجة."],
   SetComRemoved: ["The step was removed.", "شلنا الدرجة."],
@@ -91,7 +122,18 @@ const settingsRulesMessages = defineBilingualMessages({
   SetComChoose: ["Change it to", "غيّرها لـ"],
   SetComNeedMethod: ["Choose one.", "اختار وحدة."],
   SetComFx_AUTO_TIERS: ["Everyone gets the share written in the steps.", "الكل بياخد النسبة المكتوبة بالدرجات."],
-  SetComFxNoSteps: ["There is no step yet, so no commission is worked out until you add one.", "ما في ولا درجة لسا، فما بتنحسب عمولة لحد ما تضيف وحدة."],
+  SetComFxSteps: ["These steps start:", "هاي الدرجات اللي بتبلّش:"],
+  SetComFxStep: ["{when}: {share} of the profit", "{when}: {share} من الربح"],
+  // An automatic method stores 0, and recalculation takes only a sale without an amount.
+  SetComFxNoSteps: [
+    "There is no step yet. A sale completed then earns 0, and adding a step later does not change it. Go back and add the steps first.",
+    "ما في ولا درجة لسا. البيعة اللي بتخلص وقتها عمولتها 0، وما بتتغيّر لو ضفت درجة بعدين. ارجع وضيف الدرجات أول.",
+  ],
+  // sales.setCommissionAmount refuses a completed sale in an automatic method.
+  SetComLeaveHand: [
+    "On sales already completed, you can then no longer write or change the amount yourself. Those without an amount are worked out the new way, once “Recalculate” is pressed for them on the Commissions page. If you want to decide an amount yourself, write it before you change.",
+    "البيعات اللي خلصت من قبل: ما بتقدر بعدها تكتب مبلغ عمولتها أو تغيّره بإيدك. واللي ما إلها مبلغ بتنحسب بالطريقة الجديدة، لما تنكبس «إعادة الاحتساب» إلها بصفحة العمولات. إذا بدك تحدد مبلغ بنفسك، اكتبه قبل ما تغيّر.",
+  ],
   SetComFx_AUTO_MEMBER: ["Each person gets the rate written for them on the Team page. No rate, no commission.", "كل واحد بياخد النسبة المكتوبة إله بصفحة الفريق. بدون نسبة ما في عمولة."],
   SetComFx_MANUAL: ["Nothing is worked out for you. You write each commission on the Commissions page.", "ما بينحسب إشي لحاله. بتكتب كل عمولة من صفحة العمولات."],
   SetComMethodSaved: ["Commission now works like this: {method}.", "صارت العمولة هيك: {method}."],

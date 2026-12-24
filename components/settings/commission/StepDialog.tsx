@@ -3,22 +3,24 @@ import { useState } from "react";
 import { ConvexError } from "convex/values";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SettingsDialog, type SaveAnswer } from "@/components/settings/SettingsDialog";
-import { inText } from "@/components/settings/settingsChange";
 import { ChoiceField, TextField } from "@/components/tasks/TaskFields";
 import { calculateCommissionFromTiers } from "@/lib/commissionRule";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { formatMoneyDisplay, moneyDisplayLabel } from "@/lib/moneyDisplay";
+import { moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { formOfStep, inOrder, profitIn, readStep, sameSteps, stepLines, type Step, type StepProblems } from "./steps";
+import { useStepWords } from "./useStepWords";
 
 /**
  * A new step, or `step` changed or taken away. The server replaces the whole list, so nothing is sent
  * when the stored list is no longer the one the dialog opened on. Two saves in the same moment can
  * still overwrite each other: only the server can close that.
  */
-export function StepDialog({ steps, step, currency, onSend, onClose }: Readonly<{
+export function StepDialog({ steps, step, isUsed, currency, onSend, onClose }: Readonly<{
   /** The stored list, as it is now. */
   steps: readonly Step[];
   step?: Step;
+  /** Whether the ledger works by the steps now. */
+  isUsed: boolean;
   currency: string;
   onSend: (steps: Step[]) => Promise<unknown>;
   onClose: () => void;
@@ -81,13 +83,21 @@ export function StepDialog({ steps, step, currency, onSend, onClose }: Readonly<
           />
         </>
       )}
-      <Effect before={opened.steps} after={next} removed={isRemoving ? opened.step : undefined} added={read.step} currency={currency} />
+      <Effect
+        isUsed={isUsed}
+        before={opened.steps}
+        after={next}
+        removed={isRemoving ? opened.step : undefined}
+        added={read.step}
+        currency={currency}
+      />
     </SettingsDialog>
   );
 }
 
-/** What the change does, on one profit it touches. */
-function Effect({ before, after, removed, added, currency }: Readonly<{
+/** What the change does, on one profit it touches: now, or once the steps start. */
+function Effect({ isUsed, before, after, removed, added, currency }: Readonly<{
+  isUsed: boolean;
   before: readonly Step[];
   /** Undefined while the fields are not a step yet. */
   after: readonly Step[] | undefined;
@@ -95,24 +105,31 @@ function Effect({ before, after, removed, added, currency }: Readonly<{
   added?: Step;
   currency: string;
 }>) {
-  const { t, locale } = useLanguage();
-  const money = (amount: number) => inText(formatMoneyDisplay(amount, currency, locale));
+  const { t } = useLanguage();
+  const { money, limit } = useStepWords(currency);
   const lines = stepLines(removed ? before : (after ?? []));
   const touched = lines.find((line) => line.step === (removed ?? added));
-  const profit = touched ? profitIn(touched) : 0;
-  const was = calculateCommissionFromTiers(profit, [...before]);
-  const now = calculateCommissionFromTiers(profit, [...(after ?? [])]);
+  // Undefined too when the currency has no amount inside the step.
+  const profit = touched && profitIn(touched, currency);
+  const was = calculateCommissionFromTiers(profit ?? 0, [...before]);
+  const now = calculateCommissionFromTiers(profit ?? 0, [...(after ?? [])]);
   const lowest = after?.length ? inOrder(after)[0].minProfitAmount : 0;
   return (
     <div aria-live="polite" className="space-y-2 text-muted-foreground sm:col-span-full">
-      {after?.length === 0 && <p className="font-bold text-foreground">{t("SetComLastStep")}</p>}
-      {after && after.length > 0 && was !== now && (
+      {!isUsed && <p>{t("SetComIdleNote")}</p>}
+      {after?.length === 0 && <p className="font-bold text-foreground">{t(isUsed ? "SetComLastStep" : "SetComIdleLastStep")}</p>}
+      {after && after.length > 0 && profit !== undefined && was !== now && (
         <p className="font-bold text-foreground">
-          {interpolate(t("SetComNowThen"), { profit: money(profit), now: money(now), before: money(was) })}
+          {interpolate(t(isUsed ? "SetComNowThen" : "SetComIdleNowThen"), { profit: money(profit), now: money(now), before: money(was) })}
         </p>
       )}
-      {lowest > 0 && <p>{interpolate(t("SetComUnderNothing"), { from: money(lowest) })}</p>}
-      <p>{t("SetComWhen")}</p>
+      {lowest > 0 && <p>{interpolate(t(isUsed ? "SetComUnderNothing" : "SetComIdleUnder"), { from: limit(lowest) })}</p>}
+      {isUsed && (
+        <>
+          <p>{t("SetComFromNow")}</p>
+          <p>{t("SetComWaiting")}</p>
+        </>
+      )}
     </div>
   );
 }

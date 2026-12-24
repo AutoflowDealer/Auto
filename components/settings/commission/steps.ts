@@ -1,6 +1,6 @@
 import { calculateCommissionFromTiers, type CommissionTier } from "@/lib/commissionRule";
 import { PERCENT_DECIMAL_PLACES } from "@/lib/financingEconomics";
-import { parseTypedAmount, parseTypedMajorAmount } from "@/lib/moneyDisplay";
+import { moneyDisplayScale, parseTypedAmount, parseTypedMajorAmount } from "@/lib/moneyDisplay";
 
 /** The steps of the "same share for everyone" rule (SCRUM-1207). Pure, without React. */
 export type Step = CommissionTier;
@@ -43,8 +43,29 @@ export function stepLines(steps: readonly Step[]): StepLine[] {
   });
 }
 
-/** A profit the step applies to, for its example. */
-export const profitIn = ({ from, to }: Pick<StepLine, "from" | "to">): number => from ?? (to === undefined ? 1000 : to / 2);
+/** The decimals a stored limit needs: the currency's, or its own when it is finer (the phone app can store one). */
+export function limitScale(limit: number, currency: string): number {
+  const exact = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20, useGrouping: false }).format(limit);
+  return Math.max(moneyDisplayScale(currency), exact.split(".")[1]?.length ?? 0);
+}
+
+/** The smallest amount of the currency that is not under `limit`. */
+function amountFrom(limit: number, currency: string): number | undefined {
+  const factor = 10 ** moneyDisplayScale(currency);
+  let minor = Math.floor(limit * factor);
+  if (!Number.isSafeInteger(minor)) return undefined;
+  while (minor / factor < limit) minor += 1;
+  return minor / factor;
+}
+
+/** A profit for the example of a step: inside it, and one the currency can hold. Undefined when there is none. */
+export function profitIn({ from, to, unused }: StepLine, currency: string): number | undefined {
+  if (unused) return undefined;
+  if (from === undefined && to === undefined) return 1000;
+  const profit = amountFrom(from ?? (to ?? 0) / 2, currency);
+  if (profit === undefined || profit <= 0) return undefined;
+  return to === undefined || profit < to ? profit : undefined;
+}
 
 export type StepForm = Readonly<{ limit: string; share: string }>;
 /** What is wrong with a field, as the key of its sentence. */

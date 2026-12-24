@@ -42,12 +42,7 @@ export function CommissionRule({ orgId }: Readonly<{ orgId: Id<"organizations"> 
         }
       />
       {!method && <RuleBones />}
-      {method === "AUTO_TIERS" && (
-        <>
-          <RuleExample steps={steps} currency={currency} />
-          <StepsList steps={steps} currency={currency} onSend={(commissionTiers) => upsert({ orgId, commissionTiers })} />
-        </>
-      )}
+      {method === "AUTO_TIERS" && <RuleExample steps={steps} currency={currency} />}
       {method === "AUTO_MEMBER" && <PeopleRates orgId={orgId} currency={currency} />}
       {method === "MANUAL" && (
         <StatusPanel id="commission-by-hand" sentence={t("SetComManualHero")}>
@@ -57,6 +52,15 @@ export function CommissionRule({ orgId }: Readonly<{ orgId: Id<"organizations"> 
           </Link>
         </StatusPanel>
       )}
+      {/* In every method: a sale completed before the first step is written earns 0 for good. */}
+      {method && (
+        <StepsList
+          steps={steps}
+          isUsed={method === "AUTO_TIERS"}
+          currency={currency}
+          onSend={(commissionTiers) => upsert({ orgId, commissionTiers })}
+        />
+      )}
       {/* SCRUM-390 (OR-17): what the profit is on a financed deal. It stays in view whatever the method. */}
       <Alert className="rounded-[18px] text-base">
         <Info className="size-4" />
@@ -64,7 +68,7 @@ export function CommissionRule({ orgId }: Readonly<{ orgId: Id<"organizations"> 
         <AlertDescription className="text-[0.9375rem] text-muted-foreground">{t("CommissionMarginNoticeDesc")}</AlertDescription>
       </Alert>
       {method && isChanging && (
-        <MethodDialog orgId={orgId} method={method} hasSteps={steps.length > 0} onClose={() => setIsChanging(false)} />
+        <MethodDialog orgId={orgId} method={method} steps={steps} currency={currency} onClose={() => setIsChanging(false)} />
       )}
     </>
   );
