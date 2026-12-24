@@ -340,7 +340,8 @@ export const generalLedgerTables = {
   })
     .index("by_org_status", ["orgId", "status"])
     .index("by_org_time", ["orgId", "createdAt"])
-    .index("by_org_idempotency", ["orgId", "idempotencyKey"]),
+    .index("by_org_idempotency", ["orgId", "idempotencyKey"])
+    .index("by_org_decidedAt", ["orgId", "decidedAt"]),
 
   // GL Phase 18: running per-(account, currency, period) totals, incremented
   // synchronously by postAccountingEvent/reverseAccountingEvent every time a

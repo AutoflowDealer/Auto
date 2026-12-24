@@ -432,7 +432,6 @@ export const salesRecordsAr = {
   ...saleFinancingInputs.ar,
   ...saleCash.ar,
   ...saleFinancingTerms.ar,
-  PrintBillOfSale: "طباعة فاتورة البيع",
   ...saleListAndQuoteActions.ar,
   ...saleQuoteMessages.ar,
   ...quoteSaveError.ar,

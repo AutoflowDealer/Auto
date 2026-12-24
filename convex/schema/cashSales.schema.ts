@@ -349,5 +349,6 @@ export const cashSalesTables = {
     .index("by_org_application_status", ["orgId", "applicationId", "status"])
     .index("by_org_status", ["orgId", "status"])
     // SCRUM-968 round 7: one customer's live approvals (and a sale's own) without reading the whole organisation's.
-    .index("by_org_customer_status_quote", ["orgId", "customerId", "status", "quoteId"]),
+    .index("by_org_customer_status_quote", ["orgId", "customerId", "status", "quoteId"])
+    .index("by_org_decidedAt", ["orgId", "decidedAt"]),
 };

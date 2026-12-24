@@ -9,7 +9,7 @@ import { getOrgCurrency } from "./accounting/workflowHooks";
 import { MONEY_KINDS } from "./utils/approvalKindsMoney";
 import { SHOWROOM_KINDS } from "./utils/approvalKindsSales";
 import {
-  approvalDetails, approvalKind, type ApprovalEnv, type ApprovalKind, type ApprovalKindSpec,
+  approvalDetails, approvalKind, requestDetails, type ApprovalEnv, type ApprovalKind, type ApprovalKindSpec,
 } from "./utils/approvalShared";
 import { isSystemOwnerRole } from "./utils/permissions";
 import { hasPlanFeature } from "./utils/subscriptionFeatures";
@@ -18,6 +18,8 @@ import { requireTenantAuth } from "./utils/tenancy";
 /** Waiting rows one call reads in all, shared evenly between the kinds the person decides. */
 const WAITING_ROWS = 200;
 const WAITING_KIND_MAX = 100;
+const DECIDED_PAGE = 20;
+const DECIDED_PAGE_MAX = 30;
 
 function once<K, T>(load: (key: K) => Promise<T>): (key: K) => Promise<T> {
   const seen = new Map<K, Promise<T>>();
@@ -48,6 +50,10 @@ async function openDesk(ctx: QueryCtx, orgId: Id<"organizations">) {
     }),
     vehicle: once(async (vehicleId) => {
       const found = await ctx.db.get(vehicleId);
+      return found?.orgId === orgId ? found : null;
+    }),
+    application: once(async (applicationId) => {
+      const found = await ctx.db.get(applicationId);
       return found?.orgId === orgId ? found : null;
     }),
     customer: once(async (customerId) => {
@@ -123,6 +129,80 @@ export const waiting = query({
     return {
       items: shown.results.flatMap(({ value }) => value).sort((a, b) => a.askedAt - b.askedAt),
       cappedKinds: read.cappedKinds,
+      unreadKinds: [...read.unreadKinds, ...shown.unreadKinds],
+    };
+  },
+});
+
+const decidedItem = v.object({
+  ...requestDetails,
+  kind: approvalKind,
+  id: v.string(),
+  askedAt: v.number(),
+  askedByName: v.optional(v.string()),
+  decidedAt: v.number(),
+  decidedByName: v.optional(v.string()),
+  outcome: v.union(v.literal("APPROVED"), v.literal("REFUSED")),
+  /** What the person who answered wrote. */
+  decisionNote: v.optional(v.string()),
+});
+
+type Placed = { decidedAt: number; kind: ApprovalKind; id: string };
+/** Equal times keep one order, so the same page reads the same twice. */
+const newestFirst = (a: Placed, b: Placed) =>
+  b.decidedAt - a.decidedAt || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id);
+
+export const decided = query({
+  args: { orgId: v.id("organizations"), before: v.optional(v.number()), limit: v.optional(v.number()) },
+  returns: v.object({
+    /** Newest answer first. */
+    items: v.array(decidedItem),
+    /** The `before` of the next page; null when nothing older is left. A page can be empty and still have one. */
+    olderThan: v.union(v.number(), v.null()),
+    unreadKinds: v.array(approvalKind),
+  }),
+  handler: async (ctx, { orgId, before, limit }) => {
+    const upTo = before !== undefined && Number.isFinite(before) ? before : Number.MAX_SAFE_INTEGER;
+    const take = limit !== undefined && Number.isFinite(limit)
+      ? Math.min(DECIDED_PAGE_MAX, Math.max(1, Math.floor(limit)))
+      : DECIDED_PAGE;
+    const { env, kinds } = await openDesk(ctx, orgId);
+    const read = await perKind(kinds, (spec) => spec.decided(env, upTo, take));
+
+    // A kind that stopped early has not read below its `through`, so the page may not reach below any of them.
+    const stops = read.results.flatMap(({ value }) => (value.through === null ? [] : [value.through]));
+    const floor = stops.length ? Math.max(...stops) : null;
+    const found = read.results
+      .flatMap(({ kind, value }) => value.entries.map((entry) => ({ kind, id: entry.id, decidedAt: entry.decidedAt, entry })))
+      .filter(({ decidedAt }) => floor === null || decidedAt >= floor)
+      .sort(newestFirst);
+    let end = Math.min(take, found.length);
+    while (end < found.length && found[end].decidedAt === found[end - 1].decidedAt) end += 1;
+    const page = found.slice(0, end);
+
+    const perKindPage = read.results
+      .map(({ kind }) => ({ kind, entries: page.filter((row) => row.kind === kind).map((row) => row.entry) }))
+      .filter(({ entries }) => entries.length > 0);
+    const shown = await perKind(perKindPage, ({ kind, entries }) => Promise.all(entries.map(async (entry) => {
+      const [details, askedByName, decidedByName] = await Promise.all([
+        entry.details(),
+        entry.askedBy ? env.userName(entry.askedBy) : undefined,
+        entry.decidedBy ? env.userName(entry.decidedBy) : undefined,
+      ]);
+      return {
+        ...details,
+        kind,
+        id: entry.id,
+        askedAt: entry.askedAt,
+        askedByName,
+        decidedAt: entry.decidedAt,
+        decidedByName,
+        outcome: entry.refused ? ("REFUSED" as const) : ("APPROVED" as const),
+      };
+    })));
+    return {
+      items: shown.results.flatMap(({ value }) => value).sort(newestFirst),
+      olderThan: end < found.length ? page[page.length - 1].decidedAt : floor,
       unreadKinds: [...read.unreadKinds, ...shown.unreadKinds],
     };
   },

@@ -26,7 +26,6 @@ const dealCockpitStages = defineBilingualMessages({
   // --- Financed-deal cockpit -------------------------------------------
   // --- شاشة صفقة التمويل -------------------------------------------------
   DealCockpitTitle: ["Finance application", "طلب تمويل"],
-  DealOwner: ["Owner", "المسؤول"],
   LastUpdated: ["Last updated", "آخر تحديث"],
   StagesCompleted: ["stages complete", "مراحل مكتملة"],
   StageCompletedOne: ["stage complete", "مرحلة مكتملة"],
