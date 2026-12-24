@@ -86,8 +86,8 @@ test("while the companies load, the dialog says it could not check", () => {
   expect(dialog().getByText(new RegExp(words.KindCompaniesUnknown))).toBeTruthy();
 });
 
-test("the companies the server stopped are named after, with a way to say who they accept", async () => {
-  const page = render(<SourcesPage />);
+test("the companies the server stopped are named after, with the one way to their page", async () => {
+  render(<SourcesPage />);
   press(row("Army"), words.SetListDelete);
   server.answer = async () => {
     server.rows["finance:listCompanies"] = [company("OnlyArmy", [], false), company("Both", ["taxi"])];
@@ -100,37 +100,19 @@ test("the companies the server stopped are named after, with a way to say who th
   const text = plain(document.body.textContent);
   expect(text).toContain(said(words.KindStopped, "OnlyArmy"));
   expect(text).toContain(said(words.KindLost, "Both"));
-
-  fireEvent.click(screen.getByRole("button", { name: /OnlyArmy/ }));
-  fireEvent.click(dialog().getByLabelText(words.FinCoWhoEveryone));
-  server.answer = async () => {
-    server.rows["finance:listCompanies"] = [company("OnlyArmy", []), company("Both", ["taxi"])];
-    return null;
-  };
-  press(dialog(), words.FinCoBringBack);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(server.sent[1][1]).toMatchObject({ id: "OnlyArmy", isActive: true, acceptedStatuses: [], expectedEditRevision: 1 });
-  page.rerender(<SourcesPage />);
-  expect(plain(document.body.textContent)).not.toContain(said(words.KindStopped, "OnlyArmy"));
+  expect(screen.queryByRole("button", { name: /OnlyArmy/ })).toBeNull();
+  expect(screen.getAllByRole("link", { name: words.KindToCompanies }).map((link) => link.getAttribute("href"))).toEqual(["/org-a/settings/finance"]);
 });
 
-test.each([
-  ["was stopped before", false],
-  ["is in use", true],
-])("a stopped company whose name another one has, which %s, is never opened from here", async (_, isActive) => {
-  const twin = { ...company("OnlyArmy", isActive ? ["taxi"] : [], isActive), _id: "twin" };
-  server.rows["finance:listCompanies"] = [twin, company("OnlyArmy", ["army"])];
-  render(<SourcesPage />);
+test("a stopped company is still named after another one takes its name", async () => {
+  const page = render(<SourcesPage />);
   press(row("Army"), words.SetListHide);
-  server.answer = async () => {
-    server.rows["finance:listCompanies"] = [twin, company("OnlyArmy", [], false)];
-    return { updatedCompanies: ["OnlyArmy"], deactivatedCompanies: ["OnlyArmy"] };
-  };
+  server.answer = async () => ({ updatedCompanies: ["OnlyArmy"], deactivatedCompanies: ["OnlyArmy"] });
   press(dialog(), words.SetListHide);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  server.rows["finance:listCompanies"] = [{ ...company("OnlyArmy", []), _id: "another" }, company("Renamed", [], false)];
+  page.rerender(<SourcesPage />);
   expect(plain(document.body.textContent)).toContain(said(words.KindStopped, "OnlyArmy"));
-  expect(screen.queryByRole("button", { name: /OnlyArmy/ })).toBeNull();
-  expect(screen.getByRole("link", { name: words.KindToCompanies }).getAttribute("href")).toBe("/org-a/settings/finance");
 });
 
 test("an empty list offers the ready one, and hiding the last shown kind warns", async () => {

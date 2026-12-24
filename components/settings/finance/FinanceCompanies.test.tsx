@@ -193,21 +193,63 @@ describe("the terms", () => {
     ]);
   });
 
-  test("who it accepts is sent only when it changes, and only kinds that are shown now", async () => {
+  test("a chosen kind that is no longer shown is said, taken out, and only the next press saves", async () => {
     companies(company(complete, "c1", { acceptedStatuses: ["army", "deleted-long-ago"] }));
     render(<FinancePage />);
     openTerms();
     expect(dialog().queryByLabelText("Retired")).toBeNull();
     fireEvent.click(dialog().getByLabelText("Taxi"));
     saveTerms();
+    expect((await dialog().findByRole("alert")).textContent).toBe(words.FinCoKindGone);
+    expect(server.sent).toEqual([]);
+    await dialog().findByRole("button", { name: words.FinCoTermsOk });
+    saveTerms();
     await isClosed();
     expect(server.sent[0][1].acceptedStatuses).toEqual(["army", "taxi"]);
+  });
 
+  test("with none left shown, the next press asks for one", async () => {
+    companies(company(complete, "c1", { acceptedStatuses: ["army", "deleted-long-ago"] }));
+    render(<FinancePage />);
     openTerms();
     fireEvent.click(dialog().getByLabelText("Army"));
+    for (const reason of [words.FinCoKindGone, words.FinCoNeedKind]) {
+      saveTerms();
+      expect(await dialog().findByText(reason)).toBeTruthy();
+      await dialog().findByRole("button", { name: words.FinCoTermsOk });
+    }
+    expect(server.sent).toEqual([]);
+  });
+
+  test("whoever changes another term is not asked about it, and who it accepts is not sent", async () => {
+    companies(company(complete, "c1", { acceptedStatuses: ["army", "deleted-long-ago"] }));
+    render(<FinancePage />);
+    openTerms();
+    write(words.FinCoRate, "5");
     saveTerms();
-    expect((await dialog().findByRole("alert")).textContent).toBe(words.FinCoNeedKind);
-    expect(server.sent).toHaveLength(1);
+    await isClosed();
+    expect(server.sent).toEqual([["finance:updateCompany", { ...inUpdate, ...complete, profitRate: 5 }]]);
+  });
+
+  test("a kind hidden while a new company is written is said before anything is sent", async () => {
+    const page = render(<FinancePage />);
+    press(screen, words.FinCoAdd);
+    write(words.FinCoName, "North");
+    write(words.FinCoRate, "4.5");
+    write(words.FinCoTerm, "84");
+    write(words.FinCoGrace, "0");
+    fireEvent.click(dialog().getByLabelText(words.FinCoWhoSome));
+    fireEvent.click(dialog().getByLabelText("Army"));
+    fireEvent.click(dialog().getByLabelText("Taxi"));
+    server.rows["orgCustomerStatuses:list"] = [kind("army", "Army", false), kind("taxi", "Taxi")];
+    page.rerender(<FinancePage />);
+    press(dialog(), words.FinCoAdd);
+    expect((await dialog().findByRole("alert")).textContent).toBe(words.FinCoKindGone);
+    expect(server.sent).toEqual([]);
+    await dialog().findByRole("button", { name: words.FinCoAdd });
+    press(dialog(), words.FinCoAdd);
+    await isClosed();
+    expect(server.sent.map(([name, sent]) => [name, sent.acceptedStatuses])).toEqual([["finance:createCompany", ["taxi"]]]);
   });
 });
 
@@ -253,6 +295,19 @@ describe("the fee, stopping and bringing back", () => {
     press(dialog(), words.FinCoBringBack);
     await isClosed();
     expect(server.sent).toEqual([["finance:updateCompany", { ...inUpdate, ...required, acceptedStatuses: ["taxi"] }]]);
+  });
+
+  test("a stopped company accepting a kind no longer shown comes back only on the next press, with the kinds shown", async () => {
+    companies(company(required, "c1", { isActive: false, acceptedStatuses: ["army", "deleted-long-ago"] }));
+    render(<FinancePage />);
+    press(row("Bandar"), words.FinCoBringBack);
+    press(dialog(), words.FinCoBringBack);
+    expect((await dialog().findByRole("alert")).textContent).toBe(words.FinCoKindGone);
+    expect(server.sent).toEqual([]);
+    await dialog().findByRole("button", { name: words.FinCoBringBack });
+    press(dialog(), words.FinCoBringBack);
+    await isClosed();
+    expect(server.sent).toEqual([["finance:updateCompany", { ...inUpdate, ...required, acceptedStatuses: ["army"] }]]);
   });
 });
 

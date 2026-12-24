@@ -25,8 +25,9 @@ type Shared = Readonly<{
 function useTermsCheck({ companies, kinds, currency }: Pick<Shared, "companies" | "kinds" | "currency">) {
   const { t } = useLanguage();
   const [problems, setProblems] = useState<Problems>({});
-  function check(form: TermsForm, company?: Company) {
+  function check(form: TermsForm, setForm: (form: TermsForm) => void, company?: Company) {
     const read = readTerms({ form, company, kinds, currency });
+    if (read.kindsLeft) setForm({ ...form, kinds: read.kindsLeft });
     const name = form.name.trim();
     // A name left alone stays allowed, even beside an old twin.
     const isTaken =
@@ -51,7 +52,7 @@ export function AddCompanyDialog({ orgId, companies, kinds, currency: live, onCl
   const { check, problemWith } = useTermsCheck({ companies, kinds, currency });
   async function save(): Promise<SaveAnswer> {
     if (refusesCurrency()) return false;
-    const { terms } = check(form);
+    const { terms } = check(form, setForm);
     if (!terms) return false;
     await send.add(terms);
     return interpolate(t("SetListAdded"), { name: inText(terms.name) });
@@ -72,7 +73,7 @@ export function TermsDialog({ company, orgId, companies, kinds, currency: live, 
   const { check, problemWith, forget } = useTermsCheck({ companies, kinds, currency });
   async function save(): Promise<SaveAnswer> {
     if (refusesCurrency()) return false;
-    const { terms, changed } = check(form, opened);
+    const { terms, changed } = check(form, setForm, opened);
     if (!terms) return false;
     if (!changed) return null;
     await send.change(opened, terms);

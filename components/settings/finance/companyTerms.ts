@@ -139,13 +139,15 @@ const sameKinds = (one: readonly KindId[], other: readonly KindId[]) =>
 
 export type WhoAnswer = Pick<TermsForm, "who" | "kinds">;
 
-/** Who a company accepts, as answered. */
-export function readWho({ who, kinds }: WhoAnswer, shown: Kinds): { accepted: KindId[] } | { problem: string } {
+/** Who a company accepts, as answered. `left` is the choice without the kinds that are no longer shown. */
+export function readWho({ who, kinds }: WhoAnswer, shown: Kinds): { accepted: KindId[] } | { problem: string; left?: KindId[] } {
   if (who === "") return { problem: "FinCoNeedWho" };
   if (who === "everyone") return { accepted: [] };
   if (!shown) return { problem: kindsUnknown(shown) };
   // Only the ones that still exist and are shown: the server drops the others, and may stop the company.
   const accepted = kinds.filter((id) => shown.some((kind) => kind.id === id));
+  // Never dropped in silence: the owner looks at what is left, and the next press saves it.
+  if (accepted.length < kinds.length) return { problem: "FinCoKindGone", left: accepted };
   return accepted.length ? { accepted } : { problem: "FinCoNeedKind" };
 }
 
@@ -156,7 +158,7 @@ export function readTerms({ form, company, kinds, currency }: Readonly<{
   company?: Company;
   kinds: Kinds;
   currency: string;
-}>): { problems: Problems; terms?: Terms; changed: boolean } {
+}>): { problems: Problems; kindsLeft?: KindId[]; terms?: Terms; changed: boolean } {
   const opened = formOf(company);
   const problems: Problems = {};
   const numbers: Partial<Record<NumberTerm, number>> = {};
@@ -179,7 +181,7 @@ export function readTerms({ form, company, kinds, currency }: Readonly<{
   if (who && "problem" in who) problems.who = who.problem;
 
   if (Object.keys(problems).length || profitRate === undefined || maxTermMonths === undefined || gracePeriodMonths === undefined)
-    return { problems, changed: true };
+    return { problems, kindsLeft: who && "left" in who ? who.left : undefined, changed: true };
   const terms: Terms = {
     // The same trimming in the comparison and in what is sent; an untouched name goes back as stored.
     name: company && typedName === company.name.trim() ? company.name : typedName,
@@ -198,9 +200,9 @@ export function readTerms({ form, company, kinds, currency }: Readonly<{
 }
 
 /**
- * Whether `quotes.saveQuote` would take a quote with this company. It refuses one without a fee, and one
+ * Whether this company is set up for a quote. `quotes.saveQuote` refuses one without a fee, and one
  * without a kind of work that is shown now and that the company accepts. "stopsLater" is another gap:
- * the quote is saved, and the deal misses an answer later.
+ * the quote is saved, and the deal misses an answer later. The amounts of a quote are not judged here.
  */
 export type Readiness = "stopped" | "noFee" | "unknown" | "noKind" | "noMatch" | "stopsLater" | "ready";
 export function readinessOf(company: Company, kinds: Kinds): Readiness {
@@ -215,7 +217,9 @@ export function readinessOf(company: Company, kinds: Kinds): Readiness {
 
 /** The car of the worked example, in the dealership's currency. */
 export const EXAMPLE = { vehiclePrice: 15000, downPayment: 1500, termMonths: 84 } as const;
-export type ExampleRow = { financed: number; instalment: number } | { missing: Exclude<Readiness, "stopsLater" | "ready"> | "term" | "grace" };
+export type ExampleRow =
+  | { financed: number; instalment: number }
+  | { missing: Exclude<Readiness, "stopsLater" | "ready"> | "term" | "grace" | "noFigure" };
 
 /** What this company's quote would say for the example car, worked out as `quotes.saveQuote` does. */
 export function exampleFor(company: Company, kinds: Kinds): ExampleRow {
@@ -224,7 +228,7 @@ export function exampleFor(company: Company, kinds: Kinds): ExampleRow {
   if (EXAMPLE.termMonths > company.maxTermMonths) return { missing: "term" };
   if (!isRequestedFinancingTermValid({ ...EXAMPLE, gracePeriodMonths: company.gracePeriodMonths, maxTermMonths: company.maxTermMonths }))
     return { missing: "grace" };
-  const { financedAmount, monthlyInstallment } = calculateUnifiedMurabaha({
+  const { financedAmount, totalContractValue, monthlyInstallment } = calculateUnifiedMurabaha({
     ...EXAMPLE,
     commission: company.commission ?? 0,
     // Never the 0: without a fee it returned above.
@@ -234,6 +238,8 @@ export function exampleFor(company: Company, kinds: Kinds): ExampleRow {
     gracePeriodMonths: company.gracePeriodMonths,
     includesCommissionInDebt: company.includesCommissionInDebt ?? false,
   });
+  // The server refuses such a quote too (`assertFinancedMurabahaResultValid`).
+  if (![financedAmount, totalContractValue, monthlyInstallment].every(Number.isFinite)) return { missing: "noFigure" };
   return { financed: financedAmount, instalment: monthlyInstallment };
 }
 

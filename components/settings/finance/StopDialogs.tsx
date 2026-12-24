@@ -69,6 +69,7 @@ export function BringBackDialog({ company, orgId, kinds, onClose }: Shared) {
     const who = readWho(form, kinds);
     if ("problem" in who) {
       setProblem(t(who.problem));
+      if (who.left) setForm({ ...form, kinds: who.left });
       return false;
     }
     setProblem(undefined);

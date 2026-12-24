@@ -23,6 +23,7 @@ export function ExampleTable({ companies, kinds, currency }: Readonly<{ companie
   function whyNot({ missing }: Extract<ExampleRow, { missing: string }>, company: Company) {
     if (missing === "term") return interpolate(t("FinCoLongestTerm"), { months: months(company.maxTermMonths) });
     if (missing === "grace") return t("FinCoGraceTooLong");
+    if (missing === "noFigure") return t("FinCoNoFigure");
     return t(missing === "unknown" && !kinds ? kindsUnknown(kinds) : `FinCoStatus_${missing}`);
   }
   return (

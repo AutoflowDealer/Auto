@@ -76,7 +76,7 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoAddNote: ["Write what the company told you. What you do not know yet can stay empty.", "اكتب اللي حكتلك ياه الشركة. واللي لسا ما بتعرفه خلّيه فاضي."],
   FinCoTerms: ["Change the terms", "غيّر الشروط"],
   FinCoTermsTitle: ["The company's terms", "شروط الشركة"],
-  FinCoTermsNote: ["The new terms are for new quotes. Quotes already saved keep theirs.", "الشروط الجديدة لعروض السعر الجديدة. المحفوظة بتضل على شروطها."],
+  FinCoTermsNote: ["The new terms are for new quotes. The amounts in saved quotes do not change.", "الشروط الجديدة لعروض السعر الجديدة. المبالغ بالعروض المحفوظة ما بتتغيّر."],
   FinCoTermsOk: ["Save the terms", "احفظ الشروط"],
   FinCoSaved: ["The terms of {name} were saved.", "حفظنا شروط {name}."],
   FinCoName: ["Name of the company", "اسم الشركة"],
@@ -124,6 +124,10 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoNeedAnswer: ["Choose an answer.", "اختار جواب."],
   FinCoNeedWho: ["Say who the company accepts.", "احكي مين بتقبل الشركة."],
   FinCoNeedKind: ["Choose at least one kind of work.", "اختار نوع شغل واحد عالأقل."],
+  FinCoKindGone: [
+    "A kind of work chosen here is no longer shown. Look at the choice and save again.",
+    "في نوع شغل كان مختار هون وما عاد مبيّن. شوف الاختيار واحفظ كمان مرة.",
+  ],
 
   // Changed by somebody else meanwhile
   FinCoChangedElsewhere: ["Somebody changed this company after you opened it.", "حدا غيّر هالشركة بعد ما فتحتها."],
@@ -176,6 +180,7 @@ const financeCompaniesMessages = defineBilingualMessages({
   FinCoColFinances: ["Finances", "بتموّل"],
   FinCoColInstalment: ["Instalment a month", "القسط بالشهر"],
   FinCoLongestTerm: ["Its longest term is {months}", "أطول مدة عندها {months}"],
+  FinCoNoFigure: ["No figure: a quote with these terms is refused", "ما في رقم: عرض السعر على هالشروط بنرفض"],
 
   // The papers
   FinCoPapers: ["Papers the customer brings", "الأوراق اللي بجيبها العميل"],
@@ -238,7 +243,6 @@ const financeCompaniesMessages = defineBilingualMessages({
     "كل أنواع الشغل مخبّاية، فما بينحفظ عرض سعر على شركة من شركاتك. رجّع واحد عالأقل.",
   ],
   KindStopped: ["{name} stopped: nobody was left for it to accept.", "وقفت {name}: ما ضل عندها حدا تقبله."],
-  KindDecide: ["Decide who {name} accepts", "قرّر مين بتقبل {name}"],
   KindLost: ["They no longer accept it: {names}.", "ما عادوا يقبلوه: {names}."],
   KindToCompanies: ["Go to the finance companies", "روح على شركات التمويل"],
 });

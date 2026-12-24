@@ -12,8 +12,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { translateCustomerStatusLabel } from "@/lib/i18n/defaultLabels";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { companiesLosing, type Company, type KindId, type Kinds } from "./companyTerms";
-import { BringBackDialog } from "./StopDialogs";
+import { companiesLosing, type KindId } from "./companyTerms";
 
 /** The companies a change took a kind of work from, by the names the server answered with. */
 type Lost = { updatedCompanies: string[]; deactivatedCompanies: string[] };
@@ -62,7 +61,7 @@ export function KindsOfWork({ orgId }: Readonly<{ orgId: Id<"organizations"> }>)
 
   return (
     <section aria-labelledby={SECTION_ID} className="space-y-4">
-      <LostNotice orgId={orgId} lost={lost} companies={companies} kinds={rows && shown} />
+      <LostNotice orgId={orgId} lost={lost} />
       <NamesPage
         sectionId={SECTION_ID}
         rows={rows}
@@ -105,61 +104,31 @@ export function KindsOfWork({ orgId }: Readonly<{ orgId: Id<"organizations"> }>)
   );
 }
 
-/** What the last changes did to the companies, with a way to put it right. A company in use again leaves it. */
-function LostNotice({ orgId, lost, companies, kinds }: Readonly<{
-  orgId: Id<"organizations">;
-  lost: Lost;
-  companies: readonly Company[] | undefined;
-  kinds: Kinds;
-}>) {
+/**
+ * What the last changes did to the companies, with the way to their page. The server answers with names
+ * only, and a name can pass to another company, so no company is looked up or changed from here.
+ */
+function LostNotice({ orgId, lost }: Readonly<{ orgId: Id<"organizations">; lost: Lost }>) {
   const { t, locale } = useLanguage();
-  const [asking, setAsking] = useState<Company | null>(null);
-  // The server answers with names only, and two companies can share one.
-  const withName = (name: string) => companies?.filter((company) => company.name === name) ?? [];
-  const isBackInUse = (named: Company[]) => named.length > 0 && named.every((company) => company.isActive);
-  const stopped = lost.deactivatedCompanies.filter((name) => !isBackInUse(withName(name)));
   const others = lost.updatedCompanies.filter((name) => !lost.deactivatedCompanies.includes(name));
-  const toCompanies = `/${orgId}/settings/finance`;
   return (
     <div role="status">
-      {(stopped.length > 0 || others.length > 0) && (
-        <div className={cn(panel, "space-y-4 px-[18px] py-5")}>
-          {stopped.map((name) => {
-            const [company, twin] = withName(name);
-            return (
-              <div key={name} className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
-                <p className="min-w-0 flex-[1_1_16rem] font-bold text-(--show-amber-text) [overflow-wrap:anywhere]">
-                  {interpolate(t("KindStopped"), { name: inText(name) })}
-                </p>
-                {company && !twin ? (
-                  <button type="button" onClick={() => setAsking(company)} className={outlineButton}>
-                    {interpolate(t("KindDecide"), { name: inText(name) })}
-                  </button>
-                ) : (
-                  <Link href={toCompanies} className={outlineButton}>
-                    {t("KindToCompanies")}
-                  </Link>
-                )}
-              </div>
-            );
-          })}
-          {others.length > 0 && (
-            <p>
-              {interpolate(t("KindLost"), { names: new Intl.ListFormat(locale, { type: "conjunction" }).format(others.map(inText)) })}{" "}
-              <Link href={toCompanies} className="font-bold underline underline-offset-4">
-                {t("KindToCompanies")}
-              </Link>
-            </p>
-          )}
+      {lost.updatedCompanies.length > 0 && (
+        <div className={cn(panel, "flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-[18px] py-5")}>
+          <div className="min-w-0 flex-[1_1_16rem] space-y-2 [overflow-wrap:anywhere]">
+            {lost.deactivatedCompanies.map((name) => (
+              <p key={name} className="font-bold text-(--show-amber-text)">
+                {interpolate(t("KindStopped"), { name: inText(name) })}
+              </p>
+            ))}
+            {others.length > 0 && (
+              <p>{interpolate(t("KindLost"), { names: new Intl.ListFormat(locale, { type: "conjunction" }).format(others.map(inText)) })}</p>
+            )}
+          </div>
+          <Link href={`/${orgId}/settings/finance`} className={outlineButton}>
+            {t("KindToCompanies")}
+          </Link>
         </div>
-      )}
-      {asking && (
-        <BringBackDialog
-          company={companies?.find((company) => company._id === asking._id) ?? asking}
-          orgId={orgId}
-          kinds={kinds}
-          onClose={() => setAsking(null)}
-        />
       )}
     </div>
   );

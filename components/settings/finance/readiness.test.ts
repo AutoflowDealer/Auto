@@ -56,6 +56,13 @@ test.each([
   expect(exampleFor(company(terms), shown("army"))).toEqual({ missing });
 });
 
+test.each([
+  ["a stored profit rate", { profitRate: 1e308 }],
+  ["a stored insurance rate", { insuranceRate: 1e308 }],
+])("%s too large to work out gives no figure, as the quote is refused", (_, terms) => {
+  expect(exampleFor(company(terms), shown("army"))).toEqual({ missing: "noFigure" });
+});
+
 test("a missing share or answer leaves the figure: the quote is saved, the deal stops later", () => {
   const one = company({ defaultLtvPercent: undefined });
   expect(readinessOf(one, shown("army"))).toBe("stopsLater");
