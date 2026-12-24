@@ -50,7 +50,6 @@ export const dealStageMessages = defineBilingualMessages({
     "لا يوجد ما ينتظر إكماله في هذه الخطوة.",
   ],
 
-
   /**
    * Waiting on THEM, and it says so. Deliberately not "payment is outstanding",
    * which reads like a dealership failure for a payment the dealership cannot

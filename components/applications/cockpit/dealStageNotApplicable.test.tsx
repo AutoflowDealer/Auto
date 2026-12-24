@@ -106,9 +106,6 @@ describe("the step view says it is not needed, and why", () => {
       "StageViewNotApplicableNote",
       "StageNotApplicableReasonDisbursement",
       "StageNotApplicableReasonDeliveryActions",
-      "DealStagesFinished",
-      "DealStagesCompleteCount",
-      "DealStagesNotNeededCount",
     ]) {
       expect(en[key], `en ${key}`).toBeTruthy();
       expect(ar[key], `ar ${key}`).toBeTruthy();

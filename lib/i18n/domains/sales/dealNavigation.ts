@@ -24,10 +24,6 @@ export const dealNavigationMessages = defineBilingualMessages({
   RecordedNextPrefix: ["Next:", "التالي:"],
   RecordedAllDone: ["Nothing left to do on this deal.", "لا يوجد ما تبقى للقيام به في هذه الصفقة."],
   DismissRecorded: ["Dismiss", "إغلاق"],
-  /** Every stage is finished but at least one was not needed: no "complete" claim. */
-  DealStagesFinished: ["All stages finished", "انتهت جميع المراحل"],
-  DealStagesCompleteCount: ["complete", "مكتملة"],
-  DealStagesNotNeededCount: ["not needed", "غير مطلوبة"],
   FinancialSummaryHeading: ["Financial summary", "الملخص المالي"],
   FactCustomer: ["Customer", "العميل"],
   FactFinancier: ["Finance company", "شركة التمويل"],

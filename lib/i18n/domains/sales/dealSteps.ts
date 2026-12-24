@@ -26,7 +26,6 @@ export const dealStepMessages = defineBilingualMessages({
   ChecklistSaleClosed: ["Sale closed", "إغلاق البيع"],
   ChecklistPaymentConfirmed: ["Finance company payment confirmed", "تأكيد صرف شركة التمويل"],
 
-  BackToCurrentStep: ["Back to current step", "العودة إلى الخطوة الحالية"],
   StageViewPastNote: [
     "You are looking at a step that is already done. This is a read-only view of what was recorded.",
     "أنت تعرض خطوة منتهية. هذا عرض للقراءة فقط لما تم تسجيله.",
