@@ -301,6 +301,66 @@ describe("keyboard focus after a rated reply leaves the list", () => {
     });
   });
 
+  describe("when the list grows as the reply leaves", () => {
+    const [newest, sixth, seventh] = ["r0", "r6", "r7"].map((_id) => reply({ _id, replyText: `Text of ${_id}` }));
+
+    test("the last one goes on to the first older reply just loaded", () => {
+      const { listBecomes } = rateAndFocus([4], 4);
+      listBecomes(newest, first, second, third, fourth, sixth, seventh);
+      expect(document.activeElement).toBe(cardWith("Text of r6"));
+    });
+
+    test("it goes to the first reply when no earlier one is left", () => {
+      const { listBecomes } = rateAndFocus([4], 4);
+      listBecomes(sixth, seventh);
+      expect(document.activeElement).toBe(cardWith("Text of r6"));
+    });
+
+    test("a new reply on top does not take the place of the next one", () => {
+      const { listBecomes } = rateAndFocus([0], 0);
+      listBecomes(newest, second, third, fourth, fifth);
+      expect(document.activeElement).toBe(cardWith("Text of r2"));
+    });
+  });
+
+  describe("when Load More is pressed", () => {
+    /** Presses the button with the focus on it, then lets the server answer as Convex does. */
+    function pressLoadMore() {
+      stubs.pages.set("unrated", { results: [first, second], status: "CanLoadMore" });
+      const { rerender } = show();
+      const more = button("Load More");
+      more.focus();
+      fireEvent.click(more);
+      const answer = (page: Page) => {
+        stubs.pages.set("unrated", page);
+        rerender(<LeadShadowReplies orgId={ORG_ID} />);
+      };
+      answer({ results: [first, second], status: "LoadingMore" });
+      return { more, answer };
+    }
+
+    test("the focus stays on the button while there is more, then goes to the first new reply", () => {
+      const { more, answer } = pressLoadMore();
+      answer({ results: [first, second, third], status: "CanLoadMore" });
+      expect(document.activeElement).toBe(more);
+      answer(done(first, second, third, fourth, fifth));
+      expect(document.activeElement).toBe(cardWith("Text of r4"));
+    });
+
+    test("the focus goes to the last reply when the last page was empty", () => {
+      const { answer } = pressLoadMore();
+      answer(done(first, second));
+      expect(document.activeElement).toBe(cardWith("Text of r2"));
+    });
+
+    test("the focus stays away after a click on empty space", () => {
+      const { more, answer } = pressLoadMore();
+      more.blur();
+      answer(done(first, second, third));
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
   test("stays away after a click on empty space, so the page does not jump", () => {
     const { focused, listBecomes } = rateAndFocus([0], 0);
     focused.blur();

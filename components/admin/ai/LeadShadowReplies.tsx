@@ -16,6 +16,8 @@ import { toast } from "@/components/ui/sonner";
 import { getCodedErrorMessage } from "@/lib/errors";
 
 const PAGE_SIZE = 20;
+/** Load More's place in the focus order: after every reply. */
+const LOAD_MORE = "load-more";
 const FILTERS = ["unrated", "all", ...VERDICT_ORDER] as const;
 type Filter = (typeof FILTERS)[number];
 type OrgProps = Readonly<{ orgId: Id<"organizations"> }>;
@@ -73,23 +75,32 @@ function ReplyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
   const saveVerdict = useMutation(api.aiAdmin.rateLeadAgentShadowReply);
   const regionRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const focusedId = useRef<ShadowReply["_id"] | null>(null);
-  const previousIds = useRef<ShadowReply["_id"][]>([]);
+  const focusedId = useRef<string | null>(null);
+  const previousIds = useRef<string[]>([]);
 
-  // When a reply leaves the list, a button that held the focus leaves with it. Move the focus to
-  // the next reply that is still listed, else to the last one, else to the region.
+  // A reply that leaves the list, or Load More after the last page, takes the focus with it. Move
+  // the focus to the next reply that is still listed, else to the one now after the nearest earlier
+  // reply (at most the last), else to the region.
   useEffect(() => {
     const before = previousIds.current;
-    const ids = results.map((reply) => reply._id);
-    previousIds.current = ids;
+    const ids: string[] = results.map((reply) => reply._id);
+    const shown = status === "Exhausted" ? ids : [...ids, LOAD_MORE];
+    previousIds.current = shown;
     const gone = focusedId.current;
-    if (!gone || ids.includes(gone)) return;
+    if (!gone || shown.includes(gone)) return;
     focusedId.current = null;
     if (document.activeElement !== document.body) return;
-    const next = before.slice(before.indexOf(gone) + 1).find((id) => ids.includes(id));
-    const card = listRef.current?.children[next ? ids.indexOf(next) : ids.length - 1];
+    const at = before.indexOf(gone);
+    const next = before.slice(at + 1).find((id) => ids.includes(id));
+    const afterEarlier = Math.max(-1, ...before.slice(0, at).map((id) => ids.indexOf(id))) + 1;
+    const card = listRef.current?.children[next ? ids.indexOf(next) : Math.min(afterEarlier, ids.length - 1)];
     (card instanceof HTMLElement ? card : regionRef.current)?.focus();
-  }, [results]);
+  }, [results, status]);
+
+  function forgetFocus() {
+    // Focus given up on purpose. Switching windows blurs too, but keeps the active element.
+    if (document.activeElement === document.body) focusedId.current = null;
+  }
 
   async function rate(id: ShadowReply["_id"], verdict: ShadowVerdict) {
     try {
@@ -113,10 +124,7 @@ function ReplyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
               tabIndex={-1}
               className={`rounded-xl border border-border bg-card shadow-sm ${FOCUS_RING}`}
               onFocus={() => { focusedId.current = reply._id; }}
-              onBlur={() => {
-                // Focus given up on purpose. Switching windows blurs too, but keeps the active element.
-                if (document.activeElement === document.body) focusedId.current = null;
-              }}
+              onBlur={forgetFocus}
             >
               <LeadShadowReplyCard reply={reply} onRate={(verdict) => rate(reply._id, verdict)} />
             </li>
@@ -133,7 +141,13 @@ function ReplyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
         </div>
       )}
       {status !== "Exhausted" && (
-        <Button variant="outline" aria-busy={status === "LoadingMore"} onClick={() => loadMore(PAGE_SIZE)}>
+        <Button
+          variant="outline"
+          aria-busy={status === "LoadingMore"}
+          onFocus={() => { focusedId.current = LOAD_MORE; }}
+          onBlur={forgetFocus}
+          onClick={() => loadMore(PAGE_SIZE)}
+        >
           {t(status === "LoadingMore" ? "Loading" : "LoadMore")}
         </Button>
       )}
