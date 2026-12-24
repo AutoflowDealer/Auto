@@ -46,6 +46,10 @@ This is a guard on mistakes, not a boundary.
 - A heredoc body is not read, so a push fed to a shell through a heredoc needs no record.
 - A branch that does not have `--quick` yet must merge `main` before a session on the new hook can push it.
 
+## The hook reads the transcript in parts (SCRUM-1239)
+
+The hook used to read the whole session transcript into one string. Above about 512 MB, Node cannot hold that string. The read failed, and the hook refused commits, pushes and pull requests although the skills had run. The hook now reads the transcript in parts (`transcriptLines.mjs`, also used by `skillRecord.mjs`), and only when a step needs a skill. A transcript that cannot be read to its end proves no skill, so the step is still refused. Errors from other code are not caught.
+
 ## How to undo it
 
 Remove the `pushPreflightProblem` call and its imports from `scripts/skillEnforcement/skillGate.mjs`, and delete `pushPreflight.mjs` and its test. `--quick` and the record can stay, because nothing else reads the record.
