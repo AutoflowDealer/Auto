@@ -1,0 +1,37 @@
+{
+  "id": "excess-commission-recalculation-subtracts-the-frozen-excess",
+  "fingerprint": "277313ce64bf05ca5de8a9fb18f6769624fbdb266d3bc369b409664bcf03968d",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1229-consigned-excess",
+    "firstSeen": "2026-12-23"
+  },
+  "steps": [
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "sales.recalculateCommission",
+      "input": {
+        "commissionPercent": 10,
+        "frozenNetRevenueMinor": 3740000,
+        "approvalExcessMinor": 240000
+      }
+    }
+  ],
+  "expected": [
+    { "observable": "result.commissionAmount", "value": 350 }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1229#c27606",
+      "digest": "7671193b2d67f99d1e0b989d9e941d8694a91d75d22ae6f87693d50d8fa3cd37"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum1229ConsignedExcess.test.ts",
+    "testName": "recalculation subtracts the frozen excess"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg"
+}

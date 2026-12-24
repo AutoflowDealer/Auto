@@ -16,7 +16,8 @@ concurrency:
   # per-PR group, where a newer swarm replaces an older one before it starts a
   # backend (SCRUM-892: formerly: recreates the shared named cloud preview);
   # every other run is alone in a group of its own.
-  # A swarm for a superseded head is refused by the live-head checks below.
+  # A swarm for an already superseded head stops after the start job (SCRUM-1151);
+  # a head that moves later is refused by the live-head checks below.
   group: >-
     browser-attack-swarm-${{
       github.event.workflow_run.event == 'pull_request' &&
@@ -85,6 +86,8 @@ jobs:
       actions: read
       pull-requests: read
       checks: write
+    outputs:
+      superseded: ${{ steps.superseded.outputs.superseded }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -93,7 +96,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.21.1"
+      - name: Skip a head that no pull request into main still has
+        id: superseded
+        run: node scripts/intelligence/swarmHeadSuperseded.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Reopen the single PR-head gate for this attempt
+        if: steps.superseded.outputs.superseded != 'true'
         run: node scripts/intelligence/trustedPrE2eGateCli.mjs begin
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -104,6 +113,7 @@ jobs:
     # earlier run on this head is already revoked when the armed check below runs.
     needs: e2e-gate-begin
     if: >-
+      needs.e2e-gate-begin.outputs.superseded != 'true' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -2713,8 +2723,10 @@ jobs:
   e2e-gate-finish:
     name: authenticated-pr-e2e-publish
     needs: [e2e-gate-begin, prepare, candidate-build, trusted-e2e]
+    # always(): an unset output (start failed or cancelled) still publishes.
     if: >-
       always() &&
+      needs.e2e-gate-begin.outputs.superseded != 'true' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest

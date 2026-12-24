@@ -52,7 +52,7 @@ const git = (root, args) => execFileSync(resolveTrustedGitExecutable(), args, { 
  * token throws, and `decide` turns any throw into the full suite.
  * @type {GhFn}
  */
-export async function ghJson([requestPath]) {
+export async function ghJson([requestPath], timeoutMs = 30_000) {
   const token = process.env.GH_TOKEN;
   if (!token) throw new Error("GH_TOKEN is not set");
   const response = await fetch(`https://api.github.com/${requestPath}`, {
@@ -61,7 +61,7 @@ export async function ghJson([requestPath]) {
       Authorization: `Bearer ${token}`,
       "X-GitHub-Api-Version": "2022-11-28",
     },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`GitHub GET ${requestPath.split("?")[0]} answered ${response.status}`);
   return response.json();

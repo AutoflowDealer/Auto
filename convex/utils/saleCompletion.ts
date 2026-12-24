@@ -59,6 +59,7 @@ import {
   type FinancedSalePlanPayload,
 } from "../accounting/postingRules";
 import { isServerDerivedPlanVersion } from "./financedSalePostingPlan";
+import { freezeFinancedNetRevenue } from "./approvalExcessPlan";
 import {
   assertConcessionBuiltOnCurrentPlan,
   effectiveSupplierEntitlementMinor,
@@ -1799,7 +1800,7 @@ async function beginSaleCompletionSideEffects(
   if (
     prepared.consignedFinancedNetMinor !== undefined &&
     frozenNetRevenueMinor !== undefined &&
-    prepared.consignedFinancedNetMinor !== frozenNetRevenueMinor
+    prepared.consignedFinancedNetMinor !== frozenNetRevenueMinor - (args.financedSalePlan?.approvalExcessMinor ?? 0)
   ) {
     throw new ConvexError(SUPPLIER_CONCESSION_REFUSALS.BASIS_STALE);
   }
@@ -1872,18 +1873,11 @@ async function beginSaleCompletionSideEffects(
     idempotencyKey: args.idempotencyKey,
   });
   if (frozenNetRevenueMinor !== undefined) {
-    if (!Number.isSafeInteger(frozenNetRevenueMinor)) {
-      throw new ConvexError(
-        "This financed sale's net revenue is not a representable amount, so it cannot be recorded. Re-derive the deal's settlement before completing it."
-      );
-    }
-    await ctx.db.patch(saleId, {
-      financedNetRevenue: {
-        minor: frozenNetRevenueMinor,
-        currency: prepared.currency,
-        // K, frozen beside the net so the readers bound the entitlement by what completion did.
-        considerationMinor: serverConsiderationMinor,
-      },
+    await freezeFinancedNetRevenue(ctx, saleId, {
+      minor: frozenNetRevenueMinor,
+      currency: prepared.currency,
+      considerationMinor: serverConsiderationMinor,
+      plan: args.financedSalePlan,
     });
   }
 

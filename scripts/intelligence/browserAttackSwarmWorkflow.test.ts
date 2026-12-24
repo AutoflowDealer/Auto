@@ -110,7 +110,7 @@ function evaluateGroup(template: string, context: Record<string, GroupValue>): s
   return expand.replace(/\$\{\{([\s\S]*?)\}\}/g, (_match, source: string) => {
     const tokens: string[] = [];
     const lexer =
-      /\s*('(?:[^']|'')*'|\|\||&&|==|!=|[(),]|[A-Za-z_][\w.]*(?:\[\d+\](?:\.\w+)*)*|\d+)/y;
+      /\s*('(?:[^']|'')*'|\|\||&&|==|!=|[(),]|[A-Za-z_][\w.-]*(?:\[\d+\](?:\.\w+)*)*|\d+)/y;
     for (let position = 0; position < source.length; position = lexer.lastIndex) {
       lexer.lastIndex = position;
       const match = lexer.exec(source);
