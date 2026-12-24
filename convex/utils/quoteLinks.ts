@@ -8,7 +8,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { assertNoPendingDepositRequest } from "./depositRequestGuards";
 import { AppErrorCode, throwAppError } from "./errors";
-import { isDeadApplication, isLiveSale } from "./quoteStep";
+import { isDeadApplication, isLiveSale, liveDealOf } from "./quoteStep";
 import { hasReadHeadroom } from "./transactionReadHeadroom";
 
 /**
@@ -67,7 +67,7 @@ export async function assertQuoteCanClose(ctx: QueryCtx, quote: Doc<"quotes">) {
     console.error("quoteLinks.assertQuoteCanClose: read budget ended", quote._id);
     throw new ConvexError("An unexpected error occurred. Please try again later.");
   }
-  if (links.sales.some(isLiveSale) || links.applications.some((application) => !isDeadApplication(application))) {
+  if (liveDealOf(links)) {
     // The same text is in lib/i18n/domains/cashBalanceApprovalErrors.ts as ServerError_<code> (EN + AR).
     throwAppError(
       AppErrorCode.QUOTE_HAS_LIVE_DEAL,

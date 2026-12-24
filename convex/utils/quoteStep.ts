@@ -86,13 +86,19 @@ function openStep(quote: Quote, links: Links): QuoteState {
   return open(applications.length > 0 || cashDealRefused ? "DIRECT_SALE" : "MAKE_DEAL", "US");
 }
 
+/** The live sale or application made from the quote. The board and the refusal to close a quote both use it. */
+export function liveDealOf({ applications, sales }: Pick<Links, "applications" | "sales">) {
+  const sale = sales.find(isLiveSale);
+  if (sale) return { saleId: sale._id };
+  const live = applications.find((app) => !isDeadApplication(app));
+  return live && { applicationId: live._id };
+}
+
 export function quoteState(quote: Quote, links: Links): QuoteState {
   const { applications, sales } = links;
   if (quote.supersededAt !== undefined) return { state: "ENDED", outcome: "REPLACED" };
-  const sale = sales.find(isLiveSale);
-  if (sale) return { state: "ENDED", outcome: "DEAL", saleId: sale._id };
-  const live = applications.find((app) => !isDeadApplication(app));
-  if (live) return { state: "ENDED", outcome: "DEAL", applicationId: live._id };
+  const deal = liveDealOf(links);
+  if (deal) return { state: "ENDED", outcome: "DEAL", ...deal };
   if (quote.status === "EXPIRED") return { state: "ENDED", outcome: "CLOSED" };
   if (applications.length > 0 && !reusableCashQuote(quote, applications)) {
     return { state: "ENDED", outcome: "APPLICATION_ENDED", applicationId: applications[0]._id };

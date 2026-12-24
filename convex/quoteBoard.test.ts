@@ -33,10 +33,15 @@ async function seed() {
         manualCommission: 999, downPayment: 0, termMonths: 0, status: "DRAFT", createdBy: a.userId, createdAt: 5, ...fields,
       })
     );
-  const application = (quoteId: Id<"quotes">, status: Doc<"financeApplications">["status"]) =>
+  const application = (
+    quoteId: Id<"quotes">,
+    status: Doc<"financeApplications">["status"],
+    fields: Partial<Doc<"financeApplications">> = {}
+  ) =>
     t.run((ctx) =>
       ctx.db.insert("financeApplications", {
         orgId: a.orgId, quoteId, customerId, vehicleId, salespersonId: a.userId, status, createdAt: 1, updatedAt: 1,
+        ...fields,
       })
     );
   const depositRequest = (quoteId: Id<"quotes">, fields: Partial<Doc<"depositRequests">> = {}) =>
@@ -440,7 +445,7 @@ describe("closing a quote that a deal was opened on", () => {
     }
   });
 
-  test("is refused while a sale on it is live", async () => {
+  test("scenario a-quote-with-a-live-sale-cannot-be-closed: it is refused while a sale on it is live", async () => {
     const s = await seed();
     for (const status of ["PENDING", "COMPLETED"] as const) {
       const quoteId = await s.quote({ status: "ACCEPTED" });
@@ -478,12 +483,7 @@ describe("closing a quote that a deal was opened on", () => {
     const s = await seed();
     const quoteId = await s.quote({ status: "SHARED" });
     await s.sale(quoteId, { orgId: s.b.orgId });
-    await s.t.run((ctx) =>
-      ctx.db.insert("financeApplications", {
-        orgId: s.b.orgId, quoteId, customerId: s.customerId, vehicleId: s.vehicleId, salespersonId: s.b.userId,
-        status: "APPROVED", createdAt: 1, updatedAt: 1,
-      })
-    );
+    await s.application(quoteId, "APPROVED", { orgId: s.b.orgId, salespersonId: s.b.userId });
     await setStatus(s, quoteId, "EXPIRED");
     expect(await statusOf(s, quoteId)).toBe("EXPIRED");
   });

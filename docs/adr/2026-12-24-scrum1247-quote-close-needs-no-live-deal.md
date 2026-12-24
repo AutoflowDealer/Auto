@@ -6,11 +6,11 @@ Status: accepted for SCRUM-1247. Tests: `convex/quoteBoard.test.ts`, "closing a 
 
 `quotes.updateQuoteStatus` does not set a quote to `EXPIRED` while a sale or a finance application made from it is live.
 
-A quote with the status `EXPIRED` takes no further deposit (`readQuoteDepositIntake` in `convex/utils/depositRequestGuards.ts`). Closing the quote under a running deal would therefore stop the deal's next deposit request. The check runs in the same transaction as the write, so a deal opened at the same moment is either seen by it or makes Convex run the write again.
+A quote with the status `EXPIRED` takes no further deposit (`readQuoteDepositIntake` in `convex/utils/depositRequestGuards.ts`). Closing the quote under a running deal would therefore stop the deal's next deposit request. The check runs in the same transaction as the write, so a deal opened at the same moment is either seen by it or makes Convex run the write again. That is a property of Convex transactions. No test shows it, because `convex-test` runs mutations one at a time.
 
 ## What counts as live
 
-The rule is the one the quotes board already uses to say how a quote ended (`convex/utils/quoteStep.ts`), read by the same function (`linksOf` in `convex/utils/quoteLinks.ts`).
+The quotes board and this check use the same rule (`liveDealOf` in `convex/utils/quoteStep.ts`) and the same read (`linksOf` in `convex/utils/quoteLinks.ts`). `linksOf` reads nothing for a quote that a newer one replaced. `updateQuoteStatus` refuses such a quote earlier, in `assertCurrentQuote`.
 
 | Row made from the quote | Live |
 |---|---|
@@ -22,9 +22,9 @@ When the history is too long to read in one transaction, the change is refused, 
 
 ## What stays the same
 
-- The caller still needs `view:sales`, and the quote must belong to the caller's organization.
-- A pending deposit request still refuses the change, and that refusal comes first.
-- `DRAFT`, `SHARED` and `ACCEPTED` are not affected.
+- The caller still needs `view:sales`, and the quote must belong to the caller's organization. These are the first two lines of `updateQuoteStatus` in `convex/quotes.ts`, and this change does not touch them.
+- A pending deposit request still refuses the change (`convex/depositRequests.test.ts`, "quotes.updateQuoteStatus EXPIRED"). `assertQuoteCanClose` makes that check first.
+- `DRAFT`, `SHARED` and `ACCEPTED` are not affected. `updateQuoteStatus` calls the check only for `EXPIRED`.
 - A quote whose deals are all over can be closed.
 - Quotes that were closed earlier are not changed.
 
