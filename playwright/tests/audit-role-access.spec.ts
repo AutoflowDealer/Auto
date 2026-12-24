@@ -4,6 +4,7 @@ import { newContainedContext } from "../containedContext";
 import { PILOT_ACCOUNTING_SECTION_PANEL_XPATH, PILOT_ACCOUNTING_VIEWS, PILOT_G8_ROLE_TAG, PILOT_HUNT_LOCALES, PILOT_HUNT_VIEWPORTS, withLocalePage } from "../fixtures/pilotHunt";
 import { ensureFinanceCompany, ZERO_FEE_COMPANY, CUSTOMER_STATUS } from "../fixtures/financedDeal";
 import { ADD_LEAD } from "../fixtures/leadsScreen";
+import { saleButton } from "../fixtures/saleWizardEither";
 import { ensureSupplier } from "../fixtures/dealScenarios";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { api } from "../../convex/_generated/api";
@@ -187,11 +188,15 @@ test("pilot Sales opens CASH and configured FINANCED entry panels for each audit
       const { allowed, orgId } = await visit(page, baseURL, "sales");
       for (const mode of ["cash", "installment"] as const) {
         await openHuntPage(page, baseURL, `/${orgId}/sales`);
-        const button = page.locator(`#btn-new-${mode}-sale`);
+        const button = saleButton(page, mode);
         if (allowed) {
           await button.click();
           await requireReadyScreen(page, 20_000, `/${orgId}/sales`);
-          await expect(page.getByRole("button", { name: /Select an available vehicle|اختر.*مركبة|اختيار.*مركبة/ }).first()).toBeVisible();
+          // The first step asks for the car; the new screen may offer a saved sale first.
+          const carChoice = page.getByRole("button", { name: /Select an available vehicle|اختر.*مركبة|اختيار.*مركبة/ })
+            .or(page.getByTestId("car-picker"))
+            .or(page.getByTestId("unfinished-sale"));
+          await expect(carChoice.first()).toBeVisible();
         } else await expect(button).toHaveCount(0);
         await pilotPaint(page, `/${orgId}/sales`, allowed, locale);
         await pilotCapture(page, testInfo, `${locale}-${viewport.name}-${mode}`);

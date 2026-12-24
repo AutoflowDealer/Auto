@@ -1,6 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createCustomer, createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
 import { CUSTOMER_STATUS, COMPANY_NAME, dismissOverlays, ensureFinanceCompany } from "../fixtures/financedDeal";
+import {
+  chooseCar,
+  chooseCompanyAgain,
+  continueButton,
+  expectHeldAtTerms,
+  expectNegativeFirstPaymentRefused,
+  openFinanceTerms,
+  openSale,
+} from "../fixtures/saleWizardEither";
 
 /**
  * SCRUM-609 — sales wizard defects found in production QA (SCRUM-595).
@@ -18,15 +27,7 @@ test.use({ actionTimeout: 25_000 });
 async function openInstallmentWizard(page: Page) {
   await gotoOrgRoute(page, "sales");
   await dismissOverlays(page);
-  await page.locator("#btn-new-installment-sale").click();
-  const startFresh = page.getByRole("button", { name: "Start Fresh" });
-  const selectVehicle = page.getByRole("button", { name: /Select an available vehicle/ });
-  await expect(startFresh.or(selectVehicle).first()).toBeVisible();
-  if (await startFresh.isVisible()) {
-    await startFresh.click();
-    await expect(selectVehicle).toBeVisible();
-  }
-  return selectVehicle;
+  return openSale(page, "installment");
 }
 
 test.describe("sales wizard guards (SCRUM-609)", () => {
@@ -43,7 +44,7 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
       lastName: `Wiz-${testDataSuffix()}`,
     });
 
-    const selectVehicle = await openInstallmentWizard(page);
+    const screen = await openInstallmentWizard(page);
 
     // F-01 — there is no floating trigger; the top bar offers the panel
     // (SCRUM-612 removed the floating buttons everywhere).
@@ -57,9 +58,9 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await page.keyboard.press("Escape");
     await page.mouse.click(5, 5);
 
-    await selectVehicle.click();
-    await page.getByText(model, { exact: false }).first().click();
+    await chooseCar(page, screen, model);
     await page.locator('input[name="vehiclePrice"]').fill("11100");
+    await openFinanceTerms(page, screen);
     await page.locator('input[name="termMonths"]').fill("48");
     await page.getByText(CUSTOMER_STATUS, { exact: true }).first().click();
 
@@ -67,8 +68,7 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await page.locator('input[name="downPayment"]').fill("15000");
     await expect(page.getByRole("alert").filter({ hasText: "less than the sale price" })).toBeVisible();
     await expect(page.getByTestId("finance-panel-blocked")).toBeVisible();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.getByPlaceholder(/Search by name, phone/)).toHaveCount(0);
+    await expectHeldAtTerms(page, screen);
 
     // A valid down payment restores the finance panel and the flow.
     await page.locator('input[name="downPayment"]').fill("3000");
@@ -76,27 +76,26 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await page.getByText(COMPANY_NAME, { exact: false }).first().click();
 
     // F-25 — with a company already chosen, only the down-payment guard can
-    // stop Next: raising the down payment to the price must still be refused.
+    // stop the sale: raising the down payment to the price must still be refused.
     await page.locator('input[name="downPayment"]').fill("11100");
     await expect(page.getByTestId("finance-panel-blocked")).toBeVisible();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.getByPlaceholder(/Search by name, phone/)).toHaveCount(0);
-    // A schema error on the same field must still mark it invalid for assistive tech.
+    await expectHeldAtTerms(page, screen);
+    // A figure below zero must be refused too.
     await page.locator('input[name="downPayment"]').fill("-5");
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await expect(page.locator('input[name="downPayment"]')).toHaveAttribute("aria-invalid", "true");
+    await expectNegativeFirstPaymentRefused(page, screen);
     await page.locator('input[name="downPayment"]').fill("3000");
     await expect(page.getByTestId("finance-panel-blocked")).toHaveCount(0);
+    await chooseCompanyAgain(page, screen, COMPANY_NAME);
 
     // F-01 — the step action is the element under the pointer (trial runs the
     // hit-target check without clicking).
-    const next = page.getByRole("button", { name: "Next", exact: true });
+    const next = continueButton(page);
     await next.click({ trial: true });
     await next.click();
 
     await page.getByPlaceholder(/Search by name, phone/).fill(lastName);
     await page.getByText(`${firstName} ${lastName}`, { exact: false }).first().click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await continueButton(page).click();
 
     // F-03 — the review step shows the committed terms.
     const terms = page.getByTestId("review-deal-terms");
@@ -120,11 +119,8 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
       await page.addInitScript((value) => localStorage.setItem("autoflow-locale", value), locale);
       await gotoOrgRoute(page, "sales");
       await dismissOverlays(page);
-      await page.locator("#btn-new-installment-sale").click();
-      const startFresh = page.getByRole("button", { name: locale === "en" ? "Start Fresh" : "ابدأ من جديد" });
-      const next = page.getByRole("button", { name: locale === "en" ? "Next" : "التالي", exact: true });
-      await expect(startFresh.or(next).first()).toBeVisible();
-      if (await startFresh.isVisible()) await startFresh.click();
+      await openSale(page, "installment", locale);
+      const next = continueButton(page, locale);
       await expect(next).toBeVisible();
 
       // Messages stays reachable from the top bar.
