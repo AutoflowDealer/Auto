@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   endInView: true,
   olderPending: false,
   olderFails: false,
+  olderHeld: false,
   stoppedEarly: false,
   olderReads: [] as boolean[],
   looked: (() => {}) as (inView: boolean) => void,
@@ -43,9 +44,11 @@ vi.mock("convex/react", async () => {
     useQuery: read,
     // As the real one: a failure is handed back, and kept until a render lets the read go.
     useQueries: (queries: Record<string, { query: never; args: Record<string, unknown> }>) => {
-      state.olderReads.push("older" in queries);
+      const asked = "older" in queries;
+      state.olderReads.push(asked);
+      state.olderHeld = asked && (state.olderHeld || state.olderFails);
       return Object.fromEntries(
-        Object.entries(queries).map(([key, { query, args }]) => [key, state.olderFails ? new Error("down") : read(query, args)]),
+        Object.entries(queries).map(([key, { query, args }]) => [key, state.olderHeld ? new Error("down") : read(query, args)]),
       );
     },
     usePaginatedQuery: (ref: never, args: never) => {
@@ -96,7 +99,7 @@ beforeEach(() => {
   forgetUnsent();
   state.membership = { userId: "me" };
   state.endInView = true;
-  Object.assign(state, { olderPending: false, olderFails: false, stoppedEarly: false, olderReads: [] });
+  Object.assign(state, { olderPending: false, olderFails: false, olderHeld: false, stoppedEarly: false, olderReads: [] });
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
     observe() {
@@ -239,9 +242,7 @@ test("when only the older chats fail, the rest stay and trying again asks for th
   expect(screen.getByText("The older chats could not be loaded.")).toBeTruthy();
   expect(listed()).toBe(1);
   state.olderFails = false;
-  state.olderReads = [];
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect([state.olderReads[0], state.olderReads.at(-1)]).toEqual([false, true]);
   expect(screen.queryByText("The older chats could not be loaded.")).toBeNull();
   expect(listed()).toBe(8);
 });

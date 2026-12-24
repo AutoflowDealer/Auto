@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { useQueries } from "convex/react";
+import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -15,7 +15,7 @@ type Answer = FunctionReturnType<typeof api.directMessages.listMyConversations>;
 export function useOlderChats(orgId: Id<"organizations">, wanted: boolean) {
   const [paused, setPaused] = useState(false);
   const queries = useMemo(
-    () =>
+    (): RequestForQueries =>
       wanted && !paused
         ? { older: { query: api.directMessages.listMyConversations, args: { orgId, limit: MOST_CHATS } } }
         : {},
