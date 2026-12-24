@@ -158,6 +158,13 @@ describe("affected mode wiring", () => {
     expect(names.indexOf("Merge coverage from every slice")).toBeLessThan(names.indexOf("Overlay the affected coverage on the base report"));
   });
 
+  test("a failed step fails the required check: no step or job of the unit jobs carries on after an error", () => {
+    for (const job of [sliceJob, aggregator]) {
+      expect(job).not.toHaveProperty("continue-on-error");
+      for (const s of job.steps) expect(s, s.name).not.toHaveProperty("continue-on-error");
+    }
+  });
+
   test("nothing is recorded or uploaded unless the overlay succeeded", () => {
     // The overlay writes its own provenance; the full-suite record must not replace it.
     expect(step(aggregator, "Record the tested merge for trusted Sonar").if).not.toContain("affected");

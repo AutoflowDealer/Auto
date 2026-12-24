@@ -140,7 +140,9 @@ function runShadowChild(input) {
   if (result.status !== 0) throw new Error(`shadow child exited ${result.status}`);
   // Strict allow-list: a fresh object from known fields only; anything else is "no report". The validator lives in
   // unitTestSelection.mjs (no imports): this process awaits nothing but the synchronous, timeout-bounded spawn.
-  return parseChildAnswer(JSON.parse(result.stdout));
+  const answer = parseChildAnswer(JSON.parse(result.stdout));
+  if (answer.report.switch !== input.switchValue) throw new Error("shadow child answered for another switch value");
+  return answer;
 }
 
 /**
@@ -260,7 +262,7 @@ export function selectionPath(out) {
 export function withSelectionFile(file, decision) {
   if (decision.mode !== "affected") return decision;
   try {
-    writeFileSync(file, `${JSON.stringify({ mode: "affected", selected: decision.affected?.selected, sliceCount: decision.affected?.sliceCount }, null, 2)}\n`);
+    writeFileSync(file, `${JSON.stringify({ mode: "affected", selected: decision.affected?.selected, sliceCount: decision.affected?.sliceCount }, null, 2)}\n`, { mode: 0o600 });
     return decision;
   } catch (error) {
     return { mode: "full", reason: `the selection file could not be written: ${error instanceof Error ? error.message : String(error)}` };

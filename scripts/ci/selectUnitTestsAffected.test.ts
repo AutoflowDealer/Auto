@@ -283,6 +283,8 @@ describe("shadow code can never change a required plan", () => {
     ["a slice count below 2", answer({ ...GOOD, sliceCount: 1 })],
     ["a slice count above the full matrix", answer({ ...GOOD, sliceCount: 25 })],
     ["a slice count that is a string", answer({ ...GOOD, sliceCount: "12" })],
+    ["one test path twice", answer({ ...GOOD, status: "selected", selected: ["a.test.ts", "a.test.ts"], total: 3 })],
+    ["another switch value than the one it was given", answer({ ...GOOD, switch: "on" })],
     ["a report that is an array", rawAnswer(`{"report":[],"summary":"s"}`)],
     ["not JSON at all", "process.stdout.write('{{');\n"],
   ])("a child answering %s gives no report and the required outputs of the switch-off run", (_name, child) => {

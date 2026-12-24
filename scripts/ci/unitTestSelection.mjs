@@ -185,7 +185,10 @@ export function parseChildAnswer(raw) {
   if (!STATUS.has(source.status)) throw new Error("shadow child report has a bad status");
   if (!isText(source.reason, MAX_REASON_LENGTH)) throw new Error("shadow child report has a bad reason");
   const report = { switch: source.switch, effective: "shadow", status: source.status, reason: source.reason };
-  if (source.selected !== undefined) report.selected = fileList(source.selected, "selected");
+  if (source.selected !== undefined) {
+    report.selected = fileList(source.selected, "selected");
+    if (new Set(report.selected).size !== report.selected.length) throw new Error("shadow child report selects a test twice");
+  }
   if (source.unlistedAmbient !== undefined) report.unlistedAmbient = fileList(source.unlistedAmbient, "unlistedAmbient");
   if (source.total !== undefined) {
     if (!isCount(source.total)) throw new Error("shadow child report has a bad total");
