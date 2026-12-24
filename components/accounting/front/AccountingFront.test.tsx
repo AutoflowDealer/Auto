@@ -342,12 +342,13 @@ describe("the time the late money is asked about", () => {
     await open(answers);
   };
 
-  test("without the dealership's time zone, a new hour asks again", async () => {
-    await openAt(at(9, 58), quietDay());
+  test("without the dealership's time zone, a new quarter hour asks again", async () => {
+    await openAt(at(18, 13), quietDay());
     pass(1);
-    expect([...state.askedAt]).toEqual([at(9, 58)]);
+    expect([...state.askedAt]).toEqual([at(18, 13)]);
+    // Midnight in Kathmandu, which is 5 hours 45 minutes ahead of UTC.
     pass(1);
-    expect([...state.askedAt]).toEqual([at(9, 58), at(10, 0)]);
+    expect([...state.askedAt]).toEqual([at(18, 13), at(18, 15)]);
   });
 
   test("with the time zone, only a new day at the dealership asks again", async () => {
@@ -379,8 +380,17 @@ describe("a dealership with nothing in its books", () => {
     );
   });
 
+  test.each([
+    ["failed", new Error("Forbidden")],
+    ["still pending", undefined],
+  ])("with the failed entries %s, it is not said to be new", async (how, answer) => {
+    await open({ ...firstDay(), "accountingSetup:listFailedEvents": answer });
+    expect(screen.queryByText("Write down what you had on day one")).toBeNull();
+    expect(screen.queryByText(/^Could not check: /) !== null).toBe(how === "failed");
+  });
+
   test.each<[string, Answers]>([
-    ["a bank", { "bankAccounts:listBookBalances": [bank()] }],
+    ["a bank",{ "bankAccounts:listBookBalances": [bank()] }],
     ["a debt", { "customerFacts:totals": { currency: "JOD", customers: 1, owing: owing() } }],
     ["a request", { "approvalFeed:waitingCount": { count: 1, more: false, unread: false } }],
     ["a read still pending", { "claims:financeCompanyReceivableTotals": undefined }],

@@ -27,12 +27,13 @@ export type AccountingReads = { readonly [Name in ReadName]: Read<Answers[Name]>
 const FAILED_READ = { numItems: 10, cursor: null };
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
 const LET_GO_MS = 50;
-const HOUR_MS = 3_600_000;
+/** Every time zone in use is a whole number of these from UTC, so each one's midnight falls on one. */
+const QUARTER_HOUR_MS = 900_000;
 
 /**
  * The time the server is asked about. Which day it is stays the server's to say, so the time is kept until the
  * dealership's day changes. Someone who may not read the dealership's time zone cannot know when that is, so for them
- * it is kept until the hour changes. Both times are compared under the rule in force now, so that the time zone
+ * it is kept until the quarter hour changes. Both times are compared under the rule in force now, so that the time zone
  * arriving does not ask again by itself.
  */
 function useAsOf(): number {
@@ -40,7 +41,7 @@ function useAsOf(): number {
   const settings = useOrgSettings();
   const zone = settings ? resolveOrgTimeZone(settings.timezone) : null;
   const period = (at: number) => {
-    if (zone === null) return String(Math.floor(at / HOUR_MS));
+    if (zone === null) return String(Math.floor(at / QUARTER_HOUR_MS));
     const { year, month, day } = calendarDateInTimeZone(zone, at);
     return `${year}-${month}-${day}`;
   };
