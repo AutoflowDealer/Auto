@@ -127,6 +127,8 @@ function readBaseReport(dir, baseSha) {
 function overlay({ argv, env, repo }) {
   const [dir, baseDir, baseSha, baseRunId, selectionFile] = argv;
   if (!/^\d+$/.test(baseRunId ?? "")) throw new Error("base run id must be numeric");
+  // One directory means that the base report replaced the affected one: stale records would pass as fresh ones.
+  if (path.resolve(dir) === path.resolve(baseDir)) throw new Error("the affected and the base report are in the same directory");
   const changes = changedPaths(repo, baseSha, env.GITHUB_SHA);
   assertFirstParent(repo, baseSha, env.GITHUB_SHA);
   const base = readBaseReport(baseDir, baseSha);

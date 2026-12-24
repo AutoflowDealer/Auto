@@ -11,6 +11,8 @@ import { describe, expect, test } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { SLICE_COUNT } from "./ci/queueTestsRun.mjs";
 import { STOP_STEP } from "./ci/stopAfterFailedCheck.mjs";
+import { FULL_SLICE_COUNT } from "./ci/unitTestSelection.mjs";
+import { MAX_SLICES } from "./coverageSlicePlan.mjs";
 
 type Step = {
   name?: string;
@@ -27,7 +29,7 @@ type Job = {
   if?: string;
   env?: Record<string, string>;
   permissions?: Record<string, string>;
-  strategy?: { "fail-fast"?: boolean; matrix?: { slice?: number[] } };
+  strategy?: { "fail-fast"?: boolean; matrix?: { slice?: string } };
   steps: Step[];
 };
 
@@ -43,6 +45,11 @@ function step(job: Job, name: string): Step {
   if (!found) throw new Error(`Workflow step not found: ${name}`);
   return found;
 }
+
+/** SCRUM-1149: the matrix comes from the plan; this is the list every full run gets, also when the plan wrote nothing. */
+const fullMatrix = JSON.parse(/\|\| '(\[[\d,]+\])'/.exec(slices.strategy?.matrix?.slice ?? "")?.[1] ?? "[]") as number[];
+const SLICE_TOTAL = "${{ needs.unit-plan.outputs.slice_count || '24' }}";
+const MERGES = "env.PLAN_MODE == 'full' || env.PLAN_MODE == 'affected'";
 
 describe("parallel coverage workflow (SCRUM-359)", () => {
   test("the required check name is the aggregator, and it runs after every slice even on failure", () => {
@@ -64,18 +71,17 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
 
   test("the aggregator's first step also refuses an invalid plan mode, exactly like the slice's", () => {
     expect(aggregator.steps[0].env?.PLAN_RESULT).toBe("${{ needs.unit-plan.result }}");
-    expect(aggregator.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\|queue-reuse\) ;;\s+\*\) echo[^\n]*exit 1 ;;/);
-    expect(slices.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\) ;;\s+\*\) echo[^\n]*exit 1 ;;/);
+    expect(aggregator.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\|queue-reuse\) ;;\s+affected\)[^\n]*exit 1; fi ;;\s+\*\) echo[^\n]*exit 1 ;;/);
+    expect(slices.steps[0].run).toMatch(/case "\$PLAN_MODE" in\s+full\|docs-only\) ;;\s+affected\)[^\n]*exit 1; fi ;;\s+\*\) echo[^\n]*exit 1 ;;/);
   });
 
   test("the matrix, the slice spec and the slice count agree", () => {
-    const matrix = slices.strategy?.matrix?.slice ?? [];
-    expect(matrix).toEqual(Array.from({ length: matrix.length }, (_, i) => i + 1));
-    expect(matrix.length).toBeGreaterThanOrEqual(2);
+    expect(fullMatrix).toEqual(Array.from({ length: fullMatrix.length }, (_, i) => i + 1));
+    expect(fullMatrix.length).toBeGreaterThanOrEqual(2);
     const run = step(slices, "Run unit + integration tests with coverage");
     expect(run.env?.AUTOFLOW_COVERAGE_PHASE).toBe("run");
-    expect(run.env?.AUTOFLOW_COVERAGE_SLICE).toBe(`\${{ matrix.slice }}/${matrix.length}`);
-    expect(slices.name).toBe(`unit-and-integration slice \${{ matrix.slice }}/${matrix.length}`);
+    expect(run.env?.AUTOFLOW_COVERAGE_SLICE).toBe(`\${{ matrix.slice }}/${SLICE_TOTAL}`);
+    expect(slices.name).toBe(`unit-and-integration slice \${{ matrix.slice }}/${SLICE_TOTAL}`);
     // The plain (non-coverage) authority run from `pnpm test:coverage` happens once.
     expect(run.run).toContain('if [ "${{ matrix.slice }}" = "1" ]; then pnpm test:unified-deal-authority; fi');
     expect(run.run).toContain("set -euo pipefail");
@@ -106,7 +112,6 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
   });
 
   test("every slice's merged map is uploaded, all of them are downloaded, and the merge plans the same slice count", () => {
-    const matrixLength = slices.strategy?.matrix?.slice?.length ?? 0;
     const sliceEnv = step(slices, "Run unit + integration tests with coverage").env;
     const merge = step(aggregator, "Merge coverage from every slice");
     const upload = step(slices, "Upload coverage maps");
@@ -125,11 +130,11 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
     expect(JSON.stringify(merge.env)).not.toContain("LOCAL_IDENTITY");
     expect(download.with?.["run-id"]).toBeUndefined();
     expect(download.with?.["github-token"]).toBeUndefined();
-    expect(download.if).toBe("env.PLAN_MODE == 'full'");
+    expect(download.if).toBe(MERGES);
     // Both sides name the same directory; the raw blobs are never uploaded.
     expect(sliceEnv?.AUTOFLOW_COVERAGE_MAP_DIR).toBe("coverage-maps");
     expect(merge.env?.AUTOFLOW_COVERAGE_MAP_DIR).toBe("coverage-maps");
-    expect(merge.env?.AUTOFLOW_COVERAGE_SLICE_COUNT).toBe(String(matrixLength));
+    expect(merge.env?.AUTOFLOW_COVERAGE_SLICE_COUNT).toBe(SLICE_TOTAL);
     expect(JSON.stringify(slices.steps.map((s) => s.with?.path))).not.toContain("coverage-blobs");
   });
 
@@ -149,9 +154,10 @@ describe("shorter PR checks (SCRUM-1025)", () => {
   const docsOnlyGuard = "env.PLAN_MODE != 'docs-only'";
 
   test("the slice count is 24 and every required slice name still reports", () => {
-    expect(slices.strategy?.matrix?.slice).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
-    expect(slices.name).toBe("unit-and-integration slice ${{ matrix.slice }}/24");
-    expect(step(slices, "Run unit + integration tests with coverage").env?.AUTOFLOW_COVERAGE_SLICE).toBe("${{ matrix.slice }}/24");
+    // The number reaching the names is the plan's; queueTestsRun.mjs reads 24 of them from a merge-queue (full) run.
+    expect(fullMatrix).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+    expect(slices.name).toBe("unit-and-integration slice ${{ matrix.slice }}/${{ needs.unit-plan.outputs.slice_count || '24' }}");
+    expect(step(slices, "Run unit + integration tests with coverage").env?.AUTOFLOW_COVERAGE_SLICE).toBe(`\${{ matrix.slice }}/${SLICE_TOTAL}`);
     expect(slices["fail-fast" as never]).toBeUndefined();
     expect(slices.strategy?.["fail-fast"]).toBe(false);
   });
@@ -201,11 +207,16 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     const run = step(slices, "Run unit + integration tests with coverage");
     expect(run.if).toBe(docsOnlyGuard);
     expect(step(slices, "Upload coverage maps").if).toBe(docsOnlyGuard);
-    // The aggregator installs, merges and measures only for the full suite.
-    for (const name of ["Download coverage maps", "Merge coverage from every slice", "Mobile coverage for Sonar", "Shared coverage for Sonar", "Install dependencies", "Use Node.js"]) {
+    // The aggregator installs, merges and measures only when slices ran tests.
+    for (const name of ["Download coverage maps", "Merge coverage from every slice", "Install dependencies", "Use Node.js"]) {
+      expect(step(aggregator, name).if, name).toBe(MERGES);
+    }
+    // A change under apps/ or packages/ always runs the full suite (affectedSelection.test.ts), so an affected run
+    // keeps the base report's mobile and shared records.
+    for (const name of ["Mobile coverage for Sonar", "Shared coverage for Sonar"]) {
       expect(step(aggregator, name).if, name).toBe("env.PLAN_MODE == 'full'");
     }
-    expect(aggregator.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup@")).map((s) => s.if)).toEqual(["env.PLAN_MODE == 'full'"]);
+    expect(aggregator.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup@")).map((s) => s.if)).toEqual([MERGES]);
   });
 
   test("there is no impacted mode, no selection input and no schedule or manual trigger in Tests", () => {
@@ -262,7 +273,7 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(node.with?.cache).toBeUndefined();
     expect(step(aggregator, STAMP).id).toBe("restamp");
     const upload = step(aggregator, "Upload coverage report");
-    expect(upload.if).toBe("always() && steps.slices.outcome == 'success' && (env.PLAN_MODE == 'full' || steps.restamp.outcome == 'success')");
+    expect(upload.if).toBe("always() && steps.slices.outcome == 'success' && (env.PLAN_MODE == 'full' || steps.restamp.outcome == 'success' || steps.overlay.outcome == 'success')");
   });
 
   test("the banner never says Full suite for a failed plan or an unknown mode", () => {
@@ -363,8 +374,8 @@ describe("a pull request's slices stop after a failed lint or type-check (ADR 20
 });
 
 describe("a push to main re-uses the merge queue's result (ADR 2026-12-23)", () => {
-  test("the queue lookup and the matrix agree on the slice count", () => {
-    expect(SLICE_COUNT).toBe(slices.strategy?.matrix?.slice?.length);
+  test("the queue lookup, the planner, the runner and the matrix agree on the slice count", () => {
+    expect([SLICE_COUNT, FULL_SLICE_COUNT, MAX_SLICES]).toEqual([fullMatrix.length, fullMatrix.length, fullMatrix.length]);
   });
 
   // The aggregator's first step, extracted from test.yml and executed under bash once per row.
@@ -396,7 +407,8 @@ describe("a push to main re-uses the merge queue's result (ADR 2026-12-23)", () 
       const expected = rows.filter(([event, ref, mode, plan, slice]) => {
         if (plan !== "success") return false;
         if (mode === "queue-reuse") return slice === "skipped" && event === "push" && ref === "refs/heads/main";
-        return (mode === "full" || mode === "docs-only") && slice === "success";
+        if (mode === "affected" && event !== "pull_request") return false;
+        return (mode === "full" || mode === "docs-only" || mode === "affected") && slice === "success";
       });
       expect(accepted).toEqual(expected);
     } finally {
