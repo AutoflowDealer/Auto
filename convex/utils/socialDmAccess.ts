@@ -3,6 +3,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { PERMISSIONS } from "./permissions";
 import { requirePlanFeature } from "./subscriptionFeatures";
 import { requireTenantAuth } from "./tenancy";
+import { messageContradictsVehicle } from "./vehicleTextMatch";
 
 interface DmAccessArgs {
   orgId: Id<"organizations">;
@@ -63,6 +64,26 @@ export async function newestDmEvents(
     )
     .order("desc")
     .take(limit);
+}
+
+/**
+ * The conversation's car: the newest one linked in `rows` (newest first). It is
+ * unknown when a newer unlinked message names another car, so the customer is
+ * asked rather than answered about the old one. Returns only a car of this
+ * organization that is not deleted.
+ */
+export async function readConversationVehicle(
+  ctx: Ctx,
+  orgId: Id<"organizations">,
+  rows: readonly { vehicleId?: Id<"vehicles">; text?: string }[]
+): Promise<Doc<"vehicles"> | null> {
+  const linked = rows.findIndex((row) => row.vehicleId);
+  const vehicleId = rows[linked]?.vehicleId;
+  if (!vehicleId) return null;
+  const vehicle = await ctx.db.get(vehicleId);
+  if (!vehicle || vehicle.orgId !== orgId || vehicle.isDeleted) return null;
+  const contradicted = rows.slice(0, linked).some((row) => row.text && messageContradictsVehicle(row.text, vehicle));
+  return contradicted ? null : vehicle;
 }
 
 /**

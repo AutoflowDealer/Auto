@@ -11,7 +11,7 @@ import { rateLimiter } from "../../../rateLimit";
 import { sinkEgress } from "../../../utils/egressSink";
 import { getValidatedEnv } from "../../../utils/env";
 import { detectLocale } from "../../../utils/smartReplyIntent";
-import { newestDmEvents, readOrgSettings } from "../../../utils/socialDmAccess";
+import { newestDmEvents, readConversationVehicle, readOrgSettings } from "../../../utils/socialDmAccess";
 import { supplierVehicleLabel } from "../../../utils/supplierNavigation";
 import { anthropicLeadReadingProvider, ANTHROPIC_LEAD_READING_MODEL } from "../anthropicAdapter";
 import { openSealedKey } from "../draftLifecycle";
@@ -148,19 +148,17 @@ export async function runLeadShadowJob(args: {
   }
 }
 
-/** The event's own vehicle, else the newest one linked among the customer's recent private messages. */
+/** The event's own vehicle, else the one the customer's recent private messages are about. */
 async function conversationVehicle(
   ctx: QueryCtx,
   message: NonNullable<Awaited<ReturnType<typeof readDmEvent>>>,
   platform: LeadShadowEvent["platform"]
 ): Promise<Doc<"vehicles"> | null> {
   const { orgId, customerId } = message;
-  const vehicleId =
-    message.vehicleId ??
-    (await newestDmEvents(ctx, { orgId, customerId, platform }, RECENT_DM_LIMIT)).find((row) => row.vehicleId)?.vehicleId;
-  if (!vehicleId) return null;
-  const vehicle = await ctx.db.get(vehicleId);
-  return vehicle && vehicle.orgId === orgId && !vehicle.isDeleted ? vehicle : null;
+  const rows = message.vehicleId
+    ? [{ vehicleId: message.vehicleId }]
+    : await newestDmEvents(ctx, { orgId, customerId, platform }, RECENT_DM_LIMIT);
+  return await readConversationVehicle(ctx, orgId, rows);
 }
 
 function vehicleFacts(vehicle: Doc<"vehicles">): LeadVehicleFacts {

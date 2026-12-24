@@ -415,6 +415,32 @@ describe("vehicle facts", () => {
     await runJobs(t);
     expect((await rows(t))[0]).toMatchObject({ vehicleLabel: "2024 Kia Niro", replyText: expect.stringContaining("2024 Kia Niro") });
   });
+
+  test.each([
+    ["another model in Arabic", "طيب والنانو بوكس متوفر؟"],
+    ["another make", "عندكم تويوتا متوفرة؟"],
+    ["another year", "في منها موديل 2021؟"],
+  ])("an unlinked message naming %s leaves the conversation's car unknown", async (_label, text) => {
+    const { t, d } = await ready();
+    stubNetwork(() => answer());
+    await send(t, d, text);
+    await runJobs(t);
+    const [row] = await rows(t);
+    expect(row.vehicleLabel).toBeUndefined();
+    expect(row.vehicleFacts).toBeUndefined();
+    expect(row.replyText).not.toContain("BYD");
+  });
+
+  test.each(["هل Qin L لسّا متوفرة؟", "BYD متوفرة؟", "كيف أقدر أشوفها؟"])(
+    "%s keeps the older linked car",
+    async (text) => {
+      const { t, d } = await ready();
+      stubNetwork(() => answer());
+      await send(t, d, text);
+      await runJobs(t);
+      expect((await rows(t))[0].vehicleLabel).toBe("2025 BYD Qin L");
+    }
+  );
 });
 
 describe("the handler is the same whatever the shadow switch does", () => {
