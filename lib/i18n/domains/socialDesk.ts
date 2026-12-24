@@ -11,7 +11,6 @@ const socialDeskMessages = defineBilingualMessages({
   SocWaitingMin_two: ["At least {n} conversations are waiting for a reply", "في محادثتين ناطرين رد، ويمكن أكثر"],
   SocWaitingMin_few: ["At least {n} conversations are waiting for a reply", "في {n} محادثات ناطرين رد، ويمكن أكثر"],
   SocWaitingMin_other: ["At least {n} conversations are waiting for a reply", "في {n} محادثة ناطرة رد، ويمكن أكثر"],
-  SocOldest: ["{waiting}. Oldest: {when}.", "{waiting}. أقدمها {when}."],
   SocAllAnswered: ["Every conversation has been answered.", "كل المحادثات انردّ عليها."],
 
   // The list.
@@ -33,9 +32,10 @@ const socialDeskMessages = defineBilingualMessages({
   SocWithCar: ["We know the car", "بنعرف السيارة"],
   SocWithoutCar: ["No car chosen", "بدون سيارة"],
   SocOrder: ["Order", "الترتيب"],
-  SocOldestFirst: ["Longest waiting first", "الأقدم أول"],
-  SocNewestFirst: ["Newest first", "الأجدد أول"],
-  SocShowEverything: ["Show everything", "اعرض الكل"],
+  // The server gives the last activity only, not since when somebody waits.
+  SocOldestFirst: ["Last activity: oldest first", "آخر حركة: الأقدم أول"],
+  SocNewestFirst: ["Last activity: newest first", "آخر حركة: الأجدد أول"],
+  SocClearFilters: ["Clear all filters", "امسح كل الفلاتر"],
   SocLoadedOnly: [
     "This covers the newest conversations loaded so far. Load more to see older ones.",
     "هاي أجدد المحادثات اللي حمّلناها. حمّل كمان لتشوف الأقدم.",
@@ -46,6 +46,7 @@ const socialDeskMessages = defineBilingualMessages({
   SocLoadMore: ["Load more conversations", "حمّل محادثات كمان"],
   SocTagWaiting: ["Waiting", "ناطر رد"],
   SocTagNotSent: ["Reply not sent", "ردك ما انبعت"],
+  SocTagUnknown: ["We do not know if your reply was sent", "ما بنعرف إذا انبعت ردك"],
   SocTagSending: ["Sending", "عم ينبعت"],
   SocTagUnsent: ["Unsent text", "كتبت وما بعتت"],
   SocMessageCount_one: ["1 message", "رسالة وحدة"],
@@ -58,13 +59,11 @@ const socialDeskMessages = defineBilingualMessages({
 
   // Nothing yet, and accounts.
   SocEmptyTitle: ["No messages yet", "ما وصلت رسائل لسا"],
-  SocEmptyConnected: [
-    "New Instagram and Facebook messages and comments arrive here.",
-    "رسائل وتعليقات إنستغرام وفيسبوك الجديدة بتوصلك هون.",
-  ],
+  // Linked is all the server knows: not that an account works or that messages arrive.
+  SocEmptyLinked: ["Instagram and Facebook are linked to the dealership.", "إنستغرام وفيسبوك مربوطين بالمعرض."],
   SocEmptyConnect: [
-    "Connect the dealership accounts and new messages and comments arrive here.",
-    "اربط حسابات المعرض، والرسائل والتعليقات الجديدة بتوصلك هون.",
+    "Instagram and Facebook are not both linked to the dealership.",
+    "في حساب على إنستغرام أو فيسبوك مش مربوط بالمعرض.",
   ],
   SocConnect: ["Connect the accounts", "اربط الحسابات"],
   SocOffTitle: ["{platform} is not connected", "{platform} مش مربوط"],
@@ -81,8 +80,7 @@ const socialDeskMessages = defineBilingualMessages({
   // One conversation.
   SocBack: ["All messages", "كل الرسائل"],
   SocPick: ["Choose a conversation to read and reply.", "اختار محادثة لتقراها وترد."],
-  SocStartOldest: ["Answer the oldest", "رد على الأقدم"],
-  SocStart: ["Start answering", "ابدأ بالرد"],
+  SocAnswerNext: ["Answer the next one", "رد على اللي بعدها"],
   SocThreadFailed: ["We could not load this conversation.", "ما قدرنا نحمّل هالمحادثة."],
   SocThreadGone: ["This conversation is not here.", "هالمحادثة مش موجودة هون."],
   SocWhere_instagram_dm: ["Instagram, private message", "إنستغرام، رسالة خاصة"],
@@ -106,11 +104,7 @@ const socialDeskMessages = defineBilingualMessages({
     "ما قدرنا نجيب الرسائل الأقدم من فيسبوك.",
   ],
   SocHistoryFetch: ["Bring older messages from Facebook", "هات الرسائل الأقدم من فيسبوك"],
-  SocHistoryDone_zero: ["There was nothing new to bring.", "ما في رسائل جديدة نجيبها."],
-  SocHistoryDone_one: ["1 message came from Facebook.", "وصلت رسالة وحدة من فيسبوك."],
-  SocHistoryDone_two: ["{n} messages came from Facebook.", "وصلت رسالتين من فيسبوك."],
-  SocHistoryDone_few: ["{n} messages came from Facebook.", "وصلت {n} رسائل من فيسبوك."],
-  SocHistoryDone_other: ["{n} messages came from Facebook.", "وصلت {n} رسالة من فيسبوك."],
+  SocHistoryAsked: ["We asked Facebook. What you see here is what we have.", "سألنا فيسبوك. اللي ظاهر هون هو اللي عنا."],
 
   // The reply box.
   SocWriteReply: ["Write your reply", "اكتب ردك"],
@@ -128,6 +122,9 @@ const socialDeskMessages = defineBilingualMessages({
     "Someone from the dealership already answered this comment. Posting adds another public reply.",
     "في حدا من المعرض ردّ على هالتعليق. إذا نشرت بينزل رد عام ثاني.",
   ],
+  SocCommentsAnswered: ["Every comment here has been answered.", "كل التعليقات هون انردّ عليها."],
+  SocAnotherReply: ["To add another reply, open it on {platform}.", "إذا بدك تضيف رد ثاني، افتحها على {platform}."],
+  SocProfile: ["@{handle} on Instagram", "@{handle} على إنستغرام"],
   SocSent: ["Reply sent.", "انبعت الرد."],
   SocPosted: ["Your reply was posted under the comment.", "نزل ردك تحت التعليق."],
   SocSuggest: ["Suggest a reply", "اقترحلي رد"],
@@ -158,8 +155,8 @@ const socialDeskMessages = defineBilingualMessages({
     "{platform} مش مربوط بالمعرض، فالرد ما بينبعت.",
   ],
   SocClosedSignin: [
-    "The sign-in to {platform} has expired, so the reply was not sent. Someone needs to connect the account again.",
-    "انتهى تسجيل الدخول على {platform}، فما انبعت الرد. لازم حدا يرجع يربط الحساب.",
+    "The sign-in to {platform} has expired, so replies cannot be sent. Someone needs to connect the account again.",
+    "انتهى تسجيل الدخول على {platform}، فالرد ما بينبعت. لازم حدا يرجع يربط الحساب.",
   ],
   SocClosedWindow: [
     "{platform} no longer accepts a reply to this message, because too much time has passed. If {name} writes again you can reply.",
@@ -175,6 +172,11 @@ const socialDeskMessages = defineBilingualMessages({
     "We do not know if the reply was sent. Check the conversation on {platform} before you try again. Your text is still here.",
     "ما بنعرف إذا انبعت الرد. شوف المحادثة على {platform} قبل ما تجرّب كمان مرة. كلامك لسا هون.",
   ],
+  SocDidNotArrive: ["I checked. It did not arrive", "تأكدت، ما وصل"],
+  SocUnknownTo: [
+    "We do not know if your reply to {name} was sent. Check the conversation on {platform} before you try again. The text was kept.",
+    "ما بنعرف إذا انبعت ردك على {name}. شوف المحادثة على {platform} قبل ما تجرّب كمان مرة. كلامك محفوظ.",
+  ],
   SocNotSentTo: ["Your reply to {name} was not sent. The text was kept.", "ردك على {name} ما انبعت. كلامك محفوظ."],
 
   // Choosing the car.
@@ -189,7 +191,12 @@ const socialDeskMessages = defineBilingualMessages({
   SocCarFromMessage: ["Suggested from the message", "اقتراح من الرسالة"],
   SocCarFromPost: ["Suggested from the post", "اقتراح من المنشور"],
   SocCarSave: ["Save the car", "احفظ السيارة"],
-  SocCarSaved: ["The car was saved on this conversation.", "انحفظت السيارة على المحادثة."],
+  SocCarSaved: ["The car was saved on the conversation with {name}.", "انحفظت السيارة على محادثة {name}."],
+  SocCarNothing: ["Nothing changed. This car was not saved on any message.", "ما تغيّر شي. السيارة ما انحفظت على ولا رسالة."],
+  SocCarUnchecked: [
+    "We could not check if the car was saved for {name}. Open the conversation and see which car it shows.",
+    "ما قدرنا نتأكد إذا انحفظت السيارة على محادثة {name}. افتح المحادثة وشوف أي سيارة ظاهرة.",
+  ],
   SocCarMoved: [
     "All these messages already have a car now, so nothing was changed.",
     "كل الرسائل صار إلها سيارة، فما غيّرنا شي.",

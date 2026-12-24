@@ -39,6 +39,8 @@ export function conversationIn(query: Pick<URLSearchParams, "get"> | null): Conv
   };
 }
 
+export const instagramProfile = (handle: string) => `https://www.instagram.com/${encodeURIComponent(handle)}/`;
+
 /** Where the conversation is on the platform itself, or null when there is no such address. */
 export function outsideUrl({ platform, kind, postId }: Conversation, handle: string | null | undefined): string | null {
   if (platform === "facebook") {
@@ -46,6 +48,5 @@ export function outsideUrl({ platform, kind, postId }: Conversation, handle: str
     return postId ? `https://www.facebook.com/${encodeURIComponent(postId)}` : null;
   }
   if (!handle) return kind === "dm" ? "https://www.instagram.com/direct/inbox/" : null;
-  const name = encodeURIComponent(handle);
-  return kind === "dm" ? `https://ig.me/m/${name}` : `https://www.instagram.com/${name}/`;
+  return kind === "dm" ? `https://ig.me/m/${encodeURIComponent(handle)}` : instagramProfile(handle);
 }

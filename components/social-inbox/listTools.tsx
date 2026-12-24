@@ -84,6 +84,15 @@ export function ListTools({ choices, onChange }: Readonly<{ choices: ListChoices
           <SlidersHorizontal aria-hidden className="size-4 shrink-0" />
           {t("SocNarrow")}
         </button>
+        {(isNarrowed(choices) || choices.show !== "all" || choices.search) && (
+          <button
+            type="button"
+            onClick={() => onChange({ ...EVERYTHING, newestFirst: choices.newestFirst })}
+            className="min-h-11 rounded-lg px-1 font-bold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+          >
+            {t("SocClearFilters")}
+          </button>
+        )}
       </div>
       <div id={moreId} hidden={!open} className="grid gap-2 @min-[520px]:grid-cols-2 @min-[860px]:grid-cols-1">
         {open &&

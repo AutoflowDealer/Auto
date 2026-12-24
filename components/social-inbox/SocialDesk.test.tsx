@@ -25,6 +25,9 @@ vi.mock("convex/react", async () => {
   return {
     useAction: write,
     useMutation: write,
+    useConvex: () => ({
+      query: async (_ref: never, args: { customerId: string }) => server.events[args.customerId],
+    }),
     usePaginatedQuery: (ref: never, args: { needsReply?: boolean } | "skip") => {
       server.asked.push({ name: getFunctionName(ref), args });
       const rows = server.answers.list;
@@ -115,18 +118,17 @@ const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: /Writ
 const write = (text: string) => fireEvent.change(box(), { target: { value: text } });
 const press = async (name: string | RegExp) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
 
-test("the page says how many people wait and offers the oldest one", () => {
+test("the page says how many people wait and offers the next one, without calling it the oldest", () => {
   show();
-  expect(screen.getByText(/2 conversations are waiting for a reply\. Oldest: /)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Answer the oldest" }).getAttribute("href")).toBe(`/org/social-inbox?${OMAR}`);
+  expect(screen.getByText("2 conversations are waiting for a reply.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Answer the next one" }).getAttribute("href")).toBe(`/org/social-inbox?${OMAR}`);
+  expect(document.body.textContent).not.toMatch(/oldest|longest/i);
 });
 
-test("a cut list gives a floor and never claims an oldest one or that all is answered", () => {
+test("a cut list gives a floor and never claims that all is answered", () => {
   server.status = "CanLoadMore";
   const { again } = show();
   expect(screen.getByText(/At least 2 conversations are waiting/)).toBeTruthy();
-  expect(screen.queryByText(/Oldest:/)).toBeNull();
-  expect(screen.queryByRole("link", { name: "Answer the oldest" })).toBeNull();
   server.rows = [row("layan", "Layan", { needsReply: false })];
   again();
   expect(screen.queryByText("Every conversation has been answered.")).toBeNull();
@@ -175,6 +177,9 @@ test("the search finds a name, a word, a car or a handle", () => {
   expect(names()).toEqual(["Omar"]);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nobody" } });
   expect(screen.getByText("No conversation matches this.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
+  expect(names()).toEqual(["Layan", "Omar"]);
+  expect(screen.queryByRole("button", { name: "Clear all filters" })).toBeNull();
 });
 
 test("typed text belongs to its conversation and survives going to another and back", () => {
@@ -409,6 +414,9 @@ test("a suggestion that comes after typing leaves the text, and comes in once th
 test("choosing the car saves it on this conversation only", async () => {
   server.permissions.push("approve:requests");
   server.answers["vehicles:listAll"] = [{ _id: "v1", year: 2025, make: "Toyota", model: "Camry" }];
+  server.write.mockImplementation(async () => {
+    server.events.hiba = [event("c1", "Hiba", { kind: "comment", platform: "facebook", postId: "p1", vehicleId: "v1" })];
+  });
   server.address = COMMENT;
   show();
   await press("Choose the car");
@@ -422,6 +430,7 @@ test("choosing the car saves it on this conversation only", async () => {
       orgId: "org", customerId: "hiba", vehicleId: "v1", platform: "facebook", conversationKind: "comment", conversationPostId: "p1",
     }],
   ]);
+  expect(server.success).toHaveBeenCalledWith("The car was saved on the conversation with Hiba.");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -467,8 +476,17 @@ test("an empty Facebook conversation is brought once by itself, and only for som
   expect(server.write.mock.calls).toEqual([
     ["facebookEngagement:fetchFbConversationHistory", { orgId: "org", customerId: "hiba" }],
   ]);
+});
+
+test.each([0, 3])("asking Facebook for older messages never ends in a count or in nothing new: %i", async (synced) => {
+  server.events.hiba = [event("m1", "Hiba", { platform: "facebook" })];
+  server.answers["facebookEngagement:listFbMessages"] = [{ _id: "f1", timestamp: 1, direction: "in", text: "Hello" }];
+  server.write.mockResolvedValue({ synced });
+  server.address = "with=hiba&on=facebook&kind=dm";
+  show();
   await press("Bring older messages from Facebook");
-  expect(screen.getByText("3 messages came from Facebook.")).toBeTruthy();
+  expect(screen.getByText("We asked Facebook. What you see here is what we have.")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/nothing new|came from Facebook/);
 });
 
 test("the numbers of each platform are read only when asked for", () => {

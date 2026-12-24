@@ -44,20 +44,28 @@ export function facebookBubbles(messages: readonly FacebookMessage[]): Bubble[] 
 }
 
 /**
+ * The comments that can be answered here. The server keeps one reply for each comment, so a second
+ * would take the place of the first in our record. Text already written for one is not taken away.
+ */
+export function answerable(events: readonly SocialEvent[], hasText: (event: SocialEvent) => boolean): SocialEvent[] {
+  return events.filter((event) => !event.manualRepliedAt || hasText(event));
+}
+
+/**
  * The comment the box answers: the one the reader chose, else one they are already writing an answer
- * to, else the newest that nobody answered, else the newest that only got an automatic reply.
+ * to, else the newest without any reply, else the newest that only got an automatic one.
  */
 export function commentToAnswer(
-  events: readonly SocialEvent[],
+  candidates: readonly SocialEvent[],
   chosen: string | null,
   hasText: (event: SocialEvent) => boolean,
 ): SocialEvent | null {
-  const newestFirst = [...events].reverse();
+  const newestFirst = [...candidates].reverse();
   return (
     newestFirst.find(({ _id }) => _id === chosen) ??
     newestFirst.find(hasText) ??
-    newestFirst.find(({ manualRepliedAt, autoRepliedAt }) => !manualRepliedAt && !autoRepliedAt) ??
-    newestFirst.find(({ manualRepliedAt }) => !manualRepliedAt) ??
+    newestFirst.find(({ autoRepliedAt }) => !autoRepliedAt) ??
+    newestFirst[0] ??
     null
   );
 }

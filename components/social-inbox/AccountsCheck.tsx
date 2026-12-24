@@ -43,7 +43,10 @@ function Check({ orgId, onAnswer }: { orgId: Id<"organizations">; onAnswer: (acc
   return null;
 }
 
-/** Asks whether the two accounts are connected. Only for someone who may see the settings. */
+/**
+ * Asks whether the two accounts are linked. The server answers from the keys it keeps, so a linked
+ * account may still have stopped working. Only for someone who may see the settings.
+ */
 export function AccountsCheck(props: Readonly<{ orgId: Id<"organizations">; onAnswer: (accounts: Accounts) => void }>) {
   const { t } = useLanguage();
   return (

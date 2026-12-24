@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
@@ -10,6 +10,7 @@ import { SelectField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
 import { getCodedErrorMessage } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import type { Conversation } from "./conversation";
 import type { SocialEvent } from "./thread";
@@ -17,11 +18,11 @@ import type { SocialEvent } from "./thread";
 type Choice = Readonly<{ orgId: Id<"organizations">; vehicleId: string; onChoose: (vehicleId: string) => void; error?: string }>;
 
 /** Cars the server found in the customer's words or in the post, and the whole list. */
-function CarChoice({ orgId, events, vehicleId, onChoose, error }: Choice & { events: readonly SocialEvent[] | undefined }) {
+function CarChoice({ orgId, events, vehicleId, onChoose, error }: Choice & { events: readonly SocialEvent[] }) {
   const { t } = useLanguage();
   const vehicles = useQuery(api.vehicles.listAll, { orgId });
   if (vehicles === undefined) return <div aria-hidden className={cn(skeletonBar, "h-11 sm:col-span-full")} />;
-  const suggestion = events?.findLast((event) => !event.vehicleId && event.vehicleSuggestion?.candidates?.length)?.vehicleSuggestion;
+  const suggestion = events.findLast((event) => !event.vehicleId && event.vehicleSuggestion?.candidates?.length)?.vehicleSuggestion;
   if (!vehicles?.length) return <p role="status" className="sm:col-span-full">{t("SocCarsNone")}</p>;
   return (
     <>
@@ -61,35 +62,67 @@ function CarChoice({ orgId, events, vehicleId, onChoose, error }: Choice & { eve
   );
 }
 
-/** Says which car a conversation is about, on those of its messages that have none. */
-export function CarDialog({ orgId, conversation, onClose }: Readonly<{
+/** Whose conversation it is, where, and the newest of its messages that will get the car. */
+function About({ conversation, name, events }: Readonly<{ conversation: Conversation; name: string; events: readonly SocialEvent[] }>) {
+  const { t } = useLanguage();
+  const newest = events.findLast((event) => !event.vehicleId);
+  return (
+    <span className="block [overflow-wrap:anywhere]">
+      <b><bdi>{name}</bdi></b>
+      {" · "}
+      {t(`SocWhere_${conversation.platform}_${conversation.kind}`)}
+      {newest && <bdi className="line-clamp-2">{newest.text || t("SocNoText")}</bdi>}
+    </span>
+  );
+}
+
+/**
+ * Says which car a conversation is about, on those of its messages that have none. The server's
+ * answer to the change has nothing in it, so the messages themselves are read before and after.
+ */
+export function CarDialog({ orgId, conversation, name, events, onClose }: Readonly<{
   orgId: Id<"organizations">;
   conversation: Conversation;
+  name: string;
+  events: readonly SocialEvent[];
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
+  const convex = useConvex();
   const save = useMutation(api.socialInbox.setConversationVehicle);
   const [vehicleId, setVehicleId] = useState("");
   const [error, setError] = useState<string>();
   const [refused, setRefused] = useState<string>();
-  // Read here too, so that what is saved goes by the messages as they are when the button is pressed.
-  const events = useQuery(api.socialInbox.listEventsForConversation, {
-    orgId,
-    customerId: conversation.customerId,
-    platform: conversation.platform,
-    conversationKind: conversation.kind,
-    conversationPostId: conversation.postId ?? undefined,
-  });
+
+  const readNow = () =>
+    convex.query(api.socialInbox.listEventsForConversation, {
+      orgId,
+      customerId: conversation.customerId,
+      platform: conversation.platform,
+      conversationKind: conversation.kind,
+      conversationPostId: conversation.postId ?? undefined,
+    });
+
+  /** How many of the messages without a car got this one. Null when that could not be read. */
+  async function countSaved(without: ReadonlySet<string>): Promise<number | null> {
+    try {
+      return (await readNow()).filter((event) => without.has(event._id) && event.vehicleId === vehicleId).length;
+    } catch (failure) {
+      console.error("Checking the saved car failed", failure);
+      return null;
+    }
+  }
 
   async function submit(): Promise<boolean> {
     setRefused(undefined);
     setError(vehicleId ? undefined : t("SocCarNeeded"));
     if (!vehicleId) return false;
-    if (events && !events.some((event) => !event.vehicleId)) {
-      setRefused(t("SocCarMoved"));
-      return false;
-    }
     try {
+      const without = new Set<string>((await readNow()).flatMap((event) => (event.vehicleId ? [] : [event._id])));
+      if (without.size === 0) {
+        setRefused(t("SocCarMoved"));
+        return false;
+      }
       await save({
         orgId,
         customerId: conversation.customerId,
@@ -98,7 +131,13 @@ export function CarDialog({ orgId, conversation, onClose }: Readonly<{
         conversationKind: conversation.kind,
         conversationPostId: conversation.postId ?? undefined,
       });
-      toast.success(t("SocCarSaved"));
+      const saved = await countSaved(without);
+      if (saved === null) toast.warning(interpolate(t("SocCarUnchecked"), { name }));
+      else if (saved > 0) toast.success(interpolate(t("SocCarSaved"), { name }));
+      else {
+        setRefused(t("SocCarNothing"));
+        return false;
+      }
       return true;
     } catch (failure) {
       console.error("Saving the car failed", failure);
@@ -107,7 +146,14 @@ export function CarDialog({ orgId, conversation, onClose }: Readonly<{
     }
   }
   return (
-    <WorkDialog title={t("SocCarTitle")} note={t("SocCarNote")} ok={t("SocCarSave")} onSubmit={submit} onClose={onClose}>
+    <WorkDialog
+      title={t("SocCarTitle")}
+      about={<About conversation={conversation} name={name} events={events} />}
+      note={t("SocCarNote")}
+      ok={t("SocCarSave")}
+      onSubmit={submit}
+      onClose={onClose}
+    >
       <LoadBoundary failed={t("SocCarsFailed")}>
         <CarChoice
           orgId={orgId}

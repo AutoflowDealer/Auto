@@ -9,7 +9,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { accountsHref, usePlatformName, type Accounts } from "./AccountsCheck";
 import { ReplySuggestion } from "./ReplySuggestion";
-import { replyKey, staysClosed, type Replies, type ReplyTarget, type SendFailure } from "./useReplies";
+import { closedBy, mayHaveArrived, needsChecking, replyKey, type Replies, type ReplyTarget, type SendFailure } from "./useReplies";
 
 type ClosedWhy = "readOnly" | "off" | "signin" | "window";
 const CLOSED_TEXT = {
@@ -30,16 +30,17 @@ export type ReplyBoxProps = Readonly<{
   canSettings: boolean;
   accounts: Accounts;
   replies: Replies;
-  onSent: () => void;
+  /** The reader started on this reply, so the box stays with the comment it answers. */
+  onWriting: () => void;
 }>;
 
-/** Why nothing can be written here, what can be done about it, and any text that was not sent. */
+/** Why nothing can be written here, what can be done about it, and any text that was kept. */
 function ClosedBox({ why, props, onTryAgain }: { why: ClosedWhy; props: ReplyBoxProps; onTryAgain?: () => void }) {
   const { t } = useLanguage();
   const platformName = usePlatformName();
   const { orgId, target, outside, canSettings, replies } = props;
   const { platform } = target.conversation;
-  const kept = replies.of(replyKey(target.conversation, target.eventId)).text;
+  const { text: kept, failure } = replies.of(replyKey(target.conversation, target.eventId));
   const connecting = why === "off" || why === "signin";
   return (
     <section className={cn(panel, "mb-3 mt-4 px-[18px] py-4 [overflow-wrap:anywhere]")}>
@@ -53,7 +54,9 @@ function ClosedBox({ why, props, onTryAgain }: { why: ClosedWhy; props: ReplyBox
       </p>
       {kept.trim() && (
         <div className="mt-3 border-t pt-3">
-          <p className="text-[0.9375rem] font-bold">{t("SocKeptText")}</p>
+          <p className="text-[0.9375rem] font-bold">
+            {mayHaveArrived(failure) ? interpolate(t("SocUnknown"), { platform: platformName(platform) }) : t("SocKeptText")}
+          </p>
           <p dir="auto" className="whitespace-pre-wrap">{kept}</p>
         </div>
       )}
@@ -84,18 +87,31 @@ export function OutsideLink({ href, platform }: Readonly<{ href: string; platfor
   );
 }
 
-const FAILURE_TEXT = { gone: "SocGone", refused: "SocRefused", unknown: "SocUnknown" } as const;
+/** The other reasons close the box. Once it is open again they are over, and only "not sent" is still true. */
+const FAILURE_TEXT: Partial<Record<SendFailure["kind"], "SocGone" | "SocRefused" | "SocUnknown">> = {
+  gone: "SocGone",
+  refused: "SocRefused",
+  unknown: "SocUnknown",
+};
 
-function FailureNote({ failure: { kind, coded }, platform }: { failure: SendFailure; platform: string }) {
+/** What became of the last send. After one without an answer, sending again takes one press more. */
+function FailureNote({ props, failure, onChecked }: { props: ReplyBoxProps; failure: SendFailure; onChecked?: () => void }) {
   const { t } = useLanguage();
-  const known = kind === "gone" || kind === "refused" ? kind : "unknown";
-  // With no answer it may have been sent, so "it was not sent" is not said then.
-  const sure = coded !== null || known !== "unknown";
+  const platformName = usePlatformName();
+  const why = FAILURE_TEXT[failure.kind];
+  const platform = platformName(props.target.conversation.platform);
   return (
-    <p role="alert" className="mb-2.5 font-bold text-(--show-accent-text)">
-      {sure && `${t("SocNotSent")} `}
-      {coded ?? interpolate(t(FAILURE_TEXT[known]), { platform })}
-    </p>
+    <div className="mb-2.5">
+      <p role="alert" className="font-bold text-(--show-accent-text)">
+        {!mayHaveArrived(failure) && `${t("SocNotSent")} `}
+        {failure.coded ?? (why && interpolate(t(why), { platform }))}
+      </p>
+      {onChecked && (
+        <button type="button" onClick={onChecked} className={cn(outlineButton, "mt-2")}>
+          {t("SocDidNotArrive")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -120,37 +136,35 @@ function WhereItGoes({ id, props }: { id: string; props: ReplyBoxProps }) {
   );
 }
 
-/** Where a reply is written, or why it cannot be. */
+/** Where a reply is written, or why it cannot be. Key it by what it answers. */
 export function ReplyBox(props: ReplyBoxProps) {
   const { t, isRtl } = useLanguage();
   const whereId = useId();
-  const platformName = usePlatformName();
-  const { orgId, target, comment, canReply, accounts, replies } = props;
+  const { orgId, target, comment, canReply, accounts, replies, onWriting } = props;
   const { platform } = target.conversation;
   const key = replyKey(target.conversation, target.eventId);
-  const { text, sending, failure } = replies.of(key);
+  const draft = replies.of(key);
+  const { text, sending, failure } = draft;
 
   if (!canReply) return <ClosedBox why="readOnly" props={props} />;
   if (accounts?.[platform].connected === false) return <ClosedBox why="off" props={props} />;
-  const closed = staysClosed(failure, target.answering);
+  const closed = closedBy(draft, target.answering, replies.trouble[platform]);
   if (closed) return <ClosedBox why={closed} props={props} onTryAgain={() => replies.reopen(key)} />;
 
-  async function send() {
-    if (await replies.send(target)) props.onSent();
-  }
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Shift+Enter is a new line, and an Enter that ends an input method's word is not a send.
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    void send();
+    void replies.send(target);
   }
   const isPublic = target.eventId !== null;
   const label = t(isPublic ? "SocWritePublic" : "SocWriteReply");
+  const held = needsChecking(draft);
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        void send();
+        void replies.send(target);
       }}
       className="sticky -bottom-3 z-10 mt-4 border-t bg-(--show-page) pb-3 pt-3 md:-bottom-8"
     >
@@ -162,7 +176,7 @@ export function ReplyBox(props: ReplyBoxProps) {
           {comment.answered && <b className="block text-(--show-amber-text)">{t("SocAlreadyAnswered")}</b>}
         </p>
       )}
-      {failure && <FailureNote failure={failure} platform={platformName(platform)} />}
+      {failure && <FailureNote props={props} failure={failure} onChecked={held ? () => replies.didNotArrive(key) : undefined} />}
       <div className="flex items-end gap-2">
         <textarea
           value={text}
@@ -172,11 +186,19 @@ export function ReplyBox(props: ReplyBoxProps) {
           aria-label={label}
           aria-describedby={whereId}
           placeholder={label}
-          onChange={(event) => replies.type(key, event.target.value)}
+          onFocus={onWriting}
+          onChange={(event) => {
+            onWriting();
+            replies.type(target, event.target.value);
+          }}
           onKeyDown={onKeyDown}
           className="field-sizing-content min-h-11 min-w-0 flex-1 resize-none overflow-hidden rounded-[22px] border border-input bg-(--show-page) px-[18px] py-2 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
         />
-        <button type="submit" disabled={sending || !text.trim()} className={cn(mainButton, "shrink-0 disabled:opacity-50")}>
+        <button
+          type="submit"
+          disabled={sending || held || !text.trim()}
+          className={cn(mainButton, "shrink-0 disabled:opacity-50")}
+        >
           {t(sending ? "SocSending" : isPublic ? "SocSendPublic" : "SocSend")}
         </button>
       </div>

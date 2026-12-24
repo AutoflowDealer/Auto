@@ -13,8 +13,8 @@ import { cn } from "@/lib/utils";
 import { accountsHref, type Accounts } from "./AccountsCheck";
 import { CarName } from "./CarName";
 import { conversationHref, conversationId, type Conversation, type Platform } from "./conversation";
-import { EVERYTHING, isNarrowed, ListTools, type ListChoices } from "./listTools";
-import type { Replies } from "./useReplies";
+import { isNarrowed, ListTools, type ListChoices } from "./listTools";
+import type { Replies, ReplyMark } from "./useReplies";
 
 type Row = FunctionReturnType<typeof api.socialInbox.listConversations>["page"][number];
 const PAGE_SIZE = 25;
@@ -29,17 +29,21 @@ const conversationOf = ({ customerId, platform, conversationKind, conversationPo
 export type Summary = Readonly<{
   empty: boolean;
   waiting: number;
-  /** Every conversation was read, so the count is exact and the oldest is known. */
+  /** Every conversation was read, so the count is exact. */
   exact: boolean;
   allAnswered: boolean;
-  /** The one that has waited longest among those read. */
-  startHref: string | null;
-  startAt: number;
+  /** Of those that wait, the one whose last activity is the oldest. Since when it waits the server does not say. */
+  nextHref: string | null;
   onInstagram: boolean;
   onFacebook: boolean;
 }> | null;
 
-const MARK_TEXT = { NotSent: "SocTagNotSent", Sending: "SocTagSending", Unsent: "SocTagUnsent" } as const;
+const MARK_TEXT = {
+  NotSent: "SocTagNotSent",
+  Unknown: "SocTagUnknown",
+  Sending: "SocTagSending",
+  Unsent: "SocTagUnsent",
+} as const satisfies Record<ReplyMark, string>;
 
 function ConversationLink({ orgId, row, open, now, replies }: Readonly<{
   orgId: string;
@@ -112,14 +116,14 @@ function ListBones() {
   );
 }
 
-/** Nobody has written yet. Connecting is offered only when an account is known to be off. */
+/** Nobody has written yet. Nothing is said of the accounts until the check answered, and then only whether they are linked. */
 function NothingYet({ orgId, accounts }: { orgId: string; accounts: Accounts }) {
   const { t } = useLanguage();
   const off = accounts !== null && !(accounts.instagram.connected && accounts.facebook.connected);
   return (
     <div className={cn(panel, "px-[18px] py-[22px] @min-[640px]:p-8")}>
       <p className="text-lg font-bold">{t("SocEmptyTitle")}</p>
-      <p className="text-muted-foreground">{t(off ? "SocEmptyConnect" : "SocEmptyConnected")}</p>
+      {accounts && <p className="text-muted-foreground">{t(off ? "SocEmptyConnect" : "SocEmptyLinked")}</p>}
       {off && (
         <Link href={accountsHref(orgId)} className={cn(outlineButton, "mt-4 w-fit")}>
           {t("SocConnect")}
@@ -131,7 +135,7 @@ function NothingYet({ orgId, accounts }: { orgId: string; accounts: Accounts }) 
 
 function useSummary(rows: readonly Row[], status: string, choices: ListChoices, orgId: string, onSummary: (summary: Summary) => void) {
   const waiting = rows.filter((row) => row.needsReply);
-  const longest = waiting.reduce<Row | null>((first, row) => (first && first.latestCreationTime <= row.latestCreationTime ? first : row), null);
+  const next = waiting.reduce<Row | null>((first, row) => (first && first.latestCreationTime <= row.latestCreationTime ? first : row), null);
   const known = status !== "LoadingFirstPage" && !isNarrowed(choices) && choices.show !== "done";
   const exact = status === "Exhausted";
   // "All answered" and "nothing yet" are read from every conversation, not from those that wait.
@@ -139,15 +143,14 @@ function useSummary(rows: readonly Row[], status: string, choices: ListChoices, 
   const empty = whole && rows.length === 0;
   const allAnswered = whole && rows.length > 0 && waiting.length === 0;
   const count = waiting.length;
-  const startHref = longest ? conversationHref(orgId, conversationOf(longest)) : null;
-  const startAt = longest?.latestCreationTime ?? 0;
+  const nextHref = next ? conversationHref(orgId, conversationOf(next)) : null;
   const from = (platform: Platform) => rows.some((row) => row.platform === platform);
   const onInstagram = from("instagram");
   const onFacebook = from("facebook");
   useEffect(() => {
-    onSummary(known ? { empty, waiting: count, exact, allAnswered, startHref, startAt, onInstagram, onFacebook } : null);
+    onSummary(known ? { empty, waiting: count, exact, allAnswered, nextHref, onInstagram, onFacebook } : null);
     return () => onSummary(null);
-  }, [known, empty, count, exact, allAnswered, startHref, startAt, onInstagram, onFacebook, onSummary]);
+  }, [known, empty, count, exact, allAnswered, nextHref, onInstagram, onFacebook, onSummary]);
 }
 
 /** Every conversation, those that wait first, and ways to find one. */
@@ -185,7 +188,7 @@ export function ConversationPane({ orgId, openId, choices, onChoices, accounts, 
       !term ||
       [row.senderDisplayName, row.latestText, row.vehicleSummary, row.latestSenderHandle].some((text) => text?.toLowerCase().includes(term)),
   );
-  // The server gives the newest first. Those that wait come before the rest, the longest waiting on top.
+  // The server gives the newest first. Those that wait come before the rest, the oldest last activity on top.
   const waiting = matching.filter((row) => row.needsReply);
   if (!choices.newestFirst) waiting.sort((a, b) => a.latestCreationTime - b.latestCreationTime);
   const ordered = [...waiting, ...matching.filter((row) => !row.needsReply)];
@@ -211,12 +214,7 @@ export function ConversationPane({ orgId, openId, choices, onChoices, accounts, 
       {loading ? (
         <ListBones />
       ) : ordered.length === 0 ? (
-        <div>
-          <p role="status" className="text-muted-foreground">{t(none)}</p>
-          <button type="button" onClick={() => onChoices(EVERYTHING)} className={cn(outlineButton, "mt-3")}>
-            {t("SocShowEverything")}
-          </button>
-        </div>
+        <p role="status" className="text-muted-foreground">{t(none)}</p>
       ) : (
         <ul aria-label={t("SocList")} className="border-t">
           {shown.map((row) => {

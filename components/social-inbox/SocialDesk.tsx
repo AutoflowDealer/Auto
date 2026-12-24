@@ -1,22 +1,20 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageHead } from "@/components/page-kit/PageFrame";
 import { CalmLine } from "@/components/page-kit/StatusPanel";
 import { mainButton } from "@/components/page-kit/styles";
-import { useNow, When } from "@/components/page-kit/When";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
-import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { AccountsCheck, DisconnectedNotes, type Accounts } from "./AccountsCheck";
-import { CarDialog } from "./CarDialog";
-import { conversationId, conversationIn, type Conversation, type Platform } from "./conversation";
+import { conversationId, conversationIn, type Platform } from "./conversation";
 import { ConversationPane, type Summary } from "./ConversationPane";
 import { EVERYTHING, type ListChoices } from "./listTools";
 import { PlatformNumbers } from "./PlatformNumbers";
@@ -25,20 +23,20 @@ import { ThreadPane, type Can } from "./ThreadPane";
 import { useReplies } from "./useReplies";
 import { useSocialResync } from "./useSocialResync";
 
-/** How many wait, and since when. An exact count and an oldest are said only when all were read. */
-function WaitingLine({ summary }: { summary: Summary }) {
-  const { t, locale } = useLanguage();
-  const now = useNow();
-  if (!summary?.waiting) return null;
-  const waiting = counted({ t, locale }, summary.exact ? "SocWaiting" : "SocWaitingMin", summary.waiting);
-  if (!summary.exact) return <>{waiting}.</>;
-  const [before, after] = interpolate(t("SocOldest"), { waiting }).split("{when}");
+/** On a phone, the way back to the list. It stays under the top bar in a long conversation. */
+function BackLink({ orgId }: { orgId: string }) {
+  const { t } = useLanguage();
   return (
-    <>
-      {before}
-      <When at={summary.startAt} now={now} />
-      {after}
-    </>
+    <div className="sticky top-(--soc-top) z-10 bg-(--show-page) @min-[860px]:hidden">
+      <Link
+        href={`/${orgId}/social-inbox`}
+        scroll={false}
+        className="inline-flex min-h-11 items-center gap-2 font-bold focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+      >
+        <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
+        {t("SocBack")}
+      </Link>
+    </div>
   );
 }
 
@@ -47,7 +45,7 @@ function WaitingLine({ summary }: { summary: Summary }) {
  * open. Everything typed lives here, above the parts that load, so no failed read takes it away.
  */
 export function SocialDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
   const { hasPermission } = usePermissions();
   const open = conversationIn(useSearchParams());
   const openId = open && conversationId(open);
@@ -56,7 +54,14 @@ export function SocialDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) 
   const [choices, setChoices] = useState<ListChoices>(EVERYTHING);
   const [accounts, setAccounts] = useState<Accounts>(null);
   const [summary, setSummary] = useState<Summary>(null);
-  const [carFor, setCarFor] = useState<Conversation | null>(null);
+  const { accountsSeen } = replies;
+  const onAccounts = useCallback(
+    (answer: Accounts) => {
+      setAccounts(answer);
+      accountsSeen(answer);
+    },
+    [accountsSeen],
+  );
 
   const can: Can = {
     reply: hasPermission(PERMISSIONS.EDIT_LEADS),
@@ -73,12 +78,12 @@ export function SocialDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) 
       <div className={cn("space-y-5", besideOnly)}>
         <PageHead
           title={t("SocialInbox")}
-          note={summary?.waiting ? <WaitingLine summary={summary} /> : undefined}
+          note={summary?.waiting ? `${counted({ t, locale }, summary.exact ? "SocWaiting" : "SocWaitingMin", summary.waiting)}.` : undefined}
           action={
             <div className="flex flex-wrap items-center gap-2.5 empty:hidden">
-              {!open && can.reply && summary?.startHref && (
-                <Link href={summary.startHref} scroll={false} className={mainButton}>
-                  {t(summary.exact ? "SocStartOldest" : "SocStart")}
+              {!open && can.reply && summary?.nextHref && (
+                <Link href={summary.nextHref} scroll={false} className={mainButton}>
+                  {t("SocAnswerNext")}
                 </Link>
               )}
               <SocialResyncMenu q={{ t, resync, isManager: can.chooseCar }} />
@@ -86,7 +91,7 @@ export function SocialDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) 
           }
         />
         {summary?.allAnswered && <CalmLine>{t("SocAllAnswered")}</CalmLine>}
-        {can.settings && <AccountsCheck orgId={orgId} onAnswer={setAccounts} />}
+        {can.settings && <AccountsCheck orgId={orgId} onAnswer={onAccounts} />}
         <DisconnectedNotes orgId={orgId} accounts={accounts} used={used} />
       </div>
       <div
@@ -110,16 +115,11 @@ export function SocialDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) 
           </LoadBoundary>
         </div>
         {open ? (
-          <div className="min-w-0">
+          // Cancels <main>'s padding for what stays under the top bar.
+          <div className="min-w-0 [--soc-top:-0.75rem] sm:[--soc-top:-1rem] md:[--soc-top:-1.5rem] lg:[--soc-top:-2rem]">
+            <BackLink orgId={orgId} />
             <LoadBoundary key={openId} failed={t("SocThreadFailed")}>
-              <ThreadPane
-                orgId={orgId}
-                conversation={open}
-                can={can}
-                accounts={accounts}
-                replies={replies}
-                onChooseCar={() => setCarFor(open)}
-              />
+              <ThreadPane orgId={orgId} conversation={open} can={can} accounts={accounts} replies={replies} />
             </LoadBoundary>
           </div>
         ) : (
@@ -132,7 +132,6 @@ export function SocialDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) 
       <div className={besideOnly}>
         <PlatformNumbers orgId={orgId} />
       </div>
-      {carFor && can.chooseCar && <CarDialog orgId={orgId} conversation={carFor} onClose={() => setCarFor(null)} />}
     </>
   );
 }
