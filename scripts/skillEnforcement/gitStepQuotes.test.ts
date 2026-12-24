@@ -11,6 +11,7 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     String.raw`grep -n \' notes.md; git push origin HEAD; echo \'`,
     // PowerShell does not escape with a backslash, so this quote ends after `dir\`.
     String.raw`echo "C:\dir\"; git push origin HEAD; echo "done"`,
+    String.raw`echo "C:\dir\"; sh -c "git push origin HEAD"; echo "C:\dir\"`,
     // An emoji is two UTF-16 units, so an index that counts characters blanks a part of the push.
     'echo "🤖🤖🤖🤖🤖🤖🤖🤖 done"; git push origin HEAD',
     // Quotes inside a command substitution pair on their own, so the push stands between two of them.
@@ -38,6 +39,7 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     [String.raw`git -c user.name="A B" commit -m x`, "commit", []],
     [String.raw`git -C "my dir" -c user.name='A B' push`, "push", ["my dir"]],
     [String.raw`git -C "C:\dir\" push`, "push", ["C:\\dir\\"]],
+    [String.raw`git -C C:\dir\ push`, "push", ["C:\\dir\\"]],
     [String.raw`git -C it\'s push`, "push", [String.raw`it\'s`]],
   ])("the step after an option value with quotes is read in %s", (command, step, dirs) => {
     expect(stepsOf(command)).toEqual([{ step, dirs, unknown: false }]);
@@ -49,6 +51,26 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     [String.raw`git -c a=b\' commit -m x; echo \' push`, "commit"],
   ])("an escaped quote in an option value does not hide the step in %s", (command, step) => {
     expect(stepsOf(command)).toContainEqual({ step, dirs: [], unknown: false });
+  });
+
+  // Bash writes a quote inside single quotes as '\'' and each of these commands runs its step.
+  test.each([
+    [String.raw`bash -c 'git -C '\''/r'\'' push origin HEAD'`, "push"],
+    [String.raw`bash -c 'git -C '\''/r'\'' commit -m "fix it"'`, "commit"],
+    [String.raw`bash -c 'git -c user.name='\''Bot'\'' commit -m "fix it"'`, "commit"],
+    [String.raw`bash -c "git -C /r"' push'; echo "done"`, "push"],
+    [String.raw`bash -c 'git -C '\''/r'\'' -c user.name="A B" push'`, "push"],
+    [String.raw`timeout 60 git -c a="x\"" push origin HEAD; echo \"`, "push"],
+    [String.raw`FOO=1 git -C "a\"b" commit -am wip; echo \"`, "commit"],
+    [String.raw`timeout 60 git -c a="x\"" push origin "HEAD" "x\""`, "push"],
+    [String.raw`timeout 60 git --git-dir=/a\ b push`, "push"],
+    [String.raw`bash -c "git -C \"/r\" push"`, "push"],
+    [String.raw`bash -c "git -C /a\ b push"`, "push"],
+    [String.raw`bash -c "git -C \"/a b\" push"`, "push"],
+    [String.raw`bash -c 'git -C '\''/a b'\'' commit -m x'`, "commit"],
+    [`timeout 60 "git" -C "" push origin HEAD`, "push"],
+  ])("a value that can be read in more than one way does not hide the step in %s", (command, step) => {
+    expect(stepsOf(command).map((s) => s.step)).toContain(step);
   });
 
   test.each([
@@ -72,4 +94,11 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     expect(stepsOf(`git ${`${option} `.repeat(times)}status`)).toEqual([]);
     expect(performance.now() - start).toBeLessThan(2000);
   }, 20_000);
+
+  // Every escaped quote here could also start a quoted part, which doubled the time for each one.
+  test("one long option value does not make the scan backtrack", () => {
+    const start = performance.now();
+    expect(stepsOf(`git -C ${String.raw`\""x"`.repeat(34)}' status`)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  }, 60_000);
 });

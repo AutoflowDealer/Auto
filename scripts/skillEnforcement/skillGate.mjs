@@ -20,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
 import { pushPreflightProblem, withoutComments } from "./pushPreflight.mjs";
+import { QUOTED_VALUE, countGitSteps } from "./gitStepReadings.mjs";
 import { asLines, linesOf } from "./transcriptLines.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
@@ -36,7 +37,7 @@ export function gitExecutable(exists = existsSync, resolve = resolveTrustedGitEx
 }
 
 // An option value with its quoted parts, or a run of non-spaces when a quote does not close. The lookahead keeps one reading, so options cannot backtrack.
-const ARG = String.raw`(?=(?<arg>(?:\\["']|"[^"]*"|'[^']*'|[^\s"'])+(?!\S)|\S+))\k<arg>`;
+const ARG = String.raw`(?=(?<arg>${QUOTED_VALUE}|\S+))\k<arg>`;
 const GIT_OPTIONS = String.raw`((?:\s+(?:-[Cc]\s+${ARG}|-(?![Cc]\s)[\w-]+(?:=\S+)?))*)`;
 const GIT_STEP = new RegExp(
   String.raw`\bgit(?:\.\w+)?\b${GIT_OPTIONS}\s+(?<step>commit|push)\b`,
@@ -448,12 +449,11 @@ export function gitSteps(original) {
   }
   if (expandsCommandOrSubcommand(original)) steps.push(unknownStep("commit"), unknownStep("push"));
   // A quoted or escaped command word (`"git" push`, `g"it" push`, `git "push"`) is the same
-  // command to the shell. Steps seen only after normalising are unknown: the files cannot be read.
-  const seen = normalizeWords(command);
+  // command to the shell. Steps seen only so, or in another reading of an option value, are unknown.
+  const counts = [scan, normalizeWords(command)].map((text) => countGitSteps(text, (index) => isTextArgument(text, index)));
   for (const type of ["commit", "push"]) {
-    const found = [...seen.matchAll(GIT_STEP)].filter((m) => m.groups.step.toLowerCase() === type && !isTextArgument(seen, m.index)).length;
     const have = steps.filter((st) => st.step === type).length;
-    for (let i = have; i < found; i++) steps.push(unknownStep(type));
+    for (let i = have; i < Math.max(...counts.map((c) => c[type])); i++) steps.push(unknownStep(type));
   }
   return steps;
 }
