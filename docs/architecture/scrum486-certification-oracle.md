@@ -2170,7 +2170,7 @@ This is harness evidence, not real-backend, OCC, production or pilot certificati
 | Target boundary | Without view:vehicles, the server returns a plain label and null href. Foreign/deleted source has no label. The UI follows href alone with no per-row permission lookup; its statement gate remains | Backend missing-target case and EN/AR component permission cases; `source href alone controls links without a client permission lookup` |
 | Tenancy | Supplier from org B supplied to org A refuses; querying org B without membership refuses; finance permission absent refuses | Backend public-reader refusal case |
 | Safe error | Stored NaN retains the money reader's existing refusal in both views. Only unexpected navigation enrichment errors become SUPPLIER_NAVIGATION_UNAVAILABLE. UI errors remain localized, without raw technical text | Backend `invalid stored money keeps the money reader error contract` and component error cases |
-| Direct vehicle opening | Missing id or vehicle permission produces no direct record query. A supplier id outside loaded inventory opens the actual detail dialog using vehicles.get, without inventory-list queries | `components/suppliers/management/SupplierVehicleTarget.test.tsx` |
+| Direct vehicle opening | Missing id or vehicle permission produces no direct record query. A supplier id outside loaded inventory opens the car's own page using vehicleLinks.getSupplierTarget, and the way there through the old list address starts no inventory-list query. The page's link back opens the list, which reads the inventory then | `components/suppliers/management/SupplierVehicleTarget.test.tsx` |
 
 ### SCRUM869-navigation-bounds
 
@@ -2416,19 +2416,19 @@ Harness evidence only (convex-test): no production or browser certification.
 
 ## SCRUM-1216: reads behind the vehicles page (2026-12-22)
 
-Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `components/vehicles/VehiclePageRoleReads.test.tsx`. Design: `docs/adr/2026-12-22-scrum1216-vehicle-screen-role-reads.md`.
+Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `components/vehicles/page/VehiclePageRetries.test.tsx` (the car's own page, SCRUM-1207); the two cells of rights withdrawn with the test drive dialog open are in `components/vehicles/VehiclePageRoleReads.test.tsx`. Design: `docs/adr/2026-12-22-scrum1216-vehicle-screen-role-reads.md`.
 
 | Cell | Required result | Bound test |
 | --- | --- | --- |
 | Each default role, each read or write listed in `test-utils/vehiclePageReadRules.ts` (the gated ones and the subscription read, not every read behind the page) | the real function refuses or answers exactly as the table says | `%s is refused exactly what the table says` |
 | Custom roles holding one permission | the same | `a custom role with %s %s is refused exactly what the table says` |
 | Plan without Social Inbox, owner included | marketing reads refused | `a plan without Social Inbox refuses the marketing reads even for the owner` |
-| Each default role opens a vehicle | no crash; Marketing only with `view:settings` | `%s can open a vehicle; Marketing is offered only with view:settings` |
-| Test drive controls per default role | only what the server accepts | `%s is offered only the test drive actions the server accepts` |
+| Each default role opens a vehicle | no crash; Marketing only with `view:settings` | `%s can open it; advertising needs view:settings, and a test drive what the server accepts` |
+| Test drive controls per default role | only what the server accepts | the same test |
 | Right to log a drive withdrawn with the dialog open | submit disabled, refusal shown, typed values kept | `a new drive cannot be submitted, says why, and keeps what was typed` |
 | Right to complete a drive withdrawn with the dialog open | submit disabled, refusal shown | `a saved drive cannot be completed without edit:sales` |
-| Plan read refused | the vehicle opens, Marketing not offered | `a refused plan read opens the vehicle without Marketing` |
-| Custom role without `view:vehicle_info`, held deposit, `approve:requests` | lands on Overview with Refund and Forfeit | `%s without view:vehicle_info still lands on Overview, with the held deposit's actions` |
+| Plan read refused | the vehicle opens, Marketing not offered | `%s opens the car without advertising` |
+| Custom role without `view:vehicle_info`, held deposit, `approve:requests` | the deposit shows with Refund and Forfeit | `%s without view:vehicle_info still shows a held deposit, with its actions for an approver` |
 | Marketing tab before both connection reads answer (component `VehicleMarketingTab.test.tsx`) | loading, never "not connected" | `says loading while %s` |
 
 Harness evidence only (convex-test and jsdom): no production or real-backend certification.

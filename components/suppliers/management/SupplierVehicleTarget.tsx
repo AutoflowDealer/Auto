@@ -1,32 +1,24 @@
 "use client";
 
-import { useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { useQuery } from "convex/react";
-import { api } from "@/convex/_generated/api";
+import { useEffect, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { LotBones } from "@/components/vehicles/list/LotBones";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { VehicleDetailsDialog } from "@/components/vehicles/VehicleDetailsDialog";
-import { QueryErrorBoundary, SupplierLoadError, useTranslate } from "./shared";
 
-function VehicleTargetBody({ orgId, recordId }: Readonly<{ orgId: Id<"organizations">; recordId: string }>) {
-  const [open, setOpen] = useState(true);
-  const { hasPermission, isLoading } = usePermissions();
-  const translate = useTranslate();
-  const allowed = open && !isLoading && hasPermission("view:vehicles");
-  const vehicle = useQuery(api.vehicleLinks.getSupplierTarget, allowed ? { orgId, linkValue: recordId } : "skip");
-  if (!allowed) return null;
-  if (vehicle === undefined) return <output className="block p-3 text-sm">{translate("SuppliersRelationshipsLoading")}</output>;
-  if (!vehicle) return <SupplierLoadError />;
-  return <VehicleDetailsDialog vehicle={vehicle} open onOpenChange={setOpen} canViewPurchasePrice={hasPermission("view:cost_price")} />;
-}
-
-/** Supplier links open one exact record without walking the inventory's paginated list. */
-export function SupplierVehicleTarget({ orgId }: Readonly<{ orgId: Id<"organizations"> | null }>) {
+/**
+ * Addresses that named one car on the list, from supplier pages and from notifications already sent, now lead to that
+ * car's own page. It says "not found" by itself, so nothing is read here, and the list (`children`) is not started for
+ * someone who is only passing through.
+ */
+export function SupplierVehicleTarget({ orgId, children }: Readonly<{ orgId: Id<"organizations"> | null; children?: ReactNode }>) {
   const search = useSearchParams();
-  const recordId = search.get("supplierVehicleId");
-  if (!orgId || !recordId) return null;
-  return <QueryErrorBoundary key={`${orgId}:${recordId}`} render={() => <SupplierLoadError />}>
-    <VehicleTargetBody orgId={orgId} recordId={recordId} />
-  </QueryErrorBoundary>;
+  const router = useRouter();
+  const { hasPermission, isLoading } = usePermissions();
+  const car = search.get("supplierVehicleId") || search.get("highlightId");
+  const allowed = !isLoading && hasPermission("view:vehicles");
+  useEffect(() => {
+    if (orgId && car && allowed) router.replace(`/${orgId}/vehicles/${encodeURIComponent(car)}`);
+  }, [orgId, car, allowed, router]);
+  return car ? <LotBones /> : children;
 }

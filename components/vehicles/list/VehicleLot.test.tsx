@@ -83,9 +83,6 @@ vi.mock("@/components/vehicles/VehicleDialog", async () => {
     },
   };
 });
-vi.mock("@/components/vehicles/VehicleDetailsDialog", () => ({
-  VehicleDetailsDialog: (told: Record<string, unknown>) => { state.opened.details = told; return null; },
-}));
 vi.mock("@/components/vehicles/VehicleImportDialog", () => ({
   VehicleImportDialog: (told: Record<string, unknown>) => { state.opened.import = told; return null; },
 }));
@@ -220,8 +217,11 @@ test("someone who may not see costs meets none, in the list, the requests, the o
   expect(text()).toContain("Would change: colour");
   expect(text()).not.toMatch(/cost|profit|commission|7,123|6,500/i);
   for (const option of screen.getAllByRole("option")) expect(option.textContent).not.toMatch(/cost|profit|commission/i);
-  press(/^Make Old/, row("Old"));
-  expect(state.opened.details).toMatchObject({ canViewPurchasePrice: false });
+});
+
+test("a car's name leads to its own page", () => {
+  render(<VehiclesPage />);
+  expect(within(row("Old")).getByRole("link", { name: /^Make Old/ }).getAttribute("href")).toBe("/org1/vehicles/Old");
 });
 
 test("a missing cost is pointed out to someone who may see costs", () => {
@@ -310,6 +310,19 @@ test("requests come first, and a new car needs its owner named before it is appr
   await waitFor(() => expect((within(dialog).getByRole("button", { name: /^Approve: .*Old/ }) as HTMLButtonElement).disabled).toBe(false));
   press(/^Approve: .*Old/, dialog);
   await waitFor(() => expect(state.sent[1]).toEqual({ name: "vehicleRequests:resolve", args: { orgId: "org1", requestId: "r1", status: "APPROVED" } }));
+});
+
+test("the way here from the page of one car opens the requests at once, only for someone who may answer them", () => {
+  state.answers["vehicleRequests:listPending"] = [
+    { _id: "r1", _creationTime: NOW - DAY, requestedStatus: "IN_REPAIR", user: { name: "Lina" }, vehicle: { make: "Make", model: "Old", year: 2020, currentStatus: "AVAILABLE" } },
+  ];
+  params = new URLSearchParams("approvals=true");
+  const view = render(<VehiclesPage />);
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name: /^Approve: .*Old/ })).toBeTruthy();
+  view.unmount();
+  state.permissions = ["view:vehicles", "edit:vehicles:request"];
+  render(<VehiclesPage />);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("requests that could not be read are not called none", () => {

@@ -142,14 +142,16 @@ describe("the handover: the server's answer wins", () => {
     expect(screen.getByTestId("deal-next-step-action").textContent).toBe("سجّل دفعة العميل");
   });
 
-  test("the unpostable approval is said with the server's own figures", () => {
+  test("an approval above the approved value asks for the missing first payment, not for a review", () => {
     page({
       deal: financedDeal({ money: { forward: { dueMinor: 0, depositMinor: 0, approvalExcessMinor: 250_000, contributionMinor: 0, onBooksMinor: 0 } } }),
-      financialOverview: loaded(overviewOf({ approvedPurchaseAmountMinor: 9_000_000, customerFirstPaymentMinor: 1_150_000 })),
+      financialOverview: loaded(overviewOf({ approvedPurchaseAmountMinor: 9_000_000, customerFirstPaymentMinor: 1_150_000, customerPaidToDealer: { heldDepositMinor: 100_000, totalMinor: 100_000 }, supplier: { consigned: true, direction: "NOT_INVOLVED", amountMinor: null, route: "DIRECT_TO_SUPPLIER" } })),
       workflowAction: handOver,
       handoverDecision: handoverStopped("ACCOUNTING", ["HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"]),
+      closingChecklist: { readiness: readinessOf("UNAVAILABLE", [], { unavailableReasonCode: "EXCESS_FIRST_PAYMENT_UNPROVEN" } as never) },
     });
-    expect(panel().textContent).toMatch(/القيمة المعتمدة 9,000.*أكثر منها بـ 250/);
+    expect(panel().textContent).toMatch(/معنا 100 .*وهي 1,150 .*250 .*إلنا/);
+    expect(panel().textContent).not.toContain("المحاسب");
   });
 
   test.each([
