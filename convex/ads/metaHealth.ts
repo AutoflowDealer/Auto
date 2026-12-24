@@ -5,6 +5,7 @@ import { internal } from "../_generated/api";
 import { getValidatedEnv } from "../utils/env";
 import { enumerateAdAccounts } from "./metaGraph";
 import { openMetaAdsToken } from "./metaAdsCrypto";
+import { logMetaAdsFailure } from "./metaConnectionErrors";
 
 /**
  * SCRUM-1171 S2 (I6, I7): daily Meta ads connection health.
@@ -27,7 +28,7 @@ export const checkAll = internalAction({
       }
       return { scheduled: orgIds.length };
     } catch (error) {
-      console.error("Meta ads health fan-out failed", error);
+      logMetaAdsFailure("Meta ads health fan-out failed", error);
       return { scheduled: 0 };
     }
   },
@@ -69,7 +70,7 @@ export const healthCheckOrg = internalAction({
       }
       return await record({ kind: result.kind, reasonCode: result.reasonCode });
     } catch (error) {
-      console.error("Meta ads health check failed", error);
+      logMetaAdsFailure("Meta ads health check failed", error);
       return { applied: false };
     }
   },

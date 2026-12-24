@@ -4,6 +4,7 @@ import { internalMutation } from "../functions";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { requireOwner } from "../utils/tenancy";
+import { writeAuditLog } from "../utils/auditLog";
 import { pendingAdAccountValidator } from "../schema/ads.schema";
 import { isMetaAdsPilotOrg, requireMetaAdsPilotOrg } from "./metaPilot";
 import { throwStaleConnection } from "./metaConnectionErrors";
@@ -19,6 +20,25 @@ const MAX_CONNECTION_ROWS = 500;
 
 export async function findConnection(ctx: QueryCtx, orgId: Doc<"organizations">["_id"]): Promise<Doc<"metaAdConnections"> | null> {
   return await ctx.db.query("metaAdConnections").withIndex("by_org", (q) => q.eq("orgId", orgId)).unique();
+}
+
+/** A health check may run, and write, only for a pilot org that exists and is not suspended. */
+async function isCheckableOrg(ctx: QueryCtx, orgId: Doc<"organizations">["_id"]): Promise<boolean> {
+  if (!isMetaAdsPilotOrg(orgId)) return false;
+  const org = await ctx.db.get(orgId);
+  return org !== null && !org.suspended;
+}
+
+/** One audit row per owner change, in the caller's transaction. `after` never holds the token, ciphertext or iv. */
+export async function auditConnection(
+  ctx: MutationCtx,
+  actor: Doc<"users">,
+  action: "connect" | "reconnect" | "select_accounts" | "disconnect",
+  connectionId: Doc<"metaAdConnections">["_id"],
+  orgId: Doc<"organizations">["_id"],
+  after: { status: Doc<"metaAdConnections">["status"]; generation: number; accountCount?: number; accountIds?: string[] }
+): Promise<void> {
+  await writeAuditLog(ctx, actor, { action: `metaAds.${action}`, targetTable: "metaAdConnections", targetId: connectionId, orgId, after });
 }
 
 /** Owner and pilot admission for the connect action. Returns the generation the action started from. */
@@ -47,7 +67,7 @@ export const saveConnection = internalMutation({
     pendingAccounts: v.array(pendingAdAccountValidator),
   },
   handler: async (ctx, args): Promise<{ generation: number }> => {
-    await requireOwner(ctx, args.orgId);
+    const { user } = await requireOwner(ctx, args.orgId);
     requireMetaAdsPilotOrg(args.orgId);
     const row = await findConnection(ctx, args.orgId);
     const current = row?.generation ?? 0;
@@ -65,8 +85,14 @@ export const saveConnection = internalMutation({
       lastCheckedAt: now,
       updatedAt: now,
     };
-    if (row) await ctx.db.replace(row._id, fields);
-    else await ctx.db.insert("metaAdConnections", fields);
+    let connectionId = row?._id;
+    if (connectionId) await ctx.db.replace(connectionId, fields);
+    else connectionId = await ctx.db.insert("metaAdConnections", fields);
+    await auditConnection(ctx, user, row?.ciphertext ? "reconnect" : "connect", connectionId, args.orgId, {
+      status: fields.status,
+      generation: fields.generation,
+      accountCount: args.pendingAccounts.length,
+    });
     return { generation: current + 1 };
   },
 });
@@ -75,9 +101,7 @@ export const saveConnection = internalMutation({
 export const readSealedForHealth = internalQuery({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
-    if (!isMetaAdsPilotOrg(args.orgId)) return null;
-    const org = await ctx.db.get(args.orgId);
-    if (!org || org.suspended) return null;
+    if (!(await isCheckableOrg(ctx, args.orgId))) return null;
     const row = await findConnection(ctx, args.orgId);
     if (!row || !row.ciphertext || !row.iv || row.keyVersion === undefined) return null;
     if (row.status === "disconnected" || row.status === "lost") return null;
@@ -89,8 +113,10 @@ export const readSealedForHealth = internalQuery({
 export const listOrgsToCheck = internalQuery({
   args: {},
   handler: async (ctx) => {
-    const rows = await ctx.db.query("metaAdConnections").take(MAX_CONNECTION_ROWS);
+    const rows = await ctx.db.query("metaAdConnections").take(MAX_CONNECTION_ROWS + 1);
+    if (rows.length > MAX_CONNECTION_ROWS) console.warn("Meta ads health check: more connections exist than one run can visit.");
     return rows
+      .slice(0, MAX_CONNECTION_ROWS)
       .filter((row) => row.ciphertext !== undefined && (row.status === "healthy" || row.status === "failed"))
       .map((row) => row.orgId);
   },
@@ -121,6 +147,7 @@ export const recordHealth = internalMutation({
   handler: async (ctx, args): Promise<{ applied: boolean }> => {
     const row = await findConnection(ctx, args.orgId);
     if (!row || row.generation !== args.generation || row.status === "disconnected") return { applied: false };
+    if (!(await isCheckableOrg(ctx, args.orgId))) return { applied: false };
     const now = Date.now();
     const outcome = args.outcome;
     if (outcome.kind === "failed") {
@@ -137,7 +164,9 @@ export const recordHealth = internalMutation({
       return { applied: true };
     }
     const seen = new Map(outcome.accounts.map((a) => [a.accountId, a]));
-    await ctx.db.patch(row._id, { status: "healthy", reasonCode: undefined, lastCheckedAt: now, updatedAt: now });
+    // The enumeration is complete, so it also replaces what the picker offers.
+    const pendingAccounts = outcome.accounts.map((a) => ({ accountId: a.accountId, name: a.name, currency: a.currency }));
+    await ctx.db.patch(row._id, { status: "healthy", reasonCode: undefined, pendingAccounts, lastCheckedAt: now, updatedAt: now });
     for (const account of accounts) {
       if (account.reasonCode === "deselected") continue;
       const found = seen.get(account.metaAccountId);

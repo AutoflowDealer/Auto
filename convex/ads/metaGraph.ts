@@ -18,7 +18,7 @@ export const META_ADS_MAX_PAGES = 10;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** Permissions a read-only ads token may carry. `ads_management` or anything else refuses the token. */
-export const META_ADS_ALLOWED_PERMISSIONS: readonly string[] = ["ads_read", "business_management", "public_profile"];
+export const META_ADS_ALLOWED_PERMISSIONS: readonly string[] = ["ads_read", "public_profile"];
 
 export type MetaAdsReasonCode =
   | "token_invalid"
@@ -50,7 +50,7 @@ export interface DiscoveredAdAccount {
 const INVALID_SESSION_SUBCODES: readonly number[] = [458, 459, 460, 463, 467];
 const THROTTLE_CODES: readonly number[] = [4, 17, 32, 613, 80000, 80003, 80004];
 
-type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: { next?: unknown } } | null;
+type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: unknown } | null;
 
 function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<never> {
   const code = body?.error?.code;
@@ -93,8 +93,12 @@ function graphUrl(path: string, params: Record<string, string>): URL {
   return url;
 }
 
-function nextPageUrl(next: unknown): URL | "none" | "invalid" {
-  if (next === undefined || next === null) return "none";
+/** "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last page. */
+function nextPageUrl(paging: unknown): URL | "none" | "invalid" {
+  if (paging === undefined) return "none";
+  if (typeof paging !== "object" || paging === null || Array.isArray(paging)) return "invalid";
+  const { next } = paging as { next?: unknown };
+  if (next === undefined) return "none";
   if (typeof next !== "string") return "invalid";
   try {
     const url = new URL(next);
@@ -106,20 +110,42 @@ function nextPageUrl(next: unknown): URL | "none" | "invalid" {
   }
 }
 
+/**
+ * Reads a Graph list completely or not at all. Hitting the page bound, a broken page or a malformed row
+ * returns a failure, never a partial list, so a caller cannot mistake an unread row for an absent one.
+ */
+async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknown) => T | null): Promise<GraphResult<T[]>> {
+  const rows: T[] = [];
+  let url = first;
+  for (let page = 0; page < META_ADS_MAX_PAGES; page += 1) {
+    const res = await getJson(url, token);
+    if (res.kind !== "ok") return res;
+    const data = res.value?.data;
+    if (!Array.isArray(data)) return { kind: "failed", reasonCode: "malformed" };
+    for (const raw of data as unknown[]) {
+      const row = parseRow(raw);
+      if (row === null) return { kind: "failed", reasonCode: "malformed" };
+      rows.push(row);
+    }
+    const next = nextPageUrl(res.value?.paging);
+    if (next === "none") return { kind: "ok", value: rows };
+    if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
+    url = next;
+  }
+  return { kind: "failed", reasonCode: "incomplete" };
+}
+
+function parsePermission(row: unknown): { permission: string; status: string } | null {
+  const r = row as { permission?: unknown; status?: unknown } | null;
+  if (!r || typeof r.permission !== "string" || typeof r.status !== "string") return null;
+  return { permission: r.permission, status: r.status };
+}
+
 /** Reads `/me/permissions`; the token is read-only only if it holds ads_read and nothing outside the allowlist. */
 export async function checkReadOnlyPermissions(token: string): Promise<GraphResult<true>> {
-  const res = await getJson(graphUrl("/me/permissions", {}), token);
+  const res = await readAllPages(graphUrl("/me/permissions", { limit: String(PAGE_LIMIT) }), token, parsePermission);
   if (res.kind !== "ok") return res;
-  const data = res.value?.data;
-  if (!Array.isArray(data)) return { kind: "failed", reasonCode: "malformed" };
-  const granted: string[] = [];
-  for (const row of data as unknown[]) {
-    const entry = row as { permission?: unknown; status?: unknown } | null;
-    if (!entry || typeof entry.permission !== "string" || typeof entry.status !== "string") {
-      return { kind: "failed", reasonCode: "malformed" };
-    }
-    if (entry.status === "granted") granted.push(entry.permission);
-  }
+  const granted = res.value.filter((entry) => entry.status === "granted").map((entry) => entry.permission);
   if (granted.some((p) => !META_ADS_ALLOWED_PERMISSIONS.includes(p))) return { kind: "failed", reasonCode: "not_read_only" };
   if (!granted.includes("ads_read")) return { kind: "failed", reasonCode: "missing_ads_read" };
   return { kind: "ok", value: true };
@@ -132,30 +158,10 @@ function parseAccount(row: unknown): DiscoveredAdAccount | null {
   return { accountId: r.account_id, name: r.name, currency: r.currency, accountStatus: r.account_status };
 }
 
-/**
- * Enumerates `/me/adaccounts` completely or not at all. Hitting the page bound, a broken page or a
- * malformed row returns a failure, never a partial list, so the caller cannot mistake it for absence.
- */
+/** Enumerates `/me/adaccounts`, one entry per account id. */
 export async function enumerateAdAccounts(token: string): Promise<GraphResult<DiscoveredAdAccount[]>> {
-  const accounts = new Map<string, DiscoveredAdAccount>();
-  let url: URL = graphUrl("/me/adaccounts", {
-    fields: "account_id,name,currency,account_status",
-    limit: String(PAGE_LIMIT),
-  });
-  for (let page = 0; page < META_ADS_MAX_PAGES; page += 1) {
-    const res = await getJson(url, token);
-    if (res.kind !== "ok") return res;
-    const data = res.value?.data;
-    if (!Array.isArray(data)) return { kind: "failed", reasonCode: "malformed" };
-    for (const row of data as unknown[]) {
-      const account = parseAccount(row);
-      if (!account) return { kind: "failed", reasonCode: "malformed" };
-      accounts.set(account.accountId, account);
-    }
-    const next = nextPageUrl(res.value?.paging?.next);
-    if (next === "none") return { kind: "ok", value: [...accounts.values()] };
-    if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
-    url = next;
-  }
-  return { kind: "failed", reasonCode: "incomplete" };
+  const url = graphUrl("/me/adaccounts", { fields: "account_id,name,currency,account_status", limit: String(PAGE_LIMIT) });
+  const res = await readAllPages(url, token, parseAccount);
+  if (res.kind !== "ok") return res;
+  return { kind: "ok", value: [...new Map(res.value.map((a) => [a.accountId, a])).values()] };
 }

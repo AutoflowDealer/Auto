@@ -13,8 +13,8 @@ import { requireOwner, requireTenantAuth } from "../utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
 import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
 import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto";
-import { META_ADS_MESSAGES, throwBadSelection } from "./metaConnectionErrors";
-import { findConnection } from "./metaConnectionInternal";
+import { META_ADS_MESSAGES, logMetaAdsFailure, throwBadSelection } from "./metaConnectionErrors";
+import { auditConnection, findConnection } from "./metaConnectionInternal";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 
 /**
@@ -37,26 +37,40 @@ function parseToken(raw: unknown): string {
   return trimmed;
 }
 
+/** Exactly `{ orgId, token }`, both strings. The refusal is fixed text that carries no part of the request. */
+export function parseConnectRequest(request: unknown): { orgId: Id<"organizations">; token: string } {
+  const refuse = (): never => {
+    throw new ConvexError(META_ADS_MESSAGES.tokenFormat);
+  };
+  if (typeof request !== "object" || request === null || Array.isArray(request)) return refuse();
+  const prototype: unknown = Object.getPrototypeOf(request);
+  if (prototype !== Object.prototype && prototype !== null) return refuse();
+  const keys = Object.keys(request);
+  if (keys.length !== 2 || !keys.includes("orgId") || !keys.includes("token")) return refuse();
+  const { orgId, token } = request as { orgId?: unknown; token?: unknown };
+  if (typeof orgId !== "string" || typeof token !== "string") return refuse();
+  return { orgId: orgId as Id<"organizations">, token };
+}
+
 function rethrowFixed(label: string, error: unknown): never {
   if (error instanceof ConvexError) throw error;
-  console.error(label, error);
+  logMetaAdsFailure(label, error);
   throw new ConvexError(META_ADS_MESSAGES.unexpected);
 }
 
 /**
- * Connects (or reconnects) the org's Meta ads account. `orgId` and `token` are `v.any()` and parsed by
- * hand because the platform's own argument-validation error prints the whole argument object, token
- * included. The token is sealed here, in the action, before any mutation is called.
+ * Connects (or reconnects) the org's Meta ads account. The WHOLE request is `v.any()` and parsed by hand:
+ * an object validator still refuses a missing or extra field with a platform error that prints the whole
+ * argument object, token included. The token is sealed here, in the action, before any mutation is called.
  */
 export const connect = action({
-  args: { orgId: v.any(), token: v.any() },
+  args: v.any(),
   returns: v.object({ generation: v.number(), accountCount: v.number() }),
-  handler: async (ctx, args): Promise<{ generation: number; accountCount: number }> => {
+  handler: async (ctx, request): Promise<{ generation: number; accountCount: number }> => {
     try {
-      if (typeof args.orgId !== "string") throw new ConvexError(META_ADS_MESSAGES.unexpected);
-      const orgId = args.orgId as Id<"organizations">;
+      const { orgId, token: pasted } = parseConnectRequest(request);
       const { generation } = await ctx.runQuery(internal.ads.metaConnectionInternal.authorizeConnect, { orgId });
-      const token = parseToken(args.token);
+      const token = parseToken(pasted);
       const masterKey = getValidatedEnv().META_ADS_ENCRYPTION_KEY;
       if (!isMetaAdsEncryptionConfigured(masterKey)) throw new ConvexError(META_ADS_MESSAGES.notConfigured);
 
@@ -97,10 +111,10 @@ export const selectAccounts = mutation({
   returns: v.object({ selected: v.number() }),
   handler: async (ctx, args): Promise<{ selected: number }> => {
     try {
-      await requireOwner(ctx, args.orgId);
+      const { user } = await requireOwner(ctx, args.orgId);
       requireMetaAdsPilotOrg(args.orgId);
       const row = await findConnection(ctx, args.orgId);
-      if (!row || row.status === "disconnected" || row.generation !== args.generation) throwBadSelection();
+      if (!row || row.status !== "healthy" || row.generation !== args.generation) throwBadSelection();
       const wanted = [...new Set(args.accountIds)];
       const pending = new Map(row.pendingAccounts.map((a) => [a.accountId, a]));
       if (wanted.length === 0 || wanted.some((id) => !pending.has(id))) throwBadSelection();
@@ -133,6 +147,11 @@ export const selectAccounts = mutation({
           await ctx.db.patch(have._id, { status: "lost", reasonCode: "deselected", updatedAt: now });
         }
       }
+      await auditConnection(ctx, user, "select_accounts", row._id, args.orgId, {
+        status: row.status,
+        generation: row.generation,
+        accountIds: wanted,
+      });
       return { selected: wanted.length };
     } catch (error) {
       return rethrowFixed("Meta ads account selection failed", error);
@@ -140,23 +159,30 @@ export const selectAccounts = mutation({
   },
 });
 
-/** Clears the sealed token and bumps the generation so any result already in flight is dropped. */
+/**
+ * Clears the sealed token and bumps the generation so any result already in flight is dropped. With no
+ * row yet it still writes a `disconnected` row, because a first connect may be in flight. `true` means
+ * the org is now disconnected, whether or not a token was stored.
+ */
 export const disconnect = mutation({
   args: { orgId: v.id("organizations") },
   returns: v.object({ disconnected: v.boolean() }),
   handler: async (ctx, args): Promise<{ disconnected: boolean }> => {
     try {
-      await requireOwner(ctx, args.orgId);
+      const { user } = await requireOwner(ctx, args.orgId);
       requireMetaAdsPilotOrg(args.orgId);
       const row = await findConnection(ctx, args.orgId);
-      if (!row) return { disconnected: false };
-      await ctx.db.replace(row._id, {
+      const fields = {
         orgId: args.orgId,
-        generation: row.generation + 1,
-        status: "disconnected",
+        generation: (row?.generation ?? 0) + 1,
+        status: "disconnected" as const,
         pendingAccounts: [],
         updatedAt: Date.now(),
-      });
+      };
+      let connectionId = row?._id;
+      if (connectionId) await ctx.db.replace(connectionId, fields);
+      else connectionId = await ctx.db.insert("metaAdConnections", fields);
+      await auditConnection(ctx, user, "disconnect", connectionId, args.orgId, { status: fields.status, generation: fields.generation });
       return { disconnected: true };
     } catch (error) {
       return rethrowFixed("Meta ads disconnect failed", error);

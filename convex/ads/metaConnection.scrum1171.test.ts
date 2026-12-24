@@ -200,7 +200,7 @@ describe("read-only token (I3)", () => {
     const { orgId, owner } = await setup();
     mockGraph((call) =>
       call.url.pathname.endsWith("/me/permissions")
-        ? { body: { data: [...granted("ads_read", "business_management").data, { permission: "ads_management", status: "declined" }] } }
+        ? { body: { data: [...granted("ads_read", "public_profile").data, { permission: "ads_management", status: "declined" }] } }
         : { body: { data: ACCOUNTS } }
     );
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).resolves.toMatchObject({ generation: 1 });

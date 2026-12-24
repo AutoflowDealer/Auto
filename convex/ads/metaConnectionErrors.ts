@@ -13,6 +13,11 @@ export const META_ADS_MESSAGES = {
   badSelection: "The selected ad accounts are not valid for this connection.",
 } as const;
 
+/** Logs the error class only: a validator error message can carry its argument object, secrets included. */
+export function logMetaAdsFailure(label: string, error: unknown): void {
+  console.error(label, error instanceof Error ? error.name : "unknown");
+}
+
 export function throwStaleConnection(): never {
   throw new ConvexError(META_ADS_MESSAGES.stale);
 }
