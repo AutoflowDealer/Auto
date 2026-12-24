@@ -10,7 +10,7 @@ import { CustomFieldsSection, useSaveCustomFieldValues } from "./CustomFieldsSec
 const server = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
   fields: [{ _id: "f1", fieldName: "Found us by", fieldType: "select", options: ["Friend"], isRequired: true, isActive: true }],
-  values: [{ fieldId: "f1", value: "Radio" }],
+  values: [] as { fieldId: string; value: string }[] | undefined,
 }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -42,6 +42,7 @@ function Form({ onlyEdits }: Readonly<{ onlyEdits: boolean }>) {
 
 beforeEach(() => {
   server.sent = [];
+  server.values = [{ fieldId: "f1", value: "Radio" }];
 });
 afterEach(cleanup);
 
@@ -53,8 +54,19 @@ test("a car or a customer shows the field empty and keeps the stored answer when
   expect(server.sent).toEqual([]);
 });
 
-test("a lead shows the field empty and the stored answer is cleared when it is saved", async () => {
+test("a lead shows the field empty and keeps the stored answer when the answers came with the fields", () => {
   render(<Form onlyEdits />);
+  expect(screen.getByRole("combobox").textContent).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(server.sent).toEqual([]);
+});
+
+// The select says "changed to nothing" when it is given an answer it has no choice for.
+test("a lead loses the stored answer when it is saved and the answers came after the fields", async () => {
+  server.values = undefined;
+  const page = render(<Form onlyEdits />);
+  server.values = [{ fieldId: "f1", value: "Radio" }];
+  page.rerender(<Form onlyEdits />);
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe('{"f1":""}'));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(server.sent).toEqual([{ orgId: "org-a", entityType: "lead", entityId: "one", values: [{ fieldId: "f1", value: "" }] }]);
