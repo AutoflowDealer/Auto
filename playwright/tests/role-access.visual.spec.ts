@@ -36,7 +36,7 @@ test.beforeAll(async () => {
 const COPY = {
   "denied-expenses": { en: "Access Not Allowed", ar: "الوصول غير مسموح" },
   "deposit-empty": { en: "No deposits are waiting for confirmation.", ar: "لا توجد عربونات بانتظار التأكيد." },
-  "sales-empty": { en: "No sales found.", ar: "لم يتم العثور على مبيعات." },
+  "sales-empty": { en: "No sales found.", ar: "ما في بيوع مسجلة." },
   "lead-source": { en: "How they reached us", ar: "كيف وصلنا" },
   "quote-choice": { en: "Synthetic eligibility", ar: "Synthetic eligibility" },
   "lead-reader": { en: "There is nobody to follow up.", ar: "ما في حدا لازم تتابعوه." },
@@ -61,7 +61,7 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByTestId("pending-deposit-loading")).toHaveAttribute("aria-busy", "true");
             await expect(page.getByTestId("pending-deposit-empty")).toHaveCount(0);
           } else {
-            // Responsive sales markup includes a hidden counterpart; require
+            // Some screens paint a hidden counterpart for another width; require
             // the actual painted copy rather than choosing the first DOM node.
             await expect(page.getByText(COPY[state][locale], { exact: true }).filter({ visible: true }).first()).toBeVisible();
           }

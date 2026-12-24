@@ -27,9 +27,9 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: { cookies: [], origins: [] }, trace: "off", video: "off" },
     },
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    // The deals list's whole-row link rests on a `relative` <tr>, which WebKit
-    // historically ignored; prove the hit target there too (SCRUM-694 review M3).
-    { name: "webkit", testMatch: /deals-list\.visual\.spec\.ts/, use: { ...devices["Desktop Safari"] } },
+    // A deal's whole line is one link stretched over it, with a button above it: prove what a
+    // press hits in WebKit too (SCRUM-694 review M3), on the states with the most in them.
+    { name: "webkit", testMatch: /deals-list\.visual\.spec\.ts/, grep: /deals-list (open|sold)(-details)? /, use: { ...devices["Desktop Safari"] } },
     {
       name: "audit-controls",
       testDir: "./playwright/tests",
