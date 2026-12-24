@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-390 (OR-17) Gate B: the commission settings page with the margin
@@ -98,7 +99,7 @@ async function paint(page: Page, locale: (typeof LOCALES)[number], theme: (typeo
 for (const locale of LOCALES) {
   for (const theme of THEMES) {
     for (const viewport of VIEWPORTS) {
-      test(`commission-notice · ${locale} · ${theme} · ${viewport.name}px`, async ({ browser }) => {
+      test(`commission-notice · ${locale} · ${theme} · ${viewport.name}px`, async ({ browser }, testInfo) => {
         const context = await newContainedContext(browser, {
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: theme,
@@ -165,7 +166,7 @@ for (const locale of LOCALES) {
           await page.evaluate(
             () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
           );
-          await page.screenshot({ path: resolve(SHOTS, `page-${locale}-${theme}-${viewport.name}.png`) });
+          await captureWithDiagnostics(page, { path: resolve(SHOTS, `page-${locale}-${theme}-${viewport.name}.png`) }, () => testInfo.outputPath("capture-failure.json"));
           // Close-up of the notice.
           await page.locator('[role="alert"]').screenshot({ path: resolve(SHOTS, `notice-${locale}-${theme}-${viewport.name}.png`) });
         } finally {

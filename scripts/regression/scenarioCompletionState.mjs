@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { agreedRecord } from "../intelligence/trustedPrE2eGate.mjs";
 import { resolveLocalScenarioCandidate } from "./scenarioCompletionContext.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
@@ -66,8 +67,8 @@ export function readScenarioCompletionState({ api, repositoryId, prNumber, resol
   if (includeBrowser) {
     const publications = complete(api(`/commits/${pull.head.sha}/check-runs?check_name=authenticated-pr-e2e&filter=all&per_page=100`), "check_runs")
       .filter(check => check?.name === "authenticated-pr-e2e" && check.app?.slug === "github-actions");
-    if (publications.length > 1) throw new Error("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
-    publication = publications[0] ?? null;
+    publication = agreedRecord(publications);
+    if (publications.length && !publication) throw new Error("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
     const source = new RegExp(`^g5:${prNumber}:([1-9][0-9]{0,14}):([1-9][0-9]{0,14})$`, "u").exec(publication?.external_id ?? "");
     producerRun = source ? api(`/actions/runs/${source[1]}`) : null;
   }

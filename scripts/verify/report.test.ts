@@ -247,6 +247,7 @@ describe("verify report: no verdict is never a pass", () => {
   test.each([
     ["a fork or a push", { "authenticated-pr-e2e-start": "skipped" }, "not for a pull request from this repository"],
     ["a failed Playwright run", { "trusted-plan": "skipped" }, "the Playwright run that started it did not succeed"],
+    ["a superseded head", { "trusted-plan": "skipped" }, "or its head was superseded"],
     ["a failed earlier job", { "exact-candidate-build": "failure" }, "exact-candidate-build ended failure"],
     ["a failed plan", { "verify-plan": "failure" }, "verify-plan ended failure"],
     ["no selected screen", {}, "the plan selected no screen"],

@@ -689,9 +689,12 @@
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "convex/aiDrafts.ts",
         "convex/customers.ts",
+        "convex/dashboardShowroom.ts",
         "convex/facebookEngagement.ts",
         "convex/instagramEngagement.ts",
         "convex/leadActivities.ts",
+        "convex/leadLifecycle.ts",
+        "convex/leadReplies.ts",
         "convex/leads.ts",
         "convex/memberships.ts",
         "convex/orgCustomFields.ts",
@@ -700,6 +703,7 @@
         "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/socialInbox.ts",
+        "convex/tasks.ts",
         "convex/vehicles.ts"
       ],
       "entryPoints": [
@@ -750,7 +754,7 @@
         {
           "covers": "access",
           "file": "components/leads/LeadPageAuthority.test.tsx",
-          "testName": "a lead reader without create authority sees the list without an Add Lead action"
+          "testName": "someone who may only look sees the team's leads, no way to change them, and asks for nothing guarded"
         },
         {
           "covers": "render",
@@ -765,7 +769,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no browser scenario opens the vehicle picker, which shows selling prices"
+          "gap": "no browser scenario opens the vehicle picker, which lists each car by year, make, model and VIN"
         }
       ]
     },
@@ -1245,6 +1249,7 @@
       "sources": [
         "app/(dashboard)/[orgId]/notifications/page.tsx",
         "components/notifications/**",
+        "convex/memberships.ts",
         "convex/notificationPreferences.ts",
         "convex/notifications.ts",
         "convex/organizations.ts",
@@ -1383,15 +1388,25 @@
         "components/leads/SocialVehicleLinker.tsx",
         "components/leads/leadDates.ts",
         "components/leads/leadDisplay.ts",
+        "components/leads/socialPostUrl.ts",
         "components/leads/useLeadQueue.ts",
-        "components/leads/useStageChange.ts",
         "convex/aiDrafts.ts",
+        "convex/customers.ts",
+        "convex/dashboardShowroom.ts",
         "convex/facebookEngagement.ts",
         "convex/instagramEngagement.ts",
+        "convex/leadActivities.ts",
+        "convex/leadLifecycle.ts",
+        "convex/leadReplies.ts",
+        "convex/leads.ts",
         "convex/memberships.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgPipelineStages.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/socialInbox.ts",
         "convex/socialInboxBackfill.ts",
+        "convex/tasks.ts",
         "convex/vehicles.ts"
       ],
       "entryPoints": [

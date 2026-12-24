@@ -1,5 +1,5 @@
 import { isProtectedReplayBinding } from "../intelligence/trustedBrowserReplayPolicy.mjs";
-import { PR_E2E_CHECK } from "../intelligence/trustedPrE2eGate.mjs";
+import { PR_E2E_CHECK, agreedRecord } from "../intelligence/trustedPrE2eGate.mjs";
 import { loadRecords, selectForPr } from "./prRunner.mjs";
 import { scenarioEvidenceDigest } from "./prScenarioEvidence.mjs";
 import { aggregateScenarioEvidence } from "./scenarioRegistrySource.mjs";
@@ -94,8 +94,8 @@ function readBrowserState(api, candidate, snapshot) {
   const checks = inventory(api(`/commits/${candidate.headSha}/check-runs?check_name=${PR_E2E_CHECK}&filter=all&per_page=100`), "check_runs");
   const matches = checks.filter(check => check?.name === PR_E2E_CHECK && check.app?.slug === "github-actions");
   if (matches.length === 0) return { kind: "pending", code: "BROWSER_EVIDENCE_PENDING" };
-  if (matches.length !== 1) throw new Error("BROWSER_EVIDENCE_INVALID");
-  const [check] = matches;
+  const check = agreedRecord(matches);
+  if (!check) throw new Error("BROWSER_EVIDENCE_INVALID");
   const match = new RegExp(`^g5:${candidate.prNumber}:([1-9][0-9]{0,14}):([1-9][0-9]{0,14})$`, "u").exec(check.external_id ?? "");
   if (!match || check.head_sha !== candidate.headSha || !["queued", "in_progress", "completed"].includes(check.status)) {
     throw new Error("BROWSER_EVIDENCE_INVALID");

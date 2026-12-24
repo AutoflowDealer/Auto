@@ -30,14 +30,15 @@ const gateRecord = (id: number): GateRecord => ({
   conclusion: "failure",
   app: { slug: "github-actions" },
 });
-// Two same-name records make the gate refuse to publish.
-const records: GateRecord[] = process.env.STUB_DUPLICATE_RECORDS ? [gateRecord(1), gateRecord(2)] : [];
+const records: GateRecord[] = [];
+// A created record that is never listed or readable makes the gate refuse.
+const unlisted = Boolean(process.env.STUB_UNLISTED_RECORD);
 
 function answer(route: string, method: string | undefined, body: Partial<GateRecord> | undefined): unknown {
   if (route.endsWith("/check-runs") && method === "GET") return { check_runs: records };
   if (route.endsWith("/check-runs") && method === "POST") {
     const created: GateRecord = { ...gateRecord(99), ...body };
-    records.push(created);
+    if (!unlisted) records.push(created);
     return created;
   }
   if (/\/check-runs\/\d+$/.test(route))

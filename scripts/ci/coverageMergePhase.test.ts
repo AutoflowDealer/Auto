@@ -53,6 +53,7 @@ const KEYS = [
   "AUTOFLOW_COVERAGE_SLICE",
   "AUTOFLOW_COVERAGE_SLICE_COUNT",
   "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
+  "AUTOFLOW_UNIT_SELECTION",
 ];
 const scratch: string[] = [];
 let stdout: string[];
@@ -127,13 +128,11 @@ describe("SCRUM-1149 slice maps through the coverage runner", () => {
       AUTOFLOW_COVERAGE_PHASE: "merge",
       AUTOFLOW_COVERAGE_SLICE_COUNT: String(sliceCount),
     });
-    // Runs every slice in both modes, then lays the maps out as the downloaded
+    // Runs every slice once, which writes both modes' maps, then lays them out as the downloaded
     // artifacts are: one `coverage-maps-<n>` directory per slice, never flattened.
     async function runEverySlice(_mode: string, env: Record<string, string>, sliceCount: number) {
       for (let slice = 1; slice <= sliceCount; slice += 1) {
-        for (const mode of ["unit", "sonar"]) {
-          await callsFor(mode, { ...env, AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/${sliceCount}` });
-        }
+        await callsFor("once", { ...env, AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/${sliceCount}` });
       }
       for (let slice = 1; slice <= sliceCount; slice += 1) {
         for (const mode of ["unit", "sonar"]) {

@@ -10,6 +10,7 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { SLICE_COUNT } from "./ci/queueTestsRun.mjs";
+import { STOP_STEP } from "./ci/stopAfterFailedCheck.mjs";
 
 type Step = {
   name?: string;
@@ -32,7 +33,7 @@ type Job = {
 
 const workflow = parseYaml(
   fs.readFileSync(path.resolve(__dirname, "..", ".github", "workflows", "test.yml"), "utf8"),
-) as { jobs: Record<string, Job> };
+) as { permissions?: Record<string, string>; jobs: Record<string, Job> };
 const slices = workflow.jobs["unit-and-integration-slice"];
 const aggregator = workflow.jobs["unit-and-integration"];
 const BASH = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "bash";
@@ -87,15 +88,11 @@ describe("parallel coverage workflow (SCRUM-359)", () => {
     expect(merge.env?.VITEST_COVERAGE_CONCURRENCY).toBeUndefined();
   });
 
-  test("slices keep separate unit and Sonar blob directories; the aggregator merges both modes from the slice maps", () => {
+  test("a slice runs the coverage runner once; the aggregator merges both modes from the slice maps", () => {
     const run = step(slices, "Run unit + integration tests with coverage").run ?? "";
     const merge = step(aggregator, "Merge coverage from every slice");
-    expect(run).toContain(
-      "AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/unit node scripts/runVitestCoverageShards.mjs unit",
-    );
-    expect(run).toContain(
-      "AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/sonar node scripts/runVitestCoverageShards.mjs sonar",
-    );
+    expect(run).toContain("AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs node scripts/runVitestCoverageShards.mjs once");
+    expect(run.match(/runVitestCoverageShards\.mjs/g)).toHaveLength(1);
     // SCRUM-1149: the aggregator reads no blob directory at all.
     expect(merge.run).toContain("node scripts/runVitestCoverageShards.mjs unit");
     expect(merge.run).toContain("node scripts/runVitestCoverageShards.mjs sonar");
@@ -338,6 +335,30 @@ describe("shorter PR checks (SCRUM-1025)", () => {
       expect(workflow.jobs[job], job).toBeDefined();
       expect(workflow.jobs[job].name, job).toBeUndefined();
     }
+  });
+});
+
+describe("a pull request's slices stop after a failed lint or type-check (ADR 2026-12-23)", () => {
+  test("the step sits after checkout and before any install, and asks only on a pull request", () => {
+    const names = slices.steps.map((candidate) => candidate.name ?? candidate.uses?.split("@")[0]);
+    expect(names.slice(0, 4)).toEqual(["Require a successful plan", "actions/checkout", STOP_STEP, "pnpm/action-setup"]);
+    // Exact: a merge group and a push to main must run every test.
+    expect(step(slices, STOP_STEP)).toEqual({
+      name: STOP_STEP,
+      if: "github.event_name == 'pull_request' && env.PLAN_MODE != 'docs-only'",
+      run: "node scripts/ci/stopAfterFailedCheck.mjs",
+      env: { GH_TOKEN: "${{ github.token }}" },
+    });
+  });
+
+  test("the slice job only reads, and no job of this workflow can write", () => {
+    expect(slices.permissions).toEqual({ contents: "read", actions: "read" });
+    // A job without its own block inherits the workflow's. Matching the text also catches `write-all`.
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      expect(JSON.stringify(job.permissions ?? {}), id).not.toContain("write");
+    }
+    expect(slices.needs).toBe("unit-plan");
   });
 });
 
