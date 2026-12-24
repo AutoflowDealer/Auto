@@ -169,7 +169,7 @@ export default function GlobalSearchModal({ open, onOpenChange }: GlobalSearchMo
                   {results.vehicles.map((vehicle) => (
                     <ResultLink
                       key={vehicle.id}
-                      href={`/${activeOrgId}/vehicles/`}
+                      href={`/${activeOrgId}/vehicles/${vehicle.id}`}
                       title={`${vehicle.make} ${vehicle.model}`}
                       subtitle={`${vehicle.year} · ${vehicle.vin} · ${vehicle.status}`}
                       onClick={close}

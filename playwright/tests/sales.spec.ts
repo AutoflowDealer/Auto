@@ -66,7 +66,8 @@ test.describe("sales", () => {
       const dealUrl = page.url();
       await page.reload();
       await expect(page).toHaveURL(dealUrl);
-      await expect(page.getByTestId(viewport === "desktop" ? "deal-identity" : "deal-identity-mobile")).toBeVisible();
+      // On the old and the new deal page alike.
+      await expect(page.getByTestId("deal-header")).toBeVisible();
     } finally {
       await seller.close();
     }

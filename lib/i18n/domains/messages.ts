@@ -51,7 +51,6 @@ const messages = defineBilingualMessages({
   InboxFind: ["Find a teammate or group", "ابحث عن زميل أو مجموعة"],
   InboxPick: ["Choose a conversation", "اختر محادثة"],
   InboxOlder: ["Load older messages", "تحميل الرسائل السابقة"],
-  ChatInboxBack: ["Back to conversations", "العودة للمحادثات"],
   InboxSee: ["Seen by", "شاهدها"],
   InboxPeople: [
     "Find a colleague by name or email",

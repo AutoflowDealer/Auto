@@ -68,25 +68,18 @@ test("approval screen renders authorized queue or explicit role refusal", async 
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const { allowed, permissions, client, orgId } = await visit(page, baseURL, "approvals");
-  if (allowed && permissions.includes("confirm:finance_disbursement")) {
-    const pending = await client.query(api.depositRequests.listPending, { orgId });
-    await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
-    await expect(page.getByTestId("inbox-loading")).toHaveCount(0);
-    // A queue tile reads "…" while loading and "—" after a failure: wait for numbers.
-    const tiles = page.locator('button[aria-controls="approvals-list"]');
-    // No tiles would also mean "no tile is loading": approvers must have the deposit tile.
-    if (permissions.includes("approve:requests")) await expect(tiles.filter({ hasText: /^(Deposit|عربون)/ })).toBeVisible();
-    await expect(tiles.locator("strong").filter({ hasText: /[…—]/ })).toHaveCount(0);
-    await expect(page.getByTestId("pending-deposit-requests")).toHaveCount(pending.length);
-    if (pending.length === 0 && permissions.includes("approve:requests")) {
-      // One inbox: the deposit tile says 0, and "nothing waiting" shows only when no other kind has rows.
-      await expect(tiles.filter({ hasText: /^(Deposit|عربون)\s*0$/ })).toBeVisible();
-      const empty = page.getByRole("heading", { name: /^(No pending approvals|لا توجد موافقات معلقة)$/ });
-      const others = page.getByTestId(/^(approval-card|cash-balance-approval-row|refund-approval-row|no-cost-row)$/);
-      // A first page can be empty with more to load: the screen then offers this instead of the heading.
-      const more = page.getByRole("button", { name: /^(Load More|تحميل المزيد) · (Credit refund|ردّ رصيد|Unpaid balance|رصيد متبقٍ|No-cost confirmation|تأكيد عدم وجود مصاريف)$/ });
-      await expect(empty.or(others).or(more).first()).toBeVisible();
-    } else if (pending.length === 0) await expect(page.getByTestId("pending-deposit-empty")).toBeVisible();
+  if (allowed) {
+    const { items, cappedKinds, unreadKinds } = await client.query(api.approvalFeed.waiting, { orgId });
+    if (!permissions.includes("approve:requests")) expect(items.every(({ kind }) => kind !== "PROFIT" && kind !== "REFUND")).toBe(true);
+    await expect(page.locator("main h1")).toHaveText(/^(Approvals|الموافقات)$/);
+    await expect(page.getByTestId("approvals-loading")).toHaveCount(0);
+    const mine = items.filter(({ waitsForOther }) => !waitsForOther);
+    const calm = page.getByText(/^(No requests are waiting for you\.|ما في طلبات ناطرة قرارك\.)$/);
+    // The first request is the panel on top; each of the others is a row under "Next".
+    await expect(page.locator("#approval-first")).toHaveCount(mine.length > 0 ? 1 : 0);
+    await expect(page.locator('section[aria-labelledby="approval-next"] [data-testid^="approval-row-"]')).toHaveCount(Math.max(0, mine.length - 1));
+    // "Nothing is waiting" is said only when every kind was read, and read whole.
+    await expect(calm).toHaveCount(mine.length + cappedKinds.length + unreadKinds.length === 0 ? 1 : 0);
   }
   expect(errors).toEqual([]);
 });

@@ -22,7 +22,7 @@
   ],
   "expected": [
     {
-      "observable": "dialogTitle",
+      "observable": "pageTitle",
       "value": "TOYOTA_CAMRY"
     },
     {
@@ -34,7 +34,7 @@
       "value": false
     },
     {
-      "observable": "closeWorks",
+      "observable": "backToList",
       "value": true
     }
   ],
@@ -49,5 +49,5 @@
     "testName": "a supplier vehicle outside the loaded inventory opens directly by id without a page walk"
   },
   "matrixRow": "SCRUM869-navigation-screen",
-  "fingerprint": "9ff737caa648c731186b394777494bf1549610cd6e11e91fd54e11a581f565b2"
+  "fingerprint": "ede5eb21ef359067d5d026134d47bf16c60623eedab34a5fe5106acdeb5e45ac"
 }

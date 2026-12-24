@@ -13,7 +13,7 @@ import {
   type DirectHandoverPayment,
 } from "./types";
 import {
-  FEE_TYPE_LABEL,
+  feeTypeLabelKey,
   DIRECT_PAYMENT_METHODS,
   type DirectPaymentMethodChoice,
   BANK_PAYMENT_METHODS,
@@ -70,9 +70,11 @@ export function DirectPaymentForm({
     (bank) => bank._id === bankAccountId,
   );
   const bankListTruncated = needsBank && bankOptions?.truncated === true;
+  const bankListFailed = needsBank && bankOptions?.failed === true;
   const noEligibleBank =
     needsBank &&
     bankOptions !== undefined &&
+    !bankListFailed &&
     !bankListTruncated &&
     bankOptions.banks.length === 0;
   // Tell the panel while an attempt is in flight or its outcome is UNKNOWN, so it
@@ -137,7 +139,7 @@ export function DirectPaymentForm({
 
   return (
     <form
-      className="space-y-3 rounded-md border bg-muted/30 p-3"
+      className="space-y-3"
       data-testid={`${id}-form`}
       // `required` stays on the fields for assistive tech; submit() owns the
       // validation so the refusal is the translated in-form alert, not a
@@ -148,10 +150,10 @@ export function DirectPaymentForm({
         void submit();
       }}
     >
-      <p className="text-sm font-medium">
+      <p className="font-medium">
         {t("RecordDirectPayment")}
         {" · "}
-        {t(FEE_TYPE_LABEL[line.feeType] ?? line.feeType)}
+        {t(feeTypeLabelKey(line.feeType))}
         {pinnedMinor !== undefined && (
           <>
             {" · "}
@@ -168,7 +170,7 @@ export function DirectPaymentForm({
       {changedTo !== undefined && !frozen && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+          className="flex flex-wrap items-center gap-2 text-(--show-amber-text)"
           data-testid={`${id}-changed`}
         >
           <span>
@@ -177,7 +179,7 @@ export function DirectPaymentForm({
           </span>
           <Button
             type="button"
-            size="sm"
+            size="lg"
             variant="outline"
             disabled={submitting}
             data-testid={`${id}-repin`}
@@ -272,10 +274,15 @@ export function DirectPaymentForm({
               </option>
             ))}
           </select>
+          {bankListFailed && (
+            <p role="alert" className="text-(--show-amber-text)">
+              {t("DealPageBanksFailed")}
+            </p>
+          )}
           {noEligibleBank && (
             <p
               role="alert"
-              className="text-xs text-amber-700 dark:text-amber-300"
+              className="text-(--show-amber-text)"
             >
               {t("DirectPaymentNoBank")}
             </p>
@@ -283,7 +290,7 @@ export function DirectPaymentForm({
           {bankListTruncated && (
             <p
               role="alert"
-              className="text-xs text-amber-700 dark:text-amber-300"
+              className="text-(--show-amber-text)"
             >
               {t("DirectPaymentTooManyBanks")}
             </p>
@@ -291,7 +298,7 @@ export function DirectPaymentForm({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {error}
         </p>
       )}
@@ -299,7 +306,7 @@ export function DirectPaymentForm({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={submitting}
           onClick={() => onCancel(frozen, frozen ? intentId : null)}
         >
@@ -307,7 +314,7 @@ export function DirectPaymentForm({
         </Button>
         <Button
           type="submit"
-          size="sm"
+          size="lg"
           disabled={submitting || (!frozen && method === "")}
         >
           {submitting && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}

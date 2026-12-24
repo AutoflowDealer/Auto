@@ -5,13 +5,14 @@ import type { DealCockpitData } from "../DealStagePresentation";
 import type { SettlementDenominationDetail, WorkflowAction } from "../DealWorkflowAction";
 import type { CostGap } from "./dealCostGaps";
 import {
-  coveredChecks, stopRemedy, stopText, waitingTurn, type HandoverAnswer, type PapersAnswer, type StopCode,
+  coveredChecks, stopRemedy, stopText, stopTurn, waitingTurn, type HandoverAnswer, type PapersAnswer, type StopCode, type StopFacts,
 } from "./dealHandoverAnswer";
 import { closingItems, costsItem, paperItems, routeItem, type MissingItem, type MissingList, type RowAction } from "./dealMissingItems";
 import { profitStanding, type DealProfitView } from "./dealPageMoney";
 import { isCashDeal, isDealClosed } from "./dealPageJourney";
 import { fill, known, type T } from "./dealPageText";
 import { financierTurn, reasonText, reasonTurn, stepWords } from "./dealStepWords";
+import { checkDidNotFinish, papersStep, type Main } from "./nowPanelPapers";
 import type { DealSectionKey } from "./useDealSections";
 
 export type NowPanel = Readonly<{
@@ -43,6 +44,8 @@ export type NowPanelInput = Readonly<{
   /** This person can do something about the missing papers. */
   documentsActionable: boolean;
   recordCustomerPayment?: () => void;
+  /** The deposit receipts could not be read, so nothing opens the dialog that records a payment. */
+  receiptsUnavailable?: boolean;
   recordInvoice?: () => void;
   /** Opens a section, for one that is on the page. */
   open: (section: DealSectionKey) => (() => void) | undefined;
@@ -61,7 +64,6 @@ export type NowPanelInput = Readonly<{
 }>;
 
 const PAPER_STAGES: ReadonlySet<string> = new Set(["APPLICATION", "CREDIT_DECISION", "DELIVERY_ACTIONS"]);
-type Main = Pick<NowPanel, "turn" | "title" | "why" | "main" | "second" | "denomination">;
 
 const list = (id: string, title: string, items: readonly MissingItem[]): MissingList[] =>
   items.length > 0 ? [{ id, title, items }] : [];
@@ -120,9 +122,17 @@ function plainStep(input: NowPanelInput): Main {
   };
 }
 
-function remedyFor(code: StopCode, { open, recordCustomerPayment, t }: NowPanelInput): RowAction | undefined {
-  const remedy = stopRemedy(code);
+const stopFacts = ({ deal, summary, money, closing }: NowPanelInput): StopFacts =>
+  ({ deal, summary, money, closingReason: closing.readiness?.unavailableReasonCode });
+
+function remedyFor(code: StopCode, input: NowPanelInput): RowAction | undefined {
+  const { open, recordCustomerPayment, receiptsUnavailable, t } = input;
+  const remedy = stopRemedy(code, stopFacts(input));
   if (remedy === undefined) return undefined;
+  if (remedy === "CUSTOMER_PAYMENT" && receiptsUnavailable) {
+    const papers = open("papers");
+    return papers && { label: t("DealPageSectionPapers"), onPress: papers };
+  }
   if (remedy === "CUSTOMER_PAYMENT" && recordCustomerPayment) {
     return { label: t("DealPageRecordCustomerPayment"), onPress: recordCustomerPayment };
   }
@@ -137,52 +147,9 @@ function remedyFor(code: StopCode, { open, recordCustomerPayment, t }: NowPanelI
 /** A main button does the step. One that only shows a section would promise what nobody can do from there. */
 const doesTheStep = (action: RowAction | undefined) => (action?.opensOnly ? undefined : action);
 
-const checkDidNotFinish = ({ checkAgain, t }: NowPanelInput, title: string): Main => ({
-  turn: t("DealPageTurnUnsure"),
-  title: t(title),
-  why: [t("DealPageHandoverUnknownWhy")],
-  main: { label: t("DealPageCheckAgain"), onPress: checkAgain },
-});
-
-/**
- * The customer's documents, when the server's answer is about them. The button that does that step comes from the
- * server's `DO` only, so while the deal waits for its documents and the answer is loading or failed, it is not offered.
- * Nothing on a deal the server does not answer for, or at the handover without an answer: the other step shows.
- */
-function papersStep(input: NowPanelInput): Main | null {
-  const { papers, action, open, t } = input;
-  switch (papers.kind) {
-    case "DO": {
-      const onPress = (action?.actionKey === "CompleteDocumentsAction" ? action.onStart : undefined) ?? open("papers");
-      return {
-        turn: t("DealPageTurnYou"),
-        title: t("DealPageDo_CompleteDocumentsAction_title"),
-        why: [t("DealPageDo_CompleteDocumentsAction_why")],
-        main: onPress && { label: t("DealPageDo_CompleteDocumentsAction_do"), onPress },
-      };
-    }
-    case "WAIT":
-      return {
-        turn: waitingTurn(t, papers.waitingOn),
-        title: t(papers.waitingOn === "DOCUMENT_VERIFIER" ? "DealPagePapersToCheckTitle" : "DealPageAt_DELIVERY_ACTIONS"),
-        why: [t("DealPageNothingFromYou")],
-      };
-    case "UNKNOWN":
-      return checkDidNotFinish(input, "DealPagePapersUnknownTitle");
-    case "UNCHECKED":
-      // At the handover, `handoverStep` speaks for a missing answer.
-      if (input.live?.key !== "DELIVERY_ACTIONS") return null;
-      return papers.because === "LOADING"
-        ? { turn: t("DealPageTurnChecking"), title: t("DealPageAt_DELIVERY_ACTIONS"), why: [] }
-        : checkDidNotFinish(input, "DealPagePapersUnknownTitle");
-    case "NOT_COVERED":
-      return null;
-  }
-}
-
 /** The handover. The server's answer decides it; without one, the page never says that the car is ready. */
 function handoverStep(input: NowPanelInput): Main {
-  const { handover, action, deal, summary, money, t } = input;
+  const { handover, action, t } = input;
   const plain = plainStep(input);
   // Before the approval a cash deal's rail already points at the handover, with the approval as its step.
   if (action && action.actionKey !== "RegisterHandoverAction") return plain;
@@ -198,10 +165,13 @@ function handoverStep(input: NowPanelInput): Main {
         return { turn: waitingTurn(t, "HANDOVER_STAFF"), title: t("DealPageAt_HANDOVER"), why: [t("DealPageWhy_HandoverNeedsPermission")] };
       }
       const [first] = handover.stops;
+      const facts = stopFacts(input);
+      // The dialog that records the payment is in a part that could not be read: say why there is no button for it.
+      const noDialog = input.receiptsUnavailable && first && stopRemedy(first, facts) === "CUSTOMER_PAYMENT";
       return {
-        turn: waitingTurn(t, handover.waitingOn),
+        turn: stopTurn(t, handover.waitingOn, first, facts),
         title: t("DealPageDoNotHandOver"),
-        why: first ? [stopText(t, first, { deal, summary, money })] : [],
+        why: first ? [stopText(t, first, facts), ...(noDialog ? [t("DealPagePartFailed")] : [])] : [],
         main: first && doesTheStep(remedyFor(first, input)),
       };
     }
@@ -209,10 +179,10 @@ function handoverStep(input: NowPanelInput): Main {
       return checkDidNotFinish(input, "DealPageHandoverUnknownTitle");
     case "UNCHECKED":
       if (action?.unavailableReasonKey !== undefined) return { ...plain, title: t("DealPageAt_HANDOVER") };
+      // Nothing was checked, so the handover is not offered: the main button asks again.
       return handover.because === "LOADING"
         ? { turn: t("DealPageTurnChecking"), title: t("DealPageHandoverCheckingTitle"), why: [t("DealPageHandoverCheckingWhy")] }
-        : { ...plain, turn: t("DealPageTurnUnsure"), title: t("DealPageHandoverUncheckedTitle"),
-            why: [t("DealPageHandoverUncheckedWhy")] };
+        : checkDidNotFinish(input, "DealPageHandoverUncheckedTitle");
     case "NOT_COVERED":
       if (action?.unavailableReasonKey !== undefined) return { ...plain, title: t("DealPageAt_HANDOVER") };
       return action
@@ -368,7 +338,7 @@ export function buildNowPanel(input: NowPanelInput): NowPanel {
   let rowsTitle = "DealPageListBeforeClose";
   if (atHandover && handover.kind === "STOPPED") {
     const others = handover.stops.slice(1).map((code): MissingItem => ({
-      id: `stop-${code}`, title: stopText(t, code, { deal, summary, money }), done: false, action: remedyFor(code, input),
+      id: `stop-${code}`, title: stopText(t, code, stopFacts(input)), done: false, action: remedyFor(code, input),
     }));
     rows = [...others, ...rows];
     rowsTitle = "DealPageListAlso";

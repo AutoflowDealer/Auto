@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import { toast } from "@/components/ui/sonner";
 import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
+import { banksOf, useSideReadResult } from "./useSideReadResult";
 import type { ForwardCorrectionKind } from "../ForwardCorrectionDialog";
 import type {
   ForwardConfirmOutcome,
@@ -92,12 +93,17 @@ export function useDealForwardActions({
   // SCRUM-54: banks a bank-method forward may name. The query needs the SAME pair of
   // permissions as the payment (a manager can hold both without MANAGE_FINANCE), so
   // it is asked only for a caller who holds both.
-  const forwardBankOptions = useQuery(
-    api.financeCompanyForward.listForwardBankOptions,
-    forwardPayment && canConfirmFinanceDisbursement && canViewFinance
-      ? { orgId, currency: costCurrency ?? economicsCurrencyCode }
-      : "skip",
-  );
+  const asksBanks = Boolean(forwardPayment && canConfirmFinanceDisbursement && canViewFinance);
+  const bankCurrency = costCurrency ?? economicsCurrencyCode;
+  const bankQueries = useMemo((): RequestForQueries => {
+    if (!asksBanks) return {};
+    return {
+      read: { query: api.financeCompanyForward.listForwardBankOptions, args: { orgId, currency: bankCurrency } },
+    };
+  }, [asksBanks, orgId, bankCurrency]);
+  const bankRead: FunctionReturnType<typeof api.financeCompanyForward.listForwardBankOptions> | Error | undefined =
+    useQueries(bankQueries).read;
+  const forwardBankOptions = banksOf(useSideReadResult(bankRead));
   /**
    * The payment the take-back / report-returned control acts on. A finalized
    * deal's comes from the cockpit; before the close, from the server's status of

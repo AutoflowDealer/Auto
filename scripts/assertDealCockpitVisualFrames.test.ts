@@ -20,14 +20,13 @@ function completeFrameSet(): string[] {
     `deal-cockpit-${c}-panel.png`,
     `deal-cockpit-${c}-forward-ask.png`,
     `deal-cockpit-${c}-forward-done.png`,
-    ...Array.from({ length: 9 }, (_, i) => `deal-cockpit-${c}-ux4-v${i}.png`),
   ]);
 }
 
 describe("deal cockpit visual frame census (SCRUM-489)", () => {
   test("a complete frame set passes — expanded-top frames do not inflate the base count", () => {
     const census = censusFrames(completeFrameSet());
-    expect(census).toEqual({ base: 16, expanded: 8, nextStep: 16, panel: 8, ux4: 72, forward: 16 });
+    expect(census).toEqual({ base: 16, expanded: 8, nextStep: 16, panel: 8, forward: 16 });
     expect(frameCensusErrors(census)).toEqual([]);
   });
 
@@ -37,7 +36,6 @@ describe("deal cockpit visual frame census (SCRUM-489)", () => {
     ["-next-step.png", "nextStep"],
     ["-panel.png", "panel"],
     ["-forward-ask.png", "forward"],
-    ["-ux4-v0.png", "ux4"],
   ];
   test.each(classCases)("a missing %s frame fails the %s class and no other", (suffix, key) => {
     const frames = completeFrameSet();
@@ -104,7 +102,7 @@ describe("deal cockpit visual frame census (SCRUM-489)", () => {
       const err = sink();
       expect(runCensusCli(dir, out, err)).toBe(0);
       expect(out.chunks.join("")).toBe(
-        "visual gate screenshots: base 16, expanded record 8, withheld-close next-step 16, panel 8, ux4 72, forward 16\n",
+        "visual gate screenshots: base 16, expanded record 8, withheld-close next-step 16, panel 8, forward 16\n",
       );
       expect(err.chunks).toEqual([]);
     });

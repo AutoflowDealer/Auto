@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { mainButton, outlineButton, pageColours } from "@/components/page-kit/styles";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  * dialogs, so no part of the dialog has a scroller of its own. It opens outside
  * <PageFrame>, so it carries the page's colours itself.
  */
-export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose }: Readonly<{
+export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo }: Readonly<{
   title: string;
   /** The task it is about. */
   about?: ReactNode;
@@ -25,12 +25,14 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   /** Returns whether it was saved; the dialog closes only then. */
   onSubmit?: () => Promise<boolean>;
   onClose: () => void;
+  /** Where the keyboard goes when closing takes what opened the dialog off the page. */
+  returnTo?: RefObject<HTMLElement | null>;
 }>) {
   const { t, isRtl } = useLanguage();
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState(0);
   const content = useRef<HTMLDivElement>(null);
-  const returnFocus = useReturnFocus();
+  const returnFocus = useReturnFocus(returnTo);
   const described = Boolean(about || note);
 
   async function submit(event: FormEvent) {

@@ -21,7 +21,8 @@
  *     each other forever.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { DealCockpitData } from "./DealCockpit";
 
@@ -212,10 +213,11 @@ afterEach(() => {
 
 describe("the sale URL is the deal's one address", () => {
   test("a CASH sale renders on the sale route and navigates nowhere", () => {
-    queryResults.set("sales:dealCockpit", cashDeal());
+    // No customer, so the head's sub-line is this key alone: the identity `t` loses the joined parts.
+    queryResults.set("sales:dealCockpit", cashDeal({ customer: null }));
     render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
 
-    expect(screen.getAllByText("DealCockpitTitleCash").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("deal-header").textContent).toContain("DealPageCashSale");
     expect(replace).not.toHaveBeenCalled();
   });
 

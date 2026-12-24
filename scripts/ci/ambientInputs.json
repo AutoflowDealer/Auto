@@ -179,6 +179,7 @@
     "scripts/ci/affectedWorkflow.test.ts",
     "scripts/ci/gitleaksScanRange.test.ts",
     "scripts/ci/mergeReporters.test.ts",
+    "scripts/ci/overlayAffectedCoverage.test.ts",
     "scripts/ci/reusedCoverage.test.ts",
     "scripts/ci/selectUnitTests.test.ts",
     "scripts/ci/selectUnitTestsAffected.test.ts",

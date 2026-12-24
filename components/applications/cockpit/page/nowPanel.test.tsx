@@ -107,14 +107,39 @@ describe("the car may not leave", () => {
     expect(recordCustomerPayment).toHaveBeenCalledOnce();
   });
 
-  test("the figures are said only when the server sent all of them", () => {
+  describe("an approval above the approved value", () => {
     const read = handoverStopped("ACCOUNTING", ["HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"]);
-    const summary = overviewOf({ approvedPurchaseAmountMinor: 9_000_000 }).financialSummary ?? undefined;
-    renderNowPanel({ decision: read, action: register(), summary, ...figures });
-    expect(panel().textContent).toMatch(/القيمة المعتمدة 9,000 د\.أ.*أكثر منها بـ 250 د\.أ/);
-    cleanup();
-    renderNowPanel({ decision: read, action: register(), ...figures });
-    expect(screen.getByTestId("deal-next-step-note").textContent).not.toMatch(/\d/);
+    const held = (totalMinor: number, route: "DIRECT_TO_SUPPLIER" | "THROUGH_DEALERSHIP" = "DIRECT_TO_SUPPLIER") => overviewOf({
+      approvedPurchaseAmountMinor: 9_000_000, customerFirstPaymentMinor: 1_150_000,
+      customerPaidToDealer: { heldDepositMinor: totalMinor, totalMinor },
+      supplier: { consigned: true, direction: "NOT_INVOLVED", amountMinor: null, route },
+    }).financialSummary ?? undefined;
+    const because = (unavailableReasonCode: string) =>
+      ({ asked: true, failed: false, readiness: readinessOf("UNAVAILABLE", [], { unavailableReasonCode } as never) });
+    const unproven = because("EXCESS_FIRST_PAYMENT_UNPROVEN");
+
+    test("waits for the rest of the first payment, and the extra is ours without a review", () => {
+      const recordCustomerPayment = vi.fn();
+      renderNowPanel({ decision: read, action: register(), summary: held(100_000), closing: unproven, recordCustomerPayment, ...figures });
+      expect(panel().textContent).toContain("معنا 100 د.أ وهي 1,150 د.أ");
+      expect(panel().textContent).toMatch(/250 د\.أ الزيادة.*إلنا وما بدها مراجعة/);
+      expect(panel().textContent).not.toContain("المحاسب");
+      fireEvent.click(screen.getByRole("button", { name: "سجّل دفعة العميل" }));
+      expect(recordCustomerPayment).toHaveBeenCalledOnce();
+    });
+
+    test.each([
+      ["the whole first payment is with us", { summary: held(1_150_000), closing: unproven }],
+      ["the financing comes through us, so part of it may be with the finance company", { summary: held(100_000, "THROUGH_DEALERSHIP"), closing: unproven }],
+      ["the figures were not served", { closing: unproven }],
+      ["the reason is another one", { summary: held(100_000), closing: because("EXCESS_EXCEEDS_HELD_DEPOSIT") }],
+      ["the reason was not served", { summary: held(100_000) }],
+    ])("is the accountant's, with no payment asked for, when %s", (_name, changes) => {
+      renderNowPanel({ decision: read, action: register(), recordCustomerPayment: vi.fn(), ...changes, ...figures });
+      expect(panel().textContent).toContain("المطلوب هلأ من المحاسب");
+      expect(screen.getByTestId("deal-next-step-note").textContent).not.toMatch(/\d/);
+      expect(screen.queryByTestId("deal-next-step-action")).toBeNull();
+    });
   });
 
   test.each(["en", "ar"] as const)("every reason the server can give is said in words (%s)", (language) => {
@@ -156,6 +181,14 @@ describe("the customer's documents", () => {
     renderNowPanel({ ...atPapers(), decision: papersYours, action, language: "en" });
     fireEvent.click(screen.getByRole("button", { name: "Complete documents" }));
     expect(action.onStart).toHaveBeenCalledOnce();
+  });
+
+  test("COMPLETE_PAPERS for someone who cannot read the documents names the missing access and offers no button", () => {
+    // The server's DO rests on upload or verify authority alone; the list shows no control without the read.
+    const action = step("CompleteDocumentsAction", { onStart: undefined, unavailableReasonKey: "DocumentsNeedReadAccess" });
+    renderNowPanel({ ...atPapers(), decision: papersYours, action, language: "en" });
+    expect(panel().textContent).toContain(wordsIn("en")("DocumentsNeedReadAccess"));
+    expect(screen.queryByRole("button", { name: "Complete documents" })).toBeNull();
   });
 
   test.each([
@@ -222,6 +255,40 @@ describe("the customer's documents", () => {
     expect(panel().textContent).toContain("Sales’ turn");
     expect(panel().textContent).toContain("Someone in sales or a manager adds the documents.");
     expect(buttons()).toEqual([]);
+  });
+
+  // The car has left and the expected payment is registered, so the server's step is the close (convex/dealPageClose).
+  const closeHeld = (also: ("COMPLETE_PAPERS")[]): DealDecisionRead => ({
+    state: "ANSWERED",
+    decision: { mode: "ACTIVE", journey: [], blockers: [], also, now: { kind: "WAIT", action: "CLOSE", waitingOn: "CUSTOMER", since: null } },
+  });
+
+  test.each([
+    ["en", "Customer’s turn", "The sale cannot close yet", "The required documents are not complete.", "Complete documents"],
+    ["ar", "المطلوب هلأ من العميل", "البيع لسا ما بيتسكّر", "الأوراق المطلوبة لسا ناقصة.", "كمّل الأوراق"],
+  ] as const)("a close held by a late paper is not shown as the delivery step (%s)", (language, turn, words, why, label) => {
+    const opened = vi.fn();
+    const open = vi.fn(() => opened);
+    renderNowPanel({ ...atPapers(), decision: closeHeld(["COMPLETE_PAPERS"]), open, language });
+    expect(panel().textContent).toContain(turn);
+    expect(title()).toBe(words);
+    expect(panel().textContent).toContain(why);
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(open).toHaveBeenCalledWith("papers");
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  test("a held close offers the papers only to someone the server says may complete them", () => {
+    renderNowPanel({ ...atPapers(), decision: closeHeld([]), action: step("CompleteDocumentsAction"), language: "en" });
+    expect(title()).toBe("The sale cannot close yet");
+    expect(buttons()).toEqual([]);
+  });
+
+  test("a close the server could not decide offers to check again", () => {
+    const unknown = decision({ kind: "UNKNOWN", action: "CLOSE" } as unknown as DealDecision["now"]);
+    renderNowPanel({ ...atPapers(), decision: unknown, action: step("CompleteDocumentsAction"), language: "en" });
+    expect(title()).toBe("Do not close yet: the check did not finish");
+    expect(buttons()).toEqual(["Check again"]);
   });
 
   test("each required document is a row that says whether it is here", () => {

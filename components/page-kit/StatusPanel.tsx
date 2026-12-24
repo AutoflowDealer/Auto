@@ -15,11 +15,20 @@ export function headlineParts(text: string): { text: string; accent: boolean }[]
 
 type Values = Readonly<Record<string, string | number>>;
 
+/** A number like D-001042, which a browser would otherwise cut at its hyphen. */
+const ONE_PIECE = /^[A-Z]{1,4}-\d{1,12}$/;
+
 /** Each value goes in after the text is read for its marks, and stands apart from the text's direction. */
-function withValues(text: string, values: Values): ReactNode {
+export function withValues(text: string, values: Values): ReactNode {
   return text.split(/(\{\w+\})/).map((piece, index) => {
     const name = /^\{(\w+)\}$/.exec(piece)?.[1];
-    return name !== undefined && Object.hasOwn(values, name) ? <bdi key={index}>{values[name]}</bdi> : piece;
+    if (name === undefined || !Object.hasOwn(values, name)) return piece;
+    const value = values[name];
+    return (
+      <bdi key={index} className={ONE_PIECE.test(String(value)) ? "whitespace-nowrap" : undefined}>
+        {value}
+      </bdi>
+    );
   });
 }
 

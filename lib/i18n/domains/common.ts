@@ -1088,19 +1088,6 @@ export const commonEn = {
   DraftFoundDesc: "Resume where you left off or start fresh.",
   StartFresh: "Start Fresh",
   ResumeDraft: "Resume Draft",
-  InProgressDraft: "In-Progress Draft",
-  LastSaved: "Last saved",
-  Discard: "Discard",
-  DraftDiscarded: "Draft discarded",
-  FailedToDiscard: "Failed to discard draft",
-
-  // Pending Deals (approval wait)
-  PendingDeals: "Pending Deals",
-  AwaitingApproval: "Awaiting Approval",
-  ResumeDeal: "Resume Deal",
-  RequestedProfit: "Requested price uplift",
-  ApprovalCancelled: "Deal request cancelled",
-  FailedToCancelApproval: "Failed to cancel request",
 
   // Import dialogs
   ImportVehiclesTitle: "Import Vehicles from Excel / CSV",
@@ -2270,19 +2257,6 @@ export const commonAr = {
   DraftFoundDesc: "استأنف من حيث توقفت أو ابدأ من جديد.",
   StartFresh: "ابدأ من جديد",
   ResumeDraft: "استئناف المسودة",
-  InProgressDraft: "مسودة قيد التنفيذ",
-  LastSaved: "آخر حفظ",
-  Discard: "تجاهل",
-  DraftDiscarded: "تم تجاهل المسودة",
-  FailedToDiscard: "فشل تجاهل المسودة",
-
-  // Pending Deals (approval wait)
-  PendingDeals: "الصفقات المعلقة",
-  AwaitingApproval: "في انتظار الموافقة",
-  ResumeDeal: "استئناف الصفقة",
-  RequestedProfit: "الزيادة المطلوبة فوق سعر القائمة",
-  ApprovalCancelled: "تم إلغاء طلب الصفقة",
-  FailedToCancelApproval: "فشل إلغاء الطلب",
 
   // Import dialogs
   ImportVehiclesTitle: "استيراد المركبات من Excel / CSV",

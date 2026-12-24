@@ -158,7 +158,7 @@ Design for affected mode:
 3. Repository thresholds (90/85/75/90 on 17 files in `vitest.config.ts`) are NOT enforced in affected mode, because a subset cannot reproduce them; they stay enforced on `full`. The merge queue run enforces them before merge.
 4. `coverage-provenance.json` gets `mode: "affected"`, `selectedFiles`, `reusedFromSha`, `reusedFromRunId`, and the step summary says so (same pattern as docs-only).
 5. If no base `coverage-report` is found: `full`.
-6. Risk: `Tests` has `concurrency: cancel-in-progress: true` keyed on `github.ref`, so a push run on main is cancelled by the next push. Measured: of the last 40 main push runs 33 succeeded, 4 failed, 2 were cancelled, 1 was in progress. At 80 merges a day (one per 18 min) a 30-minute push run would be cancelled most of the time and base coverage would rarely exist. Fix: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, plus take the nearest ancestor with a coverage artifact (stale base records for unchanged files only affect the displayed overall coverage, not the new-code gate; the overlay step drops any path that no longer exists).
+6. Risk: `Tests` has `concurrency: cancel-in-progress: true` keyed on `github.ref`, so a push run on main is cancelled by the next push. Measured: of the last 40 main push runs 33 succeeded, 4 failed, 2 were cancelled, 1 was in progress. At 80 merges a day (one per 18 min) a 30-minute push run would be cancelled most of the time and base coverage would rarely exist. Fix: `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`, plus take the nearest ancestor with a coverage artifact (stale base records for unchanged files only affect the displayed overall coverage, not the new-code gate; the overlay step drops any path that no longer exists). Replaced on 2026-12-23 by "Phase 2(e) as built": only the report of the exact base commit counts, and without it the run is `full`.
 
 Single-pass experiment (does the second pass have to exist?). Measured locally, vitest 4.1.9, three tests (`convex/orgSettings*.test.ts`), one run with the union coverage scope, blob written, then merged twice:
 
@@ -299,7 +299,7 @@ See the report's list of unverified assumptions. In short: Node 22 behaviour of 
 12. The "docs say dynamic imports are not followed, code follows `dynamicDeps`" statement is from reading vitest 4.1.9 `cli-api` code, not from a vitest issue or changelog.
 ## Phase 2(c) as built (shadow only)
 
-Status: implemented, SHADOW only. Nothing can turn the reduced run on: `on` behaves as `shadow`, the slices and the aggregator still accept only `full` and `docs-only` (pinned by `scripts/ci/affectedWorkflow.test.ts`).
+Status when built: SHADOW only. At that time `on` behaved as `shadow`, and the slices and the aggregator accepted only `full` and `docs-only`. "Phase 2 workflow wiring as built" replaces that.
 
 ### What exists
 
@@ -315,13 +315,13 @@ Status: implemented, SHADOW only. Nothing can turn the reduced run on: `on` beha
 
 ### The switch
 
-Repository variable `AUTOFLOW_AFFECTED_UNIT_TESTS`. Unset, empty, `off` or any other value: today's behaviour, byte for byte (`unit-plan.json` has no `affected` key; the only new output line is `affected_switch=off`). `shadow` and `on`: compute the affected set into the job summary and the artifact, still run the full suite. Never computed for `merge_group`, `push`, `schedule`, `workflow_dispatch`, a pull request from a fork, a PR with the `full-ci` label, a docs-only PR, or a change that matches `FORCE_FULL_PATHS` (those are reported as `ineligible` or `full` with the reason). Sources: GitHub documents that an unset configuration variable evaluates to an empty string in the `vars` context ([variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)); passing untrusted-capable values through an intermediate environment variable is the documented injection hardening ([security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-an-intermediate-environment-variable)); job logs and jobs per run attempt come from the [workflow jobs REST API](https://docs.github.com/en/rest/actions/workflow-jobs); the CLI entry check uses `import.meta.url` as in the [Node ESM docs](https://nodejs.org/api/esm.html#importmetaurl). Not verified: whether repository variables are passed to workflows from forks (the page is silent); the selector treats forks as ineligible regardless.
+Repository variable `AUTOFLOW_AFFECTED_UNIT_TESTS`. Unset, empty, `off` or any other value: today's behaviour, byte for byte (`unit-plan.json` has no `affected` key; the new output lines are `affected_switch=off` and the four matrix lines of "Phase 2 workflow wiring as built"). `shadow`: compute the affected set into the job summary and the artifact, still run the full suite. `on`: see "Phase 2 workflow wiring as built". Never computed for `merge_group`, `push`, `schedule`, `workflow_dispatch`, a pull request from a fork, a PR with the `full-ci` label, a docs-only PR, or a change that matches `FORCE_FULL_PATHS` (those are reported as `ineligible` or `full` with the reason). Sources: GitHub documents that an unset configuration variable evaluates to an empty string in the `vars` context ([variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)); passing untrusted-capable values through an intermediate environment variable is the documented injection hardening ([security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-an-intermediate-environment-variable)); job logs and jobs per run attempt come from the [workflow jobs REST API](https://docs.github.com/en/rest/actions/workflow-jobs); the CLI entry check uses `import.meta.url` as in the [Node ESM docs](https://nodejs.org/api/esm.html#importmetaurl). Not verified: whether repository variables are passed to workflows from forks (the page is silent); the selector treats forks as ineligible regardless.
 
 ### How to read shadow results
 
 1. Set the variable to `shadow` (owner action; not done here). Open a PR run: the `unit-plan` job summary has "Affected unit tests (shadow)": `Would run N of M test files` and a parts table (`static` closure hits, `scenarioFiles` always-run records, `certificationSuites`, `ambientAlways`, `ambientGroupsTriggered`, `ambientUnlisted`). `status` is `selected`, `full` (the selector refused, reason given) or `ineligible`. The full list is in the `unit-plan` artifact, `affected.selected`.
 2. Job `affected-shadow-check`: green means every test that failed in the full run was inside the set (a green full run is trivially green). Red with SELECTION MISS means the reduced run would have reported a failing change as green: file a Jira finding, fix the graph or the manifest, and keep the variable off or at shadow. A warning "Could not read failing files" means a slice failed without a parseable `FAIL` line (infrastructure); it is not counted as a miss and not as a pass.
-3. Turn-on evidence still needs: 100 shadow PRs with zero misses, the mutation check green (`scripts/ci/affectedRealTreeCheck.mjs`, run by the shadow job), the queue evidence of section 6, and the owner. Phases 2(d) and 2(e) do not exist yet.
+3. Turn-on evidence still needs: 100 shadow PRs with zero misses, the mutation check green (`scripts/ci/affectedRealTreeCheck.mjs`, run by the shadow job), the queue evidence of section 6, and the owner.
 
 ### Measured on the three PRs (real `pull/N/merge` trees, this selector run from the CLI, 5 to 6 s each)
 
@@ -390,7 +390,7 @@ The boundary is exact. REQUIRED (propagates, as on origin/main): the plan file w
 
 ## Phase 2(d) as built: the runner accepts a selection
 
-`scripts/runVitestCoverageShards.mjs` reads the plan file named by `AUTOFLOW_UNIT_SELECTION`: `{ "mode": "affected", "selected": [paths], "sliceCount": n }`. No workflow sets the variable yet, so every run is still the full suite. With the variable unset or empty the runner plans, runs and merges exactly as before.
+`scripts/runVitestCoverageShards.mjs` reads the plan file named by `AUTOFLOW_UNIT_SELECTION`: `{ "mode": "affected", "selected": [paths], "sliceCount": n }`. The workflow sets the variable only in mode `affected`. With the variable unset or empty the runner plans, runs and merges exactly as before.
 
 - **Phases.** Only the `run` and `merge` phases accept a selection. The `all` phase refuses it, because a local full run must stay a full run.
 - **Pull requests only.** In CI the runner refuses a selection for every event except `pull_request`, and also when GitHub Actions gives no event name. A wrongly set variable therefore cannot reduce the merge queue's run, which is what catches a wrong selection.
@@ -399,8 +399,57 @@ The boundary is exact. REQUIRED (propagates, as on origin/main): the plan file w
 - **A slice map belongs to one selection.** The slice records the SHA-256 of its selected files in the identity from `scripts/ci/runIdentity.mjs`, and the merge requires its own. Blob names are only numbers, so without this a slice and the merge could read two different plans of the same size and still merge.
 - **Thresholds.** The unit merge does not check the repository coverage thresholds for a selection and prints that it did not (section 4, item 3). The full run in the merge queue checks them before the merge.
 
-The planner does not write this file yet: `unit-plan.affected.json` nests the list under `affected` and has no slice count. The workflow change adds the file and the slice count formula of section 5.
+The planner writes this file as `unit-plan.selection.json` in mode `affected` only. `unit-plan.affected.json` stays the shadow report.
 
 The tests replace the child processes and use real-format blobs. One local run on Windows used real Vitest processes: two selected files in two slices, then the unit merge and the Sonar merge. Each slice ran only its own files, 179 tests in all with the authority suite, and both merges succeeded.
 
 Not verified: a run in GitHub Actions with a selection.
+
+## Phase 2(e) as built: the coverage overlay
+
+`scripts/ci/overlayAffectedCoverage.mjs` turns the partial report of an affected run into the report that Sonar reads. The aggregator calls it in mode `affected`.
+
+- **Which record wins.** A file that the pull request changed or added gets the affected run's record. Every other file keeps the base record. A deleted file, and the old name of a renamed file, has no record.
+- **The base is the exact base commit.** Section 4, item 6 allowed the nearest ancestor. An ancestor's report describes other code: a file that main changed in between would carry stale line numbers. The docs-only path already asks for the exact commit. The script refuses a base that is not the first parent of the tested merge.
+- **The base report must prove itself.** Its manifest must name the base commit, a whole-tree mode, and the size and SHA-256 of the file. A base in `affected` mode is refused.
+- **The two reports need two directories.** The script refuses one directory for both. There, the base report would have replaced the affected one, and its old records would pass as fresh coverage.
+- **Lost coverage stops the step.** If the base covers a changed file that still exists and the affected run has no record of it, the step fails and names the file.
+- **A record of a deleted file stops the step.** If the affected run covers a file that the merge deleted, or the old name of a renamed file, its report is of another tree.
+- **A refusal writes nothing.** The script computes and checks the whole result before the first write. A write that fails also exits 1, but it can leave part of the three files replaced.
+
+One local run laid a real partial report over the report of main commit `ff59392cc` (Tests run 51422871097, 1,304 records). The result had 1,299 records, and `validateLcovSources` accepted them. `grep -c '^SF:' lcov.info` counts the records.
+
+The workflow change must do the rest:
+
+- Without a report of the exact base commit, the run must be `full`. The planner must decide this before the slices start, because the script can only fail.
+- The checkout must contain the base commit, and a step must download its report.
+- When the overlay fails, the directory does not hold a usable report: after a refusal it is still the partial `lcov.info`. The steps "Record the tested merge" and "Upload coverage report" run under `always()`, so both must require that the overlay succeeded.
+- The step summary must say that the unchanged files keep the base coverage (section 4, item 4).
+- `apps/mobile` and `packages/shared` coverage comes from other test runners. The affected path does not measure it. The selector refuses a change under `apps/` or `packages/`, so that run is `full`, and the overlay keeps the base records of those files. A change in root code that the mobile app imports, such as `lib/notifications`, can still be an affected run. The separate required check `mobile-and-shared` runs the mobile tests for it.
+- `coverage-summary.json` and the HTML report still describe the subset. The workflow must not present them as the coverage of the tree.
+
+## Phase 2 workflow wiring as built
+
+With the variable unset, `off` or `shadow`, every run is still the full suite. The job names, the 24 slices, the artifacts and the required checks do not change. The plan job writes four new outputs: `slices`, `slice_count`, `selected_tests` and `total_tests`. One other change: `affected-shadow-check` now runs only when the mode is `full`. So a docs-only pull request no longer runs that job, which is not required.
+
+- **When the mode is `affected`.** The switch is `on`, the run is a same-repository pull request, the selection succeeded, and a successful `main` push run has the coverage report of the exact base commit. Any doubt gives `full`. A child process that fails, times out or answers in another shape also gives `full`, and so does an answer that names a test twice or another switch value. The planner does not read the mode inside the base report. No push run is ever `affected`, and the overlay refuses such a base, so that case is a red check and not a false pass. At `on` the plan is written after that child ends, and its timeout bounds it.
+- **Slice count.** `ceil(model seconds / (1.7 * 185))`, at least 2, at most 24, and never more than the number of units. It uses the weights of the slice planner. A selection with fewer than 2 units runs `full`.
+- **Matrix.** The slice job reads the list with `fromJSON`. An empty output, after a failed plan, falls back to 24 slices, so the first step still fails the job. GitHub documents [`fromJSON`](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions), the [matrix built from a job output](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations) and which [contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts) a job name can read.
+- **The selection.** It is its own artifact, `affected-selection`, with no `continue-on-error`. A failed upload fails `unit-plan`, and then every required check that waits for it.
+- **Aggregator.** It merges the slice maps, downloads the base report by run id and runs the overlay. The mobile and shared coverage steps run only when the mode is `full`. It uploads a report only when the overlay succeeded. It removes `coverage-summary.json`, which would describe the subset only. The merge reporters write no HTML report.
+- **Coverage thresholds** are not checked in this mode. The merge queue runs the full suite, with the thresholds.
+- **Forced full.** `scripts/coverageSlicePlan.mjs` joined `FORCE_FULL_PATHS`, because it now decides the slice count.
+- **Not a base.** An affected report has provenance mode `affected`. The overlay refuses it as a base. A queue re-use takes only a `merge_group` report, and a base report comes only from a push to `main`.
+
+- **The label `full-ci` counts from the next run of a new event.** The workflow has no `labeled` trigger, and a re-run keeps the payload of its first attempt. After you add the label, push a commit, or close and reopen the pull request.
+
+These tests hold the claims of this section:
+
+- `scripts/ci/selectUnitTestsAffected.test.ts`: any doubt gives `full`, a bad answer or a timeout of the child included.
+- `scripts/ci/affectedWorkflow.test.ts`: the matrix fallback, the selection artifact, the two uploads that need a successful overlay, and the shadow check for `full` only.
+- `scripts/runVitestCoverageShardsSelection.test.ts`: the slice count and the thresholds.
+- `scripts/ci/overlayAffectedCoverage.test.ts`: the overlay refuses a base in mode `affected`.
+- `scripts/ci/affectedSelection.test.ts`: a change under `apps/` or `packages/` is a full run.
+- `scripts/parallelCoverageWorkflow.test.ts`: the 24 slices of a full run.
+
+Not verified: no run in GitHub Actions has used the mode. `on` still needs the turn-on gate of section 6 and the owner's own approval.

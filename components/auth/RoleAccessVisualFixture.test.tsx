@@ -108,15 +108,16 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
 
   state.role = "ACCOUNTANT";
   state.values.set("orgSettings:get", null);
-  state.values.set("depositRequests:listPending", undefined);
-  mount(<ApprovalsPage />);
-  expect(screen.getByTestId("pending-deposit-loading").getAttribute("aria-busy")).toBe("true");
-  expect(screen.queryByTestId("pending-deposit-empty")).toBeNull();
+  state.values.set("approvalFeed:waiting", undefined);
+  const nothingWaits = locale === "en" ? "No requests are waiting for you." : "ما في طلبات ناطرة قرارك.";
+  mountInShell(<ApprovalsPage />);
+  expect(screen.getByTestId("approvals-loading")).toBeTruthy();
+  expect(screen.queryByText(nothingWaits)).toBeNull();
   capture("deposit-loading");
-  state.values.set("depositRequests:listPending", []);
-  mount(<ApprovalsPage />);
-  expect(screen.getByTestId("pending-deposit-empty")).toBeTruthy();
-  expect(screen.queryByTestId("pending-deposit-loading")).toBeNull();
+  state.values.set("approvalFeed:waiting", { items: [], cappedKinds: [], unreadKinds: [] });
+  mountInShell(<ApprovalsPage />);
+  expect(screen.getByText(nothingWaits)).toBeTruthy();
+  expect(screen.queryByTestId("approvals-loading")).toBeNull();
   capture("deposit-empty");
 
   state.role = "RECEPTION";

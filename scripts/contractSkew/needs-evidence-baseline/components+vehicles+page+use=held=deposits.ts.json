@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/vehicles/page/useHeldDeposits.ts",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/vehicles/page/useHeldDeposits.ts",
+      "callSiteId": "components/vehicles/page/useHeldDeposits.ts:45:13",
+      "functionId": "deposits:release",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "Deposit release sends commandId.for(intent), whose declared result is string, the same call as in the old vehicle dialog. The detector does not follow the method result. This does not establish refund replay safety. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review (Claude Code orchestrator session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/vehicles/page/useHeldDeposits.ts\",\"e718dd6d91d60b9c47b3f68f5300266d0425987d\"],[\"components/vehicles/page/CarAttempts.tsx\",\"7dc7adb952c631ac1c37bb58d4bb112e7f6ee893\"],[\"convex/deposits.ts\",\"5ced19854d12b67285c5f120c08203a6fe2552e3\"]]"
+    }
+  ]
+}

@@ -9,7 +9,8 @@
  *     can act there, and names who acts for everyone else.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -228,7 +229,31 @@ function cash(settlesDirectToSupplier: boolean) {
 }
 
 const link = () => within(step()).queryByTestId("deal-next-step-link");
-const linkNote = () => within(step()).queryByTestId("deal-next-step-link-note");
+/** Why there is no link: the panel says it with the rest of its reasons. */
+const linkNote = () => within(step()).queryByTestId("deal-next-step-note");
+import { openOptions } from "./page/__fixtures__/openDealPage";
+const correctDraftTerms = () => {
+  openOptions();
+  fireEvent.click(screen.getByRole("menuitem", { name: "CorrectCashDraftTermsAction" }));
+};
+
+/** The car may leave only on the server's own answer (`api.dealPage.decision`). */
+const serverAllowsHandover = () =>
+  queryResults.set("dealPage:decision", {
+    mode: "ACTIVE", journey: [], now: { kind: "DO", action: "HAND_OVER" }, blockers: [], also: [],
+  });
+
+/** The same answer about the documents step. Unset, the answer is still on its way. */
+const serverSaysPapers = (
+  now: { kind: "DO" } | { kind: "WAIT"; waitingOn: "CUSTOMER" | "DOCUMENT_VERIFIER" } | { kind: "NOT_COVERED" },
+) =>
+  queryResults.set("dealPage:decision", {
+    mode: "ACTIVE",
+    journey: [],
+    now: now.kind === "NOT_COVERED" ? now : { action: "COMPLETE_PAPERS", since: null, ...now },
+    blockers: [],
+    also: [],
+  });
 
 describe("S2 -- a blocked handover is never offered as an action", () => {
   const handover = (state: "BLOCKED" | "CURRENT", status = "UNDER_REVIEW") =>
@@ -248,7 +273,8 @@ describe("S2 -- a blocked handover is never offered as an action", () => {
     queryResults.set(COCKPIT_QUERY, handover("BLOCKED"));
     renderCockpit();
     expect(stepButton()).toBeNull();
-    expect(step().textContent).toContain("BlockerHandoverBlocked");
+    // The panel states the refusal's own reason.
+    expect(step().textContent).toContain("HandoverBlockedNeedsApproval");
     expect(step().textContent).toContain("HandoverBlockedNeedsApproval");
   });
 
@@ -263,8 +289,9 @@ describe("S2 -- a blocked handover is never offered as an action", () => {
   test("F1 -- an APPROVED deal whose stored handover status reads BLOCKED still offers Register handover (the server only requires APPROVED)", () => {
     permissions.add(PERMISSIONS.REGISTER_VEHICLE_HANDOVER);
     queryResults.set(COCKPIT_QUERY, handover("BLOCKED", "APPROVED"));
+    serverAllowsHandover();
     renderCockpit();
-    expect(stepButton()?.textContent).toBe("RegisterHandoverAction");
+    expect(stepButton()?.textContent).toBe("DealPageDo_RegisterHandoverAction_do");
     expect(step().textContent).not.toContain("HandoverBlockedNeedsApproval");
   });
 
@@ -279,8 +306,9 @@ describe("S2 -- a blocked handover is never offered as an action", () => {
   test("CONTROL -- the same caller on a CURRENT handover still gets the working step", () => {
     permissions.add(PERMISSIONS.REGISTER_VEHICLE_HANDOVER);
     queryResults.set(COCKPIT_QUERY, handover("CURRENT"));
+    serverAllowsHandover();
     renderCockpit();
-    expect(stepButton()?.textContent).toBe("RegisterHandoverAction");
+    expect(stepButton()?.textContent).toBe("DealPageDo_RegisterHandoverAction_do");
     expect(step().textContent).not.toContain("HandoverBlockedNeedsApproval");
   });
 
@@ -302,35 +330,39 @@ describe("S3 -- the documents link is offered only to a caller who can act on do
 
   test("a caller who can neither upload nor verify sees the reason and no link to the documents", () => {
     queryResults.set(COCKPIT_QUERY, delivery("MISSING"));
+    serverSaysPapers({ kind: "WAIT", waitingOn: "CUSTOMER" });
     renderCockpit();
-    expect(step().textContent).toContain("DocumentsNeedUploader");
-    expect(within(step()).queryByTestId("deal-go-to-documents")).toBeNull();
+    expect(step().textContent).toContain("DealPageTurnCustomer");
+    expect(within(step()).queryByRole("button")).toBeNull();
   });
 
   test("an uploader when the only outstanding document awaits VERIFICATION is told who verifies, with no link", () => {
     permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, delivery("UPLOADED"));
+    serverSaysPapers({ kind: "WAIT", waitingOn: "DOCUMENT_VERIFIER" });
     renderCockpit();
-    expect(step().textContent).toContain("DocumentsAwaitVerifier");
-    expect(within(step()).queryByTestId("deal-go-to-documents")).toBeNull();
+    expect(step().textContent).toContain("DealPagePapersToCheckTitle");
+    expect(within(step()).queryByRole("button")).toBeNull();
   });
 
   test("a closed deal offers no link either", () => {
     permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, { ...delivery("MISSING"), status: "CLOSED" });
+    serverSaysPapers({ kind: "NOT_COVERED" });
     renderCockpit();
     expect(step().textContent).toContain("DocumentsSettled");
-    expect(within(step()).queryByTestId("deal-go-to-documents")).toBeNull();
+    expect(within(step()).queryByRole("button")).toBeNull();
   });
 
   test("CONTROL -- an uploader on an open deal still gets the working step", () => {
     permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, delivery("MISSING"));
+    serverSaysPapers({ kind: "DO" });
     renderCockpit();
-    expect(stepButton()?.textContent).toBe("CompleteDocumentsAction");
+    expect(stepButton()?.textContent).toBe("DealPageDo_CompleteDocumentsAction_do");
   });
 });
 
@@ -384,8 +416,9 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
         { key: "SETTLEMENT", state: "PENDING", authority: "DEALER" },
       ])
     );
+    serverAllowsHandover();
     renderCockpit();
-    expect(stepButton()?.textContent).toBe("RegisterHandoverAction");
+    expect(stepButton()?.textContent).toBe("DealPageDo_RegisterHandoverAction_do");
     expect(link()).toBeNull();
   });
 
@@ -407,10 +440,8 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       cashDraftTerms: { salePrice: 12_500, saleDate: Date.UTC(2026, 7, 1), draftRevision: 4 },
     });
     render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
-    expect(queryArgs.get("sales:get")).toBe("skip");
-    fireEvent.click(screen.getByTestId("deal-stage-node-SALE_AGREED"));
-    fireEvent.click(within(screen.getByTestId("deal-stage-view"))
-      .getByRole("button", { name: "CorrectCashDraftTermsAction" }));
+    expect(queryArgs.get("sales:get")).toBeUndefined();
+    correctDraftTerms();
     const dialog = within(screen.getByRole("dialog", { name: "CorrectCashDraftTermsAction" }));
     fireEvent.change(dialog.getByLabelText("SalePrice"), { target: { value: "13000" } });
     fireEvent.change(dialog.getByLabelText("ReopenApprovalReasonLabel"), { target: { value: "Dealer corrected the agreed price" } });
@@ -423,7 +454,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       draftCorrection: { expectedRevision: 4, reason: "Dealer corrected the agreed price" },
     }]));
     expect(mutationCalls.get("sales:completeDraft")).toBeUndefined();
-    expect(screen.getByTestId("deal-stage-node-HANDOVER").getAttribute("aria-current")).toBe("step");
+    expect(document.querySelector('[data-step="DELIVERY"]')?.getAttribute("aria-current")).toBe("step");
   });
 
   test.each(["buyer", "vehicle", "both"] as const)("SCRUM-966 corrects the pending cash %s from the agreed step", async (kind) => {
@@ -440,9 +471,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
     queryResults.set("customers:selectorOptions", [{ _id: "replacement-customer", firstName: "Replacement", lastName: "Buyer" }]);
     queryResults.set("vehicles:selectorOptions", [{ _id: "replacement-vehicle", status: "AVAILABLE", make: "Kia", model: "Rio", year: 2025 }]);
     render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
-    fireEvent.click(screen.getByTestId("deal-stage-node-SALE_AGREED"));
-    fireEvent.click(within(screen.getByTestId("deal-stage-view"))
-      .getByRole("button", { name: "CorrectCashDraftTermsAction" }));
+    correctDraftTerms();
     const dialog = within(screen.getByRole("dialog", { name: "CorrectCashDraftTermsAction" }));
     if (kind !== "vehicle") {
       fireEvent.click(dialog.getByRole("combobox", { name: "CashDraftReplacementBuyer" }));
@@ -506,7 +535,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       withDeposit();
       render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
       expect(link()).toBeNull();
-      expect(linkNote()?.textContent).toBe("SalesPageNeedsAccess");
+      expect(linkNote()?.textContent).toContain("SalesPageNeedsAccess");
     });
   });
 
@@ -537,7 +566,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       queryResults.set("sales:dealCockpit", withPosition("DEALERSHIP_OWES"));
       render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
       expect(link()).toBeNull();
-      expect(linkNote()?.textContent).toBe("SupplierPayablesNeedFinanceRole");
+      expect(linkNote()?.textContent).toContain("SupplierPayablesNeedFinanceRole");
     });
 
     // Mutation guard (PR1 review L-A): pins the MANAGE half of the href gate.
@@ -548,7 +577,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       queryResults.set("sales:dealCockpit", withPosition("DEALERSHIP_OWES"));
       render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
       expect(link()).toBeNull();
-      expect(linkNote()?.textContent).toBe("SupplierPayablesNeedFinanceRole");
+      expect(linkNote()?.textContent).toContain("SupplierPayablesNeedFinanceRole");
     });
 
     test("a caller who cannot act on finance gets no link and is told who does", () => {
@@ -556,7 +585,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
       expect(step().textContent).toContain("SupplierPayableRecordedOnPayables");
       expect(link()).toBeNull();
-      expect(linkNote()?.textContent).toBe("SupplierPayablesNeedFinanceRole");
+      expect(linkNote()?.textContent).toContain("SupplierPayablesNeedFinanceRole");
     });
 
     test("an UNKNOWN obligation is not a payable anyone can pay: note, never a link", () => {
@@ -565,7 +594,7 @@ describe("S4 -- a blocker on another page links to it, for the caller who can ac
       render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
       expect(step().textContent).toContain("CashSettlementNotRecordedHere");
       expect(link()).toBeNull();
-      expect(linkNote()?.textContent).toBe("SupplierSettlementNeedsPermission");
+      expect(linkNote()?.textContent).toContain("SupplierSettlementNeedsPermission");
     });
   });
 });

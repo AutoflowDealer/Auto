@@ -113,7 +113,8 @@ export function RecordForwardToFinanceCompanyDialog({
   // A choice the server no longer offers (the list moved while the form was open) cannot be sent.
   const chosenBank = bankOptions?.banks.find((bank) => bank._id === bankAccountId);
   const bankListTruncated = needsBank && bankOptions?.truncated === true;
-  const noEligibleBank = needsBank && bankOptions !== undefined && !bankListTruncated && bankOptions.banks.length === 0;
+  const bankListFailed = needsBank && bankOptions?.failed === true;
+  const noEligibleBank = needsBank && bankOptions !== undefined && !bankListFailed && !bankListTruncated && bankOptions.banks.length === 0;
   const ready = frozen || (method !== "" && Number.isFinite(paidAt));
 
   // While an attempt is unknown the breakdown shows what that attempt was sent with, not the live deal.
@@ -243,6 +244,7 @@ export function RecordForwardToFinanceCompanyDialog({
                   </option>
                 ))}
               </select>
+              {bankListFailed && <p role="alert" className="text-sm text-destructive">{t("DealPageBanksFailed")}</p>}
               {noEligibleBank && (
                 <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{t("DirectPaymentNoBank")}</p>
               )}

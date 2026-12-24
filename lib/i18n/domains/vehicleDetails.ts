@@ -23,7 +23,7 @@ export const vehicleDetailMessages = defineBilingualMessages({
   ChangedAt: ["Changed At", "وقت التغيير"],
   Reservations: ["Reservations", "الحجوزات"],
   ReservationHistory: ["Reservation History", "سجل الحجوزات"],
-  CreateReservation: ["Create Reservation", "إنشاء حجز"],
+  CreateReservation: ["Create Reservation", "احجزها"],
   ReservationDepositNeedsManager: [
     "A deposit taken at reservation is money in hand, so only a manager or accountant can record it. Clear the deposit to reserve without one, or ask a manager or accountant.",
     "العربون عند الحجز مبلغ مستلم، لذا لا يسجّله إلا المدير أو المحاسب. امسح العربون للحجز بدونه، أو اطلب من المدير أو المحاسب.",

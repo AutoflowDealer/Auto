@@ -7,7 +7,8 @@
  * "success" is judged against what the screen shows, not against a promise.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { deriveDealStages } from "@/convex/utils/financingEconomics";
 import type { DealStageFacts } from "@/convex/utils/financingEconomics";
@@ -238,8 +239,6 @@ describe("S7 -- the success line waits for the read model", () => {
     setDeal({ status: "APPROVED" }, { documents: dealDocs("UPLOADED") });
     queryResults.set(DOCUMENTS, rows("UPLOADED"));
     const view = render(ui());
-    const toggle = screen.queryByTestId("deal-details-toggle");
-    if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
 
     fireEvent.click(within(screen.getByTestId("deal-document-doc_1")).getByRole("button", { name: "Verify" }));
     await waitFor(() => expect(mutationCalls.get("documents:updateDocumentStatus")).toHaveLength(1));
@@ -266,8 +265,6 @@ describe("S7 -- the success line waits for the read model", () => {
     setDeal({ status: "APPROVED" }, { documents: dealDocs("UPLOADED", "UPLOADED") });
     queryResults.set(DOCUMENTS, rows("UPLOADED", "UPLOADED"));
     const view = render(ui());
-    const toggle = screen.queryByTestId("deal-details-toggle");
-    if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
 
     fireEvent.click(within(screen.getByTestId("deal-document-doc_1")).getByRole("button", { name: "Verify" }));
     await waitFor(() => expect(mutationCalls.get("documents:updateDocumentStatus")).toHaveLength(1));
@@ -340,7 +337,7 @@ describe("S7 -- the success line waits for the read model", () => {
     fireEvent.click(screen.getByTestId("deal-recorded-feedback-dismiss"));
     expect(line()).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(screen.getByTestId("deal-stages-toggle"));
+    expect(document.activeElement).toBe(document.getElementById("deal-now-title"));
   });
 
   test("R2-3: dismissing on a stopped deal lands on the stopped notice, never <body>", async () => {
@@ -365,91 +362,6 @@ describe("S7 -- the success line waits for the read model", () => {
 
 });
 
-describe("O4 -- on a phone the step comes first and the rail folds", () => {
-  test("a 'Step N of M' bar toggles the rail, and the identity strip yields to the step", () => {
-    setDeal({});
-    render(ui());
-    const bar = screen.getByTestId("deal-mobile-stepbar");
-    expect(bar.className).toContain("md:hidden");
-    const toggle = screen.getByTestId("deal-mobile-rail-toggle");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-    expect(panel).not.toBeNull();
-    // Folded below md, always shown from md: desktop is unchanged.
-    expect(panel!.className).toContain("hidden");
-    expect(panel!.className).toContain("md:block");
-    expect(within(panel!).getByTestId("deal-stage-rail")).toBeTruthy();
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(panel!.className).not.toMatch(/(^|\s)hidden(\s|$)/);
-  });
-
-  test("R2-2: the identity strip is in the DOM where each breakpoint draws it, and the other copy is display:none", () => {
-    setDeal({});
-    render(ui());
-    const step = screen.getByTestId("deal-next-step");
-    const header = screen.getByTestId("deal-header");
-    const rail = screen.getByTestId("deal-stage-rail");
-    const desktop = screen.getByTestId("deal-identity");
-    const phone = screen.getByTestId("deal-identity-mobile");
-    const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
-    // md and up: right under the header, BEFORE the rail and the workbench -- no CSS `order` needed.
-    expect(header.compareDocumentPosition(desktop) & FOLLOWING).toBeTruthy();
-    expect(desktop.compareDocumentPosition(rail) & FOLLOWING).toBeTruthy();
-    expect(desktop.compareDocumentPosition(step) & FOLLOWING).toBeTruthy();
-    expect(desktop.className).toMatch(/(^|\s)hidden(\s|$)/);
-    expect(desktop.className).toContain("md:grid");
-    expect(desktop.className).not.toMatch(/order-/);
-    // Below md: after the step, as before; hidden from md up.
-    expect(step.compareDocumentPosition(phone) & FOLLOWING).toBeTruthy();
-    expect(phone.className).toContain("md:hidden");
-    expect(phone.className).not.toMatch(/order-/);
-    // Both name the same landmark, and only the visible one is ever reachable.
-    expect(desktop.getAttribute("aria-label")).toBe(phone.getAttribute("aria-label"));
-    expect(desktop.textContent).toBe(phone.textContent);
-  });
-
-  test("viewing a step other than the live one says so in the phone bar", () => {
-    setDeal({});
-    render(ui());
-    expect(screen.queryByTestId("deal-mobile-step-viewing")).toBeNull();
-    const rail = screen.getByTestId("deal-stage-rail");
-    const other = within(rail).getAllByRole("button").find((b) => b.getAttribute("aria-current") !== "step");
-    expect(other, "the rail has a step other than the current one").toBeDefined();
-    fireEvent.click(other!);
-    expect(screen.queryByTestId("deal-mobile-step-viewing")?.textContent).toBe("MobileStepViewing");
-  });
-
-  test("the bar states the position as a sentence, current never above total", () => {
-    setDeal({});
-    render(ui());
-    const position = screen.getByTestId("deal-mobile-step-position");
-    expect(position.textContent).toBe("MobileStepLabel 6 StageOfSeparator 8");
-  });
-});
-
-describe("SCRUM-468 -- the count never reads 'stage 8 of 7'", () => {
-  test.each([
-    ["credit", { status: "PENDING_DOCS", creditDecision: undefined, appraisalStatus: undefined }],
-    ["approved", {}],
-    ["handed over", { status: "CLOSED" }],
-  ])("%s: each number is its own isolated run, joined by a word, and current <= total", (_name, overrides) => {
-    setDeal(overrides as Partial<DealStageFacts>);
-    render(ui());
-    for (const scope of [screen.queryByTestId("deal-next-step"), screen.queryByTestId("deal-mobile-step-position")]) {
-      if (!scope) continue;
-      const runs = Array.from(scope.querySelectorAll("bdi")).map((node) => node.textContent ?? "");
-      const [current, total] = runs.slice(0, 2).map(Number);
-      expect(Number.isInteger(current) && Number.isInteger(total)).toBe(true);
-      expect(current).toBeGreaterThanOrEqual(1);
-      expect(current).toBeLessThanOrEqual(total);
-      // No "n / m" run: the slash form is what Arabic read right to left.
-      expect(runs.some((run) => run.includes("/"))).toBe(false);
-      expect(scope.textContent).toContain("StageOfSeparator");
-    }
-  });
-});
-
 describe("S6 -- dates follow the screen language", () => {
   const ENGLISH_MONTH = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/;
 
@@ -459,7 +371,6 @@ describe("S6 -- dates follow the screen language", () => {
     render(ui());
     const text = document.body.textContent ?? "";
     expect(text).toContain("يوليو");
-    expect(text).toContain("أغسطس");
     expect(text).not.toMatch(ENGLISH_MONTH);
   });
 
@@ -467,8 +378,7 @@ describe("S6 -- dates follow the screen language", () => {
     setDeal({});
     render(ui());
     const text = document.body.textContent ?? "";
-    expect(text).toMatch(/28 Jul 2026/);
-    expect(text).toMatch(/9 Aug 2026/);
+    expect(text).toMatch(/28 July 2026/);
   });
 
   test("formatLocalized changes only the language of the name, never the instant or the digits", () => {

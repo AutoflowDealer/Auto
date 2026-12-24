@@ -11,10 +11,10 @@ import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
  * EN and AR x 375px and 1280px (light), for
  *   - the set-off section in each served state: offered, pending (approver / requester), on the books before and
  *     after the receipt, and nothing (the empty state, which must add no box at all),
- *   - the overview's received figure stating the set-off, its amount isolated left to right,
+ *   - the overview's received figure stating the set-off, its amount isolated in its currency's direction,
  *   - the next step while a set-off request awaits approval: a reason, no cash-payment button (SCRUM-1122),
  *   - its request, approve and cancel dialogs, the approval in flight (loading) and refused by the server (error),
- *   - the receipt dialog after a set-off (D6) and the void-only header (D11).
+ *   - the receipt dialog after a set-off (D6) and the void-only options menu (D11).
  *
  * Same method as `fc-cheque.visual.spec.ts`: a vitest bridge renders the REAL components with the REAL
  * dictionaries to markup, styled here with the app's compiled `globals.css` inside the dashboard shell's geometry.
@@ -167,30 +167,55 @@ for (const scenario of SCENARIOS) {
           if (MODALS.has(scenario)) await expect(page.getByRole("dialog")).toBeVisible();
           if (scenario === "approve-refused") await expect(page.getByRole("alert")).toBeVisible();
 
-          // Every amount reads left to right inside Arabic text, figure first and currency after (names,
+          // Every amount sits inside one <bdi> and reads figure then currency in that bdi's direction (names,
           // references and reasons keep their own direction on purpose, so only text carrying an amount is judged).
+          // The number may be in a nested <bdi> of its own, so the amount is read across the bdi's text nodes.
           const unisolated = await page.evaluate(() => {
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            const scopes = new Set<Element>();
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const parent = node.parentElement;
+              if (!parent || !/JOD|د\.أ/.test(node.textContent ?? "")) continue;
+              scopes.add(parent.closest("bdi") ?? parent);
+            }
             const bad: string[] = [];
             let amounts = 0;
-            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-              const text = node.textContent ?? "";
-              const marker = /\d (JOD|د\.أ)/.exec(text);
-              if (!marker) continue;
-              amounts += 1;
-              const bdi = node.parentElement?.closest("bdi");
-              if (!bdi || getComputedStyle(bdi).direction !== "ltr") bad.push(`not isolated: ${text.trim().slice(0, 40)}`);
-              const at = (offset: number) => {
+            for (const scope of scopes) {
+              const chars: { node: Node; offset: number }[] = [];
+              const inner = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+              let text = "";
+              for (let node = inner.nextNode(); node; node = inner.nextNode()) {
+                const value = node.textContent ?? "";
+                for (let offset = 0; offset < value.length; offset += 1) chars.push({ node, offset });
+                text += value;
+              }
+              const left = (index: number) => {
                 const range = document.createRange();
-                range.setStart(node!, offset);
-                range.setEnd(node!, offset + 1);
+                range.setStart(chars[index]!.node, chars[index]!.offset);
+                range.setEnd(chars[index]!.node, chars[index]!.offset + 1);
                 return range.getBoundingClientRect().left;
               };
-              if (at(text.search(/\d/)) > at(marker.index + 2)) bad.push(`currency before figure: ${text.trim().slice(0, 40)}`);
+              const label = text.trim().slice(0, 40);
+              for (const match of text.matchAll(/(\d[\d,.]*)\s*(JOD|د\.أ)/g)) {
+                amounts += 1;
+                if (scope.tagName !== "BDI") {
+                  bad.push(`not isolated: ${label}`);
+                  continue;
+                }
+                const direction = getComputedStyle(scope).direction;
+                const currency = match[2]!;
+                if (currency === "JOD" && direction !== "ltr") bad.push(`JOD not left to right: ${label}`);
+                const figureFirst = left(match.index) < left(match.index + match[0].length - currency.length);
+                if (figureFirst !== (direction === "ltr")) bad.push(`figure and currency out of order (${direction}): ${label}`);
+              }
+              // A currency in a bdi with no figure beside it means the amount was split across isolates.
+              if (scope.tagName === "BDI" && /\d/.test(scope.parentElement?.textContent ?? "") && !/\d/.test(text)) {
+                bad.push(`figure outside its currency's bdi: ${label}`);
+              }
             }
             return { bad, amounts };
           });
-          expect(unisolated.bad, "an amount does not read left to right").toEqual([]);
+          expect(unisolated.bad, "an amount is not isolated or reads in the wrong order").toEqual([]);
           // The offer strip names no figure (its dialog does); the header and the empty state carry none.
           if (!["offer", "none", "header"].includes(scenario)) expect(unisolated.amounts).toBeGreaterThan(0);
 

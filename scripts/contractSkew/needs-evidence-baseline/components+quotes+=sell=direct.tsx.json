@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/quotes/SellDirect.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/quotes/SellDirect.tsx",
+      "callSiteId": "components/quotes/SellDirect.tsx:38:67",
+      "functionId": "vehicles:get",
+      "contractPath": "vehicleId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "ce1cb43f68aa4c63",
+      "multiplicity": 1,
+      "rationale": "The direct sale dialog reads each car of the quote. The ids are the quote's own vehicle ids, joined into one string so the request map stays stable, split again and cast back. A cast is not proof of a table id. vehicles.get declares the id and refuses a missing, deleted or foreign car, and that error reaches the dialog's error boundary.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat. The refusal is in convex/utils/vehicleDetailsRead.ts:73-76; evidence-blobs [[\"components/quotes/SellDirect.tsx\",\"46a989f9f8fb19d272925ebcf9ed2fc0fe13aa72\"],[\"convex/vehicles.ts\",\"2920eabf486524f5a7530a6754408b2d5584ce9d\"]]"
+    }
+  ]
+}
