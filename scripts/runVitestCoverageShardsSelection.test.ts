@@ -222,7 +222,7 @@ describe("repository thresholds", () => {
 describe("the planner's slice count", () => {
   const WORKLOAD = { defaultFileSeconds: 1, isolateAtSeconds: 500, processSeconds: { unit: 5, sonar: 5 }, files: {} };
   const count = (selected: string[], workload: typeof WORKLOAD = WORKLOAD) =>
-    slicePlan.affectedSliceCount({ selected, workload, authorityTest: AUTHORITY, authorityBlob: "unified-deal-authority.json" });
+    slicePlan.affectedSliceCount({ selected, workload });
   const many = (size: number) => Array.from({ length: size }, (_, index) => `lib/f${index}.test.ts`);
 
   test("is the model seconds over 1.7 * 185, from 2 to 24", () => {
@@ -239,8 +239,8 @@ describe("the planner's slice count", () => {
     expect(count([])).toBeNull();
   });
 
-  test("the planner names the authority suite the runner runs", () => {
-    expect(readFileSync(path.join(__dirname, "ci", "affectedPlan.mjs"), "utf8")).toContain(`"${AUTHORITY}"`);
+  test("the planner and the runner share one authority suite", () => {
+    expect(slicePlan.AUTHORITY_TEST).toBe(AUTHORITY);
   });
 
   // The count is only right while CI's runner batches with the defaults the planner assumes.

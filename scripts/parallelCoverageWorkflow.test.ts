@@ -11,6 +11,8 @@ import { describe, expect, test } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { SLICE_COUNT } from "./ci/queueTestsRun.mjs";
 import { STOP_STEP } from "./ci/stopAfterFailedCheck.mjs";
+import { FULL_SLICE_COUNT } from "./ci/unitTestSelection.mjs";
+import { MAX_SLICES } from "./coverageSlicePlan.mjs";
 
 type Step = {
   name?: string;
@@ -206,8 +208,13 @@ describe("shorter PR checks (SCRUM-1025)", () => {
     expect(run.if).toBe(docsOnlyGuard);
     expect(step(slices, "Upload coverage maps").if).toBe(docsOnlyGuard);
     // The aggregator installs, merges and measures only when slices ran tests.
-    for (const name of ["Download coverage maps", "Merge coverage from every slice", "Mobile coverage for Sonar", "Shared coverage for Sonar", "Install dependencies", "Use Node.js"]) {
+    for (const name of ["Download coverage maps", "Merge coverage from every slice", "Install dependencies", "Use Node.js"]) {
       expect(step(aggregator, name).if, name).toBe(MERGES);
+    }
+    // A change under apps/ or packages/ always runs the full suite (affectedSelection.test.ts), so an affected run
+    // keeps the base report's mobile and shared records.
+    for (const name of ["Mobile coverage for Sonar", "Shared coverage for Sonar"]) {
+      expect(step(aggregator, name).if, name).toBe("env.PLAN_MODE == 'full'");
     }
     expect(aggregator.steps.filter((s) => s.uses?.startsWith("pnpm/action-setup@")).map((s) => s.if)).toEqual([MERGES]);
   });
@@ -367,8 +374,8 @@ describe("a pull request's slices stop after a failed lint or type-check (ADR 20
 });
 
 describe("a push to main re-uses the merge queue's result (ADR 2026-12-23)", () => {
-  test("the queue lookup and the matrix agree on the slice count", () => {
-    expect(SLICE_COUNT).toBe(fullMatrix.length);
+  test("the queue lookup, the planner, the runner and the matrix agree on the slice count", () => {
+    expect([SLICE_COUNT, FULL_SLICE_COUNT, MAX_SLICES]).toEqual([fullMatrix.length, fullMatrix.length, fullMatrix.length]);
   });
 
   // The aggregator's first step, extracted from test.yml and executed under bash once per row.

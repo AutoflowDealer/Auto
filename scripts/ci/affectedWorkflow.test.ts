@@ -155,9 +155,7 @@ describe("affected mode wiring", () => {
     expect(overlay.run).toContain('node scripts/ci/overlayAffectedCoverage.mjs coverage coverage-base "$BASE_SHA" "$BASE_RUN_ID" affected-selection/unit-plan.selection.json');
     expect(overlay.run).toContain("rm -f coverage/coverage-summary.json");
     const names = aggregator.steps.map((s) => s.name);
-    expect(names.indexOf("Merge coverage from every slice")).toBeLessThan(names.indexOf("Overlay the affected coverage on the base report"));
-    expect(names.indexOf("Shared coverage for Sonar")).toBeLessThan(names.indexOf("Overlay the affected coverage on the base report"));
-  });
+    expect(names.indexOf("Merge coverage from every slice")).toBeLessThan(names.indexOf("Overlay the affected coverage on the base report"));  });
 
   test("nothing is recorded or uploaded unless the overlay succeeded", () => {
     // The overlay writes its own provenance; the full-suite record must not replace it.

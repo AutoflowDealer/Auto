@@ -459,8 +459,10 @@ jobs:
     # the mobile report is missing, empty, or has an out-of-scope source path.
     # Runs once, here, after the slice merge has written coverage/lcov.info; no
     # always(), so a failed slice or merge still fails closed.
+    # Full runs only, like the shared step below: a change under apps/ or packages/ is never an
+    # affected run, so the overlay keeps the base report's mobile and shared records.
     - name: Mobile coverage for Sonar
-      if: env.PLAN_MODE == 'full' || env.PLAN_MODE == 'affected'
+      if: env.PLAN_MODE == 'full'
       run: |
         pnpm mobile:coverage:sonar
         node scripts/appendMobileLcov.mjs
@@ -471,7 +473,7 @@ jobs:
     # out-of-scope report; no always(). Needs the trusted validator to accept
     # packages/shared/src/ (SCRUM-552 part A).
     - name: Shared coverage for Sonar
-      if: env.PLAN_MODE == 'full' || env.PLAN_MODE == 'affected'
+      if: env.PLAN_MODE == 'full'
       run: |
         pnpm shared:coverage:sonar
         node scripts/appendSharedLcov.mjs

@@ -425,7 +425,7 @@ The workflow change must do the rest:
 - The checkout must contain the base commit, and a step must download its report.
 - When the overlay fails, the directory does not hold a usable report: after a refusal it is still the partial `lcov.info`. The steps "Record the tested merge" and "Upload coverage report" run under `always()`, so both must require that the overlay succeeded.
 - The step summary must say that the unchanged files keep the base coverage (section 4, item 4).
-- `apps/mobile` and `packages/shared` coverage comes from other jobs. The affected path must append it before the overlay, as `full` does. Otherwise a change there fails with lost coverage.
+- `apps/mobile` and `packages/shared` coverage comes from other test runners. The affected path does not measure it. The selector refuses a change under `apps/` or `packages/`, so that run is `full`, and the overlay keeps the base records of those files.
 - `coverage-summary.json` and the HTML report still describe the subset. The workflow must not present them as the coverage of the tree.
 
 ## Phase 2 workflow wiring as built
@@ -436,7 +436,7 @@ With the variable unset, `off` or `shadow`, every run is still the full suite. T
 - **Slice count.** `ceil(model seconds / (1.7 * 185))`, at least 2, at most 24, and never more than the number of units. It uses the weights of the slice planner. A selection with fewer than 2 units runs `full`.
 - **Matrix.** The slice job reads the list with `fromJSON`. An empty output, after a failed plan, falls back to 24 slices, so the first step still fails the job. GitHub documents [`fromJSON`](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions), the [matrix built from a job output](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations) and which [contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts) a job name can read.
 - **The selection.** It is its own artifact, `affected-selection`, with no `continue-on-error`. A failed upload fails `unit-plan`, and then every required check that waits for it.
-- **Aggregator.** It merges the slice maps, adds the mobile and shared coverage, downloads the base report by run id and runs the overlay. It uploads a report only when the overlay succeeded. It removes `coverage-summary.json`, which would describe the subset only. The merge reporters write no HTML report.
+- **Aggregator.** It merges the slice maps, downloads the base report by run id and runs the overlay. The mobile and shared coverage steps run only when the mode is `full`. It uploads a report only when the overlay succeeded. It removes `coverage-summary.json`, which would describe the subset only. The merge reporters write no HTML report.
 - **Coverage thresholds** are not checked in this mode. The merge queue runs the full suite, with the thresholds.
 - **Forced full.** `scripts/coverageSlicePlan.mjs` joined `FORCE_FULL_PATHS`, because it now decides the slice count.
 - **Not a base.** An affected report has provenance mode `affected`. The overlay refuses it as a base. A queue re-use takes only a `merge_group` report, and a base report comes only from a push to `main`.

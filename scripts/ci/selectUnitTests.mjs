@@ -45,6 +45,19 @@ export async function findBaseCoverageRun({ repo, sha, gh }) {
   return null;
 }
 
+/**
+ * `findBaseCoverageRun`, with a failed lookup read as "no report": the caller then runs the full suite.
+ * @param {{ repo: string, sha: string, gh: GhFn }} input
+ * @returns {Promise<string | null>}
+ */
+async function baseRunOrNull(input) {
+  try {
+    return await findBaseCoverageRun(input);
+  } catch {
+    return null;
+  }
+}
+
 const git = (root, args) => execFileSync(resolveTrustedGitExecutable(), args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
 /**
@@ -144,12 +157,7 @@ function runShadowChild(input) {
 async function promote(decision, report, { repo, gh, baseSha }, event) {
   const shadow = { ...decision, affected: report };
   if (event !== "pull_request" || !baseSha || report.switch !== "on" || report.status !== "selected" || !report.sliceCount || !report.selected?.length) return shadow;
-  let baseRunId = null;
-  try {
-    baseRunId = await findBaseCoverageRun({ repo, sha: baseSha, gh });
-  } catch {
-    baseRunId = null;
-  }
+  const baseRunId = await baseRunOrNull({ repo, sha: baseSha, gh });
   if (!baseRunId) return shadow;
   const affected = { ...report, effective: "affected" };
   SUMMARIES.set(affected, affectedRunSummary(affected));
@@ -232,12 +240,7 @@ export async function decide({ root, event, repo, ref, runAttempt, sha, gh = ghJ
 
   const first = classifyChange({ event, changed, baseCoverageAvailable: true });
   if (first.mode !== "docs-only") return await withAffected(first, { ...extra, baseSha }, { root, event, changed });
-  let baseRunId = null;
-  try {
-    baseRunId = await findBaseCoverageRun({ repo, sha: baseSha, gh });
-  } catch {
-    baseRunId = null;
-  }
+  const baseRunId = await baseRunOrNull({ repo, sha: baseSha, gh });
   const final = classifyChange({ event, changed, baseCoverageAvailable: baseRunId !== null });
   return final.mode === "docs-only" ? { ...final, baseRunId, baseSha } : await withAffected(final, { ...extra, baseSha }, { root, event, changed });
 }

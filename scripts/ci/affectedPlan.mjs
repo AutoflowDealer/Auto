@@ -17,15 +17,13 @@ const CODE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 export const AMBIENT_INPUTS_FILE = "scripts/ci/ambientInputs.json";
 /** Wall-clock bound for the shadow computation (measured 5 to 7 s); beyond it the report says full and the plan is untouched. */
 export const SHADOW_BUDGET_MS = 90_000;
-/** The runner's own authority unit; scripts/runVitestCoverageShardsSelection.test.ts pins the two names together. */
-const AUTHORITY_TEST = "convex/unifiedDealFeeAuthority.test.ts";
 
 /** The runner reads the same workload file, so the count matches the units it will plan. */
 function sliceCountFor(selected) {
   // A path, not `new URL(…, import.meta.url)`: Vite rewrites that form into an asset URL under test.
   const here = import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url));
   const workload = JSON.parse(readFileSync(path.join(here, "..", "coverageWorkload.json"), "utf8"));
-  return affectedSliceCount({ selected, workload, authorityTest: AUTHORITY_TEST, authorityBlob: "unified-deal-authority.json" });
+  return affectedSliceCount({ selected, workload });
 }
 
 /**

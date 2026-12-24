@@ -7,7 +7,7 @@ import { reportUnits, sonarIncludeArgs, sonarReportFiles, unitReportFiles } from
 import { assertVitestAccepts } from "./ci/vitestGate.mjs";
 import { runIdentity } from "./ci/runIdentity.mjs";
 import { readUnitSelection } from "./ci/unitSelection.mjs";
-import { DEFAULT_BATCH_SIZES, MAX_SLICES, assignSlices, isExclusiveUnit, onceUnitsFor, sonarCensus, unitsFor } from "./coverageSlicePlan.mjs";
+import { AUTHORITY_BLOB as authorityBlob, AUTHORITY_TEST as authorityTest, DEFAULT_BATCH_SIZES, MAX_SLICES, assignSlices, isExclusiveUnit, onceUnitsFor, sonarCensus, unitsFor } from "./coverageSlicePlan.mjs";
 
 const mode = process.argv[2];
 if (mode !== "unit" && mode !== "sonar" && mode !== "once") {
@@ -99,7 +99,6 @@ const discoveryRoot = path.resolve(
   process.env.AUTOFLOW_COVERAGE_DISCOVERY_ROOT ?? ".",
 );
 const coverageReportsArg = `--coverage.reportsDirectory=${coverageDir}`;
-const authorityTest = "convex/unifiedDealFeeAuthority.test.ts";
 
 const thresholdZeroArgs = [
   "--coverage.thresholds.lines=0",
@@ -258,8 +257,6 @@ function collectUnitTestFiles(directory = discoveryRoot, relative = "") {
   }
   return files;
 }
-
-const authorityBlob = "unified-deal-authority.json";
 
 function unitTestCensus() {
   const testFiles = collectUnitTestFiles().sort();

@@ -108,6 +108,9 @@ export const sonarCensus = (testFiles) =>
 /** Files per batch in each mode, unless VITEST_COVERAGE_BATCH_SIZE / VITEST_SONAR_BATCH_SIZE say otherwise. */
 export const DEFAULT_BATCH_SIZES = { unit: 8, sonar: 16 };
 export const MAX_SLICES = 24;
+/** The suite that runs as a unit of its own, and that unit's blob. The runner and the planner both read them here. */
+export const AUTHORITY_TEST = "convex/unifiedDealFeeAuthority.test.ts";
+export const AUTHORITY_BLOB = "unified-deal-authority.json";
 // 185 s of measured work per slice, in the workload model's seconds (the model reads 1.7 times lower).
 const SLICE_TARGET_SECONDS = 1.7 * 185;
 
@@ -116,9 +119,9 @@ const SLICE_TARGET_SECONDS = 1.7 * 185;
  * runner will plan for it: never more than those units or MAX_SLICES, never
  * fewer than 2. Null when there is a single unit, which cannot fill two slices.
  */
-export function affectedSliceCount({ selected, workload, authorityTest, authorityBlob }) {
-  const files = selected.filter((file) => file !== authorityTest);
-  const units = onceUnitsFor({ files, sonarFiles: sonarCensus(files), batchSizes: DEFAULT_BATCH_SIZES, workload, authorityTest, authorityBlob });
+export function affectedSliceCount({ selected, workload }) {
+  const files = selected.filter((file) => file !== AUTHORITY_TEST);
+  const units = onceUnitsFor({ files, sonarFiles: sonarCensus(files), batchSizes: DEFAULT_BATCH_SIZES, workload, authorityTest: AUTHORITY_TEST, authorityBlob: AUTHORITY_BLOB });
   if (units.length < 2) return null;
   const seconds = units.reduce((sum, unit) => sum + unit.cost, 0);
   return Math.min(MAX_SLICES, units.length, Math.max(2, Math.ceil(seconds / SLICE_TARGET_SECONDS)));
