@@ -14,8 +14,7 @@ import { PERMISSIONS } from "./permissions";
 import { isCashBalanceApprovalDisabled } from "./saleDebtContainment";
 import { canReadVehicleCost, projectVehicleEditPayloadForRole } from "./vehicleCostVisibility";
 import {
-  parseVehicleSourceType, requestedVehicleSourceTypeChange, storedVehicleSourceType, vehicleRequestCost,
-  vehicleUpdateCost,
+  parseVehicleSourceType, requestedVehicleSourceTypeChange, vehicleRequestCost, vehicleUpdateCost,
 } from "./vehicleSourceShape";
 
 const profit = tableKind<Doc<"profitApprovalRequests">>({
@@ -119,13 +118,15 @@ async function vehicleEditDetails(env: ApprovalEnv, row: Doc<"vehicleEdits">) {
 
 /** A decided edit: the cost it asked for, whatever the car says by now. */
 async function decidedVehicleEditDetails(env: ApprovalEnv, row: Doc<"vehicleEdits">) {
-  const { vehicle, said } = await vehicleEditSays(env, row);
-  const sourceType = parseVehicleSourceType(row.payload.sourceType) ?? storedVehicleSourceType(vehicle?.sourceType);
+  const { said } = await vehicleEditSays(env, row);
+  const sourceType = parseVehicleSourceType(row.payload.sourceType);
+  // An update keeps only changed values, and an owned car refuses a changed `sourceCost`.
+  const isSourced = sourceType
+    ? sourceType === "SOURCED"
+    : row.type === "UPDATE" && typeof row.payload.sourceCost === "number";
   return {
     ...said,
-    purchaseCost: canReadVehicleCost(env.role)
-      ? vehicleRequestCost(sourceType === "SOURCED", row.payload)
-      : undefined,
+    purchaseCost: canReadVehicleCost(env.role) ? vehicleRequestCost(isSourced, row.payload) : undefined,
   };
 }
 

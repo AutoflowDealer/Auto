@@ -97,12 +97,15 @@ still answer.
 | Payroll run | `approvedAt` | never, a draft is cancelled and not refused | `approvedBy` | none stored |
 
 - **Car cost.** The history shows the cost the request asked for, from the request itself. The waiting list compares the
-  request with the car as it is now, which after the decision would hide or change the figure.
+  request with the car as it is now, which after the decision would hide or change the figure. A request without a source
+  type is read from its own figures, not from the car: an update that carries `sourceCost` is consignment, and anything
+  else is owned.
 - **Cash drawer.** The row holds one note. The reviewer's note replaces the cashier's, and the row does not say whose it
   is. It is returned as `reason` with view:finance, as today, and a screen must not name its author.
 - **Payroll.** A decided run shows the net total frozen at approval (`approvedNetMinor`) to a person with view:payroll,
   who can read it on the payroll page. Without that permission: `withheld`. An older run without a frozen total shows
-  none. A run that needs approval again keeps its last approval in the history and also waits.
+  none. A run that needs approval again keeps its last approval in the history and also waits. A second approval replaces
+  the first one's time, person and total on the run, so only the last approval of a run is in the history.
 - **No costs.** A new declaration replaces the old one with its confirmation, so only the last confirmation of a deal is
   in the history. A confirmation that a later cost invalidated was still given, and stays.
 - **Collection change and cash balance.** A decided row stays listed when its receivable or application is gone.
@@ -117,6 +120,9 @@ always finishes the instant it is in, so decisions of one instant are never spli
 every kind that stopped early has read. `olderThan` is the cursor of the next page, or null when nothing older is left.
 A page can be empty and still have an `olderThan`.
 
+Finishing the instant is acceptable because the time is the server's and one deciding mutation writes one row of a kind,
+so an instant holds few rows.
+
 A page has 20 decisions by default and at most 30, plus the rest of its last instant. For an owner (11 kinds) the worst
-usual cost is about 340 rows of the kinds, up to 200 for the car edits, and for each listed decision its car, its
+usual cost is about 340 rows of the kinds, up to 200 more for the car edits and as many for the deposits, and for each listed decision its car, its
 customer, its application and two names.

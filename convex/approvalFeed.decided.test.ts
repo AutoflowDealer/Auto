@@ -152,6 +152,15 @@ describe("who sees which decision", () => {
     expect(Object.values(by).every((i) => i.withheld === undefined)).toBe(true);
   });
 
+  test("a payroll run approved again is listed once, with its last approval", async () => {
+    const w = await seed();
+    const second = await w.actor("Second", [P.MANAGE_PAYROLL]);
+    const runId = await decide(w, "PAYROLL");
+    await patch(w, runId, { status: "NEEDS_REAPPROVAL" });
+    await patch(w, runId, { status: "APPROVED", approvedBy: second.userId, approvedAt: 7_000, approvedNetMinor: 1_750_000 });
+    expect((await decided(w)).items).toMatchObject([{ id: runId, decidedAt: 7_000, decidedByName: "Second", amount: 1_750 }]);
+  });
+
   test("a payroll run approved before totals were frozen shows none", async () => {
     const w = await seed();
     const runId = await decide(w, "PAYROLL");
@@ -251,12 +260,16 @@ describe("the car cost the request asked for", () => {
   test.each([
     ["the request says consignment", { sourceType: "SOURCED", sourceCost: 8_000, purchasePrice: 9_000 }, {}, 8_000],
     ["the request says owned", { sourceType: "STOCK", sourceCost: 8_000, purchasePrice: 9_000 }, { sourceType: "SOURCED" }, 9_000],
-    ["the car says consignment", { sourceCost: 8_000 }, { sourceType: "SOURCED" }, 8_000],
+    ["a consignment cost was asked", { sourceCost: 8_000 }, { sourceType: "SOURCED" }, 8_000],
+    ["a consignment cost was asked, the car is owned by now", { sourceCost: 8_000 }, { sourceType: "STOCK" }, 8_000],
+    ["both costs were asked, the car is owned by now", { sourceCost: 8_000, purchasePrice: 9_000 }, { sourceType: "STOCK" }, 8_000],
+    ["a purchase price was asked, the car is consignment by now", { purchasePrice: 9_000 }, { sourceType: "SOURCED", sourceCost: 8_000 }, 9_000],
+    ["a new car without a type is owned", { sourceCost: 8_000, purchasePrice: 9_000 }, {}, 9_000, "CREATE"],
     ["no cost was asked", { notes: "n" }, {}, undefined],
-  ] as const)("%s", async (_name, payload, stored, expected) => {
+  ] as const)("%s", async (_name, payload, stored, expected, type = "UPDATE") => {
     const w = await seed();
     const id = await decide(w, "VEHICLE_EDIT");
-    await patch(w, id, { payload });
+    await patch(w, id, { payload, type });
     await w.t.run((ctx) => ctx.db.patch(w.vehicleId, stored));
     expect((await decided(w)).items[0].purchaseCost).toBe(expected);
   });
@@ -396,6 +409,8 @@ describe("pages", () => {
     await decide(w, "DEPOSIT");
     const refundId = await decide(w, "REFUND");
     await patch(w, refundId, { amountMinor: 666 });
+    // A good refund goes with it: a kind is read whole or named as unread.
+    await decide(w, "REFUND", { at: 4_000, asked: 2_000 });
     const answer = await decided(w);
     expect(answer.items.map((i) => i.kind)).toEqual(["DEPOSIT"]);
     expect(answer.unreadKinds).toEqual(["REFUND"]);
