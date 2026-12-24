@@ -94,6 +94,19 @@ describe("work and income", () => {
     await pressOk("Save");
     expect(written(UPDATE).at(-1)).toEqual(sent(900, 0, 0));
   });
+
+  test("reads the digits of an Arabic keyboard, and no number in another notation", async () => {
+    server.answers[GET] = () => customer("Aida", { employment: { employer: "Synthetic Works", title: "Welder", salary: 900 } });
+    openCustomer();
+    pressIn(openRow("Work and income"), "Edit work and income");
+    type(INCOME, "1e3");
+    await pressOk("Save");
+    expect(written(UPDATE)).toEqual([]);
+    type(INCOME, "١٬٠٠٠");
+    type(DEBT, "٢٥٠٫٥");
+    await pressOk("Save");
+    expect(written(UPDATE)).toEqual([sent(1_000, 250.5, 25.05)]);
+  });
 });
 
 describe("a guarantor", () => {

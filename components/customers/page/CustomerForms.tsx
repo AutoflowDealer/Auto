@@ -8,15 +8,18 @@ import type { LotSaid } from "@/components/vehicles/list/useLotReads";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { getErrorMessage } from "@/lib/errors";
+import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
 import { calculateDBR } from "@/lib/financing";
 import type { Guarantor } from "./useCustomerReads";
 
 type FormProps = Readonly<{ orgId: Id<"organizations">; said: LotSaid; customer: Customer; onClose: () => void }>;
 
-/** What was typed as an amount. Empty is zero, as it always was here, and what is no amount is null. */
+/** What was typed as an amount, on any keyboard. Empty is zero, as it always was here, and what is no amount is null. */
 function amountOf(typed: string): number | null {
-  const amount = Number(typed.trim().replaceAll(",", ""));
-  return Number.isFinite(amount) && amount >= 0 ? amount : null;
+  const plain = typed.replace(/[,٬]/g, "").trim();
+  if (plain === "") return 0;
+  const read = parseMajorToMinor(plain, 3);
+  return read.ok ? read.minor / 1000 : null;
 }
 const typedOf = (amount: number | undefined) => (amount ? String(amount) : "");
 
