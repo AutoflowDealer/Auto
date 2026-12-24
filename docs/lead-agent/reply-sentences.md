@@ -1,6 +1,6 @@
 # Lead agent reply sentences
 
-**Status: DRAFT. Not approved.** A Jordanian Arabic speaker named by the owner must approve these sentences before the lead agent sends any of them ([SCRUM-1179](https://autoflowdealer.atlassian.net/browse/SCRUM-1179) ruling 13, [SCRUM-1180](https://autoflowdealer.atlassian.net/browse/SCRUM-1180)). Record approval at the end of this file with the reviewer's name and the date.
+**Status: Approved on 2026-12-24.** The owner approved all 17 sentences as they stand ([SCRUM-1179](https://autoflowdealer.atlassian.net/browse/SCRUM-1179) ruling 13, [SCRUM-1180](https://autoflowdealer.atlassian.net/browse/SCRUM-1180)). The agent still runs in shadow mode, and live sending needs a separate owner approval. Any change to the wording of a sentence needs a new approval.
 
 These are the only words the lead agent sends. The rules are in `docs/adr/2026-12-22-lead-agent-replies-directly.md`. Slots in `{braces}` are filled by code from the dealership's data or from validated fields. When a slot has no value, code drops its whole clause and never prints an empty slot. No sentence contains an amount of money.
 
@@ -49,4 +49,4 @@ Write your changes in the Arabic column, or in a comment on the pull request.
 
 | Reviewer | Date | Result |
 | --- | --- | --- |
-| The owner (named 2026-12-22) | | pending |
+| The owner (named 2026-12-22) | 2026-12-24 | approved as they stand |
