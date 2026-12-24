@@ -285,7 +285,7 @@ test("late customer payments come first, open the receivables and stop the all c
   const [first] = within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("listitem");
   expect(first.textContent).toContain("3 payments are late");
   expect(plainSpaces(first)).toContain("5,400 JOD, 1 payment due today, 2 cheques due this week");
-  expect(within(first).getByRole("link", { name: "View payments" }).getAttribute("href")).toBe("/org/accounting?section=receivables");
+  expect(within(first).getByRole("link", { name: "View payments" }).getAttribute("href")).toBe("/org/accounting/dues");
   expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
 });
 

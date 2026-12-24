@@ -7,7 +7,7 @@ import { authenticatedConvexClient, testDataSuffix } from "../utils";
 
 export async function createReceivingBank(page: Page, orgId: Id<"organizations">) {
   const copy = getDictionary("en");
-  await page.goto(`/${orgId}/accounting?section=cash`);
+  await page.goto(`/${orgId}/accounting/cash`);
 
   const client = await authenticatedConvexClient(page);
   const settings = await client.query(api.orgSettings.get, { orgId });

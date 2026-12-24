@@ -79,7 +79,7 @@ test.describe("opening onboarding against the attested workflow Preview", () => 
       expect(pendingPartners.isDone).toBe(true); expect(pendingPartners.page).toHaveLength(1);
       expect(pendingPartners.page[0]._id).toBe(fixture.partnerId); expect(pendingPartners.page[0].balanceMinor).toBe(0);
       await expect(actors.finance.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
-      await actors.owner.goto(`/${fixture.orgId}/accounting?section=settings`);
+      await actors.owner.goto(`/${fixture.orgId}/accounting/setup`);
       await actors.ownerWire.guard();
       await expect(actors.owner.getByText("Opening balance awaiting your approval", { exact: true })).toBeVisible();
       await actors.owner.getByRole("button", { name: "Approve", exact: true }).click();
