@@ -184,20 +184,21 @@ export const decided = query({
       .map(({ kind }) => ({ kind, entries: page.filter((row) => row.kind === kind).map((row) => row.entry) }))
       .filter(({ entries }) => entries.length > 0);
     const shown = await perKind(perKindPage, ({ kind, entries }) => Promise.all(entries.map(async (entry) => {
-      const item = {
-        ...(await entry.details()),
+      const [details, askedByName, decidedByName] = await Promise.all([
+        entry.details(),
+        entry.askedBy ? env.userName(entry.askedBy) : undefined,
+        entry.decidedBy ? env.userName(entry.decidedBy) : undefined,
+      ]);
+      return {
+        ...details,
         kind,
         id: entry.id,
         askedAt: entry.askedAt,
-        askedByName: entry.askedBy ? await env.userName(entry.askedBy) : undefined,
+        askedByName,
         decidedAt: entry.decidedAt,
-        decidedByName: entry.decidedBy ? await env.userName(entry.decidedBy) : undefined,
+        decidedByName,
         outcome: entry.refused ? ("REFUSED" as const) : ("APPROVED" as const),
       };
-      // Nothing answered can still be decided.
-      delete item.approvalBlocked;
-      delete item.declarationVersion;
-      return item;
     })));
     return {
       items: shown.results.flatMap(({ value }) => value).sort(newestFirst),

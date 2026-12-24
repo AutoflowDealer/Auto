@@ -3,7 +3,7 @@
  * approve mutation; see the table in docs/adr/2026-12-23-scrum1207-approval-feed.md.
  */
 import type { Doc } from "../_generated/dataModel";
-import { tableKind, type ApprovalEnv, type ApprovalKindSpec } from "./approvalShared";
+import { decisionAnswer, tableKind, type ApprovalEnv, type ApprovalKindSpec } from "./approvalShared";
 import { isCustomerCreditPayoutDisabled } from "./customerCreditPayoutContainment";
 import { isLegacyCollectionRefundDisabled } from "./legacyCollectionRefundContainment";
 import { recordedCurrencyOf } from "./manualJournalSnapshot";
@@ -30,7 +30,7 @@ const refund = tableKind<Doc<"retainedCreditRefundRequests">>({
       .order("desc"),
     at: (row) => row.decidedAt,
     // EXECUTED and CANCELLED come after an approval and leave it standing.
-    answer: (row) => ({ decidedBy: row.decidedBy, refused: row.status === "REJECTED", note: row.decisionNotes }),
+    answer: decisionAnswer,
   },
 });
 
@@ -59,7 +59,7 @@ const collection = tableKind<Doc<"collectionApprovalRequests">>({
       .withIndex("by_org_decidedAt", (q) => q.eq("orgId", env.orgId).gt("decidedAt", 0).lt("decidedAt", before))
       .order("desc"),
     at: (row) => row.decidedAt,
-    answer: (row) => ({ decidedBy: row.decidedBy, refused: row.status === "REJECTED", note: row.decisionNotes }),
+    answer: decisionAnswer,
   },
 });
 

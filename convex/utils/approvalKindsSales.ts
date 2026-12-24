@@ -5,7 +5,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import {
-  decidedReader, tableKind, vehicleTitle, type ApprovalEntry, type ApprovalEnv, type ApprovalKindSpec,
+  decidedReader, decisionAnswer, tableKind, vehicleTitle, type ApprovalEntry, type ApprovalEnv, type ApprovalKindSpec,
 } from "./approvalShared";
 import { confirmationStanding, currentNoCostDeclaration, isCustodian, requireNoCosts } from "./cashNoCosts";
 import { formatDealNumber } from "./dealNumberFormat";
@@ -206,7 +206,7 @@ const cashBalance = tableKind<Doc<"cashSaleBalanceApprovals">>({
       .order("desc"),
     at: (row) => row.decidedAt,
     // CONSUMED, SUPERSEDED and CANCELLED come after an approval and leave it standing.
-    answer: (row) => ({ decidedBy: row.decidedBy, refused: row.status === "REJECTED", note: row.decisionNotes }),
+    answer: decisionAnswer,
   },
 });
 

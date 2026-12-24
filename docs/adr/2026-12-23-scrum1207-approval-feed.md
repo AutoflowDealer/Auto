@@ -111,7 +111,8 @@ still answer.
 ### Pages
 
 The cursor is a time. Each kind has an index on organisation and time of the answer, and reads newest first from
-`before`. A kind stops when it has enough answers, or after 200 rows (direct car saves are read and passed over). It
+`before`. A kind stops when it has enough answers, or after 200 rows (direct car saves are read and passed over).
+Withdrawn deposits are passed over too and count towards the same 200 rows. It
 always finishes the instant it is in, so decisions of one instant are never split. A page reaches back only as far as
 every kind that stopped early has read. `olderThan` is the cursor of the next page, or null when nothing older is left.
 A page can be empty and still have an `olderThan`.

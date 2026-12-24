@@ -55,6 +55,7 @@ export const approvalDetails = {
   approvalBlocked: v.optional(v.boolean()),
 };
 export type ApprovalDetails = ObjectType<typeof approvalDetails>;
+type RequestDetails = ObjectType<typeof requestDetails>;
 
 export type ApprovalEntry = {
   id: string;
@@ -77,7 +78,7 @@ export type DecidedEntry = {
   decidedAt: number;
   decidedBy?: Id<"users">;
   refused: boolean;
-  details: () => Promise<ApprovalDetails & { decisionNote?: string }>;
+  details: () => Promise<RequestDetails & { decisionNote?: string }>;
 };
 
 /** Newest first. `through`: every request answered at or after it was read; null when nothing older is left. */
@@ -124,6 +125,10 @@ export type History<Row> = {
   answer: (row: Row) => { decidedBy?: Id<"users">; refused: boolean; note?: string } | null;
 };
 
+/** The answer of a row that keeps the decider and his note beside the status. */
+export const decisionAnswer = (row: { status: string; decidedBy?: Id<"users">; decisionNotes?: string }) =>
+  ({ decidedBy: row.decidedBy, refused: row.status === "REJECTED", note: row.decisionNotes });
+
 /** Rows one kind reads for a page, not counting the rest of the last instant. */
 export const DECIDED_SCAN = 200;
 
@@ -150,7 +155,11 @@ export function decidedReader<Row>(
         decidedAt,
         decidedBy: answer.decidedBy,
         refused: answer.refused,
-        details: async () => ({ ...(await details(env, row)), decisionNote: answer.note }),
+        details: async () => {
+          // Nothing answered can still be decided.
+          const { approvalBlocked: _blocked, declarationVersion: _version, ...shown } = await details(env, row);
+          return { ...shown, decisionNote: answer.note };
+        },
       });
     }
     return { entries, through: null };

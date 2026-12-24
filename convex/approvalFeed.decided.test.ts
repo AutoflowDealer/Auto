@@ -120,8 +120,6 @@ describe("who sees which decision", () => {
     for (const field of PLAIN[kind].absent) expect(item).not.toHaveProperty(field);
     expect(item.withheld).toEqual(PLAIN[kind].withheld);
     expect(item.decisionNote).toBe(NOTED.includes(kind) ? "ok" : undefined);
-    expect(item).not.toHaveProperty("approvalBlocked");
-    expect(item).not.toHaveProperty("declarationVersion");
     expect(item).not.toHaveProperty("waitsForOther");
   });
 
@@ -401,6 +399,25 @@ describe("pages", () => {
     const answer = await decided(w);
     expect(answer.items.map((i) => i.kind)).toEqual(["DEPOSIT"]);
     expect(answer.unreadKinds).toEqual(["REFUND"]);
+  });
+
+  test("the cursor passes an unread kind; the same page asked again lists its decision", async () => {
+    const w = await seed();
+    await decide(w, "DEPOSIT", { at: 8_000, asked: 3_000 });
+    await decide(w, "DEPOSIT", { at: 6_000 });
+    const refundId = await decide(w, "REFUND", { at: 7_000 });
+    await patch(w, refundId, { amountMinor: 666 });
+    const page = { before: 9_000, limit: 2 };
+    const broken = await decided(w, w.owner, page);
+    expect(broken.items.map((i) => i.decidedAt)).toEqual([8_000]);
+    expect(broken.unreadKinds).toEqual(["REFUND"]);
+    expect(broken.olderThan).toBe(7_000);
+    expect((await decided(w, w.owner, { before: 7_000 })).items.map((i) => i.kind)).toEqual(["DEPOSIT"]);
+
+    await patch(w, refundId, { amountMinor: 200_000 });
+    const again = await decided(w, w.owner, page);
+    expect(again.items.map((i) => [i.decidedAt, i.kind])).toEqual([[8_000, "DEPOSIT"], [7_000, "REFUND"]]);
+    expect(again.unreadKinds).toEqual([]);
   });
 
   test("nothing on any decided row says it can still be decided", async () => {

@@ -5,13 +5,13 @@
  * Schema validation is off so a row can point at a parent that no suite reads (a receipt movement needs three money
  * tables behind it). Field names are still the schema's: every row is typed as its table's document.
  */
-import type { WithoutSystemFields } from "convex/server";
+import { defineSchema, type WithoutSystemFields } from "convex/server";
 import { convexTestWithComponents } from "./convexTest";
 import type { Doc, Id, TableNames } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
 import { ALL_PERMISSIONS, PERMISSIONS as P, type Permission } from "../convex/utils/permissions";
 
-const LOOSE = Object.assign(Object.create(Object.getPrototypeOf(schema)), schema, { schemaValidation: false }) as typeof schema;
+const LOOSE = defineSchema(schema.tables, { schemaValidation: false });
 export const nowhere = <T extends TableNames>(table: T) => `10000;${table}` as Id<T>;
 
 export type Row<T extends TableNames> = WithoutSystemFields<Doc<T>>;
