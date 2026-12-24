@@ -1,6 +1,6 @@
 "use client";
 
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { useAuth } from "@clerk/nextjs";
@@ -50,7 +50,47 @@ export default function ConvexClientProvider({
 
   // The key builds the page again on the new client, so nothing in it still holds the old one.
   return (
-    <ConvexProviderWithClerk key={count} client={client} useAuth={useAuth}>
+    <OwnConnection key={count} client={client} person={person}>
+      {children}
+    </OwnConnection>
+  );
+}
+
+/** The user a sign-in token was issued to. */
+function personOf(token: string): string | null {
+  try {
+    const claims: { sub?: string } = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return claims.sub ?? null;
+  } catch (error) {
+    console.error("Unreadable sign-in token", error);
+    return null;
+  }
+}
+
+/**
+ * Signs one client in, and only as its own person. Clerk hands out the token of whoever is signed in when it
+ * answers, so a client that asked just before the change of person could otherwise get the next one's.
+ */
+function OwnConnection({ client, person, children }: {
+  client: ConvexReactClient;
+  person: string | null;
+  children: ReactNode;
+}) {
+  const auth = useAuth();
+  const owner = useRef(person);
+  // Before the provider below asks for a token, which it does in a plain effect.
+  useLayoutEffect(() => {
+    owner.current = person;
+  }, [person]);
+  const ownAuth = () => ({
+    ...auth,
+    getToken: async (options: Parameters<typeof auth.getToken>[0]) => {
+      const token = await auth.getToken(options);
+      return token && personOf(token) === owner.current ? token : null;
+    },
+  });
+  return (
+    <ConvexProviderWithClerk client={client} useAuth={ownAuth}>
       {children}
     </ConvexProviderWithClerk>
   );
