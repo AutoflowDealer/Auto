@@ -5,6 +5,21 @@
     {
       "surface": "web",
       "file": "components/messages/FloatingChatWindow.tsx",
+      "callSiteId": "components/messages/FloatingChatWindow.tsx:103:13",
+      "functionId": "directMessages:sendMessage",
+      "contractPath": "body",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "0908c81fc79f8b70",
+      "multiplicity": 1,
+      "rationale": "Sends body.trim(), where body is the draft text of this chat from useDraftText. TypeScript types it as string and no type assertion is on the way; the detector stops because the draft store calls functions it receives as parameters. Every writer of the draft puts a string there: the empty box, the text field's value, and the text put back after a refused send. The backend declares v.string(). The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/messages/FloatingChatWindow.tsx\",\"bdaee1ef5cb2fcfaf0a10518906268f5fbdbe6da\"],[\"components/messages/useOutbox.ts\",\"5310d29ed2d5c26b15100ff346e644c4744bde59\"],[\"components/messages/unsentMessages.ts\",\"5d2c55d7f58972bd91f876ebfae55d3443bd605e\"],[\"convex/directMessages.ts\",\"acfe1f0ce72fbf1befd329ebedd28a76f0e64b15\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/messages/FloatingChatWindow.tsx",
       "callSiteId": "components/messages/FloatingChatWindow.tsx:210:17",
       "functionId": "directMessages:setMuted",
       "contractPath": "isMuted",
