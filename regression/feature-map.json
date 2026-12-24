@@ -642,11 +642,13 @@
         "convex/orgCustomFields.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
+        "convex/quotes.ts",
         "convex/sales.ts",
         "convex/suppliers.ts",
         "convex/vehicleEdits.ts",
         "convex/vehicleRequests.ts",
-        "convex/vehicleStock.ts"
+        "convex/vehicleStock.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
