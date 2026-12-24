@@ -73,8 +73,14 @@ export const typedCommand = (name: string, before = "", args?: string) => {
   });
 };
 
-export const simplifyCall =(id: string, timestamp = AT) => lines(
-  call(id, `msg-${id}`, "Skill", { skill: "simplify" }, timestamp),
+/** A typed /command of a repository skill, with the skill's text that follows it. */
+export const typedRun = (skill: string, { body, args }: { body?: string; args?: string } = {}) => [
+  typedCommand(skill, "", args),
+  lines({ type: "user", isMeta: true, message: { content: sourceText(skill, { body }) } }),
+].join("\n");
+
+export const simplifyCall = (id: string, timestamp = AT, args?: string) => lines(
+  call(id, `msg-${id}`, "Skill", { skill: "simplify", args }, timestamp),
   result(id, "Launching skill: simplify", { commandName: "simplify", success: true }, false, timestamp),
 );
 

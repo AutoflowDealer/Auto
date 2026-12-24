@@ -154,10 +154,11 @@ function skillStarts(records) {
   const typed = records.flatMap((record) => {
     if (record.type !== "user" || record.isMeta) return [];
     // Only a command message itself; a message that merely quotes the marker ran nothing.
-    const name = textOf(record.message?.content)
-      .match(/^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<\s]+)<\/command-name>/)?.[1];
-    const args = textOf(record.message?.content).match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1];
-    return name ? [{ name, args, id: record.uuid, record, typed: true }] : [];
+    const text = textOf(record.message?.content);
+    const name = text.match(/^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<\s]+)<\/command-name>/)?.[1];
+    if (!name) return [];
+    const args = text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1];
+    return [{ name, args, id: record.uuid, record, typed: true }];
   });
   const called = calls.map((c, index) => ({ c, index })).filter(({ c }) => c.block.name === "Skill").map(({ c, index }) => {
     const name = c.block.input?.skill;
@@ -193,10 +194,11 @@ const loadOf = (records, start) =>
     .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
 
 /** A linked text of the harness that is not a repeat note. The built-in command's own text names no directory. */
-const plainLoadOf = (records, start) =>
-  linkedTo(records, start)
-    .filter((r) => r.type === "user" && r.isMeta && textOf(r.message?.content).trim() && !isRepeatNote(r, start.name))
-    .map((record) => ({ start, record, source: undefined }))[0];
+function plainLoadOf(records, start) {
+  const record = linkedTo(records, start)
+    .find((r) => r.type === "user" && r.isMeta && textOf(r.message?.content).trim() && !isRepeatNote(r, start.name));
+  return record && { start, record, source: undefined };
+}
 
 /** True for a typed command, and for a Skill call that has a result without an error. */
 function succeeded(start, results) {
@@ -282,21 +284,21 @@ function runsIn({ session, agent, records }, { skillBodies, personalDirs, notBef
   const { calls, starts } = skillStarts(records);
   const named = folder && segmentOf(folder);
   if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
-  const others = !folder ? [] : worktrees.map((tree) => tree.split(/[\\/]/).pop())
-    .filter((other) => other && other.toLowerCase() !== folder.toLowerCase()).map(segmentOf);
+  // path.win32 accepts both separators on every system.
+  const others = named ? worktrees.map((tree) => path.win32.basename(tree))
+    .filter((other) => other && other.toLowerCase() !== folder.toLowerCase()).map(segmentOf) : [];
   const results = new Map(blocksOf(records, "user").filter((r) => r.block.type === "tool_result").map((r) => [r.block.tool_use_id, r]));
   const context = { records, calls, results, skillBodies, personalDirs };
   return starts.flatMap((start) => {
     const time = start.record.timestamp;
     if (!Number.isFinite(Date.parse(time))) throw unknown("timestamp");
-    // A run from before the branch is not this change's, so its form is not judged.
+    // A run from before the branch, or for another worktree, is not this change's, so its form is not judged.
     if (Date.parse(time) < notBefore) return [];
-    const found = runOf(start, context);
-    if (!found) return [];
     const args = typeof start.args === "string" ? start.args : "";
     const here = Boolean(named && named.test(args));
     if (!here && others.some((other) => other.test(args))) return [];
-    return [{ ...found, here, session, agent, call: start.id, time }];
+    const found = runOf(start, context);
+    return found ? [{ ...found, here, session, agent, call: start.id, time }] : [];
   });
 }
 

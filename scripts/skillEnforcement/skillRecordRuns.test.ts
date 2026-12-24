@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { buildRecord, readRecords, run } from "./skillRecord.mjs";
-import { agentCall, BODY, heldEntry, linkedRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, sourceText, touches, typedCommand } from "./skillRecordFixtures";
+import { agentCall, BODY, heldEntry, linkedRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const T1 = "2026-12-23T01:00:00.000Z";
@@ -36,8 +36,7 @@ describe("a repeated call that links the re-invocation sentence", () => {
     refuses(join(reinvokedRun("tdd", "c2", T2), good), AFTER_T1);
   });
   test("is judged by a typed command's text too", () => {
-    const typed = join(typedCommand("tdd"), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd") } }));
-    expect(calls(join(typed, reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual(["c2"]);
+    expect(calls(join(typedRun("tdd"),reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual(["c2"]);
   });
   test("is refused when no earlier call of that name loaded a text that succeeded", () => {
     const again = reinvokedRun("tdd", "c2", T2);
@@ -115,6 +114,11 @@ describe("two changes in one session", () => {
     expect(of("auto-x", tdd("c1", T1, "C:/tmp/auto-y"), tdd("c2", T2))).toEqual(["c2"]);
     expect(of("auto-x", tdd("c1", T1, "compare C:/tmp/auto-y with C:/tmp/auto-x"))).toEqual(["c1"]);
   });
+  test("a run for another worktree with a form that the script does not know does not stop the record", () => {
+    const strange = (args: string) => linkedRun("tdd", "c1", "A sentence that the script does not know.", T1, args);
+    expect(of("auto-x", strange("C:/tmp/auto-y"), tdd("c2", T2))).toEqual(["c2"]);
+    refuses(join(opened, strange("C:/tmp/auto-x")), { folder: "auto-x", worktrees });
+  });
   test("a name that only starts the same is another worktree", () => {
     const longer = tdd("c1", T1, "C:/tmp/auto-x-2/file");
     expect(of("auto-x", longer)).toEqual([]);
@@ -127,33 +131,32 @@ describe("two changes in one session", () => {
     }
   });
   test("a typed command's arguments are read", () => {
-    const typed = (args: string) => join(typedCommand("tdd", "", args), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd", { body: BODY("tdd") }) } }));
+    const typed = (args: string) => typedRun("tdd", { args });
     expect(of("auto-x", typed("C:/tmp/auto-y\nand more"))).toEqual([]);
     expect(of("auto-y", typed("C:/tmp/auto-y\nand more"))).toEqual(["typed-tdd"]);
     expect(of("auto-x", typedCommand("simplify", "", "C:/tmp/auto-y"), agent)).toEqual([]);
   });
 
-  const simplify = (id: string, time: string, args?: string) => simplifyCall(id, time).replace('"skill":"simplify"', `"skill":"simplify","args":${JSON.stringify(args ?? "")}`);
   const outcome = (...runs: string[]) => {
     const { lines, reports, unanswered } = build(join(opened, ...runs), { folder: "auto-x", worktrees });
     return { calls: lines.map((l) => l.call), reports, unanswered };
   };
   test("/simplify takes the reports of the run for this worktree", () => {
-    const other = join(simplify("s1", T1, "C:/tmp/auto-y"), agentCall("a1", "m1", "Other change."));
-    const own = join(simplify("s2", T2, "C:/tmp/auto-x"), agentCall("a2", "m2", "This change."));
+    const other = join(simplifyCall("s1", T1, "C:/tmp/auto-y"), agentCall("a1", "m1", "Other change."));
+    const own = join(simplifyCall("s2", T2, "C:/tmp/auto-x"), agentCall("a2", "m2", "This change."));
     expect(outcome(other, own)).toEqual({ calls: ["s2"], reports: ["This change."], unanswered: false });
   });
   test("an unanswered /simplify for another worktree does not refuse this record", () => {
-    expect(outcome(simplify("s1", T1, "C:/tmp/auto-y"), tdd("c1", T2))).toEqual({ calls: ["c1"], reports: [], unanswered: false });
+    expect(outcome(simplifyCall("s1", T1, "C:/tmp/auto-y"), tdd("c1", T2))).toEqual({ calls: ["c1"], reports: [], unanswered: false });
   });
   test("an unanswered /simplify for this worktree refuses, even with an answered run that names no worktree", () => {
-    const own = simplify("s2", T2, "C:/tmp/auto-x");
+    const own = simplifyCall("s2", T2, "C:/tmp/auto-x");
     expect(outcome(own).unanswered).toBe(true);
-    expect(outcome(simplify("s1", T1), agent, typedCommand("other"), own)).toEqual({ calls: [], reports: [], unanswered: true });
+    expect(outcome(simplifyCall("s1", T1), agent, typedCommand("other"), own)).toEqual({ calls: [], reports: [], unanswered: true });
   });
   test("an unanswered /simplify without arguments refuses only when no run answered", () => {
-    expect(outcome(simplify("s1", T1)).unanswered).toBe(true);
-    expect(outcome(simplify("s1", T1), simplify("s2", T2), agent)).toEqual({ calls: ["s2"], reports: ["Reuse: no findings."], unanswered: false });
+    expect(outcome(simplifyCall("s1", T1)).unanswered).toBe(true);
+    expect(outcome(simplifyCall("s1", T1), simplifyCall("s2", T2), agent)).toEqual({ calls: ["s2"], reports: ["Reuse: no findings."], unanswered: false });
   });
 });
 

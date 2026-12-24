@@ -57,7 +57,8 @@ worktree folder. If no run's arguments do, it takes the earliest run that names 
 `git worktree list`.
 
 - A run whose arguments name another worktree and not this one never counts: test "a run that names only another worktree
-  never counts". `--write` and `--verify` both refuse it: test "--write and --verify choose by the same rule".
+  never counts". `--write` and `--verify` both refuse it: test "--write and --verify choose by the same rule". Its form
+  is not judged: test "a run for another worktree with a form that the script does not know does not stop the record".
 - An unanswered `/simplify` follows the same choice. It refuses the record when it names this worktree and no run that
   names this worktree answered: test "an unanswered /simplify for this worktree refuses, even with an answered run that
   names no worktree".

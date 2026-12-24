@@ -14,7 +14,7 @@ import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFo
 import { linesOf } from "./transcriptLines.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, sourceText, touches, typedCommand } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 // The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
@@ -144,8 +144,7 @@ describe("buildRecord", () => {
     const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
     const again = (...before: string[]) => names(join(...before, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
     const called = (body: string) => skillRun("tdd", "c1", undefined, { body });
-    const typed = (body: string) =>
-      join(typedCommand("tdd"), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd", { body }) } }));
+    const typed = (body: string) => typedRun("tdd", { body });
     const same = `${BODY("tdd")}\n\n\nARGUMENTS: the diff`;
     for (const load of [called, typed]) {
       expect(again(heldSkill("tdd"), load("# Changed"))).toEqual([]);
