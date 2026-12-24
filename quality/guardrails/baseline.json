@@ -395,11 +395,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/search/GlobalSearchModal.tsx",
-      "to": "convex/utils/dealNumberFormat"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/sourcing/SupplierCostRecoveriesSection.tsx",
       "to": "convex/utils/money"
     },

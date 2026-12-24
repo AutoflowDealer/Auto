@@ -1186,7 +1186,7 @@
         },
         {
           "kind": "link",
-          "from": "components/search/GlobalSearchModal.tsx",
+          "from": "components/search/searchView.ts",
           "note": ""
         },
         {

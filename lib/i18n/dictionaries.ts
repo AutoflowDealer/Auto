@@ -1,5 +1,6 @@
 import { commonEn, commonAr } from "./domains/common";
 import { shellMessages } from "./domains/shell";
+import { searchEn, searchAr } from "./domains/search";
 import { dashboardEn, dashboardAr } from "./domains/dashboard";
 import { vehiclesEn, vehiclesAr } from "./domains/vehicles";
 import { customersEn, customersAr } from "./domains/customers";
@@ -54,6 +55,7 @@ export type Locale = "en" | "ar";
 const en = {
   ...commonEn,
   ...shellMessages.en,
+  ...searchEn,
   ...dashboardEn,
   ...vehiclesEn,
   ...customersEn,
@@ -127,6 +129,7 @@ const en = {
 const ar: Record<keyof typeof en, string> = {
   ...commonAr,
   ...shellMessages.ar,
+  ...searchAr,
   ...dashboardAr,
   ...vehiclesAr,
   ...customersAr,
