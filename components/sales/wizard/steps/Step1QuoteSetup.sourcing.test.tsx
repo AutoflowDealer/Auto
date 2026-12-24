@@ -153,6 +153,23 @@ describe("SCRUM-1255: a late sourcing reply", () => {
     expect(sent.vehicleId).toBe("vehicle_new_0");
   });
 
+  test("a price typed for the car on screen is not put on the car that replaces it", async () => {
+    const { onNext } = renderCash();
+    fireEvent.click(document.querySelector(".lucide-chevron-down")?.closest("button") as HTMLButtonElement);
+    fillSourceForm("32000");
+    fireEvent.mouseDown(document.body);
+
+    await act(async () => {
+      resolveCreate("vehicle_sourced");
+      // Let the reply reach the draft; act holds the render until the end.
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+      fireEvent.change(priceInput(), { target: { value: "29000" } });
+    });
+
+    expect(priceInput().value).toBe("32000");
+    expect(await next(onNext)).toMatchObject({ vehicleId: "vehicle_sourced", vehiclePrice: 32_000 });
+  });
+
   test("rows cannot be added or removed while the request is in flight, and can afterwards", async () => {
     renderCash();
     fireEvent.click(addButton());

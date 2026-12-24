@@ -490,7 +490,7 @@ export default function Step1QuoteSetup({
                     disabled={isCash && vehicleItems.length > 1}
                     onChange={(e) => {
                       field.onChange(e);
-                      edit({ type: "setPrice", price: Number(e.target.value) || 0 });
+                      edit({ type: "setPrice", vehicleId: vehicleItems[0]?.vehicleId, price: Number(e.target.value) || 0 });
                     }}
                   />
                 </FormControl>

@@ -58,7 +58,7 @@ describe("an edit clears the chosen company", () => {
   const chosen = toDraft({ ...base, selectedCompanyId: "company_1" });
   const edits: SaleDraftAction[] = [
     { type: "setLines", lines: rows },
-    { type: "setPrice", price: 18_000 },
+    { type: "setPrice", vehicleId: "a", price: 18_000 },
     { type: "setDesiredProfit", desiredProfit: 1 },
     { type: "setDownPayment", downPayment: 2_000 },
     { type: "setTermMonths", termMonths: 48 },
@@ -74,6 +74,11 @@ describe("an edit clears the chosen company", () => {
     expect(saleDraftReducer(picked, { type: "setManual", terms: { manualProfitRate: 6 } }))
       .toMatchObject({ selectedCompanyId: "company_2", manualProfitRate: 6 });
   });
+});
+
+test("a price typed for a car that is no longer on the sale changes nothing", () => {
+  const draft = toDraft(base);
+  expect(saleDraftReducer(draft, { type: "setPrice", vehicleId: "gone", price: 1 })).toBe(draft);
 });
 
 describe("a change to one row", () => {

@@ -22,7 +22,7 @@ type ManualTerms = Partial<
 export type SaleDraftAction =
   | { type: "setLines"; lines: VehicleLineItem[] }
   | { type: "setLine"; index: number; line: VehicleLineItem }
-  | { type: "setPrice"; price: number }
+  | { type: "setPrice"; vehicleId: string | undefined; price: number }
   | { type: "setDesiredProfit"; desiredProfit: number }
   | { type: "setDownPayment"; downPayment: number }
   | { type: "setTermMonths"; termMonths: number }
@@ -108,7 +108,9 @@ export function saleDraftReducer(draft: SaleDraft, action: SaleDraftAction): Sal
         draft,
         draft.lines.map((line, index) => (index === action.index ? heldOr(draft, action.line) : line))
       );
+    // The price belongs to the car it was typed for, not to a car that just replaced it.
     case "setPrice":
+      if (draft.lines[0]?.vehicleId !== action.vehicleId) return draft;
       return withoutCompany({
         ...draft,
         lines: draft.lines.map((line, index) => (index === 0 ? { ...line, unitPrice: action.price } : line)),
