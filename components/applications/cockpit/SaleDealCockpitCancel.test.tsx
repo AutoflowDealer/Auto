@@ -13,7 +13,8 @@
  * against the real permission hook; only the Convex SDK boundary is simulated.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render as renderTree, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { openOptions, renderOpened } from "./page/__fixtures__/openDealPage";
 import { ConvexError } from "convex/values";
 import type { ReactElement } from "react";
 import { OrgProvider } from "@/components/providers/OrgProvider";
@@ -118,7 +119,7 @@ const SALE = "sale_7731" as Id<"sales">;
 const APP = "app_2048" as Id<"financeApplications">;
 
 function render(element: ReactElement) {
-  return renderTree(element, { wrapper: OrgProvider });
+  return renderOpened(element, { wrapper: OrgProvider });
 }
 
 /** An applicationless cash sale, as `sales.dealCockpit` serves it, in a given status. */
@@ -185,7 +186,11 @@ function serve(deal: CashDealCockpitData, permissions: string[] = CAN_CANCEL) {
 }
 
 const mount = () => render(<SaleDealCockpit orgId={ORG} saleId={SALE} />);
-const headerButton = () => screen.queryByTestId("deal-cancel-deal");
+/** Cancel deal is in the Options menu, so a person opens that first. */
+const headerButton = () => {
+  openOptions();
+  return screen.queryByTestId("deal-cancel-deal");
+};
 /** Confirm stays focusable while it submits, so its busy state is aria-disabled, not the disabled attribute (SCRUM-1034). */
 const busy = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
 /** The refusal region exists before any refusal (SCRUM-1034), so wait for its text, not for the element. */

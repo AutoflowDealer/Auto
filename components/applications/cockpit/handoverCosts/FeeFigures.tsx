@@ -1,3 +1,4 @@
+import { Amount, Row, rowList, rowWarning } from "../SectionRows";
 import type { HandoverCostLine } from "./types";
 
 /**
@@ -26,30 +27,23 @@ export function FeeFigures({
 }>) {
   return (
     <>
-      <dl className="grid w-fit grid-cols-[auto_auto] gap-x-3 text-end text-xs">
-        <dt className="text-muted-foreground">{t("CostExpected")}</dt>
-        <dd className="tabular-nums">
+      <dl className={rowList}>
+        <Row label={t("CostExpected")}>
           {expectedMinor === null ? (
-            <span className="text-amber-700 dark:text-amber-400">
-              {t("CostExpectedUnreadable")}
-            </span>
+            <span className={rowWarning}>{t("CostExpectedUnreadable")}</span>
           ) : (
-            <bdi dir="ltr">{money(expectedMinor, currency)}</bdi>
+            <Amount>{money(expectedMinor, currency)}</Amount>
           )}
-        </dd>
-        <dt className="text-muted-foreground">{t("CostActual")}</dt>
-        <dd
-          className="font-semibold tabular-nums text-money-out"
-          data-testid={actualTestId}
-        >
-          {actual === undefined ? (
-            <span className="font-normal text-muted-foreground">
-              {t("CostNotRecorded")}
-            </span>
-          ) : (
-            <bdi dir="ltr">{money(actual.minor, actual.currency)}</bdi>
-          )}
-        </dd>
+        </Row>
+        <Row label={t("CostActual")}>
+          <span data-testid={actualTestId}>
+            {actual === undefined ? (
+              t("CostNotRecorded")
+            ) : (
+              <Amount>{money(actual.minor, actual.currency)}</Amount>
+            )}
+          </span>
+        </Row>
       </dl>
       <FeeVariance
         expectedMinor={expectedMinor}
@@ -93,7 +87,7 @@ export function FeeVariance({
   if (variance === null) return null;
   return (
     <p
-      className={`text-xs ${variance === 0 ? "text-muted-foreground" : "font-medium text-amber-700 dark:text-amber-400"}`}
+      className={variance === 0 ? "text-muted-foreground" : rowWarning}
       data-testid={testId}
     >
       {variance === 0 ? (
@@ -101,9 +95,7 @@ export function FeeVariance({
       ) : (
         <>
           {t(variance > 0 ? "ReconcileVarianceOver" : "ReconcileVarianceUnder")}{" "}
-          <bdi dir="ltr" className="tabular-nums">
-            {money(Math.abs(variance), currency)}
-          </bdi>
+          <Amount>{money(Math.abs(variance), currency)}</Amount>
         </>
       )}
     </p>
@@ -132,29 +124,21 @@ export function LineFigures({
       : { minor: line.actualAmountMinor, currency: line.currency };
   return (
     <>
-      <dl className="grid w-fit grid-cols-[auto_auto] gap-x-3 text-end text-xs">
-        <dt className="text-muted-foreground">{t("CostEstimated")}</dt>
-        <dd className="tabular-nums">
+      <dl className={rowList}>
+        <Row label={t("CostEstimated")}>
           {line.estimatedAmountMinor === undefined ? (
-            <span className="text-muted-foreground">
-              {t("FactUnavailable")}
-            </span>
+            t("FactUnavailable")
           ) : (
-            <bdi dir="ltr">
-              {money(line.estimatedAmountMinor, line.currency)}
-            </bdi>
+            <Amount>{money(line.estimatedAmountMinor, line.currency)}</Amount>
           )}
-        </dd>
-        <dt className="text-muted-foreground">{t("CostActual")}</dt>
-        <dd className="font-semibold tabular-nums text-money-out">
+        </Row>
+        <Row label={t("CostActual")}>
           {actual === undefined ? (
-            <span className="font-normal text-muted-foreground">
-              {t("CostNotRecorded")}
-            </span>
+            t("CostNotRecorded")
           ) : (
-            <bdi dir="ltr">{money(actual.minor, actual.currency)}</bdi>
+            <Amount>{money(actual.minor, actual.currency)}</Amount>
           )}
-        </dd>
+        </Row>
       </dl>
       <FeeVariance
         expectedMinor={line.estimatedAmountMinor ?? null}

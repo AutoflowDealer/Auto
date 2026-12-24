@@ -1,22 +1,21 @@
 import type { ReactNode } from "react";
-import { Pencil, Trash2, CheckCheck } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { Amount, groupHeading, rowButton, rowLine, rowList, rowWarning, sectionNote } from "../SectionRows";
 import type {
   HandoverCostLine,
   ExpectedHandoverRow,
   HandoverExpectedCosts,
   HandoverCostsDenomination,
 } from "./types";
-import { FEE_TYPE_LABEL, STATUS_LABEL } from "./constants";
-import { CostColumnHeadings } from "./CostListParts";
+import { STATUS_LABEL } from "./constants";
+import { CostLineActions, costName, CostRow } from "./CostRow";
 import { TemplateActualForm } from "./TemplateActualForm";
 import { ActualForm } from "./ActualForm";
 import { VoidForm } from "./VoidForm";
 import { FeeFigures, FeeVariance } from "./FeeFigures";
 import { ReconcileForm } from "./ReconcileForm";
 import type { HandoverCostsPanelProps } from "./panelProps";
-import { ReconciledHandoff } from "./CostListParts";
 
 export function ConfiguredFeeChecklist({
   checklist,
@@ -100,18 +99,13 @@ export function ConfiguredFeeChecklist({
       : { minor: row.actual.actualAmountMinor, currency: row.actual.currency };
   return (
     <section className="space-y-2" data-testid="deal-handover-expected">
-      <div className="space-y-0.5">
-        <p className="text-sm font-medium">{t("HandoverExpectedHeading")}</p>
-        <p className="text-xs text-muted-foreground">
-          {t("HandoverExpectedNote")}
-        </p>
-      </div>
-      <CostColumnHeadings expectedLabel={t("CostExpected")} t={t} />
-      <ul className="space-y-1.5">
+      <h4 className={groupHeading}>{t("HandoverExpectedHeading")}</h4>
+      <p className={sectionNote}>{t("HandoverExpectedNote")}</p>
+      <ul className={rowList}>
         {checklist.rows.map((row) => (
           <li
             key={row.templateIndex}
-            className="rounded-md border p-3 text-sm"
+            className={rowLine}
             data-testid={`deal-handover-expected-${row.templateIndex}`}
           >
             {recordingTemplateIndex === row.templateIndex &&
@@ -131,200 +125,88 @@ export function ConfiguredFeeChecklist({
                 }}
               />
             ) : (
-              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-                <div className="min-w-0 space-y-1">
-                  <p className="font-medium">
-                    {t(FEE_TYPE_LABEL[row.feeType] ?? row.feeType)}
-                    {row.description && (
-                      <span className="text-muted-foreground">
-                        {" · "}
-                        <bdi>{row.description}</bdi>
-                      </span>
-                    )}
-                  </p>
-                  {/* A div, not a p: `Badge` renders a div, and a div inside a p is
-                      invalid HTML that the browser re-parents on hydration. */}
-                  <div className="text-xs text-muted-foreground">
-                    <Badge variant="outline" className="me-1.5">
-                      {row.actual
-                        ? t(
-                            STATUS_LABEL[row.actual.status] ??
-                              row.actual.status,
-                          )
-                        : t("CostNotRecorded")}
-                    </Badge>
-                    {row.duplicateIdentity && (
-                      <Badge variant="outline" className="me-1.5">
-                        {t("TemplateConfiguredTwice")}
-                      </Badge>
-                    )}
-                  </div>
-                  <FeeVariance
-                    expectedMinor={row.expectedAmountMinor}
-                    actual={configuredActual(row)}
-                    currency={checklist.currency}
-                    money={money}
-                    t={t}
-                    testId={`deal-handover-expected-${row.templateIndex}-variance`}
-                  />
-                </div>
-                <div className="flex items-start gap-3 md:flex-row-reverse md:items-center">
-                  <dl className="grid grid-cols-[auto_auto] gap-x-3 text-end text-xs md:w-56 md:grid-cols-2">
-                    <dt className="text-muted-foreground md:sr-only">
-                      {t("CostExpected")}
-                    </dt>
-                    <dd className="tabular-nums">
-                      {row.expectedAmountMinor === null ? (
-                        <span
-                          className="font-normal text-amber-700 dark:text-amber-400"
-                          data-testid={`deal-handover-expected-${row.templateIndex}-unreadable`}
-                        >
-                          {t("CostExpectedUnreadable")}
-                        </span>
-                      ) : (
-                        <bdi dir="ltr">
-                          {money(row.expectedAmountMinor, checklist.currency)}
-                        </bdi>
+              <>
+                <CostRow
+                  name={costName(row, t)}
+                  detail={
+                    <>
+                      {t(
+                        (row.actual && STATUS_LABEL[row.actual.status]) ||
+                          "CostNotRecorded",
                       )}
-                    </dd>
-                    <dt className="text-muted-foreground md:sr-only">
-                      {t("CostActual")}
-                    </dt>
-                    <dd className="font-semibold tabular-nums text-money-out">
-                      {row.actual?.actualAmountMinor === undefined ? (
-                        <span className="font-normal text-muted-foreground">
-                          {t("FactUnavailable")}
-                        </span>
-                      ) : (
-                        <bdi dir="ltr">
-                          {money(
-                            row.actual.actualAmountMinor,
-                            row.actual.currency,
-                          )}
-                        </bdi>
+                      {row.duplicateIdentity && (
+                        <> · {t("TemplateConfiguredTwice")}</>
                       )}
-                    </dd>
-                  </dl>
-                  {canManage &&
-                    row.actual === null &&
-                    onRecordTemplateActual && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={submittingAny}
-                        onClick={() => {
-                          if (!closeAddForm()) return;
-                          setEditingId(null);
-                          setVoidingId(null);
-                          setReconcilingId(null);
-                          setRecordingTemplateIndex(row.templateIndex);
-                        }}
-                      >
-                        {t("RecordTemplateActual")}
-                      </Button>
-                    )}
-                  {canManage &&
-                    row.actual !== null &&
-                    row.actual.currency !== denomination.code &&
-                    lineFor(row) && (
+                    </>
+                  }
+                  expectedLabel={t("CostExpected")}
+                  expected={
+                    row.expectedAmountMinor === null ? (
                       <span
-                        className="text-xs text-amber-700 dark:text-amber-400"
-                        data-testid={`deal-handover-cost-${row.actual.feeId}-currency`}
+                        className={rowWarning}
+                        data-testid={`deal-handover-expected-${row.templateIndex}-unreadable`}
                       >
-                        {t("HandoverCostCurrencyDiffers")}
+                        {t("CostExpectedUnreadable")}
                       </span>
-                    )}
-                  {(canManage ||
-                    (mayReconcile &&
-                      row.actual?.currency === denomination.code)) &&
-                    row.actual !== null &&
-                    lineFor(row) && (
-                      <div className="flex gap-1">
-                        {canManage &&
-                          row.actual.currency === denomination.code &&
-                          row.actual.status !== "RECONCILED" &&
-                          onReconcile &&
-                          !canReconcile && (
-                            <span
-                              className="text-xs text-muted-foreground"
-                              data-testid={`deal-handover-reconcile-${row.actual.feeId}-waiting`}
-                            >
-                              {t("ReconcileNeedsAccountant")}
-                            </span>
-                          )}
-                        {mayReconcile &&
-                          row.actual.currency === denomination.code &&
-                          row.actual.status !== "RECONCILED" &&
-                          onReconcile && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
-                              aria-label={t("ReconcileDealFee")}
-                              disabled={submittingAny || paymentPending}
-                              onClick={() => {
-                                if (!closeAddForm()) return;
-                                setRecordingTemplateIndex(null);
-                                setEditingId(null);
-                                setVoidingId(null);
-                                setReconcilingId(row.actual?.feeId ?? null);
-                              }}
-                            >
-                              <CheckCheck className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        {canManage && !mayUndo(row.actual.status) && (
-                          <ReconciledHandoff feeId={row.actual.feeId} t={t} />
-                        )}
-                        {canManage && (
-                          <>
-                            {row.actual.currency === denomination.code &&
-                              mayUndo(row.actual.status) && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7"
-                                  aria-label={t("RecordActualCost")}
-                                  disabled={submittingAny || paymentPending}
-                                  onClick={() => {
-                                    if (!closeAddForm()) return;
-                                    setRecordingTemplateIndex(null);
-                                    setVoidingId(null);
-                                    setReconcilingId(null);
-                                    setEditingId(row.actual?.feeId ?? null);
-                                  }}
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                            {mayUndo(row.actual.status) && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7 text-destructive hover:text-destructive"
-                                aria-label={t("RemoveHandoverCost")}
-                                disabled={submittingAny || paymentPending}
-                                onClick={() => {
-                                  if (!closeAddForm()) return;
-                                  setRecordingTemplateIndex(null);
-                                  setEditingId(null);
-                                  setReconcilingId(null);
-                                  setVoidingId(row.actual?.feeId ?? null);
-                                }}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-                </div>
-              </div>
+                    ) : (
+                      <Amount>{money(row.expectedAmountMinor, checklist.currency)}</Amount>
+                    )
+                  }
+                  actual={
+                    row.actual?.actualAmountMinor === undefined
+                      ? null
+                      : money(row.actual.actualAmountMinor, row.actual.currency)
+                  }
+                  t={t}
+                />
+                <FeeVariance
+                  expectedMinor={row.expectedAmountMinor}
+                  actual={configuredActual(row)}
+                  currency={checklist.currency}
+                  money={money}
+                  t={t}
+                  testId={`deal-handover-expected-${row.templateIndex}-variance`}
+                />
+                {canManage && row.actual === null && onRecordTemplateActual && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className={cn("mt-1", rowButton)}
+                    disabled={submittingAny}
+                    onClick={() => {
+                      if (!closeAddForm()) return;
+                      setEditingId(null);
+                      setVoidingId(null);
+                      setReconcilingId(null);
+                      setRecordingTemplateIndex(row.templateIndex);
+                    }}
+                  >
+                    {t("RecordTemplateActual")}
+                  </Button>
+                )}
+                {row.actual !== null && lineFor(row) && (
+                  <CostLineActions
+                    line={{ _id: row.actual.feeId, status: row.actual.status }}
+                    hasActual
+                    inDealCurrency={row.actual.currency === denomination.code}
+                    canManage={canManage}
+                    canReconcile={canReconcile}
+                    mayReconcile={mayReconcile}
+                    reconcileOffered={onReconcile !== undefined}
+                    mayUndo={mayUndo(row.actual.status)}
+                    busy={submittingAny || paymentPending}
+                    t={t}
+                    onOpen={(form) => {
+                      if (!closeAddForm()) return;
+                      const feeId = row.actual?.feeId ?? null;
+                      setRecordingTemplateIndex(null);
+                      setEditingId(form === "EDIT" ? feeId : null);
+                      setVoidingId(form === "REMOVE" ? feeId : null);
+                      setReconcilingId(form === "RECONCILE" ? feeId : null);
+                    }}
+                  />
+                )}
+              </>
             )}
             {row.actual !== null && renderPaymentRow(lineFor(row))}
             {row.actual !== null &&
@@ -412,7 +294,7 @@ export function ConfiguredFeeChecklist({
           </li>
         ))}
       </ul>
-      <p className="pt-1 text-sm font-medium">{t("AdditionalCostsHeading")}</p>
+      <h4 className={cn("pt-2", groupHeading)}>{t("AdditionalCostsHeading")}</h4>
     </section>
   );
 }

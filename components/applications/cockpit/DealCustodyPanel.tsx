@@ -111,12 +111,12 @@ export type CustodyMovementRef = Readonly<{
  */
 export type DealCustodyActions = Readonly<{
   /**
-   * Org members the plan or an issuance may name; `undefined` while the
-   * candidate read is loading. The plan and issue doors stay shut until it
-   * has answered — an empty picker is a dead end, not a choice.
+   * Org members the plan or an issuance may name; `undefined` while loading, and the plan and issue
+   * doors stay shut until it answers. `membersFailed` says the read failed instead of looking busy.
    */
   members: ReadonlyArray<CustodyMember> | undefined;
-  bankOptions?: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
+  membersFailed?: boolean;
+  bankOptions?: Parameters<typeof CustodyMovementDialog>[0]["bankOptions"];
   /** Live employee-paid lines with an actual, not yet charged to any record. */
   eligibleFees: ReadonlyArray<CustodyEligibleFee>;
   scaleOf: (currency: string) => number;
@@ -624,7 +624,7 @@ export function DealCustodyPanel({
               {canStart && !openRecord && (
                 <div className="flex shrink-0 flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={membersLoading} onClick={() => openDialog({ kind: "PLAN" })} data-testid="custody-plan-button">
-                    {membersLoading && <Loader2 className="h-4 w-4 animate-spin me-1.5" aria-hidden />}
+                    {membersLoading && !actions?.membersFailed && <Loader2 className="h-4 w-4 animate-spin me-1.5" aria-hidden />}
                     {t(plan ? "CustodyChangeHandler" : "CustodyAssignHandler")}
                   </Button>
                   <Button

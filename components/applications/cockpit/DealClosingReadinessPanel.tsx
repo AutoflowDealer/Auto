@@ -1,13 +1,12 @@
 import type { ComponentProps, ReactNode } from "react";
-import { ClipboardCheck, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatLocalized } from "@/lib/dateLocale";
 import type { Locale } from "@/lib/i18n/dictionaries";
 import {
   DealClosingReadinessList,
   type ClosingReadinessView,
 } from "./DealClosingReadinessList";
+import { groupHeading, Row, rowButton, rowList, sectionNote } from "./SectionRows";
 
 /** The same labels the legal-invoice dialog offers, so the record reads as it was entered. */
 const LEGAL_INVOICE_ISSUED_TO_LABEL: Record<string, string> = {
@@ -48,94 +47,48 @@ export function DealClosingReadinessPanel({
 }>) {
   const recordedInvoice = closingChecklist.legalInvoice?.recorded;
   return (
-    <Card data-testid="deal-closing-checklist">
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
-        <CardTitle className="flex min-w-0 items-center gap-2 text-base">
-          <ClipboardCheck
-            className="h-4 w-4 shrink-0 text-primary"
-            aria-hidden
-          />
-          {t("ClosingReadinessHeading")}
-        </CardTitle>
-        {closingChecklist.legalInvoice?.onRecord && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={closingChecklist.legalInvoice.onRecord}
-          >
-            <FileText className="h-4 w-4 me-1.5" />
-            {t("RecordLegalInvoice")}
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        <DealClosingReadinessList
-          readiness={closingChecklist.readiness}
-          serviceUnavailable={closingChecklist.serviceUnavailable}
-          destinations={destinations}
-          t={t}
-        />
-        {noCostCloseout}
-        {closingChecklist.legalInvoice &&
-          (recordedInvoice ? (
-            <dl
-              className="grid grid-cols-2 gap-4 rounded-md bg-muted/40 p-3 text-xs sm:grid-cols-4"
-              data-testid="deal-legal-invoice"
-            >
-              <div>
-                <dt className="text-muted-foreground">
-                  {t("LegalInvoiceAmount")}
-                </dt>
-                <dd className="font-semibold tabular-nums">
-                  <bdi dir="ltr">
-                    {money(recordedInvoice.amountMinor)}
-                  </bdi>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">
-                  {t("LegalInvoiceNumber")}
-                </dt>
-                <dd className="font-medium">
-                  {recordedInvoice.number ?? "-"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">
-                  {t("LegalInvoiceDate")}
-                </dt>
-                <dd className="font-medium">
-                  {recordedInvoice.date
-                    ? formatLocalized(
-                        recordedInvoice.date,
-                        "d MMM yyyy",
-                        locale,
-                      )
-                    : "-"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">
-                  {t("LegalInvoiceIssuedTo")}
-                </dt>
-                <dd className="font-medium">
-                  {recordedInvoice.issuedTo
-                    ? t(
-                        LEGAL_INVOICE_ISSUED_TO_LABEL[
-                          recordedInvoice.issuedTo
-                        ] ?? recordedInvoice.issuedTo,
-                      )
-                    : "-"}
-                </dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {t("LegalInvoiceNotRecorded")}
-            </p>
-          ))}
-      </CardContent>
-    </Card>
+    <div className="space-y-4" data-testid="deal-closing-checklist">
+      <h4 className={groupHeading}>{t("ClosingReadinessHeading")}</h4>
+      <DealClosingReadinessList
+        readiness={closingChecklist.readiness}
+        serviceUnavailable={closingChecklist.serviceUnavailable}
+        destinations={destinations}
+        t={t}
+      />
+      {noCostCloseout}
+      {closingChecklist.legalInvoice &&
+        (recordedInvoice ? (
+          <dl className={rowList} data-testid="deal-legal-invoice">
+            <Row label={t("LegalInvoiceAmount")}>
+              <bdi className="tabular-nums">{money(recordedInvoice.amountMinor)}</bdi>
+            </Row>
+            <Row label={t("LegalInvoiceNumber")}>
+              <bdi>{recordedInvoice.number ?? "-"}</bdi>
+            </Row>
+            <Row label={t("LegalInvoiceDate")}>
+              {recordedInvoice.date
+                ? formatLocalized(recordedInvoice.date, "d MMM yyyy", locale)
+                : "-"}
+            </Row>
+            <Row label={t("LegalInvoiceIssuedTo")}>
+              {recordedInvoice.issuedTo
+                ? t(LEGAL_INVOICE_ISSUED_TO_LABEL[recordedInvoice.issuedTo] ?? "Other")
+                : "-"}
+            </Row>
+          </dl>
+        ) : (
+          <p className={sectionNote}>{t("LegalInvoiceNotRecorded")}</p>
+        ))}
+      {closingChecklist.legalInvoice?.onRecord && (
+        <Button
+          type="button"
+          variant="outline"
+          className={rowButton}
+          onClick={closingChecklist.legalInvoice.onRecord}
+        >
+          {t("RecordLegalInvoice")}
+        </Button>
+      )}
+    </div>
   );
 }

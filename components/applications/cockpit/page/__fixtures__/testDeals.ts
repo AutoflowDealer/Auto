@@ -1,6 +1,8 @@
+import type { ComponentProps } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { DEAL_STAGE_ORDER, type FinancedDealStageKey } from "@/convex/utils/financingEconomics";
 import { formatMinorAmount } from "@/lib/moneyDisplay";
+import type { DealCockpitView } from "../../DealCockpitView";
 import type { DealCockpitViewProps } from "../../DealCockpitViewProps";
 import type { ClosingReadinessView } from "../../DealClosingReadinessList";
 import type { FinancedDealOverviewData, FinancialSummaryData } from "../../DealFinancialOverview";
@@ -145,7 +147,7 @@ export function financedDeal(
     chequeNeedsCorrection: false,
     chequeNeedsAccountingReview: false,
     chequeFaceAttested: false,
-    fcCheque: { live: { kind: "NONE" } },
+    fcCheque: { live: { kind: "NONE" }, attestTarget: null },
     supplierSettlementRouteRequired: false,
     economicsRecorded: true,
     economicsStamp: "stamp",
@@ -270,5 +272,18 @@ export function costsOf(state: keyof typeof COST_STATES): Costs {
     },
     denomination: { code: "JOD" },
     money: inJod,
+    scaleOf: () => 3,
   } as unknown as Costs;
 }
+
+export type PageProps = ComponentProps<typeof DealCockpitView>;
+
+/** What every rendered deal page needs, whatever the deal. */
+export const basePageProps = {
+  orgId: "org_1" as Id<"organizations">,
+  backHref: "/org_1/deals",
+  dealNumberLabel: "D-000101",
+  supplierAdviceDisabled: false,
+  custodyMoney: inJod,
+  onRecordSupplierReceipt: async () => {},
+} satisfies Partial<PageProps>;

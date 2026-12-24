@@ -7,7 +7,8 @@
  * finance-company evidence.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { DealCockpitData, FinanceDecisionWiring } from "./DealCockpit";
@@ -23,6 +24,7 @@ vi.mock("@/components/accounting/AccountingTabShared", () => ({ scaleForCurrency
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
+  useQueries: () => ({}),
   useQuery: (reference: FunctionReference<"query">) => {
     const name = getFunctionName(reference);
     if (name === "customerFinanceCompanyPayments:firstPayment") {

@@ -27,10 +27,12 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 
 import { DealForwardSetOffPanel, type DealForwardSetOffPanelProps } from "./DealForwardSetOffPanel";
 import { DisbursementConfirmationDialog } from "../DisbursementConfirmationDialog";
-import { DealCockpitHeader } from "./DealCockpitHeader";
 import type { PendingForwardSetOff } from "./forwardSetOffFigures";
 import { DealFinancialOverview, type FinancialSummaryData } from "./DealFinancialOverview";
-import { StageFocusRow } from "./DealStageFocusRow";
+import { DealNowPanel } from "./page/DealNowPanel";
+import { buildNowPanel, type NowPanelInput } from "./page/buildNowPanel";
+import { DealOptionsMenu } from "./page/DealOptionsMenu";
+import { openOptions } from "./page/__fixtures__/openDealPage";
 
 const GENERATE = process.env.FORWARD_SET_OFF_VISUAL_FIXTURE === "1";
 const OUT_DIR = process.env.FORWARD_SET_OFF_VISUAL_FIXTURE_DIR;
@@ -215,19 +217,21 @@ describe.skipIf(!GENERATE)("SCRUM-1068 set-off visual fixture", () => {
     write(locale, "receipt-dialog", document.body.innerHTML);
     cleanup();
 
-    // 4. D11: the header offers only the set-off's void.
-    const header = renderToStaticMarkup(
-      <DealCockpitHeader
-        deal={{ applicationId: "app_1" as Id<"financeApplications">, dealRef: "D-000024", status: "CLOSED", stages: [] }}
-        dealNumberLabel="D-000024"
-        ownerLabel={undefined}
-        updatedLabel="8 Dec 2026"
+    // 4. D11: the deal's options menu offers only the set-off's void.
+    render(
+      <DealOptionsMenu
+        number="D-000024"
+        corrections={[]}
         forwardCorrection={{ canVoid: true, setOff: true, open: null, submitting: false, onOpen: () => {}, onClose: () => {}, onConfirm: () => {} }}
         t={t}
       />,
     );
-    expect(header).not.toContain("deal-forward-returned");
-    write(locale, "header", hosted(header, "header"));
+    openOptions();
+    const menu = (await screen.findByRole("menu")).outerHTML;
+    expect(menu).toContain("deal-forward-void");
+    expect(menu).not.toContain("deal-forward-returned");
+    write(locale, "header", hosted(menu, "header"));
+    cleanup();
 
     // 5. D11: the overview's received figure after the receipt, its set-off amount isolated left to right.
     const overview = renderToStaticMarkup(
@@ -240,7 +244,7 @@ describe.skipIf(!GENERATE)("SCRUM-1068 set-off visual fixture", () => {
 
     // 6. SCRUM-1122: while a set-off request awaits approval the next step names why the cash payment is not
     // offered (no button). The pending strip, with approve and cancel, comes FIRST, as on the real screen: it is
-    // one of the notices drawn above the stage rail, and the step sits below the rail.
+    // one of the notices drawn above the next step.
     // The approver's view, and the requester's, whose reason says another person approves (SCRUM-1122).
     const nextStepViews = [
       { id: "next-step-pending", reasonKey: "ForwardSetOffPendingReason", request: request(locale) },
@@ -251,20 +255,30 @@ describe.skipIf(!GENERATE)("SCRUM-1068 set-off visual fixture", () => {
       },
     ];
     for (const view of nextStepViews) {
+      // The page's own panel builder decides whether this step may carry a button.
+      const panel = buildNowPanel({
+        deal: { status: "APPROVED", stages: [], documents: [], money: null, timeline: [] },
+        live: { key: "DISBURSEMENT", state: "BLOCKED", blocker: "AwaitingForwardToFinanceCompany" },
+        allComplete: false,
+        action: { actionKey: "RecordForwardToFinanceCompany", onStart: () => undefined, unavailableReasonKey: view.reasonKey },
+        handover: { kind: "NOT_COVERED" },
+        papers: { kind: "NOT_COVERED" },
+        closing: { asked: false, readiness: undefined, failed: false },
+        deposits: { waiting: false, mayDecide: false },
+        documentsActionable: false,
+        open: () => undefined,
+        route: { onPanel: false },
+        costGaps: [],
+        checkAgain: () => undefined,
+        money,
+        now: Date.UTC(2026, 11, 8),
+        locale,
+        t,
+      } as unknown as NowPanelInput);
       const nextStep = renderToStaticMarkup(
         <>
           <DealForwardSetOffPanel {...props(locale, { pending: { request: view.request, purchaseMinor: G } })} />
-          <StageFocusRow
-            state="BLOCKED"
-            label={t("StageDisbursement")}
-            position={4}
-            total={6}
-            mirrorNote={false}
-            blocker={t("BlockerAwaitingForwardToFinanceCompany")}
-            action={{ actionKey: "RecordForwardToFinanceCompany", onStart: () => undefined, unavailableReasonKey: view.reasonKey }}
-            outstandingDocuments={[]}
-            t={t}
-          />
+          <DealNowPanel panel={panel} t={t} />
         </>,
       );
       expect(nextStep.indexOf("deal-set-off-pending"), view.id).toBeLessThan(nextStep.indexOf("deal-next-step"));

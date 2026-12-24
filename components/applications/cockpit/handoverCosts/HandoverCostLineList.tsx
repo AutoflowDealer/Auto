@@ -1,15 +1,13 @@
 import type { ReactNode } from "react";
-import { Pencil, Trash2, CheckCheck } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Amount, rowLine, rowList } from "../SectionRows";
 import type { HandoverCostLine, HandoverCostsDenomination } from "./types";
-import { FEE_TYPE_LABEL, STATUS_LABEL } from "./constants";
+import { STATUS_LABEL } from "./constants";
+import { CostLineActions, costName, CostRow } from "./CostRow";
 import { ActualForm } from "./ActualForm";
 import { VoidForm } from "./VoidForm";
 import { FeeVariance, LineFigures } from "./FeeFigures";
 import { ReconcileForm } from "./ReconcileForm";
 import type { HandoverCostsPanelProps } from "./panelProps";
-import { ReconciledHandoff } from "./CostListParts";
 
 export function HandoverCostLineList({
   live,
@@ -65,17 +63,12 @@ export function HandoverCostLineList({
   onRecordActual: HandoverCostsPanelProps["onRecordActual"];
   onVoid: HandoverCostsPanelProps["onVoid"];
 }>) {
-  // A line in another currency than the deal's (a legacy record) blocks closing
-  // but its figures are not the deal's: it can be neither recorded nor
-  // reconciled here, only removed (`voidDealFee` judges no currency).
-  const inDealCurrency = (line: HandoverCostLine) =>
-    line.currency === denomination.code;
   return (
-    <ul className="space-y-2">
+    <ul className={rowList}>
       {live.map((line) => (
         <li
           key={line._id}
-          className="rounded-md border p-3 text-sm"
+          className={rowLine}
           data-testid={`deal-handover-cost-${line._id}`}
         >
           {reconcilingId === line._id &&
@@ -132,172 +125,71 @@ export function HandoverCostLineList({
               }}
             />
           ) : (
-            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
-              <div className="min-w-0 space-y-1">
-                <p className="font-medium">
-                  {t(FEE_TYPE_LABEL[line.feeType] ?? line.feeType)}
-                  {line.description && (
-                    <span className="text-muted-foreground">
-                      {" · "}
-                      <bdi>{line.description}</bdi>
-                    </span>
-                  )}
-                </p>
-                {/* A div, not a p — see the configured-fee row in ConfiguredFeeChecklist.tsx. */}
-                <div className="text-xs text-muted-foreground">
-                  <Badge variant="outline" className="me-1.5">
-                    {t(STATUS_LABEL[line.status] ?? line.status)}
-                  </Badge>
-                  {line.receiptReference && (
-                    <>
-                      {t("ReceiptReferenceLabel")}
-                      {": "}
-                      <bdi dir="ltr">{line.receiptReference}</bdi>
-                    </>
-                  )}
-                </div>
-                <FeeVariance
-                  expectedMinor={line.estimatedAmountMinor ?? null}
-                  actual={
-                    line.actualAmountMinor === undefined
-                      ? undefined
-                      : {
-                          minor: line.actualAmountMinor,
-                          currency: line.currency,
-                        }
-                  }
-                  currency={denomination.code}
-                  money={money}
+            <>
+              <CostRow
+                name={costName(line, t)}
+                detail={
+                  <>
+                    {t(STATUS_LABEL[line.status] ?? "CostNotRecorded")}
+                    {line.receiptReference && (
+                      <>
+                        {" · "}
+                        {t("ReceiptReferenceLabel")}
+                        {": "}
+                        <bdi dir="ltr">{line.receiptReference}</bdi>
+                      </>
+                    )}
+                  </>
+                }
+                expectedLabel={t("CostEstimated")}
+                expected={
+                  line.estimatedAmountMinor === undefined ? null : (
+                    <Amount>{money(line.estimatedAmountMinor, line.currency)}</Amount>
+                  )
+                }
+                actual={
+                  line.actualAmountMinor === undefined
+                    ? null
+                    : money(line.actualAmountMinor, line.currency)
+                }
+                t={t}
+              />
+              <FeeVariance
+                expectedMinor={line.estimatedAmountMinor ?? null}
+                actual={
+                  line.actualAmountMinor === undefined
+                    ? undefined
+                    : {
+                        minor: line.actualAmountMinor,
+                        currency: line.currency,
+                      }
+                }
+                currency={denomination.code}
+                money={money}
+                t={t}
+                testId={`deal-handover-cost-${line._id}-variance`}
+              />
+              {line._id !== sectionFeeId && (
+                <CostLineActions
+                  line={line}
+                  hasActual={line.actualAmountMinor !== undefined}
+                  inDealCurrency={line.currency === denomination.code}
+                  canManage={canManage}
+                  canReconcile={canReconcile}
+                  mayReconcile={mayReconcile}
+                  reconcileOffered={onReconcile !== undefined}
+                  mayUndo={mayUndo(line.status)}
+                  busy={submittingAny || paymentPending}
                   t={t}
-                  testId={`deal-handover-cost-${line._id}-variance`}
+                  onOpen={(form) => {
+                    if (!closeAddForm()) return;
+                    setEditingId(form === "EDIT" ? line._id : null);
+                    setVoidingId(form === "REMOVE" ? line._id : null);
+                    setReconcilingId(form === "RECONCILE" ? line._id : null);
+                  }}
                 />
-              </div>
-              <div className="flex items-start gap-3 md:flex-row-reverse md:items-center">
-                <dl className="grid grid-cols-[auto_auto] gap-x-3 text-end text-xs md:w-56 md:grid-cols-2">
-                  <dt className="text-muted-foreground md:sr-only">
-                    {t("CostEstimated")}
-                  </dt>
-                  <dd className="tabular-nums">
-                    {line.estimatedAmountMinor === undefined ? (
-                      <span className="text-muted-foreground">
-                        {t("FactUnavailable")}
-                      </span>
-                    ) : (
-                      <bdi dir="ltr">
-                        {money(line.estimatedAmountMinor, line.currency)}
-                      </bdi>
-                    )}
-                  </dd>
-                  <dt className="text-muted-foreground md:sr-only">
-                    {t("CostActual")}
-                  </dt>
-                  <dd className="font-semibold tabular-nums text-money-out">
-                    {line.actualAmountMinor === undefined ? (
-                      <span className="font-normal text-muted-foreground">
-                        {t("FactUnavailable")}
-                      </span>
-                    ) : (
-                      <bdi dir="ltr">
-                        {money(line.actualAmountMinor, line.currency)}
-                      </bdi>
-                    )}
-                  </dd>
-                </dl>
-                {canManage &&
-                  line._id !== sectionFeeId &&
-                  !inDealCurrency(line) && (
-                    <span
-                      className="text-xs text-amber-700 dark:text-amber-400"
-                      data-testid={`deal-handover-cost-${line._id}-currency`}
-                    >
-                      {t("HandoverCostCurrencyDiffers")}
-                    </span>
-                  )}
-                {(canManage || (mayReconcile && inDealCurrency(line))) &&
-                  line._id !== sectionFeeId && (
-                    <div className="flex gap-1">
-                      {canManage &&
-                        inDealCurrency(line) &&
-                        line.actualAmountMinor !== undefined &&
-                        line.status !== "RECONCILED" &&
-                        onReconcile &&
-                        !canReconcile && (
-                          <span
-                            className="text-xs text-muted-foreground"
-                            data-testid={`deal-handover-reconcile-${line._id}-waiting`}
-                          >
-                            {t("ReconcileNeedsAccountant")}
-                          </span>
-                        )}
-                      {mayReconcile &&
-                        inDealCurrency(line) &&
-                        line.actualAmountMinor !== undefined &&
-                        line.status !== "RECONCILED" &&
-                        onReconcile && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
-                            aria-label={t("ReconcileDealFee")}
-                            disabled={submittingAny || paymentPending}
-                            onClick={() => {
-                              if (!closeAddForm()) return;
-                              setEditingId(null);
-                              setVoidingId(null);
-                              setReconcilingId(line._id);
-                            }}
-                          >
-                            <CheckCheck className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      {canManage && !mayUndo(line.status) && (
-                        <ReconciledHandoff feeId={line._id} t={t} />
-                      )}
-                      {canManage && (
-                        <>
-                          {inDealCurrency(line) && mayUndo(line.status) && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7"
-                              aria-label={t("RecordActualCost")}
-                              disabled={submittingAny || paymentPending}
-                              onClick={() => {
-                                if (!closeAddForm()) return;
-                                setVoidingId(null);
-                                setReconcilingId(null);
-                                setEditingId(line._id);
-                              }}
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          {mayUndo(line.status) && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-destructive hover:text-destructive"
-                              aria-label={t("RemoveHandoverCost")}
-                              disabled={submittingAny || paymentPending}
-                              onClick={() => {
-                                if (!closeAddForm()) return;
-                                setEditingId(null);
-                                setReconcilingId(null);
-                                setVoidingId(line._id);
-                              }}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-              </div>
-            </div>
+              )}
+            </>
           )}
           {renderPaymentRow(line)}
         </li>

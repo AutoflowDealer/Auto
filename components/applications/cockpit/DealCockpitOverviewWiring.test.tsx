@@ -6,8 +6,9 @@
  * is rendered with the Convex hooks mocked per function, and the assertions
  * are on the arguments, including whether a query is mounted at all.
  */
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { salesEn } from "@/lib/i18n/domains/sales";
 import { pickMethod } from "@/test-utils/paymentMethodSelect";
@@ -53,10 +54,13 @@ vi.mock("@/hooks/use-permissions", () => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-    // The cockpit reads closing readiness through the non-throwing useQueries (SCRUM-414 R2).
-    useQueries: (queries: Record<string, { query: never }>) =>
+    // Side reads go through the non-throwing useQueries; a skipped read is absent from the request.
+    useQueries: (queries: Record<string, { query: never; args: unknown }>) =>
       Object.fromEntries(
-        Object.entries(queries).map(([key, { query }]) => [key, stubs.queryResults.get(getFunctionName(query))])
+        Object.entries(queries).map(([key, { query, args }]) => {
+          stubs.queryArgs.set(getFunctionName(query), args);
+          return [key, stubs.queryResults.get(getFunctionName(query))];
+        })
       ),
     useQuery: (reference: never, args: unknown) => {
       const name = getFunctionName(reference);
@@ -176,6 +180,11 @@ function openCustody() {
   };
 }
 
+// The costs and custody records sit behind cost access on the new page.
+beforeEach(() => {
+  permissions.add(PERMISSIONS.VIEW_COST_PRICE);
+});
+
 afterEach(() => {
   cleanup();
   queryResults.clear();
@@ -195,7 +204,7 @@ describe("the overview read model", () => {
   test("is mounted for the deal once the cockpit has answered, and skipped before", () => {
     permissions.add(PERMISSIONS.VIEW_SALES);
     render(<DealCockpit orgId={ORG} applicationId={APP} />);
-    expect(queryArgs.get(OVERVIEW_QUERY)).toBe("skip");
+    expect(queryArgs.get(OVERVIEW_QUERY)).toBeUndefined();
     cleanup();
     renderCockpit();
     expect(queryArgs.get(OVERVIEW_QUERY)).toEqual({ orgId: ORG, applicationId: APP });
@@ -211,7 +220,7 @@ describe("the custody section", () => {
     // The general member list (addresses, roles) is never this screen's read;
     // the permission-shaped candidate list is skipped without the permission.
     expect(queryArgs.has(MEMBERS_QUERY)).toBe(false);
-    expect(queryArgs.get(CANDIDATES_QUERY)).toBe("skip");
+    expect(queryArgs.get(CANDIDATES_QUERY)).toBeUndefined();
     const panel = screen.getByTestId("deal-custody");
     expect(within(panel).getByTestId("custody-record-cust1")).toBeTruthy();
     expect(within(panel).getByTestId("custody-posted-note").textContent).toBe(salesEn.CustodyNoPermission);
@@ -246,12 +255,14 @@ describe("the custody section", () => {
   test("the candidate read is mounted on exactly the predicate that offers the custody commands, and the issue door waits for it (item 5)", () => {
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
-    const costs = { ...dealCosts([]), custodyAccounting: { ready: true }, custodyPostsNow: true, plannedCustody: null, recommendedCustody: null, economicsFrozen: { frozen: false } };
+    // The custody section is drawn only where a record exists; with no open one the issue door still shows.
+    const closed = { ...openCustody(), _id: "cust0", status: "RECONCILED" };
+    const costs = { ...dealCosts([closed]), custodyAccounting: { ready: true }, custodyPostsNow: true, plannedCustody: null, recommendedCustody: null, economicsFrozen: { frozen: false } };
     queryResults.set(COSTS_QUERY, costs);
     // Before the cockpit has answered: no commands are offered and the read is skipped — together.
     queryResults.set(APP_QUERY, { _id: APP, status: "APPROVED", salespersonId: "user_sales", economicsCurrency: "JOD", quote: null });
     render(<DealCockpit orgId={ORG} applicationId={APP} />);
-    expect(queryArgs.get(CANDIDATES_QUERY)).toBe("skip");
+    expect(queryArgs.get(CANDIDATES_QUERY)).toBeUndefined();
     expect(screen.queryByTestId("deal-custody")).toBeNull();
     cleanup();
     // The cockpit has answered, the read is in flight: the commands are

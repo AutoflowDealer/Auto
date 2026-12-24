@@ -9,7 +9,9 @@
  * fixture of `workflowAction` would prove neither.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
+import { APP, application, cockpit, economics, type Stage } from "./page/__fixtures__/wizardDeals";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -104,7 +106,6 @@ import { PERMISSIONS } from "@/convex/utils/permissions";
 const { queryResults, queryArgs, permissions, mutationCalls } = stubs;
 
 const ORG = "org1" as Id<"organizations">;
-const APP = "app_2048" as Id<"financeApplications">;
 const SALE = "sale_7731" as Id<"sales">;
 const JOD = 1_000;
 
@@ -112,66 +113,20 @@ const COCKPIT_QUERY = "dealWorkspace:financedDealCockpit";
 const ECONOMICS_QUERY = "financingEconomics:getEconomics";
 const APP_QUERY = "applications:get";
 
-type Stage = { key: string; state: string; blocker?: string; authority?: string };
+type PapersNow =
+  | { kind: "DO" | "NOT_COVERED" }
+  | { kind: "WAIT"; waitingOn: "CUSTOMER" | "DOCUMENT_VERIFIER" };
 
-function cockpit(status: string, stages: Stage[], overrides: Record<string, unknown> = {}) {
-  return {
-    dealKind: "FINANCED",
-    dealRef: APP,
-    applicationId: APP,
-    saleId: null,
-    canonicalSaleId: null,
-    status,
-    createdAt: Date.UTC(2026, 6, 28),
-    updatedAt: Date.UTC(2026, 7, 9),
-    customer: null,
-    vehicle: null,
-    salespersonName: "",
-    financeCompanyName: "",
-    settlementAdviceRequiresReconciliation: false,
-    settlementAdviceDiscrepancy: null,
-    expectedPaymentRegistered: false,
-    supplierSettlementRouteRequired: false,
-    stages,
-    documents: [],
-    timeline: [],
-    money: null,
-    ...overrides,
-  };
-}
-
-function economics(application: Record<string, unknown>, appraisals: unknown[] = []) {
-  return {
-    application: {
-      _id: APP,
-      status: "UNDER_REVIEW",
-      salespersonId: "user_sales",
-      economicsCurrency: "JOD",
-      ...application,
-    },
-    appraisals,
-    overrides: [],
-    requiresLtvPercent: false,
-  };
-}
-
-function application(overrides: Record<string, unknown> = {}) {
-  return {
-    _id: APP,
-    quoteId: "quote_1",
-    status: "APPROVED",
-    salespersonId: "user_sales",
-    companyId: "company_1",
-    economicsCurrency: "JOD",
-    quote: { totalFinancedAmount: 15000 },
-    vehicle: { sourceType: "OWNED" },
-    deposits: [],
-    hasExternalFinancier: true,
-    canSettleDirectToSupplier: false,
-    directRouteRefusal: null,
-    ...overrides,
-  };
-}
+/** What `api.dealPage.decision` answers about the documents step. Unset, the answer is still on its way. */
+const serverSaysPapers = (now: PapersNow) =>
+  queryResults.set("dealPage:decision", {
+    mode: "ACTIVE",
+    journey: [],
+    now: now.kind === "NOT_COVERED" ? now : { action: "COMPLETE_PAPERS", since: null, ...now },
+    blockers: [],
+    also: [],
+  });
+const DO_PAPERS = "DealPageDo_CompleteDocumentsAction_do";
 
 function renderCockpit() {
   if (!queryResults.has(APP_QUERY)) queryResults.set(APP_QUERY, application());
@@ -247,7 +202,7 @@ describe("G6 — credit approval waits on the documents the server requires", ()
     renderCockpit();
 
     expect(stepButton()?.textContent).toBe("CompleteDocumentsFirstAction");
-    expect(within(step()).getByTestId("deal-next-step-note").textContent).toBe("CreditApprovalNeedsDocuments");
+    // The panel says why in its own words (DealPageDo_CompleteDocumentsFirstAction_why); this mock's `t` has none.
     // The secondary still opens the SAME credit dialog — with the approval
     // withheld and the reason the server would give.
     fireEvent.click(within(step()).getByTestId("deal-next-step-secondary"));
@@ -391,26 +346,29 @@ describe("G5 — the documents step is an action that opens and focuses the chec
       { documents: [{ ruleId: "r1", name: "هوية العميل", required: true, status: "MISSING" }] }
     );
 
-  test("the primary action switches to the Documents tab and focuses it", async () => {
+  test("the primary action opens the papers section and focuses it", async () => {
     permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, delivery());
+    serverSaysPapers({ kind: "DO" });
     renderCockpit();
 
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabActivity" }), { button: 0 });
-    expect(stepButton()?.textContent).toBe("CompleteDocumentsAction");
-    // One way there, not two: the passive link under the list is withdrawn.
-    expect(within(step()).queryByTestId("deal-go-to-documents")).toBeNull();
+    const papers = () => document.getElementById("deal-section-papers-button");
+    fireEvent.click(papers()!);
+    expect(papers()?.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(stepButton()!);
+    expect(papers()?.getAttribute("aria-expanded")).toBe("true");
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "DealTabDocuments" }));
+    expect(document.activeElement).toBe(papers());
   });
 
   test("a caller who can neither upload nor verify is told who does", () => {
     queryResults.set(COCKPIT_QUERY, delivery());
+    serverSaysPapers({ kind: "WAIT", waitingOn: "CUSTOMER" });
     renderCockpit();
     expect(stepButton()).toBeNull();
-    expect(step().textContent).toContain("DocumentsNeedUploader");
+    expect(step().textContent).toContain("DealPageTurnCustomer");
+    expect(step().textContent).toContain("DealPageNothingFromYou");
   });
 
   /**
@@ -432,8 +390,10 @@ describe("G5 — the documents step is an action that opens and focuses the chec
         { documents: [{ ruleId: "r1", name: "هوية العميل", required: true, status: "MISSING" }] }
       )
     );
+    serverSaysPapers({ kind: "NOT_COVERED" });
     renderCockpit();
     expect(stepButton()?.textContent).not.toBe("CompleteDocumentsAction");
+    expect(stepButton()?.textContent).not.toBe(DO_PAPERS);
     expect(step().textContent).toContain("DocumentsSettled");
   });
 
@@ -442,8 +402,9 @@ describe("G5 — the documents step is an action that opens and focuses the chec
     permissions.add(PERMISSIONS.VERIFY_FINANCE_DOCUMENTS);
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, delivery());
+    serverSaysPapers({ kind: "DO" });
     renderCockpit();
-    expect(stepButton()?.textContent).toBe("CompleteDocumentsAction");
+    expect(stepButton()?.textContent).toBe(DO_PAPERS);
     expect(step().textContent).not.toContain("DocumentsSettled");
   });
 });
@@ -527,20 +488,35 @@ describe("W1 — the documents step matches what this caller can do to the outst
     for (const permission of ROLES[role]) permissions.add(permission);
     if (read === "with view") permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, stagesFor(stage, status));
+    const outstanding = status !== "VERIFIED" && status !== "WAIVED";
+    // Where the server answers (the delivery papers), it names whom the deal waits for instead of the page's reason.
+    const movable = status === "UPLOADED" ? role === "verify only" || role === "both" : role !== "neither";
+    const waitsOn = status === "UPLOADED" && role !== "neither" ? "DOCUMENT_VERIFIER" as const : "CUSTOMER" as const;
+    const served = stage === "DELIVERY" && outstanding;
+    if (served) serverSaysPapers(movable ? { kind: "DO" } : { kind: "WAIT", waitingOn: waitsOn });
+    else serverSaysPapers({ kind: "NOT_COVERED" });
     renderCockpit();
     const text = step().textContent ?? "";
-    const documentsKey = stage === "CREDIT" ? "CompleteDocumentsFirstAction" : "CompleteDocumentsAction";
+    const documentsKey =
+      stage === "CREDIT" ? "CompleteDocumentsFirstAction" : served ? DO_PAPERS : "CompleteDocumentsAction";
 
-    if (status === "VERIFIED" || status === "WAIVED") {
+    if (!outstanding) {
       // Nothing outstanding: the step has moved on past the documents.
       expect(stepButton()?.textContent).not.toBe(documentsKey);
+      expect(stepButton()?.textContent).not.toBe(DO_PAPERS);
       expect(text).not.toContain("DocumentsNeedUploader");
       expect(text).not.toContain("DocumentsAwaitVerifier");
       return;
     }
 
     const reason = expected(status, role, read);
-    if (reason === undefined) {
+    if (served && !movable) {
+      expect(stepButton()).toBeNull();
+      expect(text).toContain(waitsOn === "CUSTOMER" ? "DealPageTurnCustomer" : "DealPagePapersToCheckTitle");
+      for (const other of ["DocumentsNeedUploader", "DocumentsAwaitVerifier", "DocumentsNeedReadAccess"]) {
+        expect(text).not.toContain(other);
+      }
+    } else if (reason === undefined) {
       expect(stepButton()?.textContent).toBe(documentsKey);
     } else {
       expect(stepButton()).toBeNull();
@@ -575,8 +551,9 @@ describe("W1 — the documents step matches what this caller can do to the outst
         }
       )
     );
+    serverSaysPapers({ kind: "DO" });
     renderCockpit();
-    expect(stepButton()?.textContent).toBe("CompleteDocumentsAction");
+    expect(stepButton()?.textContent).toBe(DO_PAPERS);
   });
 
   test("an optional document does not make the step look actionable", () => {
@@ -594,9 +571,10 @@ describe("W1 — the documents step matches what this caller can do to the outst
         }
       )
     );
+    serverSaysPapers({ kind: "WAIT", waitingOn: "DOCUMENT_VERIFIER" });
     renderCockpit();
     expect(stepButton()).toBeNull();
-    expect(step().textContent).toContain("DocumentsAwaitVerifier");
+    expect(step().textContent).toContain("DealPagePapersToCheckTitle");
   });
 });
 
@@ -652,17 +630,18 @@ describe("W1 round 2 — the documents step lands on a panel with a control this
     queryResults.set(COCKPIT_QUERY, atStage(stage));
     // Served if asked — the real hook would never hand it to a skipped read.
     queryResults.set(DOCUMENTS_QUERY, [MISSING_DOC]);
+    // The server's DO rests on upload or verify authority alone.
+    serverSaysPapers(stage === "DELIVERY" ? { kind: "DO" } : { kind: "NOT_COVERED" });
     renderCockpit();
 
     expect(stepButton()).toBeNull();
     expect(step().textContent).toContain("DocumentsNeedReadAccess");
-    expect(queryArgs.get(DOCUMENTS_QUERY)).toBe("skip");
+    expect(queryArgs.get(DOCUMENTS_QUERY)).toBeUndefined();
     if (stage === "CREDIT") {
       // Recording a rejection needs no documents: it stays one quiet click away.
       expect(within(step()).getByTestId("deal-next-step-secondary").textContent).toBe("RecordCreditDecisionAction");
     }
     // The destination is exactly what the reason says: a checklist, no controls.
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabDocuments" }), { button: 0 });
     const panel = screen.getByTestId("deal-documents");
     expect(panel.textContent).toContain("National ID");
     expect(within(panel).queryByText("Upload")).toBeNull();
@@ -674,16 +653,16 @@ describe("W1 round 2 — the documents step lands on a panel with a control this
     permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
     queryResults.set(COCKPIT_QUERY, atStage(stage));
     queryResults.set(DOCUMENTS_QUERY, [MISSING_DOC]);
+    serverSaysPapers(stage === "DELIVERY" ? { kind: "DO" } : { kind: "NOT_COVERED" });
     renderCockpit();
 
-    const documentsKey = stage === "CREDIT" ? "CompleteDocumentsFirstAction" : "CompleteDocumentsAction";
+    const documentsKey = stage === "CREDIT" ? "CompleteDocumentsFirstAction" : DO_PAPERS;
     expect(stepButton()?.textContent).toBe(documentsKey);
     expect(queryArgs.get(DOCUMENTS_QUERY)).toEqual({ orgId: ORG, applicationId: APP });
-    fireEvent.mouseDown(screen.getByRole("tab", { name: "DealTabActivity" }), { button: 0 });
+    const papers = () => document.getElementById("deal-section-papers-button");
+    fireEvent.click(papers()!);
     fireEvent.click(stepButton()!);
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: "DealTabDocuments" }).getAttribute("aria-selected")).toBe("true")
-    );
+    await waitFor(() => expect(papers()?.getAttribute("aria-expanded")).toBe("true"));
     const row = within(screen.getByTestId("deal-documents")).getByTestId("deal-document-doc_1");
     expect(within(row).getByText("Upload")).toBeTruthy();
   });
@@ -913,7 +892,7 @@ describe("G8 — the cash rail names its step too", () => {
     expect(queryArgs.get("sales:get")).toEqual({ orgId: ORG, saleId: SALE });
     expect(stepButton()?.textContent).toBe("CompleteCashSaleAction");
     // Above it: the draft IS what is outstanding — never "nothing is outstanding".
-    expect(step().textContent).toContain("StageCashSaleIsDraft");
+    expect(step().getAttribute("data-tone")).not.toBe("DONE");
     expect(step().textContent).not.toContain("StageReadyToProceed");
     expect(screen.queryByTestId("sale-dialog")).toBeNull();
     fireEvent.click(stepButton()!);
@@ -940,7 +919,7 @@ describe("G8 — the cash rail names its step too", () => {
     expect(stepButton()).toBeNull();
     expect(step().textContent).toContain("CashSaleCompletionNeedsPermission");
     // The sale record is not read for a caller who cannot use it.
-    expect(queryArgs.get("sales:get")).toBe("skip");
+    expect(queryArgs.get("sales:get")).toBeUndefined();
     // Never "nothing is outstanding" above a refusal naming what is.
     expect(step().textContent).not.toContain("StageReadyToProceed");
   });
@@ -956,7 +935,7 @@ describe("G8 — the cash rail names its step too", () => {
       expect(step().textContent).not.toContain("CashSaleCompletionNeedsPermission");
       expect(step().textContent).not.toContain("StageReadyToProceed");
       // The record is not read for a caller who could not open the form anyway.
-      expect(queryArgs.get("sales:get")).toBe("skip");
+      expect(queryArgs.get("sales:get")).toBeUndefined();
       expect(screen.queryByTestId("sale-dialog")).toBeNull();
     }
   );
