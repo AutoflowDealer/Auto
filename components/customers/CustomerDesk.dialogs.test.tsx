@@ -1,10 +1,10 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ALL, asked, customer, id, ORG, resetServer, server, written } from "@/test-utils/customersServer";
-import { choose, openCustomers, press, settle, type } from "@/test-utils/openCustomers";
+import { ALL, asked, customer, id, ORG, resetServer, server, written } from "./__fixtures__/customersServer";
+import { choose, openCustomers, press, settle, type } from "./__fixtures__/openCustomers";
 
-vi.mock("convex/react", async () => (await import("@/test-utils/customersServer")).convexReact);
-vi.mock("next/navigation", async () => (await import("@/test-utils/customersServer")).nextNavigation);
+vi.mock("convex/react", async () => (await import("./__fixtures__/customersServer")).convexReact);
+vi.mock("next/navigation", async () => (await import("./__fixtures__/customersServer")).nextNavigation);
 const said = vi.hoisted(() => ({ good: [] as unknown[], bad: [] as unknown[] }));
 vi.mock("@/components/ui/sonner", () => ({
   toast: { success: (words: unknown) => said.good.push(words), error: (words: unknown) => said.bad.push(words) },

@@ -4,11 +4,11 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
   ALL, asked, customer, factsOf, id, noDeal, openDeal, ORG, owes, resetServer, server, totalsOf,
-} from "@/test-utils/customersServer";
-import { button, openCustomers, press, rowNames, rowOf, type } from "@/test-utils/openCustomers";
+} from "./__fixtures__/customersServer";
+import { button, openCustomers, press, rowNames, rowOf, type } from "./__fixtures__/openCustomers";
 
-vi.mock("convex/react", async () => (await import("@/test-utils/customersServer")).convexReact);
-vi.mock("next/navigation", async () => (await import("@/test-utils/customersServer")).nextNavigation);
+vi.mock("convex/react", async () => (await import("./__fixtures__/customersServer")).convexReact);
+vi.mock("next/navigation", async () => (await import("./__fixtures__/customersServer")).nextNavigation);
 
 const TOTALS = "customerFacts:totals";
 const FACTS = "customerFacts:forList";
@@ -465,7 +465,10 @@ describe("the day that late is about", () => {
   });
 
   test("for someone who may not read the settings, is this device's, asked about every quarter of an hour", () => {
+    // The clock of the tests brings its own Intl, whose prototype no formatter uses. The device's is replaced instead.
+    vi.useRealTimers();
     vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: "Asia/Amman" } as Intl.ResolvedDateTimeFormatOptions);
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 24, 20, 20) });
     usual();
     openCustomers();
     silent();
