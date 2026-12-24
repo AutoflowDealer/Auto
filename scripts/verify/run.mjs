@@ -14,6 +14,14 @@ import { LOCAL_BACKEND, recordFrom } from "./results.mjs";
 
 /** A plan field that becomes part of a file name. */
 const SIMPLE_NAME = /^[A-Za-z0-9_-]+$/;
+/**
+ * Ends inside the workflow step's 15 minutes. A step that is killed writes no verdict, and every finished
+ * cell is lost with it. Measured on 2026-12-24: 312 cells take about 9 minutes when all pass, and each
+ * failed cell adds up to 15 seconds.
+ */
+export const BUDGET_MS = 14 * 60_000;
+/** For a Playwright that does not stop by itself at the budget. */
+export const KILL_AFTER_MS = 20_000;
 const NAMED_FIELDS = ["feature", "role", "language", "viewport", "expect"];
 
 export function mapDigestOf(mapText) {
@@ -46,6 +54,9 @@ function refusal(cells, env) {
   return cells.every(simple) ? null : "the plan names a cell with more than a simple name";
 }
 
+const lateReason = (budgetMs) =>
+  `the run reached its time budget of ${budgetMs / 60_000} minutes, so it did not drive every cell`;
+
 /** The approver seat as the role audit's backend check attests it for this role, or null. */
 function seatFrom(text, role) {
   try {
@@ -62,13 +73,13 @@ function seatFrom(text, role) {
 const childEnv = (env) => Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("PLAYWRIGHT_JSON_OUTPUT_")));
 
 /** The Playwright report and exit status of one role, or null when the role could not be driven. */
-function driveRole(role, { root, out, env, exec }) {
+function driveRole(role, { root, out, env, exec, left }) {
   // What these programs print can come from candidate code (a page, a backend's console, `::` commands):
   // all of it goes to private/, never to the public job log.
   const log = openSync(path.join(out, "private", `${role}.log`), "w");
   try {
     const node = (args, extra = {}, stdio = ["ignore", log, log]) =>
-      exec(process.execPath, args, { cwd: root, env: { ...childEnv(env), ...extra }, stdio, encoding: "utf8" });
+      exec(process.execPath, args, { cwd: root, env: { ...childEnv(env), ...extra }, stdio, encoding: "utf8", timeout: Math.max(left(), 0) + KILL_AFTER_MS });
     const bootstrap = path.join(root, "scripts/e2ePreviewBootstrap.mjs");
     if (node([bootstrap, "--set-role", "approver", role]).status !== 0) return null;
     const attested = node([bootstrap, "--assert-hunt", "OWNER", role], {}, ["ignore", "pipe", log]);
@@ -77,7 +88,7 @@ function driveRole(role, { root, out, env, exec }) {
     if (!seat) return null;
     const report = path.join(out, "private", `${role}.json`);
     const driven = node(
-      [path.join(root, "node_modules/@playwright/test/cli.js"), "test", "-c", "playwright.verify.config.ts", "--fail-on-flaky-tests"],
+      [path.join(root, "node_modules/@playwright/test/cli.js"), "test", "-c", "playwright.verify.config.ts", "--fail-on-flaky-tests", `--global-timeout=${Math.max(left(), 1)}`],
       {
         VERIFY_PLAN: path.join(out, "plan.json"),
         VERIFY_ROLE: role,
@@ -100,10 +111,13 @@ function driveRole(role, { root, out, env, exec }) {
 
 /**
  * @param {{ plan: any, out: string, root: string, env: Record<string, string | undefined>,
- *   exec?: (command: string, args: string[], options: any) => { status: number | null, stdout?: any } }} input
+ *   exec?: (command: string, args: string[], options: any) => { status: number | null, stdout?: any },
+ *   budgetMs?: number, now?: () => number }} input
  * @returns the verdict, also written to `<out>/verdict.json`
  */
-export function runVerify({ plan, out, root, env, exec = spawnSync }) {
+export function runVerify({ plan, out, root, env, exec = spawnSync, budgetMs = BUDGET_MS, now = Date.now }) {
+  const end = now() + budgetMs;
+  const left = () => end - now();
   // Nothing from an earlier run may be read back, or published with this one.
   if (existsSync(out) && readdirSync(out).length) throw new Error("the output folder is not empty");
   mkdirSync(path.join(out, "private"), { recursive: true });
@@ -111,7 +125,8 @@ export function runVerify({ plan, out, root, env, exec = spawnSync }) {
   const cells = Array.isArray(plan?.cells) ? plan.cells : [];
   const refused = refusal(cells, env);
   const roles = refused ? [] : [...new Set(cells.map((cell) => cell.role))];
-  const reports = roles.map((role) => driveRole(role, { root, out, env, exec })).filter(Boolean);
+  const reports = roles.map((role) => (left() > 0 ? driveRole(role, { root, out, env, exec, left }) : null)).filter(Boolean);
+  const late = roles.length > 0 && left() <= 0;
   const record = recordFrom({
     cells,
     reports,
@@ -122,7 +137,7 @@ export function runVerify({ plan, out, root, env, exec = spawnSync }) {
   const judged = judge(plan, record);
   const verdict = {
     ...judged,
-    reasons: refused ? [refused] : judged.reasons,
+    reasons: refused ? [refused] : [...judged.reasons, ...(late && judged.exitCode ? [lateReason(budgetMs)] : [])],
     ...(refused ? { verdict: "CANNOT_RUN", exitCode: 2 } : {}),
     testedSha: env.VERIFY_TESTED_SHA ?? null,
     controllerSha: env.GITHUB_SHA ?? null,
