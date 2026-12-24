@@ -266,7 +266,7 @@ describe("the car cost the request asked for", () => {
     ["a purchase price was asked, the car is consignment by now", { purchasePrice: 9_000 }, { sourceType: "SOURCED", sourceCost: 8_000 }, 9_000],
     ["a new car without a type is owned", { sourceCost: 8_000, purchasePrice: 9_000 }, {}, 9_000, "CREATE"],
     ["no cost was asked", { notes: "n" }, {}, undefined],
-  ] as const)("%s", async (_name, payload, stored, expected, type = "UPDATE") => {
+  ] as const)("%s", async (_name, payload, stored, expected, type: string = "UPDATE") => {
     const w = await seed();
     const id = await decide(w, "VEHICLE_EDIT");
     await patch(w, id, { payload, type });
