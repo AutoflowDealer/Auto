@@ -82,13 +82,18 @@ const priceInput = () => screen.getByLabelText(en.VehiclePriceJOD) as HTMLInputE
 /** Opens the empty row's picker and submits a sourced car priced 10,000. */
 function sourceOnEmptyRow() {
   fireEvent.click(screen.getByRole("button", { name: en.SelectAvailableVehicle }));
+  fillSourceForm("10000");
+}
+
+/** Fills and submits the source form of the open picker. */
+function fillSourceForm(sellingPrice: string) {
   fireEvent.click(screen.getByRole("button", { name: en.SourceVehicleForCustomer }));
   for (const [placeholder, value] of [["Toyota", "Kia"], ["Camry", "Rio"], ["White", "Red"]]) {
     fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
   }
   const [cost, price] = screen.getAllByPlaceholderText("0.000");
   fireEvent.change(cost, { target: { value: "8000" } });
-  fireEvent.change(price, { target: { value: "10000" } });
+  fireEvent.change(price, { target: { value: sellingPrice } });
   fireEvent.click(screen.getByTestId("pick-supplier"));
   fireEvent.click(screen.getByRole("button", { name: en.CreateAndSelectVehicle }));
 }
@@ -114,6 +119,38 @@ describe("SCRUM-1255: a late sourcing reply", () => {
     const sent = await next(onNext);
     expect(sent.vehiclePrice).toBe(sumOfCars(sent));
     expect(shown).toBe(String(sent.vehiclePrice));
+  });
+
+  test.each([[[0, 1]], [[1, 0]]])("two replies before one commit (order %j) both stay on their rows", async (order) => {
+    const resolvers: ((id: string) => void)[] = [];
+    stubs.create = () => new Promise<string>((resolve) => { resolvers.push(resolve); });
+    const { onNext } = renderCash({
+      ...oneCar,
+      vehiclePrice: 40_000,
+      vehicleItems: [
+        { vehicleId: "vehicle_a", unitPrice: 30_000 },
+        { vehicleId: "vehicle_b", unitPrice: 10_000 },
+      ],
+    });
+    for (const [row, price] of [[0, "32000"], [1, "12000"]] as const) {
+      const trigger = document.querySelectorAll(".lucide-chevron-down")[row].closest("button") as HTMLButtonElement;
+      fireEvent.click(trigger);
+      fillSourceForm(price);
+      // Clicking elsewhere closes the form; its request stays in flight.
+      fireEvent.mouseDown(document.body);
+    }
+    expect(resolvers).toHaveLength(2);
+
+    await act(async () => { for (const row of order) resolvers[row](`vehicle_new_${row}`); });
+
+    expect(priceInput().value).toBe("44000");
+    const sent = await next(onNext);
+    expect(sent.vehicleItems).toEqual([
+      { vehicleId: "vehicle_new_0", unitPrice: 32_000 },
+      { vehicleId: "vehicle_new_1", unitPrice: 12_000 },
+    ]);
+    expect(sent.vehiclePrice).toBe(44_000);
+    expect(sent.vehicleId).toBe("vehicle_new_0");
   });
 
   test("rows cannot be added or removed while the request is in flight, and can afterwards", async () => {

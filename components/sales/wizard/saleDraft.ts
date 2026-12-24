@@ -21,6 +21,7 @@ type ManualTerms = Partial<
 
 export type SaleDraftAction =
   | { type: "setLines"; lines: VehicleLineItem[] }
+  | { type: "setLine"; index: number; line: VehicleLineItem }
   | { type: "setPrice"; price: number }
   | { type: "setDesiredProfit"; desiredProfit: number }
   | { type: "setDownPayment"; downPayment: number }
@@ -82,13 +83,16 @@ function withoutCompany(draft: SaleDraft): SaleDraft {
 
 /**
  * A car already on the sale keeps its price: the pickers hand over the list
- * price even when the chosen car is picked again. Nothing changed, nothing cleared.
+ * price even when the chosen car is picked again.
  */
-function withLines(draft: SaleDraft, picked: VehicleLineItem[]): SaleDraft {
-  const lines = picked.map(
-    (line) =>
-      draft.lines.find((held) => held.vehicleId && held.vehicleId === line.vehicleId && held.unitPrice > 0) ?? line
+function heldOr(draft: SaleDraft, line: VehicleLineItem): VehicleLineItem {
+  return (
+    draft.lines.find((held) => held.vehicleId && held.vehicleId === line.vehicleId && held.unitPrice > 0) ?? line
   );
+}
+
+/** Nothing changed, nothing cleared. */
+function withLines(draft: SaleDraft, lines: VehicleLineItem[]): SaleDraft {
   const unchanged = lines.length === draft.lines.length && lines.every((line, index) => line === draft.lines[index]);
   return unchanged ? draft : withoutCompany({ ...draft, lines });
 }
@@ -96,7 +100,14 @@ function withLines(draft: SaleDraft, picked: VehicleLineItem[]): SaleDraft {
 export function saleDraftReducer(draft: SaleDraft, action: SaleDraftAction): SaleDraft {
   switch (action.type) {
     case "setLines":
-      return withLines(draft, action.lines);
+      return withLines(draft, action.lines.map((line) => heldOr(draft, line)));
+    // One row of the current cars, so two changes waiting for one render both stay.
+    // An index that is no longer there changes nothing.
+    case "setLine":
+      return withLines(
+        draft,
+        draft.lines.map((line, index) => (index === action.index ? heldOr(draft, action.line) : line))
+      );
     case "setPrice":
       return withoutCompany({
         ...draft,

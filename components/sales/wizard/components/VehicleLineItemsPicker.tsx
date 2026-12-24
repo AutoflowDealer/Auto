@@ -14,7 +14,10 @@ interface VehicleLineItemsPickerProps {
   availability?: ReadonlyMap<string, PickerAvailability>;
   nonSelectableVehicles?: any[];
   items: VehicleLineItem[];
+  /** Adding or removing a row. */
   onChange: (items: VehicleLineItem[]) => void;
+  /** One row's car. A late reply must not write back the other rows as it last saw them. */
+  onLineChange: (index: number, line: VehicleLineItem) => void;
   onSourceVehicle?: (data: SourceVehicleData) => Promise<string>;
   /** SCRUM-746: opens the first row's "source a vehicle" form pre-filled. */
   initialSourceData?: Partial<SourceVehicleData>;
@@ -33,6 +36,7 @@ export function VehicleLineItemsPicker({
   nonSelectableVehicles,
   items,
   onChange,
+  onLineChange,
   onSourceVehicle,
   initialSourceData,
 }: VehicleLineItemsPickerProps) {
@@ -40,12 +44,6 @@ export function VehicleLineItemsPicker({
   const currency = useMoneyDisplay();
 
   const selectedIds = new Set(items.map((item) => item.vehicleId).filter(Boolean));
-
-  const updateItem = (index: number, vehicleId: string, unitPrice: number) => {
-    const next = [...items];
-    next[index] = { vehicleId, unitPrice };
-    onChange(next);
-  };
 
   const addItem = () => onChange([...items, { vehicleId: "", unitPrice: 0 }]);
   const removeItem = (index: number) => onChange(items.filter((_, i) => i !== index));
@@ -77,7 +75,7 @@ export function VehicleLineItemsPicker({
               availability={availability}
               nonSelectableVehicles={nonSelectableVehicles}
               value={item.vehicleId}
-              onChange={(id, price) => updateItem(index, id, price)}
+              onChange={(vehicleId, unitPrice) => onLineChange(index, { vehicleId, unitPrice })}
               onSourceVehicle={sourceVehicle}
               initialSourceData={index === 0 ? initialSourceData : undefined}
             />

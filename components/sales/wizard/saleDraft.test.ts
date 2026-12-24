@@ -75,3 +75,24 @@ describe("an edit clears the chosen company", () => {
       .toMatchObject({ selectedCompanyId: "company_2", manualProfitRate: 6 });
   });
 });
+
+describe("a change to one row", () => {
+  const two = toDraft({ ...base, vehiclePrice: 31_000, vehicleItems: rows, selectedCompanyId: "company_1" });
+  const setLine = (index: number, vehicleId: string, unitPrice: number): SaleDraftAction =>
+    ({ type: "setLine", index, line: { vehicleId, unitPrice } });
+
+  test("changes are applied one after another, so neither undoes the other", () => {
+    const next = [setLine(0, "c", 32_000), setLine(1, "d", 12_000)].reduce(saleDraftReducer, two);
+    expect(next.lines).toEqual([{ vehicleId: "c", unitPrice: 32_000 }, { vehicleId: "d", unitPrice: 12_000 }]);
+    expect(saleTotal(next)).toBe(44_000);
+    expect(next.selectedCompanyId).toBeUndefined();
+  });
+
+  test("the car already on the row keeps its price and the company stays", () => {
+    expect(saleDraftReducer(two, setLine(1, "b", 15_000))).toBe(two);
+  });
+
+  test.each([2, -1])("a row that does not exist (%i) changes nothing", (index) => {
+    expect(saleDraftReducer(two, setLine(index, "c", 1))).toBe(two);
+  });
+});

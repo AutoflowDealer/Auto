@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import VehiclePicker, { type SourceVehicleData } from "../components/VehiclePicker";
 import { VehicleLineItemsPicker } from "../components/VehicleLineItemsPicker";
 import { usePickerAvailability } from "../hooks/usePickerAvailability";
+import { useLineMirrors } from "../hooks/useLineMirrors";
 import type { VehicleLineItem, WizardLaunchSeed } from "../types";
 import { saleDraftReducer, saleTotal, toDraft, type SaleDraftAction } from "../saleDraft";
 import { FinancePanel } from "../components/FinancePanel";
@@ -100,7 +101,8 @@ export default function Step1QuoteSetup({
   // than let Next fail later with no visible cause (SCRUM-628 F-26).
   const [companyResetByEdit, setCompanyResetByEdit] = useState(false);
   const edit = (action: SaleDraftAction) => {
-    if (selectedCompanyId !== undefined) setCompanyResetByEdit(true);
+    // Judged from the screen's draft; the reducer changes its own current one.
+    if (selectedCompanyId !== undefined && saleDraftReducer(draft, action) !== draft) setCompanyResetByEdit(true);
     dispatch(action);
   };
 
@@ -172,20 +174,10 @@ export default function Step1QuoteSetup({
   const watchedDown = form.watch("downPayment");
   const watchedTerm = form.watch("termMonths");
 
-  // Multiple vehicles / quantities are only supported for CASH quotes — see
-  // Step1QuoteSetup's install-vs-cash split (financed deals keep the
-  // per-vehicle profit-approval and LTV-eligibility engines below single-vehicle
-  // for now). vehicleId/vehiclePrice above stay in sync as the first item /
-  // total so the rest of this form's logic (which is entirely single-vehicle)
-  // doesn't need to change.
-  const handleVehicleItemsChange = (items: VehicleLineItem[]) => {
-    // The draft decides each car's price; the form shows what it decided.
-    const action: SaleDraftAction = { type: "setLines", lines: items };
-    const next = saleDraftReducer(draft, action);
-    form.setValue("vehicleId", next.lines[0]?.vehicleId ?? "");
-    form.setValue("vehiclePrice", saleTotal(next));
-    if (next !== draft) edit(action);
-  };
+  // Several cars are for CASH quotes only: the profit-approval and eligibility
+  // checks below take one car, so the form holds the first car and the total.
+  const handleVehicleItemsChange = (lines: VehicleLineItem[]) => edit({ type: "setLines", lines });
+  useLineMirrors(form, vehicleItems[0]?.vehicleId ?? "", carsTotal);
 
   // Resolve against the merged picker list, not just AVAILABLE stock — a sourced
   // car is in SOURCING status and lives in `sourcingVehicles`. Looking it up in
@@ -438,6 +430,7 @@ export default function Step1QuoteSetup({
                     nonSelectableVehicles={nonSelectableVehicles}
                     items={vehicleItems}
                     onChange={handleVehicleItemsChange}
+                    onLineChange={(index, line) => edit({ type: "setLine", index, line })}
                     onSourceVehicle={async (data) => {
                       if (!activeOrgId) throw new Error("No org selected");
                       return await createSourced(toCreateSourcedArgs(activeOrgId, data, t as (key: string) => string));
