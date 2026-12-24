@@ -34,7 +34,7 @@ function Sources({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   // The same names the team sees when adding a lead.
   const rows = sources?.map(({ _id, label, isActive }) => ({ id: _id, name: leadSource(label, locale), isActive }));
   const shown = rows?.filter((row) => row.isActive).length ?? 0;
-  /** Adding a lead by hand asks for a source: with none to choose, it cannot be saved. */
+  /** On the web, adding a lead by hand asks for a source: with none to choose, it cannot be saved. */
   const withLastShown = (note: string, row: NameRow<Id<"orgLeadSources">>) =>
     row.isActive && shown === 1 ? `${note} ${t("SetSourceLastShown")}` : note;
 

@@ -70,7 +70,7 @@ test("hiding a source asks first, names it, and warns that it is the last one sh
   press(row("Radio"), "Hide");
   expect(server.sent).toEqual([]);
   expect(dialog().getByText("Radio")).toBeTruthy();
-  expect(dialog().getByText(/nobody can add a lead by hand/)).toBeTruthy();
+  expect(dialog().getByText(/the only one shown/)).toBeTruthy();
 
   press(dialog(), "Hide");
   await waitFor(() =>
@@ -140,6 +140,41 @@ test("a colour of their own is kept until another is chosen", async () => {
   await waitFor(() =>
     expect(server.sent).toEqual([["orgPipelineStages:update", { orgId: "org-a", stageId: "NEW", color: "#2c664c" }]]),
   );
+});
+
+test("a stage cannot take a ready name that the page would show as another one", async () => {
+  render(<StagesPage />);
+  press(row("We spoke"), "Rename");
+  fireEvent.change(dialog().getByRole("textbox"), { target: { value: "Interested" } });
+  press(dialog(), "Save the name");
+  expect(await dialog().findByRole("alert")).toBeTruthy();
+  expect(dialog().getByRole<HTMLInputElement>("textbox").value).toBe("Interested");
+  expect(server.sent).toEqual([]);
+
+  fireEvent.change(dialog().getByRole("textbox"), { target: { value: "First call" } });
+  press(dialog(), "Save the name");
+  await waitFor(() =>
+    expect(server.sent).toEqual([["orgPipelineStages:update", { orgId: "org-a", stageId: "CONTACTED", label: "First call" }]]),
+  );
+});
+
+test.each([
+  ["Rename", "Save the name"],
+  ["Move", "Move it"],
+])("%s: a row a colleague deleted meanwhile keeps its dialog, and the refusal is said there", async (open, save) => {
+  server.answer = async () => {
+    throw new ConvexError("Lead source not found.");
+  };
+  const page = render(<SourcesPage />);
+  press(row("Radio"), open);
+  if (open === "Rename") fireEvent.change(dialog().getByRole("textbox"), { target: { value: "Radio ad" } });
+  else fireEvent.change(dialog().getByRole("combobox"), { target: { value: "Friends" } });
+
+  server.rows["orgLeadSources:list"] = [source("Friends", 1)];
+  page.rerender(<SourcesPage />);
+  expect(dialog().getByText("Radio")).toBeTruthy();
+  press(dialog(), save);
+  expect((await dialog().findByRole("alert")).textContent).toContain("Lead source not found.");
 });
 
 test("the first company added keeps its dialog until the server has answered", async () => {

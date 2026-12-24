@@ -74,6 +74,19 @@ test("a name left as it was closes without writing, so a translated ready name i
   expect(save).not.toHaveBeenCalled();
 });
 
+test("a name left as it was does not undo what a colleague wrote meanwhile", async () => {
+  const save = vi.fn(async () => "Saved");
+  const closed = vi.fn();
+  const dialog = (name: string) => (
+    <NameDialog title="Rename" name={name} label="Name" ok="Save" taken={[]} onSave={save} onClose={closed} />
+  );
+  const { rerender } = render(dialog("Radio"));
+  rerender(dialog("Morning radio"));
+  press("Save");
+  await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  expect(save).not.toHaveBeenCalled();
+});
+
 test("moving sends the whole new order, and nothing until a place is chosen", async () => {
   const move = vi.fn(async () => null);
   const rows = ["a", "b", "c"].map((id) => ({ id, name: id.toUpperCase() }));

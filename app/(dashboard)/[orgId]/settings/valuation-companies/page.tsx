@@ -53,7 +53,7 @@ function Companies({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       hideNote={() => t("SetValuerHideNote")}
       deleteNote={() => t("SetValuerDeleteNote")}
       picture={<CarShape shape="mini" tone="outline" className="w-44" />}
-      // No screen or function reads this list: recorded values name a finance company (vehicleValuations.companyId).
+      // Only the settings screens, here and in the phone app, use this list: a recorded value names a finance company (vehicleValuations.companyId).
       notice={<p className="text-muted-foreground">{t("SetValuersOnlyHere")}</p>}
     />
   );

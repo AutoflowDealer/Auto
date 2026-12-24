@@ -23,9 +23,9 @@ type Stage = Doc<"orgPipelineStages">;
 type Asking = { about: Id<"orgPipelineStages">; what: "name" | "colour" | "move" | "hide" };
 
 const isFinished = (stage: Stage) => stage.stageKey === "WON" || stage.stageKey === "LOST";
-/** New leads start in one and finished leads end in the others: hiding them would hide nothing. */
+/** New leads start in one and finished leads end in the others, hidden or not: hiding them is not offered. */
 const isFixed = (stage: Stage) => stage.stageKey === "NEW" || isFinished(stage);
-/** Stages the system itself still puts leads in, hidden or not. */
+/** Stages the system itself can still put leads in, hidden or not. */
 const STILL_FILLED: readonly string[] = ["CONTACTED", "TEST_DRIVE", "NEGOTIATION"];
 
 export default function PipelineSettingsPage() {
@@ -83,6 +83,7 @@ function Stages() {
             label={t("SetListNewName")}
             ok={t("SetListRenameOk")}
             taken={stages.filter((stage) => stage._id !== stageId).map(nameOf)}
+            refuse={(label) => (nameOf({ ...about, label }) === label ? undefined : t("SetStageReadyName"))}
             onSave={async (label) => {
               await update({ orgId, stageId, label });
               return interpolate(t("SetListRenamed"), { name: inText(label) });
