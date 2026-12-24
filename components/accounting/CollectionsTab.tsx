@@ -120,7 +120,7 @@ function collectionLabel(t: (key: string) => string, value: string) {
   return translated === key ? sourceLabel(value) : translated;
 }
 
-export function CollectionsTab() {
+export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const formatCurrency = useCurrencyFormatter();
@@ -260,7 +260,7 @@ export function CollectionsTab() {
         </div>}
       </div>
 
-      <Tabs defaultValue="receivables" className="space-y-4">
+      <Tabs defaultValue={tab ?? "receivables"} className="space-y-4">
         {/* SCRUM-724: seven sub-tabs are ~650px wide; on a phone the strip scrolls
             inside its own frame so Approvals (the refund queue) stays reachable. */}
         <TabsList className="max-w-full justify-start overflow-x-auto bg-muted/50 border border-border">

@@ -1,0 +1,79 @@
+"use client";
+import type { ReactNode } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useOrg } from "@/components/providers/OrgProvider";
+import { cn } from "@/lib/utils";
+import { LoadingAccountingState } from "./AccountingTabShared";
+import { accountingHref, type AccountingPart as Part } from "./accountingParts";
+
+function Loading() {
+  const { t } = useLanguage();
+  return <LoadingAccountingState label={t("Loading")} />;
+}
+
+// Each screen's code is loaded only by the part that shows it. That needs the imports here, in a client component:
+// Next.js does not split a client component imported by a server one (its lazy loading guide).
+const loading = { loading: Loading };
+const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), loading);
+const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), loading);
+const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), loading);
+const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), loading);
+const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), loading);
+const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), loading);
+const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), loading);
+const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), loading);
+const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), loading);
+const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), loading);
+
+const SCREENS: Record<Part, () => ReactNode> = {
+  dues: () => <Collections />,
+  cheques: () => <Collections tab="cheques" />,
+  drawer: () => <Collections tab="cashDrawer" />,
+  "finance-dues": () => <Claims />,
+  cash: () => <Banks />,
+  journal: () => <Ledger />,
+  manual: () => <ManualJournal />,
+  close: () => <Setup view="close" />,
+  setup: () => <Setup view="settings" />,
+  statements: () => <Reports />,
+  assets: () => <FixedAssets />,
+  prepaid: () => <Prepaid />,
+  partners: () => <Partners />,
+};
+/** As wide as they were: a few cards spread over a wide screen are hard to read across. */
+const NARROW: ReadonlySet<Part> = new Set(["cash", "setup"]);
+
+/** One accounting page at its own address: a way back, its name, and the screen it has always been. */
+export function AccountingPart({ part }: Readonly<{ part: Part }>) {
+  const { t } = useLanguage();
+  const { activeOrgId } = useOrg();
+  if (!activeOrgId) return null;
+  return (
+    <div key={part} data-accounting-page={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
+      <div className="warm-shell">
+        <Link
+          prefetch={false}
+          href={accountingHref(activeOrgId)}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[0.9375rem] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
+          {t("BooksBack")}
+        </Link>
+        <h1 className="text-[1.375rem] font-extrabold leading-snug md:text-[1.625rem]">{t(`Books_${part}`)}</h1>
+        <p className="mb-4 text-[0.9375rem] text-muted-foreground">{t(`Books_${part}_hint`)}</p>
+      </div>
+      <div className="rounded-xl border border-border bg-card shadow-sm">{SCREENS[part]()}</div>
+      {part === "cash" && (
+        <p className="mt-3 px-1 text-sm text-muted-foreground">
+          {t("BooksCountElsewhere")}{" "}
+          <Link prefetch={false} href={accountingHref(activeOrgId, "drawer")} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
+            {t("Books_drawer")}
+          </Link>
+        </p>
+      )}
+    </div>
+  );
+}

@@ -213,6 +213,7 @@
         "components/suppliers/SupplierSelect.tsx",
         "components/suppliers/useSupplierCreateFlow.ts",
         "convex/accounting*.ts",
+        "convex/approvalFeed.ts",
         "convex/bankAccounts.ts",
         "convex/bankReconciliation.ts",
         "convex/bankTransfers.ts",
@@ -220,6 +221,7 @@
         "convex/chartOfAccounts.ts",
         "convex/claims.ts",
         "convex/collections.ts",
+        "convex/customerFacts.ts",
         "convex/customers.ts",
         "convex/deposits.ts",
         "convex/financialAudit.ts",
@@ -255,11 +257,6 @@
           "note": "Accounting"
         },
         {
-          "kind": "link",
-          "from": "app/(dashboard)/[orgId]/reports/page.tsx",
-          "note": "?section=reconcile"
-        },
-        {
           "kind": "redirect",
           "from": "app/(dashboard)/[orgId]/dashboard/page.tsx",
           "note": "(ACCOUNTANT, SENIOR_ACCOUNTANT)"
@@ -280,7 +277,7 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Review ledger, receivables and period state",
+      "primaryTask": "See what is owed to us, what is in the banks and what has to be done now",
       "languages": [
         "en",
         "ar"
@@ -1945,6 +1942,7 @@
     }
   ],
   "pending": [
+    "app/(dashboard)/[orgId]/accounting/[part]/page.tsx",
     "app/(dashboard)/[orgId]/applications/[applicationId]/deal/page.tsx",
     "app/(dashboard)/[orgId]/applications/page.tsx",
     "app/(dashboard)/[orgId]/dashboard/page.tsx",

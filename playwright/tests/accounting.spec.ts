@@ -93,12 +93,10 @@ async function proveTwoPersonRule(
   const approverContext = await newContainedContext(browser, { storageState: APPROVER_AUTH_FILE });
   try {
     const approverPage = await approverContext.newPage();
-    await gotoOrgRoute(approverPage, "accounting");
+    await gotoOrgRoute(approverPage, "accounting/manual");
     const approverClient = await authenticatedConvexClient(approverPage);
     const approverMe = (await approverClient.query(api.users.getMe, {})) as { _id: Id<"users"> };
     expect(approverMe._id, "the approver must be a different user from the draft's creator").not.toBe(seeded.createdBy);
-    await approverPage.getByRole("tab", { name: /journal/i }).first().click();
-    await approverPage.getByRole("tab", { name: /manual journal/i }).first().click();
     const card = approverPage.locator(`[data-testid='manual-journal-draft-card'][data-memo='${LEGACY_MEMO}']`);
     await expect(card).toBeVisible();
     await expect(card.getByTestId("reject-draft-btn")).toBeEnabled();
@@ -112,13 +110,10 @@ test.describe("accounting workspace", () => {
   test("manual journals are available: no pilot notice, New manual journal enabled", async ({ page }) => {
     await gotoOrgRoute(page, "accounting");
 
-    await expect(page.getByRole("tab", { name: /overview/i }).first()).toBeVisible();
-
-    await page.getByRole("tab", { name: /journal/i }).first().click();
-    await expect(page).toHaveURL(/section=journal/);
-    const manualTab = page.getByRole("tab", { name: /manual journal/i }).first();
-    await expect(manualTab).toBeVisible();
-    await manualTab.click();
+    // The front page is a set of doors, and each accounting page has its own address (SCRUM-1207).
+    const door = (part: string) => page.locator(`main a[data-door][href$="/accounting/${part}"]`);
+    await door("manual").click();
+    await expect(page).toHaveURL(/\/accounting\/manual$/);
 
     // (i) UI as the preparer: no "turned off" notice, New enabled, and the preparer's own Approve disabled (two people).
     await expect(page.getByTestId("manual-journals-pilot-off-notice")).toHaveCount(0);
@@ -141,18 +136,17 @@ test.describe("accounting workspace", () => {
     }
 
     // The rest of the accounting workspace still navigates.
-    await page.getByRole("tab", { name: /receivables|claims/i }).first().click();
-    await expect(page).toHaveURL(/section=receivables/);
+    for (const part of ["dues", "cash", "setup"]) {
+      await page.getByRole("link", { name: "Back to accounting" }).click();
+      await door(part).click();
+      await expect(page).toHaveURL(new RegExp(`/accounting/${part}$`));
+      await expect(page.locator(`main [data-accounting-page="${part}"] h1`)).toBeVisible();
+    }
+    await expect(page.getByText(/chart of accounts/i).first()).toBeVisible();
 
-    await page.getByRole("tab", { name: /cash|bank/i }).first().click();
-    await expect(page).toHaveURL(/section=cash/);
-
-    await page.getByRole("tab", { name: /settings|setup/i }).first().click();
-    await expect(page).toHaveURL(/section=settings/);
-
-    await expect(
-      page.getByRole("heading", { name: /chart of accounts|accounting/i }).first()
-    ).toBeVisible();
+    // A link from before the pages had addresses still reaches the page that holds its section.
+    await page.goto(page.url().replace(/\/setup$/, "?section=reconcile"));
+    await expect(page).toHaveURL(/\/accounting\/close$/);
   });
 });
 

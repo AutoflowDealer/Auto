@@ -145,7 +145,7 @@ test("a request opens where it is settled, and is marked as read on the way", ()
   render(<NotificationsPage />);
   const [first, second] = group(/need you/).getAllByRole("link");
   expect(first.getAttribute("href")).toBe("/org1/place-asks");
-  expect(second.getAttribute("href")).toBe("/org1/accounting?section=receivables");
+  expect(second.getAttribute("href")).toBe("/org1/accounting/dues");
   fireEvent.click(first);
   expect(sentAs("markAsRead")).toEqual([{ orgId: "org1", notificationId: "asks" }]);
 });
@@ -168,7 +168,7 @@ test("what is settled on a page this person may not open is not said to need the
   allow(["approve:requests", "edit:vehicles", "view:finance", "view:vehicles"]);
   render(<NotificationsPage />);
   expect(group("2 need you").getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
-    "/org1/accounting?section=receivables",
+    "/org1/accounting/dues",
     "/org1/vehicles?approvals=true",
   ]);
 });

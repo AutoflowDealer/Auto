@@ -24,13 +24,12 @@ test("G8 explorer declares twelve pilot starts and consumes the plan", () => {
   expect(calls).toContain("pilotExplorerStarts");
 });
 
-test("G8 Accounting traversal reaches the register, collections and each report beyond Overview", () => {
-  expect(PILOT_ACCOUNTING_VIEWS.map(v => `${v.section}/${v.tabs.join("/")}`)).toEqual([
-    "overview/", "receivables/claims", "receivables/collections/receivables", "receivables/collections/cheques",
-    "receivables/collections/paymentLinks", "receivables/collections/cashDrawer", "receivables/collections/payments",
-    "receivables/collections/reports", "receivables/collections/approvals", "cash/", "journal/register", "journal/manual", "reconcile/",
+test("G8 Accounting traversal reaches the register, collections and each report beyond the front page", () => {
+  expect(PILOT_ACCOUNTING_VIEWS.map(v => `${v.part}/${v.tabs.join("/")}`)).toEqual([
+    "/", "finance-dues/", "dues/receivables", "cheques/cheques", "dues/paymentLinks", "drawer/cashDrawer", "dues/payments",
+    "dues/reports", "dues/approvals", "cash/", "journal/", "manual/", "close/",
     "statements/trialBalance", "statements/incomeStatement", "statements/balanceSheet", "statements/vatReturn",
-    "assets/fixedAssets", "assets/prepaid", "assets/equity", "settings/",
+    "assets/", "prepaid/", "partners/", "setup/",
   ]);
 });
 

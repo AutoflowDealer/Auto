@@ -176,7 +176,7 @@ export async function freshOpening(actors: Actors, label: string) {
 type Fixture = Awaited<ReturnType<typeof freshOpening>>;
 
 export async function fillOpening(page: Page, fixture: Fixture) {
-  await page.goto(`/${fixture.orgId}/accounting?section=settings`);
+  await page.goto(`/${fixture.orgId}/accounting/setup`);
   await page.getByRole("button", { name: "Set opening balance", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("As of date", { exact: true }).fill(fixture.date);

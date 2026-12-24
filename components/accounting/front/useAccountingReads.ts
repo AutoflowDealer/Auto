@@ -1,0 +1,98 @@
+import { useEffect, useMemo, useState } from "react";
+import { useQueries, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
+import { useNow } from "@/components/page-kit/When";
+import { useOrgSettings } from "@/hooks/useOrgSettings";
+import { calendarDateInTimeZone, resolveOrgTimeZone } from "@/lib/orgBusinessDay";
+
+/** A read's answer, or what stands in for it. `off` was not asked for: this person may not see it. */
+export type Read<T> = { state: "off" } | { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
+
+type Answers = {
+  customers: FunctionReturnType<typeof api.customerFacts.totals>;
+  finance: FunctionReturnType<typeof api.claims.financeCompanyReceivableTotals>;
+  banks: FunctionReturnType<typeof api.bankAccounts.listBookBalances>;
+  waiting: FunctionReturnType<typeof api.approvalFeed.waitingCount>;
+  collections: FunctionReturnType<typeof api.collections.summary>;
+  setup: FunctionReturnType<typeof api.accountingSetup.status>;
+  failed: FunctionReturnType<typeof api.accountingSetup.listFailedEvents>;
+};
+export type ReadName = keyof Answers;
+export type AccountingReads = { readonly [Name in ReadName]: Read<Answers[Name]> };
+
+/** Enough to say "10 or more", as the entries still waiting are counted. */
+const FAILED_READ = { numItems: 10, cursor: null };
+/** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
+const LET_GO_MS = 50;
+
+/**
+ * The time the server is asked about. It stays the same all day, and moves on when the day does. Which day it is
+ * stays the server's to say; someone who may not read the dealership's time zone uses this computer's.
+ */
+function useAsOf(): number {
+  const now = useNow();
+  const settings = useOrgSettings();
+  const zone = settings ? resolveOrgTimeZone(settings.timezone) : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { year, month, day } = calendarDateInTimeZone(zone, now);
+  const today = `${year}-${month}-${day}`;
+  const [asked, setAsked] = useState({ today, at: now });
+  if (asked.today !== today) setAsked({ today, at: now });
+  return asked.at;
+}
+
+/**
+ * The front page's reads. `useQueries` hands a failure back where `useQuery` throws it, so one that fails marks its
+ * own part and the rest stands. Each request is written out in place: the contract-skew check reads it there.
+ */
+export function useAccountingReads(
+  orgId: Id<"organizations">,
+  { seesCustomers, managesFinance }: Readonly<{ seesCustomers: boolean; managesFinance: boolean }>,
+): { reads: AccountingReads; askAgain: (names: readonly ReadName[]) => void } {
+  const asOf = useAsOf();
+  const [letGo, setLetGo] = useState<readonly ReadName[]>([]);
+  const queries = useMemo((): RequestForQueries => {
+    const asks = (name: ReadName) => !letGo.includes(name);
+    return {
+      ...(seesCustomers && asks("customers") ? { customers: { query: api.customerFacts.totals, args: { orgId, asOf } } } : {}),
+      ...(asks("finance") ? { finance: { query: api.claims.financeCompanyReceivableTotals, args: { orgId } } } : {}),
+      ...(asks("banks") ? { banks: { query: api.bankAccounts.listBookBalances, args: { orgId } } } : {}),
+      ...(asks("waiting") ? { waiting: { query: api.approvalFeed.waitingCount, args: { orgId } } } : {}),
+      ...(asks("collections") ? { collections: { query: api.collections.summary, args: { orgId } } } : {}),
+      ...(asks("setup") ? { setup: { query: api.accountingSetup.status, args: { orgId } } } : {}),
+      ...(managesFinance && asks("failed")
+        ? { failed: { query: api.accountingSetup.listFailedEvents, args: { orgId, paginationOpts: FAILED_READ } } }
+        : {}),
+    };
+  }, [orgId, seesCustomers, managesFinance, asOf, letGo]);
+  const answers: Record<string, unknown> = useQueries(queries);
+
+  const failure = Object.values(answers).find((answer) => answer instanceof Error);
+  useEffect(() => {
+    if (failure) reportWidgetError("accounting-front", failure);
+  }, [failure]);
+
+  function read<Name extends ReadName>(name: Name, allowed = true): Read<Answers[Name]> {
+    if (!allowed) return { state: "off" };
+    const answer = answers[name];
+    if (answer === undefined) return { state: "loading" };
+    return answer instanceof Error ? { state: "failed" } : { state: "ready", data: answer as Answers[Name] };
+  }
+  return {
+    reads: {
+      customers: read("customers", seesCustomers),
+      finance: read("finance"),
+      banks: read("banks"),
+      waiting: read("waiting"),
+      collections: read("collections"),
+      setup: read("setup"),
+      failed: read("failed", managesFinance),
+    },
+    askAgain: (names) => {
+      setLetGo(names);
+      setTimeout(() => setLetGo([]), LET_GO_MS);
+    },
+  };
+}
