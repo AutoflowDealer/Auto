@@ -1,7 +1,7 @@
 // SCRUM-1177: unit tests of the click-safety and origin rules (signedInSafety.ts).
 import { describe, expect, it } from "vitest";
 import { commonAr, commonEn } from "../../lib/i18n/domains/common";
-import { settingsAr, settingsEn } from "../../lib/i18n/domains/settings";
+import { shellMessages } from "../../lib/i18n/domains/shell";
 import {
   CLERK_OVERLAY_SELECTOR,
   allowsSignedInClick,
@@ -343,9 +343,12 @@ describe("organisation controls, by the product's own wording", () => {
     expect(refused(words.SaveChanges), words.SaveChanges).toBe(false);
   });
 
-  it("refuses the upgrade request and the team page link", () => {
-    expect(refused(settingsEn.ContactToUpgrade)).toBe(true);
-    expect(refused(settingsAr.ContactToUpgrade)).toBe(true);
+  // A plan is asked for only on the plan page. Its buttons ("Ask for it") carry no word of the
+  // filter, so what keeps the seat away from them is the page's address, whatever the link says.
+  it("refuses the way to the plan page and the team page link", () => {
+    for (const label of [shellMessages.en.DoorBilling, shellMessages.ar.DoorBilling]) {
+      expect(leavesSignedInSafeArea(`/${ORG}/settings/billing`, label, origin), label).toBe(true);
+    }
     for (const href of [`/${ORG}/team`, "team", `/${ORG}/team?tab=roles`]) {
       expect(leavesSignedInSafeArea(href, "Go", origin), href).toBe(true);
     }
