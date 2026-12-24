@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/quotes/QuoteDialogs.tsx",
-      "callSiteId": "components/quotes/QuoteDialogs.tsx:267:43",
+      "callSiteId": "components/quotes/QuoteDialogs.tsx:270:43",
       "functionId": "applications:createFromQuote",
       "contractPath": "confirmedCalculatedQuotationMinor",
       "kind": "TYPE_UNKNOWN",
@@ -15,7 +15,7 @@
       "rationale": "The start dialog sends read.submittedQuotationMinor from the financingEconomics.previewCreationQuotation answer, and only when that answer is available. The backend declares an optional number. The answer comes through useQueries, whose results the checker reads as any, so the value stays unproven here.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat. The call replaces nothing in the old wizard, whose own entry stays in components+sales+wizard+steps+=step4=quote=success.tsx.json; evidence-blobs [[\"components/quotes/QuoteDialogs.tsx\",\"7cfaa79b3a3881bd50a75a5de16d66a757b7ef30\"],[\"convex/applications.ts\",\"900938f1866fa6461a2e47d46c470df7646bbf76\"]] | The file changed only in the check made before an answer or a sent mark; the start dialog and its arguments are unchanged, and the call moved by five lines.; evidence-blobs [[\"components/quotes/QuoteDialogs.tsx\",\"c9484e7e4b5e04913631baf7a2d97876c831b860\"],[\"convex/applications.ts\",\"900938f1866fa6461a2e47d46c470df7646bbf76\"]]"
+      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat. The call replaces nothing in the old wizard, whose own entry stays in components+sales+wizard+steps+=step4=quote=success.tsx.json; evidence-blobs [[\"components/quotes/QuoteDialogs.tsx\",\"7cfaa79b3a3881bd50a75a5de16d66a757b7ef30\"],[\"convex/applications.ts\",\"900938f1866fa6461a2e47d46c470df7646bbf76\"]] | The file changed only in the check made before an answer or a sent mark; the start dialog and its arguments are unchanged, and the call moved by five lines.; evidence-blobs [[\"components/quotes/QuoteDialogs.tsx\",\"c9484e7e4b5e04913631baf7a2d97876c831b860\"],[\"convex/applications.ts\",\"900938f1866fa6461a2e47d46c470df7646bbf76\"]] | 2026-12-24: the re-check before an answer reads the open list with two literal calls instead of a spread, so the reviewed call moved from 267:43 to 270:43; its arguments did not change.; evidence-blobs [[\"components/quotes/QuoteDialogs.tsx\",\"44df7336fe406dae32d5f5d5b26dce36b585fa72\"],[\"convex/applications.ts\",\"900938f1866fa6461a2e47d46c470df7646bbf76\"]]"
     }
   ]
 }
