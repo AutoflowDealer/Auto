@@ -80,7 +80,7 @@ export async function readConversationVehicle(
   const linked = rows.findIndex((row) => row.vehicleId);
   const vehicleId = rows[linked]?.vehicleId;
   if (!vehicleId) return null;
-  const vehicle = await ctx.db.get(vehicleId);
+  const vehicle = await ctx.db.get("vehicles", vehicleId);
   if (!vehicle || vehicle.orgId !== orgId || vehicle.isDeleted) return null;
   const contradicted = rows.slice(0, linked).some((row) => row.text && messageContradictsVehicle(row.text, vehicle));
   return contradicted ? null : vehicle;
