@@ -100,6 +100,37 @@ describe("buildWizardQuotePayload", () => {
     expect("manualProviderName" in payload).toBe(false);
   });
 
+  test("a cash quote carries no finance figure, whatever the draft held", () => {
+    const payload = buildWizardQuotePayload({
+      orgId: "org_1",
+      customerId: "customer_1",
+      paymentType: "CASH",
+      wizardData: {
+        vehicleId: "vehicle_1", vehiclePrice: 20_000, desiredProfit: 0, downPayment: 500, termMonths: 84,
+        selectedCompanyId: OTHER_COMPANY_ID, manualProfitRate: 6, customerStatuses: ["status_1"],
+      },
+      selectedResult: { totalFinancedAmount: 20_000 },
+    });
+
+    expect(payload).toMatchObject({ downPayment: 0, termMonths: 0 });
+    expect(payload.companyId).toBeUndefined();
+    expect(payload.customerEligibilityStatusIds).toBeUndefined();
+    expect(Object.keys(payload).filter((key) => key.startsWith("manual"))).toEqual([]);
+  });
+
+  test("a price of several cars is always the sum of the cars sent", () => {
+    const vehicleItems = [{ vehicleId: "a", unitPrice: 19_000 }, { vehicleId: "b", unitPrice: 12_000 }];
+    const payload = buildWizardQuotePayload({
+      orgId: "org_1",
+      customerId: "customer_1",
+      paymentType: "CASH",
+      wizardData: { vehicleId: "a", vehiclePrice: 32_000, desiredProfit: 500, downPayment: 0, termMonths: 0, vehicleItems },
+      selectedResult: {},
+    });
+
+    expect(payload).toMatchObject({ vehiclePrice: 31_000, desiredProfit: 0, vehicleItems });
+  });
+
   test("populates customerEligibilityStatusIds for configured finance company quotes", () => {
     const payload = buildWizardQuotePayload({
       orgId: "org_1",

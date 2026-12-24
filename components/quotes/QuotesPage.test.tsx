@@ -427,7 +427,7 @@ describe("a new sale", () => {
     expect(screen.getByRole("heading", { name: /A quote for .?Sample Buyer.?\. Cash or financed\?/ })).toBeTruthy();
     press("New financed sale");
     expect(state.wizard).toMatchObject({
-      paymentType: "INSTALLMENT", saveOnOpen: true, initialDraft: { leadId: "l1" }, initialCustomer: { _id: "c1" },
+      paymentType: "INSTALLMENT", saveOnOpen: true, initialDraft: { leadId: "l1" }, initialCustomerId: "c1",
     });
   });
 
@@ -444,7 +444,20 @@ describe("a new sale", () => {
   test("a plain start carries nothing over", () => {
     render(<SalesHomePage />);
     press("New cash sale");
-    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: undefined, initialCustomer: undefined });
+    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: undefined, initialCustomerId: undefined });
+  });
+
+  test("an approved request starts with no customer, never the one in the address", () => {
+    state.search = "customerId=c1";
+    state.answers["approvals:listMyPendingApprovals"] = [{
+      _id: "a1", vehicleId: "v1", vehicleSummary: "2020 Kia Rio", requestedProfit: 400, status: "APPROVED",
+      wizardSnapshot: { paymentType: "CASH", vehiclePrice: 10_000, desiredProfit: 0 },
+    }];
+    render(<SalesHomePage />);
+    press("Carry on with it: 2020 Kia Rio");
+    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: { vehicleId: "v1" } });
+    expect((state.wizard as Record<string, unknown>).initialCustomer).toBeUndefined();
+    expect((state.wizard as Record<string, unknown>).initialCustomerId).toBeUndefined();
   });
 
   test("the unfinished one goes on where it stopped, and is deleted only after a question", async () => {
