@@ -103,13 +103,13 @@ export function CarDialog({ orgId, conversation, name, events, onClose }: Readon
       conversationPostId: conversation.postId ?? undefined,
     });
 
-  /** How many of the messages without a car got this one. Null when that could not be read. */
-  async function countSaved(without: ReadonlySet<string>): Promise<number | null> {
+  /** Whether the conversation shows this car now. A read that fails confirms nothing. */
+  async function isLinked(): Promise<boolean> {
     try {
-      return (await readNow()).filter((event) => without.has(event._id) && event.vehicleId === vehicleId).length;
+      return (await readNow()).some((event) => event.vehicleId === vehicleId);
     } catch (failure) {
       console.error("Checking the saved car failed", failure);
-      return null;
+      return false;
     }
   }
 
@@ -118,8 +118,7 @@ export function CarDialog({ orgId, conversation, name, events, onClose }: Readon
     setError(vehicleId ? undefined : t("SocCarNeeded"));
     if (!vehicleId) return false;
     try {
-      const without = new Set<string>((await readNow()).flatMap((event) => (event.vehicleId ? [] : [event._id])));
-      if (without.size === 0) {
+      if ((await readNow()).every((event) => event.vehicleId)) {
         setRefused(t("SocCarMoved"));
         return false;
       }
@@ -131,13 +130,9 @@ export function CarDialog({ orgId, conversation, name, events, onClose }: Readon
         conversationKind: conversation.kind,
         conversationPostId: conversation.postId ?? undefined,
       });
-      const saved = await countSaved(without);
-      if (saved === null) toast.warning(interpolate(t("SocCarUnchecked"), { name }));
-      else if (saved > 0) toast.success(interpolate(t("SocCarSaved"), { name }));
-      else {
-        setRefused(t("SocCarNothing"));
-        return false;
-      }
+      // It also writes on messages that came meanwhile, so "nothing changed" can never be said here.
+      if (await isLinked()) toast.success(interpolate(t("SocCarSaved"), { name }));
+      else toast.warning(interpolate(t("SocCarUnchecked"), { name }));
       return true;
     } catch (failure) {
       console.error("Saving the car failed", failure);

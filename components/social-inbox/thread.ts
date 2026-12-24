@@ -43,12 +43,19 @@ export function facebookBubbles(messages: readonly FacebookMessage[]): Bubble[] 
   }));
 }
 
+export type OurReply = Readonly<{ at: number; text: string }>;
+
+/** The reply somebody here gave to a comment. */
+export function answerOf(event: SocialEvent | undefined): OurReply | null {
+  return event?.manualRepliedAt ? { at: event.manualRepliedAt, text: event.manualReplyText ?? "" } : null;
+}
+
 /**
  * The comments that can be answered here. The server keeps one reply for each comment, so a second
- * would take the place of the first in our record. Text already written for one is not taken away.
+ * would take the place of the first in our record. One with something of the reader's in its box stays.
  */
-export function answerable(events: readonly SocialEvent[], hasText: (event: SocialEvent) => boolean): SocialEvent[] {
-  return events.filter((event) => !event.manualRepliedAt || hasText(event));
+export function answerable(events: readonly SocialEvent[], inUse: (event: SocialEvent) => boolean): SocialEvent[] {
+  return events.filter((event) => !event.manualRepliedAt || inUse(event));
 }
 
 /**
@@ -58,12 +65,12 @@ export function answerable(events: readonly SocialEvent[], hasText: (event: Soci
 export function commentToAnswer(
   candidates: readonly SocialEvent[],
   chosen: string | null,
-  hasText: (event: SocialEvent) => boolean,
+  inUse: (event: SocialEvent) => boolean,
 ): SocialEvent | null {
   const newestFirst = [...candidates].reverse();
   return (
     newestFirst.find(({ _id }) => _id === chosen) ??
-    newestFirst.find(hasText) ??
+    newestFirst.find(inUse) ??
     newestFirst.find(({ autoRepliedAt }) => !autoRepliedAt) ??
     newestFirst[0] ??
     null

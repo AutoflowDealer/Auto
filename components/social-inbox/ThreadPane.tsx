@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "convex/react";
 import { Car } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -16,9 +16,11 @@ import { CarName } from "./CarName";
 import { instagramProfile, outsideUrl, type Conversation } from "./conversation";
 import { FacebookHistory } from "./FacebookHistory";
 import { OutsideLink, ReplyBox } from "./ReplyBox";
-import { answerable, bubblesOf, carsOf, commentToAnswer, facebookBubbles, type Bubble, type SocialEvent } from "./thread";
+import {
+  answerable, answerOf, bubblesOf, carsOf, commentToAnswer, facebookBubbles, type Bubble, type OurReply, type SocialEvent,
+} from "./thread";
 import { useNewestInView } from "./useNewestInView";
-import { replyKey, type Replies } from "./useReplies";
+import { isShown, mayHaveArrived, replyKey, type Replies } from "./useReplies";
 
 export type Can = Readonly<{ reply: boolean; addLead: boolean; chooseCar: boolean; settings: boolean }>;
 type ThreadProps = Readonly<{
@@ -199,10 +201,23 @@ function Thread({ events, facebook, ...props }: ThreadProps & {
   const name = events.at(-1)?.senderDisplayName || t("UnknownCustomer");
   const outside = outsideUrl(conversation, events.findLast(({ senderHandle }) => senderHandle)?.senderHandle);
   const bubbles = facebook?.length ? facebook : bubblesOf(events, conversation.kind);
-  const hasText = ({ _id }: SocialEvent) => replies.of(replyKey(conversation, _id)).text.trim() !== "";
-  const candidates = isComment ? answerable(events, hasText) : [];
-  const comment = commentToAnswer(candidates, chosen, hasText);
+  const inUse = ({ _id }: SocialEvent) => {
+    const { text, failure } = replies.of(replyKey(conversation, _id));
+    return text.trim() !== "" || mayHaveArrived(failure);
+  };
+  const candidates = isComment ? answerable(events, inUse) : [];
+  const comment = commentToAnswer(candidates, chosen, inUse);
+  const answer = answerOf(comment ?? undefined);
   const lastWritten = bubbles.findLast(({ from }) => from === "customer")?.at ?? 0;
+  // A send that got no answer went out after all once its text is among the replies here.
+  const ours: [string, readonly OurReply[]][] = isComment
+    ? events.map((event) => [replyKey(conversation, event._id), [answerOf(event)].flatMap((reply) => reply ?? [])])
+    : [[replyKey(conversation, null), bubbles.filter(({ from, automatic }) => from === "us" && !automatic)]];
+  const arrivedKey = ours.find(([key, shown]) => isShown(replies.of(key).failure, shown))?.[0];
+  const { itArrived } = replies;
+  useEffect(() => {
+    if (arrivedKey) itArrived(arrivedKey);
+  }, [arrivedKey, itArrived]);
   const severalCars = carsOf(events).length > 1;
   return (
     <section ref={thread} aria-label={name} className="flex min-w-0 flex-col [overflow-anchor:none] @min-[860px]:min-h-[60vh]">
@@ -253,8 +268,9 @@ function Thread({ events, facebook, ...props }: ThreadProps & {
             eventId: comment?._id ?? null,
             name: comment?.senderDisplayName || name,
             answering: lastWritten,
+            lastAt: bubbles.reduce((last, { at }) => Math.max(last, at), 0),
           }}
-          comment={comment && { text: comment.text ?? "", answered: Boolean(comment.manualRepliedAt) }}
+          comment={comment && { text: comment.text ?? "", answer }}
           outside={outside}
           canReply={can.reply}
           canSettings={can.settings}

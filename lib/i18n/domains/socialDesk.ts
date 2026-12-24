@@ -98,13 +98,14 @@ const socialDeskMessages = defineBilingualMessages({
   SocMessages: ["Messages", "الرسائل"],
   SocAutoReply: ["Automatic reply", "رد تلقائي"],
   SocYourSide: ["From the dealership", "من المعرض"],
-  SocHistoryLoading: ["Bringing the conversation from Facebook…", "عم نجيب المحادثة من فيسبوك…"],
+  SocHistoryLoading: ["Looking for older messages…", "عم ندوّر على رسائل أقدم…"],
   SocHistoryFailed: [
     "The older messages did not come from Facebook.",
     "ما قدرنا نجيب الرسائل الأقدم من فيسبوك.",
   ],
   SocHistoryFetch: ["Bring older messages from Facebook", "هات الرسائل الأقدم من فيسبوك"],
-  SocHistoryAsked: ["We asked Facebook. What you see here is what we have.", "سألنا فيسبوك. اللي ظاهر هون هو اللي عنا."],
+  // The server may come back without having asked Facebook, and does not say so.
+  SocHistoryEnded: ["If Facebook gives us older messages, they will show here.", "إذا فيسبوك عطانا رسائل أقدم، بتظهر هون."],
 
   // The reply box.
   SocWriteReply: ["Write your reply", "اكتب ردك"],
@@ -118,10 +119,8 @@ const socialDeskMessages = defineBilingualMessages({
   SocFromAccount: ["It goes out on {platform} from {account}.", "بينبعت على {platform} من حساب {account}."],
   SocAnswering: ["Your reply to {name}:", "ردك على {name}:"],
   SocAnswerThis: ["Answer this comment", "رد على هالتعليق"],
-  SocAlreadyAnswered: [
-    "Someone from the dealership already answered this comment. Posting adds another public reply.",
-    "في حدا من المعرض ردّ على هالتعليق. إذا نشرت بينزل رد عام ثاني.",
-  ],
+  SocAlreadyAnswered: ["The dealership already answered this comment:", "المعرض ردّ على هالتعليق:"],
+  SocAnother: ["Send another public reply", "ابعت رد عام ثاني"],
   SocCommentsAnswered: ["Every comment here has been answered.", "كل التعليقات هون انردّ عليها."],
   SocAnotherReply: ["To add another reply, open it on {platform}.", "إذا بدك تضيف رد ثاني، افتحها على {platform}."],
   SocProfile: ["@{handle} on Instagram", "@{handle} على إنستغرام"],
@@ -154,10 +153,16 @@ const socialDeskMessages = defineBilingualMessages({
     "{platform} is not connected to the dealership, so replies cannot be sent.",
     "{platform} مش مربوط بالمعرض، فالرد ما بينبعت.",
   ],
-  SocClosedSignin: [
-    "The sign-in to {platform} has expired, so replies cannot be sent. Someone needs to connect the account again.",
-    "انتهى تسجيل الدخول على {platform}، فالرد ما بينبعت. لازم حدا يرجع يربط الحساب.",
+  // Learned from a refused reply. The account may have been connected again since, and the server does not say.
+  SocTrouble_signin: [
+    "{platform} refused a reply because the sign-in had expired. Unless somebody connected the account again since then, replies will not go out.",
+    "{platform} رفض رد لأنه تسجيل الدخول كان منتهي. إذا ما حدا رجع ربط الحساب من وقتها، الردود ما رح تنبعت.",
   ],
+  SocTrouble_off: [
+    "A reply was not sent because {platform} was not connected to the dealership. Unless somebody connected it since then, replies will not go out.",
+    "في رد ما انبعت لأنه {platform} ما كان مربوط بالمعرض. إذا ما حدا ربطه من وقتها، الردود ما رح تنبعت.",
+  ],
+  SocTroubleClose: ["Close the warning", "سكّر التنبيه"],
   SocClosedWindow: [
     "{platform} no longer accepts a reply to this message, because too much time has passed. If {name} writes again you can reply.",
     "{platform} ما عاد يقبل رد على هالرسالة لأنه مر عليها وقت طويل. إذا وصلت رسالة جديدة من {name} بينفتح الرد.",
@@ -191,11 +196,10 @@ const socialDeskMessages = defineBilingualMessages({
   SocCarFromMessage: ["Suggested from the message", "اقتراح من الرسالة"],
   SocCarFromPost: ["Suggested from the post", "اقتراح من المنشور"],
   SocCarSave: ["Save the car", "احفظ السيارة"],
-  SocCarSaved: ["The car was saved on the conversation with {name}.", "انحفظت السيارة على محادثة {name}."],
-  SocCarNothing: ["Nothing changed. This car was not saved on any message.", "ما تغيّر شي. السيارة ما انحفظت على ولا رسالة."],
+  SocCarSaved: ["The conversation with {name} is linked to this car.", "محادثة {name} مربوطة بهالسيارة."],
   SocCarUnchecked: [
-    "We could not check if the car was saved for {name}. Open the conversation and see which car it shows.",
-    "ما قدرنا نتأكد إذا انحفظت السيارة على محادثة {name}. افتح المحادثة وشوف أي سيارة ظاهرة.",
+    "We could not confirm that the car was saved for {name}. Look at the conversation to see which car it shows.",
+    "ما قدرنا نتأكد إذا انحفظت السيارة على محادثة {name}. شوف المحادثة أي سيارة ظاهرة فيها.",
   ],
   SocCarMoved: [
     "All these messages already have a car now, so nothing was changed.",

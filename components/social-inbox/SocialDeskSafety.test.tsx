@@ -12,6 +12,8 @@ const server = vi.hoisted(() => ({
   answers: {} as Record<string, unknown>,
   rows: [] as unknown[],
   events: {} as Record<string, unknown>,
+  /** Only the reading at a press fails, not the page. */
+  pressReadFails: false,
   write: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
@@ -29,7 +31,12 @@ vi.mock("convex/react", async () => {
   return {
     useAction: write,
     useMutation: write,
-    useConvex: () => ({ query: async (ref: never, args: Fields) => read(ref, args) }),
+    useConvex: () => ({
+      query: async (ref: never, args: Fields) => {
+        if (server.pressReadFails) throw new Error("down");
+        return read(ref, args);
+      },
+    }),
     usePaginatedQuery: () => ({ results: server.rows, status: "Exhausted", loadMore: vi.fn() }),
     useQuery: (ref: never, args: Fields | "skip") => (args === "skip" ? undefined : read(ref, args)),
   };
@@ -69,6 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   server.permissions = ["view:leads", "edit:leads"];
   server.answers = { "aiDrafts:getAvailability": { enabled: false } };
+  server.pressReadFails = false;
   server.rows = [row("layan", "Layan"), row("omar", "Omar")];
   server.events = {
     layan: [event("e1", "Layan")],
@@ -151,6 +159,39 @@ test("a send without an answer is never called not sent, and the same text goes 
   expect(server.write).toHaveBeenCalledTimes(2);
 });
 
+test("a send without an answer holds the next one too, whatever is written in its place", async () => {
+  server.write.mockRejectedValue(new Error("Connection lost while action was in flight"));
+  const { go } = show(LAYAN);
+  write("Yes");
+  await press("Send");
+  write("");
+  go(OMAR);
+  expect(screen.getByText("We do not know if your reply was sent")).toBeTruthy();
+  go(LAYAN);
+  write("Yes, it is here");
+  fireEvent.keyDown(box(), { key: "Enter" });
+  expect(server.write).toHaveBeenCalledTimes(1);
+  await press("I checked. It did not arrive");
+  expect(screen.queryByText("We do not know if your reply was sent")).toBeNull();
+  await press("Send");
+  expect(server.write).toHaveBeenCalledTimes(2);
+});
+
+test("a send without an answer is over once the messages show that reply, and not for another one", async () => {
+  server.write.mockRejectedValue(new Error("Connection lost while action was in flight"));
+  const { again } = show(LAYAN);
+  write("Yes");
+  await press("Send");
+  const reply = (manualReplyText: string) => [event("e1", "Layan", { manualRepliedAt: Date.now() + 1000, manualReplyText })];
+  server.events.layan = reply("Something else");
+  again();
+  expect(screen.getByText(/We do not know if the reply was sent/)).toBeTruthy();
+  server.events.layan = reply("Yes");
+  again();
+  expect(screen.queryByText(/We do not know if/)).toBeNull();
+  expect(box().value).toBe("");
+});
+
 test("a send without an answer that ends after the reader left says to look first", async () => {
   const end = slowSend();
   const { go } = show(LAYAN);
@@ -182,13 +223,47 @@ test("a comment that has its reply offers no box, and the platform instead", () 
   expect(screen.getAllByRole("link", { name: "Open on Facebook" }).at(-1)?.getAttribute("href")).toBe("https://www.facebook.com/p1");
 });
 
-test("text already written for a comment stays when somebody else answers it", () => {
+const thirdAnswered = () => [comment("c1", "First"), comment("c2", "Second"), comment("c3", "Third", answered)];
+
+test("text for a comment that somebody else answered stays, and goes only as another public reply", async () => {
   const { again } = show(COMMENTS);
   write("My words");
-  server.events.hiba = [comment("c1", "First"), comment("c2", "Second"), comment("c3", "Third", answered)];
+  server.events.hiba = thirdAnswered();
   again();
   expect(box().value).toBe("My words");
-  expect(screen.getByText(/already answered this comment/)).toBeTruthy();
+  expect(answering()).toMatch(/already answered this comment.*We answered/);
+  fireEvent.keyDown(box(), { key: "Enter" });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Post" }).disabled).toBe(true);
+  expect(server.write).not.toHaveBeenCalled();
+  await press("Send another public reply");
+  expect(server.write.mock.calls).toEqual([
+    ["facebookEngagement:replyToFacebookComment", { orgId: "org", facebookEventId: "c3", message: "My words" }],
+  ]);
+});
+
+test("an answer that came just before the press stops the reply", async () => {
+  show(COMMENTS);
+  write("My words");
+  server.events.hiba = thirdAnswered();
+  await press("Post");
+  expect(server.write).not.toHaveBeenCalled();
+  expect(box().value).toBe("My words");
+  expect(answering()).toMatch(/was not sent.*We answered/);
+  // One more answer after the one that was shown stops it again.
+  server.events.hiba = [comment("c3", "Third", { ...answered, manualRepliedAt: Date.now(), manualReplyText: "And once more" })];
+  await press("Send another public reply");
+  expect(server.write).not.toHaveBeenCalled();
+  expect(answering()).toContain("And once more");
+});
+
+test("a comment that cannot be read at the press is not answered", async () => {
+  show(COMMENTS);
+  write("My words");
+  server.pressReadFails = true;
+  await press("Post");
+  expect(server.write).not.toHaveBeenCalled();
+  expect(box().value).toBe("My words");
+  expect(screen.getByRole("alert").textContent).toBe("The reply was not sent. Your text is still here.");
 });
 
 test("text for a comment survives the server filling in its post", () => {
@@ -210,7 +285,7 @@ test("the car window names whose messages it changes, and closes with the conver
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("a car that was saved on nothing is not called saved", async () => {
+test("a car that the messages do not show after saving is called neither saved nor unchanged", async () => {
   server.permissions.push("approve:requests");
   server.answers["vehicles:listAll"] = [{ _id: "v1", year: 2025, make: "Toyota", model: "Camry" }];
   show(LAYAN);
@@ -219,7 +294,21 @@ test("a car that was saved on nothing is not called saved", async () => {
   await press("Save the car");
   expect(server.write).toHaveBeenCalledTimes(1);
   expect(server.success).not.toHaveBeenCalled();
-  expect(screen.getByText(/Nothing changed/)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/nothing (was )?changed/i);
+  expect(server.warning.mock.calls[0]?.[0]).toMatch(/could not confirm that the car was saved for Layan/);
+});
+
+test("a car that was saved only on a message that came meanwhile is called linked", async () => {
+  server.permissions.push("approve:requests");
+  server.answers["vehicles:listAll"] = [{ _id: "v1", year: 2025, make: "Toyota", model: "Camry" }];
+  server.write.mockImplementation(async () => {
+    server.events.layan = [event("e1", "Layan", { vehicleId: "v7" }), event("e9", "Layan", { vehicleId: "v1" })];
+  });
+  show(LAYAN);
+  await press("Choose the car");
+  fireEvent.change(screen.getByRole("combobox", { name: "The car" }), { target: { value: "v1" } });
+  await press("Save the car");
+  expect(server.success).toHaveBeenCalledWith("The conversation with Layan is linked to this car.");
 });
 
 test("a car that could not be checked after saving is not called saved", async () => {
@@ -233,7 +322,7 @@ test("a car that could not be checked after saving is not called saved", async (
   fireEvent.change(screen.getByRole("combobox", { name: "The car" }), { target: { value: "v1" } });
   await press("Save the car");
   expect(server.success).not.toHaveBeenCalled();
-  expect(server.warning.mock.calls[0]?.[0]).toMatch(/could not check if the car was saved for Layan/);
+  expect(server.warning.mock.calls[0]?.[0]).toMatch(/could not confirm that the car was saved for Layan/);
 });
 
 test("cars that fail to load leave the typed reply", async () => {
@@ -273,23 +362,39 @@ test("an empty inbox says only that both accounts are linked, not that messages 
   expect(document.body.textContent).not.toMatch(/arrive|working/);
 });
 
-test("an expired sign-in closes every conversation of that platform and no other, until the account changes", async () => {
+const signIn = () => screen.queryByText(/Instagram refused a reply because the sign-in had expired/);
+
+test("an expired sign-in warns in every conversation of that platform, closes no box, and is over with a reply that goes out", async () => {
   server.permissions.push("view:settings");
   server.answers["socialIntegrations:getConnectionStatus"] = LINKED;
   server.answers["facebookIntegrations:getConnectionStatus"] = FB_LINKED;
-  server.write.mockRejectedValue(new ConvexError(EXPIRED));
-  const { go, again } = show(LAYAN);
+  server.write.mockRejectedValueOnce(new ConvexError(EXPIRED));
+  const { go } = show(LAYAN);
   write("Yes");
   await press("Send");
-  go(OMAR);
-  noBox();
-  expect(screen.getByText(/sign-in to Instagram has expired/)).toBeTruthy();
+  expect(box().value).toBe("Yes");
   go(COMMENTS);
-  expect(box()).toBeTruthy();
+  expect(signIn()).toBeNull();
   go(OMAR);
-  server.answers["socialIntegrations:getConnectionStatus"] = { ...LINKED, instagramPageName: "amman.cars.new" };
-  again();
-  expect(box()).toBeTruthy();
+  expect(signIn()).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Connect it again" }).getAttribute("href")).toBe("/org/settings/integrations");
+  // The same account was connected again: the account check still answers as before.
+  write("Hello");
+  await press("Send");
+  expect(signIn()).toBeNull();
+  go(LAYAN);
+  expect(signIn()).toBeNull();
+});
+
+test("the reader can close the warning about the sign-in", async () => {
+  server.write.mockRejectedValue(new ConvexError(EXPIRED));
+  show(LAYAN);
+  write("Yes");
+  await press("Send");
+  expect(screen.getByText(/Ask a manager to connect it/)).toBeTruthy();
+  await press("Close the warning");
+  expect(signIn()).toBeNull();
+  expect(box().value).toBe("Yes");
 });
 
 test("a conversation that fails to load keeps the way back to the list", () => {

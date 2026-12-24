@@ -9,8 +9,8 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
  * Brings the older messages of a private Facebook conversation, which Facebook keeps and does not
  * send by itself. An empty conversation is brought once on opening; after that, on request.
  *
- * The server answers with a number that is also 0 when Facebook could not be asked, and smaller when
- * it stopped halfway. So no count is shown: only that the asking ended, and that what is here is what we have.
+ * The server answers with a number that is also 0 when Facebook was never asked, and smaller when it
+ * stopped halfway. So neither a count nor "we asked Facebook" is shown.
  */
 export function FacebookHistory({ orgId, customerId, empty }: Readonly<{
   orgId: Id<"organizations">;
@@ -20,7 +20,7 @@ export function FacebookHistory({ orgId, customerId, empty }: Readonly<{
   const { t } = useLanguage();
   const fetchHistory = useAction(api.facebookEngagement.fetchFbConversationHistory);
   const [bringing, setBringing] = useState(false);
-  const [outcome, setOutcome] = useState<"SocHistoryAsked" | "SocHistoryFailed" | null>(null);
+  const [outcome, setOutcome] = useState<"SocHistoryEnded" | "SocHistoryFailed" | null>(null);
   const asked = useRef(false);
 
   async function bring(byHand: boolean) {
@@ -29,7 +29,7 @@ export function FacebookHistory({ orgId, customerId, empty }: Readonly<{
     setOutcome(null);
     try {
       await fetchHistory({ orgId, customerId });
-      if (byHand) setOutcome("SocHistoryAsked");
+      if (byHand) setOutcome("SocHistoryEnded");
     } catch (error) {
       console.error("Facebook history failed", error);
       setOutcome("SocHistoryFailed");

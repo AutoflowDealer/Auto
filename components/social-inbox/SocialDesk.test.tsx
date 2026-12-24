@@ -236,19 +236,29 @@ test("Enter sends once, Shift+Enter does not", async () => {
 });
 
 test.each([
-  ["Failed to send message: Error validating access token: Session has expired on Friday", /sign-in to Instagram has expired/],
-  ["Failed to send message: (#10) This message is sent outside of allowed window.", /no longer accepts a reply to this message/],
-  ["Instagram is not connected for this organization.", /Instagram is not connected to the dealership/],
-])("a refusal that closes the box keeps the text and says why: %s", async (said, why) => {
+  ["Failed to send message: Error validating access token: Session has expired on Friday", /because the sign-in had expired/],
+  ["Instagram is not connected for this organization.", /because Instagram was not connected to the dealership/],
+])("a refusal because of the account keeps the box and says why: %s", async (said, why) => {
   server.write.mockRejectedValue(new ConvexError(said));
   server.address = LAYAN;
   show();
   write("Yes, it is here");
   await press("Send");
   expect(screen.getByText(why)).toBeTruthy();
+  expect(box().value).toBe("Yes, it is here");
+  expect(document.body.textContent).not.toMatch(/access token|for this organization/);
+});
+
+test("a refusal because too much time has passed closes the box, keeps the text and says why", async () => {
+  server.write.mockRejectedValue(new ConvexError("Failed to send message: (#10) This message is sent outside of allowed window."));
+  server.address = LAYAN;
+  show();
+  write("Yes, it is here");
+  await press("Send");
+  expect(screen.getByText(/no longer accepts a reply to this message/)).toBeTruthy();
   expect(screen.getByText("Yes, it is here")).toBeTruthy();
   expect(screen.queryByRole("textbox", { name: /Write/ })).toBeNull();
-  expect(document.body.textContent).not.toMatch(/#10|access token|for this organization/);
+  expect(document.body.textContent).not.toMatch(/#10/);
   await press("Try to reply again");
   expect(box().value).toBe("Yes, it is here");
 });
@@ -430,7 +440,7 @@ test("choosing the car saves it on this conversation only", async () => {
       orgId: "org", customerId: "hiba", vehicleId: "v1", platform: "facebook", conversationKind: "comment", conversationPostId: "p1",
     }],
   ]);
-  expect(server.success).toHaveBeenCalledWith("The car was saved on the conversation with Hiba.");
+  expect(server.success).toHaveBeenCalledWith("The conversation with Hiba is linked to this car.");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -478,15 +488,15 @@ test("an empty Facebook conversation is brought once by itself, and only for som
   ]);
 });
 
-test.each([0, 3])("asking Facebook for older messages never ends in a count or in nothing new: %i", async (synced) => {
+test.each([0, 3])("bringing older messages never ends in a count, in nothing new or in Facebook was asked: %i", async (synced) => {
   server.events.hiba = [event("m1", "Hiba", { platform: "facebook" })];
   server.answers["facebookEngagement:listFbMessages"] = [{ _id: "f1", timestamp: 1, direction: "in", text: "Hello" }];
   server.write.mockResolvedValue({ synced });
   server.address = "with=hiba&on=facebook&kind=dm";
   show();
   await press("Bring older messages from Facebook");
-  expect(screen.getByText("We asked Facebook. What you see here is what we have.")).toBeTruthy();
-  expect(document.body.textContent).not.toMatch(/nothing new|came from Facebook/);
+  expect(screen.getByText("If Facebook gives us older messages, they will show here.")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/nothing new|came from Facebook|asked/);
 });
 
 test("the numbers of each platform are read only when asked for", () => {

@@ -10,8 +10,9 @@ const same = (a: Account, b: Account) => a.connected === b.connected && a.name =
 
 /**
  * What a refused send showed about an account. The account check reads only whether an account is
- * linked, so this is the one place where an expired sign-in is learned. It is kept until the page
- * is loaded again, the account itself changes, or a reply goes out.
+ * linked, so this is the one place where an expired sign-in is learned. The same account connected
+ * again looks no different here, so this only warns and never closes a box. It goes when a reply
+ * goes out, the reader closes it or the account check gives another answer.
  */
 export function useAccountTrouble() {
   const [trouble, setTrouble] = useState<Found>({});

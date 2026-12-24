@@ -9,21 +9,21 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { accountsHref, usePlatformName, type Accounts } from "./AccountsCheck";
 import { ReplySuggestion } from "./ReplySuggestion";
-import { closedBy, mayHaveArrived, needsChecking, replyKey, type Replies, type ReplyTarget, type SendFailure } from "./useReplies";
+import type { OurReply } from "./thread";
+import { isTooLate, mayHaveArrived, replyKey, type Replies, type ReplyTarget, type SendFailure } from "./useReplies";
 
-type ClosedWhy = "readOnly" | "off" | "signin" | "window";
+type ClosedWhy = "readOnly" | "off" | "window";
 const CLOSED_TEXT = {
   readOnly: "SocClosedReadOnly",
   off: "SocClosedOff",
-  signin: "SocClosedSignin",
   window: "SocClosedWindow",
 } as const satisfies Record<ClosedWhy, string>;
 
 export type ReplyBoxProps = Readonly<{
   orgId: Id<"organizations">;
   target: ReplyTarget;
-  /** The comment being answered, in the customer's words. */
-  comment: { text: string; answered: boolean } | null;
+  /** The comment being answered, in the customer's words, and the answer it already has. */
+  comment: { text: string; answer: OurReply | null } | null;
   /** Where to read or answer it on the platform itself. */
   outside: string | null;
   canReply: boolean;
@@ -41,7 +41,7 @@ function ClosedBox({ why, props, onTryAgain }: { why: ClosedWhy; props: ReplyBox
   const { orgId, target, outside, canSettings, replies } = props;
   const { platform } = target.conversation;
   const { text: kept, failure } = replies.of(replyKey(target.conversation, target.eventId));
-  const connecting = why === "off" || why === "signin";
+  const connecting = why === "off";
   return (
     <section className={cn(panel, "mb-3 mt-4 px-[18px] py-4 [overflow-wrap:anywhere]")}>
       <h3 className="flex items-center gap-2 font-extrabold">
@@ -87,7 +87,40 @@ export function OutsideLink({ href, platform }: Readonly<{ href: string; platfor
   );
 }
 
-/** The other reasons close the box. Once it is open again they are over, and only "not sent" is still true. */
+/**
+ * What a refused reply showed about the account. The box stays open: the same account may have been
+ * connected again since, and nothing here would tell.
+ */
+function AccountWarning({ props }: { props: ReplyBoxProps }) {
+  const { t } = useLanguage();
+  const platformName = usePlatformName();
+  const { orgId, target, canSettings, replies } = props;
+  const { platform } = target.conversation;
+  const why = replies.trouble[platform];
+  if (!why) return null;
+  return (
+    <div role="status" className="mb-2.5 text-[0.9375rem] [overflow-wrap:anywhere]">
+      <p className="font-bold text-(--show-amber-text)">
+        {interpolate(t(`SocTrouble_${why}`), { platform: platformName(platform) })}
+        {!canSettings && ` ${t("SocAskManager")}`}
+      </p>
+      <div className="flex flex-wrap gap-x-4">
+        {canSettings && (
+          <Link href={accountsHref(orgId)} className={textButton}>
+            {t("SocConnectAgain")}
+          </Link>
+        )}
+        <button type="button" onClick={() => replies.closeTrouble(platform)} className={textButton}>
+          {t("SocTroubleClose")}
+        </button>
+      </div>
+    </div>
+  );
+}
+const textButton =
+  "inline-flex min-h-11 items-center rounded-lg font-bold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-(--show-accent-text)";
+
+/** The other reasons are said elsewhere: in the closed box, in the warning or beside the comment. */
 const FAILURE_TEXT: Partial<Record<SendFailure["kind"], "SocGone" | "SocRefused" | "SocUnknown">> = {
   gone: "SocGone",
   refused: "SocRefused",
@@ -145,38 +178,56 @@ export function ReplyBox(props: ReplyBoxProps) {
   const key = replyKey(target.conversation, target.eventId);
   const draft = replies.of(key);
   const { text, sending, failure } = draft;
+  const answer = comment?.answer ?? null;
 
   if (!canReply) return <ClosedBox why="readOnly" props={props} />;
   if (accounts?.[platform].connected === false) return <ClosedBox why="off" props={props} />;
-  const closed = closedBy(draft, target.answering, replies.trouble[platform]);
-  if (closed) return <ClosedBox why={closed} props={props} onTryAgain={() => replies.reopen(key)} />;
+  if (isTooLate(draft, target.answering))
+    return <ClosedBox why="window" props={props} onTryAgain={() => replies.clearFailure(key)} />;
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Shift+Enter is a new line, and an Enter that ends an input method's word is not a send.
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    void replies.send(target);
+    if (!answer) void replies.send(target);
   }
   const isPublic = target.eventId !== null;
   const label = t(isPublic ? "SocWritePublic" : "SocWriteReply");
-  const held = needsChecking(draft);
+  const unknown = mayHaveArrived(failure);
+  const cannotSend = Boolean(sending) || unknown || !text.trim();
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        void replies.send(target);
+        if (!answer) void replies.send(target);
       }}
       className="sticky -bottom-3 z-10 mt-4 border-t bg-(--show-page) pb-3 pt-3 md:-bottom-8"
     >
+      <AccountWarning props={props} />
       <WhereItGoes id={whereId} props={props} />
       {comment && (
         <p className="mb-2.5 text-[0.9375rem] [overflow-wrap:anywhere]">
           {interpolate(t("SocAnswering"), { name: target.name })}{" "}
           <bdi className="line-clamp-2 text-muted-foreground">{comment.text || t("SocNoText")}</bdi>
-          {comment.answered && <b className="block text-(--show-amber-text)">{t("SocAlreadyAnswered")}</b>}
         </p>
       )}
-      {failure && <FailureNote props={props} failure={failure} onChecked={held ? () => replies.didNotArrive(key) : undefined} />}
+      {failure && (
+        <FailureNote props={props} failure={failure} onChecked={unknown ? () => replies.clearFailure(key) : undefined} />
+      )}
+      {answer && (
+        <div role="status" className="mb-2.5 text-[0.9375rem] [overflow-wrap:anywhere]">
+          <b className="block text-(--show-amber-text)">{t("SocAlreadyAnswered")}</b>
+          <bdi className="line-clamp-2">{answer.text || t("SocNoText")}</bdi>
+          <button
+            type="button"
+            disabled={cannotSend}
+            onClick={() => void replies.send(target, answer.at)}
+            className={cn(outlineButton, "mt-2 disabled:opacity-50")}
+          >
+            {t("SocAnother")}
+          </button>
+        </div>
+      )}
       <div className="flex items-end gap-2">
         <textarea
           value={text}
@@ -196,7 +247,7 @@ export function ReplyBox(props: ReplyBoxProps) {
         />
         <button
           type="submit"
-          disabled={sending || held || !text.trim()}
+          disabled={cannotSend || answer !== null}
           className={cn(mainButton, "shrink-0 disabled:opacity-50")}
         >
           {t(sending ? "SocSending" : isPublic ? "SocSendPublic" : "SocSend")}
