@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { decide, main } from "./selectUnitTests.mjs";
 import { readSelectionPlan } from "./unitSelection.mjs";
 
@@ -63,7 +64,7 @@ const coverageRun = ([url]: string[]) =>
   url.includes("/artifacts")
     ? { artifacts: [{ name: "coverage-report", expired: false }] }
     : { workflow_runs: [{ id: 5, head_sha: /head_sha=([0-9a-f]{40})/.exec(url)?.[1] ?? "", head_branch: "main", conclusion: "success" }] };
-const baseOf = (root: string) => execFileSync("git", ["rev-parse", "HEAD^1"], { cwd: root, encoding: "utf8" }).trim();
+const baseOf = (root: string) => execFileSync(resolveTrustedGitExecutable(), ["rev-parse", "HEAD^1"], { cwd: root, encoding: "utf8" }).trim();
 
 describe("off, unset and unknown values are exactly today's behaviour", () => {
   test.each([undefined, "", "off", "OFF", "true", "1", "shadow ,on", "enabled"])("%j adds nothing to the decision", async (value) => {
@@ -282,7 +283,7 @@ describe("shadow code can never change a required plan", () => {
     ["a slice count below 2", answer({ ...GOOD, sliceCount: 1 })],
     ["a slice count above the full matrix", answer({ ...GOOD, sliceCount: 25 })],
     ["a slice count that is a string", answer({ ...GOOD, sliceCount: "12" })],
-    ["a report that is an array",rawAnswer(`{"report":[],"summary":"s"}`)],
+    ["a report that is an array", rawAnswer(`{"report":[],"summary":"s"}`)],
     ["not JSON at all", "process.stdout.write('{{');\n"],
   ])("a child answering %s gives no report and the required outputs of the switch-off run", (_name, child) => {
     const cwd = mergeRepo(CHANGE);
