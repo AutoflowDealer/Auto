@@ -76,10 +76,10 @@ const selectionFile = process.env.AUTOFLOW_UNIT_SELECTION;
 if (selectionFile && phase === "all") {
   throw new Error("AUTOFLOW_UNIT_SELECTION is accepted only with AUTOFLOW_COVERAGE_PHASE=run or merge.");
 }
-// The merge queue and main must run every file: they are what catches a wrong selection. Unset outside CI.
-const event = process.env.GITHUB_EVENT_NAME;
-if (selectionFile && event && event !== "pull_request") {
-  throw new Error(`AUTOFLOW_UNIT_SELECTION is accepted only for a pull_request run, not ${event}.`);
+// The merge queue and main must run every file: they are what catches a wrong selection. A local run has none of these.
+const { GITHUB_EVENT_NAME: event, GITHUB_ACTIONS, GITHUB_RUN_ID } = process.env;
+if (selectionFile && (event || GITHUB_ACTIONS || GITHUB_RUN_ID) && event !== "pull_request") {
+  throw new Error(`AUTOFLOW_UNIT_SELECTION is accepted only for a pull_request run, not ${event || "an unnamed event"}.`);
 }
 
 const root = process.cwd();

@@ -163,12 +163,28 @@ describe("run and merge with an affected selection", () => {
   test.each([
     ["run", "once", { AUTOFLOW_COVERAGE_SLICE: "1/2" }],
     ["merge", "unit", { AUTOFLOW_COVERAGE_SLICE_COUNT: "2" }],
-  ])("phase %s refuses a selection for every event but pull_request", async (phase, mode, slices) => {
+    ["merge", "sonar", { AUTOFLOW_COVERAGE_SLICE_COUNT: "2" }],
+  ])("phase %s (%s) refuses a selection for every event but pull_request", async (phase, mode, slices) => {
     const env = { ...environment(["lib/a.test.ts"]), AUTOFLOW_COVERAGE_PHASE: phase, ...slices };
     for (const event of ["merge_group", "push", "schedule", "workflow_dispatch"]) {
       await expect(run(mode, { ...env, GITHUB_EVENT_NAME: event })).rejects.toThrow(`only for a pull_request run, not ${event}`);
     }
     expect(childBoundary.calls).toEqual([]);
+  });
+
+  test.each([
+    ["GITHUB_ACTIONS", { GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "" }],
+    ["GITHUB_RUN_ID", { GITHUB_ACTIONS: "", GITHUB_RUN_ID: "5" }],
+  ])("a GitHub Actions run (%s) without an event name refuses a selection", async (_name, actions) => {
+    const env = { ...environment(["lib/a.test.ts"]), ...actions, GITHUB_EVENT_NAME: "" };
+    await expect(runSlice(env, "1/2")).rejects.toThrow("only for a pull_request run, not an unnamed event");
+    expect(childBoundary.calls).toEqual([]);
+  });
+
+  test("a local run, with no GitHub variable, accepts a selection", async () => {
+    const local = { GITHUB_ACTIONS: "", GITHUB_EVENT_NAME: "", GITHUB_RUN_ID: "", GITHUB_RUN_ATTEMPT: "", GITHUB_SHA: "" };
+    await runAllSlices({ ...environment(["lib/a.test.ts"]), ...local });
+    expect(testFilesRun()).toEqual([AUTHORITY, "lib/a.test.ts"]);
   });
 
   test("a pull_request run accepts a selection", async () => {

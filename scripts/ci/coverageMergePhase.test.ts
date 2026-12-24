@@ -53,6 +53,7 @@ const KEYS = [
   "AUTOFLOW_COVERAGE_SLICE",
   "AUTOFLOW_COVERAGE_SLICE_COUNT",
   "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
+  "AUTOFLOW_UNIT_SELECTION",
 ];
 const scratch: string[] = [];
 let stdout: string[];

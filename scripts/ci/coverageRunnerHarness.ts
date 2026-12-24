@@ -53,8 +53,6 @@ const KEYS = [
   "AUTOFLOW_COVERAGE_SLICE",
   "AUTOFLOW_COVERAGE_SLICE_COUNT",
   "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
-  // CI sets it for the run that holds these tests; the runner refuses a selection outside a pull request.
-  "GITHUB_EVENT_NAME",
 ];
 const ORIGINAL_ARGV = [...process.argv];
 const ORIGINAL_ENV = { ...process.env };
@@ -68,6 +66,8 @@ export async function runCoverageRunner(directories: RunnerDirectories, mode: st
   process.env.AUTOFLOW_COVERAGE_MAP_DIR = directories.maps;
   // Read only when no GITHUB_* identity is set, so the run/merge binding works outside CI too.
   process.env.AUTOFLOW_COVERAGE_LOCAL_IDENTITY = "1";
+  // The CI run that holds these tests may have another event, for which the runner refuses a selection.
+  process.env.GITHUB_EVENT_NAME = "pull_request";
   Object.assign(process.env, env);
   process.argv = ["node", "scripts/runVitestCoverageShards.mjs", mode];
   vi.resetModules();
