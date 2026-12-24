@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { buildRecord, readRecords, run } from "./skillRecord.mjs";
-import { agentCall, BODY, heldEntry, linkedRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
+import { agentCall, BODY, BUILT_IN_SIMPLIFY, heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const T1 = "2026-12-23T01:00:00.000Z";
@@ -22,6 +22,8 @@ const build = (text: string, extra: Record<string, unknown> = {}) =>
 const calls = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.call);
 const refuses = (text: string, extra: Record<string, unknown> = {}) => expect(() => build(text, extra)).toThrow(/Unknown transcript shape: "user sourceToolUseID"/);
 const agent = agentCall("a1", "m1", "Reuse: no findings.");
+/** Every sentence that a repeated call can link. */
+const FORMS = [["re-invocation", reinvokedRun], ["loaded earlier", reloadedRun], ["already loaded above", loadedAboveRun]] as const;
 
 describe("a repeated call that links the re-invocation sentence", () => {
   test.each(["tdd", "/tdd", "tmp/auto-release-repeats:tdd"])("%s counts when the same transcript loaded it before", (name) => {
@@ -52,6 +54,17 @@ describe("a repeated call that links the re-invocation sentence", () => {
     refuses(join(load, reinvokedRun("tdd", "c2", T2, "blast-radius")), AFTER_T1);
     refuses(join(load, linkedRun("tdd", "c2", "(Re-invocation of /tdd - the skill instructions were previously loaded; the arguments or dynamic output below are new.)", T2)), AFTER_T1);
   });
+  test("the sentence \"is already loaded above\" is judged by the text loaded before it", () => {
+    const again = loadedAboveRun("tdd", "c2", T2);
+    expect(calls(join(skillRun("tdd", "c1", T1), again), AFTER_T1)).toEqual(["c2"]);
+    expect(calls(join(skillRun("tdd", "c1", T1, { body: "# Changed" }), again), AFTER_T1)).toEqual([]);
+    refuses(again, AFTER_T1);
+    refuses(join(skillRun("tdd", "c1", T1), loadedAboveRun("tdd", "c2", T2, "blast-radius")), AFTER_T1);
+  });
+  test("is refused when other text comes before the sentence", () => {
+    const quoted = reinvokedRun("tdd", "c2", T2).replace("(Re-invocation", "Quoted: (Re-invocation");
+    refuses(join(skillRun("tdd", "c1", T1), quoted), AFTER_T1);
+  });
   test("after a compaction is judged by the reminder, and a newer load replaces it", () => {
     const held = reminder([heldEntry("tdd")]);
     expect(calls(join(held, reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual(["c2"]);
@@ -63,11 +76,11 @@ describe("a repeated call that links the re-invocation sentence", () => {
   /** A first call of /simplify that links no text. */
   const linkedNothing = builtIn.split("\n").slice(0, 2).join("\n");
   const again = (make = reinvokedRun) => join(make("simplify", "s2", T2), agent);
-  test.each([["re-invocation", reinvokedRun], ["loaded earlier", reloadedRun]])("of the built-in /simplify counts after its first text (%s)", (_form, make) => {
+  test.each(FORMS)("of the built-in /simplify counts after its first text (%s)", (_form, make) => {
     expect(calls(join(builtIn, again(make)), AFTER_T1)).toEqual(["s2"]);
     expect(calls(join(reminder([{ name: "simplify", path: "bundled:simplify", content: "Review target: x" }]), again(make)), AFTER_T1)).toEqual(["s2"]);
   });
-  test.each([["re-invocation", reinvokedRun], ["loaded earlier", reloadedRun]])("of a copy of /simplify does not count as the built-in (%s)", (_form, make) => {
+  test.each(FORMS)("of a copy of /simplify does not count as the built-in (%s)", (_form, make) => {
     const copy = skillRun("simplify", "s1", T1);
     expect(calls(join(copy, again(make)), AFTER_T1)).toEqual([]);
     expect(calls(join(copy, reinvokedRun("simplify", "s0", T1), again(make)), AFTER_T1)).toEqual([]);
@@ -85,6 +98,16 @@ describe("a repeated call that links the re-invocation sentence", () => {
       refuses(join(before, altered, agent), AFTER_T1);
       refuses(join(before, reinvokedRun("simplify", "s2", T2, "tdd"), agent), AFTER_T1);
     }
+  });
+  test("of a copy of /simplify is refused when the sentence differs, with the built-in's text after it or in it", () => {
+    const copy = skillRun("simplify", "s1", T1);
+    const altered = "(Re-invocation of /simplify - the skill instructions were previously loaded.)";
+    const after = join(linkedRun("simplify", "s2", altered, T2), simplifyCall("s2", T2).split("\n")[2]);
+    const inside = linkedRun("simplify", "s2", `${altered}\n\n${BUILT_IN_SIMPLIFY}`, T2);
+    for (const again of [after, inside]) refuses(join(copy, again, agent), AFTER_T1);
+  });
+  test("a first /simplify call whose text the harness did not add is refused", () => {
+    refuses(join(builtIn.replace('"isMeta":true', '"isMeta":false'), agent));
   });
   test("of the built-in /simplify counts when it was loaded after the reminder", () => {
     const copy = { name: "simplify", path: "projectSettings:simplify", content: skillRun("simplify", "x").split("\n")[2] };
@@ -145,6 +168,24 @@ describe("two changes in one session", () => {
     expect(of("auto-x", longer)).toEqual([]);
     expect(of("auto-x-2", longer)).toEqual(["c1"]);
     expect(of("auto-x-2", tdd("c1", T1, "C:/tmp/auto-x"))).toEqual([]);
+  });
+  test.each(["auto-x+two", "auto-x two", "auto-x(2)", "AUTO-X@2"])("the listed worktree %s is not auto-x", (longer) => {
+    const inLonger = join(touches("C:/tmp/auto-x/a.mjs"), touches(`C:/tmp/${longer}/file.mjs`));
+    const listed = (folder: string, args: string) => calls(join(inLonger, tdd("c1", T1, args)), { folder, worktrees: [...worktrees, `C:/tmp/${longer}`] });
+    expect(listed("auto-x", `C:/tmp/${longer}/file`)).toEqual([]);
+    expect(listed(longer, `C:/tmp/${longer}/file`)).toEqual(["c1"]);
+    expect(listed(longer, "C:/tmp/auto-x")).toEqual([]);
+    expect(listed("auto-x", `C:/tmp/${longer} and C:/tmp/auto-x`)).toEqual(["c1"]);
+  });
+  test("a full stop after the name ends it", () => {
+    expect(of("auto-x", tdd("c1", T1, "Review C:/tmp/auto-y."))).toEqual([]);
+    expect(of("auto-x", tdd("c1", T1, "Not C:/tmp/auto-y. Review C:/tmp/auto-x."))).toEqual(["c1"]);
+    expect(of("auto-x", tdd("c1", T1, "C:/tmp/auto-x.old and C:/tmp/auto-y"))).toEqual([]);
+  });
+  test("an unreadable time stops the record only for a run that is not another worktree's", () => {
+    const noTime = (args: string) => tdd("c1", T1, args).replace(`"timestamp":"${T1}"`, '"timestamp":"soon"');
+    expect(of("auto-x", noTime("C:/tmp/auto-y"), tdd("c2", T2))).toEqual(["c2"]);
+    expect(() => of("auto-x", noTime("C:/tmp/auto-x"))).toThrow(/timestamp/);
   });
   test("a run without arguments, or with arguments that are not a text, counts", () => {
     for (const args of [undefined, "", null, 5, { path: "C:/tmp/auto-y" }, ["C:/tmp/auto-y"]]) {

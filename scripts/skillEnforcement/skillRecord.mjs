@@ -168,8 +168,9 @@ function skillStarts(records) {
   return { calls, starts: [...called, ...typed] };
 }
 
-/** What a repeated Skill call can link instead of the skill's text (Claude Code 2.1.354). The first form follows a compaction. */
+/** What a repeated Skill call can link instead of the skill's text (Claude Code 2.1.308 to 2.1.354). The second form follows a compaction. */
 const repeatNotes = (name) => [
+  `Skill /${normSkill(name)} is already loaded above; instructions unchanged.`,
   `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`,
   `(Re-invocation of /${normSkill(name)} \u2014 the skill instructions were previously loaded; the arguments or dynamic output below are new.)`,
 ];
@@ -195,14 +196,18 @@ const loadOf = (records, start) =>
 
 const isRepeat = (records, start) => linkedTo(records, start).some((r) => isRepeatNote(r, start.name));
 
-/** A line of the built-in /simplify's own text. All 235 real calls read on 2026-12-24 linked it or a repeat note. */
-const BUILT_IN_SIMPLIFY = /(?:^|\n)`\/simplify \u2192 /;
+/** The start of the built-in /simplify's own text, as in all 148 real first calls read on 2026-12-24. */
+const BUILT_IN_SIMPLIFY = /^(?:Review target: [\s\S]*?\n\n)?`\/simplify \u2192 /;
 
-/** The built-in /simplify's text that a first call of it linked, with no source: that text names no directory. */
+/**
+ * The built-in /simplify's text that a first call of it linked, with no source: that text names no directory.
+ * Only the first linked text decides: after an unknown sentence, a later text can belong to a copy.
+ */
 function builtInLoadOf(records, start) {
   if (normSkill(start.name) !== "simplify" || isRepeat(records, start)) return undefined;
-  const record = linkedTo(records, start).find((r) => r.type === "user" && r.isMeta && BUILT_IN_SIMPLIFY.test(textOf(r.message?.content)));
-  return record && { start, record, source: undefined };
+  const record = linkedTo(records, start).find((r) => r.type === "user");
+  const known = record?.isMeta && BUILT_IN_SIMPLIFY.test(textOf(record.message?.content).replaceAll("\r", ""));
+  return known ? { start, record, source: undefined } : undefined;
 }
 
 /** True for a typed command, and for a Skill call that has a result without an error. */
@@ -276,8 +281,15 @@ function runOf(start, context) {
   return source && loadedRepositorySkill(source, name, skillBodies.get(name), personalDirs) ? { skill: name } : null;
 }
 
-/** The folder as a whole path segment: "auto-x" is not "auto-x-2". */
-const segmentOf = (folder) => new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
+/** Where a folder name ends. A full stop that ends a sentence also ends the name. */
+const NAME_END = String.raw`(?![\w-]|\.\w)`;
+
+/** The folder as a whole path segment: "auto-x" is not "auto-x-2", nor a longer name in `names` such as "auto-x two". */
+function segmentOf(folder, names) {
+  const longer = names.filter((name) => name.length > folder.length && name.toLowerCase().startsWith(folder.toLowerCase()))
+    .map((name) => `(?!${escapeRegExp(name.slice(folder.length))}${NAME_END})`);
+  return new RegExp(String.raw`[\\/]${escapeRegExp(folder)}${NAME_END}${longer.join("")}`, "i");
+}
 
 /**
  * Every qualifying run in one transcript at or after `notBefore`; none when `folder` is given and no tool call names it.
@@ -285,21 +297,21 @@ const segmentOf = (folder) => new RegExp(String.raw`[\\/]${escapeRegExp(folder)}
  */
 function runsIn({ session, agent, records }, { skillBodies, personalDirs, notBefore, folder, worktrees = [] }) {
   const { calls, starts } = skillStarts(records);
-  const named = folder && segmentOf(folder);
-  if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
   // path.win32 accepts both separators on every system.
-  const others = named ? worktrees.map((tree) => path.win32.basename(tree))
-    .filter((other) => other && other.toLowerCase() !== folder.toLowerCase()).map(segmentOf) : [];
+  const names = worktrees.map((tree) => path.win32.basename(tree)).filter(Boolean);
+  const named = folder && segmentOf(folder, names);
+  if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
+  const others = named ? names.filter((name) => name.toLowerCase() !== folder.toLowerCase()).map((name) => segmentOf(name, names)) : [];
   const results = new Map(blocksOf(records, "user").filter((r) => r.block.type === "tool_result").map((r) => [r.block.tool_use_id, r]));
   const context = { records, calls, results, skillBodies, personalDirs };
   return starts.flatMap((start) => {
-    const time = start.record.timestamp;
-    if (!Number.isFinite(Date.parse(time))) throw unknown("timestamp");
-    // A run from before the branch, or for another worktree, is not this change's, so its form is not judged.
-    if (Date.parse(time) < notBefore) return [];
+    // A run for another worktree, or from before the branch, is not this change's, so its form is not judged.
     const args = typeof start.args === "string" ? start.args : "";
     const namesFolder = Boolean(named && named.test(args));
     if (!namesFolder && others.some((other) => other.test(args))) return [];
+    const time = start.record.timestamp;
+    if (!Number.isFinite(Date.parse(time))) throw unknown("timestamp");
+    if (Date.parse(time) < notBefore) return [];
     const found = runOf(start, context);
     return found ? [{ ...found, namesFolder, session, agent, call: start.id, time }] : [];
   });

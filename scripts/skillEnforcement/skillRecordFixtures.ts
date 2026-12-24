@@ -61,6 +61,10 @@ export const reloadedRun = (name: string, id: string, timestamp = AT, named = na
 export const reinvokedRun = (name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) =>
   linkedRun(name, id, `(Re-invocation of /${named} \u2014 the skill instructions were previously loaded; the arguments or dynamic output below are new.)\n\nthe diff`, timestamp);
 
+/** A repeated call as Claude Code 2.1.308 and 2.1.353 also answer it. */
+export const loadedAboveRun = (name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) =>
+  linkedRun(name, id, `Skill /${named} is already loaded above; instructions unchanged.`, timestamp);
+
 /** A tool call that works on a file, which ties a transcript to a worktree. */
 export const touches = (file: string) => lines(call(`read-${file.length}`, "msg-read", "Read", { file_path: file }, AT));
 
@@ -79,7 +83,7 @@ export const typedRun = (skill: string, { body, args }: { body?: string; args?: 
   lines({ type: "user", isMeta: true, message: { content: sourceText(skill, { body }) } }),
 ].join("\n");
 
-/** The start of the built-in's text, which every one of 233 real calls that linked a text carried (2026-12-24). */
+/** The start of the built-in's text, as in all 148 real first calls read on 2026-12-24. */
 export const BUILT_IN_SIMPLIFY = "Review target: `the diff`\n\n`/simplify \u2192 4 cleanup agents in parallel \u2192 apply the fixes`";
 
 /** A call of the built-in /simplify. */
