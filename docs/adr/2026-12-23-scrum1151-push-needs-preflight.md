@@ -55,12 +55,12 @@ The scan did not know that a backslash escapes a quote in Bash. In `echo \"; git
 
 - PowerShell does not escape a quote with a backslash. The scan now reads the command both ways, and it takes text as quoted only when both readings do. If the two disagree, a step in that text counts.
 - Bash pairs the quotes inside `"$(…)"` on their own. In `echo "$(echo "q"; git push; echo "z")"` the scan took the push for quoted text. From the first quoted text that holds `$(` or a backtick, the scan now takes nothing as quoted text.
-- An option value can have quoted parts, and the scan reads each value in one way only. Before, the time doubled about once for every option with a quoted value: 27 of them took 8.5 seconds.
+- An option value can have quoted parts, and an escaped quote in it does not start one. The scan reads each option in one way only. Before, the time doubled about once for every quoted value or long option, and 27 of them took more than 8 seconds.
 - `git status; git -c credential.helper='!f x' push` is now refused with the advice to push on its own. Before, the hook asked for the skills of a money change instead and gave no such advice.
 
 `gitStepQuotes.test.ts` has the scan's cases, and `pushPreflight.test.ts` has the last one. On 50,206 different git commands from real sessions, the old and the new scan gave the same answer for all but 22.
 
-Two costs stay. A command that only names a file or a pattern with the words, such as `ls 'git push'`, still counts as a push, because the scan cannot know every program that runs its arguments. The scan's time also grows with the square of the length for some texts: 60,000 opening braces took 2.4 seconds. The hook refuses the step if it runs longer than 30 seconds.
+Two costs stay. A command that only names a file or a pattern with the words, such as `ls 'git push'`, still counts as a push, because the scan cannot know every program that runs its arguments. The scan's time also grows with the square of the length for some texts: 60,000 opening braces took 2.4 seconds. The hook refuses the step if it runs longer than 30 seconds (`timeout` and `onFailure` in `.claude/settings.json`).
 
 ## How to undo it
 

@@ -36,9 +36,10 @@ export function gitExecutable(exists = existsSync, resolve = resolveTrustedGitEx
 }
 
 // An option value with its quoted parts, or a run of non-spaces when a quote does not close. The lookahead keeps one reading, so options cannot backtrack.
-const ARG = String.raw`(?=(?<arg>(?:"[^"]*"|'[^']*'|[^\s"'])+(?!\S)|\S+))\k<arg>`;
+const ARG = String.raw`(?=(?<arg>(?:\\["']|"[^"]*"|'[^']*'|[^\s"'])+(?!\S)|\S+))\k<arg>`;
+const GIT_OPTIONS = String.raw`((?:\s+(?:-[Cc]\s+${ARG}|-(?![Cc]\s)[\w-]+(?:=\S+)?))*)`;
 const GIT_STEP = new RegExp(
-  String.raw`\bgit(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(?<step>commit|push)\b`,
+  String.raw`\bgit(?:\.\w+)?\b${GIT_OPTIONS}\s+(?<step>commit|push)\b`,
   "gi",
 );
 // A match is skipped only when git is an argument to one of these, as in
@@ -181,7 +182,7 @@ const GIT_BUILTINS = new Set([
   "update-index", "update-ref", "verify-commit", "verify-tag", "version", "whatchanged", "worktree", "write-tree",
 ]);
 const GIT_COMMAND = new RegExp(
-  String.raw`${COMMAND_POSITION}(?:[\w./~-]*/)?git(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(?<sub>[^\s;&|()]+)`,
+  String.raw`${COMMAND_POSITION}(?:[\w./~-]*/)?git(?:\.\w+)?\b${GIT_OPTIONS}\s+(?<sub>[^\s;&|()]+)`,
   "gi",
 );
 // The same, once quotes are removed (`git "-c" alias.p=push p`); only the config options are read there.

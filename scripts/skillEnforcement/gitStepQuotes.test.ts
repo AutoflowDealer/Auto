@@ -43,9 +43,28 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     expect(stepsOf(command)).toEqual([{ step, dirs, unknown: false }]);
   });
 
-  test("many quoted options do not make the scan backtrack", () => {
+  test.each([
+    [String.raw`git -c a=b\' push; echo \' commit`, "push"],
+    [String.raw`git -c a=b\" push origin HEAD; echo \" commit`, "push"],
+    [String.raw`git -c a=b\' commit -m x; echo \' push`, "commit"],
+  ])("an escaped quote in an option value does not hide the step in %s", (command, step) => {
+    expect(stepsOf(command)).toContainEqual({ step, dirs: [], unknown: false });
+  });
+
+  test.each([
+    ['echo "a; git push', 1],
+    [String.raw`git -c k='!f push`, 1],
+    [String.raw`git push \ `.trim(), 1],
+    [String.raw`echo "git push" \ `.trim(), 0],
+    ["", 0],
+    ["git", 0],
+  ])("an unfinished command is read without losing a push in %s", (command, pushes) => {
+    expect(stepsOf(command).filter((s) => s.step === "push")).toHaveLength(pushes);
+  });
+
+  test.each(['-C "x"', '--x="y"', "--no-pager", "-C -C"])("many %s options do not make the scan backtrack", (option) => {
     const start = performance.now();
-    expect(stepsOf(`git ${'-C "x" '.repeat(27)}status`)).toEqual([]);
+    expect(stepsOf(`git ${`${option} `.repeat(27)}status`)).toEqual([]);
     expect(performance.now() - start).toBeLessThan(2000);
   }, 20_000);
 });
