@@ -549,10 +549,9 @@ export async function ensureOpenAccountingPeriod(
   const windowEnd = windowStart + windowMs;
   const orgId = await resolveOrgId(page);
 
-  // The period card, its Create dialog and the table all render on the
-  // reconcile section (the settings section only shows the chart). gotoOrgRoute
-  // matches on the bare pathname, so the deep link is navigated to directly.
-  await page.goto(`/${orgId}/accounting?section=reconcile`);
+  // The period card, its Create dialog and the table all render on the page that
+  // closes the month (the setup page only shows the chart).
+  await page.goto(`/${orgId}/accounting/close`);
   await dismissOverlays(page);
 
   for (const [index, period] of utcMonthPeriodsCovering(new Date(windowStart), windowMs).entries()) {

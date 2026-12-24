@@ -59,7 +59,7 @@ function recordFault(plan, record) {
 function judgeCell(cell, result) {
   if (!result) return { gap: `${nameOf(cell)}: no result` };
   if (result.status === "skipped") return { gap: `${nameOf(cell)}: skipped` };
-  if (result.status === "failed") return { failure: `${nameOf(cell)}: failed` };
+  if (result.status === "failed") return { failure: `${nameOf(cell)}: failed${isText(result.why) ? ` (${result.why})` : ""}` };
   return result.attempts > 1 ? { failure: `${nameOf(cell)}: passed only on retry` } : {};
 }
 
@@ -77,7 +77,7 @@ function decide(plan, record) {
 
 /**
  * @param {any} plan what the plan command printed
- * @param {any} record `{ head, mapDigest, cells: [{ ...cell, status, attempts }] }`
+ * @param {any} record `{ head, mapDigest, cells: [{ ...cell, status, attempts, why? }] }`
  * @returns {{ verdict: keyof typeof EXIT, exitCode: number, reasons: string[], head: string | null,
  *   mapDigest: string | null, required: number }}
  */
