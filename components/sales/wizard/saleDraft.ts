@@ -47,8 +47,10 @@ export function toDraft(data: WizardData): SaleDraft {
 /**
  * The stored shape (convex/wizardDraftData.ts). The price of each car is final:
  * a single car takes the desired profit into its price, several cars never do.
+ * The return type stays inferred: declared as `WizardData`, every optional field
+ * becomes "may be missing" and the contract-skew check cannot prove it is sent.
  */
-export function toStored(draft: SaleDraft): WizardData {
+export function toStored(draft: SaleDraft) {
   const isMulti = draft.lines.length > 1;
   return {
     vehicleId: draft.lines[0]?.vehicleId ?? "",
@@ -68,7 +70,7 @@ export function toStored(draft: SaleDraft): WizardData {
     vehicleItems: isMulti
       ? draft.lines.map((line) => ({ vehicleId: line.vehicleId, unitPrice: line.unitPrice }))
       : undefined,
-  };
+  } satisfies WizardData;
 }
 
 /** Reads a saved draft or an approval snapshot. Reading twice equals reading once. */
