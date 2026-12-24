@@ -61,7 +61,11 @@ The scan did not know that a backslash escapes a quote in Bash. In `echo \"; git
 
 `gitStepQuotes.test.ts` has the scan's cases, and `pushPreflight.test.ts` has the last one. On 50,206 different git commands from real sessions, the old and the new scan gave the same answer for all but 25.
 
-Three limits stay. A command that only names a file or a pattern with the words, such as `ls 'git push'`, still counts as a push, because the scan cannot know every program that runs its arguments. The scan's time also grows with the square of the length for some texts: 60,000 opening braces took 2.4 seconds, and 45,000 characters of `git push x` took 4 seconds. The hook refuses the step if it runs longer than 30 seconds (`timeout` and `onFailure` in `.claude/settings.json`). An escaped space inside a second pair of quotes, as in `bash -c "git --git-dir=/a\\ b push"`, still hides the step. The old scan did not see it either.
+These limits stay. A command that only names a file or a pattern with the words, such as `ls 'git push'`, still counts as a push, because the scan cannot know every program that runs its arguments. The scan's time also grows with the square of the length for some texts: 60,000 opening braces took 2.4 seconds, and 45,000 characters of `git push x` took 4 seconds. The hook refuses the step if it runs longer than 30 seconds (`timeout` and `onFailure` in `.claude/settings.json`). An escaped space inside a second pair of quotes, as in `bash -c "git --git-dir=/a\\ b push"`, still hides the step. The old scan did not see it either. Neither scan sees `gh pr "create"`, with quotes around a word of the command.
+
+Two things got stricter. After quoted text that holds `$(` or a backtick, the words "git push" in later quotes count as a push, also when single quotes make that text plain. `git -C "" log` counts as a possible step, because an empty value leaves nothing between the options once the quotes are gone.
+
+One step that the old scan refused is now missed: a commit two `bash -c` levels deep, with the word `git` split by a quote. The old scan found it because it misread the quotes around it. To find it on purpose, the scan must parse each inner command as a shell does, which is a larger change than this fix.
 
 ## How to undo it
 
