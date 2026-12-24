@@ -67,7 +67,7 @@
         },
         {
           "kind": "link",
-          "from": "components/vehicles/VehicleDetailsDialog.tsx",
+          "from": "components/vehicles/page/carNowWords.ts",
           "note": "?sourceLikeVehicleId"
         }
       ],
@@ -1122,8 +1122,8 @@
       "proof": [
         {
           "covers": "access",
-          "file": "components/vehicles/VehiclePageRoleReads.test.tsx",
-          "testName": "%s can open a vehicle; Marketing is offered only with view:settings"
+          "file": "components/vehicles/list/VehicleLot.test.tsx",
+          "testName": "a viewer changes nothing"
         },
         {
           "covers": "render",
@@ -1140,6 +1140,101 @@
           "covers": "interaction",
           "testName": null,
           "gap": "no browser scenario edits or deletes a vehicle, or changes its cost or landed costs"
+        }
+      ]
+    },
+    {
+      "id": "vehicle",
+      "route": "/[orgId]/vehicles/[vehicleId]",
+      "pageFile": "app/(dashboard)/[orgId]/vehicles/[vehicleId]/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/vehicles/[vehicleId]/**",
+        "app/(dashboard)/[orgId]/vehicles/layout.tsx",
+        "components/vehicles/**",
+        "components/test_drives/TestDriveDialog.tsx",
+        "components/work_orders/WorkOrderDialog.tsx",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/facebookIntegrations.ts",
+        "convex/finance.ts",
+        "convex/importMappings.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/socialEngagement.ts",
+        "convex/socialIntegrations.ts",
+        "convex/socialPostingData.ts",
+        "convex/subscriptions.ts",
+        "convex/suppliers.ts",
+        "convex/test_drives.ts",
+        "convex/users.ts",
+        "convex/vehicleEdits.ts",
+        "convex/vehicleLinks.ts",
+        "convex/vehicleRequests.ts",
+        "convex/vehicleStock.ts",
+        "convex/vehicles.ts",
+        "convex/workOrders.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/vehicles/list/LotRow.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/search/GlobalSearchModal.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/leads/LeadWorkspace.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/suppliers/management/SupplierVehicleTarget.tsx",
+          "note": "?supplierVehicleId and ?highlightId on the list"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:vehicles"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "See what one car needs now and whose turn it is",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/vehicles/page/VehiclePage.test.tsx",
+          "testName": "without the cost permission no cost, least profit or repair cost shows, and nothing hints at one"
+        },
+        {
+          "covers": "render",
+          "file": "components/vehicles/Rt11LandedCostsVisualFixture.test.tsx",
+          "testName": "RT11 landed cost markup %s"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens the page of one car; its reservation, deposit, cost and status actions are component tests"
         }
       ]
     },

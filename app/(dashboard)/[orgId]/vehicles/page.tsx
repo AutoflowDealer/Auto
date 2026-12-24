@@ -8,8 +8,9 @@ export default function VehiclesPage() {
   const { activeOrgId } = useOrg();
   return (
     <RoleGuard permissions={["view:vehicles"]}>
-      <SupplierVehicleTarget orgId={activeOrgId} />
-      <VehicleLot />
+      <SupplierVehicleTarget orgId={activeOrgId}>
+        <VehicleLot />
+      </SupplierVehicleTarget>
     </RoleGuard>
   );
 }
