@@ -358,7 +358,7 @@ test("a car edit shows what changes, and only that", () => {
 });
 
 test("a figure the server withheld is said to be withheld", () => {
-  show([{ ...edit, withheld: "COST" } as Request]);
+  show([{ ...edit, withheld: ["COST"] }]);
   expect(page()).toContain("Some figures are not shown to you.");
 });
 
