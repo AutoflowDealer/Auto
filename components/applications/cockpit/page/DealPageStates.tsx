@@ -81,10 +81,11 @@ export function DealPageBoundary({ children }: Readonly<{ children: ReactNode }>
 }
 
 /** One section's own read failed. The rest of the page still works. */
-export function DealPartBoundary({ children }: Readonly<{ children: ReactNode }>) {
+export function DealPartBoundary({ children, onFailure }: Readonly<{ children: ReactNode; onFailure?: () => void }>) {
   const { t } = useLanguage();
   return (
     <MoneySurfaceErrorBoundary
+      onError={onFailure}
       fallback={
         <p role="alert" className="font-semibold text-(--show-amber-text)">
           {t("DealPagePartFailed")}

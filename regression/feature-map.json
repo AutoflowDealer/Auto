@@ -20,6 +20,7 @@
       "pageFile": "app/(dashboard)/[orgId]/sales/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/sales/page.tsx",
+        "components/quotes/**",
         "components/sales/**",
         "components/accounting/ReceiptBankSelect.tsx",
         "components/suppliers/SupplierSelect.tsx",
@@ -39,6 +40,7 @@
         "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/paymentVouchers.ts",
+        "convex/quoteBoard.ts",
         "convex/quotes.ts",
         "convex/sales.ts",
         "convex/suppliers.ts",
@@ -65,7 +67,7 @@
         },
         {
           "kind": "link",
-          "from": "components/vehicles/VehicleDetailsDialog.tsx",
+          "from": "components/vehicles/page/carNowWords.ts",
           "note": "?sourceLikeVehicleId"
         }
       ],
@@ -283,16 +285,23 @@
         "app/(dashboard)/[orgId]/approvals/**",
         "components/approvals/**",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "convex/applications.ts",
+        "convex/approvalFeed.ts",
         "convex/approvals.ts",
         "convex/cashBalanceViews.ts",
         "convex/cashDealCloseout.ts",
         "convex/cashSaleBalanceApprovals.ts",
+        "convex/collections.ts",
         "convex/depositRequests.ts",
         "convex/deposits.ts",
         "convex/memberships.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
-        "convex/retainedCreditRefunds.ts"
+        "convex/retainedCreditRefunds.ts",
+        "convex/suppliers.ts",
+        "convex/vehicleEdits.ts",
+        "convex/vehicleRequests.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
@@ -327,13 +336,13 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Approve or reject below-minimum profit and confirm deposits",
+      "primaryTask": "Decide the team's requests: prices, deposits, refunds, unpaid balances and car changes",
       "languages": [
         "en",
         "ar"
       ],
       "money": true,
-      "readyMarker": "[data-testid=approval-card] or the empty state",
+      "readyMarker": "#approval-first or the empty state",
       "proof": [
         {
           "covers": "render",
@@ -1064,6 +1073,7 @@
         "convex/vehicleEdits.ts",
         "convex/vehicleLinks.ts",
         "convex/vehicleRequests.ts",
+        "convex/vehicleStock.ts",
         "convex/vehicles.ts",
         "convex/workOrders.ts"
       ],
@@ -1113,8 +1123,8 @@
       "proof": [
         {
           "covers": "access",
-          "file": "components/vehicles/VehiclePageRoleReads.test.tsx",
-          "testName": "%s can open a vehicle; Marketing is offered only with view:settings"
+          "file": "components/vehicles/list/VehicleLot.test.tsx",
+          "testName": "a viewer changes nothing"
         },
         {
           "covers": "render",
@@ -1131,6 +1141,101 @@
           "covers": "interaction",
           "testName": null,
           "gap": "no browser scenario edits or deletes a vehicle, or changes its cost or landed costs"
+        }
+      ]
+    },
+    {
+      "id": "vehicle",
+      "route": "/[orgId]/vehicles/[vehicleId]",
+      "pageFile": "app/(dashboard)/[orgId]/vehicles/[vehicleId]/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/vehicles/[vehicleId]/**",
+        "app/(dashboard)/[orgId]/vehicles/layout.tsx",
+        "components/vehicles/**",
+        "components/test_drives/TestDriveDialog.tsx",
+        "components/work_orders/WorkOrderDialog.tsx",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/facebookIntegrations.ts",
+        "convex/finance.ts",
+        "convex/importMappings.ts",
+        "convex/memberships.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/socialEngagement.ts",
+        "convex/socialIntegrations.ts",
+        "convex/socialPostingData.ts",
+        "convex/subscriptions.ts",
+        "convex/suppliers.ts",
+        "convex/test_drives.ts",
+        "convex/users.ts",
+        "convex/vehicleEdits.ts",
+        "convex/vehicleLinks.ts",
+        "convex/vehicleRequests.ts",
+        "convex/vehicleStock.ts",
+        "convex/vehicles.ts",
+        "convex/workOrders.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/vehicles/list/LotRow.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/search/GlobalSearchModal.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/leads/LeadWorkspace.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/suppliers/management/SupplierVehicleTarget.tsx",
+          "note": "?supplierVehicleId and ?highlightId on the list"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:vehicles"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "See what one car needs now and whose turn it is",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/vehicles/page/VehiclePage.test.tsx",
+          "testName": "without the cost permission no cost, least profit or repair cost shows, and nothing hints at one"
+        },
+        {
+          "covers": "render",
+          "file": "components/vehicles/Rt11LandedCostsVisualFixture.test.tsx",
+          "testName": "RT11 landed cost markup %s"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens the page of one car; its reservation, deposit, cost and status actions are component tests"
         }
       ]
     },
@@ -1195,8 +1300,13 @@
         "components/messages/MessagesPageClient.tsx",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "components/leads/leadDates.ts",
+        "convex/customers.ts",
         "convex/directMessages.ts",
-        "convex/users.ts"
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/search.ts",
+        "convex/users.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
@@ -1380,34 +1490,18 @@
         "app/(dashboard)/[orgId]/social-inbox/page.tsx",
         "components/social-inbox/**",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
-        "components/leads/LeadFilters.tsx",
-        "components/leads/LeadStage.tsx",
-        "components/leads/ReplyDestination.tsx",
-        "components/leads/SocialConversationDialog.tsx",
-        "components/leads/SocialDmReplyBar.tsx",
-        "components/leads/SocialFbThread.tsx",
-        "components/leads/SocialVehicleLinker.tsx",
-        "components/leads/leadDates.ts",
         "components/leads/leadDisplay.ts",
-        "components/leads/socialPostUrl.ts",
-        "components/leads/useLeadQueue.ts",
+        "components/tasks/TaskFields.tsx",
+        "components/tasks/WorkDialog.tsx",
         "convex/aiDrafts.ts",
-        "convex/customers.ts",
-        "convex/dashboardShowroom.ts",
         "convex/facebookEngagement.ts",
+        "convex/facebookIntegrations.ts",
         "convex/instagramEngagement.ts",
-        "convex/leadActivities.ts",
-        "convex/leadLifecycle.ts",
-        "convex/leadReplies.ts",
-        "convex/leads.ts",
         "convex/memberships.ts",
-        "convex/orgCustomFields.ts",
-        "convex/orgPipelineStages.ts",
-        "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/socialInbox.ts",
         "convex/socialInboxBackfill.ts",
-        "convex/tasks.ts",
+        "convex/socialIntegrations.ts",
         "convex/vehicles.ts"
       ],
       "entryPoints": [
@@ -1454,6 +1548,16 @@
           "covers": "interaction",
           "file": "components/messages/InboxCommands.test.tsx",
           "testName": "shows a manager the resync menu and runs each repair with the exact args"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/social-inbox/SocialDesk.test.tsx",
+          "testName": "a private reply says who sees it, on which platform and account, and is sent as typed"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/social-inbox/SocialDesk.test.tsx",
+          "testName": "a public reply is called public before it is posted, and answers that comment"
         },
         {
           "covers": "interaction",

@@ -43,7 +43,8 @@
     "testName": "SCRUM-1068: the deal screen mounts the set-off section and offers only the set-off's void, with its own copy"
   },
   "sourceGlobs": [
-    "components/applications/cockpit/DealCockpitHeader.tsx",
+    "components/applications/cockpit/page/DealOptionsMenu.tsx",
+    "components/applications/cockpit/page/DealPageHead.tsx",
     "components/applications/cockpit/useDealForwardActions.ts",
     "components/applications/cockpit/DealTransferDialogs.tsx",
     "components/applications/ForwardCorrectionDialog.tsx"

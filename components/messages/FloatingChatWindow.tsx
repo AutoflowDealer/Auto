@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useCallback } from "react";
 import { useMutation, useQuery, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
@@ -11,12 +11,16 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { StaffComposer } from "./StaffComposer";
 import { toast } from "@/components/ui/sonner";
 import { MessageBubble } from "./MessageBubble";
+import { RecordLink } from "./RecordLink";
 import { useChatAutoScroll } from "./useChatAutoScroll";
+import { useDraftText } from "./useOutbox";
+import { useReadReceipt } from "./useReadReceipt";
 import { playSound } from "@/lib/messageSounds";
 import { cn } from "@/lib/utils";
 import { X, ChevronUp, BellOff, Bell, ChevronDown } from "lucide-react";
 
 interface Props {
+  orgId: Id<"organizations">;
   conversationId: Id<"dmConversations">;
   currentUserId: Id<"users">;
   count?: number;
@@ -24,6 +28,7 @@ interface Props {
 }
 
 export function FloatingChatWindow({
+  orgId,
   conversationId,
   currentUserId,
   index,
@@ -33,7 +38,7 @@ export function FloatingChatWindow({
   const { closeChat, toggleMinimize, minimizedChats } = useMessenger();
   const isMinimized = minimizedChats.includes(conversationId);
 
-  const [body, setBody] = useState("");
+  const [body, setBody] = useDraftText(orgId, currentUserId, conversationId);
   const inputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevMsgCountRef = useRef(0);
@@ -52,16 +57,11 @@ export function FloatingChatWindow({
   );
 
   const sendMessage = useMutation(api.directMessages.sendMessage);
-  const markRead = useMutation(api.directMessages.markRead);
   const setTypingMutation = useMutation(api.directMessages.setTyping);
   const setMuted = useMutation(api.directMessages.setMuted);
 
-  // Mark read when window is visible (not minimized)
-  useEffect(() => {
-    if (!isMinimized) {
-      markRead({ conversationId }).catch(() => null);
-    }
-  }, [conversationId, isMinimized, markRead, messages?.length]);
+  // Minimized, or on a phone where these windows are hidden, the end of the chat is never in view.
+  const endRef = useReadReceipt(conversationId, messages?.[0]?._id);
 
   // Play sound when new messages arrive from others
   useEffect(() => {
@@ -102,7 +102,7 @@ export function FloatingChatWindow({
     try {
       await sendMessage({ conversationId, body: trimmed });
     } catch {
-      setBody((current) => current || trimmed);
+      setBody((current) => (current ? `${trimmed} ${current}` : trimmed));
       toast.error(t("InboxSendFailed"));
       return;
     }
@@ -316,6 +316,7 @@ export function FloatingChatWindow({
                     latestOutgoing={isMine && latestOutgoingId === msg._id}
                     showAvatar={showAvatar}
                     isGroup={!isDm}
+                    record={msg.record && <RecordLink orgId={conversation.orgId} record={msg.record} />}
                   />
                 );
               })}
@@ -331,6 +332,7 @@ export function FloatingChatWindow({
                 </div>
               )}
             </div>
+            <div ref={endRef} aria-hidden className="h-px shrink-0" />
           </div>
 
           <StaffComposer

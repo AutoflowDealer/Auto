@@ -22,7 +22,8 @@ export const sectionHeadings = (page: Page): Locator => page.locator('[data-test
 
 /** Opens every closed section. A page without sections is left as it is. */
 export async function openDealSections(page: Page): Promise<void> {
-  await page.getByTestId("deal-steps").or(page.getByTestId("deal-stage-rail")).first().waitFor({ state: "attached" });
+  // Both pages draw the header together with the rest; the earlier page folds the stage rail away on a finished deal.
+  await page.getByTestId("deal-header").first().waitFor({ state: "attached" });
   const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
   while ((await closed.count()) > 0) await closed.first().click();
 }
@@ -54,6 +55,11 @@ export async function pressDealOption(page: Page, testId: string): Promise<void>
   await options.or(item).first().waitFor();
   if (await options.isVisible()) await options.click();
   await item.click();
+}
+
+/** A deal's line in the deals list that carries this text: a list item, or a table row in the list before it. */
+export function dealsListRow(page: Page, text: string): Locator {
+  return page.locator(':is(li, tr)[data-testid^="deal-row-"]').filter({ hasText: text }).first();
 }
 
 /** The mark that the deal is closed: the closing step done, or the earlier header badge. */

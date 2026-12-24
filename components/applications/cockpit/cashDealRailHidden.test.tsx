@@ -1,21 +1,20 @@
 /**
- * SCRUM-1099 (decision SCRUM-1099#c26767): a CASH deal's stage rail leaves out the lender stages the server marked
+ * SCRUM-1099 (decision SCRUM-1099#c26767): a CASH deal's steps leave out the lender stages the server marked
  * NOT_APPLICABLE because the deal is cash (credit decision, appraisal, approved purchase amount, confirm finance company
- * payment). They are not relabelled and not drawn. A financed or lease rail is unchanged, its "Not needed" rows included.
+ * payment). They are not relabelled and not drawn.
  *
- * The rail is rendered from `buildDealCockpitStageView`, the same derivation the cockpit uses, so the step numbers, the
- * focus row's "step n of m" and the finished summary are all checked against what is actually drawn.
+ * Rendered from `dealJourney` into the deal page's `DealSteps`, the same derivation the cockpit uses.
  */
 import { afterEach, describe, expect, test } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { applyCashDealStages } from "@/convex/utils/dealStageFacts";
-import { buildDealCockpitStageView } from "./dealCockpitStageView";
-import { DealResponsiveStageRail } from "./DealStageRail";
 import { CASH_RAIL_HIDDEN_STAGE_KEYS } from "./cashDealRail";
+import { buildDealCockpitStageView } from "./dealCockpitStageView";
 import type { DealCockpitData } from "./DealStagePresentation";
-
-type Stage = { key: string; state: string; authority?: string; blocker?: string };
+import { DealResponsiveStageRail } from "./DealStageRail";
+import { DealSteps } from "./page/DealSteps";
+import { dealJourney } from "./page/dealPageJourney";
 
 const LOCALES = {
   en: dictionaries.en as Record<string, string>,
@@ -27,10 +26,10 @@ const LENDER_LABEL_KEYS = ["StageCreditDecision", "StageAppraisal", "StageApprov
 afterEach(cleanup);
 
 /** The financed-cockpit stage order the server emits (`DEAL_STAGE_ORDER`), with the states given. */
-function stagesOf(states: Readonly<Record<string, string>>): Stage[] {
+function stagesOf(states: Readonly<Record<string, string>>): DealCockpitData["stages"] {
   return ["APPLICATION", "CREDIT_DECISION", "APPRAISAL", "APPROVED_PURCHASE", "DELIVERY_ACTIONS", "DISBURSEMENT", "HANDOVER", "SETTLEMENT"].map(
     (key) => ({ key, state: states[key] ?? "PENDING", authority: LENDER_STAGES.includes(key as never) ? "MIRROR" : "DEALER" }),
-  );
+  ) as DealCockpitData["stages"];
 }
 
 const CASH_LIVE = stagesOf({
@@ -44,13 +43,53 @@ const CASH_LIVE = stagesOf({
   SETTLEMENT: "PENDING",
 });
 
-function viewOf(stages: Stage[], t: (key: string) => string) {
-  const deal = {
-    stages,
-    applicationId: "app_1",
-    status: "APPROVED",
-    documents: [],
-  } as unknown as DealCockpitData;
+function renderSteps(stages: DealCockpitData["stages"], t: (key: string) => string, status = "APPROVED") {
+  render(<DealSteps steps={dealJourney({ stages, status } as DealCockpitData)} t={t} />);
+  return within(screen.getByTestId("deal-steps")).getAllByRole("listitem");
+}
+
+describe("a cash deal's steps draw only what happens", () => {
+  test("a cash rail with the four lender stages NOT_APPLICABLE renders none of them, in English and Arabic", () => {
+    for (const [locale, dictionary] of Object.entries(LOCALES)) {
+      const steps = renderSteps(CASH_LIVE, (key) => dictionary[key] ?? key);
+      expect(steps.map((step) => step.getAttribute("data-step")), locale).toEqual(["APPROVAL", "DELIVERY", "CLOSING"]);
+      for (const labelKey of LENDER_LABEL_KEYS) {
+        expect(dictionary[labelKey], `${locale} ${labelKey}`).toBeTruthy();
+        expect(screen.getByTestId("deal-steps").textContent, `${locale} ${labelKey} painted`).not.toContain(dictionary[labelKey]);
+      }
+      // The step the deal is on is the second of the three.
+      expect(steps.findIndex((step) => step.getAttribute("aria-current") === "step"), locale).toBe(1);
+      cleanup();
+    }
+  });
+
+  test("a cash deal still owed after the close has a collection step", () => {
+    const owed = CASH_LIVE.map((stage) =>
+      stage.key === "HANDOVER" ? { ...stage, state: "COMPLETE" as const }
+        : stage.key === "SETTLEMENT" ? { ...stage, state: "CURRENT" as const } : stage,
+    );
+    const steps = renderSteps(owed, (key) => LOCALES.en[key] ?? key, "CLOSED");
+    expect(steps.map((step) => step.getAttribute("data-step"))).toEqual(["APPROVAL", "DELIVERY", "CLOSING", "COLLECTION"]);
+  });
+});
+
+describe("the painted cash steps (bridge for playwright/visual/cash-deal-rail.visual.spec.ts)", () => {
+  test.each(["en", "ar"] as const)("writes the %s cash rail for the visual gate", async (locale) => {
+    const dictionary = LOCALES[locale];
+    expect(renderSteps(CASH_LIVE, (key) => dictionary[key] ?? key)).toHaveLength(3);
+    const directory = process.env.CASH_RAIL_VISUAL_FIXTURE_DIR;
+    if (directory) {
+      const { mkdirSync, writeFileSync } = await import("node:fs");
+      const { resolve } = await import("node:path");
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(resolve(directory, `cash-rail-${locale}.html`), document.body.innerHTML);
+    }
+  });
+});
+
+// The old stage rail is no longer mounted; it stays, with these tests, until it is deleted.
+function viewOf(stages: DealCockpitData["stages"], t: (key: string) => string) {
+  const deal = { stages, applicationId: "app_1", status: "APPROVED", documents: [] } as unknown as DealCockpitData;
   return buildDealCockpitStageView({
     deal,
     activeAppraisalProvider: null,
@@ -62,7 +101,7 @@ function viewOf(stages: Stage[], t: (key: string) => string) {
   });
 }
 
-function renderRail(stages: Stage[], t: (key: string) => string, { showCompleted = true } = {}) {
+function renderRail(stages: DealCockpitData["stages"], t: (key: string) => string, { showCompleted = true } = {}) {
   const view = viewOf(stages, t);
   render(
     <DealResponsiveStageRail
@@ -81,8 +120,8 @@ function renderRail(stages: Stage[], t: (key: string) => string, { showCompleted
   return view;
 }
 
-describe("a cash deal's rail draws only the steps that happen", () => {
-  test("a cash rail with the four lender stages NOT_APPLICABLE renders none of them, in English and Arabic", () => {
+describe("the old cash rail draws only the steps that happen", () => {
+  test("the old rail component renders none of the four lender stages marked NOT_APPLICABLE, in English and Arabic", () => {
     for (const [locale, dictionary] of Object.entries(LOCALES)) {
       const t = (key: string) => dictionary[key] ?? key;
       const view = renderRail(CASH_LIVE, t);
@@ -130,7 +169,7 @@ describe("a cash deal's rail draws only the steps that happen", () => {
     cleanup();
     // Every remaining step complete: the plain "All stages complete (4)" with its tick, no "not needed" at all.
     renderRail(
-      finished.map((stage) => (stage.key === "DELIVERY_ACTIONS" ? { ...stage, state: "COMPLETE" } : stage)),
+      finished.map((stage) => (stage.key === "DELIVERY_ACTIONS" ? { ...stage, state: "COMPLETE" as const } : stage)),
       t,
       { showCompleted: false },
     );
@@ -141,29 +180,14 @@ describe("a cash deal's rail draws only the steps that happen", () => {
 
   test("a cash rail keeps a DISBURSEMENT the server kept on its financed rule (not NOT_APPLICABLE)", () => {
     const t = (key: string) => LOCALES.en[key] ?? key;
-    const stages = CASH_LIVE.map((stage) => (stage.key === "DISBURSEMENT" ? { ...stage, state: "PENDING" } : stage));
+    const stages = CASH_LIVE.map((stage) => (stage.key === "DISBURSEMENT" ? { ...stage, state: "PENDING" as const } : stage));
     renderRail(stages, t);
     expect(screen.getByTestId("deal-stage-node-DISBURSEMENT")).toBeTruthy();
     expect(screen.queryByTestId("deal-stage-node-CREDIT_DECISION")).toBeNull();
   });
 });
 
-describe("the painted cash rail (bridge for playwright/visual/cash-deal-rail.visual.spec.ts)", () => {
-  test.each(["en", "ar"] as const)("writes the %s cash rail for the visual gate", async (locale) => {
-    const dictionary = LOCALES[locale];
-    renderRail(CASH_LIVE, (key: string) => dictionary[key] ?? key);
-    expect(within(screen.getByTestId("deal-stage-rail")).getAllByRole("button")).toHaveLength(4);
-    const directory = process.env.CASH_RAIL_VISUAL_FIXTURE_DIR;
-    if (directory) {
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      const { resolve } = await import("node:path");
-      mkdirSync(directory, { recursive: true });
-      writeFileSync(resolve(directory, `cash-rail-${locale}.html`), document.body.innerHTML);
-    }
-  });
-});
-
-describe("control: a financed rail is unchanged", () => {
+describe("control: a financed rail on the old component is unchanged", () => {
   test("a financed rail with a NOT_APPLICABLE stage still renders it exactly as today", () => {
     const en = LOCALES.en;
     const t = (key: string) => en[key] ?? key;
@@ -193,7 +217,7 @@ describe("control: a financed rail is unchanged", () => {
   test("a stopped deal (CREDIT_DECISION STOPPED, nothing NOT_APPLICABLE) keeps every stage", () => {
     const t = (key: string) => LOCALES.en[key] ?? key;
     const stopped = stagesOf({ APPLICATION: "COMPLETE" }).map((stage) =>
-      stage.key === "APPLICATION" ? stage : { ...stage, state: "STOPPED" },
+      stage.key === "APPLICATION" ? stage : { ...stage, state: "STOPPED" as const },
     );
     expect(viewOf(stopped, t).railStages).toHaveLength(8);
   });

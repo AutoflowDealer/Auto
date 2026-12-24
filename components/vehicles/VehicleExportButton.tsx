@@ -19,7 +19,7 @@ import { downloadVehicleSheet, type VehicleSheetRow } from "@/components/vehicle
  * the vehicles page never pulls the entire inventory just to keep this button
  * enabled.
  */
-export function VehicleExportButton() {
+export function VehicleExportButton({ className }: Readonly<{ className?: string }>) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   const convex = useConvex();
@@ -70,7 +70,7 @@ export function VehicleExportButton() {
   }
 
   return (
-    <Button variant="outline" onClick={handleExport} disabled={exporting || !activeOrgId}>
+    <Button variant="outline" onClick={handleExport} disabled={exporting || !activeOrgId} className={className}>
       <Download className="me-2 h-4 w-4" />
       {exporting ? t("ExportingVehicles" as any) : t("ExportVehicles" as any)}
     </Button>

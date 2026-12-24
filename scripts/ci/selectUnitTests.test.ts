@@ -178,7 +178,7 @@ describe("main", () => {
     const decision = await main(["--event", "push", "--out", "sel.json"], { GITHUB_OUTPUT: githubOutput }, cwd);
     expect(decision.mode).toBe("full");
     expect(readOut(path.join(cwd, "sel.json")).mode).toBe("full");
-    expect(fs.readFileSync(githubOutput, "utf8")).toMatch(/^mode=full\nreason=event 'push'.*\nbase_run_id=\nbase_sha=\nbase_artifact_id=\nbase_attempt=\naffected_switch=off\n$/);
+    expect(fs.readFileSync(githubOutput, "utf8")).toMatch(/^mode=full\nreason=event 'push'.*\nbase_run_id=\nbase_sha=\nbase_artifact_id=\nbase_attempt=\naffected_switch=off\nslices=\[[0-9,]+\]\nslice_count=24\nselected_tests=\ntotal_tests=\n$/);
   });
 
   test("an undecidable pull request (not a git checkout) is full, never a skip", async () => {

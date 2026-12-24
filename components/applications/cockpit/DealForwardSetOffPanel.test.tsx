@@ -44,7 +44,8 @@ vi.mock("convex/react", async () => {
 import { DealForwardSetOffSection } from "./DealForwardSetOffSection";
 import { DealForwardSetOffPanel, type DealForwardSetOffPanelProps } from "./DealForwardSetOffPanel";
 import { DisbursementConfirmationDialog } from "../DisbursementConfirmationDialog";
-import { DealCockpitHeader } from "./DealCockpitHeader";
+import { DealOptionsMenu } from "./page/DealOptionsMenu";
+import { openOptions } from "./page/__fixtures__/openDealPage";
 import type { SetOffCockpitFacts, PendingForwardSetOff } from "./forwardSetOffFigures";
 
 const ORG = "org_1" as Id<"organizations">;
@@ -345,15 +346,14 @@ describe("SCRUM-1068 D6 receipt dialog", () => {
 describe("SCRUM-1068 D11 forward correction", () => {
   test("a set-off on the books offers only its void, never 'report returned'", () => {
     render(
-      <DealCockpitHeader
-        deal={{ applicationId: APP, dealRef: "D-000024", status: "CLOSED", stages: [] }}
-        dealNumberLabel="D-000024"
-        ownerLabel={undefined}
-        updatedLabel="now"
+      <DealOptionsMenu
+        number="D-000024"
+        corrections={[]}
         forwardCorrection={{ canVoid: true, setOff: true, open: null, submitting: false, onOpen: () => {}, onClose: () => {}, onConfirm: () => {} }}
         t={translate}
       />,
     );
+    openOptions();
     expect(screen.getByTestId("deal-forward-void").textContent).toBe("Void the set-off");
     expect(screen.queryByTestId("deal-forward-returned")).toBeNull();
   });

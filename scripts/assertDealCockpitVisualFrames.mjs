@@ -15,14 +15,10 @@ import { pathToFileURL } from "node:url";
 // cannot hide behind another class that grew.
 export const EXPECTED_FRAMES = [
   { key: "base", count: 16, what: "base screenshots (2 locales x 2 themes x 2 viewports x top/bottom)" },
-  { key: "expanded", count: 8, what: "expanded Deal details screenshots (2 locales x 2 themes x 2 viewports, SCRUM-417 UX3)" },
+  { key: "expanded", count: 8, what: "opened-sections screenshots (2 locales x 2 themes x 2 viewports, SCRUM-417 UX3, SCRUM-1206)" },
   { key: "nextStep", count: 16, what: "withheld-close next-step screenshots (2 variants x 8, SCRUM-414)" },
   { key: "panel", count: 8, what: "panel screenshots (SCRUM-414)" },
   { key: "forward", count: 16, what: "forward-step screenshots (2 variants x 2 locales x 2 themes x 2 viewports, SCRUM-435)" },
-  // 9 frames x 8 (2 locales x 2 themes x 2 viewports): the 3 SCRUM-417 UX4
-  // variants, plus SCRUM-446's na-rail (+rail frame), na-view (+rail frame)
-  // and na-finished (+summary frame).
-  { key: "ux4", count: 72, what: "UX4 checklist / step-view screenshots (9 frames x 2 locales x 2 themes x 2 viewports, SCRUM-417 UX4 + SCRUM-446)" },
 ];
 
 /** Frame names sit exactly one directory below the results root (one per test). */
@@ -52,9 +48,8 @@ export function censusFrames(names) {
     expanded,
     nextStep: count("-next-step.png"),
     panel: count("-panel.png"),
-    // UX4 and forward frames end in their variant name, so no other class's
-    // suffix can match them.
-    ux4: frames.filter((name) => name.includes("-ux4-")).length,
+    // Forward frames end in their variant name, so no other class's suffix can
+    // match them.
     forward: frames.filter((name) => name.includes("-forward-")).length,
   };
 }
@@ -78,7 +73,7 @@ export function runCensusCli(resultsDir, out = process.stdout, err = process.std
   const census = censusFrames(listFrames(resultsDir));
   out.write(
     `visual gate screenshots: base ${census.base}, expanded record ${census.expanded}, ` +
-      `withheld-close next-step ${census.nextStep}, panel ${census.panel}, ux4 ${census.ux4}, forward ${census.forward}\n`,
+      `withheld-close next-step ${census.nextStep}, panel ${census.panel}, forward ${census.forward}\n`,
   );
   const errors = frameCensusErrors(census);
   for (const error of errors) err.write(`${error}\n`);

@@ -1,6 +1,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { getOrgCurrency } from "../accounting/workflowHooks";
+import { assertValidAccountingDate } from "../utils/accountingDate";
 import { assertNoOpenSaleInvoiceForUnlinkedReceipt } from "../utils/cashSalePilotGate";
 import { assertSaleInvoiceChequeAllowed } from "../utils/customerCreditPayoutContainment";
 import { assertNoActiveDealUnwind } from "../utils/dealUnwindGuard";
@@ -37,6 +38,7 @@ export async function replaceChequeHandler(
     throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
   }
   assertChequeAsReviewed(oldCheque, args, role);
+  assertValidAccountingDate(args.chequeDate, "Cheque date");
   // SCRUM-447 D9a: REPLACED is terminal for replacement, whatever the lineage.
   // A second replacement of the same row would fork the chain, and a pre-447
   // row lost its applicationId when it was replaced, so its lineage cannot be

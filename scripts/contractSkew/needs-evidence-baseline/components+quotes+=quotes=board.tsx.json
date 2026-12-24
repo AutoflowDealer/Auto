@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/quotes/QuotesBoard.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/quotes/QuotesBoard.tsx",
+      "callSiteId": "components/quotes/QuotesBoard.tsx:87:26",
+      "functionId": "quoteBoard:open",
+      "contractPath": "orgId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "41f426ce86a1bd62",
+      "multiplicity": 1,
+      "rationale": "The board asks for the open quotes of context.orgId, which RowContext declares as an organizations id. The checker reads the destructured context as any, so the value stays unproven here. The backend declares the id and checks the caller's membership of that organization before it reads.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat; evidence-blobs [[\"components/quotes/QuotesBoard.tsx\",\"be9275b6cc33713b0636630c665aca2956c1336c\"],[\"convex/quoteBoard.ts\",\"f6f127d28e5374adb84b9726f620329ded3c04a3\"]] | Reviewed 2026-12-24 after #1157: readUntil and linksOf moved unchanged to convex/utils/quoteLinks.ts, the arguments and the answer of this function are the same; evidence-blobs [[\"components/quotes/QuotesBoard.tsx\",\"be9275b6cc33713b0636630c665aca2956c1336c\"],[\"convex/quoteBoard.ts\",\"43ed037db344acf7e74ef2f169bb6239757f125e\"]]"
+    }
+  ]
+}

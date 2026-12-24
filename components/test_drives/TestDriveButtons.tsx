@@ -8,7 +8,7 @@ export function LogTestDriveButton({ onClick }: { onClick: () => void }) {
   const { t } = useLanguage();
   const { canLog } = useTestDriveAccess();
   if (!canLog) return null;
-  return <Button size="sm" onClick={onClick}>{t("LogTestDrive")}</Button>;
+  return <Button onClick={onClick}>{t("LogTestDrive")}</Button>;
 }
 
 export function CompleteDriveButton({ onClick }: { onClick: () => void }) {
@@ -17,7 +17,7 @@ export function CompleteDriveButton({ onClick }: { onClick: () => void }) {
   if (!canComplete) return null;
   return (
     <div className="mt-3 flex justify-end">
-      <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onClick}>
+      <Button variant="outline" onClick={onClick}>
         {t("CompleteDrive")}
       </Button>
     </div>

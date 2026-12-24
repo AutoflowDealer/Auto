@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -39,10 +39,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { CostBearerSelect } from "@/components/expenses/CostBearerSelect";
 
 import { workOrderSchema, WorkOrderFormValues, WorkOrderDialogProps } from "./work_order.schema";
+import { useKeptForm } from "@/hooks/useKeptForm";
 import { getErrorMessage } from "@/lib/errors";
 
 
-export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceType, workOrder }: WorkOrderDialogProps) {
+export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceType, workOrder, kept, currency = "JOD" }: WorkOrderDialogProps) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const isSourcedVehicle = vehicleSourceType === "SOURCED";
@@ -52,9 +53,9 @@ export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceTy
   // work order posts an expense to the GL before its own row exists, so a
   // per-attempt key would let a lost response post the expense twice.
   // `update` needs no key: it refuses on the work order's own expenseId.
-  const idempotencyKeyRef = useRef<string | null>(null);
+  const ownKeyRef = useRef<string | null>(null);
+  const idempotencyKeyRef = kept?.keyRef ?? ownKeyRef;
   const updateWO = useMutation(api.workOrders.update);
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<WorkOrderFormValues>({
     resolver: zodResolver(workOrderSchema as any),
@@ -71,8 +72,15 @@ export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceTy
     name: "tasks",
   });
 
+  const [isSubmitting, setIsSubmitting] = useKeptForm(form, open, kept);
+  const draftRef = kept?.draftRef;
+  // A window opened again while the first one is still being sent empties once that one is saved.
+  const keptSending = kept?.sending;
+
   useEffect(() => {
-    if (workOrder && open) {
+    if (open && draftRef?.current) {
+      form.reset(draftRef.current);
+    } else if (workOrder && open) {
       form.reset({
         title: workOrder.title,
         status: workOrder.status,
@@ -89,13 +97,13 @@ export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceTy
         costBearer: undefined,
       });
     }
-  }, [workOrder, open, form]);
+  }, [workOrder, open, form, draftRef, keptSending]);
 
   const watchTasks = form.watch("tasks");
   const totalCost = watchTasks.reduce((sum, t) => sum + (Number(t.partsCost) || 0) + (Number(t.laborCost) || 0), 0);
 
   const onSubmit = async (values: WorkOrderFormValues) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || isSubmitting) return;
     // SCRUM-389: the server refuses to complete a SOURCED vehicle's work order
     // without an explicit bearer; say so on the field instead of as a toast.
     if (isSourcedVehicle && values.status === "COMPLETED" && !values.costBearer) {
@@ -132,6 +140,7 @@ export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceTy
         idempotencyKeyRef.current = null;
         toast.success("Work order created successfully!");
       }
+      if (draftRef) draftRef.current = undefined;
       onOpenChange(false);
     } catch (error) {
       toast.error(getErrorMessage(error));
@@ -280,7 +289,7 @@ export function WorkOrderDialog({ open, onOpenChange, vehicleId, vehicleSourceTy
               ))}
 
               <div className="flex justify-end pt-2">
-                <span className="font-semibold text-lg">Total Cost: <span className="text-primary">{totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })} JOD</span></span>
+                <span className="font-semibold text-lg">Total Cost: <span className="text-primary">{totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })} {currency}</span></span>
               </div>
             </div>
 

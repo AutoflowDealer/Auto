@@ -61,6 +61,7 @@ export const FORCE_FULL_PATHS = [
   /^test-utils\//,
   /^scripts\/coverageWorkload\.json$/,
   /^scripts\/runVitestCoverageShards\.mjs$/,
+  /^scripts\/coverageSlicePlan\.mjs$/, // which unit runs on which slice, and how many slices a selection gets
   /^scripts\/ci\//,
   /^\.github\//, // every workflow, action and repository setting: tests read them, and CI itself is what runs the tests
   /^quality\//,

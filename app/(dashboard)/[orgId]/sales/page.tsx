@@ -1,507 +1,253 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useQuery } from "convex/react";
 import { RoleGuard } from "@/components/auth/RoleGuard";
-import { usePaginatedQuery, useQuery, useMutation } from "convex/react";
-import { api } from "@/convex/_generated/api";
-import { useOrg } from "@/components/providers/OrgProvider";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
-import { SalesWizard, WizardDraft } from "@/components/sales/SalesWizard";
-import { PaymentType, WizardData } from "@/components/sales/wizard/types";
-import type { WizardLaunchSeed } from "@/components/sales/wizard/types";
-import { Banknote, CreditCard, TrendingUp, ArrowRight, Clock, CheckCircle2, RotateCcw, FileEdit, X } from "lucide-react";
-import { toast } from "@/components/ui/sonner";
-import { cn } from "@/lib/utils";
+import type { Wording } from "@/components/dashboard/showroom/wording";
+import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
+import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
+import { StatusPanel } from "@/components/page-kit/StatusPanel";
+import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useCurrency } from "@/hooks/useCurrency";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Id } from "@/convex/_generated/dataModel";
-import type { FunctionReturnType } from "convex/server";
-import { useNewSaleLink } from "@/components/sales/useNewSaleLink";
+import { useOrg } from "@/components/providers/OrgProvider";
+import { LastSales } from "@/components/quotes/LastSales";
+import { OlderQuotes } from "@/components/quotes/OlderQuotes";
+import { QuoteDialogs, type QuoteDialog } from "@/components/quotes/QuoteDialogs";
+import type { RowContext } from "@/components/quotes/QuoteRow";
+import { QuotesBoard } from "@/components/quotes/QuotesBoard";
+import type { OpenQuote, QuoteAccess, Scope } from "@/components/quotes/quoteWords";
+import { SellDirect } from "@/components/quotes/SellDirect";
+import { AskedManager, SaleQuestionDialog, UnfinishedSale, type SaleQuestion } from "@/components/quotes/UnfinishedSale";
+import { usePrintQuote } from "@/components/quotes/usePrintQuote";
+import { useSaleWizard, type Prefill } from "@/components/quotes/useSaleWizard";
 import { SaleTrailDialog } from "@/components/sales/SaleTrailDialog";
-import { buildInitialDraftFromApproval } from "@/components/sales/wizard/approvalResume";
+import { pressed, quietLink } from "@/components/tasks/TaskBoard";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { usePermissions } from "@/hooks/use-permissions";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
+import { PERMISSIONS as P } from "@/lib/permissions";
+import { cn } from "@/lib/utils";
 
 export default function SalesHomePage() {
-    return <RoleGuard permissions={["view:sales"]}><SalesHomeContent /></RoleGuard>;
-}
-
-type PrefillVehicle = FunctionReturnType<typeof api.vehicles.get>;
-type PrefillCustomer = FunctionReturnType<typeof api.customers.get>;
-
-function buildFreshWizardPrefill({ hasPrefill, vehicleId, leadId, sourceLikeVehicle }: {
-    hasPrefill: boolean;
-    vehicleId: string | null;
-    leadId: string | null;
-    sourceLikeVehicle: PrefillVehicle | undefined;
-}): (Partial<WizardData> & WizardLaunchSeed) | undefined {
-    if (!hasPrefill) return undefined;
-    return {
-        vehicleId: vehicleId ?? undefined,
-        leadId: leadId ?? undefined,
-        sourceLikeVehicle: sourceLikeVehicle ? {
-            make: sourceLikeVehicle.make,
-            model: sourceLikeVehicle.model,
-            year: sourceLikeVehicle.year,
-            trim: sourceLikeVehicle.trim,
-            color: sourceLikeVehicle.color,
-            fuelType: sourceLikeVehicle.fuelType,
-            transmission: sourceLikeVehicle.transmission,
-        } : undefined,
-    };
-}
-
-function SalePrefillHint({ sourceLikeVehicleId, sourceLikeVehicle, loading, customer }: Readonly<{
-    sourceLikeVehicleId: string | null;
-    sourceLikeVehicle: PrefillVehicle | undefined;
-    loading: boolean;
-    customer: PrefillCustomer | undefined;
-}>) {
-    const { t } = useLanguage();
-    if (!sourceLikeVehicleId) {
-        const customerName = customer ? `${customer.firstName} ${customer.lastName}` : "this lead";
-        return <>Creating a quote for {customerName} — choose a payment type to continue.</>;
-    }
-    if (loading) return <>{t("LoadingVehicleDetails") ?? "Loading vehicle details…"}</>;
-    const vehicleDescription = sourceLikeVehicle
-        ? `${sourceLikeVehicle.year} ${sourceLikeVehicle.make} ${sourceLikeVehicle.model} — `
-        : "";
-    return <>{vehicleDescription}{t("SourcingVehicleForSaleHint")}</>;
-}
-
-type SavedWizardDraft = NonNullable<FunctionReturnType<typeof api.wizardDrafts.getMyDraft>>;
-
-function SavedSaleDraftCard({ draft, onDiscard, onResume }: Readonly<{
-    draft: SavedWizardDraft | null | undefined;
-    onDiscard: () => Promise<void>;
-    onResume: (draft: SavedWizardDraft) => void;
-}>) {
-    const { t } = useLanguage();
-    if (!draft) return null;
-    return (
-        <div>
-            <h2 className="text-sm font-semibold mb-3 text-indigo-400 uppercase tracking-wider flex items-center gap-2">
-                <FileEdit className="w-4 h-4" />
-                {t("InProgressDraft") ?? "In-Progress Draft"}
-            </h2>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-4 py-3">
-                <div>
-                    <p className="text-sm font-medium text-foreground">
-                        {draft.paymentType === "CASH" ? (t("CashSale") ?? "Cash Sale") : (t("Installment") ?? "Installment")}
-                        {" — "}{`Step ${draft.currentStep} of 3`}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                        {t("LastSaved") ?? "Last saved"}: {new Date(draft.savedAt).toLocaleString()}
-                    </p>
-                </div>
-                <div className="flex gap-2">
-                    <Button size="sm" variant="ghost" className="text-xs text-red-400 hover:text-red-500 hover:bg-red-500/10" onClick={onDiscard}>
-                        <X className="w-3 h-3 me-1.5" />
-                        {t("Discard") ?? "Discard"}
-                    </Button>
-                    <Button size="sm" variant="outline" className="text-xs border-indigo-400 text-indigo-400 hover:bg-indigo-500/10" onClick={() => onResume(draft)}>
-                        <RotateCcw className="w-3 h-3 me-1.5" />
-                        {t("ResumeDraft") ?? "Resume Draft"}
-                    </Button>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function SalesHomeContent() {
-    const { activeOrgId } = useOrg();
-    const { t } = useLanguage();
-    const { format } = useCurrency();
-    const [activeWizard, setActiveWizard] = useState<PaymentType | null>(null);
-    const orgSettings = useOrgSettings();
-    const enabledPaymentTypes =
-        orgSettings?.enabledPaymentTypes ?? ["CASH", "INSTALLMENT"];
-    const cashEnabled = enabledPaymentTypes.includes("CASH");
-    const installmentEnabled = enabledPaymentTypes.includes("INSTALLMENT");
-    const [wizardInitialDraft, setWizardInitialDraft] = useState<Partial<WizardData> | undefined>();
-    const [wizardResumeDraft, setWizardResumeDraft] = useState<WizardDraft | undefined>();
-    const [trailSaleId, setTrailSaleId] = useState<Id<"sales"> | null>(null);
-    const [openedFromLink, setOpenedFromLink] = useState(false);
-
-    // Pre-fill from a lead's "Create Quote" action (see LeadDialog)
-    const searchParams = useSearchParams();
-    const prefillLeadId = searchParams.get("leadId");
-    const prefillCustomerId = searchParams.get("customerId");
-    const prefillVehicleId = searchParams.get("vehicleId");
-    // Set by a SOLD vehicle's "Source another like this" action — seeds the
-    // wizard's sourcing form instead of selecting an existing vehicle.
-    const prefillSourceLikeVehicleId = searchParams.get("sourceLikeVehicleId");
-    const hasPrefill = [prefillLeadId, prefillCustomerId, prefillVehicleId, prefillSourceLikeVehicleId].some(Boolean);
-
-    // Sale notifications deep-link here with ?highlightId=<saleId>, which
-    // nothing consumed — this page has no sales table to highlight, only the
-    // five most recent. Opening that sale's trail is the equivalent of the
-    // highlight the other pages do: it lands the operator on the record the
-    // notification was about, whether or not it is in the recent list.
-    //
-    // Resolved server-side rather than cast, because notification rows already
-    // delivered can carry a vehicle id here; feeding one straight to a
-    // v.id("sales") argument would error the page instead of doing nothing.
-    const rawHighlightId = searchParams.get("highlightId");
-    const highlightSaleId = useQuery(
-        api.sales.resolveSaleHighlight,
-        activeOrgId && rawHighlightId
-            ? { orgId: activeOrgId as Id<"organizations">, highlightId: rawHighlightId }
-            : "skip"
-    );
-    useEffect(() => {
-        if (highlightSaleId) setTrailSaleId(highlightSaleId);
-    }, [highlightSaleId]);
-
-    const prefillCustomer = useQuery(
-        api.customers.get,
-        activeOrgId && prefillCustomerId
-            ? { orgId: activeOrgId, customerId: prefillCustomerId as Id<"customers"> }
-            : "skip"
-    );
-
-    const sourceLikeVehicle = useQuery(
-        api.vehicles.get,
-        activeOrgId && prefillSourceLikeVehicleId
-            ? { orgId: activeOrgId, vehicleId: prefillSourceLikeVehicleId as Id<"vehicles"> }
-            : "skip"
-    );
-    // Convex returns undefined while this query is in flight — block launching the
-    // wizard until it resolves, otherwise openFreshWizard would capture `undefined`
-    // and permanently lose the prefill (VehiclePicker only applies it once, on mount).
-    const sourceLikeVehicleLoading = !!prefillSourceLikeVehicleId && sourceLikeVehicle === undefined;
-
-    const { results: recentSales } = usePaginatedQuery(
-        api.sales.list,
-        activeOrgId ? { orgId: activeOrgId } : "skip",
-        { initialNumItems: 5 }
-    );
-
-    const myPendingApprovals = useQuery(
-        api.approvals.listMyPendingApprovals,
-        activeOrgId ? { orgId: activeOrgId } : "skip"
-    );
-
-    const myWizardDraft = useQuery(
-        api.wizardDrafts.getMyDraft,
-        activeOrgId ? { orgId: activeOrgId as Id<"organizations"> } : "skip"
-    );
-
-    const clearDraft = useMutation(api.wizardDrafts.clearDraft);
-    const cancelApproval = useMutation(api.approvals.cancelMyApproval);
-
-    async function handleDiscardDraft() {
-        if (!activeOrgId) return;
-        try {
-            await clearDraft({ orgId: activeOrgId as Id<"organizations"> });
-            toast.success(t("DraftDiscarded" as any) ?? "Draft discarded");
-        } catch {
-            toast.error(t("FailedToDiscard" as any) ?? "Failed to discard draft");
-        }
-    }
-
-    async function handleCancelApproval(requestId: Id<"profitApprovalRequests">) {
-        if (!activeOrgId) return;
-        try {
-            await cancelApproval({ orgId: activeOrgId, requestId });
-            toast.success(t("ApprovalCancelled" as any) ?? "Deal request cancelled");
-        } catch {
-            toast.error(t("FailedToCancelApproval" as any) ?? "Failed to cancel request");
-        }
-    }
-
-    function openFreshWizard(type: PaymentType, fromLink = false) {
-        setWizardInitialDraft(buildFreshWizardPrefill({
-            hasPrefill,
-            vehicleId: prefillVehicleId,
-            leadId: prefillLeadId,
-            sourceLikeVehicle,
-        }));
-        setWizardResumeDraft(undefined);
-        setOpenedFromLink(fromLink);
-        setActiveWizard(type);
-    }
-
-    // A switched-off type, or an unfinished sale of the other type that a new one
-    // would replace, leaves the person on this page to choose.
-    useNewSaleLink({
-        orgId: activeOrgId,
-        ready: orgSettings !== undefined && myWizardDraft !== undefined && !sourceLikeVehicleLoading
-            && (!prefillCustomerId || prefillCustomer !== undefined),
-        open: (type) => {
-            const unfinishedOther = !!myWizardDraft && myWizardDraft.currentStep > 1 && myWizardDraft.paymentType !== type;
-            if (enabledPaymentTypes.includes(type) && !unfinishedOther) openFreshWizard(type, true);
-        },
-    });
-
-    function resumeFromApproval(approval: NonNullable<typeof myPendingApprovals>[0]) {
-        if (!approval.wizardSnapshot) return;
-        const snap = approval.wizardSnapshot;
-        setWizardInitialDraft(buildInitialDraftFromApproval(approval.vehicleId, snap));
-        setWizardResumeDraft(undefined);
-        setActiveWizard(snap.paymentType as PaymentType);
-    }
-
-    function resumeFromDbDraft(draft: NonNullable<typeof myWizardDraft>) {
-        setWizardInitialDraft(undefined);
-        setWizardResumeDraft({
-            paymentType: draft.paymentType as PaymentType,
-            currentStep: draft.currentStep,
-            wizardData: draft.wizardData as WizardData,
-            selectedCustomerId: draft.selectedCustomerId ?? null,
-            savedAt: draft.savedAt,
-        });
-        setActiveWizard(draft.paymentType as PaymentType);
-    }
-
-    // If wizard is active, render it full-width instead of the hero
-    if (activeWizard) {
-        return (
-                <SalesWizard
-                    paymentType={activeWizard}
-                    onClose={() => { setActiveWizard(null); setOpenedFromLink(false); setWizardInitialDraft(undefined); setWizardResumeDraft(undefined); }}
-                    initialDraft={wizardInitialDraft}
-                    resumeDraft={wizardResumeDraft}
-                    initialCustomer={wizardInitialDraft ? prefillCustomer : undefined}
-                    saveOnOpen={!openedFromLink}
-                />
-        );
-    }
-
-    return (
-        <>
-            <div className="space-y-10 pb-10">
-
-                {hasPrefill && (
-                    <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-sm text-indigo-300">
-                        <SalePrefillHint
-                            sourceLikeVehicleId={prefillSourceLikeVehicleId}
-                            sourceLikeVehicle={sourceLikeVehicle}
-                            loading={sourceLikeVehicleLoading}
-                            customer={prefillCustomer}
-                        />
-                    </div>
-                )}
-
-                {/* ─── Hero Section ─────────────────────────────────────────── */}
-                <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 border border-white/10 p-8 md:p-12">
-                    {/* Decorative blobs */}
-                    <div className="pointer-events-none absolute -top-20 -right-20 w-80 h-80 rounded-full bg-teal-500/10 blur-3xl" />
-                    <div className="pointer-events-none absolute -bottom-20 -left-20 w-80 h-80 rounded-full bg-indigo-500/10 blur-3xl" />
-
-                    <div className="relative z-10 flex flex-col items-center text-center">
-                        <div className="flex items-center justify-center gap-2 mb-2">
-                            <TrendingUp className="w-5 h-5 text-teal-400" />
-                            <span className="text-sm font-medium text-teal-400 uppercase tracking-wider">
-                                {t("SalesPortal" as any)}
-                            </span>
-                        </div>
-                        <h1 className="text-3xl md:text-4xl font-bold text-white mb-2">
-                            {t("StartNewSale" as any)}
-                        </h1>
-                        <p className="text-slate-400 text-base mb-10 max-w-lg mx-auto">
-                            {t("ChoosePaymentType" as any)}
-                        </p>
-
-                        {/* Launch Buttons */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl w-full">
-                            {/* Cash */}
-                            {cashEnabled && (
-                            <button
-                                id="btn-new-cash-sale"
-                                onClick={() => openFreshWizard("CASH")}
-                                disabled={sourceLikeVehicleLoading}
-                                className={cn(
-                                    "group relative flex flex-col items-start gap-4 rounded-xl border border-teal-500/30 bg-teal-500/10",
-                                    "hover:bg-teal-500/20 hover:border-teal-500/60 hover:shadow-lg hover:shadow-teal-500/10",
-                                    "transition-all duration-300 p-6 text-start cursor-pointer",
-                                    sourceLikeVehicleLoading && "opacity-50 cursor-not-allowed pointer-events-none"
-                                )}
-                            >
-                                <div className="flex items-center justify-between w-full">
-                                    <div className="w-12 h-12 rounded-xl bg-teal-500/20 border border-teal-500/30 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                                        <Banknote className="w-6 h-6 text-teal-400" />
-                                    </div>
-                                    <ArrowRight className="w-5 h-5 text-teal-500/50 group-hover:text-teal-400 group-hover:translate-x-1 transition-all duration-300" />
-                                </div>
-                                <div>
-                                    <p className="text-white font-bold text-xl">{t("CashSale" as any)}</p>
-                                    <p className="text-slate-400 text-sm mt-1">
-                                        {t("FullPaymentUpfront" as any)}
-                                    </p>
-                                </div>
-                                <div className="text-xs font-medium text-teal-400 bg-teal-500/10 border border-teal-500/20 rounded-full px-3 py-1">
-                                    {t("ThreeStepWizard" as any)}
-                                </div>
-                            </button>
-                            )}
-
-                            {/* Installment */}
-                            {installmentEnabled && (
-                            <button
-                                id="btn-new-installment-sale"
-                                onClick={() => openFreshWizard("INSTALLMENT")}
-                                disabled={sourceLikeVehicleLoading}
-                                className={cn(
-                                    "group relative flex flex-col items-start gap-4 rounded-xl border border-indigo-500/30 bg-indigo-500/10",
-                                    "hover:bg-indigo-500/20 hover:border-indigo-500/60 hover:shadow-lg hover:shadow-indigo-500/10",
-                                    "transition-all duration-300 p-6 text-start cursor-pointer",
-                                    sourceLikeVehicleLoading && "opacity-50 cursor-not-allowed pointer-events-none"
-                                )}
-                            >
-                                <div className="flex items-center justify-between w-full">
-                                    <div className="w-12 h-12 rounded-xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                                        <CreditCard className="w-6 h-6 text-indigo-400" />
-                                    </div>
-                                    <ArrowRight className="w-5 h-5 text-indigo-500/50 group-hover:text-indigo-400 group-hover:translate-x-1 transition-all duration-300" />
-                                </div>
-                                <div>
-                                    <p className="text-white font-bold text-xl">{t("Installment" as any)}</p>
-                                    <p className="text-slate-400 text-sm mt-1">
-                                        {t("FinanceThroughCompany" as any)}
-                                    </p>
-                                </div>
-                                <div className="text-xs font-medium text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 rounded-full px-3 py-1">
-                                    {t("ThreeStepWizard" as any)}
-                                </div>
-                            </button>
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                {/* ─── In-Progress Draft ────────────────────────────────────── */}
-                <SavedSaleDraftCard draft={myWizardDraft} onDiscard={handleDiscardDraft} onResume={resumeFromDbDraft} />
-
-                {/* ─── Pending Deals (awaiting approval) ───────────────────── */}
-                <PendingDealRequests approvals={myPendingApprovals} format={format} onCancel={handleCancelApproval} onResume={resumeFromApproval} />
-
-                {/* ─── Recent Sales ──────────────────────────────────────────── */}
-                {recentSales && recentSales.length > 0 && (
-                    <div>
-                        <h2 className="text-lg font-semibold mb-4 text-muted-foreground uppercase tracking-wider text-sm">
-                            {t("RecentSalesTitle" as any)}
-                        </h2>
-                        <div className="space-y-2">
-                            {recentSales.map((sale) => (
-                                <button
-                                    key={sale._id}
-                                    type="button"
-                                    onClick={() => setTrailSaleId(sale._id)}
-                                    className="w-full flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3 hover:bg-muted/30 transition-colors text-start"
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center text-xs font-semibold text-muted-foreground">
-                                            {sale.customerName.charAt(0)}
-                                        </div>
-                                        <div>
-                                            <p className="text-sm font-medium">{sale.customerName}</p>
-                                            <p className="text-xs text-muted-foreground">{sale.vehicleSummary}</p>
-                                            <p className="text-xs text-muted-foreground">{t("SoldBy" as any)} {sale.salespersonName}</p>
-                                        </div>
-                                    </div>
-                                    <div className="text-end">
-                                        <p className="text-sm font-semibold">
-                                            {format(sale.salePrice)}
-                                        </p>
-                                        <p className="text-xs text-muted-foreground">
-                                            {new Date(sale.saleDate).toLocaleDateString()}
-                                        </p>
-                                    </div>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </div>
-
-            <SaleTrailDialog
-                saleId={trailSaleId}
-                open={!!trailSaleId}
-                onOpenChange={(open) => !open && setTrailSaleId(null)}
-            />
-        </>
-    );
-}
-
-type PendingApproval = NonNullable<
-  FunctionReturnType<typeof api.approvals.listMyPendingApprovals>
->[number];
-
-function PendingDealRequests({
-  approvals,
-  format,
-  onCancel,
-  onResume,
-}: Readonly<{
-  approvals: readonly PendingApproval[] | undefined;
-  format: ReturnType<typeof useCurrency>["format"];
-  onCancel: (id: Id<"profitApprovalRequests">) => Promise<void>;
-  onResume: (approval: PendingApproval) => void;
-}>) {
-  const { t } = useLanguage();
-  if (!approvals?.length) return null;
   return (
-    <div>
-      <h2 className="text-sm font-semibold mb-3 text-amber-400 uppercase tracking-wider flex items-center gap-2">
-        <Clock className="w-4 h-4" />
-        {t("PendingDeals") ?? "Pending Deals"}
-      </h2>
-      <div className="space-y-2">
-        {approvals.map((approval: PendingApproval) => (
-          <div
-            key={approval._id}
-            className="flex items-center justify-between rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3"
-          >
-            <div>
-              <p className="text-sm font-medium text-foreground">{approval.vehicleSummary}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {t("RequestedProfit")}: {format(approval.requestedProfit)}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {approval.status === "PENDING" ? (
-                <Badge variant="outline" className="text-amber-600 border-amber-400 text-xs">
-                  <Clock className="w-3 h-3 me-1" />
-                  {t("AwaitingApproval") ?? "Awaiting Approval"}
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="text-green-600 border-green-400 text-xs">
-                  <CheckCircle2 className="w-3 h-3 me-1" />
-                  {t("Approved") ?? "Approved"}
-                </Badge>
-              )}
-              {approval.status === "PENDING" && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-xs text-red-400 hover:text-red-500 hover:bg-red-500/10"
-                  onClick={() => onCancel(approval._id)}
-                >
-                  <X className="w-3 h-3 me-1.5" />
-                  {t("Cancel") ?? "Cancel"}
-                </Button>
-              )}
-              {approval.wizardSnapshot && (
-                <Button
-                  size="sm"
-                  variant={approval.status === "APPROVED" ? "default" : "outline"}
-                  className={cn(
-                    "text-xs",
-                    approval.status === "APPROVED" && "bg-green-600 hover:bg-green-700 text-white",
-                  )}
-                  onClick={() => onResume(approval)}
-                >
-                  <RotateCcw className="w-3 h-3 me-1.5" />
-                  {t("ResumeDeal") ?? "Resume Deal"}
-                </Button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+    <RoleGuard permissions={[P.VIEW_SALES]}>
+      <SalesHome />
+    </RoleGuard>
+  );
+}
+
+function SalesHome() {
+  const { activeOrgId } = useOrg();
+  const { hasPermission, isOwner } = usePermissions();
+  if (!activeOrgId) return null;
+  const may = (permission: string) => isOwner || hasPermission(permission);
+  const access: QuoteAccess = {
+    sell: may(P.CREATE_SALES),
+    vehicles: may(P.VIEW_VEHICLES),
+    customers: may(P.VIEW_CUSTOMERS),
+    deposits: may(P.CONFIRM_FINANCE_DISBURSEMENT),
+  };
+  return <SalesPage key={activeOrgId} orgId={activeOrgId} access={access} />;
+}
+
+/**
+ * A notification's `?highlightId=` opens that sale. The server resolves it, because older
+ * notifications may carry something that is not a sale. The trail names the car, so it opens only
+ * for a person who may see cars.
+ */
+function useSaleTrail(orgId: Id<"organizations">, allowed: boolean) {
+  const [sale, setSale] = useState<Id<"sales"> | null>(null);
+  const highlightId = useSearchParams().get("highlightId");
+  const highlighted = useQuery(api.sales.resolveSaleHighlight, allowed && highlightId ? { orgId, highlightId } : "skip");
+  useEffect(() => {
+    if (highlighted) setSale(highlighted);
+  }, [highlighted]);
+  return [sale, setSale] as const;
+}
+
+function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: QuoteAccess }) {
+  const { t, locale } = useLanguage();
+  const wording: Wording = { t, locale: locale === "ar" ? "ar" : "en" };
+  const money = useMoneyDisplay();
+  const sale = useSaleWizard(orgId, access);
+  const paper = usePrintQuote(orgId, wording);
+  const [trail, setTrail] = useSaleTrail(orgId, access.vehicles);
+  const [now] = useState(() => Date.now());
+  const older = useSearchParams().get("view") === "old" && access.customers;
+  // Whoever records sales carries on everyone's quotes; the others start with their own.
+  const [scope, setScope] = useState<Scope>(access.sell ? "team" : "mine");
+  // Above everything that reloads, so that what is being answered or typed stays.
+  const [dialog, setDialog] = useState<QuoteDialog | null>(null);
+  const [question, setQuestion] = useState<SaleQuestion | null>(null);
+  const [selling, setSelling] = useState<OpenQuote | null>(null);
+
+  // Both take the whole page, as the wizard always has.
+  if (sale.wizard) return sale.wizard;
+  if (selling?.customerId)
+    return (
+      <SellDirect
+        orgId={orgId}
+        quote={selling}
+        customerId={selling.customerId}
+        vehicles={access.vehicles}
+        t={t}
+        onClose={() => setSelling(null)}
+      />
+    );
+
+  const context: Omit<RowContext, "price"> = {
+    orgId,
+    wording,
+    access,
+    now,
+    named: scope === "team",
+    open: setDialog,
+    sell: setSelling,
+    print: paper.print,
+    printing: paper.printing,
+  };
+  const priceIn = (currency: string) => (amount: number) => money.format(amount, currency);
+  const launch = <LaunchButtons types={sale.types} blocked={sale.blocked} onStart={sale.start} t={t} />;
+  const switcher = access.customers && (
+    <div role="group" aria-label={t("QuoWhose")} className="flex flex-wrap gap-2">
+      {(["mine", "team"] as const).map((one) => (
+        <button
+          key={one}
+          type="button"
+          aria-pressed={scope === one}
+          onClick={() => setScope(one)}
+          className={cn(outlineButton, pressed)}
+        >
+          {t(one === "mine" ? "WorkMine" : "WorkTeam")}
+        </button>
+      ))}
     </div>
+  );
+
+  return (
+    <>
+      <PageFrame className="space-y-6">
+        {older ? (
+          <>
+            <PageHead
+              title={t("QuoOlder")}
+              note={t("QuoOlderNote")}
+              action={
+                <Link href={`/${orgId}/sales`} className={outlineButton}>
+                  {t("QuoBackToQuotes")}
+                </Link>
+              }
+            />
+            {switcher}
+            <OlderQuotes key={scope} scope={scope} context={context} priceIn={priceIn} />
+          </>
+        ) : (
+          <>
+            <PageHead title={t("QuoTitle")} note={t("QuoNote")} action={!sale.prefill && launch} />
+            {sale.prefill && (
+              <PrefillPanel prefill={sale.prefill} t={t}>
+                {launch}
+              </PrefillPanel>
+            )}
+            {sale.draft && (
+              <UnfinishedSale draft={sale.draft} wording={wording} now={now} onResume={sale.resume} onAsk={setQuestion} />
+            )}
+            {access.vehicles && (
+              <LoadBoundary failed={t("QuoAskedFailed")}>
+                <AskedManager
+                  orgId={orgId}
+                  wording={wording}
+                  price={(amount) => money.format(amount)}
+                  onResume={sale.resumeRequest}
+                  onAsk={setQuestion}
+                />
+              </LoadBoundary>
+            )}
+            {access.customers ? (
+              <>
+                {switcher}
+                <LoadBoundary key={scope} failed={t("QuoFailed")}>
+                  <QuotesBoard
+                    scope={scope}
+                    unfinished={sale.draft === undefined ? undefined : sale.draft !== null}
+                    context={context}
+                    priceIn={priceIn}
+                  />
+                </LoadBoundary>
+              </>
+            ) : (
+              <div className={cn(panel, "px-[18px] py-[22px] @min-[640px]:p-8")}>
+                <p className="font-bold">{t("QuoCustomersOnly")}</p>
+                <p className="text-muted-foreground">{t("QuoCustomersOnlyNote")}</p>
+              </div>
+            )}
+            <div>
+              {access.vehicles && (
+                <LastSales orgId={orgId} wording={wording} price={(amount) => money.format(amount)} onOpen={setTrail} />
+              )}
+              {access.customers && (
+                <Link prefetch={false} href={`/${orgId}/sales?view=old`} className={cn(quietLink, "mt-3")}>
+                  {t("QuoOlder")}
+                </Link>
+              )}
+            </div>
+          </>
+        )}
+      </PageFrame>
+      {dialog && <QuoteDialogs dialog={dialog} orgId={orgId} context={context} onClose={() => setDialog(null)} />}
+      {question && <SaleQuestionDialog question={question} orgId={orgId} t={t} onClose={() => setQuestion(null)} />}
+      {access.vehicles && <SaleTrailDialog saleId={trail} open={!!trail} onOpenChange={(open) => !open && setTrail(null)} />}
+      {paper.paper}
+    </>
+  );
+}
+
+const LAUNCH = [
+  { type: "CASH", id: "btn-new-cash-sale", label: "QuoNewCash" },
+  { type: "INSTALLMENT", id: "btn-new-installment-sale", label: "QuoNewFinanced" },
+] as const;
+
+/** Both ways to sell, one press each: neither is the usual one. */
+function LaunchButtons({ types, blocked, onStart, t }: Readonly<{
+  types: readonly string[];
+  blocked: boolean;
+  onStart: (type: (typeof LAUNCH)[number]["type"]) => void;
+  t: Wording["t"];
+}>) {
+  return (
+    <div className="flex flex-wrap gap-2.5 max-sm:w-full">
+      {LAUNCH.filter(({ type }) => types.includes(type)).map(({ type, id, label }) => (
+        <button
+          key={id}
+          id={id}
+          type="button"
+          disabled={blocked}
+          onClick={() => onStart(type)}
+          className={cn(outlineButton, "disabled:opacity-60 max-sm:flex-1")}
+        >
+          {t(label)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const PREFILL = { customer: "QuoForCustomer", lead: "QuoForLead", car: "QuoForCar", likeCar: "QuoLikeCar" } as const;
+
+/** Whom or what the new sale is for, when the page was opened from there. */
+function PrefillPanel({ prefill, t, children }: Readonly<{ prefill: Prefill; t: Wording["t"]; children: React.ReactNode }>) {
+  const { kind, name } = prefill;
+  // A copied car whose details are not here, or not this person's to see, is still a car.
+  const sentence = t(kind === "likeCar" && !name ? "QuoForCar" : PREFILL[kind]);
+  return (
+    <StatusPanel id="quotes-prefill" sentence={sentence} values={name ? { name, car: name } : {}}>
+      {kind === "likeCar" && (
+        <p className="mb-4 max-w-[62ch]">{t(prefill.loading ? "QuoLikeCarLoading" : "QuoLikeCarNote")}</p>
+      )}
+      {children}
+    </StatusPanel>
   );
 }

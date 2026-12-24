@@ -104,7 +104,7 @@ function CarBox({ context, vehicle }: Readonly<{ context: LeadContext; vehicle: 
         </div>
         <Steps
           steps={[
-            access.cars && { label: t("ProspectOpenCar"), href: `/${orgId}/vehicles?highlightId=${lead.car.id}` },
+            access.cars && { label: t("ProspectOpenCar"), href: `/${orgId}/vehicles/${lead.car.id}` },
             change && { label: t("ProspectChangeCar"), dialog: { kind: "car", lead } },
           ]}
           open={open}

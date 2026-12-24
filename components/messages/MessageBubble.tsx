@@ -2,7 +2,7 @@
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, CheckCheck, Eye } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
@@ -31,6 +31,8 @@ interface Props {
   isMine: boolean;
   showAvatar: boolean;
   isGroup: boolean;
+  /** The link to what the message carries, for a reader who may see it. */
+  record?: ReactNode;
 }
 
 function StatusIcon({
@@ -102,6 +104,7 @@ export function MessageBubble({
   latestOutgoing,
   showAvatar,
   isGroup,
+  record,
 }: Props) {
   const { t, isRtl } = useLanguage();
   const locale = isRtl ? "ar-JO-u-hc-h23-nu-latn" : "en-GB";
@@ -174,6 +177,7 @@ export function MessageBubble({
           >
             {body}
           </p>
+          {record}
         </div>
 
         {/* Timestamp + status (DM) */}
