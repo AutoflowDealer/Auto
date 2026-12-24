@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { FirstField } from "@/components/settings/FirstField";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
+import { typedOver } from "@/components/settings/typedOver";
 import { NoteField, SelectField, TextField } from "@/components/tasks/TaskFields";
 import type { Id } from "@/convex/_generated/dataModel";
 import { draftOf, EMPTY_DRAFT, type Branch, type BranchDraft } from "./branchRecord";
@@ -25,6 +26,7 @@ export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, o
 }>) {
   const { t } = useLanguage();
   const stored = branch ? draftOf(branch) : EMPTY_DRAFT;
+  const [opened] = useState(stored);
   // Only what was typed here: what a colleague changes meanwhile in another field is not put back.
   const [typed, setTyped] = useState<Partial<BranchDraft>>({});
   const [problem, setProblem] = useState<string>();
@@ -32,11 +34,12 @@ export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, o
   const write = (change: Partial<BranchDraft>) => setTyped((before) => ({ ...before, ...change }));
 
   async function save() {
-    const found = problemWith(draft.name);
+    const wanted = typedOver(stored, opened, typed);
+    const found = problemWith(wanted.name);
     setProblem(found);
     if (found) return false;
-    const isChanged = (Object.keys(stored) as (keyof BranchDraft)[]).some((key) => draft[key] !== stored[key]);
-    return isChanged ? onSave(draft) : null;
+    const isChanged = (Object.keys(stored) as (keyof BranchDraft)[]).some((key) => wanted[key] !== stored[key]);
+    return isChanged ? onSave(wanted) : null;
   }
   function problemWith(name: string) {
     if (!name.trim()) return t("SetListNeedName");

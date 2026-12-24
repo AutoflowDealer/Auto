@@ -121,6 +121,21 @@ test("fields nobody touched go back as they are now, not as they were when the d
   );
 });
 
+test("a value typed back to what it was does not undo a colleague's change", async () => {
+  const page = render(<BranchesPage />);
+  press(open("Airport Road"), "Edit");
+  const name = () => dialog().getByLabelText("Branch name");
+  fireEvent.change(name(), { target: { value: "Airport" } });
+  fireEvent.change(name(), { target: { value: "Airport Road" } });
+  fireEvent.change(dialog().getByLabelText(/^Phone/), { target: { value: "0791111111" } });
+  server.rows["branches:list"] = [{ ...airport, name: "Airport Road 2" }, zarqa];
+  page.rerender(<BranchesPage />);
+  press(dialog(), "Save");
+  await waitFor(() =>
+    expect(server.sent).toEqual([["branches:update", { ...airportSent, name: "Airport Road 2", phone: "0791111111" }]]),
+  );
+});
+
 test("the edit dialog still works when the team cannot be loaded", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   server.rows["memberships:list"] = new Error("no permission");

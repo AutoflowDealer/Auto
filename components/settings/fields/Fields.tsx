@@ -17,7 +17,7 @@ import { AddFieldDialog, DeleteFieldDialog, EditFieldDialog } from "./FieldDialo
 import { inPageOrder, KINDS, type Field, type Kind } from "./fieldRecord";
 
 type Only = Kind | "all";
-type Asking = { what: "add" } | { what: "edit" | "hide" | "delete"; id: Field["_id"] };
+type Asking = { what: "add" } | { what: "edit" | "hide" | "delete"; row: Field };
 
 /** The dealership's own fields on cars, customers and leads. It sits in a <SettingsFrame>. */
 export function Fields({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
@@ -59,7 +59,7 @@ export function Fields({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
                 <FieldRow
                   key={field._id}
                   field={field}
-                  onAsk={(what) => setAsking({ what, id: field._id })}
+                  onAsk={(what) => setAsking({ what, row: field })}
                   onShow={() => update({ orgId, fieldId: field._id, isActive: true })}
                 />
               ))}
@@ -177,9 +177,8 @@ function Dialog({ orgId, asking, fields, only, onAdded, onClose }: Readonly<{
         onClose={onClose}
       />
     );
-  const field = fields.find((one) => one._id === asking.id);
-  // A colleague deleted it meanwhile.
-  if (!field) return null;
+  // A field a colleague deleted meanwhile keeps its dialog: saving gets the server's refusal, said there.
+  const field = fields.find((one) => one._id === asking.row._id) ?? asking.row;
   const fieldId = field._id;
   switch (asking.what) {
     case "edit":

@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import FieldsPage from "@/app/(dashboard)/[orgId]/settings/custom-fields/page";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { newFieldKey } from "./fieldRecord";
@@ -60,6 +61,8 @@ const open = (name: string) => {
 const dialog = () => within(screen.getByRole("dialog"));
 const press = (where: { getByRole: typeof screen.getByRole }, name: string | RegExp) =>
   fireEvent.click(where.getByRole("button", { name }));
+/** A refused save takes the button away for a moment. */
+const pressAgain = async (name: string) => fireEvent.click(await dialog().findByRole("button", { name }));
 const choose = (answer: string) => fireEvent.click(dialog().getByLabelText(answer));
 const type = (label: string, value: string) => fireEvent.change(dialog().getByLabelText(label), { target: { value } });
 
@@ -109,12 +112,12 @@ test("nothing is added until it is known where it shows, what goes in it, and it
   ]);
   choose("Car");
   choose("A choice from a list");
-  press(dialog(), "Add it");
+  await pressAgain("Add it");
   await waitFor(() => expect(dialog().getByRole("alert").textContent).toBe(dictionaries.en.SetFieldChoicesNeed));
   expect(server.sent).toEqual([]);
 
   type("The choices, one on each line", " Black \n\nGrey\nBlack");
-  press(dialog(), "Add it");
+  await pressAgain("Add it");
   await waitFor(() => expect(server.sent[0]?.[1]).toMatchObject({ fieldType: "select", options: ["Black", "Grey"] }));
 });
 
@@ -132,9 +135,9 @@ test("a field added outside the open filter is not lost from view", async () => 
 test("editing sends only what changed, and warns about answers a removed choice leaves behind", async () => {
   render(<FieldsPage />);
   press(open("Found us by"), "Edit");
-  expect(dialog().queryByText(/erased the next time/)).toBeNull();
+  expect(dialog().queryByText(/can be erased/)).toBeNull();
   type("The choices, one on each line", "Friend\nWebsite");
-  expect(dialog().getByText(/Radio.*erased the next time/)).toBeTruthy();
+  expect(dialog().getByText(/Radio.*can be erased/)).toBeTruthy();
   press(dialog(), "Save");
   await waitFor(() =>
     expect(server.sent).toEqual([["orgCustomFields:update", { orgId: "org-a", fieldId: "l1", options: ["Friend", "Website"] }]]),
@@ -151,6 +154,33 @@ test("what a colleague changed while the dialog was open is not put back", async
   expect(server.sent).toEqual([]);
 });
 
+test("a name typed back to what it was does not undo a colleague's new name", async () => {
+  const page = render(<FieldsPage />);
+  press(open("Key number"), "Edit");
+  type("New name", "Key");
+  type("New name", "Key number");
+  choose("Yes, put a star");
+  server.rows = [field("c1", "vehicle", "Key code")];
+  page.rerender(<FieldsPage />);
+  press(dialog(), "Save");
+  await waitFor(() =>
+    expect(server.sent).toEqual([["orgCustomFields:update", { orgId: "org-a", fieldId: "c1", isRequired: true }]]),
+  );
+});
+
+test("a field a colleague deleted meanwhile keeps its dialog, and the refusal is said there", async () => {
+  server.answer = async () => {
+    throw new ConvexError("Custom field not found in this organization.");
+  };
+  const page = render(<FieldsPage />);
+  press(open("Key number"), "Edit");
+  type("New name", "Key code");
+  server.rows = [];
+  page.rerender(<FieldsPage />);
+  press(dialog(), "Save");
+  expect((await dialog().findByRole("alert")).textContent).toContain("Custom field not found in this organization.");
+});
+
 test("deleting needs one more answer than the button, and hiding is not deleting", async () => {
   render(<FieldsPage />);
   press(open("Key number"), "Delete");
@@ -158,7 +188,7 @@ test("deleting needs one more answer than the button, and hiding is not deleting
   expect(dialog().getByRole("alert").textContent).toBe(dictionaries.en.SetFieldDeleteNeed);
   expect(server.sent).toEqual([]);
   choose("Yes, delete what is in it");
-  press(dialog(), "Delete for good");
+  await pressAgain("Delete for good");
   await waitFor(() => expect(server.sent).toEqual([["orgCustomFields:remove", { orgId: "org-a", fieldId: "c1" }]]));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

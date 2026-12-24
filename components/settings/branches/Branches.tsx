@@ -22,7 +22,7 @@ import { usePlan } from "./useBranchReads";
 /** What `branches.migrateToDefaultBranch` calls the branch it makes. */
 const FIRST_BRANCH_NAME = "Main Showroom";
 
-type Asking = { what: "add" | "start" } | { what: "edit" | "close"; id: Id<"branches"> };
+type Asking = { what: "add" | "start" } | { what: "edit" | "close"; row: Branch };
 
 /** The branches: see, add, change, close and open again. It sits in a <SettingsFrame>. */
 export function Branches({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
@@ -81,8 +81,8 @@ export function Branches({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
               key={branch._id}
               branch={branch}
               canChange={canChange}
-              onEdit={() => setAsking({ what: "edit", id: branch._id })}
-              onClose={() => setAsking({ what: "close", id: branch._id })}
+              onEdit={() => setAsking({ what: "edit", row: branch })}
+              onClose={() => setAsking({ what: "close", row: branch })}
               onReopen={() => change.update({ ...wholeRecord(branch), isActive: true })}
             />
           ))}
@@ -166,8 +166,7 @@ function Dialog({ orgId, asking, branches, change, onClose }: Readonly<{
       />
     );
 
-  const branch = branches.find((one) => one._id === asking.id);
-  if (!branch) return null;
+  const branch = branches.find((one) => one._id === asking.row._id) ?? asking.row;
   if (asking.what === "edit")
     return (
       <BranchDialog
