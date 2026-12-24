@@ -105,7 +105,7 @@ export const customer = (name: string, more: Partial<Customer> = {}): Customer =
 });
 
 type Row = ListFacts["rows"][number];
-export const owes = (amount: number, late = 0, complete = true): Row["owed"] => ({
+export const owes = (amount: number, late = 0, complete = true): NonNullable<Row["owed"]> => ({
   amount, late, complete, count: amount > 0 ? 1 : 0, collections: 0, invoices: amount,
 });
 export const noDeal: Row["deal"] = { open: null, more: 0, complete: true };

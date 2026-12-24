@@ -197,7 +197,7 @@ describe("a quote", () => {
     expect(textOf(row)).not.toContain(dictionaries.en.MonthlyInstallment);
     page.changed(() => {
       server.answers[RELATIONS] = () =>
-        relations({ quotes: [quote({ mode: "FINANCE", companyName: "Synthetic Finance", downPayment: 2_500, termMonths: 48, profitRateApplied: 4.5, totalProfit: 1_800, monthlyInstallment: 245.833 })] });
+        relations({ quotes: [quote({ mode: "CONFIGURED_FINANCE_COMPANY",companyName: "Synthetic Finance", downPayment: 2_500, termMonths: 48, profitRateApplied: 4.5, totalProfit: 1_800, monthlyInstallment: 245.833 })] });
     });
     for (const word of ["Synthetic Finance", "2,500 JOD", `48 ${dictionaries.en.Months}`, "4.5%", "1,800 JOD", "245.833 JOD", dictionaries.en.TotalAmountDueFinanced]) {
       expect(textOf(row)).toContain(word);

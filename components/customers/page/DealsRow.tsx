@@ -55,7 +55,7 @@ export function DealsRow({ orgId, access, said, parts }: CustomerPageProps) {
                       </ToDeal>
                     }
                     side={t(deal.open ? "OneFolkDealIsOpen" : "OneFolkDealIsClosed")}
-                    about={[translateWorkflowStatus(deal.status, t), deal.dealNumber && interpolate(t("FolkDealNumber"), { number: isolated(String(deal.dealNumber)) })]}
+                    about={[translateWorkflowStatus(deal.status, t), deal.dealNumber ? interpolate(t("FolkDealNumber"), { number: isolated(String(deal.dealNumber)) }) : null]}
                   />
                 ))}
               </RecordList>
