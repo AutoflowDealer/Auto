@@ -48,8 +48,8 @@ export interface DiscoveredAdAccount {
 }
 
 // Session subcodes under code 102 that mean the token is no longer valid for the user.
-const INVALID_SESSION_SUBCODES: readonly number[] = [458, 459, 460, 463, 467];
-const THROTTLE_CODES: readonly number[] = [4, 17, 32, 613, 80000, 80003, 80004];
+const INVALID_SESSION_SUBCODES: ReadonlySet<number> = new Set([458, 459, 460, 463, 467]);
+const THROTTLE_CODES: ReadonlySet<number> = new Set([4, 17, 32, 613, 80000, 80003, 80004]);
 
 type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: unknown } | null;
 
@@ -57,10 +57,10 @@ function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<nev
   const code = body?.error?.code;
   const subcode = body?.error?.error_subcode;
   if (code === 190) return { kind: "lost", reasonCode: "token_invalid" };
-  if (code === 102 && typeof subcode === "number" && INVALID_SESSION_SUBCODES.includes(subcode)) {
+  if (code === 102 && typeof subcode === "number" && INVALID_SESSION_SUBCODES.has(subcode)) {
     return { kind: "lost", reasonCode: "session_invalid" };
   }
-  if (status === 429 || (typeof code === "number" && THROTTLE_CODES.includes(code))) {
+  if (status === 429 || (typeof code === "number" && THROTTLE_CODES.has(code))) {
     return { kind: "failed", reasonCode: "throttled" };
   }
   return { kind: "failed", reasonCode: status >= 500 ? "transient" : "malformed" };
