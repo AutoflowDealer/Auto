@@ -181,7 +181,10 @@ describe("a compaction that leaves some texts to reload", () => {
     expect(calls(join(start, reloadCall("tdd", "c2", T2, { body: "# Changed" }), again), AFTER_T1)).toEqual([]);
     const failed = reloadCall("tdd", "c2", T2).replace('"is_error":false', '"is_error":true');
     refuses(join(start, failed, again), AFTER_T1);
-    refuses(join(start, reloadCall("tdd", "c2", T2).replace("Base directory for this skill", "Folder"), again), AFTER_T1);
+  });
+  test.each(["tdd", "simplify"])("a repeated call of /%s after a reload whose text names no folder is refused", (name) => {
+    const noFolder = reloadCall(name, "c2", T2).replace("Base directory for this skill", "Folder");
+    refuses(join(reminder([]), reloadList(name), noFolder, reinvokedRun(name, "c3", T3)), AFTER_T1);
   });
   test("a reload sentence that names another skill or differs is refused", () => {
     refuses(reloadCall("tdd", "c2", T2, {}, "unslop"), AFTER_T1);

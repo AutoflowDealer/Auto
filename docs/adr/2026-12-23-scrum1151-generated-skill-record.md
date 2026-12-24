@@ -51,19 +51,19 @@ text, alone or after the sentence, and each text named the arguments of its own 
   when its text does not name exactly the call's own arguments".
 - A built-in that was loaded after a compaction counts when it is called again: test "of the built-in /simplify counts
   when it was loaded after the reminder".
-- Claude Code 2.1.354 can write a second list after that one. It names the skills whose text the compaction dropped, and
-  it holds no text that counts. Its `parentUuid` names the first list, and the first list still decides: test "the parent
+- The script refuses a repeated call that has no such text, or whose load failed or has no result: test "is refused when
+  no earlier call of that name loaded a text that succeeded" and test "of /simplify is refused when the first call linked
+  nothing, failed or is not there".
+- Claude Code 2.1.354 can write a second list after the list of invoked skills. The second list names the skills whose
+  text the compaction dropped, and it holds no text that counts. Its `parentUuid` names the first list, and the first list still decides: test "the parent
   reminder of a reload list still holds its texts". Without that parent the second list decides alone, and it holds
   nothing: test "a reload list without its parent reminder holds nothing". A skill that only the second list names is not
   held: test "a text that is on the reload list is not held".
 - A `Skill` call for a dropped text answers "Reload of … nothing was run", with the text after it. The script does not
   count that call as a run: test "a reload is not a run and does not stop the record". A later repeated call is judged by
   that text: test "a repeated call after a reload is judged by the text that the reload brought back". The script refuses
-  a repeated call after a reload whose text names no folder, so it refuses one of the built-in `/simplify` too. No
-  transcript read so far has that case.
-- The script refuses a repeated call that has no such text, or whose load failed or has no result: test "is refused when
-  no earlier call of that name loaded a text that succeeded" and test "of /simplify is refused when the first call linked
-  nothing, failed or is not there".
+  a repeated call after a reload whose text names no folder, also of the built-in `/simplify`: test "a repeated call of
+  /simplify after a reload whose text names no folder is refused". No transcript read so far has that case.
 - A copy of `/simplify` that is called again with one of the three sentences does not count as the built-in: test "of a
   copy of /simplify does not count as the built-in". With an unknown sentence the script refuses it, also when the
   built-in's text follows: test "of a copy of /simplify is refused when the sentence differs, with the built-in's text
