@@ -298,6 +298,120 @@
       ]
     },
     {
+      "id": "accounting-part",
+      "route": "/[orgId]/accounting/[part]",
+      "pageFile": "app/(dashboard)/[orgId]/accounting/[part]/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/accounting/[part]/**",
+        "components/accounting/**",
+        "components/customers/OpeningDepositRefundDialog.tsx",
+        "components/customers/customerDepositsPresentation.ts",
+        "components/suppliers/SupplierSelect.tsx",
+        "components/suppliers/useSupplierCreateFlow.ts",
+        "convex/accounting*.ts",
+        "convex/bankAccounts.ts",
+        "convex/bankReconciliation.ts",
+        "convex/bankTransfers.ts",
+        "convex/cashDrawer.ts",
+        "convex/chartOfAccounts.ts",
+        "convex/claims.ts",
+        "convex/collections.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/financialAudit.ts",
+        "convex/fixedAssets.ts",
+        "convex/manualJournalCurrency.ts",
+        "convex/manualJournalReversal.ts",
+        "convex/memberships.ts",
+        "convex/openingBalanceMaintenance.ts",
+        "convex/openingDepositRefunds.ts",
+        "convex/openingExpenseToPrepaid.ts",
+        "convex/openingManagementSettlement.ts",
+        "convex/openingPreSystemRecognition.ts",
+        "convex/openingPreSystemUndo.ts",
+        "convex/openingPrepaidReclassification.ts",
+        "convex/openingRefundCustody.ts",
+        "convex/openingRefundReturns.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/partnerEquity.ts",
+        "convex/paymentIntents.ts",
+        "convex/prepaidExpenses.ts",
+        "convex/retainedCreditRefunds.ts",
+        "convex/suppliers.ts",
+        "convex/transactions.ts",
+        "convex/users.ts",
+        "convex/vatReport.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/accounting/front/AccountingFront.tsx",
+          "note": "one door for each page"
+        },
+        {
+          "kind": "redirect",
+          "from": "app/(dashboard)/[orgId]/accounting/page.tsx",
+          "note": "old ?section= links"
+        },
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/reports/page.tsx",
+          "note": "/accounting/close"
+        },
+        {
+          "kind": "link",
+          "from": "components/dashboard/showroom/links.ts",
+          "note": "/accounting/cash and /accounting/dues"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:finance"
+        ],
+        "allowed": [
+          "OWNER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "Do one accounting job on its own page",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/accounting/accountingRoutes.test.tsx",
+          "testName": "both routes refuse someone who may not see finance"
+        },
+        {
+          "covers": "render",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "pilot Accounting traversal paints every section and nested reader"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/accounting.spec.ts",
+          "testName": "manual journals are available: no pilot notice, New manual journal enabled"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no scripted browser scenario records anything on the dues, finance-dues, cheques, drawer, prepaid, assets or partners page; the traversal only opens them"
+        }
+      ]
+    },
+    {
       "id": "approvals",
       "route": "/[orgId]/approvals",
       "pageFile": "app/(dashboard)/[orgId]/approvals/page.tsx",
@@ -1942,7 +2056,6 @@
     }
   ],
   "pending": [
-    "app/(dashboard)/[orgId]/accounting/[part]/page.tsx",
     "app/(dashboard)/[orgId]/applications/[applicationId]/deal/page.tsx",
     "app/(dashboard)/[orgId]/applications/page.tsx",
     "app/(dashboard)/[orgId]/dashboard/page.tsx",

@@ -99,7 +99,8 @@ export function accountingView(reads: AccountingReads, wording: Wording, manages
   const monthOpen = setup.state === "ready" ? setup.data.currentOpenPeriod !== null : null;
   const cheques = collections.state === "ready" ? { count: collections.data.upcomingChequeCount, more: collections.data.incomplete.upcomingCheques } : null;
   const requests = waiting.state === "ready" ? { count: waiting.data.count, more: waiting.data.more || waiting.data.unread } : null;
-  const lost = failed.state === "ready" ? { count: failed.data.page.length, more: !failed.data.isDone } : null;
+  // A retired entry stays in this list for good, and nobody can do anything about it: the server says so in `retryable`.
+  const lost = failed.state === "ready" ? { count: failed.data.page.filter(({ retryable }) => retryable).length, more: !failed.data.isDone } : null;
   const queued = setup.state === "ready" ? { count: setup.data.pendingEvents.length, more: setup.data.hasMorePendingEvents } : null;
   const owing = customers !== null && reads.customers.state === "ready" ? reads.customers.data.owing : undefined;
   const late = owing && owing.late > 0 && reads.customers.state === "ready" ? { amount: owing.late, currency: reads.customers.data.currency } : null;
@@ -179,7 +180,7 @@ export function accountingView(reads: AccountingReads, wording: Wording, manages
     cheques?.count === 0 &&
     requests?.count === 0 &&
     queued?.count === 0 &&
-    (lost?.count ?? 0) === 0 &&
+    (failed.state !== "ready" || failed.data.page.length === 0) &&
     setup.state === "ready" &&
     setup.data.recentPeriods.length === 0;
 
@@ -189,6 +190,7 @@ export function accountingView(reads: AccountingReads, wording: Wording, manages
     return { text: one.atLeast ? atLeast(amounts(one.figures)) : amounts(one.figures) };
   };
   const dues = owed(customers);
+  const lateText = late && (owing?.complete ? money(late) : atLeast(money(late)));
   const chequeLine = (): DoorLine | undefined => {
     if (!cheques || (cheques.count === 0 && cheques.more)) return undefined;
     return { text: cheques.count === 0 ? t("BooksDoorNoCheques") : orMore("BooksTodoCheques", cheques.count, cheques.more) };
@@ -198,7 +200,7 @@ export function accountingView(reads: AccountingReads, wording: Wording, manages
     return chartReady ? { text: t("BooksDoorSetup") } : { text: t("BooksTodoChart"), late: true };
   };
   const doors: Partial<Record<AccountingPart, DoorLine>> = {
-    dues: dues && late ? { text: interpolate(t("BooksDoorLate"), { amount: dues.text, late: money(late) }), late: true } : dues,
+    dues: dues && lateText ? { text: interpolate(t("BooksDoorLate"), { amount: dues.text, late: lateText }), late: true } : dues,
     "finance-dues": owed(finance),
     cheques: chequeLine(),
     close: monthOpen === false ? { text: t("BooksTodoPeriod"), late: true } : undefined,

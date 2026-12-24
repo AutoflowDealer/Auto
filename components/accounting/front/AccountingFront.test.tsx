@@ -100,8 +100,22 @@ describe("what the figures say", () => {
     expect(bar("Customers owe us")).toContain("at least 25,800 JOD");
     expect(words(screen.getByText(/Customers are late with at least/))).toContain("at least 1,850 JOD");
     const door = screen.getByRole("link", { name: /^Money customers owe us/ });
-    expect(words(door)).toContain("at least 25,800 JOD");
+    expect(words(door)).toContain("at least 25,800 JOD, of which at least 1,850 JOD is late");
     expect(screen.queryByText(CALM)).toBeNull();
+  });
+
+  test("the late part of a total read in part says at least in Arabic too, and a whole one does not", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => "ar", setItem: vi.fn() });
+    const door = () => words(document.querySelector('[data-door][href$="/accounting/dues"]'));
+    const late = (complete: boolean): Answers => ({
+      ...quietDay(),
+      "customerFacts:totals": { currency: "JOD", customers: 40, owing: owing({ complete, late: 1_850 }) },
+    });
+    await open(late(false));
+    expect(door()).toContain("25,800 د.أ على الأقل، منها 1,850 د.أ على الأقل متأخرة");
+    cleanup();
+    await open(late(true));
+    expect(door()).toContain("25,800 د.أ، منها 1,850 د.أ متأخرة");
   });
 
   test("a part of nothing is not a figure", async () => {
@@ -247,6 +261,34 @@ describe("whose turn it is", () => {
     expect(document.body.textContent).not.toMatch(/SALE_COMPLETED|sale-\d|pending-\d|CASH_ON_HAND/);
   });
 
+  describe("entries that failed, some of them retired for good", () => {
+    const failed = (retryable: readonly boolean[], isDone: boolean): Answers => ({
+      ...quietDay(),
+      "accountingSetup:listFailedEvents": {
+        page: retryable.map((able, id) => ({ ...pendingEntry(id), status: "FAILED", retryable: able })),
+        isDone,
+        continueCursor: "a",
+      },
+    });
+
+    test("only the ones someone can still do something about are counted", async () => {
+      await open(failed([false, true, false, true], true));
+      expect(screen.getByText("2 entries did not reach the books")).toBeTruthy();
+    });
+
+    test("retired ones alone ask for nothing", async () => {
+      await open(failed([false, false], true));
+      expect(screen.queryByText(/did not reach the books/)).toBeNull();
+      expect(screen.getByText(CALM)).toBeTruthy();
+    });
+
+    test("a first page of retired ones with more behind it could not be fully checked", async () => {
+      await open(failed([false, false], false));
+      expect(screen.getByText("Could not check: the entries that did not reach the books.")).toBeTruthy();
+      expect(screen.queryByText(CALM)).toBeNull();
+    });
+  });
+
   test("accounts that are not ready and a day with no open month are said, without account keys", async () => {
     const broken = setup({ systemAccountsValid: false, missingSystemAccountKeys: ["CASH_ON_HAND"], currentOpenPeriod: null });
     await open({ ...quietDay(), "accountingSetup:status": broken });
@@ -285,6 +327,10 @@ describe("a dealership with nothing in its books", () => {
     ["a debt", { "customerFacts:totals": { currency: "JOD", customers: 1, owing: owing() } }],
     ["a request", { "approvalFeed:waitingCount": { count: 1, more: false, unread: false } }],
     ["a read still pending", { "claims:financeCompanyReceivableTotals": undefined }],
+    [
+      "a retired entry",
+      { "accountingSetup:listFailedEvents": { page: [{ ...pendingEntry(1), status: "FAILED", retryable: false }], isDone: true, continueCursor: "" } },
+    ],
     ["an entry waiting", { "accountingSetup:status": { ...(firstDay()["accountingSetup:status"] as object), pendingEvents: [pendingEntry(1)] } }],
   ])("%s means it is not new", async (_, recorded) => {
     await open({ ...firstDay(), ...recorded });

@@ -29,6 +29,9 @@ page, so most of them have no address: nobody can link to the cheques or to the 
 | Setup problems and entries not posted yet | `accountingSetup.status` | `view:finance` | `hasMorePendingEvents` is false |
 | Entries that failed to post | `accountingSetup.listFailedEvents` | `manage:finance` | the first page is the last |
 
+Only failed entries the server marks `retryable` are counted. A retired one stays in that list for good, with nothing to
+do about it. When the first page holds only retired ones and there are more, the page says it could not check.
+
 `collections.summary.totalOutstanding` is not used for what customers owe. It does not count the open invoices of sales.
 Its `overdueOutstanding` counts a debt due today as late, and `customerFacts.totals` does not.
 

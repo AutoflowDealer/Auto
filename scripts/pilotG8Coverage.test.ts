@@ -33,6 +33,13 @@ test("G8 Accounting traversal reaches the register, collections and each report 
   ]);
 });
 
+test("the Accounting traversal's scenario record names the pages and tabs the traversal opens", () => {
+  const record = JSON.parse(readFileSync("regression/scenarios/screen/g8-accounting-workspace-traversal.scenario.json", "utf8"));
+  const { pages, nestedReaders } = record.steps[0].input;
+  expect(pages).toEqual([...new Set(PILOT_ACCOUNTING_VIEWS.map(view => view.part || "front"))]);
+  expect(nestedReaders).toEqual(PILOT_ACCOUNTING_VIEWS.flatMap(view => view.tabs));
+});
+
 /** Project names reachable through `dependencies`, i.e. the config's dependency graph. */
 function dependencyDepth(projects: readonly { name?: string; dependencies?: readonly string[] }[], name: string): number {
   const project = projects.find(item => item.name === name);
