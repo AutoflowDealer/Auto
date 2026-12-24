@@ -306,9 +306,100 @@ describe("a name, a selfie or a film is not a car", () => {
 describe("matchMessageVehicle", () => {
   test("uses the typed text only after the strict match, and only when given", () => {
     const qin = stock("qin", "BYD", "Qin L", { year: 2025 });
-    expect(matchMessageVehicle({ text: "BYD Qin L 2025 نانو", typedText: "نانو" }, [qin, nano])).toBe(qin._id);
+    expect(matchMessageVehicle({ text: "BYD Qin L 2025", typedText: "كم سعرها؟" }, [qin, nano])).toBe(qin._id);
     expect(matchMessageVehicle({ text: "نانو بوكس", typedText: "نانو بوكس" }, [qin, nano])).toBe(nano._id);
     expect(matchMessageVehicle({ text: "نانو بوكس" }, [qin, nano])).toBeUndefined();
+    // The typed words name the other car: no link, and not the other car either.
+    expect(matchMessageVehicle({ text: "BYD Qin L 2025 نانو", typedText: "نانو" }, [qin, nano])).toBeUndefined();
+  });
+
+  test.each([
+    ["BYD Seal U 2023", "BYD", "Seal"],
+    ["Hyundai Ioniq 6 2023", "Hyundai", "Ioniq"],
+    ["BYD Qin L 2023", "BYD", "Qin"],
+    ["BYD Seal 2023 ولا النانو", "BYD", "Seal"],
+    ["عندي Dongfeng NanoBox 2023 بدي ابيعها", "Dongfeng", "NanoBox"],
+  ])("a strict result that the typed %s contradicts is no link", (text, make, model) => {
+    const cars = [stock("base", make, model), ...(model === "NanoBox" ? [] : [nano])];
+    expect(matchMessageVehicle({ text, typedText: text }, cars)).toBeUndefined();
+    // A comment, a caption and the backfill keep the strict match.
+    expect(matchMessageVehicle({ text }, cars)).toBe("base");
+  });
+
+  test("a full name or a VIN alone still links", () => {
+    const corolla = { ...stock("corolla", "Toyota", "Corolla"), vin: "JT2AE92E9J3137546" };
+    for (const text of ["Toyota Corolla 2023", "JT2AE92E9J3137546", "VIN JT2AE92E9J3137546 كم سعرها"]) {
+      expect(matchMessageVehicle({ text, typedText: text }, [corolla, nano])).toBe(corolla._id);
+    }
+    const chassis = "1HGCM2019XA004352";
+    expect(matchMessageVehicle({ text: chassis, typedText: chassis }, [{ ...corolla, vin: chassis }])).toBe(corolla._id);
+  });
+});
+
+describe("a name outside the stock still counts against the linked car", () => {
+  test.each([
+    "BYD Tang متوفرة؟",
+    "بي واي دي تانغ",
+    "عندكم سونغ؟",
+    "BYD Destroyer 05",
+    "النانو ولا زيكر",
+    "زيكر 007",
+    "Zeekr X",
+    "اكسبينج",
+    "ديبال",
+    "Avatr",
+    "GAC Aion",
+    "Li Auto",
+    "فويا",
+  ])("%s", (text) => {
+    expect(messageContradictsVehicle(text, stock("qin", "BYD", "Qin L"))).toBe(true);
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+  });
+
+  test("an ion battery is not the Aion make", () => {
+    expect(findNamedVehicle("بطارية النانو ليثيوم ايون؟", all)).toBe(nano._id);
+  });
+});
+
+describe("words that turn a car's name into something else", () => {
+  test.each(["سيراميك نانو", "طلاء نانو", "فيلم نانو", "نانو سيرامك", "خمس ستار", "ممكن سيلفي"])("%s", (text) => {
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+  });
+
+  test.each([
+    "عندي نانو بوكس بدي ابيعها",
+    "بدي ابدل النانو",
+    "عندي نانو",
+    "معي النانو",
+    "عندي دونج فينج نانو",
+    "النانو وبدي أبيعها",
+    "sell my nanobox",
+    "trade in nanobox",
+  ])("the customer's own car in %s is not linked", (text) => {
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+    expect(messageContradictsVehicle(text, nano)).toBe(true);
+  });
+
+  test.each(["النانو للبيع؟", "عندكم نانو؟"])("%s still links", (text) => {
+    expect(findNamedVehicle(text, all)).toBe(nano._id);
+  });
+
+  test.each(["نيتا V ولا يو", "نيتا V ولا اكس"])("%s names two Neta models", (text) => {
+    expect(findNamedVehicle(text, [netaV])).toBeUndefined();
+    expect(messageContradictsVehicle(text, netaV)).toBe(true);
+  });
+
+  test.each([
+    ["نيتا يو", "U"],
+    ["نيتا اكس", "X"],
+  ])("%s still links", (text, model) => {
+    expect(findNamedVehicle(text, [stock("neta", "Neta", model)])).toBe("neta");
+  });
+
+  test("the letter names mean nothing without their make", () => {
+    expect(findNamedVehicle("النانو يو", all)).toBe(nano._id);
+    expect(findNamedVehicle("يو", [stock("neta", "Neta", "U")])).toBeUndefined();
+    expect(findNamedVehicle("اكس", [stock("neta", "Neta", "X")])).toBeUndefined();
   });
 });
 

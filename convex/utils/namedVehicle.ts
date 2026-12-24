@@ -30,6 +30,7 @@ const ORDINARY_WORD_MODELS = new Set(
     "is", "city", "seal", "han", "leaf", "soul", "rio", "sunny", "accent", "venue", "kicks", "patrol", "compass",
     "escape", "explorer", "focus", "fusion", "spark", "bolt", "discovery", "defender", "terrain", "sierra",
     "dashing", "swift", "superb", "golf", "civic", "accord", "سول", "ريو", "صني", "ليف", "كونا", "كروز", "نيرو", "جولف",
+    "song",
   ].map((word) => catalogWords(word).join(""))
 );
 // "bring", "seat", "small": read as a make only when one of its own models follows.
@@ -39,18 +40,30 @@ const PERSON_NAME_LEADERS = new Set(["عبد", "ابو"]);
 const MODEL_YEAR_WORDS = new Set(["موديل", "model", "سنه", "year"]);
 // "نانو سيراميك" and "nano coating" are a paint coating, not the NanoBox.
 const NANO_SPELLINGS = new Set(["نانو", "nano"]);
-const COATING_WORDS = new Set(["سيراميك", "ceramic", "coating", "كوتنج", "كوتينج"]);
+const COATING_WORDS = new Set(["سيراميك", "سيرامك", "ceramic", "coating", "كوتنج", "كوتينج"]);
 // "تظليل نانو" is a window film, though "تظليل النانو" may be about the car.
-const NANO_PRODUCT_LEADERS = new Set(["تظليل", "حمايه", "عازل"]);
+const NANO_PRODUCT_LEADERS = new Set(["تظليل", "حمايه", "عازل", "سيراميك", "طلاء", "فيلم"]);
 // "5 ستار" and "فايف ستار" are a rating, not the E-Star.
 const STAR_SPELLINGS = new Set(["ستار", "استار", "star", "estar", "estra"].map((word) => catalogWords(word).join("")));
-const RATING_WORDS = new Set(["five", "فايف"]);
+const RATING_WORDS = new Set(["five", "فايف", "خمس", "خمسه"]);
 // "اسمي ستار" and "ستار احمد معك" are probably a person. "ام" also means "or", so these only cast doubt.
 const STAR_NAME_LEADERS = new Set(["اسمي", "ام", "ابن", "انا"]);
 const STAR_NAME_FOLLOWERS = new Set(["معك", "معكم"]);
 // "ابعثلي سيلفي" asks for a selfie, "صور السيلفي" for photos of the car.
 const SELFIE_SPELLINGS = new Set(["سيلفي", "selfy"]);
-const PHOTO_WORDS = new Set(["صوره", "صور", "ابعثلي", "ابعتلي", "ابعث", "ابعت", "بعتلي", "ارسلي", "ارسل"]);
+const PHOTO_WORDS = new Set(["صوره", "صور", "ابعثلي", "ابعتلي", "ابعث", "ابعت", "بعتلي", "ارسلي", "ارسل", "ممكن"]);
+// A car's spelling that beside one of these words may be a person, a photo or a product.
+const UNCLEAR_USES = [
+  { spellings: STAR_SPELLINGS, before: STAR_NAME_LEADERS, after: STAR_NAME_FOLLOWERS },
+  { spellings: SELFIE_SPELLINGS, before: PHOTO_WORDS, after: new Set<string>() },
+  { spellings: NANO_SPELLINGS, before: NANO_PRODUCT_LEADERS, after: new Set<string>() },
+];
+// "عندي نانو" and "بدي ابيع النانو" are about the customer's own car.
+const OWN_CAR_LEADERS = new Set(["عندي", "معي"]);
+const TRADE_PHRASES = ["ابيع", "ابيعها", "ابيعه", "ابدل", "ابدلها", "sell my", "trade in"];
+// Arabic letter names that, like "U", mean a model only beside their make.
+const LETTER_SPELLINGS: Array<[string, string]> = [["يو", "U"], ["اكس", "X"]];
+const SHORT_SPELLINGS = new Set(LETTER_SPELLINGS.map(([spelling]) => spelling));
 // "Seal U", "Qin plus" and "Corolla cross" are not the base car. "a" and "i" are English words.
 const VARIANT_WORDS = new Set(
   [
@@ -71,7 +84,7 @@ function spellingIndex(spellings: Iterable<[string, string]>): Map<string, strin
 }
 
 const MAKE_INDEX = spellingIndex(MAKE_SPELLINGS);
-const MODEL_INDEX = spellingIndex(MODEL_SPELLINGS);
+const MODEL_INDEX = spellingIndex([...MODEL_SPELLINGS, ...LETTER_SPELLINGS]);
 const CATALOG_MODEL_OWNERS: ReadonlyArray<[string, string]> = VEHICLE_MAKES.flatMap((make) =>
   make.popularModels.map((model): [string, string] => [model, make.name])
 );
@@ -145,11 +158,15 @@ function modelYearAt(words: string[], i: number): number | undefined {
   return isShortYear ? 2000 + Number(word) : undefined;
 }
 
+// The digits inside a chassis number are not a year.
+const VIN_WORD = /^[a-hj-npr-z0-9]{17}$/;
+
 /** Years outside the model names, also when joined to letters: "موديل2022", "2022م". */
 function readYears(words: string[], models: Mention[]): Set<number> {
-  const parts = words.flatMap((word, i) =>
-    models.some((model) => i >= model.start && i < model.end) ? [MODEL_PLACE] : (word.match(/\p{N}+|\P{N}+/gu) ?? [])
-  );
+  const parts = words.flatMap((word, i) => {
+    if (models.some((model) => i >= model.start && i < model.end)) return [MODEL_PLACE];
+    return VIN_WORD.test(word) ? [] : (word.match(/\p{N}+|\P{N}+/gu) ?? []);
+  });
   const years = new Set<number>();
   parts.forEach((_, i) => {
     const year = modelYearAt(parts, i);
@@ -175,11 +192,17 @@ function isVariantWord(word: string): boolean {
 /** A car's spelling that here may be a person, a photo or a product. */
 function isUnclearUse(words: string[], { spelled, start, end }: Mention): boolean {
   const before = withoutPrefix(words[start - 1] ?? "");
-  if (STAR_SPELLINGS.has(spelled)) {
-    return STAR_NAME_LEADERS.has(before) || words.slice(end, end + 2).some((word) => STAR_NAME_FOLLOWERS.has(word));
-  }
-  if (SELFIE_SPELLINGS.has(spelled)) return PHOTO_WORDS.has(before);
-  return NANO_SPELLINGS.has(spelled) && NANO_PRODUCT_LEADERS.has(before);
+  const next = words.slice(end, end + 2);
+  return UNCLEAR_USES.some(
+    (use) => use.spellings.has(spelled) && (use.before.has(before) || next.some((word) => use.after.has(word)))
+  );
+}
+
+/** A car named right after "I have", or in a message about selling or swapping. */
+function isAboutOwnCar(words: string[], nameStart: number): boolean {
+  if (OWN_CAR_LEADERS.has(withoutPrefix(words[nameStart - 1] ?? ""))) return true;
+  const sentence = ` ${words.map(withoutPrefix).join(" ")} `;
+  return TRADE_PHRASES.some((phrase) => sentence.includes(` ${phrase} `));
 }
 
 /** What one model spelling in a message names, and how surely. Undefined when it names no car. */
@@ -191,10 +214,13 @@ function weighMention(
 ): { name: string; isDoubtful: boolean } | undefined {
   if (PERSON_NAME_LEADERS.has(words[model.start - 1] ?? "") || isOtherPhrase(words, model)) return undefined;
   const ownMakes = makes.filter((make) => owners.has(`${model.name}|${make.name}`));
-  const isAfterItsMake = ownMakes.some((make) => make.end === model.start);
+  const makeBefore = ownMakes.find((make) => make.end === model.start);
+  const isAfterItsMake = makeBefore !== undefined;
   // "is", "es", "v" or a bare number mean nothing without their make somewhere in the message.
-  const isShort = model.spelled.length <= 2 || /^\d+$/.test(model.spelled);
+  const isShort = model.spelled.length <= 2 || /^\d+$/.test(model.spelled) || SHORT_SPELLINGS.has(model.spelled);
   if (isShort && ownMakes.length === 0) return undefined;
+  // A doubtful name of its own, so it also counts against that very car when it is linked.
+  if (isAboutOwnCar(words, makeBefore?.start ?? model.start)) return { name: `own ${model.name}`, isDoubtful: true };
   const next = words[model.end] ?? "";
   if (isVariantWord(next)) return { name: `${model.name} ${next}`, isDoubtful: true };
   const isDoubtful =

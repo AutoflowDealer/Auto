@@ -1,5 +1,5 @@
 import { Id } from "../_generated/dataModel";
-import { findNamedVehicle, normalizeDigits } from "./namedVehicle";
+import { findNamedVehicle, messageContradictsVehicle, normalizeDigits } from "./namedVehicle";
 
 type VehicleRecord = {
   _id: Id<"vehicles">;
@@ -226,11 +226,16 @@ export function matchVehicleFromText(
 
 /**
  * The strict match on the whole event text, then, for a private message only,
- * the car named in `typedText`, which is what the customer typed.
+ * the car named in `typedText`, which is what the customer typed. A strict match
+ * that the typed words contradict is no link at all, not a reason to try another car.
  */
 export function matchMessageVehicle(
   { text = "", typedText }: { text?: string; typedText?: string },
   vehicles: VehicleRecord[]
 ): Id<"vehicles"> | undefined {
-  return matchVehicleFromText(text, vehicles) ?? (typedText ? findNamedVehicle(typedText, vehicles) : undefined);
+  const strict = matchVehicleFromText(text, vehicles);
+  if (!typedText) return strict;
+  if (!strict) return findNamedVehicle(typedText, vehicles);
+  const car = vehicles.find((vehicle) => vehicle._id === strict);
+  return car && !messageContradictsVehicle(typedText, car) ? strict : undefined;
 }

@@ -90,6 +90,28 @@ describe("vehicleCatalog: electric cars sold in this market", () => {
     expect(normalizeModel(input)).toBe(model);
   });
 
+  it.each([
+    ["زيكر", "Zeekr"],
+    ["لي اوتو", "Li Auto"],
+    ["جي ايه سي ايون", "Aion"],
+  ])("folds the newer make %s into %s", (input, make) => {
+    expect(normalizeMake(input)).toBe(make);
+  });
+
+  it.each([
+    ["تانغ", "Tang"],
+    ["سونغ", "Song"],
+    ["سونغ بلس", "Song Plus"],
+    ["ديستروير 05", "Destroyer 05"],
+  ])("folds the BYD model %s into %s", (input, model) => {
+    expect(normalizeModel(input)).toBe(model);
+  });
+
+  it.each(["ايون", "يو", "اكس"])("does not make %s a make or a model on its own", (word) => {
+    expect(normalizeMake(word)).toBeNull();
+    expect(normalizeModel(word)).toBe(word);
+  });
+
   it.each(["بني", "بيني", "سلفي"])("leaves the ordinary word %s unrecognised", (word) => {
     expect(normalizeModel(word)).toBe(word);
   });
