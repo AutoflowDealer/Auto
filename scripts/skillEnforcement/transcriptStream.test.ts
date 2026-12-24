@@ -52,7 +52,7 @@ const hook = (file: string, readTranscript?: Reader, command = "git commit -m x"
 
 describe("the hook reads the transcript in parts", () => {
   test("a transcript longer than the longest string Node can hold still proves its skills", () => {
-    const filler = JSON.stringify({ type: "progress", data: "x".repeat(4_000_000) });
+    const filler = "x".repeat(4_000_000); // not JSON, so no time goes into parsing 512 MB
     let length = 0;
     function* long() {
       while (length <= constants.MAX_STRING_LENGTH) {
@@ -101,10 +101,13 @@ describe("a transcript that cannot be read is no proof", () => {
     expect(hook("broken.jsonl", broken)).toContain("tdd");
   });
 
-  test("an error that is not from reading is not taken for an unreadable transcript", () => {
+  test("an error while a record is judged refuses and goes to stderr", () => {
     // A skill name that cannot be turned into a string makes the record collector throw.
     const line = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Skill", input: { skill: { toString: 1 } } }] } });
-    expect(() => hook("odd.jsonl", () => line)).toThrow(TypeError);
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(hook("odd.jsonl", () => line)).toContain("tdd");
+    expect(stderr).toHaveBeenCalledWith(expect.any(String), expect.any(TypeError));
+    stderr.mockRestore();
   });
 });
 

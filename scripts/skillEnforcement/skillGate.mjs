@@ -531,24 +531,21 @@ function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
   return pushPreflightProblem(command, steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
 }
 
-class UnreadableTranscript extends Error {}
-
-/** The transcript's lines, read only when asked for. A failure at any point of the read says so. */
+/** The transcript's lines, read only when asked for. */
 function* transcriptLines(readTranscript, file) {
-  try {
-    yield* asLines(readTranscript(file));
-  } catch (cause) {
-    throw new UnreadableTranscript("cannot read the transcript", { cause });
-  }
+  yield* asLines(readTranscript(file));
 }
 
-/** A transcript that cannot be read to its end is no proof of any skill: the gate still applies. */
+/**
+ * Any error while the transcript is read or judged is no proof of any skill. It
+ * must not escape: a PreToolUse hook that crashes does not block the command.
+ */
 function provenSkills(transcript) {
   try {
     return invokedSkills(transcript);
   } catch (error) {
-    if (error instanceof UnreadableTranscript) return new Set();
-    throw error;
+    console.error("skill gate: cannot prove any skill from the transcript", error);
+    return new Set();
   }
 }
 
