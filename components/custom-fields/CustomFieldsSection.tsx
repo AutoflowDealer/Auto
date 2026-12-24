@@ -89,7 +89,7 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange, dra
     return Object.fromEntries(changed) as Values;
   }, [typed, known, stored, activeFields]);
   useEffect(() => {
-    if (edits !== undefined) setDraft?.((held) => ({ ...held, edits }));
+    if (edits !== undefined) setDraft?.((held) => (sameEdits(held.edits, edits) ? held : { ...held, edits }));
   }, [edits, setDraft]);
   // Taken away by a failed read: what was still to be saved is not known until the fields are back.
   useEffect(
@@ -181,4 +181,11 @@ export function useSaveCustomFieldValues({ onlyEdits = false }: { onlyEdits?: bo
       toast.error(err);
     }
   };
+}
+
+/** The same edits again must not redraw the form: a read that answers with a new list each time would never settle. */
+function sameEdits(held: Values | null, next: Values | null): boolean {
+  if (held === null || next === null) return held === next;
+  const ids = Object.keys(next);
+  return ids.length === Object.keys(held).length && ids.every((id) => held[id] === next[id]);
 }
