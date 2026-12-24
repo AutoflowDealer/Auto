@@ -90,7 +90,7 @@ const NOT_PLAIN = "Run `git push` as its own command, with literal values: `[cd 
 
 /**
  * @param {string} command the whole shell command
- * @param {Array<{ step: string, unknown: boolean, mention?: boolean }>} steps what the skill gate's scan sees in it
+ * @param {Array<{ step: string, unknown: boolean, seen?: boolean, mention?: boolean }>} steps what the skill gate's scan sees in it; `seen` is a push in an unknown folder
  * @param {string} cwd @param {((dir: string) => (args: string[], timeout?: number) => string[]) | null} openGit null when there is no git
  * @returns {string | null} why the command is refused
  */
@@ -98,7 +98,7 @@ export function pushPreflightProblem(command, steps, cwd, openGit) {
   const push = plainPush(command);
   if (!push) {
     // Elsewhere in a command, a step the hook cannot read is left to the skill rules: denying it would deny harmless commands.
-    const seen = STARTS_AS_PUSH.test(joinLines(command)) || steps.some((s) => s.step === "push" && !s.unknown && !s.mention);
+    const seen = STARTS_AS_PUSH.test(joinLines(command)) || steps.some((s) => s.step === "push" && (!s.unknown || s.seen) && !s.mention);
     return seen ? blocked(NOT_PLAIN, ...HOW) : null;
   }
   if (needsNoRecord(push.args)) return null;
