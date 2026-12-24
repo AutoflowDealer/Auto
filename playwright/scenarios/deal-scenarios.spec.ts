@@ -3,8 +3,8 @@ import { newContainedContext } from "../containedContext";
 import type { Id } from "../../convex/_generated/dataModel";
 import { APPROVER_AUTH_FILE, authenticatedConvexClient, resolveOrgId, testDataSuffix } from "../utils";
 import { ensureFinanceCompany, expectNoForwardAction } from "../fixtures/financedDeal";
+import { type DepositTreatment, decideDeposit } from "../fixtures/dealDeposits";
 import {
-  type DepositTreatment,
   type FinancedScenario,
   approveCreditDecision,
   cancelDeal,
@@ -12,7 +12,6 @@ import {
   prepareFinancedDealForClosing,
   confirmDisbursement,
   createCostedVehicle,
-  decideDeposit,
   ensureCompany,
   ensureReceivingBank,
   quoteFinancedDeal,
