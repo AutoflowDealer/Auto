@@ -7,7 +7,7 @@ import { outlineButton } from "@/components/page-kit/styles";
 import { isolated, money } from "@/components/vehicles/list/lotWords";
 import { Part } from "@/components/vehicles/page/CarBones";
 import { dateText, ready } from "@/components/vehicles/page/carPage";
-import { Record, RecordList, Records } from "@/components/vehicles/page/Records";
+import { Record, RecordList } from "@/components/vehicles/page/Records";
 import { translateLeadSourceLabel } from "@/lib/i18n/defaultLabels";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { translateLeadStage } from "@/lib/i18n/statusLabels";
