@@ -258,6 +258,24 @@ describe("finding someone", () => {
     expect(rowNames()).toEqual(["Aida", "Basel"]);
   });
 
+  test("a whole name finds its customer when fifty others have the same first name", () => {
+    usual();
+    const mohammads = Array.from({ length: 50 }, (_, at) => customer(`M${at}`, { firstName: "Mohammad", lastName: "Haddad" }));
+    const wanted = customer("Wanted", { firstName: "Mohammad", lastName: "Khatib" });
+    server.answers["customers:search"] = ({ search }) => {
+      if (search === "Khatib") return [customer("Other", { firstName: "Rana", lastName: "Khatib" }), wanted];
+      return search === "Mohammad" || search === "Mohammad Khatib" ? mohammads : [];
+    };
+    openCustomers();
+    find("Mohammad");
+    expect(asked("customers:search")).toEqual([{ orgId: ORG, search: "Mohammad" }]);
+    find("Mohammad Khatib");
+    expect(asked("customers:search").at(-1)).toEqual({ orgId: ORG, search: "Khatib" });
+    expect(rowNames()).toHaveLength(50);
+    expect(rowNames()[0]).toContain("Wanted");
+    expect(screen.getByTestId("customers-results").dataset.customersStatus).toBe("CanLoadMore");
+  });
+
   test("one letter is not searched, and the page says why", () => {
     usual();
     openCustomers();

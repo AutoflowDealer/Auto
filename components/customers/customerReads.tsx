@@ -173,16 +173,39 @@ export function useOneCustomer(orgId: OrgId, id: string | null): OneRead {
   };
 }
 
-function ReadSearch({ orgId, words, onRead }: Readonly<{ orgId: OrgId; words: string; onRead: (words: string, found: Customer[]) => void }>) {
-  const found = useQuery(api.customers.search, { orgId, search: words });
-  const told = useCallback((customers: Customer[]) => onRead(words, customers), [words, onRead]);
-  return <Told value={found} onTold={told} />;
-}
-
 /** The server compares a single letter only with the newest customers, so a search starts at two. */
 export const SEARCH_LETTERS = 2;
 /** `customers.search` answers with at most this many. */
 export const SEARCH_LIMIT = 50;
+
+/** Those whose name has every word that was typed come first. */
+function fullNamesFirst(words: string, found: Customer[]): Customer[] {
+  const parts = words.toLowerCase().split(/\s+/);
+  const hasAll = ({ firstName, lastName }: Customer) => {
+    const name = `${firstName} ${lastName}`.toLowerCase();
+    return parts.every((part) => name.includes(part));
+  };
+  const once = [...new Map(found.map((one) => [one._id, one])).values()];
+  return [...once.filter(hasAll), ...once.filter((one) => !hasAll(one))].slice(0, SEARCH_LIMIT);
+}
+
+/**
+ * The server fills its answer with everybody who has the first name before it looks at family names. When that
+ * leaves no room, the last word is looked up alone, so that a whole name still finds its customer.
+ */
+function ReadSearch({ orgId, words, onRead }: Readonly<{ orgId: OrgId; words: string; onRead: (words: string, found: Customer[]) => void }>) {
+  const found = useQuery(api.customers.search, { orgId, search: words });
+  const lastWord = words.split(/\s+/).at(-1) ?? words;
+  const crowded = found !== undefined && found.length >= SEARCH_LIMIT && lastWord !== words && lastWord.length >= SEARCH_LETTERS;
+  const byLastWord = useQuery(api.customers.search, crowded ? { orgId, search: lastWord } : "skip");
+  const answer = useMemo(() => {
+    if (!found || (crowded && !byLastWord)) return undefined;
+    return fullNamesFirst(words, [...found, ...(byLastWord ?? [])]);
+  }, [found, crowded, byLastWord, words]);
+  const told = useCallback((customers: Customer[]) => onRead(words, customers), [words, onRead]);
+  return <Told value={answer} onTold={told} />;
+}
+
 const TYPING_PAUSE_MS = 250;
 
 export type SearchRead = Readonly<{
