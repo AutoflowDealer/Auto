@@ -15,7 +15,8 @@ type Connection = Readonly<{
   retired: ConvexReactClient | null;
   count: number;
 }>;
-const first: Connection = { client: connect(), person: null, retired: null, count: 0 };
+/** Made per mount and not once for the module, so a page mounted again never starts on a closed client. */
+const firstConnection = (): Connection => ({ client: connect(), person: null, retired: null, count: 0 });
 
 /**
  * A client keeps a write it could not send and sends it as whoever is signed in by then. So a client with
@@ -32,7 +33,7 @@ export default function ConvexClientProvider({
   children: ReactNode;
 }) {
   const { isLoaded, userId } = useAuth();
-  const [connection, setConnection] = useState(first);
+  const [connection, setConnection] = useState(firstConnection);
   // While rendering and not in an effect: the provider below must never hold the new person's sign-in
   // together with the old client.
   const person = isLoaded ? (userId ?? null) : connection.person;
