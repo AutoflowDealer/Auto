@@ -263,7 +263,8 @@ test("a payout holds its own deposit's buttons only, also after another car", as
   state.answers["deposits:listByVehicle"] = (args: Args) => (args.vehicleId === "car1" ? [deposit(), deposit({ _id: "dep2", amount: 77 })] : []);
   const { rerender } = render(page());
   const buttons = () => within(openRow(en.CarRowHold)).getAllByRole("button", { name: en.Forfeit }) as HTMLButtonElement[];
-  await act(async () => { fireEvent.click(buttons()[0]!); });
+  const [firstForfeit] = buttons();
+  await act(async () => { fireEvent.click(firstForfeit!); });
   expect(buttons().map(({ disabled }) => disabled)).toEqual([true, false]);
   goTo(rerender, "car2");
   goTo(rerender, "car1");
