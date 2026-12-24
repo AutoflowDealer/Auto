@@ -160,7 +160,7 @@ describe.skipIf(!GENERATE)("SCRUM-258 Bill of Sale visual fixture", () => {
         stub.sale = sale(locale, state.financingType);
         stub.economics = state.economics;
         stub.economicsThrows = state.throws === true;
-        const { container } = render(<SaleContractPage />);
+        const { container } = render(<main className="p-3 sm:p-4 md:p-6 lg:p-8"><SaleContractPage /></main>);
         const html = container.innerHTML;
         // A contract, or the reason there is none: never both, never neither.
         expect(container.querySelector("#printable-area") === null, `${state.name}/${locale}`).toBe(state.says !== undefined);
