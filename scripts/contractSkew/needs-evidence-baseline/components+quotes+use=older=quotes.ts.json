@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/quotes/useOlderQuotes.ts",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/quotes/useOlderQuotes.ts",
+      "callSiteId": "components/quotes/useOlderQuotes.ts:32:20",
+      "functionId": "quoteBoard:older",
+      "contractPath": "paginationOpts.cursor",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (union) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "66cf6a9f4adcfa53",
+      "multiplicity": 1,
+      "rationale": "Each page asks from the cursor held in the page list. The first one is null and the later ones are the continueCursor of an earlier answer of the same query. The list goes through a local copy that the checker reads as any, so the value stays unproven here.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat; evidence-blobs [[\"components/quotes/useOlderQuotes.ts\",\"d0c12a354219269649dcd26b03c0cb776bf09a38\"],[\"convex/quoteBoard.ts\",\"f6f127d28e5374adb84b9726f620329ded3c04a3\"]] | Reviewed 2026-12-24 after #1157: readUntil and linksOf moved unchanged to convex/utils/quoteLinks.ts, the arguments and the answer of this function are the same; evidence-blobs [[\"components/quotes/useOlderQuotes.ts\",\"d0c12a354219269649dcd26b03c0cb776bf09a38\"],[\"convex/quoteBoard.ts\",\"43ed037db344acf7e74ef2f169bb6239757f125e\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/quotes/useOlderQuotes.ts",
+      "callSiteId": "components/quotes/useOlderQuotes.ts:32:20",
+      "functionId": "quoteBoard:older",
+      "contractPath": "paginationOpts.numItems",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "66cf6a9f4adcfa53",
+      "multiplicity": 1,
+      "rationale": "Each page asks for the size held in the page list, which the page sets from its own numbers. The checker reads the list copy as any, so the value stays unproven here. The backend keeps the size between 1 and its own page limit (convex/quoteBoard.ts:267).",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "First recorded with the quotes page redesign (SCRUM-1207): implementer source review, not live-spec evidence and not an independent review seat; evidence-blobs [[\"components/quotes/useOlderQuotes.ts\",\"d0c12a354219269649dcd26b03c0cb776bf09a38\"],[\"convex/quoteBoard.ts\",\"f6f127d28e5374adb84b9726f620329ded3c04a3\"]] | Reviewed 2026-12-24 after #1157: readUntil and linksOf moved unchanged to convex/utils/quoteLinks.ts, the arguments and the answer of this function are the same; evidence-blobs [[\"components/quotes/useOlderQuotes.ts\",\"d0c12a354219269649dcd26b03c0cb776bf09a38\"],[\"convex/quoteBoard.ts\",\"43ed037db344acf7e74ef2f169bb6239757f125e\"]]"
+    }
+  ]
+}

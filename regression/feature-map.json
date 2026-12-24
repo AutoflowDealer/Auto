@@ -20,6 +20,7 @@
       "pageFile": "app/(dashboard)/[orgId]/sales/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/sales/page.tsx",
+        "components/quotes/**",
         "components/sales/**",
         "components/accounting/ReceiptBankSelect.tsx",
         "components/suppliers/SupplierSelect.tsx",
@@ -39,6 +40,7 @@
         "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/paymentVouchers.ts",
+        "convex/quoteBoard.ts",
         "convex/quotes.ts",
         "convex/sales.ts",
         "convex/suppliers.ts",
