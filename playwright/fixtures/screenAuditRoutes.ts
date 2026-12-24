@@ -9,9 +9,9 @@ export const SCREEN_AUDIT_ROUTES = [
 
 export type ScreenAuditRoute = typeof SCREEN_AUDIT_ROUTES[number];
 
-/** Intentional redirects in applications/page.tsx and dashboard/page.tsx. */
+/** Intentional redirects in applications/page.tsx, sales/sales/page.tsx and dashboard/page.tsx. */
 export function auditDestination(route: ScreenAuditRoute, roleName: string): ScreenAuditRoute {
-  if (route === "applications") return "deals";
+  if (route === "applications" || route === "sales/sales") return "deals";
   if (route !== "dashboard") return route;
   switch (roleName.toUpperCase()) {
     case "SALES":

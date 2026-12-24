@@ -52,7 +52,6 @@
     "components/applications/cockpit/ResolveGapDialog.tsx": 725,
     "components/applications/cockpit/UnwindDealDialog.tsx": 945,
     "components/customers/CustomerDetailsDialog.tsx": 794,
-    "components/deals/DealsListView.tsx": 1171,
     "components/deposits/QuoteDepositManager.tsx": 611,
     "components/expenses/ExpenseDialog.tsx": 957,
     "components/import/ImportWizard.tsx": 652,
@@ -340,11 +339,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/deals/DealsListView.tsx",
-      "to": "convex/utils/dealNumberFormat"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/deposits/DepositRequests.tsx",
       "to": "convex/utils/permissions"
     },
@@ -502,11 +496,6 @@
       "rule": "no-door-import",
       "from": "app/(dashboard)/[orgId]/reports/page.tsx",
       "to": "convex/reports"
-    },
-    {
-      "rule": "no-door-import",
-      "from": "components/deals/DealsListView.tsx",
-      "to": "convex/dealListRow"
     },
     {
       "rule": "no-door-import",
