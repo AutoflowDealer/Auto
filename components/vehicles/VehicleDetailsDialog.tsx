@@ -166,11 +166,10 @@ export function VehicleDetailsDialog({
     item.amount !== 0 && (item.paymentMethod === "BANK_TRANSFER" || item.paymentMethod === "CARD" || item.paymentMethod === "CHEQUE") &&
     !landedCostBanks?.banks?.some((bank) => bank._id === item.bankAccountId));
   const [savingLandedCosts, setSavingLandedCosts] = useState(false);
-  const { draft: reservationDraft, type: typeReservation, clear: clearReservation } = useReservationDrafts(vehicle?._id);
-  const { customerId: reservationCustomerId, deposit: reservationDeposit, expiresAt: reservationExpiresAt } = reservationDraft;
+  const typedReservation = useReservationDrafts(vehicle?._id, open, orgSettings?.reservationHoldDays);
   const [reservationMethod, setReservationMethod] = useState<PaymentMethod | undefined>(undefined);
   const [reservationBankAccountId, setReservationBankAccountId] = useState<Id<"bankAccounts"> | undefined>(undefined);
-  const reservationHasDeposit = reservationDeposit !== "";
+  const reservationHasDeposit = typedReservation.deposit !== "";
   const canRecordDeposit = !permissionsLoading && hasPermission(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   const reservationCurrency = useMoneyDisplay();
   const { required: reservationBankRequired, options: reservationBankOptions } =
@@ -196,15 +195,6 @@ export function VehicleDetailsDialog({
     setReservationBankAccountId(undefined);
     setRefundChoiceByDeposit({});
   }, [detailsSessionId]);
-
-  // Prefill the expiry field from the org's configured hold period (falls
-  // back to 3 days) — still editable, so a specific reservation can override it.
-  useEffect(() => {
-    if (!open || !vehicle || reservationExpiresAt) return;
-    const holdDays = orgSettings?.reservationHoldDays ?? 3;
-    const defaultExpiry = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
-    typeReservation(vehicle._id, { expiresAt: format(defaultExpiry, "yyyy-MM-dd'T'HH:mm") });
-  }, [open, vehicle, orgSettings, reservationExpiresAt, typeReservation]);
 
   useEffect(() => {
     if (landedCosts) {
@@ -260,7 +250,7 @@ export function VehicleDetailsDialog({
   };
 
   const handleCreateReservation = async () => {
-    if (!activeOrgId || !vehicle || !reservationCustomerId || !reservationBankReady) return;
+    if (!activeOrgId || !vehicle || !typedReservation.customerId || !reservationBankReady) return;
     setSavingReservation(true);
     try {
       const keys = reservationKeysRef.current;
@@ -273,15 +263,15 @@ export function VehicleDetailsDialog({
         idempotencyKey,
         orgId: activeOrgId,
         vehicleId: vehicle._id,
-        customerId: reservationCustomerId as any,
-        depositAmount: reservationDeposit ? Number(reservationDeposit) : undefined,
-        depositMethod: reservationDeposit ? reservationMethod : undefined,
-        depositBankAccountId: reservationDeposit && reservationBankRequired ? reservationBankAccountId : undefined,
-        expiresAt: reservationExpiresAt ? new Date(reservationExpiresAt).getTime() : undefined,
+        customerId: typedReservation.customerId as any,
+        depositAmount: reservationHasDeposit ? Number(typedReservation.deposit) : undefined,
+        depositMethod: reservationHasDeposit ? reservationMethod : undefined,
+        depositBankAccountId: reservationHasDeposit && reservationBankRequired ? reservationBankAccountId : undefined,
+        expiresAt: typedReservation.expiresAt ? new Date(typedReservation.expiresAt).getTime() : undefined,
       });
       // Only a CONFIRMED success retires this vehicle's identity.
       keys.delete(vehicle._id);
-      clearReservation(vehicle._id);
+      typedReservation.clear(vehicle._id);
       setReservationMethod(undefined);
       setReservationBankAccountId(undefined);
       toast.success(t("ReservationCreated" as any));
@@ -1076,7 +1066,7 @@ export function VehicleDetailsDialog({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1">
                       <Label>{t("SelectCustomer" as any)}</Label>
-                      <Select value={reservationCustomerId} onValueChange={(customerId) => typeReservation(vehicle._id, { customerId })}>
+                      <Select value={typedReservation.customerId} onValueChange={(customerId) => typedReservation.type({ customerId })}>
                         <SelectTrigger>
                           <SelectValue placeholder={t("SelectCustomer" as any)} />
                         </SelectTrigger>
@@ -1094,8 +1084,8 @@ export function VehicleDetailsDialog({
                       <Input
                         type="number"
                         min="0"
-                        value={reservationDeposit}
-                        onChange={(event) => typeReservation(vehicle._id, { deposit: event.target.value })}
+                        value={typedReservation.deposit}
+                        onChange={(event) => typedReservation.type({ deposit: event.target.value })}
                       />
                       {reservationHasDeposit && canRecordDeposit ? (
                         <PaymentMethodSelect
@@ -1120,8 +1110,8 @@ export function VehicleDetailsDialog({
                       <Label>{t("ExpiresAt" as any)}</Label>
                       <Input
                         type="datetime-local"
-                        value={reservationExpiresAt}
-                        onChange={(event) => typeReservation(vehicle._id, { expiresAt: event.target.value })}
+                        value={typedReservation.expiresAt}
+                        onChange={(event) => typedReservation.type({ expiresAt: event.target.value })}
                       />
                     </div>
                   </div>
@@ -1130,7 +1120,7 @@ export function VehicleDetailsDialog({
                       onClick={handleCreateReservation}
                       disabled={
                         savingReservation ||
-                        !reservationCustomerId ||
+                        !typedReservation.customerId ||
                         (reservationHasDeposit && (!canRecordDeposit || !isChosenMethod(reservationMethod) || !reservationBankReady))
                       }
                     >

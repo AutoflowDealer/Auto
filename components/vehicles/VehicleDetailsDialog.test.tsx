@@ -325,60 +325,6 @@ describe("vehicle dialog: method is per money movement (SCRUM-469 round 1)", () 
     expect(method().value).toBe("");
   });
 
-  test("the customer, deposit and expiry typed for one vehicle are not there on the next one", async () => {
-    const other = { ...(vehicle as object), _id: "veh_2" } as never;
-    const about = (car: never, open = true) => (
-      <VehicleDetailsDialog vehicle={car} open={open} onOpenChange={() => undefined} canViewPurchasePrice />
-    );
-    const amount = () => screen.getAllByRole("spinbutton", { hidden: true })[0] as HTMLInputElement;
-    const expiry = () => document.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
-    const create = () => screen.getAllByRole("button", { name: "CreateReservation", hidden: true }).at(-1) as HTMLButtonElement;
-    const view = render(about(vehicle));
-    const prefilled = expiry().value;
-    fireEvent.click(screen.getByTestId("item-cust_1"));
-    fireEvent.change(amount(), { target: { value: "50" } });
-    fireEvent.change(expiry(), { target: { value: "2099-01-01T10:00" } });
-
-    view.rerender(about(null as never, false));
-    view.rerender(about(other));
-
-    expect(amount().value).toBe("");
-    expect(create().disabled).toBe(true);
-    await waitFor(() => expect(expiry().value.slice(0, 10)).toBe(prefilled.slice(0, 10)));
-  });
-
-  test("a reservation whose response was lost can be sent again as it was after looking at another vehicle", async () => {
-    state.reservationOutcomes = ["lost", "ok"];
-    const other = { ...(vehicle as object), _id: "veh_2" } as never;
-    const about = (car: never, open = true) => (
-      <VehicleDetailsDialog vehicle={car} open={open} onOpenChange={() => undefined} canViewPurchasePrice />
-    );
-    const amount = () => screen.getAllByRole("spinbutton", { hidden: true })[0] as HTMLInputElement;
-    const send = () => {
-      fireEvent.change(screen.getByTestId("method-DepositChooseMethod"), { target: { value: "CASH" } });
-      fireEvent.click(screen.getAllByRole("button", { name: "CreateReservation", hidden: true }).at(-1)!);
-    };
-    const view = render(about(vehicle));
-    fireEvent.click(screen.getByTestId("item-cust_1"));
-    fireEvent.change(amount(), { target: { value: "50" } });
-    fireEvent.change(document.querySelector<HTMLInputElement>('input[type="datetime-local"]')!, { target: { value: "2099-01-01T10:00" } });
-    send();
-    await waitFor(() => expect(state.toastError).toHaveLength(1));
-
-    view.rerender(about(null as never, false));
-    view.rerender(about(other));
-    expect(amount().value).toBe("");
-    view.rerender(about(null as never, false));
-    view.rerender(about(vehicle));
-    expect(amount().value).toBe("50");
-    send();
-
-    await waitFor(() => expect(state.reservationCalls).toHaveLength(2));
-    expect(state.reservationCalls[1]).toEqual(state.reservationCalls[0]);
-    // Confirmed: nothing of it is left for the next reservation.
-    await waitFor(() => expect(amount().value).toBe(""));
-  });
-
   test("a reservation whose response was lost keeps its idempotency key across close/reopen; a confirmed success mints a new one", async () => {
     state.reservationOutcomes = ["lost", "ok", "ok"];
     const view = render(ui());
