@@ -12,6 +12,7 @@ import {
   openDealDetails,
   recordFirstPaymentEvidence,
 } from "./financedDeal";
+import { closedMark, exactlyOneOf, openDealSections, pressDealOption } from "./dealPageEither";
 
 /**
  * The steps of a whole deal, parameterised, for the accounting-verified
@@ -249,6 +250,7 @@ export async function recordQuotationAmount(page: Page, dealUrl: string, amount:
   await page.goto(dealUrl);
   await dismissOverlays(page);
   await hideFloatingButtons(page);
+  await openDealSections(page);
   await page.getByRole("button", { name: "Record quotation" }).click();
   const dialog = page.getByRole("dialog");
   const input = dialog.locator("#submitted-quotation-amount");
@@ -292,7 +294,7 @@ export async function recordQuotationAmount(page: Page, dealUrl: string, amount:
 
 export async function recordApproved(managerPage: Page, dealUrl: string, amount: number, s: Pick<FinancedScenario, "company" | "downPayment">): Promise<void> {
   await managerPage.goto(dealUrl);
-  await dismissOverlays(managerPage); await hideFloatingButtons(managerPage);
+  await dismissOverlays(managerPage); await hideFloatingButtons(managerPage); await openDealSections(managerPage);
   await managerPage.getByRole("button", { name: "Record approved amount" }).click();
   const dialog = managerPage.getByRole("dialog");
   await dialog.locator("#approved-purchase-amount").fill(String(amount));
@@ -344,7 +346,7 @@ export async function resolveAppraisalGap(
   await managerPage.goto(dealUrl);
   await dismissOverlays(managerPage);
   await hideFloatingButtons(managerPage);
-  await managerPage.getByRole("button", { name: "Resolve the shortfall" }).first().click();
+  await managerPage.getByRole("button", { name: exactlyOneOf("Resolve the shortfall", "Decide who covers it") }).first().click();
   const dialog = managerPage.getByRole("dialog");
   await expect(dialog.getByText("Resolve the shortfall").first()).toBeVisible();
   await dialog.getByRole("radio", { name: GAP_MODE_LABEL[agreement.mode] }).click();
@@ -419,12 +421,12 @@ export async function prepareFinancedDealForClosing(
   await recordFirstPaymentEvidence(managerPage, s.downPayment - (s.deposit?.amount ?? 0));
   const nextStep = managerPage.getByTestId("deal-next-step");
 
-  await nextStep.getByRole("button", { name: "Register vehicle handover" }).click();
+  await nextStep.getByRole("button", { name: exactlyOneOf("Register vehicle handover", "Record handover") }).click();
   const handover = managerPage.getByRole("dialog");
   await handover.getByRole("button", { name: "Confirm handover" }).click();
   await expect(handover).not.toBeVisible();
 
-  await nextStep.getByRole("button", { name: "Register the expected payment" }).click();
+  await nextStep.getByRole("button", { name: exactlyOneOf("Register the expected payment", "Choose") }).click();
   const expected = managerPage.getByRole("dialog");
   if (s.expectedPayment !== "BANK_TRANSFER") {
     await expected.getByRole("combobox", { name: "Payment Method" }).click();
@@ -464,14 +466,12 @@ export async function closeFinancedDeal(managerPage: Page): Promise<void> {
   // SCRUM-411: no legal invoice is recorded. The server derives the sale from the
   // approved amount, the contribution and the customer's gap, so a deal with no
   // real invoice closes once the other prerequisites are met.
-  const close = managerPage.getByTestId("deal-next-step").getByRole("button", { name: "Close the deal", exact: true });
+  const close = managerPage.getByTestId("deal-next-step").getByRole("button", { name: exactlyOneOf("Close the deal", "Review and close") });
   await expect(close).toBeVisible();
   await close.click();
   const finalize = managerPage.getByRole("dialog");
   await finalize.getByRole("button", { name: "Confirm closing" }).click();
-  await expect(
-    managerPage.getByTestId("deal-header").getByText("Closed", { exact: true }),
-  ).toBeVisible();
+  await expect(closedMark(managerPage)).toBeVisible();
 }
 
 /** The forward to the finance company, when the deal owes one. */
@@ -481,7 +481,7 @@ export async function recordForward(
 ): Promise<void> {
   const action = managerPage
     .getByTestId("deal-next-step")
-    .getByRole("button", { name: "Record payment to the finance company" });
+    .getByRole("button", { name: exactlyOneOf("Record payment to the finance company", "Record transfer") });
   await expect(action).toBeVisible();
   await action.click();
   const dialog = managerPage.getByRole("dialog");
@@ -498,7 +498,7 @@ export async function recordForward(
 
 /** Record the actual QA return before cancelling a deal whose forward was paid. */
 export async function recordForwardReturned(managerPage: Page): Promise<void> {
-  await managerPage.getByTestId("deal-forward-returned").click();
+  await pressDealOption(managerPage, "deal-forward-returned");
   const dialog = managerPage.getByRole("dialog").filter({ hasText: "Report the payment returned" });
   await dialog.locator("#forward-correction-reason").fill("QA TEST: the finance company returned the full forwarded payment before cancellation.");
   await dialog.getByRole("button", { name: "Report returned by the company", exact: true }).click();
@@ -511,56 +511,11 @@ export async function recordForwardReturned(managerPage: Page): Promise<void> {
  * fields are optional; the reason is filled so the audit trail says why.
  */
 export async function cancelDeal(managerPage: Page, reason: string): Promise<void> {
-  await managerPage.getByTestId("deal-cancel-application").click();
+  await pressDealOption(managerPage, "deal-cancel-application");
   const dialog = managerPage.getByRole("dialog");
   await dialog.locator("#cancel-application-reason").fill(`QA TEST — ${reason}`);
   await dialog.getByRole("button", { name: "Cancel Application" }).click();
   await expect(dialog).not.toBeVisible();
-}
-
-/** The finance company's money arriving: the receivable from it is settled. */
-export type DepositTreatment = "RETURN" | "REFUND" | "FORFEIT";
-
-/**
- * A stopped (cancelled) deal still holding the customer's deposit shows it on
- * the deal cockpit (components/applications/cockpit/StoppedDealDepositsPanel):
- * Refund — with the method the cash leaves by, chosen in the confirmation — or
- * Forfeit. RETURN is "decide nothing": the deposit stays HELD on the quote for a
- * later deal, so the step asserts it is still held and moves no money.
- * Runs on the cockpit `cancelDeal` leaves the manager on.
- */
-export async function decideDeposit(
-  managerPage: Page,
-  _customer: string,
-  decision: { treatment: DepositTreatment; refundMethod?: "CASH" | "BANK_TRANSFER" | "CHEQUE" | "CARD" },
-): Promise<void> {
-  const panel = managerPage.getByTestId("deal-deposits");
-  await expect(panel).toBeVisible({ timeout: 60_000 });
-  const heldRow = panel.locator('[data-testid^="deal-deposit-"]').filter({ hasText: "Held" }).first();
-  await expect(heldRow).toBeVisible();
-  if (decision.treatment === "RETURN") return;
-
-  await heldRow.getByRole("button", { name: decision.treatment === "REFUND" ? "Refund" : "Forfeit", exact: true }).click();
-  const confirm = managerPage.getByRole("dialog").filter({ hasText: "Resolve this deposit?" });
-  await expect(confirm).toBeVisible();
-  if (decision.treatment === "REFUND") {
-    const method = { CASH: "Cash", BANK_TRANSFER: "Bank Transfer", CHEQUE: "Cheque", CARD: "Card" }[
-      decision.refundMethod ?? "CASH"
-    ];
-    await confirm.getByRole("combobox").click();
-    await managerPage.getByRole("option", { name: method, exact: true }).click();
-    if (decision.refundMethod && decision.refundMethod !== "CASH") {
-      await confirm.getByRole("combobox", { name: "Bank account received into", exact: true }).click();
-      await managerPage.getByRole("option", { name: `${RECEIVING_BANK_NAME} · JOD`, exact: true }).click();
-    }
-  }
-  await confirm
-    .getByRole("button", { name: decision.treatment === "REFUND" ? "Confirm Refund" : "Confirm Forfeit" })
-    .click();
-  await expect(confirm).not.toBeVisible({ timeout: 60_000 });
-  await expect(
-    panel.getByText(decision.treatment === "REFUND" ? "Refunded" : "Forfeited", { exact: true }).first(),
-  ).toBeVisible({ timeout: 60_000 });
 }
 
 /** The disposable-environment bank every through-dealership receipt names (SCRUM-54). */
@@ -594,6 +549,7 @@ export async function ensureReceivingBank(
   });
 }
 
+/** The finance company's money arriving: the receivable from it is settled. */
 export async function confirmDisbursement(
   managerPage: Page,
   expectedPayment: ExpectedPaymentMethod,
@@ -602,7 +558,7 @@ export async function confirmDisbursement(
   const copy = getDictionary(options.locale ?? "en");
   const action = managerPage
     .getByTestId("deal-next-step")
-    .getByRole("button", { name: copy.ConfirmDisbursement });
+    .getByRole("button", { name: exactlyOneOf(copy.ConfirmDisbursement, copy.DealPageDo_ConfirmDisbursement_do) });
   await expect(action).toBeVisible();
   await action.click();
   const dialog = managerPage.getByRole("dialog");
