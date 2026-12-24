@@ -19,9 +19,11 @@ export function useEnabledTypes(): LiveFacts["types"] {
   }, [settings, enabled]);
 }
 
-/** Everything that was asked, so an answer to a lighter question never stands in for the full one. */
-const verdictKey = (vehicleId: string, salePrice: number, livenessOnly: boolean) =>
-  `${vehicleId}|${salePrice}|${livenessOnly}`;
+function carsToAsk(asked: string) {
+  const cars: { vehicleId: string; salePrice: number }[] = [];
+  for (const [vehicleId, salePrice] of JSON.parse(asked) as [string, number][]) cars.push({ vehicleId, salePrice });
+  return cars;
+}
 
 /**
  * The server's verdict for each car at its price. Read through `useQueries`, so
@@ -36,25 +38,27 @@ function useCarVerdicts(
   const asked = JSON.stringify(
     lines.filter((line) => line.vehicleId && line.unitPrice >= 1).map((line) => [line.vehicleId, line.unitPrice])
   );
+  const cars = useMemo(() => carsToAsk(asked), [asked]);
+  // Keyed by position, the one shape the contract comparator can follow. `useQueries`
+  // reads each answer from the query and arguments under its key in this render.
   const requests = useMemo((): RequestForQueries => {
     if (!orgId) return {};
-    const cars = JSON.parse(asked) as [string, number][];
     return Object.fromEntries(
-      cars.map(([vehicleId, salePrice]) => [
-        verdictKey(vehicleId, salePrice, livenessOnly),
+      cars.map((car, index) => [
+        `car${index}`,
         {
           query: api.approvals.profitApprovalStatus,
-          args: { orgId, vehicleId: vehicleId as Id<"vehicles">, salePrice, ...(livenessOnly ? { livenessOnly: true } : {}) },
+          args: { orgId, vehicleId: car.vehicleId as Id<"vehicles">, salePrice: car.salePrice, ...(livenessOnly ? { livenessOnly: true } : {}) },
         },
       ])
     );
-  }, [orgId, asked, livenessOnly]);
+  }, [orgId, cars, livenessOnly]);
   const answers = useQueries(requests);
 
   return useMemo(
     () =>
-      (JSON.parse(asked) as [string, number][]).flatMap(([vehicleId, salePrice]): CarVerdict[] => {
-        const answer: unknown = answers[verdictKey(vehicleId, salePrice, livenessOnly)];
+      carsToAsk(asked).flatMap(({ vehicleId, salePrice }, index): CarVerdict[] => {
+        const answer: unknown = answers[`car${index}`];
         if (answer === undefined) return [];
         const car = { vehicleId, salePrice, livenessOnly };
         if (answer instanceof Error) return [{ ...car, status: "UNREADABLE" }];

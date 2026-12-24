@@ -178,8 +178,7 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
   seed: WizardLaunchSeed["sourceLikeVehicle"];
   onClose: () => void;
 }>) {
-  const { activeOrgId } = useOrg();
-  const orgId = activeOrgId as Id<"organizations"> | null;
+  const { activeOrgId: orgId } = useOrg();
   const { t } = useLanguage();
   const saveDraft = useMutation(api.wizardDrafts.saveDraft);
   const clearDraft = useMutation(api.wizardDrafts.clearDraft);
