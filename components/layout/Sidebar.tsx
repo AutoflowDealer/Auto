@@ -39,7 +39,7 @@ function Bar() {
     activeOrgId ? { orgId: activeOrgId } : "skip",
   );
 
-  const waitingCount = useWaitingCount(activeOrgId, permissions.includes("approve:requests"));
+  const waitingCount = useWaitingCount(activeOrgId, permissions);
 
   return (
     <aside className="hidden shell-bar:flex flex-col self-stretch w-64 shrink-0 warm-shell border-e bg-(--shell-panel)">

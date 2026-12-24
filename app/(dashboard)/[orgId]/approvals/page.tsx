@@ -34,6 +34,8 @@ function ApprovalsContent() {
         deals: hasPermission(PERMISSIONS.VIEW_SALES),
         cars: hasPermission(PERMISSIONS.VIEW_VEHICLES),
         customers: hasPermission(PERMISSIONS.VIEW_CUSTOMERS),
+        money: hasPermission(PERMISSIONS.VIEW_FINANCE),
+        payroll: hasPermission(PERMISSIONS.VIEW_PAYROLL),
       }}
       moneyOnly={!decidesMore}
     />

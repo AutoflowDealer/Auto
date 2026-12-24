@@ -2,11 +2,11 @@ import { dayAndMonth, type Wording } from "@/components/dashboard/showroom/wordi
 import { interpolate } from "@/lib/i18n/interpolate";
 import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
-import type { Request } from "./approvalItems";
+import type { Read, Request } from "./approvalItems";
 import type { Rest } from "./useApprovalReads";
 
-/** How this dealership's requests are put into words. */
-export type Say = Wording & Readonly<{ currency: string; timeZone: string }>;
+/** How this dealership's requests are put into words. `ownCurrency` is missing until its settings are here. */
+export type Say = Wording & Readonly<{ currency: string; ownCurrency?: string; timeZone: string }>;
 /** A text and what fills its {places}, kept apart so that a stored name is never read as a mark. */
 export type Said = Readonly<{ text: string; values: Readonly<Record<string, string>> }>;
 type Fact = readonly [label: string, value: string];
@@ -36,10 +36,12 @@ function valuesOf(say: Say, item: Request): Record<string, string> {
   };
 }
 
+const COLLECTIONS = ["REFUND", "RESCHEDULE", "CANCEL_RECEIVABLE"];
+
 /** Which family of texts a request uses. */
 function familyOf({ kind, requestType }: Request): string {
   if (kind === "VEHICLE_EDIT") return requestType === "CREATE" ? "VEHICLE_CREATE" : "VEHICLE_UPDATE";
-  if (kind === "COLLECTION") return `COLLECTION_${requestType}`;
+  if (kind === "COLLECTION") return `COLLECTION_${COLLECTIONS.includes(requestType ?? "") ? requestType : "OTHER"}`;
   return kind;
 }
 
@@ -77,24 +79,51 @@ export type RequestWords = Readonly<{
   off: Readonly<{ short: string; why: string }> | null;
 }>;
 
-export function wordsOf(say: Say, item: Request): RequestWords {
+/** Only the car's own id says that it is still there; a new car has none yet. */
+const carIsGone = ({ kind, requestType, vehicleId }: Request, edit: Rest["edit"]) =>
+  kind === "VEHICLE_STATUS" || (kind === "VEHICLE_EDIT" && requestType !== "CREATE")
+    ? !vehicleId || (edit !== undefined && (edit.vehicle === null || edit.vehicle.isDeleted === true))
+    : false;
+
+/**
+ * Why approval is closed, as far as the data already here can tell; the server may still refuse for a reason
+ * only it knows. A request whose details could not be read is not approved unseen.
+ */
+function offOf(say: Say, item: Request, rest: Read<Rest> | undefined): RequestWords["off"] {
+  const { t, ownCurrency } = say;
+  const { kind, currency } = item;
+  if (item.approvalBlocked) {
+    const why = t(`ApvOff_${kind === "COLLECTION" ? "REFUND" : kind}`);
+    // `t` returns the key itself when a text does not exist.
+    return { short: t(SWITCHED.has(kind) ? "ApvOff" : "ApvCannot"), why: why.startsWith("ApvOff_") ? t("ApvOffOther") : why };
+  }
+  const closed = (why: string) => ({ short: t("ApvCannot"), why });
+  if (carIsGone(item, rest?.state === "ready" ? rest.data.edit : undefined)) return closed(t("ApvOffCarGone"));
+  if (kind === "DEPOSIT" && currency && ownCurrency && currency !== ownCurrency)
+    return closed(interpolate(t("ApvOffCurrency"), { asked: currency, own: ownCurrency }));
+  return rest?.state === "failed" ? closed(t("ApvRestNeeded")) : null;
+}
+
+/** `rest` is what `useRest` gave, where the request is open; a closed row does without it. */
+export function wordsOf(say: Say, item: Request, rest?: Read<Rest>): RequestWords {
   const { t } = say;
   const { kind } = item;
   const values = valuesOf(say, item);
   const family = familyOf(item);
   const deposit = kind === "DEPOSIT";
   const costs = kind === "NO_COSTS";
-  const off = kind === "COLLECTION" ? "REFUND" : kind;
+  // An old price request was saved without its price, and approving it never permits a sale.
+  const yes = kind === "PROFIT" && item.amount === undefined ? "ApvYes_PROFIT_BARE" : `ApvYes_${family}`;
   return {
     kind: t(`ApvKind_${kind}`),
     question: questionOf(say, item, values),
     ok: plain(saidWith(say, `ApvOk_${family}`, values)),
     refuse: t(deposit ? "ApvRefuse_DEPOSIT" : "ApvRefuse"),
     yesTitle: t(deposit || costs ? "ApvIfConfirm" : "ApvIfYes"),
-    yes: plain(saidWith(say, `ApvYes_${family}`, values)),
+    yes: plain(saidWith(say, yes, values)),
     noTitle: t(deposit ? "ApvIfNotArrived" : costs ? "ApvIfNotRight" : "ApvIfNo"),
     no: t(`ApvNo_${family}`),
-    off: item.approvalBlocked ? { short: t(SWITCHED.has(kind) ? "ApvOff" : "ApvCannot"), why: t(`ApvOff_${off}`) } : null,
+    off: offOf(say, item, rest),
   };
 }
 
@@ -135,7 +164,9 @@ export function factsOf(say: Say, item: Request, rest: Rest): Fact[] {
     sum("ApvBoxCounted", item.countedCash);
     sum("ApvBoxDifference", item.difference);
   } else {
-    sum(kind === "DEPOSIT" ? "ApvBoxDeposit" : "ApvBoxAmount", item.amount);
+    // Payments since then change what is still owed, and no read gives that amount.
+    const cancels = kind === "COLLECTION" && item.requestType === "CANCEL_RECEIVABLE";
+    sum(kind === "DEPOSIT" ? "ApvBoxDeposit" : cancels ? "ApvBoxAmountThen" : "ApvBoxAmount", item.amount);
     day("ApvBoxNewDate", item.newDueDate);
     add("ApvBoxDeal", kind === "NO_COSTS" ? item.subject : undefined);
   }

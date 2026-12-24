@@ -21,9 +21,14 @@ export const approvalMessages = defineBilingualMessages({
     "ما قدرنا نقرأ هدول: {kinds}. ممكن يكون في طلبات أكثر من اللي ظاهرة.",
   ],
   ApvCut: [
-    "There are more requests than this page shows: {kinds}. The next ones appear as you decide these.",
-    "في طلبات أكثر من اللي ظاهرة هون: {kinds}. الباقي بيظهر لما تقرر بهدول.",
+    "There are more of these than this page shows: {kinds}.",
+    "في من هدول أكثر من اللي ظاهر بالصفحة: {kinds}.",
   ],
+  // The kinds that have a list of their own, where the ones the page cut can be reached.
+  ApvMore: ["Show more: {kind}", "اعرض كمان: {kind}"],
+  ApvMoreTitle: ["More: {kind}", "كمان: {kind}"],
+  ApvMoreLoad: ["Load more", "جيب كمان"],
+  ApvMoreNone: ["There are no more of these.", "ما في كمان من هدول."],
   ApvTurnOne: ["One request is waiting for your decision", "في طلب واحد ناطر قرارك"],
   ApvTurn: ["Request 1 of {n} waiting for your decision", "طلب 1 من {n} ناطرين قرارك"],
   ApvTurnAtLeast: ["Request 1 of at least {n} waiting for your decision", "طلب 1 من {n} على الأقل ناطرين قرارك"],
@@ -36,6 +41,15 @@ export const approvalMessages = defineBilingualMessages({
   ApvIfNotArrived: ["If it did not arrive", "إذا ما وصلت"],
   ApvOff: ["Approving is off for now", "الموافقة مسكّرة مؤقتاً"],
   ApvCannot: ["It cannot be approved", "ما بينفع تتوافق"],
+  ApvOffOther: ["This request cannot be approved now. You can refuse it.", "هالطلب ما بينفع يتوافق عليه هلأ. بتقدر ترفضه."],
+  ApvOffCarGone: [
+    "This car is no longer in your cars, so the request cannot be approved. You can refuse it.",
+    "هالسيارة ما عادت بين سياراتك، فما بينفع توافق على الطلب. بتقدر ترفضه.",
+  ],
+  ApvOffCurrency: [
+    "This deposit was asked for in {asked}, and the dealership now works in {own}, so it cannot be recorded. Refuse it with a reason, and have it asked for again.",
+    "هالعربون انطلب بـ {asked}، والمعرض صار يشتغل بـ {own}، فما بينفع يتسجّل. ارفضه مع السبب، وخلّي حدا يطلبه من جديد.",
+  ],
   ApvRefuse: ["Refuse", "ارفض"],
   ApvNobody: ["Who asked is not recorded", "مين طلبها مش مسجّل"],
   ApvWithheld: ["Some figures are not shown to you.", "في أرقام ما بتظهر إلك."],
@@ -61,9 +75,13 @@ export const approvalMessages = defineBilingualMessages({
 
   // The question, and what each answer does. [Brackets] take the accent colour.
   ApvAsk_PROFIT: ["Sell {car} for [{amount}]?", "نبيع {car} بـ [{amount}]؟"],
-  ApvAsk_PROFIT_BARE: ["Approve the price asked for {car}?", "نوافق على السعر المطلوب لـ {car}؟"],
+  ApvAsk_PROFIT_BARE: ["Approve the old request for {car}?", "نوافق على الطلب القديم لـ {car}؟"],
   ApvOk_PROFIT: ["Approve {amount}", "وافق على {amount}"],
-  ApvOk_PROFIT_BARE: ["Approve the price", "وافق على السعر"],
+  ApvOk_PROFIT_BARE: ["Approve the old request", "وافق على الطلب القديم"],
+  ApvYes_PROFIT_BARE: [
+    "This request was saved without its price, so approving it does not allow a sale. To sell, approval has to be asked for again with the price.",
+    "هالطلب انحفظ بدون السعر، فموافقتك عليه ما بتسمح بالبيع. للبيع لازم تنطلب موافقة جديدة مع السعر.",
+  ],
   ApvYes_PROFIT: [
     "The car may be sold at this price. The sale itself still has to be done.",
     "بصير مسموح تنباع بهالسعر، والبيع نفسه لسا لازم يخلص.",
@@ -134,11 +152,18 @@ export const approvalMessages = defineBilingualMessages({
   ApvYes_COLLECTION_RESCHEDULE: ["It becomes due on {date}.", "الموعد بيصير {date}."],
   ApvYes_COLLECTION_RESCHEDULE_BARE: ["The due date moves.", "الموعد بيتغيّر."],
   ApvNo_COLLECTION_RESCHEDULE: ["The due date stays as it is.", "الموعد بيضل زي ما هو."],
-  ApvAsk_COLLECTION_CANCEL_RECEIVABLE: ["Cancel the [{amount}] owed by {customer}?", "نلغي [{amount}] اللي على {customer}؟"],
-  ApvAsk_COLLECTION_CANCEL_RECEIVABLE_BARE: ["Cancel what {customer} owes?", "نلغي المبلغ اللي على {customer}؟"],
+  // No read gives what is still owed now, so no amount is named as the one that is cancelled.
+  ApvAsk_COLLECTION_CANCEL_RECEIVABLE: ["Cancel [what {customer} still owes]?", "نلغي [اللي باقي على {customer}]؟"],
   ApvOk_COLLECTION_CANCEL_RECEIVABLE: ["Approve cancelling it", "وافق على الإلغاء"],
-  ApvYes_COLLECTION_CANCEL_RECEIVABLE: ["The customer no longer owes this amount.", "العميل ما بيضل عليه هالمبلغ."],
+  ApvYes_COLLECTION_CANCEL_RECEIVABLE: [
+    "What is still owed at that moment will be cancelled.",
+    "اللي باقي على العميل وقتها بينلغي.",
+  ],
   ApvNo_COLLECTION_CANCEL_RECEIVABLE: ["The customer still owes it.", "المبلغ بيضل على العميل."],
+  ApvAsk_COLLECTION_OTHER: ["Change what {customer} owes?", "نغيّر اللي على {customer}؟"],
+  ApvOk_COLLECTION_OTHER: ["Approve the change", "وافق على التغيير"],
+  ApvYes_COLLECTION_OTHER: ["The change is made to what the customer owes.", "التغيير بيصير على ذمة العميل."],
+  ApvNo_COLLECTION_OTHER: ["What the customer owes stays as it is.", "اللي على العميل بيضل زي ما هو."],
 
   ApvAsk_CASH_BALANCE: ["Release {car} with [{amount}] still owing?", "نسلّم {car} وباقي [{amount}]؟"],
   ApvOk_CASH_BALANCE: ["Approve with {amount} still owing", "وافق وباقي {amount}"],
@@ -164,20 +189,31 @@ export const approvalMessages = defineBilingualMessages({
   ApvAsk_CASH_DRAWER_SHORT: ["The cash count is [{amount} short]", "عد الصندوق [ناقص {amount}]"],
   ApvAsk_CASH_DRAWER_OVER: ["The cash count is [{amount} over]", "عد الصندوق [زايد {amount}]"],
   ApvAsk_CASH_DRAWER_EVEN: ["The cash count matches and needs a review", "عد الصندوق مطابق وناطر مراجعة"],
-  ApvWhere_CASH_DRAWER: ["Reviewed on the collections page.", "بتتراجع من صفحة التحصيل."],
-  ApvGo_CASH_DRAWER: ["Open collections", "افتح التحصيل"],
+  // The address opens the section; the tab inside it has to be chosen, so the words name it.
+  ApvWhere_CASH_DRAWER: [
+    "Reviewed in Accounting: Receivables & Collections, then Collections, then Cash Drawer.",
+    "بتتراجع من المحاسبة: الذمم والتحصيلات، بعدها التحصيلات، بعدها صندوق النقد.",
+  ],
+  ApvGo_accounting: ["Open accounting", "افتح المحاسبة"],
+  ApvGo_payroll: ["Open payroll", "افتح الرواتب"],
+  ApvNoDoor_accounting: [
+    "Your account does not open accounting, so somebody who works there has to do it.",
+    "حسابك ما بيفتح المحاسبة، فلازم يعملها حدا بيشتغل عليها.",
+  ],
+  ApvNoDoor_payroll: [
+    "Your account does not open payroll, so somebody who works there has to do it.",
+    "حسابك ما بيفتح الرواتب، فلازم يعملها حدا بيشتغل عليها.",
+  ],
   ApvAsk_MANUAL_JOURNAL: ["A manual entry of [{amount}] needs a second person", "قيد يدوي بـ [{amount}] ناطر شخص ثاني"],
   ApvAsk_MANUAL_JOURNAL_BARE: ["A manual entry needs a second person", "قيد يدوي ناطر شخص ثاني"],
   ApvOff_MANUAL_JOURNAL: [
     "It was saved without its currency, so it cannot be approved.",
     "انحفظ بدون عملته، فما بينفع يتوافق.",
   ],
-  ApvWhere_MANUAL_JOURNAL: ["Approved on the manual entries page.", "بيتوافق من صفحة القيود اليدوية."],
-  ApvGo_MANUAL_JOURNAL: ["Open manual entries", "افتح القيود اليدوية"],
+  ApvWhere_MANUAL_JOURNAL: ["Approved in Accounting: Journal, then Manual Journal.", "بيتوافق من المحاسبة: اليومية، بعدها قيد يدوي."],
   ApvAsk_PAYROLL: ["Payroll for [{month}] is ready to approve", "رواتب [{month}] جاهزة للاعتماد"],
   ApvAsk_PAYROLL_AGAIN: ["Payroll for [{month}] needs approval again", "رواتب [{month}] بدها موافقة من جديد"],
   ApvWhere_PAYROLL: ["Approved on the payroll page.", "بتتوافق من صفحة الرواتب."],
-  ApvGo_PAYROLL: ["Open payroll", "افتح الرواتب"],
 
   // The figures.
   ApvBoxCustomer: ["Customer", "العميل"],
@@ -189,6 +225,7 @@ export const approvalMessages = defineBilingualMessages({
   ApvBoxVin: ["Chassis number", "رقم الشصي"],
   ApvBoxDeposit: ["Deposit", "العربون"],
   ApvBoxAmount: ["Amount", "المبلغ"],
+  ApvBoxAmountThen: ["Amount when it was requested", "المبلغ وقت الطلب"],
   ApvBoxNewDate: ["New date", "الموعد الجديد"],
   ApvBoxCarPrice: ["Car price", "سعر السيارة"],
   ApvBoxPaid: ["Paid", "دفع"],
@@ -237,9 +274,20 @@ export const approvalMessages = defineBilingualMessages({
   ApvReadingWait: ["Wait until the rest of the request is here, then try again.", "استنى لحد ما يوصل باقي الطلب، وجرّب مرة ثانية."],
   ApvRestFailed: ["The rest of the request could not be read.", "ما قدرنا نقرأ باقي الطلب."],
   ApvRestNeeded: [
-    "It cannot be approved before we know what it changes. Try reading it again.",
-    "ما بينفع تتوافق قبل ما نعرف شو بتغيّر. جرّب نقرأها مرة ثانية.",
+    "It cannot be approved before the rest of the request is read.",
+    "ما بينفع توافق قبل ما نقرأ باقي الطلب.",
   ],
+  // The dialog is open, and the request can no longer be answered in it.
+  ApvLeft_gone: [
+    "This request no longer waits for your decision, so it cannot be answered here.",
+    "هالطلب ما عاد ناطر قرارك، فما بينفع تجاوب عليه من هون.",
+  ],
+  ApvLeft_other: ["Somebody else has to decide this one now.", "صار لازم حدا غيرك يقرر بهاد."],
+  ApvLeft_unseen: [
+    "We cannot see now whether this request still waits, so it cannot be answered yet.",
+    "ما بنقدر نشوف هلأ إذا الطلب لسا ناطر، فما بينفع تجاوب عليه هسا.",
+  ],
+  ApvYouWrote: ["What you wrote", "اللي كتبته"],
   ApvOwnerFirst: ["Say who owns the car and what it cost, then approve.", "حدد مين بيملك السيارة وكم كلفتها، وبعدها وافق."],
   ApvOwnSelf: [
     "This is your own request. Your approval is recorded as the owner's.",
@@ -260,6 +308,9 @@ export const approvalMessages = defineBilingualMessages({
     "We do not know if your last answer was saved. Send the same one again: it counts once.",
     "ما بنعرف إذا قرارك الأخير انحفظ. ابعته نفسه مرة ثانية، وبينحسب مرة وحدة.",
   ],
+  ApvLost: ["We do not know if your last answer was saved.", "ما بنعرف إذا قرارك الأخير انحفظ."],
+  ApvCheckAnswer: ["Check your last answer", "تأكد من قرارك الأخير"],
+  ApvSendSame: ["Send the same again", "ابعت نفس القرار"],
   ApvApproved: ["Your approval is recorded.", "تسجّلت موافقتك."],
   ApvRefused: ["Your refusal is recorded.", "تسجّل رفضك."],
   ApvSettled: ["This request was already decided or withdrawn, so it left the list.", "هالطلب انقرر فيه أو انسحب قبل، فراح من القائمة."],

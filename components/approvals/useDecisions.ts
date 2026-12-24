@@ -30,6 +30,11 @@ export type Answer = Readonly<{
 }>;
 /** `gone`: the request no longer waits, so it left the list and nothing more can be answered. */
 export type Outcome = { saved: true } | { saved: false; why: string; gone: boolean };
+/**
+ * An answer that was sent. `unknown` once it failed without a refusal: it may or may not have arrived, so the
+ * same answer, with the same inputs and retry key, is the only one that may follow it.
+ */
+export type Sent = Readonly<{ item: Request; status: Decision; answer: Answer; unknown: boolean }>;
 export type Receipt = Readonly<{ item: Request; status: Decision; at: number; note?: string }>;
 
 const NOT_PENDING = /_NOT_PENDING$/;
@@ -60,8 +65,8 @@ export function useDecisions(orgId: OrgId, t: (key: string) => string) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [receipts, setReceipts] = useState<readonly Receipt[]>([]);
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
-  // A balance answer that may or may not have arrived: only the same answer may follow it.
-  const [frozen, setFrozen] = useState<Readonly<Record<string, { status: Decision; note: string } | undefined>>>({});
+  const [sent, setSent] = useState<Readonly<Record<string, Sent | undefined>>>({});
+  const mark = (key: string, now: Sent | undefined) => setSent((all) => ({ ...all, [key]: now }));
   const busy = useRef(false);
   const command = useCommandIdentity();
   const respondToApproval = useMutation(api.approvals.respondToApproval);
@@ -115,9 +120,8 @@ export function useDecisions(orgId: OrgId, t: (key: string) => string) {
         try {
           await decideBalance({ orgId, approvalId, status, decisionNotes: note || undefined, idempotencyKey: command.for(intent) });
         } catch (error) {
-          // A refusal is an answer; anything else leaves us not knowing.
+          // A refusal is an answer, so the next attempt is a new one.
           if (isConvexError(error)) command.retire(intent);
-          setFrozen((all) => ({ ...all, [keyOf(item)]: isConvexError(error) ? undefined : { status, note } }));
           throw error;
         }
         command.retire(intent);
@@ -146,24 +150,29 @@ export function useDecisions(orgId: OrgId, t: (key: string) => string) {
     }
   }
 
-  async function decide(item: Request, status: Decision, answer: Answer): Promise<Outcome> {
-    const key = keyOf(item);
-    const held = frozen[key];
+  /** Sends the answer; while an earlier one is not known, sends that one again instead, whatever it is given. */
+  async function decide(live: Request, wanted: Decision, given: Answer): Promise<Outcome> {
+    const key = keyOf(live);
+    const now: Sent = sent[key] ?? { item: live, status: wanted, answer: given, unknown: false };
+    const { item, status, answer } = now;
     const allowed =
       !busy.current &&
-      !item.waitsForOther &&
-      (status === "APPROVED" ? !item.approvalBlocked : canRefuse(item.kind)) &&
-      (!held || (held.status === status && held.note === answer.note.trim()));
+      (now.unknown || (!live.waitsForOther && (status === "APPROVED" ? !live.approvalBlocked : canRefuse(live.kind))));
     if (!allowed) return { saved: false, gone: false, why: t("ApvNotSaved") };
     busy.current = true;
+    mark(key, now);
     try {
-      if (!(await send(item, status, answer))) return { saved: false, gone: false, why: t("ApvNotSaved") };
+      if (!(await send(item, status, answer))) {
+        mark(key, undefined);
+        return { saved: false, gone: false, why: t("ApvNotSaved") };
+      }
       const note = item.kind === "CASH_BALANCE" || (item.kind === "DEPOSIT" && status === "REJECTED") ? answer.note.trim() : "";
       setReceipts((all) => [{ item, status, at: Date.now(), note: note || undefined }, ...all]);
       setHidden((all) => new Set(all).add(key));
       return { saved: true };
     } catch (error) {
       const refusal = refusalOf(error, t);
+      mark(key, isConvexError(error) ? undefined : { ...now, unknown: true });
       if (refusal.gone) setHidden((all) => new Set(all).add(key));
       return refusal;
     } finally {
@@ -175,9 +184,11 @@ export function useDecisions(orgId: OrgId, t: (key: string) => string) {
     hidden,
     receipts,
     decide,
-    heldAnswer: (item: Request) => frozen[keyOf(item)],
+    /** The answer that is on its way or was not heard of again; none once the server refused it. */
+    sentFor: (item: Request) => sent[keyOf(item)],
     draftOf: (item: Request, status: Decision): Draft => drafts[`${keyOf(item)}:${status}`] ?? EMPTY,
     setDraft: (item: Request, status: Decision, change: Partial<Draft>) =>
+      !sent[keyOf(item)] &&
       setDrafts((all) => {
         const place = `${keyOf(item)}:${status}`;
         return { ...all, [place]: { ...(all[place] ?? EMPTY), ...change } };

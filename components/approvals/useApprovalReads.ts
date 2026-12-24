@@ -3,6 +3,7 @@ import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
+import { mainNavigation, navItemPermitted } from "@/lib/navigation";
 import type { OrgId, Read, Request, Waiting } from "./approvalItems";
 
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
@@ -42,16 +43,20 @@ export function useWaiting(orgId: OrgId): Read<Waiting> {
   return useAnswer<Waiting>("approvals", useQueries(queries).read, askAgain);
 }
 
+const approvalsEntry = mainNavigation.find(({ name }) => name === "Approvals");
+
 /**
- * The number beside Approvals in the menus, from the same feed as the page. "+" says there are, or may be, more.
- * No number while the answer is on its way, failed, or found nothing: a menu cannot say why, the page does.
+ * The number beside Approvals in the menus, from the same feed as the page and for everybody who has the page in
+ * the menu. "+" says there are, or may be, more. No number while the answer is on its way, failed, or found
+ * nothing: a menu cannot say why, the page does.
  */
-export function useWaitingCount(orgId: OrgId | null | undefined, mayApprove: boolean): string | undefined {
+export function useWaitingCount(orgId: OrgId | null | undefined, permissions: readonly string[]): string | undefined {
   const { letGo, askAgain } = useAskAgain();
+  const mayOpen = approvalsEntry !== undefined && navItemPermitted(approvalsEntry, permissions);
   const queries = useMemo(
     (): RequestForQueries =>
-      orgId && mayApprove && !letGo ? { read: { query: api.approvalFeed.waitingCount, args: { orgId } } } : {},
-    [orgId, mayApprove, letGo],
+      orgId && mayOpen && !letGo ? { read: { query: api.approvalFeed.waitingCount, args: { orgId } } } : {},
+    [orgId, mayOpen, letGo],
   );
   const read = useAnswer<FunctionReturnType<typeof api.approvalFeed.waitingCount>>(
     "approvals-count",
@@ -88,13 +93,26 @@ function pick({ kind, id }: Request, answer: unknown): Rest | null {
   return Object.values(rest).some(Boolean) ? rest : null;
 }
 
+/** The feed starts at the oldest request and these lists at the newest, so an old one is looked for page by page. */
+const PAGES_AT_MOST = 20;
+const START: Readonly<{ cursor: string | null; page: number }> = { cursor: null, page: 1 };
+
+function cursorAfter({ kind }: Request, answer: unknown): string | null {
+  if (kind !== "REFUND" && kind !== "CASH_BALANCE") return null;
+  const { isDone, continueCursor } = answer as Refunds | Balances;
+  return isDone ? null : continueCursor;
+}
+
 /**
  * The rest of one request, read only while the request is open in front of someone. A request the
  * read does not hold counts as failed: the screen then says so, and does not call the rest empty.
+ * `keepLast` holds on to what was read while an answer to the request is on its way, because the request
+ * then leaves its list; at any other time what can no longer be read is not shown.
  */
-export function useRest(orgId: OrgId, item: Request): Read<Rest> {
+export function useRest(orgId: OrgId, item: Request, keepLast = false): Read<Rest> {
   const { kind } = item;
   const { letGo, askAgain } = useAskAgain();
+  const [{ cursor, page }, goTo] = useState(START);
   const queries = useMemo((): RequestForQueries => {
     if (letGo) return {};
     if (kind === "PROFIT") return { read: { query: api.approvals.listPendingApprovals, args: { orgId } } };
@@ -103,7 +121,7 @@ export function useRest(orgId: OrgId, item: Request): Read<Rest> {
       return {
         read: {
           query: api.retainedCreditRefunds.listRetainedCreditRefundApprovalQueue,
-          args: { orgId, paginationOpts: { numItems: 100, cursor: null } },
+          args: { orgId, paginationOpts: { numItems: 100, cursor } },
         },
       };
     }
@@ -111,21 +129,32 @@ export function useRest(orgId: OrgId, item: Request): Read<Rest> {
       return {
         read: {
           query: api.cashBalanceViews.listCashBalancePendingApprovals,
-          args: { orgId, paginationOpts: { numItems: 50, cursor: null } },
+          args: { orgId, paginationOpts: { numItems: 50, cursor } },
         },
       };
     }
     return {};
-  }, [orgId, kind, letGo]);
-  const read = useAnswer<unknown>("approval-details", useQueries(queries).read, askAgain);
-  // Kept once read: a request that is decided leaves its list while its dialog is still open.
-  const [kept, keep] = useState<{ answer: unknown; rest: Rest } | null>(null);
+  }, [orgId, kind, letGo, cursor]);
+  const fromStart = useCallback(() => {
+    goTo(START);
+    askAgain();
+  }, [askAgain]);
+  const read = useAnswer<unknown>("approval-details", useQueries(queries).read, fromStart);
+  const [last, setLast] = useState<{ answer: unknown; rest: Rest } | null>(null);
   if (!HAS_REST.has(kind)) return { state: "ready", data: {} };
-  if (read.state === "ready" && read.data !== kept?.answer) {
+  if (read.state === "ready") {
+    if (last?.answer === read.data) return { state: "ready", data: last.rest };
     const rest = pick(item, read.data);
-    if (rest) keep({ answer: read.data, rest });
-    else if (!kept) return { state: "failed", retry: askAgain };
+    if (rest) {
+      setLast({ answer: read.data, rest });
+      return { state: "ready", data: rest };
+    }
   }
-  if (kept) return { state: "ready", data: kept.rest };
-  return read.state === "failed" ? read : { state: "loading" };
+  if (last && keepLast) return { state: "ready", data: last.rest };
+  if (last) setLast(null);
+  if (read.state !== "ready") return read.state === "failed" ? read : { state: "loading" };
+  const next = cursorAfter(item, read.data);
+  if (next === null || page >= PAGES_AT_MOST) return { state: "failed", retry: fromStart };
+  goTo({ cursor: next, page: page + 1 });
+  return { state: "loading" };
 }

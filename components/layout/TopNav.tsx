@@ -86,7 +86,7 @@ export function TopNav() {
     activeOrgId ? { orgId: activeOrgId } : "skip",
   );
 
-  const waitingCount = useWaitingCount(activeOrgId, permissions.includes("approve:requests"));
+  const waitingCount = useWaitingCount(activeOrgId, permissions);
 
   const { toggleList, isListOpen } = useMessenger();
   const unreadMessages = useQuery(

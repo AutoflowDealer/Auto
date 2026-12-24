@@ -6,8 +6,8 @@ import { mainButton, outlineButton, skeletonBar } from "@/components/page-kit/st
 import { When } from "@/components/page-kit/When";
 import { applicationDealHref } from "@/components/sales/wizard/steps/OpenCashDealAction";
 import { cn } from "@/lib/utils";
-import { canRefuse, elsewhereHref, type Decision, type OrgId, type Read, type Request } from "./approvalItems";
-import { changesOf, factsOf, wordsOf, type Said, type Say } from "./requestWords";
+import { canRefuse, elsewhereOf, type Can, type Decision, type OrgId, type Read, type Request } from "./approvalItems";
+import { changesOf, factsOf, wordsOf, type RequestWords, type Said, type Say } from "./requestWords";
 import { useRest, type Rest } from "./useApprovalReads";
 
 /** What the parts of the page share. */
@@ -15,9 +15,10 @@ export type Page = Readonly<{
   orgId: OrgId;
   say: Say;
   now: number;
-  /** Which pages this person may open. */
-  can: Readonly<{ deals: boolean; cars: boolean; customers: boolean }>;
+  can: Can;
   onDecide: (item: Request, status: Decision) => void;
+  /** The answer already sent to a request, while nobody knows whether it was saved: no other may be given. */
+  lost: (item: Request) => Decision | undefined;
 }>;
 type Shown = Readonly<{ page: Page; item: Request }>;
 
@@ -27,13 +28,15 @@ const textLink =
 /** A sentence with its values apart from its direction, without the accent colour. */
 export const SaidText = ({ said }: { said: Said }) => <>{withValues(said.text.replace(/[[\]]/g, ""), said.values)}</>;
 
-export const AskedBy = ({ page: { say, now }, item }: Shown) => (
+const Asked = ({ page: { say, now }, item }: Shown) => (
   <>
     <bdi>{item.askedByName?.trim() || say.t("ApvNobody")}</bdi>
     {" · "}
     <When at={item.askedAt} now={now} />
   </>
 );
+/** Who asked, and when; nothing for a request from a list that does not say it. */
+export const AskedBy = (shown: Shown) => (shown.item.askedAt > 0 ? <Asked {...shown} /> : null);
 
 function FactList({ facts }: { facts: readonly (readonly [string, string])[] }) {
   if (facts.length === 0) return null;
@@ -106,8 +109,7 @@ function Half({ title, tone, children }: { title: string; tone: "yes" | "no" | "
 }
 
 /** What each answer does, said before it is given. */
-export function Halves({ page: { say }, item }: Shown) {
-  const words = wordsOf(say, item);
+function Halves({ words }: { words: RequestWords }) {
   return (
     <div className="grid @min-[640px]:grid-cols-2">
       {words.off ? (
@@ -151,21 +153,23 @@ function Source({ page: { orgId, say, can }, item }: Shown) {
   return null;
 }
 
-/** The answers this person may give, or the page where this kind is answered. */
-function Actions({ page, item, main }: Shown & { main: boolean }) {
-  const { orgId, say, onDecide } = page;
-  const words = wordsOf(say, item);
-  const href = elsewhereHref(orgId, item.kind);
+/** The answers this person may give. */
+function Actions({ page, item, words, main }: Shown & { words: RequestWords; main: boolean }) {
+  const { say, onDecide } = page;
   const strong = main ? mainButton : outlineButton;
-  if (href)
+  const lost = page.lost(item);
+  if (lost)
     return (
-      <Link href={href} className={strong}>
-        {say.t(`ApvGo_${item.kind}`)}
-      </Link>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+        <button type="button" onClick={() => onDecide(item, lost)} className={cn(strong, "@max-[480px]:w-full")}>
+          {say.t("ApvCheckAnswer")}
+        </button>
+        <Source page={page} item={item} />
+      </div>
     );
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-      {!item.waitsForOther && !item.approvalBlocked && (
+      {!item.waitsForOther && !words.off && (
         <button type="button" onClick={() => onDecide(item, "APPROVED")} className={cn(strong, "@max-[480px]:w-full")}>
           {words.ok}
         </button>
@@ -182,21 +186,36 @@ function Actions({ page, item, main }: Shown & { main: boolean }) {
 
 /** One whole request. It reads what the list leaves out only while it is in front of someone. */
 export function RequestBody({ page, item, main = false }: Shown & { main?: boolean }) {
-  const { t } = page.say;
-  const rest = useRest(page.orgId, item);
-  const elsewhere = elsewhereHref(page.orgId, item.kind) !== null;
+  const { orgId, say, can } = page;
+  const { t } = say;
+  const rest = useRest(orgId, item);
+  const words = wordsOf(say, item, rest);
+  const elsewhere = elsewhereOf(item.kind);
   return (
     <div className="space-y-4">
       <RequestFacts page={page} item={item} rest={rest} />
       {elsewhere ? (
         <>
-          {item.approvalBlocked && <p className="font-bold text-(--show-amber-text)">{t(`ApvOff_${item.kind}`)}</p>}
+          {words.off && <p className="font-bold text-(--show-amber-text)">{words.off.why}</p>}
           <p>{t(`ApvWhere_${item.kind}`)}</p>
+          {can[elsewhere.opens] ? (
+            <Link href={`/${orgId}/${elsewhere.path}`} className={main ? mainButton : outlineButton}>
+              {t(`ApvGo_${elsewhere.page}`)}
+            </Link>
+          ) : (
+            <p>{t(`ApvNoDoor_${elsewhere.page}`)}</p>
+          )}
         </>
       ) : (
-        !item.waitsForOther && <Halves page={page} item={item} />
+        <>
+          {page.lost(item) ? (
+            <p className="font-bold text-(--show-amber-text)">{t("ApvLost")}</p>
+          ) : (
+            !item.waitsForOther && <Halves words={words} />
+          )}
+          <Actions page={page} item={item} words={words} main={main} />
+        </>
       )}
-      <Actions page={page} item={item} main={main} />
     </div>
   );
 }

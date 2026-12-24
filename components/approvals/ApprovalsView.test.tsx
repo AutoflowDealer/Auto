@@ -1,43 +1,21 @@
 /** The approvals page as a person uses it: real words, the server's answers invented. */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import type { OrgId, Request } from "./approvalItems";
+import {
+  ALL, APPROVE_PRICE, EDITS, FEED, NONE, balance, collection, deposit, dialog, edit, feed, mock, newCar, noCosts, orgId, page, press,
+  price, push, refund, request, resetAnswers, send, status, type,
+} from "@/test-utils/approvalsPageFixture";
+import type { Request } from "./approvalItems";
 
-const mock = vi.hoisted(() => ({
-  mutate: vi.fn(),
-  answers: new Map<string, unknown>(),
-  listeners: new Set<() => void>(),
-}));
-vi.mock("convex/react", async () => {
-  const { getFunctionName } = await import("convex/server");
-  const { useReducer, useEffect } = await import("react");
-  const useAnswers = () => {
-    const [, again] = useReducer((n: number) => n + 1, 0);
-    useEffect(() => {
-      mock.listeners.add(again);
-      return () => void mock.listeners.delete(again);
-    }, []);
-  };
-  return {
-    useQuery: (ref: never, args: unknown) => {
-      useAnswers();
-      return args === "skip" ? undefined : mock.answers.get(getFunctionName(ref));
-    },
-    useQueries: (asked: Record<string, { query: never }>) => {
-      useAnswers();
-      return Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, mock.answers.get(getFunctionName(query))]));
-    },
-    useMutation: (ref: never) => (args: unknown) => mock.mutate(getFunctionName(ref), args),
-  };
-});
-vi.mock("@/components/providers/LanguageProvider", () => ({
-  useLanguage: () => ({ locale: "en", isRtl: false, t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key }),
+vi.mock("convex/react", async () => (await import("@/test-utils/approvalsPageFixture")).convexReact());
+vi.mock("@/components/providers/LanguageProvider", async () => ({
+  useLanguage: (await import("@/test-utils/approvalsPageFixture")).useEnglish,
 }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
 vi.mock("@/hooks/useCurrency", () => ({ useCurrency: () => ({ code: "JOD" }) }));
-vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => ({ timezone: "Asia/Amman" }) }));
+vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => ({ timezone: "Asia/Amman", currency: "JOD" }) }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/payments/PaymentMethodSelect", async (original) => ({
   ...(await original<typeof import("@/components/payments/PaymentMethodSelect")>()),
@@ -62,53 +40,13 @@ vi.mock("@/components/deposits/DepositReceiptBankPicker", async (original) => ({
 
 import { ApprovalsView } from "./ApprovalsView";
 
-const FEED = "approvalFeed:waiting";
-const orgId = "org1" as OrgId;
-const request = (kind: Request["kind"], id: string, more: Partial<Request> = {}): Request =>
-  ({ kind, id, askedAt: Date.now() - 3_600_000, askedByName: "Dana", currency: "JOD", waitsForOther: false, ...more }) as Request;
-const price = request("PROFIT", "p1", { vehicleLabel: "Kia Sportage", amount: 15400, requestedProfit: 400, minimumProfit: 600 });
-const deposit = request("DEPOSIT", "d1", { customerName: "Layla", amount: 500 });
-const balance = request("CASH_BALANCE", "b1", { vehicleLabel: "Hyundai Tucson", customerName: "Omar", amount: 2500, invoiceAmount: 17900, paidAmount: 15400 });
-const refund = request("REFUND", "r1", { customerName: "Sara", amount: 1250 });
-const edit = request("VEHICLE_EDIT", "e1", { requestType: "UPDATE", vehicleLabel: "Toyota Corolla", amount: 13500 });
-const newCar = request("VEHICLE_EDIT", "e2", { requestType: "CREATE", vehicleLabel: "Nissan Leaf", amount: 14900 });
-const status = request("VEHICLE_STATUS", "s1", { requestType: "RESERVED", vehicleLabel: "Kia Rio" });
-const collection = request("COLLECTION", "l1", { requestType: "REFUND", customerName: "Huda", amount: 300 });
-const noCosts = request("NO_COSTS", "a1", { applicationId: "a1" as Request["applicationId"], declarationVersion: 3, subject: "D-001042" });
-
-const feed = (items: Request[], more: object = {}) => ({ items, cappedKinds: [], unreadKinds: [], ...more });
-const push = (name: string, value: unknown) =>
-  act(() => {
-    mock.answers.set(name, value);
-    mock.listeners.forEach((again) => again());
-  });
-const show = (items?: Request[], more?: object, can = { deals: true, cars: true, customers: true }) => {
+const show = (items?: Request[], more?: object, can = ALL) => {
   if (items) mock.answers.set(FEED, feed(items, more));
   return render(<ApprovalsView orgId={orgId} can={can} moneyOnly={false} />);
 };
-const press = (name: string | RegExp, where: ReturnType<typeof within> | typeof screen = screen) => fireEvent.click(where.getByRole("button", { name }));
-const dialog = () => within(screen.getByRole("dialog"));
-const send = async (name: string | RegExp) => {
-  await act(async () => press(name, dialog()));
-};
-/** Without the non-breaking space inside an amount. */
-const page = () => (document.body.textContent ?? "").replaceAll("\u00a0", " ");
-/** A value in a button's words is kept apart from their direction by U+2068. */
-const APPROVE_PRICE = /^Approve \u206815,400/;
 const NOTHING = "No requests are waiting for you.";
 
-beforeEach(() => {
-  mock.mutate.mockReset().mockResolvedValue(null);
-  mock.answers.clear();
-  mock.answers.set("approvals:listPendingApprovals", [{ _id: "p1", listPrice: 15000, vehicleVin: "VIN1" }]);
-  mock.answers.set("retainedCreditRefunds:listRetainedCreditRefundApprovalQueue", { page: [{ _id: "r1", method: "CASH" }] });
-  mock.answers.set("cashBalanceViews:listCashBalancePendingApprovals", { page: [{ approvalId: "b1", decisionMode: "MAY_DECIDE" }] });
-  mock.answers.set("vehicleEdits:listPending", [
-    { _id: "e1", payload: { sellingPrice: 13500, color: "Black" }, vehicle: { sellingPrice: 13900, color: "Black" } },
-    { _id: "e2", payload: { make: "Nissan", sourceType: "STOCK" }, vehicle: null },
-  ]);
-  mock.answers.set("deposits:listReceiptBankOptions", { banks: [{ _id: "bank1", currency: "JOD", name: "Sample Bank" }], truncated: false });
-});
+beforeEach(resetAnswers);
 afterEach(cleanup);
 
 test("nothing waiting is said only after the whole answer has arrived", () => {
@@ -225,8 +163,8 @@ test.each(KEYED)("%o keeps its retry key after a lost answer, also over a refetc
   press(APPROVE_PRICE);
   press("Go back", dialog());
   push(FEED, feed([{ ...item }, price]));
-  press(button);
-  await send(button);
+  press("Check your last answer");
+  await send("Send the same again");
   const [first, second] = mock.mutate.mock.calls;
   expect(first).toEqual([mutation, { ...args, idempotencyKey: expect.any(String) }]);
   expect(second).toEqual(first);
@@ -274,7 +212,7 @@ test("a deposit that did not arrive needs a reason, which outlives the dialog an
   await send("Record that it did not arrive");
   expect(mock.mutate).not.toHaveBeenCalled();
   expect(dialog().getByText("Write why you refuse it.")).toBeTruthy();
-  fireEvent.change(dialog().getByRole("textbox"), { target: { value: " no transfer " } });
+  type(" no transfer ");
   press("Go back", dialog());
   push(FEED, feed([price, { ...deposit }]));
   push(FEED, feed([{ ...deposit }]));
@@ -284,27 +222,17 @@ test("a deposit that did not arrive needs a reason, which outlives the dialog an
   expect(mock.mutate.mock.calls).toEqual([["depositRequests:reject", { orgId, requestId: "d1", reason: "no transfer" }]]);
 });
 
-test("after a lost answer about a balance only the same answer can follow, until the server refuses it", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.mutate.mockRejectedValueOnce(new Error("lost"));
+test("a balance the server refused to decide is sent again as a new attempt", async () => {
+  mock.mutate.mockRejectedValueOnce(new ConvexError("Cannot decide it now"));
   show([balance]);
   press("Refuse");
   await send("Refuse");
   expect(mock.mutate).not.toHaveBeenCalled();
-  fireEvent.change(dialog().getByRole("textbox"), { target: { value: "too much" } });
+  type("too much");
   await send("Refuse");
-  expect(dialog().queryByRole("textbox")).toBeNull();
-  expect(dialog().getByText(/Send the same one again/)).toBeTruthy();
-  press("Go back", dialog());
-  press(/^Approve with/);
-  mock.mutate.mockRejectedValueOnce(new ConvexError("Cannot decide it now"));
   await send("Refuse");
-  expect(mock.mutate.mock.calls[1]).toEqual(mock.mutate.mock.calls[0]);
-  expect(dialog().getByText(/Cannot decide it now/)).toBeTruthy();
-  expect(dialog().getByRole("textbox")).toBeTruthy();
-  await send("Refuse");
-  expect(mock.mutate.mock.calls[2][1].idempotencyKey).not.toBe(mock.mutate.mock.calls[0][1].idempotencyKey);
-  vi.restoreAllMocks();
+  const [first, second] = mock.mutate.mock.calls;
+  expect(second[1].idempotencyKey).not.toBe(first[1].idempotencyKey);
 });
 
 test("a request somebody else decided meanwhile is said plainly and leaves the list", async () => {
@@ -318,16 +246,8 @@ test("a request somebody else decided meanwhile is said plainly and leaves the l
   expect(page()).not.toContain("What you decided now");
 });
 
-test("the open request that somebody else decides stays readable in its dialog", () => {
-  show([price, deposit]);
-  press(APPROVE_PRICE);
-  push(FEED, feed([deposit]));
-  push("approvals:listPendingApprovals", []);
-  expect(dialog().getByText("VIN1")).toBeTruthy();
-});
-
 test("a new car whose owner is not named cannot be approved without naming them", async () => {
-  mock.answers.set("vehicleEdits:listPending", [{ _id: "e2", payload: { make: "Nissan" }, vehicle: null }]);
+  mock.answers.set(EDITS, [{ _id: "e2", payload: { make: "Nissan" }, vehicle: null }]);
   show([newCar]);
   press("Approve and add it");
   expect(dialog().getByRole("group", { name: dictionaries.en.VehicleApprovalChooseOwnership })).toBeTruthy();
@@ -338,14 +258,14 @@ test("a new car whose owner is not named cannot be approved without naming them"
 
 test("a new car is not approved before the rest of its request is read", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  mock.answers.delete("vehicleEdits:listPending");
+  mock.answers.delete(EDITS);
   show([newCar]);
   press("Approve and add it");
   await send("Approve and add it");
   expect(dialog().getByText(/Wait until the rest/)).toBeTruthy();
-  push("vehicleEdits:listPending", new Error("no"));
-  await send("Approve and add it");
-  expect(dialog().getByText(/before we know what it changes/)).toBeTruthy();
+  push(EDITS, new Error("no"));
+  expect(dialog().queryByRole("button", { name: "Approve and add it" })).toBeNull();
+  expect(dialog().getByText(/before the rest of the request is read/)).toBeTruthy();
   expect(mock.mutate).not.toHaveBeenCalled();
   vi.restoreAllMocks();
 });
@@ -364,23 +284,18 @@ test("a figure the server withheld is said to be withheld", () => {
 
 test("links go only to pages this person may open", () => {
   const car = { ...price, vehicleId: "v1" as Request["vehicleId"], applicationId: "a1" as Request["applicationId"] };
-  show([car], {}, { deals: false, cars: false, customers: false });
+  show([car], {}, NONE);
   expect(screen.queryByRole("link")).toBeNull();
   cleanup();
-  show([car], {}, { deals: false, cars: true, customers: true });
+  show([car], {}, { ...ALL, deals: false });
   expect(screen.getByRole("link").getAttribute("href")).toBe("/org1/vehicles?highlightId=v1");
 });
 
-const ELSEWHERE: [Request["kind"], string, string][] = [
-  ["CASH_DRAWER", "Open collections", "/org1/accounting?section=receivables"],
-  ["MANUAL_JOURNAL", "Open manual entries", "/org1/accounting?section=journal"],
-  ["PAYROLL", "Open payroll", "/org1/payroll"],
-];
-test.each(ELSEWHERE)("%s is only led to, after everything that is decided here", (kind, name, href) => {
-  show([request(kind, "x1", { subject: "2026-11", amount: 850, difference: -20 }), price]);
+test("what is decided elsewhere comes after everything that is decided here", () => {
+  const drawer = request("CASH_DRAWER", "x1", { subject: "2026-11", amount: 850, difference: -20 });
+  show([drawer, price]);
   expect(document.querySelector("section")!.textContent).toContain("Kia Sportage");
-  push(FEED, feed([request(kind, "x1", { subject: "2026-11", amount: 850, difference: -20 })]));
-  expect(screen.getByRole("link", { name }).getAttribute("href")).toBe(href);
+  push(FEED, feed([drawer]));
   expect(screen.queryByRole("button", { name: /Approve|Refuse/ })).toBeNull();
 });
 

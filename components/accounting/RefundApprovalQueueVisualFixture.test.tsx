@@ -176,9 +176,9 @@ describe.skipIf(!ENABLED)("refund approval visual fixtures (SCRUM-831)", () => {
     expect([...stubs.queried]).toEqual([FEED]);
     shot("cash-no-cost-approval-only");
 
-    // The default ACCOUNTANT is given no refund by the server; the page says nothing about them.
+    // The shipped ACCOUNTANT decides more than deposits, and is given no refund by the server.
     open(permissionsOf("ACCOUNTANT"), feed([]));
-    expect(screen.getByText(words.ApvNoteMoney)).toBeTruthy();
+    expect(screen.getByText(words.ApvNote)).toBeTruthy();
     shot("accountant");
   });
 });

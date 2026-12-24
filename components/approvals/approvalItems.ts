@@ -15,20 +15,34 @@ export type Read<T> = { state: "loading" } | { state: "failed"; retry: () => voi
 /** One request. A no-cost declaration that was made again is another request. */
 export const keyOf = ({ kind, id, declarationVersion }: Request): string => [kind, id, declarationVersion ?? ""].join(":");
 
+/** Which pages a person may open. */
+export type Can = Readonly<{ deals: boolean; cars: boolean; customers: boolean; money: boolean; payroll: boolean }>;
+
 /** These are decided on a page of their own; this one only says that they wait, and leads there. */
-const ELSEWHERE: Partial<Record<Kind, string>> = {
-  CASH_DRAWER: "accounting?section=receivables",
-  MANUAL_JOURNAL: "accounting?section=journal",
-  PAYROLL: "payroll",
+type Elsewhere = Readonly<{ path: string; page: "accounting" | "payroll"; opens: keyof Can }>;
+const ELSEWHERE: Partial<Record<Kind, Elsewhere>> = {
+  CASH_DRAWER: { path: "accounting?section=receivables", page: "accounting", opens: "money" },
+  MANUAL_JOURNAL: { path: "accounting?section=journal", page: "accounting", opens: "money" },
+  PAYROLL: { path: "payroll", page: "payroll", opens: "payroll" },
 };
-export const elsewhereHref = (orgId: OrgId, kind: Kind): string | null =>
-  ELSEWHERE[kind] === undefined ? null : `/${orgId}/${ELSEWHERE[kind]}`;
+export const elsewhereOf = (kind: Kind): Elsewhere | undefined => ELSEWHERE[kind];
+
+/** The kinds with a list of their own, where the requests the feed cut can be reached. */
+export type ListedKind = "REFUND" | "CASH_BALANCE" | "NO_COSTS";
+const LISTED: ReadonlySet<Kind> = new Set<ListedKind>(["REFUND", "CASH_BALANCE", "NO_COSTS"]);
+export const isListed = (kind: Kind): kind is ListedKind => LISTED.has(kind);
 
 /** Refusing is not offered for a no-cost declaration: the cost is recorded in the deal instead. */
 export const canRefuse = (kind: Kind): boolean => kind !== "NO_COSTS";
 
 /** Those the server keeps a reason for. The others save the decision alone. */
 export const keepsReason = (kind: Kind): boolean => kind === "DEPOSIT" || kind === "CASH_BALANCE";
+
+/** Who and what a request is about, without any figure: what may still be said once it can no longer be seen. */
+export function withoutFigures(item: Request): Request {
+  const { kind, id, declarationVersion, askedAt, askedByName, customerName, vehicleLabel, waitsForOther } = item;
+  return { kind, id, declarationVersion, askedAt, askedByName, customerName, vehicleLabel, waitsForOther };
+}
 
 /** Oldest first within each part, as the server gives them. */
 export function sortRequests(items: readonly Request[], hidden: ReadonlySet<string>) {

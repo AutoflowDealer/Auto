@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useState, type ComponentProps } from "react";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
@@ -14,8 +14,21 @@ import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { cn } from "@/lib/utils";
-import { keyOf, sortRequests, type Decision, type Kind, type OrgId, type Request, type Waiting } from "./approvalItems";
-import { DecisionDialog } from "./DecisionDialog";
+import {
+  isListed,
+  keyOf,
+  sortRequests,
+  type Can,
+  type Decision,
+  type Kind,
+  type ListedKind,
+  type OrgId,
+  type Read,
+  type Request,
+  type Waiting,
+} from "./approvalItems";
+import { DecisionDialog, type Live } from "./DecisionDialog";
+import { MoreRequests } from "./MoreRequests";
 import { AskedBy, RequestBody, RequestRow, SaidText, type Page } from "./RequestParts";
 import { wordsOf, type Say } from "./requestWords";
 import { useWaiting } from "./useApprovalReads";
@@ -46,10 +59,16 @@ function Missing({ say, unread, capped }: { say: Say; unread: readonly Kind[]; c
   );
 }
 
-function Requests({ page, waiting, decisions }: { page: Page; waiting: Waiting; decisions: Decisions }) {
+function Requests({ page, waiting, decisions, onRows }: Readonly<{
+  page: Page;
+  waiting: Waiting;
+  decisions: Decisions;
+  onRows: ComponentProps<typeof MoreRequests>["onRows"];
+}>) {
   const { say, now } = page;
   const { t } = say;
   const { cappedKinds, unreadKinds } = waiting;
+  const known = new Set([...waiting.items.map(keyOf), ...decisions.hidden]);
   const { mine, others } = sortRequests(waiting.items, decisions.hidden);
   const { receipts } = decisions;
   const whole = cappedKinds.length + unreadKinds.length === 0;
@@ -90,6 +109,9 @@ function Requests({ page, waiting, decisions }: { page: Page; waiting: Waiting; 
           </ul>
         </section>
       )}
+      {cappedKinds.filter(isListed).map((kind) => (
+        <MoreRequests key={kind} kind={kind} page={page} known={known} onRows={onRows} />
+      ))}
       {others.length + receipts.length > 0 && (
         <ClosedRows>
           {others.length > 0 && (
@@ -132,13 +154,22 @@ function Requests({ page, waiting, decisions }: { page: Page; waiting: Waiting; 
   );
 }
 
+/** A request that a cut or unread list does not name may still wait, so only a whole answer says that it left. */
+function liveOf(opened: Request, waiting: Read<Waiting>, later: readonly Request[]): Live {
+  if (waiting.state !== "ready") return { why: "unseen" };
+  const { items, cappedKinds, unreadKinds } = waiting.data;
+  const item = [...items, ...later].find((other) => keyOf(other) === keyOf(opened));
+  if (item) return { item };
+  return { why: [...cappedKinds, ...unreadKinds].includes(opened.kind) ? "unseen" : "gone" };
+}
+
 /**
  * What waits for this person's decision: the oldest in full, the rest under it. The dialog and its
  * retry keys live here, above everything that a new answer from the server may replace.
  */
 export function ApprovalsView({ orgId, can, moneyOnly }: Readonly<{
   orgId: OrgId;
-  can: Page["can"];
+  can: Can;
   /** This person confirms arrived money and decides nothing else. */
   moneyOnly: boolean;
 }>) {
@@ -149,17 +180,29 @@ export function ApprovalsView({ orgId, can, moneyOnly }: Readonly<{
   const waiting = useWaiting(orgId);
   const decisions = useDecisions(orgId, t);
   const [deciding, setDeciding] = useState<{ item: Request; status: Decision } | null>(null);
+  const [later, setLater] = useState<Partial<Record<ListedKind, readonly Request[]>>>({});
+  const onRows = useCallback(
+    (kind: ListedKind, rows: readonly Request[]) => setLater((all) => ({ ...all, [kind]: rows })),
+    [],
+  );
   const page: Page = {
     orgId,
-    say: { t, locale, currency: code, timeZone: resolveOrgTimeZone(settings?.timezone) },
+    say: {
+      t,
+      locale,
+      currency: code,
+      ownCurrency: settings === undefined ? undefined : code,
+      timeZone: resolveOrgTimeZone(settings?.timezone),
+    },
     now,
     can,
-    // An answer that may have arrived is asked about again before any other answer to it.
-    onDecide: (item, status) => setDeciding({ item, status: decisions.heldAnswer(item)?.status ?? status }),
+    onDecide: (item, status) => setDeciding({ item, status }),
+    lost: (item) => {
+      const sent = decisions.sentFor(item);
+      return sent?.unknown ? sent.status : undefined;
+    },
   };
   const close = () => setDeciding(null);
-  const live =
-    deciding && waiting.state === "ready" ? waiting.data.items.find((item) => keyOf(item) === keyOf(deciding.item)) : undefined;
   return (
     <PageFrame>
       <PageHead title={t("ApvTitle")} note={t(moneyOnly ? "ApvNoteMoney" : "ApvNote")} />
@@ -173,7 +216,7 @@ export function ApprovalsView({ orgId, can, moneyOnly }: Readonly<{
             </button>
           </div>
         )}
-        {waiting.state === "ready" && <Requests page={page} waiting={waiting.data} decisions={decisions} />}
+        {waiting.state === "ready" && <Requests page={page} waiting={waiting.data} decisions={decisions} onRows={onRows} />}
       </div>
       {deciding && (
         <MoneySurfaceErrorBoundary
@@ -182,9 +225,9 @@ export function ApprovalsView({ orgId, can, moneyOnly }: Readonly<{
         >
           <DecisionDialog
             page={page}
-            item={deciding.item}
+            opened={deciding.item}
+            live={liveOf(deciding.item, waiting, Object.values(later).flat())}
             status={deciding.status}
-            blocked={(live ?? deciding.item).approvalBlocked === true}
             decisions={decisions}
             onClose={close}
           />

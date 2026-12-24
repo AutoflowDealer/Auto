@@ -112,8 +112,8 @@ describe.each(["desktop", "mobile"] as const)("the number beside Approvals, %s",
     vi.restoreAllMocks();
   });
 
-  test("nobody without the permission to approve is given a number", () => {
-    expect(badge({ count: 5, more: false, unread: false }, ["confirm:finance_disbursement"])).toBe("Approvals");
+  test("someone who only confirms deposits is given a number too", () => {
+    expect(badge({ count: 5, more: false, unread: false }, ["confirm:finance_disbursement"])).toBe("Approvals5");
   });
 });
 
