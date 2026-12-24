@@ -52,7 +52,7 @@ const dealsDeskMessages = defineBilingualMessages({
   // What a row needs
   DealsNeedDeposit: ["A held deposit needs a decision", "في عربون محجوز لازم نقرر شو نعمل فيه"],
   DealsNeedReceipt: ["Waiting for the finance company's payment", "ناطرين دفعة شركة التمويل"],
-  DealsNeedHandover: ["Approved: hand over and close", "موافق عليها، باقي التسليم والإغلاق"],
+  DealsNeedHandover: ["Approved: handover and closing are left", "موافق عليها، باقي التسليم والإغلاق"],
   DealsNeedPapers: ["The papers need completing", "لازم نكمّل الأوراق"],
   DealsNeedCash: ["A cash sale to complete", "بيع كاش لازم نكمّله"],
   DealsNeedSale: ["A financed sale to complete", "بيع تمويل لازم نكمّله"],
@@ -123,8 +123,8 @@ const dealsDeskMessages = defineBilingualMessages({
   SoldDelete: ["Delete the sale", "احذف البيع"],
   SoldDeleteTitle: ["Delete this sale record?", "نحذف سجل هالبيع؟"],
   SoldDeleteBody: [
-    "The record leaves the lists. It stays stored in the system, but no button brings it back. If you only want to cancel the sale, change its status from the edit button.",
-    "السجل بينشال من القوائم. بيضل محفوظ بالنظام، بس ما في زر يرجّعه. إذا بدك بس تلغي البيع، غيّر حالته من زر التعديل.",
+    "The record leaves the lists. It stays stored in the system, but no button brings it back.",
+    "السجل بينشال من القوائم. بيضل محفوظ بالنظام، بس ما في زر يرجّعه.",
   ],
   SoldDeleteConfirm: ["Delete from the lists", "احذفه من القوائم"],
   SoldDeleted: ["The sale was removed from the lists", "انشال البيع من القوائم"],

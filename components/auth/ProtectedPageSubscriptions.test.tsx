@@ -16,7 +16,10 @@ import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 
-const state = vi.hoisted(() => ({ membership: undefined as { roleName: string; permissions: string[] } | undefined }));
+const state = vi.hoisted(() => ({
+  membership: undefined as { roleName: string; permissions: string[] } | undefined,
+  search: "",
+}));
 
 // Only the external network and navigation boundaries are replaced. Any
 // protected subscription mounting before permission resolution must fail.
@@ -40,10 +43,10 @@ vi.mock("convex/react", async () => {
   };
 });
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }),
-  usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(state.search),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 beforeEach(() => { vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); state.search = ""; });
 
 const pages = [
   { name: "expenses", permission: "view:expenses", Page: ExpensesPage, deniedRoles: ["SALES", "RECEPTION"] },
@@ -75,6 +78,19 @@ for (const { name, permission, Page, deniedRoles } of pages) {
     expect(screen.getByRole("heading", { name: "Access Not Allowed" })).toBeTruthy();
   });
 }
+
+test("the sold view of deals mounts no protected subscription for a refused role or before membership", () => {
+  state.search = "view=sold";
+  const role = DEFAULT_ROLE_TEMPLATES.find((candidate) => candidate.name === "RECEPTION");
+  if (!role) throw new Error("Missing actual role template");
+  state.membership = { roleName: "RECEPTION", permissions: [...role.permissions] };
+  expect(() => render(<OrgProvider><LanguageProvider><DealsPage /></LanguageProvider></OrgProvider>)).not.toThrow();
+  expect(screen.getByRole("heading", { name: "Access Not Allowed" })).toBeTruthy();
+  cleanup();
+  state.membership = undefined;
+  expect(() => render(<OrgProvider><LanguageProvider><DealsPage /></LanguageProvider></OrgProvider>)).not.toThrow();
+  expect(screen.queryByRole("heading", { name: "Access Not Allowed" })).toBeNull();
+});
 
 test("a custom role without view:users or view:customers is refused by Team and Customers before protected subscriptions mount", () => {
   const template = DEFAULT_ROLE_TEMPLATES.find((candidate) => candidate.name === "SALES");

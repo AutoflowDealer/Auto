@@ -61,7 +61,7 @@ describe("which deal needs whom", () => {
     renderList();
     const ours = within(group("Needs work from us")).getAllByRole("listitem");
     expect(ours.map((row) => row.dataset.testid)).toEqual(["deal-row-app_1", "deal-row-sale_1"]);
-    expect(fact(ours[0], "need")?.textContent).toBe("Approved: hand over and close");
+    expect(fact(ours[0], "need")?.textContent).toBe("Approved: handover and closing are left");
     expect(fact(ours[0], "who")?.textContent).toBe("Salesperson: Sales One");
 
     const others = screen.getByTestId("deal-row-app_2");
