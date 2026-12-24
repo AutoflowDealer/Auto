@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/vehicles/page/ReserveForm.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/vehicles/page/ReserveForm.tsx",
+      "callSiteId": "components/vehicles/page/ReserveForm.tsx:53:13",
+      "functionId": "vehicles:createReservation",
+      "contractPath": "customerId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "fingerprint": "64a17c051a0914be",
+      "multiplicity": 1,
+      "rationale": "The value is the string kept for this car by the customer list of the form. The form offers only _id values of customers.list, and sends nothing while the value is empty. The cast does not verify the table; the server validates the ID. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review (Claude Code orchestrator session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/vehicles/page/ReserveForm.tsx\",\"7801d57fa6858d6485122f5e7fd0e7ea31c6140b\"],[\"components/vehicles/page/CarAttempts.tsx\",\"7dc7adb952c631ac1c37bb58d4bb112e7f6ee893\"],[\"convex/vehicles.ts\",\"2920eabf486524f5a7530a6754408b2d5584ce9d\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/vehicles/page/ReserveForm.tsx",
+      "callSiteId": "components/vehicles/page/ReserveForm.tsx:53:13",
+      "functionId": "vehicles:createReservation",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "The value comes from a per-car Map of strings, or is vehicle-reservation: plus crypto.randomUUID, stored in that Map before it is sent. TypeScript types it as string; the detector stops at the mutable variable. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review (Claude Code orchestrator session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/vehicles/page/ReserveForm.tsx\",\"7801d57fa6858d6485122f5e7fd0e7ea31c6140b\"],[\"components/vehicles/page/CarAttempts.tsx\",\"7dc7adb952c631ac1c37bb58d4bb112e7f6ee893\"],[\"convex/vehicles.ts\",\"2920eabf486524f5a7530a6754408b2d5584ce9d\"]]"
+    }
+  ]
+}

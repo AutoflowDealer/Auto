@@ -9,7 +9,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
 import { printContract } from "./CarNow";
-import { customerText, dateText, dealLink, isCut, live,ready, wordFor, type CarPageProps } from "./carPage";
+import { customerText, dateText, dealLink, isCut, live, ready, wordFor, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
 import type { CarRelations } from "./useCarReads";
 
