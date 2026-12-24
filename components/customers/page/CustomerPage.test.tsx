@@ -205,6 +205,28 @@ describe("nothing is said to be none, clear or missing before it was read", () =
     page.changed(() => { server.answers[FACTS] = () => facts(); });
     expect(now()).toContain("Nothing is needed");
   });
+
+  test.each([
+    ["due today, which may be late once the dealership's day is over", AT - (AT % DAY), false],
+    ["due next week", AT - (AT % DAY) + 7 * DAY, true],
+  ])("while the day is asked about again, an answer with a debt %s", (_name, dueDate, stays) => {
+    server.permissions = without("view:settings");
+    server.answers[FACTS] = () => facts({ owed: { ...owes(100, 40), items: [debt({ late: false, dueDate, outstandingAmount: 60 })] } });
+    openCustomer();
+    expect(figures()).toMatch(/40.* late/);
+    server.answers[FACTS] = pending;
+    act(() => { vi.advanceTimersByTime(15 * 60_000); });
+    expect(/40.* late/.test(figures())).toBe(stays);
+  });
+
+  test("the day is asked about again on the quarter itself, whenever the page was opened", () => {
+    server.permissions = without("view:settings");
+    vi.setSystemTime(AT + 14 * 60_000 + 40_000);
+    openCustomer();
+    const before = asked(FACTS).length;
+    act(() => { vi.advanceTimersByTime(20_000); });
+    expect(asked(FACTS).length).toBe(before + 1);
+  });
 });
 
 describe("who may see what", () => {

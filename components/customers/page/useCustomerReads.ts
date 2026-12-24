@@ -67,6 +67,15 @@ export type CustomerParts = Readonly<{
   guarantors: Read<Guarantor[]>;
 }>;
 
+/** No place on earth is further ahead of UTC than this. */
+const FURTHEST_AHEAD_MS = 14 * 3_600_000;
+/**
+ * Whether a debt that was not late may be late by now, wherever the dealership is. Its own day is not known to
+ * someone who may not read the settings, so the debt counts once its due day can be over anywhere.
+ */
+const mayHaveTurnedLate = (facts: CustomerFacts, asOf: number) =>
+  facts.owed?.items.some((debt) => !debt.late && debt.dueDate < asOf + FURTHEST_AHEAD_MS) ?? false;
+
 /** What belongs to the customer. One that fails says so in its own place, and the rest of the page stands. */
 export function useCustomerParts(orgId: OrgId, customerId: CustomerId, may: Pick<PageAccess, "money" | "deals">): CustomerParts {
   const [letGo, setLetGo] = useLetGo<PartName>();
@@ -100,7 +109,8 @@ export function useCustomerParts(orgId: OrgId, customerId: CustomerId, may: Pick
   const [kept, setKept] = useState<{ day: string; facts: CustomerFacts } | null>(null);
   const day = moment?.day ?? "";
   if (facts && !(facts instanceof Error) && (kept?.facts !== facts || kept.day !== day)) setKept({ day, facts });
-  const shown = facts ?? (kept?.day === day ? kept.facts : undefined);
+  const stillTrue = kept?.day === day && asOf !== undefined && !mayHaveTurnedLate(kept.facts, asOf);
+  const shown = facts ?? (stillTrue ? kept.facts : undefined);
   // A permission can be taken away while the page is open, before the server's next answer leaves that half out.
   const allowed = useMemo(
     () => (!shown || shown instanceof Error ? shown : { currency: shown.currency, owed: may.money ? shown.owed : undefined, deals: may.deals ? shown.deals : undefined }),
