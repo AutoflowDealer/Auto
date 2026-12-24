@@ -62,7 +62,10 @@ const settingsListsMessages = defineBilingualMessages({
   SetStageStill_TEST_DRIVE: ["A test drive request from your website still starts here.", "طلب تجربة القيادة من موقعك لسا ببلّش من هون."],
   SetStageStill_NEGOTIATION: ["Sending a price quote can still move a lead here.", "لما تبعت عرض سعر، ممكن المهتم لسا ينتقل لهون."],
   SetStageRenameTitle: ["Rename this stage", "غيّر اسم المرحلة"],
-  SetStageRenameNote: ["The leads page shows the name as you write it, in Arabic and in English.", "صفحة المهتمين بتعرض الاسم زي ما بتكتبه، بالعربي وبالإنجليزي."],
+  SetStageRenameNote: [
+    "The leads page shows your own name as you write it, in Arabic and in English. A ready name is shown in the language each person uses.",
+    "صفحة المهتمين بتعرض الاسم اللي من عندك زي ما بتكتبه، بالعربي وبالإنجليزي. والاسم الجاهز ببيّن لكل واحد بلغته.",
+  ],
   SetStageReadyName: [
     "This is a ready name, and the system shows it in its own words. Write another name.",
     "هاد اسم جاهز، والنظام بيعرضه بكلماته هو. اكتب اسم ثاني.",

@@ -131,7 +131,9 @@ export function MoveDialog<Id extends string>({ rows, id, note, onMove, onClose 
   const before = rows[at - 1]?.id;
   const places = rows.filter((row) => row.id !== id && row.id !== before);
   const after = places.find((row) => row.id === choice);
-  const first = choice === FIRST && at > 0;
+  // Also when the row is gone (-1), so that the choice still reaches the server.
+  const canBeFirst = at !== 0;
+  const first = choice === FIRST && canBeFirst;
   async function save(): Promise<SaveAnswer> {
     setTried(true);
     if (!first && !after) return false;
@@ -148,7 +150,7 @@ export function MoveDialog<Id extends string>({ rows, id, note, onMove, onClose 
         onChange={setChoice}
         options={[
           ["", t("SetListMoveChoose")],
-          ...(at > 0 ? [[FIRST, t("SetListMoveFirst")] as const] : []),
+          ...(canBeFirst ? [[FIRST, t("SetListMoveFirst")] as const] : []),
           ...places.map((row) => [row.id, interpolate(t("SetListMoveAfter"), { name: inText(row.name) })] as const),
         ]}
         error={tried && !first && !after ? t("SetListMoveNeed") : undefined}

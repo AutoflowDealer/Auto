@@ -177,6 +177,21 @@ test.each([
   expect((await dialog().findByRole("alert")).textContent).toContain("Lead source not found.");
 });
 
+test("a row a colleague deleted after it was sent to the top still gets the refusal", async () => {
+  server.answer = async () => {
+    throw new ConvexError("Lead source not found.");
+  };
+  server.rows["orgLeadSources:list"] = [source("Radio", 0), source("Friends", 1)];
+  const page = render(<SourcesPage />);
+  press(row("Friends"), "Move");
+  fireEvent.change(dialog().getByRole("combobox"), { target: { value: "first" } });
+
+  server.rows["orgLeadSources:list"] = [source("Radio", 0)];
+  page.rerender(<SourcesPage />);
+  press(dialog(), "Move it");
+  expect((await dialog().findByRole("alert")).textContent).toContain("Lead source not found.");
+});
+
 test("the first company added keeps its dialog until the server has answered", async () => {
   server.rows["orgValuationCompanies:list"] = [];
   let done = (_: unknown) => {};
