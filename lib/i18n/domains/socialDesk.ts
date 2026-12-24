@@ -29,7 +29,7 @@ const socialDeskMessages = defineBilingualMessages({
   SocOnlyMessages: ["Private messages", "رسائل خاصة"],
   SocOnlyComments: ["Public comments", "تعليقات عامة"],
   SocCar: ["Car", "السيارة"],
-  SocAnyCar: ["With or without a car", "معروفة سيارته أو لا"],
+  SocAnyCar: ["With or without a car", "مع سيارة أو بدون"],
   SocWithCar: ["We know the car", "بنعرف السيارة"],
   SocWithoutCar: ["No car chosen", "بدون سيارة"],
   SocOrder: ["Order", "الترتيب"],
@@ -89,11 +89,11 @@ const socialDeskMessages = defineBilingualMessages({
   SocWhere_facebook_dm: ["Facebook, private message", "فيسبوك، رسالة خاصة"],
   SocWhere_instagram_comment: ["Instagram, public comment", "إنستغرام، تعليق عام"],
   SocWhere_facebook_comment: ["Facebook, public comment", "فيسبوك، تعليق عام"],
-  SocOpenLead: ["Open the lead", "افتح صفحته"],
-  SocAddLead: ["Add to leads", "ضيفه للمهتمين"],
+  SocOpenLead: ["Open the lead", "افتح صفحة المهتم"],
+  SocAddLead: ["Add to leads", "ضيف عالمهتمين"],
   SocOpenOn_instagram: ["Open on Instagram", "افتحها على إنستغرام"],
   SocOpenOn_facebook: ["Open on Facebook", "افتحها على فيسبوك"],
-  SocAbout: ["About", "بيحكي عن"],
+  SocAbout: ["About", "الحكي عن"],
   SocNoCar: ["We do not know which car", "ما بنعرف أي سيارة"],
   SocChooseCar: ["Choose the car", "اختار السيارة"],
   SocChooseCarRest: ["Choose it for the other messages", "اختارها لباقي الرسائل"],
@@ -163,7 +163,7 @@ const socialDeskMessages = defineBilingualMessages({
   ],
   SocClosedWindow: [
     "{platform} no longer accepts a reply to this message, because too much time has passed. If {name} writes again you can reply.",
-    "{platform} ما عاد يقبل رد على هالرسالة لأنه مر عليها وقت طويل. إذا {name} كتب مرة ثانية بينفتح الرد.",
+    "{platform} ما عاد يقبل رد على هالرسالة لأنه مر عليها وقت طويل. إذا وصلت رسالة جديدة من {name} بينفتح الرد.",
   ],
   SocAskManager: ["Ask a manager to connect it in settings.", "احكي مع المدير ليربطه من الإعدادات."],
   SocKeptText: ["Your text, not sent", "كلامك اللي ما انبعت"],
@@ -178,7 +178,7 @@ const socialDeskMessages = defineBilingualMessages({
   SocNotSentTo: ["Your reply to {name} was not sent. The text was kept.", "ردك على {name} ما انبعت. كلامك محفوظ."],
 
   // Choosing the car.
-  SocCarTitle: ["Which car is this about?", "عن أي سيارة بيحكي؟"],
+  SocCarTitle: ["Which car is this about?", "عن أي سيارة الحكي؟"],
   SocCarNote: [
     "It is saved on the messages of this conversation that have no car. Messages that already have one stay as they are.",
     "بتنحفظ على رسائل هالمحادثة اللي ما إلها سيارة. اللي إلها سيارة بتضل مثل ما هي.",
