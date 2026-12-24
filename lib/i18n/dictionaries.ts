@@ -40,6 +40,7 @@ import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance"
 import { adsEn, adsAr } from "./domains/ads";
 import { tasksEn, tasksAr } from "./domains/tasks";
 import { vehicleLotEn, vehicleLotAr } from "./domains/vehicleLot";
+import { vehiclePageEn, vehiclePageAr } from "./domains/vehiclePage";
 import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
@@ -89,6 +90,7 @@ const en = {
   ...adsEn,
   ...tasksEn,
   ...vehicleLotEn,
+  ...vehiclePageEn,
   ...teamChatEn,
   ...leadsDeskEn,
   ...leadDeskEn,
@@ -157,6 +159,7 @@ const ar: Record<keyof typeof en, string> = {
   ...adsAr,
   ...tasksAr,
   ...vehicleLotAr,
+  ...vehiclePageAr,
   ...teamChatAr,
   ...leadsDeskAr,
   ...leadDeskAr,
