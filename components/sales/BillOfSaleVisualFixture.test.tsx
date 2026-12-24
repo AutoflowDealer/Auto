@@ -1,11 +1,11 @@
 /**
- * SCRUM-258 Gate B bridge: renders the REAL Bill of Sale print page
+ * SCRUM-258 Gate B bridge: renders the REAL sale contract page
  * (`app/(dashboard)/[orgId]/sales/[saleId]/print/page.tsx`) with the REAL
  * dictionaries, once per economics state and locale, for
  * `playwright/visual/bill-of-sale.visual.spec.ts`.
  *
  * Only data hooks are mocked (Convex useQuery by function name, router, org,
- * org settings, language). The page's own EconomicsBoundary is exercised: for
+ * org settings, language). The page's own ContractBoundary is exercised: for
  * `load-failed` the economics query throws and the markup captured is what the
  * boundary fallback paints, i.e. what the user actually sees.
  *
@@ -23,6 +23,8 @@ const stub = vi.hoisted(() => ({
   sale: undefined as unknown,
   economics: undefined as unknown,
   economicsThrows: false,
+  membership: { permissions: ["view:sales"] },
+  router: { back: () => {}, push: () => {} },
 }));
 
 vi.mock("convex/react", async () => {
@@ -31,6 +33,7 @@ vi.mock("convex/react", async () => {
     useQuery: (reference: never, args: unknown) => {
       if (args === "skip") return undefined;
       const name = getFunctionName(reference);
+      if (name === "memberships:getMyMembership") return stub.membership;
       if (name === "sales:get") return stub.sale;
       if (name === "sales:getBillOfSaleEconomics") {
         if (stub.economicsThrows) throw new Error("Could not find public function");
@@ -42,8 +45,8 @@ vi.mock("convex/react", async () => {
   };
 });
 vi.mock("next/navigation", () => ({
-  useParams: () => ({ saleId: "sale1" }),
-  useRouter: () => ({ back: vi.fn() }),
+  useParams: () => ({ orgId: "org1", saleId: "sale1" }),
+  useRouter: () => stub.router,
 }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
@@ -66,7 +69,7 @@ vi.mock("@/hooks/useOrgSettings", () => {
   return { useOrgSettings: () => settings };
 });
 
-import PrintBillOfSalePage from "@/app/(dashboard)/[orgId]/sales/[saleId]/print/page";
+import SaleContractPage from "@/app/(dashboard)/[orgId]/sales/[saleId]/print/page";
 
 const GENERATE = process.env.BILL_OF_SALE_VISUAL_FIXTURE === "1";
 const OUT_DIR = process.env.BILL_OF_SALE_VISUAL_FIXTURE_DIR;
@@ -75,6 +78,7 @@ afterEach(cleanup);
 
 const sale = (locale: "en" | "ar", financingType: "CASH" | "FINANCED") => ({
   _id: "sale1",
+  status: "COMPLETED",
   financingType,
   saleDate: Date.UTC(2026, 8, 24, 9, 0, 0),
   vehicle: {
@@ -92,6 +96,8 @@ type State = {
   financingType: "CASH" | "FINANCED";
   economics?: unknown;
   throws?: boolean;
+  /** The words shown where there is no contract. */
+  says?: string;
 };
 
 const cashFull = {
@@ -117,10 +123,16 @@ const STATES: State[] = [
     name: "financed-no-rate", financingType: "FINANCED",
     economics: { ...financed, flatAnnualProfitRatePercent: null, capitalisedCommission: 0, amountFinanced: 15_150 },
   },
-  { name: "unavailable-default", financingType: "CASH", economics: { kind: "UNAVAILABLE", reason: "DOES_NOT_FOOT" } },
-  { name: "unavailable-not-completed", financingType: "CASH", economics: { kind: "UNAVAILABLE", reason: "NOT_COMPLETED" } },
-  { name: "load-failed", financingType: "CASH", throws: true },
-  { name: "loading", financingType: "CASH", economics: undefined },
+  {
+    name: "unavailable-default", financingType: "CASH", says: "ContractFiguresNote",
+    economics: { kind: "UNAVAILABLE", reason: "DOES_NOT_FOOT" },
+  },
+  {
+    name: "unavailable-not-completed", financingType: "CASH", says: "ContractPendingNote",
+    economics: { kind: "UNAVAILABLE", reason: "NOT_COMPLETED" },
+  },
+  { name: "load-failed", financingType: "CASH", throws: true, says: "ContractFailedNote" },
+  { name: "loading", financingType: "CASH", economics: undefined, says: "ContractLoading" },
 ];
 
 describe.skipIf(!GENERATE)("SCRUM-258 Bill of Sale visual fixture", () => {
@@ -129,8 +141,8 @@ describe.skipIf(!GENERATE)("SCRUM-258 Bill of Sale visual fixture", () => {
     mkdirSync(resolve(OUT_DIR!), { recursive: true });
     const table = dictionaries[locale] as Record<string, string>;
     for (const key of [
-      "PrintDocumentBtn", "BillOfSaleFiguresUnavailable", "BillOfSaleUnavailable_DEFAULT",
-      "BillOfSaleUnavailable_NOT_COMPLETED", "BillOfSaleUnavailable_LOAD_FAILED", "TotalBilled", "BalanceDue",
+      "ContractPrint", "ContractFigures", "ContractFiguresNote", "ContractPending", "ContractPendingNote",
+      "ContractFailed", "ContractFailedNote", "ContractLoading", "TotalBilled", "BalanceDue",
       "AmountFinanced", "CapitalisedCommission", "RateNotStated", "FlatAnnualProfitRate", "VehiclePaidToSupplier",
     ]) {
       expect(table[key], `${locale} dictionary lacks ${key}`).toBeTruthy();
@@ -138,7 +150,7 @@ describe.skipIf(!GENERATE)("SCRUM-258 Bill of Sale visual fixture", () => {
     // The spec finds the print button by the dictionary's own label.
     writeFileSync(
       resolve(OUT_DIR!, `labels-${locale}.json`),
-      JSON.stringify({ print: table.PrintDocumentBtn, back: table.Back }),
+      JSON.stringify({ print: table.ContractPrint, back: table.Back }),
     );
     // The boundary logs the thrown query on purpose; keep the run output readable.
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -148,12 +160,13 @@ describe.skipIf(!GENERATE)("SCRUM-258 Bill of Sale visual fixture", () => {
         stub.sale = sale(locale, state.financingType);
         stub.economics = state.economics;
         stub.economicsThrows = state.throws === true;
-        const { container } = render(<PrintBillOfSalePage />);
+        const { container } = render(<SaleContractPage />);
         const html = container.innerHTML;
-        expect(html, `${state.name}/${locale} painted nothing`).toContain("printable-area");
-        if (state.name === "load-failed") expect(html).toContain(table.BillOfSaleUnavailable_LOAD_FAILED);
+        // A contract, or the reason there is none: never both, never neither.
+        expect(container.querySelector("#printable-area") === null, `${state.name}/${locale}`).toBe(state.says !== undefined);
+        if (state.says) expect(container.textContent).toContain(table[state.says]);
         if (state.name === "cash-full" && locale === "en") expect(html).toContain("22,610.000");
-        if (state.name === "loading") expect(html).toContain("animate-spin");
+        if (state.name === "loading") expect(html).toContain('role="status"');
         writeFileSync(resolve(OUT_DIR!, `${state.name}-${locale}.html`), html);
         cleanup();
       }
