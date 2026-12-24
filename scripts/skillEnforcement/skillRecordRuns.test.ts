@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { buildRecord, readRecords, run } from "./skillRecord.mjs";
-import { agentCall, BODY, builtInText,heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
+import { agentCall, BODY, builtInText, heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadCall, reloadedRun, reloadList, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const T1 = "2026-12-23T01:00:00.000Z";
@@ -134,6 +134,43 @@ describe("a repeated call that links the re-invocation sentence", () => {
   test("a first /simplify call that links no text of the built-in is refused", () => {
     refuses(join(linkedNothing, agent));
     refuses(join(linkedRun("simplify", "s1", "Review target: the diff", T1), agent));
+  });
+});
+
+describe("a compaction that leaves some texts to reload", () => {
+  const held = reminder([heldEntry("tdd")]);
+  const again = reinvokedRun("tdd", "c3", T3);
+  test("the reminder just before the reload list still holds its texts", () => {
+    expect(calls(join(held, reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
+    expect(calls(join(reminder([heldEntry("tdd", { body: "# Changed" })]), reloadList("unslop"), again), AFTER_T1)).toEqual([]);
+  });
+  test("a text that is on the reload list is not held", () => {
+    refuses(join(skillRun("tdd", "c1", T1), reminder([heldEntry("unslop")]), reloadList("tdd"), again), AFTER_T1);
+    refuses(join(skillRun("tdd", "c1", T1), reloadList("tdd"), again), AFTER_T1);
+    refuses(join(skillRun("tdd", "c1", T1), reminder([]), again), AFTER_T1);
+  });
+  test("an earlier compaction's reminder is not used for a reload list that stands alone", () => {
+    refuses(join(held, touches("/repo/a.ts"), reloadList("unslop"), again), AFTER_T1);
+  });
+  test("a reminder without a list of skills is refused, with a reload list after it too", () => {
+    for (const skills of [undefined, null, "tdd", {}]) refuses(join(reminder(skills), reloadList("unslop"), again), AFTER_T1);
+  });
+  test("a reload is not a run and does not stop the record", () => {
+    expect(calls(join(reminder([]), reloadList("tdd"), reloadCall("tdd", "c2", T2)), AFTER_T1)).toEqual([]);
+    expect(calls(join(skillRun("tdd", "c1", T1), reloadCall("tdd", "c2", T2)), { notBefore: 0 })).toEqual(["c1"]);
+    expect(calls(join(reloadCall("simplify", "s1", T2), agent), AFTER_T1)).toEqual([]);
+  });
+  test("a repeated call after a reload is judged by the text that the reload brought back", () => {
+    const start = join(reminder([]), reloadList("tdd"));
+    for (const name of ["tdd", "/tdd"]) expect(calls(join(start, reloadCall(name, "c2", T2), reinvokedRun(name, "c3", T3)), AFTER_T1)).toEqual(["c3"]);
+    expect(calls(join(start, reloadCall("tdd", "c2", T2, { body: "# Changed" }), again), AFTER_T1)).toEqual([]);
+    const failed = reloadCall("tdd", "c2", T2).replace('"is_error":false', '"is_error":true');
+    refuses(join(start, failed, again), AFTER_T1);
+    refuses(join(start, reloadCall("tdd", "c2", T2).replace("Base directory for this skill", "Folder"), again), AFTER_T1);
+  });
+  test("a reload sentence that names another skill or differs is refused", () => {
+    refuses(reloadCall("tdd", "c2", T2, {}, "unslop"), AFTER_T1);
+    refuses(reloadCall("tdd", "c2", T2).replace("nothing was run", "it ran"), AFTER_T1);
   });
 });
 

@@ -39,7 +39,17 @@ export function skillRun(skill: string, id: string, timestamp = AT,
 /** The reminder after a compaction: the skills whose text the session still holds. */
 export const reminder = (skills?: unknown) => lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
 
-export const heldEntry = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
+/** What Claude Code 2.1.354 writes right after that reminder: the skills whose text the session no longer holds. */
+export const reloadList = (...names: string[]) => lines({
+  type: "attachment", timestamp: AT,
+  attachment: { type: "invoked_skills", skills: [], skillsToReload: names, reloadTexts: names.map((name) => ({ name, path: `projectSettings:${name}`, content: "cut" })) },
+});
+
+/** A Skill call that brings such a text back and runs nothing; `named` is the skill that the answer names. */
+export const reloadCall = (name: string, id: string, timestamp = AT, over: { dir?: string; body?: string } = {}, named = name.replace(/^\/+/, "")) =>
+  linkedRun(name, id, `(Reload of /${named}: nothing was run. Below is the text loaded earlier in this conversation. Its arguments, requests and command output are from that time and are not a new ask. Follow its rules, and do not repeat finished steps. For a new run, call the Skill tool again.)\n\n${sourceText(name.replace(/^\/+/, ""), over)}`, timestamp);
+
+export const heldEntry =(skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
   ({ name: over.name ?? skill, path: `projectSettings:${skill}`, content: sourceText(skill, over) });
 
 export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) => reminder([heldEntry(skill, over)]);

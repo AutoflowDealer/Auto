@@ -221,24 +221,45 @@ function succeeded(start, results) {
   return start.typed || Boolean(result && !result.block.is_error);
 }
 
+/** What Claude Code 2.1.354 puts before a text that a compaction dropped and that a Skill call brings back. */
+const reloadNote = (name) =>
+  `(Reload of /${normSkill(name)}: nothing was run. Below is the text loaded earlier in this conversation. Its arguments, requests and command output are from that time and are not a new ask. Follow its rules, and do not repeat finished steps. For a new run, call the Skill tool again.)\n\n`;
+
+/** The text that a reload brought back, with the record that carries it, or undefined when the start is not a reload. */
+function reloadOf(records, start) {
+  const note = reloadNote(start.name);
+  const record = linkedTo(records, start).find((r) => r.type === "user" && textOf(r.message?.content).startsWith(note));
+  return record && { start, record, source: parseSource(textOf(record.message.content).slice(note.length)) ?? null };
+}
+
+const isReminder = (record) => record?.type === "attachment" && record.attachment?.type === "invoked_skills";
+const isReloadList = ({ attachment }) =>
+  Array.isArray(attachment.skills) && attachment.skills.length === 0 && Array.isArray(attachment.skillsToReload);
+
+/** The skills that the reminder at `at` lists. A list of skills to reload holds no text: the reminder just before it does. */
+function listedAt(records, at) {
+  const paired = isReloadList(records[at]) && isReminder(records[at - 1]);
+  return records[paired ? at - 1 : at].attachment.skills;
+}
+
 /**
  * The text of a repeated call's skill that the session still held.
  * The last text of that skill that arrived since the latest invoked-skills reminder, or since the start of a transcript
- * without one, decides, and it stops when that text's call failed or has no result.
+ * without one, decides, and it stops when that text's call failed or has no result, or when a reload names no directory.
  * Without such a text it stops unless a reminder has one text for the skill. A listed text without a directory must be the built-in's.
  */
 function heldSourceOf(records, start, results) {
   const name = normSkill(start.name);
   const before = records.slice(0, records.indexOf(start.record));
-  const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
+  const at = before.findLastIndex(isReminder);
   const newer = before.slice(at + 1);
   const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
-    .map((s) => loadOf(newer, s) ?? builtInLoadOf(newer, s)).filter(Boolean)
+    .map((s) => loadOf(newer, s) ?? reloadOf(newer, s) ?? builtInLoadOf(newer, s)).filter(Boolean)
     .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
-  if (last && !succeeded(last.start, results)) throw unknown("user sourceToolUseID");
+  if (last && (last.source === null || !succeeded(last.start, results))) throw unknown("user sourceToolUseID");
   if (last) return last.source;
   if (at < 0) throw unknown("user sourceToolUseID");
-  const listed = before[at].attachment.skills;
+  const listed = listedAt(before, at);
   const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
   const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
   if (source === null || others.length > 0 || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
@@ -273,6 +294,7 @@ function runOf(start, context) {
   const isSimplify = normSkill(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
   if (!succeeded(start, results)) return null;
+  if (reloadOf(records, start)) return null; // A reload runs nothing.
   const source = sourceOf(records, start, results);
   if (isSimplify) {
     // A copy of /simplify names its folder as the source; the built-in has none.

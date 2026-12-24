@@ -51,6 +51,15 @@ text, alone or after the sentence, and each text named the arguments of its own 
   when its text does not name exactly the call's own arguments".
 - A built-in that was loaded after a compaction counts when it is called again: test "of the built-in /simplify counts
   when it was loaded after the reminder".
+- Claude Code 2.1.354 can write a second list right after that one. It names the skills whose text the compaction
+  dropped, and it holds no text that counts. The list just before it still decides: test "the reminder just before the
+  reload list still holds its texts". A skill that only the second list names is not held: test "a text that is on the
+  reload list is not held".
+- A `Skill` call for a dropped text answers "Reload of … nothing was run", with the text after it. The script does not
+  count that call as a run: test "a reload is not a run and does not stop the record". A later repeated call is judged by
+  that text: test "a repeated call after a reload is judged by the text that the reload brought back". The script refuses
+  a repeated call after a reload whose text names no folder, so it refuses one of the built-in `/simplify` too. No
+  transcript read so far has that case.
 - The script refuses a repeated call that has no such text, or whose load failed or has no result: test "is refused when
   no earlier call of that name loaded a text that succeeded" and test "of /simplify is refused when the first call linked
   nothing, failed or is not there".
