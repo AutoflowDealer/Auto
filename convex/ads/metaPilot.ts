@@ -10,18 +10,22 @@ export const META_ADS_NOT_AVAILABLE = "Meta ads is not available for this organi
  * equality on the id, so the UI can neither widen nor bypass it.
  */
 export function isMetaAdsPilotOrg(orgId: string): boolean {
+  return metaAdsPilotOrgIds().includes(orgId);
+}
+
+/** The listed entries as written, not yet proven to be organization ids. */
+export function metaAdsPilotOrgIds(): string[] {
   let raw: string | undefined;
   try {
     raw = getValidatedEnv().META_ADS_PILOT_ORG_IDS;
   } catch {
-    return false;
+    return [];
   }
-  if (!raw) return false;
+  if (!raw) return [];
   return raw
     .split(",")
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)
-    .includes(orgId);
+    .filter((entry) => entry.length > 0);
 }
 
 export function requireMetaAdsPilotOrg(orgId: string): void {

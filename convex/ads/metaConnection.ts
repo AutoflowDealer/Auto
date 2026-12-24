@@ -2,7 +2,6 @@ import { ConvexError, v } from "convex/values";
 import { action, query } from "../_generated/server";
 import { mutation } from "../functions";
 import { internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
 import { getValidatedEnv } from "../utils/env";
 import {
   metaAdAccountStatusValidator,
@@ -14,7 +13,7 @@ import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
 import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
 import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto";
 import { META_ADS_MESSAGES, logMetaAdsFailure, throwBadSelection } from "./metaConnectionErrors";
-import { auditConnection, findConnection } from "./metaConnectionInternal";
+import { auditConnection, findConnection, orgAccounts, toPendingAccounts } from "./metaConnectionInternal";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 
 /**
@@ -26,7 +25,6 @@ const TOKEN_MIN = 20;
 const TOKEN_MAX = 600;
 // Printable ASCII without space: Meta tokens contain nothing else.
 const TOKEN_SHAPE = /^[\x21-\x7E]+$/;
-const MAX_ACCOUNT_ROWS = 2000;
 
 /** Trims and shape-checks the pasted token. The refusal never echoes any part of it. */
 function parseToken(raw: unknown): string {
@@ -38,7 +36,7 @@ function parseToken(raw: unknown): string {
 }
 
 /** Exactly `{ orgId, token }`, both strings. The refusal is fixed text that carries no part of the request. */
-export function parseConnectRequest(request: unknown): { orgId: Id<"organizations">; token: string } {
+export function parseConnectRequest(request: unknown): { orgId: string; token: string } {
   const refuse = (): never => {
     throw new ConvexError(META_ADS_MESSAGES.tokenFormat);
   };
@@ -49,7 +47,7 @@ export function parseConnectRequest(request: unknown): { orgId: Id<"organization
   if (keys.length !== 2 || !keys.includes("orgId") || !keys.includes("token")) return refuse();
   const { orgId, token } = request as { orgId?: unknown; token?: unknown };
   if (typeof orgId !== "string" || typeof token !== "string") return refuse();
-  return { orgId: orgId as Id<"organizations">, token };
+  return { orgId, token };
 }
 
 function rethrowFixed(label: string, error: unknown): never {
@@ -68,8 +66,8 @@ export const connect = action({
   returns: v.object({ generation: v.number(), accountCount: v.number() }),
   handler: async (ctx, request): Promise<{ generation: number; accountCount: number }> => {
     try {
-      const { orgId, token: pasted } = parseConnectRequest(request);
-      const { generation } = await ctx.runQuery(internal.ads.metaConnectionInternal.authorizeConnect, { orgId });
+      const { orgId: requested, token: pasted } = parseConnectRequest(request);
+      const { orgId, generation } = await ctx.runQuery(internal.ads.metaConnectionInternal.authorizeConnect, { orgId: requested });
       const token = parseToken(pasted);
       const masterKey = getValidatedEnv().META_ADS_ENCRYPTION_KEY;
       if (!isMetaAdsEncryptionConfigured(masterKey)) throw new ConvexError(META_ADS_MESSAGES.notConfigured);
@@ -92,7 +90,7 @@ export const connect = action({
         ciphertext: sealed.ciphertext,
         iv: sealed.iv,
         keyVersion: sealed.keyVersion,
-        pendingAccounts: accounts.value.map((a) => ({ accountId: a.accountId, name: a.name, currency: a.currency })),
+        accounts: accounts.value,
       });
       return { generation: saved.generation, accountCount: accounts.value.length };
     } catch (error) {
@@ -120,10 +118,7 @@ export const selectAccounts = mutation({
       if (wanted.length === 0 || wanted.some((id) => !pending.has(id))) throwBadSelection();
 
       const now = Date.now();
-      const existing = await ctx.db
-        .query("metaAdAccounts")
-        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-        .take(MAX_ACCOUNT_ROWS);
+      const existing = await orgAccounts(ctx, args.orgId);
       const byMeta = new Map(existing.map((a) => [a.metaAccountId, a]));
       for (const id of wanted) {
         const found = pending.get(id)!;
@@ -182,7 +177,12 @@ export const disconnect = mutation({
       let connectionId = row?._id;
       if (connectionId) await ctx.db.replace(connectionId, fields);
       else connectionId = await ctx.db.insert("metaAdConnections", fields);
-      await auditConnection(ctx, user, "disconnect", connectionId, args.orgId, { status: fields.status, generation: fields.generation });
+      await auditConnection(ctx, user, "disconnect", connectionId, args.orgId, {
+        status: fields.status,
+        generation: fields.generation,
+        // How many accounts the removed token could read.
+        accountCount: row?.pendingAccounts.length ?? 0,
+      });
       return { disconnected: true };
     } catch (error) {
       return rethrowFixed("Meta ads disconnect failed", error);
@@ -222,10 +222,7 @@ export const getConnectionStatus = query({
       const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_ADS_PERFORMANCE]);
       requireMetaAdsPilotOrg(args.orgId);
       const row = await findConnection(ctx, args.orgId);
-      const accounts = await ctx.db
-        .query("metaAdAccounts")
-        .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-        .take(MAX_ACCOUNT_ROWS);
+      const accounts = await orgAccounts(ctx, args.orgId);
       const isOwner = isSystemOwnerRole(role);
       return {
         status: row?.status ?? ("disconnected" as const),
@@ -233,7 +230,7 @@ export const getConnectionStatus = query({
         generation: row?.generation ?? 0,
         connectedAt: row?.connectedAt ?? null,
         lastCheckedAt: row?.lastCheckedAt ?? null,
-        pendingAccounts: isOwner ? (row?.pendingAccounts ?? []).map((a) => ({ accountId: a.accountId, name: a.name, currency: a.currency })) : [],
+        pendingAccounts: isOwner ? toPendingAccounts(row?.pendingAccounts ?? []) : [],
         accounts: accounts.map((a) => ({
           accountId: a.metaAccountId,
           name: a.name,
