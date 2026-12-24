@@ -52,7 +52,7 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { activeOrgId } = useOrg();
   if (!activeOrgId) return null;
   return (
-    <div key={part} data-accounting-page={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
+    <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
       <div className="warm-shell">
         <Link
           prefetch={false}
@@ -65,7 +65,10 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
         <h1 className="text-[1.375rem] font-extrabold leading-snug md:text-[1.625rem]">{t(`Books_${part}`)}</h1>
         <p className="mb-4 text-[0.9375rem] text-muted-foreground">{t(`Books_${part}_hint`)}</p>
       </div>
-      <div className="rounded-xl border border-border bg-card shadow-sm">{SCREENS[part]()}</div>
+      {/* Marked here, around the screen alone: the role audit must not accept the title as the page. */}
+      <div data-accounting-page={part} className="rounded-xl border border-border bg-card shadow-sm">
+        {SCREENS[part]()}
+      </div>
       {part === "cash" && (
         <p className="mt-3 px-1 text-sm text-muted-foreground">
           {t("BooksCountElsewhere")}{" "}

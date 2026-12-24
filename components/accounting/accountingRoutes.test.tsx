@@ -93,8 +93,12 @@ afterEach(() => {
 
 test.each(PARTS)("/accounting/%s holds %s, under one title, with a way back", async (part, held) => {
   mount(await partPage(part));
-  expect(await screen.findByText(held)).toBeTruthy();
+  const hosted = await screen.findByText(held);
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  // The mark the traversal looks for holds the screen, so a page whose screen is missing is not accepted.
+  const mark = document.querySelector(PILOT_ACCOUNTING_PAGE(part))!;
+  expect(mark.contains(hosted)).toBe(true);
+  expect(mark.contains(screen.getByRole("heading", { level: 1 }))).toBe(false);
   expect(screen.getByRole("link", { name: "Back to accounting" }).getAttribute("href")).toBe("/org-a/accounting");
 });
 

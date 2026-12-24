@@ -37,13 +37,15 @@ function financeMoney({ finance }: AccountingReads): Money {
   return figures.length > 0 ? { state: "known", figures, atLeast: false } : { state: "none" };
 }
 
-/** The only addition on this page: balances of one currency, when every account is verified. */
+/**
+ * The only addition on this page: balances of one currency, when every account is verified. Every account the query
+ * returns counts: it already leaves out a deleted one that holds nothing.
+ */
 function banksMoney({ banks }: AccountingReads): Money {
   if (banks.state !== "ready") return { state: banks.state === "loading" ? "loading" : "unread" };
-  const accounts = banks.data.filter((account) => !account.isDeleted);
-  if (accounts.length === 0) return { state: "none" };
+  if (banks.data.length === 0) return { state: "none" };
   const totals = new Map<string, number>();
-  for (const { status, balanceMinor, currency } of accounts) {
+  for (const { status, balanceMinor, currency } of banks.data) {
     if (status !== "OK" || balanceMinor === null || currency === null) return { state: "unsure" };
     totals.set(currency, (totals.get(currency) ?? 0) + balanceMinor);
   }

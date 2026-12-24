@@ -2,7 +2,7 @@
  * SCRUM-1207: the accounting front page, through its real route, with the reads answered here.
  * The rules are in docs/adr/2026-12-24-scrum1207-accounting-front-page.md.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent,render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import AccountingPage from "@/app/(dashboard)/[orgId]/accounting/page";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
@@ -13,6 +13,8 @@ import { bank, busyDay, collected, firstDay, owing, pendingEntry, quietDay, setu
 const state = vi.hoisted(() => ({
   answers: {} as Record<string, unknown>,
   asked: new Set<string>(),
+  /** Every time the server was asked about. */
+  askedAt: new Set<number>(),
   permissions: [] as string[],
 }));
 
@@ -29,11 +31,12 @@ vi.mock("convex/react", async () => {
       if (state.answers[name] instanceof Error) throw state.answers[name];
       return state.answers[name];
     },
-    useQueries: (asked: Record<string, { query: never }>) =>
+    useQueries: (asked: Record<string, { query: never; args: { asOf?: number } }>) =>
       Object.fromEntries(
-        Object.entries(asked).map(([key, { query }]) => {
+        Object.entries(asked).map(([key, { query, args }]) => {
           const name = getFunctionName(query);
           state.asked.add(name);
+          if (args.asOf !== undefined) state.askedAt.add(args.asOf);
           return [key, state.answers[name]];
         }),
       ),
@@ -75,6 +78,7 @@ const CALM = "Nothing is needed from you now";
 
 beforeEach(() => {
   state.asked.clear();
+  state.askedAt.clear();
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: vi.fn() });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -82,6 +86,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("what the figures say", () => {
@@ -137,10 +142,17 @@ describe("what the figures say", () => {
     },
   );
 
-  test("a deleted account takes no part in the bank total", async () => {
+  test("a deleted account that still holds money is counted in the bank total", async () => {
     const gone = bank({ bankAccountId: "bank-b", isDeleted: true, balanceMinor: 900_000 });
     await open({ ...quietDay(), "bankAccounts:listBookBalances": [bank(), gone] });
-    expect(bar("In the banks")).toContain("6,100.500 JOD");
+    expect(bar("In the banks")).toContain("7,000.500 JOD");
+  });
+
+  test("a deleted account that cannot be verified means no bank total", async () => {
+    const gone = bank({ bankAccountId: "bank-b", isDeleted: true, status: "BALANCE_HISTORY_INCOMPLETE", balanceMinor: null });
+    await open({ ...quietDay(), "bankAccounts:listBookBalances": [bank(), gone] });
+    expect(bar("In the banks")).toContain("The balance is not certain yet");
+    expect(bar("In the banks")).not.toMatch(/\d/);
   });
 
   test("two currencies are never added, and never share a scale", async () => {
@@ -249,6 +261,16 @@ describe("whose turn it is", () => {
     expect(screen.getByText("100 or more requests are waiting for your decision")).toBeTruthy();
   });
 
+  test("a cheque count read in part says or more, in the row and on the door", async () => {
+    const part = collected({ upcomingChequeCount: 4, incomplete: { receivables: false, collectedToday: false, upcomingCheques: true } });
+    await open({ ...quietDay(), "collections:summary": part });
+    const row = within(screen.getByRole("region", { name: "Also waiting" })).getByRole("listitem");
+    expect(words(row.querySelector("p"))).toBe("4 or more cheques are dated within a week");
+    const door = words(document.querySelector('[data-door][href$="/accounting/cheques"]'));
+    expect(door).toContain("4 or more cheques are dated within a week");
+    expect(words(document.body)).not.toContain("4 cheques");
+  });
+
   test("what is waiting is in plain words, each with a way to it", async () => {
     await open(busyDay());
     const rows = within(screen.getByRole("region", { name: "Also waiting" })).getAllByRole("listitem");
@@ -307,6 +329,41 @@ describe("whose turn it is", () => {
     expect(screen.getByText(/^You can look only/)).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Open the month" })).toBeNull();
     expect(screen.getByRole("link", { name: "See the months" })).toBeTruthy();
+  });
+});
+
+describe("the time the late money is asked about", () => {
+  const at = (hour: number, minute: number) => Date.UTC(2026, 11, 24, hour, minute);
+  const zone = { "orgSettings:get": { timezone: "Asia/Amman" } };
+  const pass = (minutes: number) => act(() => vi.advanceTimersByTime(minutes * 60_000));
+  const openAt = async (time: number, answers: Answers) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(time);
+    await open(answers);
+  };
+
+  test("without the dealership's time zone, a new hour asks again", async () => {
+    await openAt(at(9, 58), quietDay());
+    pass(1);
+    expect([...state.askedAt]).toEqual([at(9, 58)]);
+    pass(1);
+    expect([...state.askedAt]).toEqual([at(9, 58), at(10, 0)]);
+  });
+
+  test("with the time zone, only a new day at the dealership asks again", async () => {
+    await openAt(at(20, 0), { ...quietDay(), ...zone });
+    pass(59);
+    expect([...state.askedAt]).toEqual([at(20, 0)]);
+    // Midnight in Amman.
+    pass(1);
+    expect([...state.askedAt]).toEqual([at(20, 0), at(21, 0)]);
+  });
+
+  test("the time zone arriving does not ask again by itself", async () => {
+    await openAt(at(9, 0), quietDay());
+    Object.assign(state.answers, zone);
+    pass(1);
+    expect([...state.askedAt]).toEqual([at(9, 0)]);
   });
 });
 

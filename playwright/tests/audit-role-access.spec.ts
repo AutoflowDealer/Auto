@@ -143,6 +143,8 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
           // (the marks are pinned in components/accounting/accountingRoutes.test.tsx).
           let scope: Locator = page.locator("main").locator(PILOT_ACCOUNTING_PAGE(view.part));
           await expect(scope).toBeVisible();
+          // A part's mark is around its screen alone, so an empty one is a page without its screen.
+          if (view.part) await expect(scope).not.toBeEmpty();
           // Each inner tab is looked up only inside what the previous step opened.
           // Radix tab IDs encode the stable tab value in both locales.
           for (const tab of view.tabs) {

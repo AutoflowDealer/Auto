@@ -140,7 +140,9 @@ test.describe("accounting workspace", () => {
       await page.getByRole("link", { name: "Back to accounting" }).click();
       await door(part).click();
       await expect(page).toHaveURL(new RegExp(`/accounting/${part}$`));
-      await expect(page.locator(`main [data-accounting-page="${part}"] h1`)).toBeVisible();
+      // The title is outside the mark, which holds the part's screen.
+      await expect(page.locator(`main [data-accounting-page="${part}"]`)).not.toBeEmpty();
+      await expect(page.locator("main h1")).toBeVisible();
     }
     await expect(page.getByText(/chart of accounts/i).first()).toBeVisible();
 

@@ -23,11 +23,14 @@ page, so most of them have no address: nobody can link to the cheques or to the 
 |---|---|---|---|
 | Customers owe us, and how much of it is late | `customerFacts.totals` | `view:customers` and `view:finance` | `owing.complete` |
 | Finance companies owe us | `claims.financeCompanyReceivableTotals` | `view:finance` | the query answers; it refuses instead of cutting |
-| In the banks | `bankAccounts.listBookBalances` | `view:finance` | every account that is not deleted is `OK` |
+| In the banks | `bankAccounts.listBookBalances` | `view:finance` | every account the query returns is `OK` |
 | Requests waiting for this person | `approvalFeed.waitingCount` | decided by the query | neither `more` nor `unread` |
 | Cheques dated within a week | `collections.summary` | `view:finance` | `incomplete.upcomingCheques` is false |
 | Setup problems and entries not posted yet | `accountingSetup.status` | `view:finance` | `hasMorePendingEvents` is false |
 | Entries that failed to post | `accountingSetup.listFailedEvents` | `manage:finance` | the first page is the last |
+
+A deleted bank account that still has money, or cannot be verified, is counted: the query returns it for that reason,
+and leaves out only a deleted account that holds nothing.
 
 Only failed entries the server marks `retryable` are counted. A retired one stays in that list for good, with nothing to
 do about it. When the first page holds only retired ones and there are more, the page says it could not check.
