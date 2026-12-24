@@ -290,7 +290,7 @@ for (const locale of LOCALES) {
     for (const viewport of VIEWPORTS) {
       test(`${locale} · ${theme} · ${viewport.name}px: paints on-screen, in theme, in direction, in the shell, without sideways scroll`, async ({
         browser,
-      }) => {
+      }, testInfo) => {
         const context = await newContainedContext(browser, {
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: theme,
@@ -389,9 +389,9 @@ for (const locale of LOCALES) {
           }
           await expect(page.getByTestId("deal-financial-overview")).toBeHidden();
           await expectNoSidewaysScroll(main, viewport.width);
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-top.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-top.json"));
 
           // STATIC EXPANDED-LAYOUT COVERAGE, not an interaction test.
           await openSections(page);
@@ -403,13 +403,13 @@ for (const locale of LOCALES) {
           await expectNoSidewaysScroll(main, viewport.width);
           await expectNoInnerScroll(main);
           await page.getByTestId("deal-section-money").scrollIntoViewIfNeeded();
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-expanded-top.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-expanded-top.json"));
           await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-bottom.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-bottom.json"));
         } finally {
           await context.close();
         }
@@ -458,7 +458,7 @@ for (const variant of WITHHELD_CLOSE_VARIANTS) {
       for (const viewport of VIEWPORTS) {
         test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({
           browser,
-        }) => {
+        }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -483,18 +483,18 @@ for (const variant of WITHHELD_CLOSE_VARIANTS) {
 
             await expectNoSidewaysScroll(main, viewport.width);
             await nextStep.scrollIntoViewIfNeeded();
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}-next-step.png`),
-            });
+            }, () => testInfo.outputPath("capture-failure-next-step.json"));
 
             await openSections(page);
             const panel = page.getByTestId("closing-readiness-service-unavailable");
             if (variant.panelTestId) {
               await expect(panel).toBeVisible();
               await panel.scrollIntoViewIfNeeded();
-              await page.screenshot({
+              await captureWithDiagnostics(page, {
                 path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}-panel.png`),
-              });
+              }, () => testInfo.outputPath("capture-failure-panel.json"));
             } else {
               await expect(panel).toHaveCount(0);
             }
@@ -515,7 +515,7 @@ for (const variant of FORWARD_VARIANTS) {
   for (const locale of LOCALES) {
     for (const theme of THEMES) {
       for (const viewport of VIEWPORTS) {
-        test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({ browser }) => {
+        test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({ browser }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -531,9 +531,9 @@ for (const variant of FORWARD_VARIANTS) {
             await expectDirection(nextStep, locale);
             await expectNoSidewaysScroll(main, viewport.width);
             await nextStep.scrollIntoViewIfNeeded();
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}.png`),
-            });
+            }, () => testInfo.outputPath("capture-failure-page.json"));
           } finally {
             await context.close();
           }

@@ -131,11 +131,11 @@ describe("trusted gate CLI process exit status", { timeout: 60_000 }, () => {
   });
 
   it("exits 1 and prints the reason on a refusal", () => {
-    const { status, stdout, stderr } = runCli("initialize", { STUB_DUPLICATE_RECORDS: "1" });
+    const { status, stdout, stderr } = runCli("initialize", { STUB_UNLISTED_RECORD: "1" });
     expect({ status, stdout, stderr: stderr.trim() }).toEqual({
       status: 1,
       stdout: "",
-      stderr: "The PR gate has unproven or duplicate records; it stays failed.",
+      stderr: "The gate record created by this run could not be confirmed; rerun the admission job.",
     });
   });
 

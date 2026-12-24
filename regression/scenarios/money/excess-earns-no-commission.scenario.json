@@ -1,0 +1,37 @@
+{
+  "id": "excess-earns-no-commission",
+  "fingerprint": "efdec665c32af0362b44e167c833283568838975db88625c3d4d43195df2970a",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1229-consigned-excess",
+    "firstSeen": "2026-12-23"
+  },
+  "steps": [
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.finalizeDeal",
+      "input": {
+        "commissionPercent": 10,
+        "commissionBaseMinor": 3500000,
+        "approvalExcessMinor": 240000
+      }
+    }
+  ],
+  "expected": [
+    { "observable": "sale.commissionAmount", "value": 350 }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1229#c27606",
+      "digest": "7671193b2d67f99d1e0b989d9e941d8694a91d75d22ae6f87693d50d8fa3cd37"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum1229ConsignedExcess.test.ts",
+    "testName": "10% automatic commission is taken on K - S = 3,500,000, not on 3,740,000"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg"
+}

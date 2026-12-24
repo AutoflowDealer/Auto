@@ -1,0 +1,24 @@
+{
+ "source": "Evidence drift of contract-skew run 51282586009 on main, after #1102 and #1111. changedFiles: a subset of the files those two changes touched, including every client file in the messages.",
+ "messages": [
+  "new unproven path with no baseline entry: web:components/accounting/ClearChequeBankDialog.tsx components/accounting/ClearChequeBankDialog.tsx:52:13 collections:clearCheque orgId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/accounting/ClearChequeBankDialog.tsx components/accounting/ClearChequeBankDialog.tsx:52:13 collections:clearCheque chequeId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/applications/cockpit/useDealDisbursementActions.ts components/applications/cockpit/useDealDisbursementActions.ts:346:11 applications:confirmDisbursement expectedChequeId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/applications/cockpit/useExpectedPaymentActions.ts components/applications/cockpit/useExpectedPaymentActions.ts:74:13 applications:correctExpectedPayment expectedChequeId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/tasks/useTaskQueue.ts components/tasks/useTaskQueue.ts:64:13 tasks:update orgId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/tasks/useTaskQueue.ts components/tasks/useTaskQueue.ts:64:13 tasks:update taskId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/tasks/useTaskQueue.ts components/tasks/useTaskQueue.ts:64:13 tasks:update status [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/tasks/useTaskQueue.ts components/tasks/useTaskQueue.ts:73:24 tasks:update orgId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/tasks/useTaskQueue.ts components/tasks/useTaskQueue.ts:73:24 tasks:update taskId [TYPE_UNKNOWN]",
+  "new unproven path with no baseline entry: web:components/tasks/useTaskQueue.ts components/tasks/useTaskQueue.ts:73:24 tasks:update status [TYPE_UNKNOWN]"
+ ],
+ "changedFiles": [
+  "components/accounting/ClearChequeBankDialog.tsx",
+  "components/accounting/CollectionsTab.tsx",
+  "components/applications/cockpit/useDealDisbursementActions.ts",
+  "components/applications/cockpit/useExpectedPaymentActions.ts",
+  "components/tasks/useTaskQueue.ts",
+  "scripts/contractSkew/needs-evidence-baseline/components+accounting+=clear=cheque=bank=dialog.tsx.json",
+  "scripts/contractSkew/needs-evidence-baseline/components+tasks+=task=dialog.tsx.json"
+ ]
+}

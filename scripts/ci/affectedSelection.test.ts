@@ -128,6 +128,7 @@ describe("paths that always run the full suite", () => {
     "scripts/coverageWorkload.json",
     "scripts/runVitestCoverageShards.mjs",
     "scripts/ci/selectUnitTests.mjs",
+    "scripts/ci/coverageInclude.mjs",
     ".github/workflows/test.yml",
     ".github/actions/setup/action.yml",
     "quality/guardrails/check.mjs",

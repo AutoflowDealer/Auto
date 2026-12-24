@@ -119,6 +119,11 @@ const messages = defineBilingualMessages({
     "This vehicle already has an active finance application. Cancel it before starting a new one.",
     "لدى هذه المركبة طلب تمويل نشط بالفعل. ألغِه قبل بدء طلب جديد.",
   ],
+  // SCRUM-1247: quotes.updateQuoteStatus refusal (convex/utils/quoteLinks.ts).
+  ServerError_QUOTE_HAS_LIVE_DEAL: [
+    "This quote has a deal or a sale, so it cannot be closed. Nothing has been changed.",
+    "على هذا العرض صفقة أو بيعة، فما بنقدر نسكّره. ما تغيّر إشي.",
+  ],
 });
 
 export const cashBalanceApprovalErrorsEn = messages.en;

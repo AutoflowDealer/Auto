@@ -237,7 +237,9 @@ describe("projectSaleRow through sales.list", () => {
 
   // Header of saleRowProjection.ts. FINANCE tier: view:finance or system owner. COST tier: view:cost_price or system owner.
   const FINANCE_FIELDS = ["commissionBase", "consignedSupplierConcessionMinor"];
-  const COST_FIELDS = ["consignedMarginMinor", "financedNetRevenue", "consignedSupplierEntitlementMinor"];
+  const COST_FIELDS = ["consignedMarginMinor", "consignedSupplierEntitlementMinor"];
+  // SCRUM-1229: financedNetRevenue discloses the cost and holds the approval excess, so it needs both.
+  const COST_AND_FINANCE_FIELDS = ["financedNetRevenue"];
   const PUBLIC_FIELDS = ["salePrice", "saleDate", "status", "dealNumber", "financingType", "consignedMarginCurrency", "supplierSettlementRoute"];
   const MAY_READ_SALE: Record<RoleName, { finance: boolean; cost: boolean }> = {
     owner: { finance: true, cost: true },
@@ -275,6 +277,7 @@ describe("projectSaleRow through sales.list", () => {
     const may = MAY_READ_SALE[role];
     for (const field of FINANCE_FIELDS) expect(field in row, `${role} ${field}`).toBe(may.finance);
     for (const field of COST_FIELDS) expect(field in row, `${role} ${field}`).toBe(may.cost);
+    for (const field of COST_AND_FINANCE_FIELDS) expect(field in row, `${role} ${field}`).toBe(may.cost && may.finance);
     for (const field of PUBLIC_FIELDS) expect(PRESENT(row[field]), `${role} ${field}`).toBe(true);
   });
 

@@ -352,12 +352,12 @@ export const closingReadinessMessages = defineBilingualMessages({
     "الفترة المحاسبية لتاريخ التسليم غير مفتوحة.",
   ],
   ClosingReason_EXCESS_SHAPE_UNSUPPORTED: [
-    "This approval pays the dealership more than the approved purchase amount. Posting that excess is supported only for a dealership-owned car financed by a configured finance company with the approved financing amount recorded; this deal's car, settlement route or finance company is outside that, so it cannot be finalized or paid forward until accounting reviews it.",
-    "هذه الموافقة تدفع للمعرض أكثر من قيمة الشراء المعتمدة. ترحيل هذه الزيادة مدعوم فقط للسيارة المملوكة للمعرض والممولة عبر شركة تمويل معرّفة مع تسجيل مبلغ التمويل المعتمد؛ وسيارة هذه الصفقة أو مسار تسويتها أو شركة التمويل خارج ذلك، لذا لا يمكن إغلاقها أو تحويل المبلغ إلى شركة التمويل قبل مراجعة المحاسبة.",
+    "This approval pays the dealership more than the approved purchase amount. Posting that excess is supported only for a deal financed by a configured finance company with the approved figures recorded; this deal is outside that, so it cannot be finalized or paid forward until accounting reviews it.",
+    "هذه الموافقة تدفع للمعرض أكثر من قيمة الشراء المعتمدة. ترحيل هذه الزيادة مدعوم فقط لصفقة ممولة عبر شركة تمويل معرّفة مع تسجيل الأرقام المعتمدة؛ وهذه الصفقة خارج ذلك، لذا لا يمكن إغلاقها أو تحويل المبلغ إلى شركة التمويل قبل مراجعة المحاسبة.",
   ],
   ClosingReason_EXCESS_FIRST_PAYMENT_UNPROVEN: [
-    "The customer's first payment is larger than the deposit the dealership holds, and no payment to the finance company is confirmed for the rest. Confirm the customer's payment to the finance company, or correct the first payment, before finalizing or paying the finance company.",
-    "الدفعة الأولى للعميل أكبر من العربون الذي يحتفظ به المعرض، ولا توجد دفعة مؤكدة إلى شركة التمويل عن الباقي. أكّد دفعة العميل إلى شركة التمويل أو صحّح الدفعة الأولى قبل الإغلاق أو الدفع لشركة التمويل.",
+    "On an approval with an excess, the deposit the dealership holds and the payment confirmed to the finance company must together equal the customer's agreed first payment, and they do not. A deal paid directly to the supplier needs the whole first payment held as a receipted deposit. Correct the deposit or the confirmed payment before handing over, finalizing or paying the finance company.",
+    "في الموافقة التي فيها زيادة، يجب أن يساوي مجموع العربون الذي يحتفظ به المعرض والدفعة المؤكدة إلى شركة التمويل الدفعة الأولى المتفق عليها مع العميل، وهو لا يساويها. والصفقة المدفوعة مباشرة إلى المورّد تتطلب أن تكون الدفعة الأولى كاملة محتفظاً بها كعربون له إيصال. صحّح العربون أو الدفعة المؤكدة قبل تسليم السيارة أو الإغلاق أو الدفع لشركة التمويل.",
   ],
   ClosingReason_EXCESS_EXCEEDS_HELD_DEPOSIT: [
     "The excess on this approval is larger than the deposit the dealership holds, so it cannot be kept out of what the dealership owes the finance company. Correct the approved financing amount or the first payment before finalizing.",

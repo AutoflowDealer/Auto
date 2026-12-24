@@ -173,9 +173,17 @@ export const EXTERNAL_CLOSURE: readonly ClosurePin[] = [
     "hashes": [
       "445b8a1c71c64684b9b0a9775c8ad0e6f5246dc7d0b7ce27b7585894a6b67a54",
       "651c4a14147ff7c44219633838e55baf1515bf09cb61cc615a7a62ad01894050",
-      "7ec87b93539961fbe24f07574e33e9f04a9f42e87d65d07ddee5bfc0b50bc701"
+      "b64955e5befd8b97bc9fae96aaea3ba44a4739d7fe02f6d0b608c40fd66dfba5",
+      "2f60d58ae79cbe0fa32b4d555592b329fc6121a73166d8ca94baa40cafa68d8e"
     ],
-    "textHash": "a78a0415e62e22c852aad25ececba471af62f7e6d595f971bc8621a1da69af1c"
+    "textHash": "31657fd18350112bbb0effa2e96aac882c0bbce9efbe89c20dc0ed980a9fde2f"
+  },
+  {
+    "file": "scripts/ci/coverageInclude.mjs",
+    "hashes": [
+      "768240c06b9073b4d2a6dc1d5dbd08e29a0c65d9de6ec38b35ac957f6ae69b02"
+    ],
+    "textHash": "e37d0d8e7a18609c96c8547e1ff8f150de4723777de8d536779ce1acbb373221"
   },
   {
     "file": "convex/utils/tenancy.test.ts",

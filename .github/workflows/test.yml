@@ -198,6 +198,10 @@ jobs:
     # SCRUM-1149: slices hung for 3 hours or more under the 360-minute default; the
     # slowest measured healthy slice test step is 19.9 min.
     timeout-minutes: 25
+    # To read this run's lint and type-check results. Nothing is written.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -229,6 +233,14 @@ jobs:
       with:
         persist-credentials: false
 
+    # ADR 2026-12-23: a pull request whose lint or type-check already failed stops
+    # here. A merge group and a push to main always run every test.
+    - name: Stop if lint or type-check already failed
+      if: github.event_name == 'pull_request' && env.PLAN_MODE != 'docs-only'
+      run: node scripts/ci/stopAfterFailedCheck.mjs
+      env:
+        GH_TOKEN: ${{ github.token }}
+
     - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       if: env.PLAN_MODE != 'docs-only'
       with:
@@ -256,8 +268,7 @@ jobs:
         echo "runner: nproc=$(nproc) mem=$(free -m | awk '/^Mem:/{print $2}')MiB cpu.max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo n/a)"
         mkdir -p coverage-timings
         if [ "${{ matrix.slice }}" = "1" ]; then pnpm test:unified-deal-authority; fi
-        AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/unit node scripts/runVitestCoverageShards.mjs unit
-        AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs/sonar node scripts/runVitestCoverageShards.mjs sonar
+        AUTOFLOW_COVERAGE_BLOB_DIR=coverage-blobs node scripts/runVitestCoverageShards.mjs once
       env:
         NODE_ENV: test
         AUTOFLOW_COVERAGE_PHASE: run
@@ -269,8 +280,7 @@ jobs:
         # SCRUM-752: two batch processes at a time on the 4-core runner. Each
         # keeps its own blob, coverage directory and the heap limit below; the
         # runner refuses more than two, a bound set from measured peak memory
-        # (2.75 GB for a whole slice). Unit and Sonar still run one after the
-        # other.
+        # (2.75 GB for a whole slice).
         VITEST_COVERAGE_CONCURRENCY: "2"
         # Coverage runs are split into bounded Vitest shards and merged before
         # threshold enforcement. Keep headroom for the final V8 coverage merge;
@@ -591,6 +601,10 @@ jobs:
   # trusted Sonar PR Report workflow consumes it and owns scanner credentials.
   type-check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To read the last release's runs and its published live spec (SCRUM-1234).
+      actions: read
 
     steps:
     - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -645,6 +659,106 @@ jobs:
         args=()
         if [ -n "$PR_BASE_SHA" ]; then args+=(--pr-base "$PR_BASE_SHA"); fi
         node scripts/contractSkew/renewBaselineReviewed.mjs --reviewed c82890bd --check-evidence "${args[@]}"
+
+    # SCRUM-1234: the monitor's comparison (contract-skew.yml), on this change,
+    # so that evidence drift is refused before the merge and not found on main.
+    # Same live spec, from the last production release; no Convex credential.
+    - name: Find the live spec of the last production release
+      id: deployed
+      if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      # An API that does not answer ends `locate` with 0 and "nothing was checked".
+      timeout-minutes: 5
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json
+
+    - name: Download the live spec of that release
+      id: download
+      if: ${{ steps.deployed.outputs.run_id != '' }}
+      # A failed or timed-out download is judged by the next step, as "nothing was checked".
+      timeout-minutes: 5
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: production-function-spec-${{ steps.deployed.outputs.run_id }}-${{ steps.deployed.outputs.run_attempt }}
+        path: live-evidence
+        run-id: ${{ steps.deployed.outputs.run_id }}
+        github-token: ${{ github.token }}
+
+    # prVerdict.mjs decides: it fails for drift that the base of the change does
+    # not report against the same spec, and warns for what the base reports too.
+    - name: Contract-skew evidence drift in this change
+      if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      timeout-minutes: 10
+      env:
+        EXPECTED_INSTANCE: autoflow-selfhosted
+        DEPLOYED_SHA: ${{ steps.deployed.outputs.sha }}
+        DEPLOY_ATTEMPT: ${{ steps.deployed.outputs.attempt }}
+        DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = "merge_group" ]; then
+          base="$MERGE_GROUP_BASE_SHA"
+        else
+          # The checkout is the PR merge commit; its first parent is the base.
+          git rev-parse --verify HEAD^2 > /dev/null
+          base="$(git rev-parse --verify HEAD^1)"
+        fi
+        # --no-renames lists a rename as both its old and its new path.
+        git diff --no-renames --name-only -z "$base" HEAD > changed-files.nul
+
+        # A transfer that did not succeed may have left part of a file.
+        if [ -n "$DEPLOY_ATTEMPT" ] && [ "$DOWNLOAD_OUTCOME" != "success" ]; then
+          rm -f live-evidence/live-function-spec.json
+        fi
+        args=(--mode production --json skew-report.json --live-evidence live-evidence/live-function-spec.json --expect-deployment "$EXPECTED_INSTANCE")
+        if [ -n "$DEPLOYED_SHA" ]; then args+=(--deployed-sha "$DEPLOYED_SHA"); fi
+        # A report that the change committed must not stand in for a comparison.
+        rm -f skew-report.json skew-report-base.json
+        set +e
+        node scripts/contractSkew/cli.mjs "${args[@]}" > comparator.log 2>&1
+        code=$?
+
+        # Drift is this change's when its base does not report it. So the base
+        # compares its own tree, with its own comparator and dependencies (a
+        # link to this checkout's node_modules would lend it the change's
+        # packages/shared) and the same spec and arguments.
+        base_code=""
+        if node scripts/contractSkew/prVerdict.mjs --has-drift; then
+          base_dir="$RUNNER_TEMP/skew-base"
+          (
+            set -e
+            git worktree add --detach "$base_dir" "$base"
+            rm -f "$base_dir/skew-report.json"
+            # The comparator reads a spec only from inside its own directory.
+            if [ -f live-evidence/live-function-spec.json ]; then
+              mkdir -p "$base_dir/live-evidence"
+              cp live-evidence/live-function-spec.json "$base_dir/live-evidence/"
+            fi
+            cd "$base_dir"
+            pnpm install --frozen-lockfile --ignore-scripts --prefer-offline
+          ) > base.log 2>&1
+          base_code=$?
+          if [ "$base_code" = 0 ]; then
+            (cd "$base_dir" && node scripts/contractSkew/cli.mjs "${args[@]}") >> base.log 2>&1
+            base_code=$?
+            if [ -f "$base_dir/skew-report.json" ]; then cp "$base_dir/skew-report.json" skew-report-base.json; fi
+          fi
+          sed 's/^::/base ::/' base.log
+        fi
+
+        # A deploy may have started while the comparisons ran, so this comes
+        # after both of them.
+        verdict_args=(--exit-code "$code" --base-exit-code "$base_code")
+        if [ -n "$DEPLOY_ATTEMPT" ] && ! node scripts/contractSkew/liveEvidence.mjs recheck; then
+          verdict_args+=(--withdrawn)
+        fi
+        # The comparator annotates every finding on the whole client. Only the
+        # verdict below may annotate this change.
+        sed 's/^::/comparator ::/' comparator.log
+        set -e
+        node scripts/contractSkew/prVerdict.mjs "${verdict_args[@]}"
 
   # `pnpm build` ran nowhere in this workflow until now. It happens inside
   # playwright.yml (via playwright.config.ts's webServer) and twice more in

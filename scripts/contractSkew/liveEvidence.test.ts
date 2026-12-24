@@ -391,6 +391,16 @@ describe("runCommand (the command line, in process)", () => {
     expect(h.written[0][0]).toBe("live/spec.json");
     expect(JSON.parse(h.written[0][1]).unavailable).toMatch(pattern);
   });
+  // SCRUM-1234: type-check is a required job, so an unavailable GitHub API must not fail its `locate` step.
+  test("locate ends 0 and records nothing to compare when the GitHub API does not answer", async () => {
+    const h = harness();
+    const fetchImpl = (async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }) as unknown as typeof fetch;
+    expect(await runCommand(["locate", "live/spec.json"], { ...h.deps, fetchImpl })).toBe(0);
+    expect(h.written.map(([file]) => file)).toEqual(["live/spec.json"]);
+    expect(JSON.parse(h.written[0][1]).unavailable).toMatch(/aborted due to timeout/);
+  });
   test.each<[string, Parameters<typeof harness>[0], number]>([
     ["the same answer", { env: { DEPLOYED_SHA: SHA, DEPLOY_ATTEMPT: attempt } }, 0],
     ["another commit", { env: { DEPLOYED_SHA: OTHER_SHA, DEPLOY_ATTEMPT: attempt } }, 3],

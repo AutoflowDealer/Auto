@@ -166,6 +166,45 @@ describe("SocialDmReplyBar without AI drafts", () => {
   });
 });
 
+describe.each([
+  ["Leads", false],
+  ["Social Inbox", true],
+])("SocialDmReplyBar while a message is on its way (%s)", (_label, inbox) => {
+  function slowSend() {
+    let finish: (value: null) => void = () => {};
+    stubs.sendInstagram = vi.fn(() => new Promise<null>((resolve) => { finish = resolve; }));
+    return async () => { await act(async () => finish(null)); };
+  }
+
+  test("Enter twice sends one message", async () => {
+    const finish = slowSend();
+    renderBar({ inbox });
+    fireEvent.change(box(), { target: { value: "Hello" } });
+    // The second key press can come before React shows the first one, so both are in one act.
+    act(() => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+      fireEvent.keyDown(box(), { key: "Enter" });
+    });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(stubs.sendInstagram).toHaveBeenCalledTimes(1);
+    await finish();
+    expect(box().value).toBe("");
+  });
+
+  test("what is typed while it is sent stays in the box, and can be sent next", async () => {
+    const finish = slowSend();
+    renderBar({ inbox });
+    fireEvent.change(box(), { target: { value: "Hello" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    fireEvent.change(box(), { target: { value: "One more thing" } });
+    await finish();
+    expect(box().value).toBe("One more thing");
+
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(stubs.sendInstagram).toHaveBeenLastCalledWith({ orgId: ORG_ID, customerId: CUSTOMER_ID, message: "One more thing" });
+  });
+});
+
 describe("SocialDmReplyBar with AI drafts", () => {
   test("pressing Suggest requests one draft and shows progress while it is pending", async () => {
     const { rerender } = renderBar();

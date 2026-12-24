@@ -13,6 +13,9 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
+import { expectedVitestCensus } from "./ci/vitestCensusFixture";
+import { compareKeys } from "./coverageSlicePlan.mjs";
 
 const childBoundary = vi.hoisted(() => ({
   calls: [] as Array<{ file: string; args: string[]; options: Record<string, unknown>; async?: boolean }>,
@@ -29,11 +32,7 @@ const childBoundary = vi.hoisted(() => ({
 // launch Vitest recursively when it imports the runner in-process.
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  const interceptedSpawnSync = (
-    file: string,
-    args: readonly string[],
-    options: Record<string, unknown>,
-  ) => {
+  const interceptedSpawnSync = (file: string, args: readonly string[], options: Record<string, unknown>) => {
     childBoundary.calls.push({ file, args: [...args], options });
     childBoundary.events.push(`sync with ${childBoundary.active} running`);
     const result = childBoundary.results.shift() ?? { status: 0, signal: null };
@@ -126,45 +125,6 @@ const EXPECTED_VITEST_EXCLUDE = [
   "**/.claude/**",
 ] as const;
 
-/**
- * Independent census based on vitest.config.ts include/exclude policy.
- * This deliberately does NOT reuse the runner's collector or excludedDirs, so
- * changing the runner to skip another directory makes this assertion fail.
- */
-function expectedVitestCensus(
-  directory = process.cwd(),
-  relative = "",
-): string[] {
-  const excludedByVitest = new Set([
-    "node_modules",
-    ".next",
-    "out",
-    "build",
-    "apps",
-    "packages",
-    ".claude",
-    // Repository metadata is not test source even though Vitest's glob engine
-    // ignores it implicitly.
-    ".git",
-  ]);
-  const files: string[] = [];
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (excludedByVitest.has(entry.name)) continue;
-      files.push(
-        ...expectedVitestCensus(
-          path.join(directory, entry.name),
-          relative ? `${relative}/${entry.name}` : entry.name,
-        ),
-      );
-      continue;
-    }
-    if (!entry.isFile() || !/\.test\.tsx?$/.test(entry.name)) continue;
-    files.push(relative ? `${relative}/${entry.name}` : entry.name);
-  }
-  return files.sort();
-}
-
 const WORKLOAD = JSON.parse(readFileSync(path.join(process.cwd(), "scripts", "coverageWorkload.json"), "utf8")) as {
   defaultFileSeconds: number;
   isolateAtSeconds: number;
@@ -194,6 +154,7 @@ async function run(mode: string, env: Record<string, string | undefined> = {}) {
     "AUTOFLOW_COVERAGE_SLICE_COUNT",
     "AUTOFLOW_COVERAGE_MAP_DIR",
     "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
+    "AUTOFLOW_UNIT_SELECTION",
   ]) {
     delete process.env[key];
   }
@@ -448,7 +409,7 @@ describe("runVitestCoverageShards", () => {
   });
 
   test("rejects an unknown mode before touching the filesystem or spawning Vitest", async () => {
-    await expect(run("mystery")).rejects.toThrow("Usage: node scripts/runVitestCoverageShards.mjs <unit|sonar>");
+    await expect(run("mystery")).rejects.toThrow("Usage: node scripts/runVitestCoverageShards.mjs <unit|sonar|once>");
     expect(childBoundary.calls).toHaveLength(0);
     expect(childBoundary.calls).toHaveLength(0);
   });
@@ -539,7 +500,7 @@ describe("runVitestCoverageShards", () => {
 
       const sliced: string[][] = [];
       for (let slice = 1; slice <= 3; slice += 1) {
-        const every = await callsFor("unit", {
+        const every = await callsFor("once", {
           ...base,
           AUTOFLOW_COVERAGE_PHASE: "run",
           AUTOFLOW_COVERAGE_SLICE: `${slice}/3`,
@@ -550,10 +511,10 @@ describe("runVitestCoverageShards", () => {
         expect(calls.filter(isMerge)).toHaveLength(0);
         expect(calls.filter(isAuthority)).toHaveLength(slice === 1 ? 1 : 0);
         expect(calls.length).toBeGreaterThan(0);
-        sliced.push(...calls.map(rawArgs));
+        sliced.push(...calls.filter((call) => !isAuthority(call)).map(rawArgs));
       }
       const key = (args: string[]) => JSON.stringify(args);
-      expect(sliced.map(key).sort()).toEqual(fullWork.map(key).sort());
+      expect(sliced.map(key).sort(compareKeys)).toEqual(fullWork.slice(1).map(key).sort(compareKeys)); // slice(1): the authority is now the Sonar unit (SCRUM-1151)
       expect(new Set(sliced.map(key)).size).toBe(sliced.length);
     });
 
@@ -563,7 +524,7 @@ describe("runVitestCoverageShards", () => {
       const fullWork = full.filter((call) => !isMerge(call)).map(rawArgs);
       const sliced: string[][] = [];
       for (let slice = 1; slice <= 4; slice += 1) {
-        const every = await callsFor("sonar", {
+        const every = await callsFor("once", {
           ...env,
           AUTOFLOW_COVERAGE_PHASE: "run",
           AUTOFLOW_COVERAGE_SLICE: `${slice}/4`,
@@ -571,23 +532,23 @@ describe("runVitestCoverageShards", () => {
         expect(every.filter(isGate)).toHaveLength(1);
         const calls = every.filter((call) => !isGate(call));
         expect(calls.filter(isMerge)).toHaveLength(0);
-        sliced.push(...calls.map(rawArgs));
+        sliced.push(...calls.map(rawArgs).filter((args) => !args.some((arg) => /unit-batch-\d+\.json$/.test(arg))));
       }
-      const key = (args: string[]) => JSON.stringify(args);
+      // SCRUM-1151: in run phase a Sonar process also includes the unit report's files; nothing else differs.
+      const listed = new Set(COVERAGE_INCLUDE.map((file) => `--coverage.include=${file}`));
+      const key = (args: string[]) => JSON.stringify(args.filter((arg) => !listed.has(arg)));
       expect(sliced.map(key).sort()).toEqual(fullWork.map(key).sort());
       expect(new Set(sliced.map(key)).size).toBe(sliced.length);
     });
 
     test("SCRUM-752: the plan balances planned cost across slices over both modes together", async () => {
       const loads: string[] = [];
-      for (const mode of ["unit", "sonar"]) {
-        for (let slice = 1; slice <= 4; slice += 1) {
-          stdout = [];
-          await callsFor(mode, { AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/4` });
-          const line = stdout.join("").match(/planned load per slice \(s, both modes\): ([\d ]+)/);
-          expect(line, "each slice states the plan it ran").not.toBeNull();
-          loads.push(line![1].trim());
-        }
+      for (let slice = 1; slice <= 4; slice += 1) {
+        stdout = [];
+        await callsFor("once", { AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/4` });
+        const line = stdout.join("").match(/planned load per slice \(s, both modes\): ([\d ]+)/);
+        expect(line, "each slice states the plan it ran").not.toBeNull();
+        loads.push(line![1].trim());
       }
       // Every invocation computed the identical joint plan.
       expect(new Set(loads).size).toBe(1);
@@ -616,19 +577,18 @@ describe("runVitestCoverageShards", () => {
       const batches: number[] = [];
       const seen: Record<string, string[]> = { unit: [], sonar: [] };
       for (let slice = 1; slice <= sliceCount; slice += 1) {
-        for (const mode of ["unit", "sonar"] as const) {
-          const calls = await callsFor(mode, { AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/${sliceCount}` });
-          for (const call of calls) {
-            const files = batchTestFiles(call);
-            load[slice - 1] += processCost(mode, files);
-            seen[mode].push(...files);
-            if (files.length > 1) batches.push(processCost(mode, files));
-          }
+        const calls = await callsFor("once", { AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/${sliceCount}` });
+        for (const call of calls) {
+          const mode = rawArgs(call).some((arg) => /unit-batch-\d+\.json$/.test(arg)) ? "unit" : "sonar";
+          const files = batchTestFiles(call);
+          load[slice - 1] += processCost(mode, files);
+          seen[mode].push(...files);
+          if (files.length > 1) batches.push(processCost(mode, files));
         }
       }
-      // Slice assignment never changes what runs: each mode saw every file once.
-      expect(new Set(seen.unit).size).toBe(seen.unit.length);
-      expect(new Set(seen.sonar).size).toBe(seen.sonar.length);
+      // Slice assignment never changes what runs: every file ran once, in one mode (SCRUM-1151).
+      const every = [...seen.unit, ...seen.sonar];
+      expect(new Set(every).size).toBe(every.length);
 
       const mean = load.reduce((a, b) => a + b, 0) / sliceCount;
       // Measured slice walls before this change spread 638..1593 s around a mean

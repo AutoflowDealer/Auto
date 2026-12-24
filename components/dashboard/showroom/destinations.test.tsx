@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import DashboardPage from "@/app/(dashboard)/[orgId]/dashboard/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
@@ -6,6 +6,7 @@ import SalesHomePage from "@/app/(dashboard)/[orgId]/sales/page";
 import VehiclesPage from "@/app/(dashboard)/[orgId]/vehicles/page";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
+import { getDictionary } from "@/lib/i18n/dictionaries";
 import { showroomLinks } from "./links";
 
 /** Where the dashboard's links land: the addresses are opened on the real pages. */
@@ -34,7 +35,11 @@ vi.mock("convex/react", async () => {
       if (name === "memberships:getMyMembership") return { roleName: state.roleName, permissions: state.permissions };
       return name in state.answers ? state.answers[name] : null;
     },
-    useQueries: () => ({}),
+    // Nobody waits for a reply, and the server counted no quiet lead: both beside what these tests are about.
+    useQueries: (asked: object) => ({
+      ...("waiting" in asked && { waiting: { complete: true, leads: [] } }),
+      ...("quiet" in asked && { quiet: { activeCount: 0, quietCount: 0, unassignedQuietCount: 0, longestQuietDays: null, complete: true } }),
+    }),
     usePaginatedQuery: (ref: never) => ({
       ...(state.pages[getFunctionName(ref)] ?? { results: [], status: "Exhausted" }),
       loadMore: (count: number) => { state.loadMore.push(count); },
@@ -145,9 +150,11 @@ test("the quiet leads link shows only quiet leads and keeps loading until none c
   state.permissions = ["view:leads"];
   state.pages["leads:list"] = { results: [lead("Fresh Lead", 1), lead("Silent Lead", 30)], status: "CanLoadMore" };
   open(LeadsPage, showroomLinks.quietLeads("org-a"));
-  expect(screen.getAllByText("Silent Lead").length).toBeGreaterThan(0);
-  expect(screen.queryByText("Fresh Lead")).toBeNull();
-  expect(state.loadMore).toEqual([25]);
+  // The panel on top still counts everyone; the list under it is what the link narrows.
+  const list = within(screen.getByRole("region", { name: "Everyone who has not bought yet" }));
+  expect(list.getByText("Silent Lead")).toBeTruthy();
+  expect(list.queryByText("Fresh Lead")).toBeNull();
+  expect(state.loadMore).toEqual([100]);
 });
 
 test("an unknown leads scope opens the whole list, one page at a time", () => {
@@ -189,11 +196,11 @@ test("lists still loading pages by themselves say so instead of none found", () 
   state.permissions = ["view:leads", "view:vehicles"];
   state.pages["leads:list"] = { results: [lead("Fresh Lead", 1)], status: "LoadingMore" };
   const leads = open(LeadsPage, showroomLinks.quietLeads("org-a"));
-  expect(screen.queryByText("No leads found.")).toBeNull();
-  expect(document.querySelector("#lead-results [role=status]")?.textContent).toBe("Loading...");
+  expect(screen.queryByText("Nobody matches.")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe(getDictionary("en").WorkFinding);
   state.pages["leads:list"].status = "Exhausted";
   leads.redraw();
-  expect(screen.getByText("No leads found.")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("Nobody matches.");
   cleanup();
 
   state.pages["vehicles:list"] = { results: [vehicle("Young", 1)], status: "LoadingMore" };

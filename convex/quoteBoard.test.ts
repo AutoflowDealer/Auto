@@ -33,10 +33,15 @@ async function seed() {
         manualCommission: 999, downPayment: 0, termMonths: 0, status: "DRAFT", createdBy: a.userId, createdAt: 5, ...fields,
       })
     );
-  const application = (quoteId: Id<"quotes">, status: Doc<"financeApplications">["status"]) =>
+  const application = (
+    quoteId: Id<"quotes">,
+    status: Doc<"financeApplications">["status"],
+    fields: Partial<Doc<"financeApplications">> = {}
+  ) =>
     t.run((ctx) =>
       ctx.db.insert("financeApplications", {
         orgId: a.orgId, quoteId, customerId, vehicleId, salespersonId: a.userId, status, createdAt: 1, updatedAt: 1,
+        ...fields,
       })
     );
   const depositRequest = (quoteId: Id<"quotes">, fields: Partial<Doc<"depositRequests">> = {}) =>
@@ -416,5 +421,87 @@ describe("older quotes", () => {
     const result = await s.older("alice", 500);
     expect(result.page).toHaveLength(50); // guardrail-4-fixture: the page cap, with 51 quotes seeded
     expect(result.isDone).toBe(false);
+  });
+});
+
+describe("closing a quote that a deal was opened on", () => {
+  type Seeded = Awaited<ReturnType<typeof seed>>;
+  type QuoteStatus = Doc<"quotes">["status"];
+  const setStatus = (s: Seeded, quoteId: Id<"quotes">, status: QuoteStatus) =>
+    s.as("alice").mutation(api.quotes.updateQuoteStatus, { orgId: s.a.orgId, quoteId, status });
+  const statusOf = (s: Seeded, quoteId: Id<"quotes">) => s.t.run(async (ctx) => (await ctx.db.get(quoteId))?.status);
+  const onBoard = async (s: Seeded, quoteId: Id<"quotes">) =>
+    (await s.open()).rows.some((row) => row.quoteId === quoteId);
+
+  test("is refused while an application on it is live, and the quote stays as it was", async () => {
+    const s = await seed();
+    for (const live of ["DRAFT", "PENDING_DOCS", "UNDER_REVIEW", "APPROVED", "CLOSED"] as const) {
+      const quoteId = await s.quote({ status: "ACCEPTED" });
+      await s.application(quoteId, live);
+      // The board no longer offers the quote, for the same reason the write refuses it.
+      expect(await onBoard(s, quoteId)).toBe(false);
+      await expect(setStatus(s, quoteId, "EXPIRED")).rejects.toThrow(/QUOTE_HAS_LIVE_DEAL/);
+      expect(await statusOf(s, quoteId)).toBe("ACCEPTED");
+    }
+  });
+
+  test("scenario a-quote-with-a-live-sale-cannot-be-closed: it is refused while a sale on it is live", async () => {
+    const s = await seed();
+    for (const status of ["PENDING", "COMPLETED"] as const) {
+      const quoteId = await s.quote({ status: "ACCEPTED" });
+      await s.sale(quoteId, { status });
+      expect(await onBoard(s, quoteId)).toBe(false);
+      await expect(setStatus(s, quoteId, "EXPIRED")).rejects.toThrow(/QUOTE_HAS_LIVE_DEAL/);
+      expect(await statusOf(s, quoteId)).toBe("ACCEPTED");
+    }
+  });
+
+  // Applications are read newest first and sales oldest first, so in both cases the ended row is read first.
+  test("finds the live deal behind a row that is over", async () => {
+    const s = await seed();
+    const applied = await s.quote({ status: "ACCEPTED" });
+    await s.application(applied, "APPROVED");
+    await s.application(applied, "CANCELLED");
+    await expect(setStatus(s, applied, "EXPIRED")).rejects.toThrow(/QUOTE_HAS_LIVE_DEAL/);
+    const sold = await s.quote({ status: "ACCEPTED" });
+    await s.sale(sold, { status: "CANCELLED" });
+    await s.sale(sold);
+    await expect(setStatus(s, sold, "EXPIRED")).rejects.toThrow(/QUOTE_HAS_LIVE_DEAL/);
+  });
+
+  test("is allowed once every deal on it is over", async () => {
+    const s = await seed();
+    const quoteId = await s.quote({ status: "ACCEPTED" });
+    await s.application(quoteId, "REJECTED");
+    await s.application(quoteId, "CANCELLED");
+    await s.sale(quoteId, { status: "CANCELLED" });
+    await s.sale(quoteId, { isDeleted: true });
+    await setStatus(s, quoteId, "EXPIRED");
+    expect(await statusOf(s, quoteId)).toBe("EXPIRED");
+  });
+
+  test("is not blocked by a row another organisation points at the quote", async () => {
+    const s = await seed();
+    const quoteId = await s.quote({ status: "SHARED" });
+    await s.sale(quoteId, { orgId: s.b.orgId });
+    await s.application(quoteId, "APPROVED", { orgId: s.b.orgId, salespersonId: s.b.userId });
+    await setStatus(s, quoteId, "EXPIRED");
+    expect(await statusOf(s, quoteId)).toBe("EXPIRED");
+  });
+
+  test("is refused when the history is too long to show that every deal is over", async () => {
+    const s = await seed();
+    const quoteId = await s.quote({ status: "ACCEPTED" });
+    for (let i = 0; i < 18; i++) await s.sale(quoteId, { status: "CANCELLED", idempotencyKey: "x".repeat(900_000) });
+    await expect(setStatus(s, quoteId, "EXPIRED")).rejects.toThrow(/An unexpected error occurred/);
+    expect(await statusOf(s, quoteId)).toBe("ACCEPTED");
+  });
+
+  test("leaves the other status changes as they were", async () => {
+    const s = await seed();
+    const quoteId = await s.quote({ status: "SHARED" });
+    await s.application(quoteId, "PENDING_DOCS");
+    await setStatus(s, quoteId, "ACCEPTED");
+    expect(await statusOf(s, quoteId)).toBe("ACCEPTED");
   });
 });

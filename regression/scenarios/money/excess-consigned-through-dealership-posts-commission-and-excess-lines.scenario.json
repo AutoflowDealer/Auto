@@ -1,0 +1,50 @@
+{
+  "id": "excess-consigned-through-dealership-posts-commission-and-excess-lines",
+  "fingerprint": "b4271358f6f54f2f1071bbda41d6d45b29e69decdd958895121a877cc544671f",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1229-consigned-excess",
+    "firstSeen": "2026-12-23"
+  },
+  "steps": [
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "financeCompanyForward.recordFinanceCompanyForward",
+      "input": {
+        "route": "THROUGH_DEALERSHIP",
+        "approvedMinor": 12500000,
+        "approvedFinancingMinor": 11000000,
+        "firstPaymentMinor": 1740000,
+        "heldDepositMinor": 1740000,
+        "supplierEntitlementMinor": 9000000,
+        "forwardMinor": 1500000
+      }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.finalizeDeal",
+      "input": {}
+    }
+  ],
+  "expected": [
+    { "observable": "gl.4170.commissionMinor", "value": 3500000 },
+    { "observable": "gl.4170.approvalExcessMinor", "value": 240000 },
+    { "observable": "gl.2400.supplierPayableMinor", "value": 9000000 },
+    { "observable": "gl.2220.netMinor", "value": 0 },
+    { "observable": "sale.financedNetRevenue.minor", "value": 3740000 }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1229#c27606",
+      "digest": "7671193b2d67f99d1e0b989d9e941d8694a91d75d22ae6f87693d50d8fa3cd37"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum1229ConsignedExcess.test.ts",
+    "testName": "the entry carries the excess on its own labelled 4170 line, balances, and nets the finance payable to zero"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg"
+}

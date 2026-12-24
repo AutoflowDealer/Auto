@@ -97,12 +97,14 @@ describe("directMessages unread badge", () => {
       for (let i = 0; i < 100; i++) {
         await ctx.db.insert("dmConversations", { ...row, memberIds: [aliceId], lastMessageAt: i });
       }
-      await ctx.db.insert("dmConversations", {
+      const conversationId = await ctx.db.insert("dmConversations", {
         ...row,
         memberIds: [aliceId, bobId],
         lastMessageAt: Date.now(),
         lastMessageSenderId: aliceId,
       });
+      // As production writes it: the list follows the member's own participant rows (SCRUM-1207).
+      await ctx.db.insert("dmParticipantState", { conversationId, userId: bobId });
     });
 
     expect(await asBob.query(api.directMessages.getUnreadCount, { orgId })).toBe(1);

@@ -229,7 +229,7 @@ test.describe("recording a financed deal's economics through the interface", () 
         const nextStep = managerPage.getByTestId("deal-next-step");
         // The checklist can use the same translated name as the primary action.
         const primaryAction = nextStep.getByTestId("deal-next-step-action");
-        await expect(nextStep).toContainText(anyOf(copy.StageHandover, copy.DealPageHandoverPlainTitle));
+        await expect(nextStep).toContainText(anyOf(copy.StageHandover, copy.DealPageDo_RegisterHandoverAction_title, copy.DealPageHandoverPlainTitle));
 
         // The sale is recognised on the handover date, which the server stamps
         // with its own clock when the handover is confirmed, and it refuses to

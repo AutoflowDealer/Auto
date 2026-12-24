@@ -129,6 +129,7 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
 export const MEMBER_ONLY_ALLOWLIST: AllowEntry[] = [
   ...entries(SELF, [
     "convex/directMessages.ts:listConversations",
+    "convex/directMessages.ts:listMyConversations",
     "convex/directMessages.ts:getUnreadCount",
     "convex/directMessages.ts:getOrCreateDm",
     "convex/feedback.ts:submit",

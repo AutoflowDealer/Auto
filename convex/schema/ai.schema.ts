@@ -115,6 +115,18 @@ export const aiTables = {
     // The car the reply was about, as text at that moment, for the person rating it.
     // Text and not an id because the financial reset deletes vehicles.
     vehicleLabel: v.optional(v.string()),
+    // What the reply decision saw, plus the VIN. `status` is a plain string so that old rows stay
+    // valid when the vehicle status list changes.
+    vehicleFacts: v.optional(
+      v.object({
+        vin: v.optional(v.string()),
+        status: v.string(),
+        mileage: v.number(),
+        color: v.string(),
+        transmission: v.string(),
+        inspectionPassed: v.boolean(),
+      })
+    ),
     status: v.union(v.literal("recorded"), v.literal("failed")),
     failureReason: v.optional(aiDraftFailureReasonValidator),
     // Set together on a recorded row.

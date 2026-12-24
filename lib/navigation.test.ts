@@ -12,6 +12,7 @@ import {
   isNavItemVisible,
   isNavPathActive,
   mainNavigation,
+  mayOpen,
   navItemPermitted,
   navPlacementOf,
   settingsEntry,
@@ -50,6 +51,26 @@ describe("the Approvals entry", () => {
     const vehicles = mainNavigation.find((item) => item.name === "Vehicles")!;
     expect(navItemPermitted(vehicles, ["view:vehicles"])).toBe(true);
     expect(navItemPermitted(vehicles, [])).toBe(false);
+  });
+});
+
+describe("a stored link opens only by the rule of its page", () => {
+  test.each([
+    ["/o1/accounting?section=receivables", ["approve:requests"], false],
+    ["/o1/accounting?section=receivables", ["view:finance"], true],
+    ["/o1/vehicles?approvals=true", ["edit:vehicles"], false],
+    ["/o1/sales/s1/deal", ["view:sales"], true],
+    ["/o1/sales/s1/deal", [], false],
+    ["/o1/approvals", ["confirm:finance_disbursement"], true],
+    // Not in the navigation: the page's own guard answers.
+    ["/o1/messages", [], true],
+  ])("%s with %j: %s", (link, permissions, opens) => {
+    expect(mayOpen(link, "o1", permissions, false)).toBe(opens);
+  });
+
+  test("an owner's page stays the owner's", () => {
+    expect(mayOpen("/o1/settings/billing", "o1", ["view:settings"], false)).toBe(false);
+    expect(mayOpen("/o1/settings/billing", "o1", [], true)).toBe(true);
   });
 });
 
