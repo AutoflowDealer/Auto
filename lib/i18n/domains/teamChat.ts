@@ -34,6 +34,8 @@ const teamChatMessages = defineBilingualMessages({
   TalkNoMatch: ["No chat matches.", "ما في محادثة مطابقة."],
   TalkShowAll: ["Show them all", "بيّنهم كلهم"],
   TalkMore: ["Show more", "بيّن كمان"],
+  TalkGettingOlder: ["Getting the older chats", "عم نجيب المحادثات الأقدم"],
+  TalkOnlyNewest: ["Only your newest {count} chats are listed here.", "هون بس أحدث {count} محادثة إلك."],
   TalkListFailed: ["The chats could not be loaded.", "ما قدرنا نجيب المحادثات."],
   TalkMutedMark: ["Muted", "مكتومة"],
   TalkYouSaid: ["You:", "إنت:"],

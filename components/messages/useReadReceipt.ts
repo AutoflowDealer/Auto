@@ -11,9 +11,10 @@ function watchTab(changed: () => void) {
 /**
  * Tells the others that this person read the chat, and only when they could: the tab is in front and the
  * end of the chat is in view. Put the returned ref on an element of its own right after the newest message.
+ * Only what was on screen is read: a message that reaches the server meanwhile stays new.
  * A chat that is folded, hidden or scrolled up has no end in view, and one still loading has no `newest`.
  */
-export function useReadReceipt(conversationId: Id<"dmConversations">, newest: string | undefined) {
+export function useReadReceipt(conversationId: Id<"dmConversations">, newest: Id<"dmMessages"> | undefined) {
   const markRead = useMutation(api.directMessages.markRead);
   const [end, setEnd] = useState<HTMLElement | null>(null);
   const [inView, setInView] = useState(false);
@@ -31,7 +32,7 @@ export function useReadReceipt(conversationId: Id<"dmConversations">, newest: st
 
   const read = tabInFront && inView ? newest : undefined;
   useEffect(() => {
-    if (read) markRead({ conversationId }).catch(console.error);
+    if (read) markRead({ conversationId, seenMessageId: read }).catch(console.error);
   }, [read, conversationId, markRead]);
   return setEnd;
 }

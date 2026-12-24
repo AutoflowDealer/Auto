@@ -10,9 +10,11 @@ import { counted } from "@/components/dashboard/showroom/wording";
 import { useNow, When } from "@/components/page-kit/When";
 import { outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
+import { FIRST_CHATS, MOST_CHATS } from "./chatLimits";
 
-type Chat = FunctionReturnType<typeof api.directMessages.listConversations>[number];
+type Chat = FunctionReturnType<typeof api.directMessages.listMyConversations>["conversations"][number];
 
 /** Shown at once, so that the list keeps its place beside a long chat without a scroller of its own. */
 const SHOWN_CHATS = 8;
@@ -106,10 +108,17 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
 }>) {
   const { t, locale } = useLanguage();
   const now = useNow();
-  const chats = useQuery(api.directMessages.listConversations, { orgId });
   const [words, setWords] = useState("");
   const [only, setOnly] = useState<keyof typeof FILTERS>("all");
   const [whole, setWhole] = useState(false);
+  const [older, setOlder] = useState(false);
+  const term = words.trim().toLocaleLowerCase();
+  const first = useQuery(api.directMessages.listMyConversations, { orgId, limit: FIRST_CHATS });
+  // A search or a filter looks through the older ones too, or it would say that a chat is not there.
+  const wantsOlder = first?.hasMore === true && (older || term !== "" || only !== "all");
+  const all = useQuery(api.directMessages.listMyConversations, wantsOlder ? { orgId, limit: MOST_CHATS } : "skip");
+  const chats = (all ?? first)?.conversations;
+  const gettingOlder = wantsOlder && all === undefined;
   if (chats === undefined) return <ListSkeleton />;
   if (chats.length === 0)
     return (
@@ -119,7 +128,6 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
       </div>
     );
 
-  const term = words.trim().toLocaleLowerCase();
   const matching = chats.filter(
     (chat) =>
       (only !== "new" || chat.hasUnread) &&
@@ -161,7 +169,7 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
           </div>
         </>
       )}
-      {matching.length === 0 ? (
+      {matching.length === 0 && !gettingOlder && (
         <div>
           <p role="status" className="text-muted-foreground">
             {t("TalkNoMatch")}
@@ -177,17 +185,30 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
             {t("TalkShowAll")}
           </button>
         </div>
-      ) : (
+      )}
+      {matching.length > 0 && (
         <ul aria-label={t("TalkChats")} className="border-t">
           {shown.map((chat) => (
             <ChatRow key={chat._id} orgId={orgId} chat={chat} me={me} open={chat._id === openId} now={now} />
           ))}
         </ul>
       )}
-      {shown.length < matching.length && (
-        <button type="button" onClick={() => setWhole(true)} className={cn(outlineButton, "w-full")}>
+      {gettingOlder && (
+        <p role="status" className="text-muted-foreground">
+          {t("TalkGettingOlder")}
+        </p>
+      )}
+      {!gettingOlder && (shown.length < matching.length || (first?.hasMore && !wantsOlder)) && (
+        <button
+          type="button"
+          onClick={() => (shown.length < matching.length ? setWhole(true) : setOlder(true))}
+          className={cn(outlineButton, "w-full")}
+        >
           {t("TalkMore")}
         </button>
+      )}
+      {all?.hasMore && shown.length === matching.length && (
+        <p className="text-muted-foreground">{interpolate(t("TalkOnlyNewest"), { count: String(MOST_CHATS) })}</p>
       )}
     </div>
   );

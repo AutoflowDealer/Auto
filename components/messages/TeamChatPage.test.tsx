@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   resized: () => {},
   membership: { userId: "me" } as { userId: string } | null | undefined,
   endInView: true,
+  olderPending: false,
   looked: (() => {}) as (inView: boolean) => void,
 }));
 
@@ -27,6 +28,11 @@ vi.mock("convex/react", async () => {
     if (name === "memberships:getMyMembership") return state.membership && { ...state.membership, permissions: state.permissions };
     const answer = state.answers[name];
     if (answer instanceof Error) throw answer;
+    if (name === "directMessages:listMyConversations" && Array.isArray(answer)) {
+      const limit = args.limit as number;
+      if (limit > 100 && state.olderPending) return undefined;
+      return { conversations: answer.slice(0, limit), hasMore: answer.length > limit, unreadCount: 0, unreadIsExact: true };
+    }
     return answer;
   };
   return {
@@ -79,6 +85,7 @@ beforeEach(() => {
   forgetUnsent();
   state.membership = { userId: "me" };
   state.endInView = true;
+  state.olderPending = false;
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
     observe() {
@@ -99,7 +106,7 @@ beforeEach(() => {
   state.refuse = [];
   state.went = [];
   state.answers = {
-    "directMessages:listConversations": [
+    "directMessages:listMyConversations": [
       chat("c1", { hasUnread: true }),
       chat("c2", { type: "GROUP", name: "Sales team", members: people, lastMessageSenderId: "me" }),
     ],
@@ -131,13 +138,13 @@ test("what is new is counted for the chats shown here only, since older ones may
   const { unmount } = mount();
   expect(screen.getByText("1 of these chats has something new")).toBeTruthy();
   unmount();
-  state.answers["directMessages:listConversations"] = [chat("c1")];
+  state.answers["directMessages:listMyConversations"] = [chat("c1")];
   mount();
   expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
 });
 
 test("a chat with something new is shown even when it is an older one, and the count is of what is shown", () => {
-  state.answers["directMessages:listConversations"] = [
+  state.answers["directMessages:listMyConversations"] = [
     ...Array.from({ length: 9 }, (_, index) => chat(`read${index}`)),
     chat("old", { hasUnread: true }),
   ];
@@ -152,14 +159,62 @@ test("a chat with something new is shown even when it is an older one, and the c
   expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
 });
 
+const manyChats = (count: number) => Array.from({ length: count }, (_, index) => chat(`chat${index}`, { name: `Group ${index}`, type: "GROUP" }));
+const listed = () => screen.queryAllByRole("listitem").length;
+const showMore = () => fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+
+test("the older chats come after the first hundred, and the list keeps its place while they do", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(120);
+  state.olderPending = true;
+  const { rerender } = mount();
+  expect(listed()).toBe(8);
+  showMore();
+  expect(listed()).toBe(100);
+  showMore();
+  expect(listed()).toBe(100);
+  expect(screen.getByText("Getting the older chats")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+  state.olderPending = false;
+  rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
+  expect(listed()).toBe(120);
+  expect(screen.queryByText("Getting the older chats")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(screen.queryByText(/Only your newest/)).toBeNull();
+});
+
+test("a search looks through the older chats, and says there is no match only after they came", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(120);
+  state.olderPending = true;
+  const { rerender } = mount();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 119" } });
+  expect(screen.queryByText("No chat matches.")).toBeNull();
+  expect(screen.getByText("Getting the older chats")).toBeTruthy();
+  state.olderPending = false;
+  rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
+  expect(screen.getByText("Group 119")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 555" } });
+  expect(screen.getByText("No chat matches.")).toBeTruthy();
+});
+
+test("more chats than the server lists are not passed over in silence", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(310);
+  mount();
+  showMore();
+  showMore();
+  expect(listed()).toBe(300);
+  expect(screen.getByText("Only your newest 300 chats are listed here.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+});
+
 test("chats that could not be loaded are never shown as no chats", () => {
-  state.answers["directMessages:listConversations"] = new Error("down");
+  state.answers["directMessages:listMyConversations"] = new Error("down");
   mount();
   expect(screen.getByText("The chats could not be loaded.")).toBeTruthy();
   expect(screen.queryByText("No chats yet")).toBeNull();
   expect(screen.queryByText("Nothing new in these chats")).toBeNull();
 
-  state.answers["directMessages:listConversations"] = [];
+  state.answers["directMessages:listMyConversations"] = [];
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(screen.getByText("No chats yet")).toBeTruthy();
 });
@@ -180,7 +235,7 @@ test("an open chat is marked as read once its messages are there", () => {
   expect(sentAs("markRead")).toEqual([]);
   state.answers["directMessages:listMessages"] = [message("m1")];
   rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
-  expect(sentAs("markRead")).toEqual([{ conversationId: "c1" }]);
+  expect(sentAs("markRead")).toEqual([{ conversationId: "c1", seenMessageId: "m1" }]);
 });
 
 test("a message is read only with the end of the chat in view and the tab in front", () => {
@@ -195,7 +250,7 @@ test("a message is read only with the end of the chat in view and the tab in fro
   expect(sentAs("markRead")).toEqual([]);
   tab.mockReturnValue("visible");
   fireEvent(document, new Event("visibilitychange"));
-  expect(sentAs("markRead")).toEqual([{ conversationId: "c1" }]);
+  expect(sentAs("markRead")).toEqual([{ conversationId: "c1", seenMessageId: "m1" }]);
 });
 
 test("a message that arrives while the reader is further up is not read", () => {
@@ -207,7 +262,7 @@ test("a message that arrives while the reader is further up is not read", () => 
   rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
   expect(sentAs("markRead")).toHaveLength(1);
   state.looked(true);
-  expect(sentAs("markRead")).toHaveLength(2);
+  expect(sentAs("markRead").slice(1)).toEqual([{ conversationId: "c1", seenMessageId: "m2" }]);
 });
 
 test("a chat of another dealership is not opened, read or written to from this one", () => {
