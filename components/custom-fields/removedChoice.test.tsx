@@ -2,10 +2,10 @@
  * What becomes of a stored answer whose choice was taken off the list. The extra fields page tells the
  * owner this before the choice goes (SetFieldGone_*), so a change here has to change those words too.
  */
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { CustomFieldsSection, useSaveCustomFieldValues } from "./CustomFieldsSection";
+import { CustomFieldsSection, NO_OWN_FIELDS, useSaveCustomFieldValues } from "./CustomFieldsSection";
 
 const server = vi.hoisted(() => ({
   sent: [] as Record<string, unknown>[],
@@ -22,52 +22,85 @@ vi.mock("convex/react", async () => {
   };
 });
 
-/** The section in a form, saved as the car, customer and lead dialogs save it. */
-function Form({ onlyEdits }: Readonly<{ onlyEdits: boolean }>) {
+/** As the car dialog holds and saves it. */
+function CarForm() {
   const [values, setValues] = useState<Record<string, string>>({});
-  const save = useSaveCustomFieldValues({ onlyEdits });
+  const save = useSaveCustomFieldValues();
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        void save("org-a", "lead", "one", values);
+        void save("org-a", "vehicle", "one", values);
       }}
     >
-      <CustomFieldsSection orgId="org-a" entityType="lead" entityId="one" onChange={setValues} onlyEdits={onlyEdits} />
-      <output>{JSON.stringify(values)}</output>
+      <CustomFieldsSection orgId="org-a" entityType="vehicle" entityId="one" onChange={setValues} />
       <button>Save</button>
     </form>
   );
 }
 
+/** As the customer and lead dialogs hold and save it. */
+function DraftForm() {
+  const [draft, setDraft] = useState(NO_OWN_FIELDS);
+  const save = useSaveCustomFieldValues({ onlyEdits: true });
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save("org-a", "lead", "one", draft.edits);
+      }}
+    >
+      <CustomFieldsSection orgId="org-a" entityType="lead" entityId="one" draft={draft} setDraft={setDraft} />
+      <button>Save</button>
+    </form>
+  );
+}
+
+// jsdom implements none of the pointer-capture surface Radix reaches for.
+beforeAll(() => {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.releasePointerCapture = () => {};
+  Element.prototype.scrollIntoView = () => {};
+});
 beforeEach(() => {
   server.sent = [];
   server.values = [{ fieldId: "f1", value: "Radio" }];
 });
 afterEach(cleanup);
 
-test("a car or a customer shows the field empty and keeps the stored answer when saved", async () => {
-  render(<Form onlyEdits={false} />);
-  await waitFor(() => expect(screen.getByRole("status").textContent).toBe('{"f1":""}'));
-  expect(screen.getByRole("combobox").textContent).toBe("Select Found us by");
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(server.sent).toEqual([]);
+const pressSave = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+// A car form sends every answer it holds, so there the stored one goes back as it was. A draft sends nothing.
+const answerAsStored = { orgId: "org-a", entityType: "vehicle", entityId: "one", values: [{ fieldId: "f1", value: "Radio" }] };
+
+describe.each([
+  ["a car", CarForm, [answerAsStored]],
+  ["a customer or a lead", DraftForm, []],
+])("%s whose stored answer is no longer a choice", (_, Form, sentOnSave) => {
+  test("shows the field empty and keeps the answer when the answers came with the fields", () => {
+    render(<Form />);
+    expect(screen.getByRole("combobox").textContent).toBe("");
+    pressSave();
+    expect(server.sent).toEqual(sentOnSave);
+  });
+
+  test("shows the field empty and keeps the answer when the answers came after the fields", () => {
+    server.values = undefined;
+    const page = render(<Form />);
+    server.values = [{ fieldId: "f1", value: "Radio" }];
+    page.rerender(<Form />);
+    expect(screen.getByRole("combobox").textContent).toBe("");
+    pressSave();
+    expect(server.sent).toEqual(sentOnSave);
+  });
 });
 
-test("a lead shows the field empty and keeps the stored answer when the answers came with the fields", () => {
-  render(<Form onlyEdits />);
-  expect(screen.getByRole("combobox").textContent).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(server.sent).toEqual([]);
-});
-
-// The select says "changed to nothing" when it is given an answer it has no choice for.
-test("a lead loses the stored answer when it is saved and the answers came after the fields", async () => {
-  server.values = undefined;
-  const page = render(<Form onlyEdits />);
-  server.values = [{ fieldId: "f1", value: "Radio" }];
-  page.rerender(<Form onlyEdits />);
-  await waitFor(() => expect(screen.getByRole("status").textContent).toBe('{"f1":""}'));
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(server.sent).toEqual([{ orgId: "org-a", entityType: "lead", entityId: "one", values: [{ fieldId: "f1", value: "" }] }]);
+test("a choice a person makes is saved", () => {
+  render(<DraftForm />);
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter", code: "Enter" });
+  fireEvent.click(screen.getByRole("option", { name: "Friend" }));
+  pressSave();
+  expect(server.sent).toEqual([
+    { orgId: "org-a", entityType: "lead", entityId: "one", values: [{ fieldId: "f1", value: "Friend" }] },
+  ]);
 });

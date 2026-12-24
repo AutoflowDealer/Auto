@@ -155,8 +155,8 @@ const settingsRecordsMessages = defineBilingualMessages({
     "ما عاد خيار: {choices}. العميل اللي عليه هالخيار بتبيّن خانته فاضية، والجواب القديم بضل محفوظ لحد ما حدا يختار غيره.",
   ],
   SetFieldGone_lead: [
-    "No longer a choice: {choices}. A lead that has it shows this field empty, and the old answer can be erased when that lead is edited and saved in the browser.",
-    "ما عاد خيار: {choices}. المهتم اللي عليه هالخيار بتبيّن خانته فاضية، والجواب القديم ممكن ينمحى لما حدا يعدّل هالمهتم ويحفظ من المتصفح.",
+    "No longer a choice: {choices}. A lead that has it shows this field empty, and keeps the old answer until someone chooses another.",
+    "ما عاد خيار: {choices}. المهتم اللي عليه هالخيار بتبيّن خانته فاضية، والجواب القديم بضل محفوظ لحد ما حدا يختار غيره.",
   ],
   SetFieldHideTitle: ["Hide this field?", "تخبّي هالخانة؟"],
   SetFieldHideNote: [

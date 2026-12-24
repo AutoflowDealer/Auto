@@ -135,9 +135,9 @@ test("a field added outside the open filter is not lost from view", async () => 
 test("editing sends only what changed, and warns about answers a removed choice leaves behind", async () => {
   render(<FieldsPage />);
   press(open("Found us by"), "Edit");
-  expect(dialog().queryByText(/can be erased/)).toBeNull();
+  expect(dialog().queryByText(/No longer a choice/)).toBeNull();
   type("The choices, one on each line", "Friend\nWebsite");
-  expect(dialog().getByText(/Radio.*can be erased/)).toBeTruthy();
+  expect(dialog().getByText(/Radio.*keeps the old answer/)).toBeTruthy();
   press(dialog(), "Save");
   await waitFor(() =>
     expect(server.sent).toEqual([["orgCustomFields:update", { orgId: "org-a", fieldId: "l1", options: ["Friend", "Website"] }]]),
@@ -175,7 +175,7 @@ test("choices typed back with an empty line do not remove a colleague's new choi
   type("The choices, one on each line", "Radio\nFriend\n");
   server.rows = [field("l1", "lead", "Source", { fieldType: "select", options: ["Radio", "Friend", "Website"] })];
   page.rerender(<FieldsPage />);
-  expect(dialog().queryByText(/can be erased/)).toBeNull();
+  expect(dialog().queryByText(/No longer a choice/)).toBeNull();
   press(dialog(), "Save");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(server.sent).toEqual([]);
