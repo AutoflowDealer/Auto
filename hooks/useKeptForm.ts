@@ -10,6 +10,11 @@ export type KeptForm<T> = Readonly<{
   setSending: (sending: boolean) => void;
 }>;
 
+/** What was typed is saved now, so the next window starts empty. */
+export function dropDraft<T>(draftRef: RefObject<T | undefined> | undefined) {
+  if (draftRef) draftRef.current = undefined;
+}
+
 /**
  * Whether the form is being sent, and its typing copied to `kept` while the window is open. Without `kept` the window
  * looks after itself, as before.

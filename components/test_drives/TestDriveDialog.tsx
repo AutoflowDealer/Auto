@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/errors";
-import { useKeptForm, type KeptForm } from "@/hooks/useKeptForm";
+import { dropDraft, useKeptForm, type KeptForm } from "@/hooks/useKeptForm";
 import { useTestDriveAccess } from "@/hooks/useTestDriveAccess";
 
 const testDriveSchema = z.object({
@@ -140,7 +140,7 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
         });
         toast.success(t("TestDriveStartedSuccess" as any));
       }
-      if (draftRef) draftRef.current = undefined;
+      dropDraft(draftRef);
       onOpenChange(false);
     } catch (error) {
       toast.error(getErrorMessage(error));
