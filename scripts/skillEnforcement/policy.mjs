@@ -7,6 +7,7 @@
  */
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import { asLines } from "./transcriptLines.mjs";
 
 /**
  * Default deny: every file under `convex/` is treated as money, permission,
@@ -189,8 +190,9 @@ function collectRecord(rec, found, repoClaudeDir) {
  * Assistant prose that merely contains the marker text counts for nothing.
  * Either source counts only when a source record shows the repository copy of
  * that skill loaded (SCRUM-934); no record means no proof of which copy ran.
+ * `transcript` is the text or an iterable of its lines; one line is parsed at a time.
  */
-export function invokedSkills(transcriptText, {
+export function invokedSkills(transcript, {
   home = homedir(),
   configDir = process.env.CLAUDE_CONFIG_DIR,
   repoRoot = process.env.CLAUDE_PROJECT_DIR ?? process.cwd(),
@@ -201,7 +203,7 @@ export function invokedSkills(transcriptText, {
   const repoClaudeDir = personal ? null : claudeDir;
   // calls: tool_use id -> skill; answered: tool_use ids with a successful result.
   const found = { calls: new Map(), answered: new Set(), seen: new Set(), loaded: new Set() };
-  for (const rec of transcriptText.split("\n").map(parseLine)) collectRecord(rec, found, repoClaudeDir);
+  for (const line of asLines(transcript)) collectRecord(parseLine(line), found, repoClaudeDir);
   for (const [id, skill] of found.calls) if (found.answered.has(id)) found.seen.add(skill);
   return new Set([...found.seen].filter((skill) => found.loaded.has(skill)));
 }
