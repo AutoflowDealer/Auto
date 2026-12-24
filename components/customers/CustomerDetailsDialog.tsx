@@ -261,7 +261,7 @@ export function CustomerDetailsDialog({
               <TabsContent value="activity" className="m-0 focus-visible:outline-none space-y-5">
                 <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
                   <Detail label={t("Phone")}><bdi dir="ltr">{customer.phone || "—"}</bdi></Detail>
-                  <div><p className="text-xs text-muted-foreground">{t("Email")}</p><p className={taskContext ? "text-sm font-medium" : "text-sm font-medium truncate"}>{customer.email || "—"}</p></div>
+                  <Detail label={t("Email")} oneLine={!taskContext}>{customer.email || "—"}</Detail>
                   {customer.nationalId && <Detail label={t("FolkNationalId")}><bdi dir="ltr">{customer.nationalId}</bdi></Detail>}
                   <Detail label={t("Source")}>{customer.source || t("DirectSource")}</Detail>
                   <Detail label={t("CustomerSince")}>{formatCustomerDate(customer.createdAt ?? customer._creationTime, locale)}</Detail>
@@ -401,6 +401,6 @@ export function CustomerDetailsDialog({
   );
 }
 
-function Detail({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
-  return <div><p className="text-xs text-muted-foreground">{label}</p><p className="text-sm font-medium">{children}</p></div>;
+function Detail({ label, oneLine, children }: Readonly<{ label: string; oneLine?: boolean; children: ReactNode }>) {
+  return <div><p className="text-xs text-muted-foreground">{label}</p><p className={oneLine ? "text-sm font-medium truncate" : "text-sm font-medium"}>{children}</p></div>;
 }
