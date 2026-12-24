@@ -205,7 +205,7 @@ test("someone who may only look is offered the deal and the list, not the action
   for (const action of ["Confirm payout", "Hand it over", "Assign them"]) {
     expect(screen.queryByRole("link", { name: action })).toBeNull();
   }
-  expect(screen.queryByRole("button", { name: "New sale" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "New sale" })).toBeNull();
 });
 
 test("nothing is asked for that the person may not see", () => {
@@ -329,7 +329,7 @@ test("customer payments follow view:finance, and all is clear only once they are
 test("New sale is offered only to someone who may both open the sales page and record a sale", () => {
   for (const permissions of [["create:sales"], ["view:sales"], ["view:sales", "create:sales"]]) {
     show(withPermissions(...permissions));
-    expect(screen.queryAllByRole("button", { name: "New sale" }).length, permissions.join()).toBe(permissions.length - 1);
+    expect(screen.queryAllByRole("link", { name: "New sale" }).length, permissions.join()).toBe(permissions.length - 1);
     cleanup();
   }
 });

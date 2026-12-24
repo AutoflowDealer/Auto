@@ -5,7 +5,7 @@ import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { SalesWizard, type WizardDraft } from "@/components/sales/SalesWizard";
 import { useNewSaleLink } from "@/components/sales/useNewSaleLink";
-import { buildInitialDraftFromApproval } from "@/components/sales/wizard/approvalResume";
+import { approvedPayment, buildInitialDraftFromApproval } from "@/components/sales/wizard/approvalResume";
 import type { PaymentType, WizardData, WizardLaunchSeed } from "@/components/sales/wizard/types";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -17,7 +17,7 @@ type Seed = Partial<WizardData> & WizardLaunchSeed;
 type Vehicle = FunctionReturnType<typeof api.vehicles.get>;
 
 /** The wizard as it was opened. */
-type Opened = { type: PaymentType; initial?: Seed; resume?: WizardDraft; fromLink?: boolean; customerId?: string };
+type Opened = { payment: PaymentType | null; initial?: Seed; resume?: WizardDraft; customerId?: string };
 
 /** What the address asks the new sale to start from. */
 export type Prefill = {
@@ -40,7 +40,7 @@ function prefillOf(
 }
 
 /**
- * Every way into the sales wizard from this page: the two buttons, a link that names a customer, a lead
+ * Every way into the sales wizard from this page: the button, a link that names a customer, a lead
  * or a car, `?new=`, the unfinished sale and an approved request. The wizard itself is not this page's.
  */
 export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAccess, "customers" | "vehicles">) {
@@ -89,25 +89,23 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
     };
   }
 
-  // A switched-off type, or an unfinished sale of the other type that a new one
-  // would replace, leaves the person on this page to choose.
+  const start = (payment: PaymentType | null) => setOpened({ payment, initial: seed(), customerId: linkedCustomerId });
+
+  // The wizard itself asks about an unfinished sale before anything replaces it. A way to pay
+  // that is switched off is not chosen for the person: the wizard asks.
   useNewSaleLink({
     orgId,
-    ready: settings !== undefined && draft !== undefined && !likeLoading && !customerLoading,
-    open: (type) => {
-      const unfinishedOther = !!draft && draft.currentStep > 1 && draft.paymentType !== type;
-      if (types.includes(type) && !unfinishedOther) setOpened({ type, initial: seed(), customerId: linkedCustomerId, fromLink: true });
-    },
+    ready: settings !== undefined && !likeLoading && !customerLoading,
+    open: (payment) => types.length > 0 && start(payment && types.includes(payment) ? payment : null),
   });
 
   const wizard: ReactNode = opened && (
     <SalesWizard
-      paymentType={opened.type}
+      paymentType={opened.payment}
       onClose={() => setOpened(null)}
       initialDraft={opened.initial}
       resumeDraft={opened.resume}
       initialCustomerId={opened.customerId}
-      saveOnOpen={!opened.fromLink}
     />
   );
   return {
@@ -117,12 +115,12 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
     prefill: prefillOf({ leadId, customerId, vehicleId, likeId }, customer, likeCar, likeLoading || customerLoading),
     /** A new sale waits only for the car it copies, as its form reads that once. */
     blocked: likeLoading,
-    start: (type: PaymentType) => setOpened({ type, initial: seed(), customerId: linkedCustomerId }),
+    start: () => start(null),
     resume: (saved: Draft) =>
       setOpened({
-        type: saved.paymentType as PaymentType,
+        payment: null,
         resume: {
-          paymentType: saved.paymentType as PaymentType,
+          paymentType: saved.paymentType,
           currentStep: saved.currentStep,
           wizardData: saved.wizardData as WizardData,
           selectedCustomerId: saved.selectedCustomerId ?? null,
@@ -131,10 +129,8 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
       }),
     resumeRequest: ({ vehicleId: car, wizardSnapshot }: Approval) => {
       if (!wizardSnapshot) return;
-      setOpened({
-        type: wizardSnapshot.paymentType as PaymentType,
-        initial: buildInitialDraftFromApproval(car, wizardSnapshot),
-      });
+      // No customer: an approval belongs to a car and a price, not to a person (D3).
+      setOpened({ payment: approvedPayment(wizardSnapshot), initial: buildInitialDraftFromApproval(car, wizardSnapshot) });
     },
   };
 }

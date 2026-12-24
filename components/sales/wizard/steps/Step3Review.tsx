@@ -6,14 +6,19 @@ import { api } from "@/convex/_generated/api";
 import { Id, Doc } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { toast } from "@/components/ui/sonner";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { panel } from "@/components/page-kit/styles";
+import { quietLink } from "@/components/tasks/TaskBoard";
 import { cn } from "@/lib/utils";
+import { getLocalizedErrorMessage } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { calculateUnifiedMurabaha, isRequestedFinancingTermValid } from "@/lib/financing";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { StepFooter, STEP_NAMES } from "../components/WizardFrame";
+import { blockerWords } from "../reasonWords";
+import type { Blocker, WizardStep } from "../readiness";
 import { OTHER_COMPANY_ID } from "../types";
 
-import { ArrowLeft, CheckCircle2, Car, User, TrendingUp, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 
 import  ReviewVehicleCard  from "../components/ReviewVehicleCard";
 import  ReviewVehicleListCard  from "../components/ReviewVehicleListCard";
@@ -25,12 +30,17 @@ export function Step3Review({
   paymentType,
   wizardData,
   selectedCustomer,
+  unfinished,
+  onStep,
   onBack,
   onSuccess,
 }: {
   paymentType: "CASH" | "INSTALLMENT";
   wizardData: any;
   selectedCustomer: Doc<"customers">;
+  /** The first step that is not finished (`readiness`): the quote is not made until it is. */
+  unfinished: { step: 1 | 2 | 3; blocker: Blocker | null } | null;
+  onStep: (step: WizardStep) => void;
   onBack: () => void;
   onSuccess: (data: {
     quoteId: Id<"quotes">;
@@ -190,10 +200,10 @@ export function Step3Review({
     t,
   ]);
 
-  const [recipientName, setRecipientName] = useState("");
+  const recipientName = wizardData.recipientName?.trim() ?? "";
 
   const handleGenerate = async () => {
-    if (!activeOrgId || !selectedResult || downPaymentCoversPrice) return;
+    if (isSubmitting || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
 
     setIsSubmitting(true);
 
@@ -231,20 +241,16 @@ export function Step3Review({
         selectedCompany,
         selectedResult: {
           ...selectedResult,
-          recipientName: recipientName.trim() || `${selectedCustomer.firstName} ${selectedCustomer.lastName}`,
+          recipientName: recipientName || `${selectedCustomer.firstName} ${selectedCustomer.lastName}`,
         },
       });
-    } catch (err: any) {
-      toast.error(err);
+    } catch (error) {
+      console.error(error);
+      toast.error(getLocalizedErrorMessage(error, t));
     } finally {
       setIsSubmitting(false);
     }
   };
-
-  const accentClass =
-    paymentType === "CASH"
-      ? "border-teal-500/30 bg-teal-500/5"
-      : "border-indigo-500/30 bg-indigo-500/5";
 
   return (
     <div className="space-y-6">
@@ -289,7 +295,7 @@ export function Step3Review({
 
       {/* DOCUMENTS */}
       {selectedResult && !selectedResult.isCash && !downPaymentCoversPrice && (
-        <div className={cn("border rounded-xl p-4", accentClass)}>
+        <div className="border rounded-xl p-4">
           <p className="text-xs font-semibold uppercase text-muted-foreground mb-2 flex items-center gap-1">
             <FileText className="w-3.5 h-3.5" />
             {t("RequiredDocuments")}
@@ -322,41 +328,31 @@ export function Step3Review({
         </div>
       )}
 
-      {/* RECIPIENT INPUT */}
-      <div className="border-t pt-4">
-        <label className="text-sm font-medium mb-1.5 block">
-          {t("QuoteTo" as any)}
-        </label>
-        <input
-          type="text"
-          placeholder={`${selectedCustomer.firstName} ${selectedCustomer.lastName}`}
-          value={recipientName}
-          onChange={(e) => setRecipientName(e.target.value)}
-          className="flex h-9 w-full sm:max-w-md rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        />
-      </div>
+      {recipientName && (
+        <p>
+          <span className="text-muted-foreground">{t("QuoteTo")}: </span>
+          <bdi className="font-bold">{recipientName}</bdi>
+        </p>
+      )}
 
-      {/* ACTIONS */}
-      <div className="flex flex-col-reverse sm:flex-row justify-between gap-3 pt-4 border-t">
-        <Button variant="outline" onClick={onBack} disabled={isSubmitting} className="w-full sm:w-auto">
-          <ArrowLeft className="w-4 h-4 me-2 rtl:-scale-x-100" />
-          {t("Back")}
-        </Button>
+      {unfinished?.blocker && unfinished.blocker.kind !== "pending" && (
+        <div role="alert" data-testid="review-not-ready" className={cn(panel, "p-4 @min-[640px]:p-5")}>
+          <p className="font-extrabold text-(--show-amber-text)">{t("WizNotReady")}</p>
+          <p>{blockerWords(unfinished.blocker, t)}</p>
+          <button type="button" onClick={() => onStep(unfinished.step)} className={quietLink}>
+            {interpolate(t("WizGoToStep"), { step: t(STEP_NAMES[unfinished.step]) })}
+          </button>
+        </div>
+      )}
 
-        <Button
-          onClick={handleGenerate}
-          disabled={isSubmitting || !selectedResult || downPaymentCoversPrice}
-          className={cn(
-            "w-full sm:w-auto",
-            paymentType === "CASH"
-              ? "bg-teal-600 hover:bg-teal-700"
-              : "bg-indigo-600 hover:bg-indigo-700"
-          )}
-        >
-          <CheckCircle2 className="w-4 h-4 me-2" />
-          {isSubmitting ? t("GeneratingQuote") : t("GenerateQuote")}
-        </Button>
-      </div>
+      <StepFooter
+        onBack={() => !isSubmitting && onBack()}
+        back={t("Back")}
+        onNext={handleGenerate}
+        next={t(isSubmitting ? "GeneratingQuote" : "GenerateQuote")}
+        disabled={isSubmitting || !!unfinished || !selectedResult || downPaymentCoversPrice}
+        note={unfinished?.blocker?.kind === "pending" ? t("WizChecking") : null}
+      />
     </div>
   );
 }

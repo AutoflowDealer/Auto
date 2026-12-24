@@ -5,12 +5,10 @@ import { FinanceCompanyCard } from "./FinanceCompanyCard";
 import { ManualFinanceCard } from "./ManualFinanceCard";
 import { useFinanceComparison } from "../hooks/useFinanceComparison";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { OTHER_COMPANY_ID } from "../types";
 
 interface FinancePanelProps {
   vehiclePrice: number;
-  desiredProfit: number;
   downPayment: number;
   termMonths: number;
   vehicleId: string;
@@ -33,7 +31,6 @@ interface FinancePanelProps {
 
 export function FinancePanel({
   vehiclePrice,
-  desiredProfit,
   downPayment,
   termMonths,
   vehicleId,
@@ -52,16 +49,9 @@ export function FinancePanel({
   onChangeManualIncludesCommissionInDebt,
 }: FinancePanelProps) {
   const { t } = useLanguage();
-  const money = useMoneyDisplay();
 
-  const {
-    comparisons,
-    effectivePrice,
-    loading,
-    hasVehicle,
-  } = useFinanceComparison({
+  const { comparisons, loading, hasVehicle } = useFinanceComparison({
     vehiclePrice,
-    desiredProfit,
     downPayment,
     termMonths,
     vehicleId,
@@ -78,20 +68,6 @@ export function FinancePanel({
 
   return (
     <div className="space-y-3">
-      {/* Effective Price Summary */}
-      {desiredProfit > 0 && (
-        <div className="flex items-center justify-between rounded-lg bg-indigo-500/10 border border-indigo-500/30 px-4 py-2.5 text-sm">
-          <span className="text-indigo-300">
-            {t("Base" as any)} {money.format(vehiclePrice)} + {t("DealerProfit" as any)}{" "}
-            {money.format(desiredProfit)}
-          </span>
-
-          <span className="font-bold text-indigo-200">
-            = {money.format(effectivePrice)} {t("Effective" as any)}
-          </span>
-        </div>
-      )}
-
       {/* Selected Company Indicator */}
       {selectedCompanyId && (
         <Badge
@@ -103,7 +79,7 @@ export function FinancePanel({
       )}
 
       {/* Finance Company Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 items-start gap-3 @min-[640px]:grid-cols-2">
         {loading ? (
           <div className="col-span-full text-sm text-muted-foreground text-center py-4">
             {t("LoadingFinance" as any)}
@@ -129,7 +105,7 @@ export function FinancePanel({
 
         {/* Manual "Others" card — always available regardless of company/status matching */}
         <ManualFinanceCard
-          vehiclePrice={effectivePrice}
+          vehiclePrice={vehiclePrice}
           downPayment={downPayment}
           termMonths={termMonths}
           selected={selectedCompanyId === OTHER_COMPANY_ID}

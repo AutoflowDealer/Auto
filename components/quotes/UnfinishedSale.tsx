@@ -4,6 +4,8 @@ import { useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { counted, type Wording } from "@/components/dashboard/showroom/wording";
 import { outlineButton, panel } from "@/components/page-kit/styles";
+import { draftWords } from "@/components/sales/wizard/draftWords";
+import type { WizardData } from "@/components/sales/wizard/types";
 import { quietLink } from "@/components/tasks/TaskBoard";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
@@ -33,22 +35,31 @@ function Line({ title, children, actions }: { title: ReactNode; children: ReactN
 }
 
 /** The sale this person started and left. */
-export function UnfinishedSale({ draft, wording, now, onResume, onAsk }: Readonly<{
+export function UnfinishedSale({ draft, wording, price, now, onResume, onAsk }: Readonly<{
   draft: Draft;
   wording: Wording;
+  price: (amount: number) => string;
   now: number;
   onResume: (draft: Draft) => void;
   onAsk: (question: SaleQuestion) => void;
 }>) {
   const { t } = wording;
-  const step = draft.currentStep >= 3 ? 3 : draft.currentStep === 2 ? 2 : 1;
+  const holds = draftWords(
+    {
+      paymentType: draft.paymentType,
+      wizardData: draft.wizardData as WizardData,
+      selectedCustomerId: draft.selectedCustomerId ?? null,
+    },
+    t,
+    price,
+  );
   return (
     <section aria-labelledby="quotes-unfinished" className={cn(panel, "px-[18px] py-5 @min-[640px]:px-8")}>
       <h2 id="quotes-unfinished" className="mb-1 font-bold text-(--show-accent-text)">
         {t("QuoUnfinished")}
       </h2>
       <Line
-        title={`${t(draft.paymentType === "CASH" ? "QuoUnfinishedCash" : "QuoUnfinishedFinanced")}. ${t(`QuoAtStep${step}`)}`}
+        title={holds.join(" · ")}
         actions={
           <>
             <button type="button" onClick={() => onResume(draft)} className={outlineButton}>

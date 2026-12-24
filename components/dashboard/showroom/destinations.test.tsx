@@ -56,8 +56,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => router,
 }));
 vi.mock("@/components/sales/SalesWizard", () => ({
-  SalesWizard: ({ paymentType, saveOnOpen, onClose }: { paymentType: string; saveOnOpen: boolean; onClose: () => void }) => (
-    <div role="region" aria-label="wizard" data-type={paymentType} data-save-on-open={String(saveOnOpen)}>
+  SalesWizard: ({ paymentType, onClose }: { paymentType: string | null; onClose: () => void }) => (
+    <div role="region" aria-label="wizard" data-type={String(paymentType)}>
       <button onClick={onClose}>close wizard</button>
     </div>
   ),
@@ -88,14 +88,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+test("the dashboard's New sale names no way to pay: the wizard asks", () => {
+  expect(showroomLinks.newSale("org-a")).toBe("/org-a/sales?new=sale");
+});
+
 test.each([
+  ["sale", "null"],
   ["cash", "CASH"],
   ["installment", "INSTALLMENT"],
-] as const)("New sale opens the %s wizard once and writes nothing", async (kind, type) => {
+] as const)("?new=%s opens the wizard once and writes nothing", async (kind, type) => {
   state.permissions = ["view:sales", "create:sales"];
-  open(SalesHomePage, showroomLinks.newSale("org-a", kind));
+  open(SalesHomePage, `/org-a/sales?new=${kind}`);
   expect(wizard()?.getAttribute("data-type")).toBe(type);
-  expect(wizard()?.getAttribute("data-save-on-open")).toBe("false");
   await act(async () => {});
   // The address is cleaned while the wizard stays open, so going back finds the plain page.
   expect(state.replaced).toEqual(["/org-a/sales"]);
@@ -108,29 +112,26 @@ test.each([
 
 test("a New sale address opens nothing for someone who may not record a sale", async () => {
   state.permissions = ["view:sales"];
-  open(SalesHomePage, showroomLinks.newSale("org-a", "cash"));
+  open(SalesHomePage, "/org-a/sales?new=cash");
   expect(wizard()).toBeNull();
   await act(async () => {});
   expect(wizard()).toBeNull();
   expect(state.replaced).toEqual(["/org-a/sales"]);
 });
 
-test("New sale waits for the dealership's settings and draft before it opens", () => {
+test("New sale waits for the dealership's settings before it opens", () => {
   state.permissions = ["view:sales", "create:sales"];
-  state.answers["wizardDrafts:getMyDraft"] = undefined;
-  const page = open(SalesHomePage, showroomLinks.newSale("org-a", "cash"));
+  state.answers["orgSettings:get"] = undefined;
+  const page = open(SalesHomePage, "/org-a/sales?new=cash");
   expect(wizard()).toBeNull();
-  state.answers["wizardDrafts:getMyDraft"] = null;
+  state.answers["orgSettings:get"] = null;
   page.redraw();
   expect(wizard()).toBeTruthy();
 });
 
 test.each([
   ["an unknown type", "/org-a/sales?new=lease", {}],
-  ["a switched-off type", showroomLinks.newSale("org-a", "cash"), { "orgSettings:get": { enabledPaymentTypes: ["INSTALLMENT"] } }],
-  ["an unfinished sale of the other type", showroomLinks.newSale("org-a", "cash"), {
-    "wizardDrafts:getMyDraft": { paymentType: "INSTALLMENT", currentStep: 2, wizardData: {}, savedAt: 1 },
-  }],
+  ["no way to pay switched on", "/org-a/sales?new=sale", { "orgSettings:get": { enabledPaymentTypes: [] } }],
 ])("New sale with %s opens nothing", async (_case, href, answers) => {
   state.permissions = ["view:sales", "create:sales"];
   state.answers = answers;
@@ -138,6 +139,21 @@ test.each([
   await act(async () => {});
   expect(wizard()).toBeNull();
   expect(state.replaced).toEqual(["/org-a/sales"]);
+  expect(state.mutations).toEqual([]);
+});
+
+// SCRUM-1255: these opened nothing before. The wizard itself now asks what the page could not decide.
+test.each([
+  ["a switched-off type asks how they pay", { "orgSettings:get": { enabledPaymentTypes: ["INSTALLMENT"] } }, "null"],
+  ["an unfinished sale of the other type asks inside", {
+    "wizardDrafts:getMyDraft": { paymentType: "INSTALLMENT", currentStep: 2, wizardData: {}, savedAt: 1 },
+  }, "CASH"],
+])("a cash link with %s", async (_case, answers, type) => {
+  state.permissions = ["view:sales", "create:sales"];
+  state.answers = answers;
+  open(SalesHomePage, "/org-a/sales?new=cash");
+  await act(async () => {});
+  expect(wizard()?.getAttribute("data-type")).toBe(type);
   expect(state.mutations).toEqual([]);
 });
 

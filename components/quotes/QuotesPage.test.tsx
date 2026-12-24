@@ -234,7 +234,7 @@ describe("the board", () => {
     expect(askedFor("quoteBoard:open")).toBeUndefined();
     expect(askedFor("approvals:listMyPendingApprovals")).toBeUndefined();
     expect(screen.getByText(/for people who may see customers/)).toBeTruthy();
-    press("New cash sale");
+    press("New sale");
     expect(screen.getByText("the wizard")).toBeTruthy();
   });
 
@@ -414,37 +414,37 @@ describe("the next step", () => {
 });
 
 describe("a new sale", () => {
-  test("only the ways to pay that are switched on are offered", () => {
+  test("one button starts it, and none when no way to pay is switched on", () => {
     state.answers["orgSettings:get"] = { enabledPaymentTypes: ["CASH"] };
-    render(<SalesHomePage />);
-    expect(document.getElementById("btn-new-cash-sale")).toBeTruthy();
-    expect(document.getElementById("btn-new-installment-sale")).toBeNull();
+    const view = render(<SalesHomePage />);
+    expect(document.querySelectorAll("#btn-new-sale")).toHaveLength(1);
+    state.answers["orgSettings:get"] = { enabledPaymentTypes: [] };
+    view.rerender(<SalesHomePage />);
+    expect(document.getElementById("btn-new-sale")).toBeNull();
   });
 
   test("a customer in the address goes into the wizard, and the page says for whom", () => {
     state.search = "customerId=c1&leadId=l1";
     render(<SalesHomePage />);
-    expect(screen.getByRole("heading", { name: /A quote for .?Sample Buyer.?\. Cash or financed\?/ })).toBeTruthy();
-    press("New financed sale");
-    expect(state.wizard).toMatchObject({
-      paymentType: "INSTALLMENT", saveOnOpen: true, initialDraft: { leadId: "l1" }, initialCustomerId: "c1",
-    });
+    expect(screen.getByRole("heading", { name: /A quote for .?Sample Buyer.?$/ })).toBeTruthy();
+    press("New sale");
+    expect(state.wizard).toMatchObject({ paymentType: null, initialDraft: { leadId: "l1" }, initialCustomerId: "c1" });
   });
 
   test("a car to copy blocks the start until its details are here", () => {
     state.search = "sourceLikeVehicleId=v9";
     const view = render(<SalesHomePage />);
-    expect((document.getElementById("btn-new-cash-sale") as HTMLButtonElement).disabled).toBe(true);
+    expect((document.getElementById("btn-new-sale") as HTMLButtonElement).disabled).toBe(true);
     state.answers["vehicles:get"] = { _id: "v9", make: "Kia", model: "Rio", year: 2020, color: "White" };
     view.rerender(<SalesHomePage />);
-    press("New cash sale");
+    press("New sale");
     expect(state.wizard).toMatchObject({ initialDraft: { sourceLikeVehicle: { make: "Kia", model: "Rio", year: 2020 } } });
   });
 
   test("a plain start carries nothing over", () => {
     render(<SalesHomePage />);
-    press("New cash sale");
-    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: undefined, initialCustomerId: undefined });
+    press("New sale");
+    expect(state.wizard).toMatchObject({ paymentType: null, initialDraft: undefined, initialCustomerId: undefined });
   });
 
   test("an approved request starts with no customer, never the one in the address", () => {
@@ -465,13 +465,16 @@ describe("a new sale", () => {
       paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, savedAt: NOW - DAY,
     };
     render(<SalesHomePage />);
+    // What it holds, not the step it was left on. Finance with no company was never chosen (D5).
+    expect(screen.getByText("One car · Payment not chosen · No customer yet")).toBeTruthy();
     press("Delete the draft");
     expect(state.sent).toEqual([]);
     await act(async () => press("Delete it", dialog()));
     expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1" } }]);
     press("Carry on");
     expect(state.wizard).toMatchObject({
-      paymentType: "INSTALLMENT", resumeDraft: { currentStep: 2, wizardData: { vehicleId: "v1" }, selectedCustomerId: null },
+      paymentType: null,
+      resumeDraft: { paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, selectedCustomerId: null },
     });
   });
 

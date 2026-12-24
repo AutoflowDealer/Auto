@@ -1,346 +1,387 @@
 "use client";
 
-import { useState, useEffect, useEffectEvent, useRef } from "react";
-import { Doc, Id } from "@/convex/_generated/dataModel";
-import { cn } from "@/lib/utils";
-import { useOrg } from "@/components/providers/OrgProvider";
+import { useEffect, useEffectEvent, useMemo, useReducer, useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
+import { panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useQuery, useMutation } from "convex/react";
-import { api } from "@/convex/_generated/api";
-
-import { StepIndicator } from "@/components/sales/wizard/components/StepIndicator";
-import Step1QuoteSetup from "@/components/sales/wizard/steps/Step1QuoteSetup";
-import Step2Customer from "@/components/sales/wizard/steps/Step2Customer";
+import { useOrg } from "@/components/providers/OrgProvider";
+import { CustomerRecordRead } from "@/components/sales/wizard/components/CustomerRecordRead";
+import { StepFooter, WizardFrame } from "@/components/sales/wizard/components/WizardFrame";
+import { draftWords } from "@/components/sales/wizard/draftWords";
+import { useSaleFacts } from "@/components/sales/wizard/hooks/useSaleFacts";
+import {
+  effectivePayment,
+  hasContent,
+  isSeveralCars,
+  openStored,
+  readiness,
+  storedSale,
+  type LiveFacts,
+  type SaleState,
+  type WizardStep,
+} from "@/components/sales/wizard/readiness";
+import { DEFAULT_TERM_MONTHS, fromStored, saleDraftReducer, type SaleDraftAction } from "@/components/sales/wizard/saleDraft";
+import { CarStep } from "@/components/sales/wizard/steps/CarStep";
+import { CustomerStep } from "@/components/sales/wizard/steps/CustomerStep";
+import { FinanceStep, PaymentChoice } from "@/components/sales/wizard/steps/PaymentStep";
 import { Step3Review } from "@/components/sales/wizard/steps/Step3Review";
 import { Step4QuoteSuccess } from "@/components/sales/wizard/steps/Step4QuoteSuccess";
-import { quoteWizardStepCounter } from "@/components/sales/wizard/stepCounter";
-
-import { X, Banknote, CreditCard, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import type { PaymentType, WizardData, WizardLaunchSeed } from "@/components/sales/wizard/types";
+import { BoardSkeleton } from "@/components/tasks/TaskBoard";
 import { toast } from "@/components/ui/sonner";
-
-import type { WizardData, PaymentType, WizardLaunchSeed } from "@/components/sales/wizard/types";
-import { buildWizardDraftData } from "@/components/sales/wizard/quotePayload";
-import { fromStored, toStored } from "@/components/sales/wizard/saleDraft";
-import { CustomerRecordRead } from "@/components/sales/wizard/components/CustomerRecordRead";
-import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
+import { api } from "@/convex/_generated/api";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
+import { cn } from "@/lib/utils";
 
 export interface WizardDraft {
-  paymentType: PaymentType;
+  /** As stored. Before the person chooses it is not a choice yet: see `openStored`. */
+  paymentType: string;
   currentStep: number;
   wizardData: WizardData;
   selectedCustomerId: string | null;
   savedAt: number;
 }
 
-/**
- * A review needs its customer, so a sale saved without one resumes no later than step 2.
- * No `Math.min`: the contract-skew check cannot prove the type of a step that passes through it.
- */
-function resumeStep(draft: WizardDraft) {
-  return draft.selectedCustomerId || draft.currentStep < 2 ? draft.currentStep : 2;
+type Seed = Partial<WizardData> & WizardLaunchSeed;
+
+const AUTOSAVE_DELAY_MS = 1500;
+
+/** A sale that was not saved before: empty, from a link, or from an approved request. */
+function newSale(payment: PaymentType | null, seed: Seed | undefined, customerId: string | undefined): SaleState {
+  const draft = fromStored({
+    vehicleId: seed?.vehicleId ?? "",
+    vehiclePrice: seed?.vehiclePrice ?? 0,
+    desiredProfit: seed?.desiredProfit ?? 0,
+    downPayment: seed?.downPayment ?? 0,
+    termMonths: seed?.termMonths ?? DEFAULT_TERM_MONTHS,
+    selectedCompanyId: seed?.selectedCompanyId,
+    manualProfitRate: seed?.manualProfitRate,
+    manualInsuranceRate: seed?.manualInsuranceRate,
+    manualExecutionCommission: seed?.manualExecutionCommission,
+    manualExecutionFees: seed?.manualExecutionFees,
+    manualIncludesCommissionInDebt: seed?.manualIncludesCommissionInDebt,
+    leadId: seed?.leadId,
+  });
+  return {
+    draft: payment === "CASH" ? saleDraftReducer(draft, { type: "clearFinance" }) : draft,
+    payment,
+    customerId: customerId ?? null,
+  };
 }
 
-export function SalesWizard({
-  paymentType,
-  onClose,
-  initialDraft,
-  resumeDraft,
-  initialCustomerId,
-  saveOnOpen = true,
-}: {
-  paymentType: PaymentType;
+/**
+ * The new sale, in four steps. A person has one saved sale, so whatever opened
+ * the wizard, an unfinished one is asked about before anything can replace it.
+ */
+export function SalesWizard({ paymentType, onClose, initialDraft, resumeDraft, initialCustomerId }: Readonly<{
+  /** Chosen before opening (a link that names it), or null. */
+  paymentType: PaymentType | null;
   onClose: () => void;
-  /** Pre-filled from an approval snapshot — starts at step 1 */
-  initialDraft?: Partial<WizardData> & WizardLaunchSeed;
-  /** Direct resume from the sales page draft card — restores step + customer */
+  /** First values from a link or an approved request. */
+  initialDraft?: Seed;
+  /** The unfinished sale, when the person already chose to carry on with it. */
   resumeDraft?: WizardDraft;
-  /** Pre-selected customer when launching from a lead's context */
+  /** The customer a link names. */
   initialCustomerId?: string;
-  /**
-   * False when a link opened the wizard: following an address must write
-   * nothing, so the first draft waits until the person completes a step.
-   */
-  saveOnOpen?: boolean;
-}) {
+}>) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
+  const money = useMoneyDisplay();
+  const clearDraft = useMutation(api.wizardDrafts.clearDraft);
+  const [opening, setOpening] = useState<SaleState | null>(() => (resumeDraft ? openStored(resumeDraft) : null));
+  const saved = useQuery(api.wizardDrafts.getMyDraft, activeOrgId && !opening ? { orgId: activeOrgId } : "skip");
+  const [carriedOn, setCarriedOn] = useState(!!resumeDraft);
 
-  const saveDraftMutation = useMutation(api.wizardDrafts.saveDraft);
-  const clearDraftMutation = useMutation(api.wizardDrafts.clearDraft);
+  if (opening)
+    return (
+      <SaleInProgress opening={opening} seed={carriedOn ? undefined : initialDraft?.sourceLikeVehicle} onClose={onClose} />
+    );
 
-  // Only query the DB draft when neither an approval snapshot nor a direct resume is supplied
-  const skipDbDraftQuery = !!(initialDraft || resumeDraft);
-  const dbDraft = useQuery(
-    api.wizardDrafts.getMyDraft,
-    activeOrgId && !skipDbDraftQuery ? { orgId: activeOrgId as Id<"organizations"> } : "skip"
+  const startNew = () => setOpening(newSale(paymentType, initialDraft, initialCustomerId));
+  const unfinished = saved && {
+    paymentType: saved.paymentType,
+    wizardData: saved.wizardData as WizardData,
+    selectedCustomerId: saved.selectedCustomerId ?? null,
+  };
+  if (unfinished && hasContent(unfinished))
+    return (
+      <WizardFrame title={t("WizTitleUnfinished")} onClose={onClose}>
+        <div data-testid="unfinished-sale" className={cn(panel, "p-5")}>
+          <p className="text-lg font-extrabold">{draftWords(unfinished, t, (amount) => money.format(amount)).join(" · ")}</p>
+          <p className="mt-1 text-muted-foreground">{t("WizStartAgainNote")}</p>
+        </div>
+        <StepFooter
+          onBack={() => {
+            // Mutations run in order, so the new sale is saved after this. If this fails, that save replaces it.
+            if (activeOrgId) clearDraft({ orgId: activeOrgId }).catch((error: unknown) => console.error(error));
+            startNew();
+          }}
+          back={t("WizStartAgain")}
+          onNext={() => {
+            setCarriedOn(true);
+            setOpening(openStored(unfinished));
+          }}
+          next={t("WizCarryOn")}
+        />
+      </WizardFrame>
+    );
+
+  // Nothing to ask about: open during this render, so an empty page never flashes.
+  if (saved !== undefined) startNew();
+  return (
+    <WizardFrame title={t("ShowNewSale")} onClose={onClose}>
+      <BoardSkeleton label={t("Loading")} />
+    </WizardFrame>
   );
+}
 
-  const [currentStep, setCurrentStep] = useState<number>(() => (resumeDraft ? resumeStep(resumeDraft) : 1));
-  const [wizardData, setWizardData] = useState<WizardData>(() => {
-    if (resumeDraft) return toStored(fromStored(resumeDraft.wizardData));
-    return {
-      vehicleId: initialDraft?.vehicleId ?? "",
-      vehiclePrice: initialDraft?.vehiclePrice ?? 0,
-      desiredProfit: initialDraft?.desiredProfit ?? 0,
-      downPayment: initialDraft?.downPayment ?? 0,
-      termMonths: initialDraft?.termMonths ?? 84,
-      selectedCompanyId: initialDraft?.selectedCompanyId,
-      manualProfitRate: initialDraft?.manualProfitRate,
-      manualInsuranceRate: initialDraft?.manualInsuranceRate,
-      manualExecutionCommission: initialDraft?.manualExecutionCommission,
-      manualExecutionFees: initialDraft?.manualExecutionFees,
-      manualIncludesCommissionInDebt: initialDraft?.manualIncludesCommissionInDebt,
-      leadId: initialDraft?.leadId,
-    };
-  });
-  const openedWith = useRef(wizardData);
-  // SCRUM-746: the "source another like this" seed is a one-shot UI hint, kept out
-  // of wizardData (the saved-draft validator is strict) and consumed on Next so
-  // Back to step 1 does not reopen the form.
-  const [pendingSourceLike, setPendingSourceLike] = useState(
-    resumeDraft ? undefined : initialDraft?.sourceLikeVehicle
-  );
-  // SCRUM-1255: the wizard holds the customer by id and reads the record.
-  const [customerId, setCustomerId] = useState<string | undefined>(
-    resumeDraft ? resumeDraft.selectedCustomerId ?? undefined : initialCustomerId
-  );
-  const [customerRecord, setCustomerRecord] = useState<Doc<"customers"> | null>(null);
-  // A record that could not be read selects nobody. Its id stays, so the saved
-  // draft keeps it: the cause is not known here and may pass.
-  const [unreadableId, setUnreadableId] = useState<string>();
-  const customerUnavailable = !!customerId && customerId === unreadableId;
-  const selectedCustomer =
-    !customerUnavailable && customerRecord && customerRecord._id === customerId ? customerRecord : null;
-  const isCustomerPending = !!customerId && !selectedCustomer && !customerUnavailable;
+type FinishedQuote = {
+  quoteId: Id<"quotes">;
+  selectedVehicle?: Doc<"vehicles">;
+  selectedVehicles?: Array<{ vehicle: Doc<"vehicles">; unitPrice: number }>;
+  selectedCompany?: Doc<"financeCompanies">;
+  selectedResult: any;
+};
+/** The ready page keeps what the quote was made with, whatever changes after. */
+type ReadyQuote = FinishedQuote & { paymentType: PaymentType; wizardData: WizardData; customer: Doc<"customers"> };
 
-  function handleSelectCustomer(customer: Doc<"customers"> | null) {
-    setCustomerRecord(customer);
-    setCustomerId(customer?._id);
-    setUnreadableId(undefined);
+/** The customer is held by id and the record is read. An id that cannot be read selects nobody. */
+function useSaleCustomer(openedWith: string | null) {
+  const [customerId, setCustomerId] = useState(openedWith);
+  const [record, setRecord] = useState<Doc<"customers"> | null>(null);
+  // The id stays on the sale, so the saved draft keeps it: the cause is not known here and may pass.
+  const [unreadableId, setUnreadableId] = useState<string | null>(null);
+  const unavailable = !!customerId && customerId === unreadableId;
+  const customer = !unavailable && record && record._id === customerId ? record : null;
+  let state: LiveFacts["customer"] = "none";
+  if (customer) state = "ready";
+  else if (unavailable) state = "unavailable";
+  else if (customerId) state = "pending";
+  return {
+    customerId,
+    customer,
+    state,
+    setRecord,
+    select: (chosen: Doc<"customers"> | null) => {
+      setRecord(chosen);
+      setCustomerId(chosen?._id ?? null);
+      setUnreadableId(null);
+    },
+    markUnreadable: () => setUnreadableId(customerId),
+  };
+}
+
+function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
+  opening: SaleState;
+  seed: WizardLaunchSeed["sourceLikeVehicle"];
+  onClose: () => void;
+}>) {
+  const { activeOrgId } = useOrg();
+  const orgId = activeOrgId as Id<"organizations"> | null;
+  const { t } = useLanguage();
+  const saveDraft = useMutation(api.wizardDrafts.saveDraft);
+  const clearDraft = useMutation(api.wizardDrafts.clearDraft);
+
+  const [draft, dispatch] = useReducer(saleDraftReducer, opening.draft);
+  const [payment, setPayment] = useState(opening.payment);
+  const { customerId, customer, state: customerState, setRecord, select, markUnreadable } = useSaleCustomer(opening.customerId);
+  const [seed, setSeed] = useState(openedSeed);
+  // Following a link writes nothing: the first save waits for something the person did.
+  const [touched, setTouched] = useState(false);
+  const [step, setStep] = useState<WizardStep | null>(null);
+  /** Back from the finance page returns to the question, with the answer kept. */
+  const [asking, setAsking] = useState(false);
+  const [ready, setReady] = useState<ReadyQuote | null>(null);
+
+  const sale = useMemo(() => ({ draft, payment, customerId }), [draft, payment, customerId]);
+  const facts = useSaleFacts(orgId, sale, customerState);
+  const { types } = facts;
+  const progress = readiness(sale, facts);
+  const stored = useMemo(() => storedSale(sale, types), [sale, types]);
+  const pays = effectivePayment(payment, types);
+  const financed = pays === "INSTALLMENT" && !isSeveralCars(draft);
+
+  // The first page is the first unfinished step, once its facts are here (D4).
+  if (step === null && progress.settled) {
+    setStep(progress.resumeStep);
+    if (financed) dispatch({ type: "startFinance" });
   }
 
-  function handleCustomerUnavailable() {
-    // A finished quote keeps the record it was made with.
-    if (currentStep === 4) return;
-    setUnreadableId(customerId);
-    setCurrentStep((step) => Math.min(step, 2));
+  function save() {
+    if (!orgId) return Promise.resolve(null);
+    return saveDraft({
+      orgId,
+      paymentType: stored.paymentType,
+      currentStep: stored.currentStep,
+      wizardData: stored.wizardData,
+      selectedCustomerId: customerId ?? undefined,
+    });
   }
-  const [finalQuoteData, setFinalQuoteData] = useState<{
-    quoteId: Id<"quotes">;
-    selectedVehicle?: Doc<"vehicles">;
-    selectedVehicles?: Array<{ vehicle: Doc<"vehicles">; unitPrice: number }>;
-    selectedCompany?: Doc<"financeCompanies">;
-    selectedResult: any;
-  } | null>(null);
-
-  // Resume prompt — only shown when coming in cold (no initialDraft / resumeDraft)
-  const [storedDraft, setStoredDraft] = useState<WizardDraft | null>(null);
-  const [showResumePrompt, setShowResumePrompt] = useState(false);
-  const hasCheckedDraft = useRef(false);
-  const reportAutosaveFailure = useEffectEvent(() => toast.error(t("FailedToSave")));
-
+  const autosave = useEffectEvent(save);
+  const reportSaveFailure = useEffectEvent(() => toast.error(t("FailedToSave")));
   useEffect(() => {
-    if (hasCheckedDraft.current) return;
-    if (dbDraft === undefined) return; // Still loading
-    hasCheckedDraft.current = true;
-
-    if (dbDraft && dbDraft.paymentType === paymentType && dbDraft.currentStep > 1) {
-      setStoredDraft({
-        paymentType: dbDraft.paymentType as PaymentType,
-        currentStep: dbDraft.currentStep,
-        wizardData: dbDraft.wizardData as WizardData,
-        selectedCustomerId: dbDraft.selectedCustomerId ?? null,
-        savedAt: dbDraft.savedAt,
-      });
-      setShowResumePrompt(true);
-    }
-  }, [dbDraft, paymentType]);
-
-  // Debounced auto-save to DB on every meaningful state change
-  useEffect(() => {
-    if (!activeOrgId || showResumePrompt) return;
-    if (currentStep === 4) return;
-    if (!saveOnOpen && currentStep === 1 && wizardData === openedWith.current) return;
-
+    if (!orgId || !touched || ready) return;
     let active = true;
     const timer = setTimeout(() => {
-      void saveDraftMutation({
-        orgId: activeOrgId as Id<"organizations">,
-        paymentType,
-        currentStep,
-        wizardData: buildWizardDraftData(wizardData),
-        selectedCustomerId: customerId,
-      }).catch(() => {
-        if (active) reportAutosaveFailure();
+      autosave().catch(() => {
+        if (active) reportSaveFailure();
       });
-    }, 1500);
+    }, AUTOSAVE_DELAY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [orgId, touched, ready, stored, customerId]);
 
-    return () => { active = false; clearTimeout(timer); };
-    // saveDraftMutation is stable; omitting it avoids a spurious extra save
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOrgId, paymentType, currentStep, wizardData, customerId, showResumePrompt]);
-
-  function handleResumeDraft() {
-    if (!storedDraft) return;
-    setWizardData(toStored(fromStored(storedDraft.wizardData)));
-    setCustomerId(storedDraft.selectedCustomerId ?? undefined);
-    setCurrentStep(resumeStep(storedDraft));
-    setShowResumePrompt(false);
+  function edit(action: SaleDraftAction) {
+    setTouched(true);
+    dispatch(action);
   }
-
-  function handleDiscardDraft() {
-    if (activeOrgId) clearDraftMutation({ orgId: activeOrgId as Id<"organizations"> });
-    setShowResumePrompt(false);
+  function go(to: WizardStep) {
+    setTouched(true);
+    setAsking(false);
+    // The dealership may allow only finance, so nobody was asked: finance starts here.
+    if (to === 2 && financed) dispatch({ type: "startFinance" });
+    setStep(to);
   }
-
-  function handleClose() {
-    // Closing does not wait for an in-flight autosave.
+  function choose(chosen: PaymentType) {
+    edit({ type: chosen === "CASH" ? "clearFinance" : "startFinance" });
+    setPayment(chosen);
+    setAsking(false);
+    if (chosen === "CASH") setStep(3);
+  }
+  function close() {
+    // Closing does not wait for the save, but the last edit is not left behind.
+    if (touched && !ready) save().catch(() => toast.error(t("FailedToSave")));
     onClose();
   }
-
-  function handleSuccess(data: typeof finalQuoteData) {
-    if (activeOrgId) clearDraftMutation({ orgId: activeOrgId as Id<"organizations"> });
-    setFinalQuoteData(data);
-    setCurrentStep(4);
+  function finish(quote: FinishedQuote) {
+    if (!pays || !customer) return;
+    if (orgId) clearDraft({ orgId }).catch((error: unknown) => console.error(error));
+    setReady({ ...quote, paymentType: pays, wizardData: stored.wizardData, customer });
   }
 
-  const accentGradient =
-    paymentType === "CASH"
-      ? "from-teal-950/40 to-background"
-      : "from-indigo-950/40 to-background";
+  if (ready)
+    return (
+      <WizardFrame title={t("WizTitleReady")} onClose={onClose} wide>
+        <Step4QuoteSuccess
+          paymentType={ready.paymentType}
+          wizardData={ready.wizardData}
+          selectedCustomer={ready.customer}
+          quoteId={ready.quoteId}
+          selectedVehicle={ready.selectedVehicle}
+          selectedVehicles={ready.selectedVehicles}
+          selectedCompany={ready.selectedCompany}
+          selectedResult={ready.selectedResult}
+          onClose={onClose}
+        />
+      </WizardFrame>
+    );
 
-  const Icon = paymentType === "CASH" ? Banknote : CreditCard;
-  const stepCounter = quoteWizardStepCounter(currentStep);
+  const customerRead = orgId && customerId && customerState !== "unavailable" && (
+    <MoneySurfaceErrorBoundary
+      key={customerId}
+      fallback={null}
+      onError={() => {
+        markUnreadable();
+        setStep((now) => (now === 4 ? 3 : now));
+      }}
+    >
+      <CustomerRecordRead orgId={orgId} customerId={customerId as Id<"customers">} onRead={setRecord} />
+    </MoneySurfaceErrorBoundary>
+  );
+
+  if (step === null)
+    return (
+      <WizardFrame title={t("ShowNewSale")} onClose={close}>
+        {customerRead}
+        <BoardSkeleton label={t("WizChecking")} />
+      </WizardFrame>
+    );
+
+  const oneType = types?.length === 1;
+  const financePage = financed && (!asking || oneType);
+  const titles = {
+    1: t("WizTitleCar"),
+    2: t(financePage ? "WizTitleFinance" : "WizTitlePayment"),
+    3: t("WizTitleCustomer"),
+    4: t("WizTitleReview"),
+  };
+  // Cash as the only way to pay leaves nothing to ask at step 2.
+  const cashOnly = oneType && pays === "CASH";
+  const unfinishedStep = progress.canGenerate ? null : ([1, 2, 3] as const).find((one) => progress.blockers[one]);
 
   return (
-    <div
-      className={cn(
-        "min-h-[calc(100vh-8rem)] rounded-2xl border bg-gradient-to-b p-6 md:p-8",
-        accentGradient
+    <WizardFrame title={titles[step]} step={step} onStep={go} onClose={close} wide={step === 4}>
+      {customerRead}
+      {step === 1 && (
+        <CarStep
+          draft={draft}
+          dispatch={edit}
+          onAskingPrice={dispatch}
+          payment={pays}
+          verdicts={facts.verdicts}
+          blocker={progress.blockers[1]}
+          seed={seed}
+          onSeedUsed={() => setSeed(undefined)}
+          onNext={() => go(cashOnly ? 3 : 2)}
+          onLater={close}
+        />
       )}
-    >
-      {/* HEADER */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl md:text-2xl font-bold flex items-center gap-2">
-            <Icon className="w-6 h-6 text-indigo-400" />
-            {t(paymentType === "CASH" ? "NewCashQuote" as any : "NewInstallmentQuote" as any)}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {stepCounter.kind === "COMPLETE"
-              ? t("QuoteWizardComplete" as any)
-              : `${t("StepLabel" as any)} ${stepCounter.step} ${t("StepOf" as any)} ${stepCounter.total}`}
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label={t("Close" as any)}
-            className="p-2 rounded-full hover:bg-muted transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
-
-      {/* RESUME PROMPT */}
-      {showResumePrompt && storedDraft && (
-        <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="font-medium text-amber-700 dark:text-amber-400 text-sm">
-              {t("DraftFound" as any) ?? "You have an unsaved draft from a previous session."}
-            </p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {t("DraftFoundDesc" as any) ?? `Saved at step ${storedDraft.currentStep} — ${new Date(storedDraft.savedAt).toLocaleTimeString()}`}
-            </p>
-          </div>
-          <div className="flex gap-2 shrink-0">
-            <Button variant="outline" size="sm" onClick={handleDiscardDraft}>
-              {t("StartFresh" as any) ?? "Start Fresh"}
-            </Button>
-            <Button size="sm" onClick={handleResumeDraft} className="bg-amber-600 hover:bg-amber-700 text-white">
-              <RotateCcw className="w-3.5 h-3.5 me-1.5" />
-              {t("ResumeDraft" as any) ?? "Resume Draft"}
-            </Button>
-          </div>
-        </div>
+      {step === 2 &&
+        (financePage ? (
+          <FinanceStep
+            draft={draft}
+            dispatch={edit}
+            verdicts={facts.verdicts}
+            blocker={progress.blockers[2]}
+            onNext={() => go(3)}
+            onBack={() => (oneType ? go(1) : setAsking(true))}
+          />
+        ) : (
+          <PaymentChoice
+            draft={draft}
+            payment={pays}
+            types={types}
+            blocker={progress.blockers[2]}
+            onChoose={choose}
+            onNext={() => go(3)}
+            onBack={() => go(1)}
+          />
+        ))}
+      {step === 3 && (
+        <CustomerStep
+          customer={customer}
+          pending={customerState === "pending"}
+          unavailable={customerState === "unavailable"}
+          recipientName={draft.recipientName ?? ""}
+          onSelect={(chosen) => {
+            setTouched(true);
+            select(chosen);
+          }}
+          onRecipient={(recipientName) => edit({ type: "setRecipient", recipientName })}
+          onNext={() => go(4)}
+          onBack={() => go(cashOnly ? 1 : 2)}
+        />
       )}
-
-      {/* STEP INDICATOR */}
-      <StepIndicator currentStep={currentStep} paymentType={paymentType} />
-
-      {/* STEPS */}
-      <div className="mt-6">
-        {currentStep === 1 && (
-          <Step1QuoteSetup
-            paymentType={paymentType}
-            initialData={wizardData}
-            initialSourceData={pendingSourceLike}
-            onNext={(data) => {
-              setPendingSourceLike(undefined);
-              setWizardData(data);
-              setCurrentStep(2);
-            }}
-          />
-        )}
-
-        {activeOrgId && customerId && !customerUnavailable && (
-          <MoneySurfaceErrorBoundary key={customerId} fallback={null} onError={handleCustomerUnavailable}>
-            <CustomerRecordRead
-              orgId={activeOrgId as Id<"organizations">}
-              customerId={customerId as Id<"customers">}
-              onRead={setCustomerRecord}
-            />
-          </MoneySurfaceErrorBoundary>
-        )}
-
-        {(currentStep === 2 || currentStep === 3) && isCustomerPending && (
-          <p className="text-sm text-muted-foreground" aria-busy="true">{t("Loading")}</p>
-        )}
-
-        {currentStep === 2 && !isCustomerPending && (
-          <>
-            {customerUnavailable && (
-              <p role="alert" className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-300">
-                {t("WizardCustomerUnavailable")}
-              </p>
-            )}
-            <Step2Customer
-              paymentType={paymentType}
-              selectedCustomer={selectedCustomer}
-              onSelectCustomer={handleSelectCustomer}
-              onNext={() => setCurrentStep(3)}
-              onBack={() => setCurrentStep(1)}
-            />
-          </>
-        )}
-
-        {currentStep === 3 && selectedCustomer && (
-          <Step3Review
-            paymentType={paymentType}
-            wizardData={wizardData}
-            selectedCustomer={selectedCustomer}
-            onBack={() => setCurrentStep(2)}
-            onSuccess={(data) => handleSuccess(data)}
-          />
-        )}
-
-        {currentStep === 4 && selectedCustomer && finalQuoteData && (
-          <Step4QuoteSuccess
-            paymentType={paymentType}
-            wizardData={wizardData}
-            selectedCustomer={selectedCustomer}
-            quoteId={finalQuoteData.quoteId}
-            selectedVehicle={finalQuoteData.selectedVehicle}
-            selectedVehicles={finalQuoteData.selectedVehicles}
-            selectedCompany={finalQuoteData.selectedCompany}
-            selectedResult={finalQuoteData.selectedResult}
-            onClose={onClose}
-          />
-        )}
-      </div>
-    </div>
+      {step === 4 && customerState === "pending" && (
+        <p aria-busy="true" className="text-muted-foreground">
+          {t("Loading")}
+        </p>
+      )}
+      {step === 4 && customer && pays && (
+        <Step3Review
+          paymentType={pays}
+          wizardData={stored.wizardData}
+          selectedCustomer={customer}
+          unfinished={unfinishedStep ? { step: unfinishedStep, blocker: progress.blockers[unfinishedStep] } : null}
+          onStep={go}
+          onBack={() => go(3)}
+          onSuccess={finish}
+        />
+      )}
+    </WizardFrame>
   );
 }

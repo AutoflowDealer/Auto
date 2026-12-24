@@ -236,14 +236,10 @@ const financeApplicationTerms = defineBilingualMessages({
   OtherFinanceDesc: ["Enter the profit and insurance rates manually", "أدخل نسبة المرابحة ونسبة التأمين يدوياً"],
   ExecutionCommission: ["Execution Commission (added to financing)", "عمولات تنفيذ (مضافة على التمويل)"],
   ExecutionFees: ["Execution Fees", "مصاريف التنفيذ"],
-  InstallmentQuote: ["Installment Quote", "عرض تقسيط"],
-  FullPaymentNoFinance: ["Full payment, no financing", "دفع كامل، بدون تمويل"],
-  FinanceWithInstallments: ["Financing with monthly installments", "تمويل بأقساط شهرية"],
   Next: ["Next", "التالي"],
 });
 
 const financeApplicationNavigation = defineBilingualMessages({
-  CashSale: ["Cash Sale", "بيع نقدي"],
   Installment: ["Installment", "تقسيط"],
   ExceedingBy: ["Exceeding by", "التجاوز بمقدار"],
   Approvals: ["Approvals", "الموافقات"],

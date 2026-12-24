@@ -101,10 +101,6 @@ const salesQuotationMessages = defineBilingualMessages({
   SearchVehiclePicker: ["Search by make, model, year, VIN…", "ابحث بالشركة، الموديل، السنة، رقم الهيكل…"],
   NoVehiclesMatchSearch: ["No vehicles match your search", "لا توجد مركبات تطابق بحثك"],
   ReservedPendingDeal: ["Reserved — pending deal", "محجوزة — صفقة قيد الإنجاز"],
-  ReservedQuoteWarning: [
-    "This car is held for a deal, possibly another one. You can quote it, but a deposit or finance application will be refused unless it belongs to the deal holding the car.",
-    "هذه السيارة محجوزة لصفقة، وقد تكون صفقة أخرى. يمكنك إعداد عرض سعر لها، لكن سيُرفض العربون أو طلب التمويل ما لم يكن ضمن الصفقة الحاجزة للسيارة.",
-  ],
   // SCRUM-636 (ruling c22077): the picker's advisory badge, from the server.
   PickerHeldForDeal: ["Held for a deal", "محجوزة لصفقة"],
   PickerAvailabilityUnverified: ["Availability unverified", "تعذّر التحقق من إتاحتها"],
@@ -133,13 +129,7 @@ const salesQuotationMessages = defineBilingualMessages({
   MarginLabel: ["Margin", "هامش الربح"],
   CreateAndSelectVehicle: ["Create & select this vehicle", "إنشاء المركبة واختيارها"],
   CreatingSourcingVehicle: ["Creating sourced vehicle…", "جاري إنشاء المركبة المورَّدة…"],
-  AddAnotherVehicle: ["Add another vehicle", "إضافة مركبة أخرى"],
   TotalVehiclesCount: ["Total", "الإجمالي"],
-  SelectAllVehiclesInQuote: [
-    "Select a vehicle for every row, or remove the empty one.",
-    "الرجاء اختيار مركبة لكل صف، أو إزالة الصف الفارغ.",
-  ],
-  VehiclePriceLockedMultiVehicle: ["Locked to the sum of the vehicles above.", "مثبّت على مجموع أسعار المركبات أعلاه."],
   WizardCustomerUnavailable: [
     "The customer on this sale could not be opened. Choose a customer to continue.",
     "تعذّر فتح العميل المحدد لهذا البيع. اختر عميلًا للمتابعة.",
