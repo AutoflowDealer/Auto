@@ -1,0 +1,243 @@
+/** The history of decided requests at the foot of the approvals page, in real words. */
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  ALL, DECIDED, FEED, NONE, decided, feed, mock, noCosts, orgId, page, pastPage, press, price, push, resetAnswers, send,
+} from "./__fixtures__/approvalsPageFixture";
+import type { Decided, DecidedPage, Request } from "./approvalItems";
+
+vi.mock("convex/react", async () => (await import("./__fixtures__/approvalsPageFixture")).convexReact());
+vi.mock("@/components/providers/LanguageProvider", async () => ({
+  useLanguage: (await import("./__fixtures__/approvalsPageFixture")).useEnglish,
+}));
+vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
+vi.mock("@/hooks/useCurrency", () => ({ useCurrency: () => ({ code: "JOD" }) }));
+vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => ({ timezone: "Asia/Amman", currency: "JOD" }) }));
+vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import { ApprovalsView } from "./ApprovalsView";
+
+/** 14:00 in Amman, where the day of 22 December begins at 21:00 UTC. */
+const NOW = Date.parse("2026-12-22T11:00:00Z");
+const TODAY = Date.parse("2026-12-22T09:05:00Z");
+const NOTHING = "There are no decisions to show yet.";
+const title = () => screen.getByText("Already decided");
+const history = () => within(title().closest("details")!);
+const text = () => (title().closest("details")!.textContent ?? "").replaceAll("\u00a0", " ").replace(/[\u2068\u2069]/g, "");
+const count = (part: string | RegExp) => text().split(part).length - 1;
+
+const show = (items: Request[] = [], can = ALL) => {
+  mock.answers.set(FEED, feed(items));
+  return render(<ApprovalsView orgId={orgId} can={can} moneyOnly={false} />);
+};
+const openHistory = async () => {
+  fireEvent.click(title());
+  await waitFor(() => expect(title().closest("details")!.children.length).toBe(2));
+};
+const showPast = async (answer: DecidedPage | Error | undefined, items?: Request[]) => {
+  if (answer) mock.answers.set(DECIDED, answer);
+  show(items);
+  await openHistory();
+};
+const showOne = (item: Decided) => showPast(pastPage([item]));
+/** Opens an entry and gives its facts, label first. */
+const facts = async (name: string | RegExp) => {
+  const entry = history().getByText(name, { selector: "summary *" });
+  fireEvent.click(entry);
+  const details = entry.closest("details")!;
+  await waitFor(() => expect(details.children.length).toBeGreaterThan(1));
+  return [...details.querySelectorAll("dl > div")].map((row) =>
+    [...row.children].map((cell) => cell.textContent?.replaceAll("\u00a0", " ")).join(": "),
+  );
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  resetAnswers();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+test("the closed row is there when nothing waits, while the list loads and when it failed, and reads nothing", () => {
+  const asked = vi.fn();
+  mock.answers.set(DECIDED, asked);
+  render(<ApprovalsView orgId={orgId} can={NONE} moneyOnly />);
+  expect(title()).toBeTruthy();
+  push(FEED, feed([]));
+  expect(title()).toBeTruthy();
+  push(FEED, new Error("no"));
+  expect(title()).toBeTruthy();
+  expect(asked).not.toHaveBeenCalled();
+});
+
+test("answers stand under the days of the dealership, newest first", async () => {
+  await showPast(
+    pastPage([
+      decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage", amount: 15400 }),
+      // 23:30 UTC on the 21st is already the 22nd in Amman, and 20:59 UTC still the 21st.
+      decided("DEPOSIT", "d9", Date.parse("2026-12-21T23:30:00Z"), { customerName: "Layla", amount: 500 }),
+      decided("REFUND", "r9", Date.parse("2026-12-21T20:59:00Z"), { customerName: "Sara", amount: 1250 }),
+      decided("VEHICLE_STATUS", "s9", Date.parse("2026-12-19T09:00:00Z"), { vehicleLabel: "Kia Rio", requestType: "SOLD" }),
+      decided("COLLECTION", "l9", Date.parse("2025-12-19T09:00:00Z"), { requestType: "REFUND", customerName: "Huda", amount: 300 }),
+    ]),
+  );
+  expect(history().getAllByRole("heading").map((day) => day.textContent)).toEqual([
+    "Today",
+    "Yesterday",
+    "Saturday 19 December",
+    "Friday 19 December 2025",
+  ]);
+  expect(text()).toMatch(/Today.*Kia Sportage.*Layla.*Yesterday.*Sara.*Saturday.*Kia Rio.*2025.*Huda/);
+  expect(text()).toMatch(/Kia Sportage.*12:05.*Layla.*02:30.*Sara.*23:59/);
+});
+
+test("an entry says what was asked, the answer in words, who gave it, who asked and the note", async () => {
+  await showPast(
+    pastPage([
+      decided("PROFIT", "p9", TODAY, {
+        vehicleLabel: "Kia Sportage", amount: 15400, outcome: "REFUSED", decidedByName: "Rami", askedByName: "Dana", decisionNote: "Too low",
+      }),
+      decided("REFUND", "r9", TODAY - 60_000, { customerName: "Sara", amount: 1250 }),
+    ]),
+  );
+  expect(text()).toMatch(/Sell the Kia Sportage for 15,400 JOD\?.*Refused by Rami · 12:05.*Asked by Dana.*Note with the decision: Too low/);
+  expect(text()).toMatch(/Return 1,250 JOD to Sara\?.*Approved by Rami · 12:04/);
+  for (const name of ["Rami", "Dana", "Too low"]) expect(history().getAllByText(name)[0].tagName).toBe("BDI");
+});
+
+test("the facts of an entry open under it, with what is withheld, and nothing in it decides again", async () => {
+  await showPast(
+    pastPage([
+      decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage", amount: 15400, reason: "He pays cash", withheld: ["PROFIT"] }),
+      decided("NO_COSTS", "a9", TODAY - 1, { applicationId: "a9" as Decided["applicationId"], subject: "D-001042" }),
+    ]),
+  );
+  expect(await facts(/Sell/)).toEqual(["Car: Kia Sportage", "Price asked for: 15,400 JOD"]);
+  await facts(/nothing was spent/);
+  expect(text()).toContain("With the request: He pays cash");
+  expect(count("Some figures are not shown to you.")).toBe(1);
+  expect(history().queryAllByRole("button")).toEqual([]);
+  expect(history().queryAllByRole("link")).toEqual([]);
+});
+
+const PLAIN: [string, Decided][] = [
+  ["Cash count sent for review", decided("CASH_DRAWER", "x1", TODAY)],
+  ["The cash count matched", decided("CASH_DRAWER", "x2", TODAY, { difference: 0 })],
+  ["The cash count is 20 JOD short", decided("CASH_DRAWER", "x3", TODAY, { difference: -20 })],
+  ["Manual entry of 90 JOD", decided("MANUAL_JOURNAL", "j1", TODAY, { amount: 90 })],
+  ["Manual entry", decided("MANUAL_JOURNAL", "j2", TODAY)],
+  ["Payroll for 2026-11", decided("PAYROLL", "y1", TODAY, { subject: "2026-11" })],
+];
+test.each(PLAIN)("a decided request is not worded as one that still waits: %s", async (words, item) => {
+  await showOne(item);
+  expect(text()).toContain(words);
+  expect(text()).not.toMatch(/needs|ready to approve/);
+});
+
+test("the note of a cash count is not given to anybody", async () => {
+  await showOne(decided("CASH_DRAWER", "x1", TODAY, { reason: "Counted twice", expectedCash: 100, countedCash: 80, difference: -20 }));
+  expect(await facts(/cash count/)).toContain("Counted: 80 JOD");
+  expect(text()).toContain("Note on the count: Counted twice");
+  expect(text()).not.toContain("With the request");
+});
+
+test("the cost of a decided car is named so that it is true whoever set it", async () => {
+  await showOne(decided("VEHICLE_EDIT", "e9", TODAY, { requestType: "CREATE", vehicleLabel: "Nissan Leaf", amount: 14900, purchaseCost: 12000, reason: "White" }));
+  expect(await facts(/Nissan Leaf/)).toEqual([
+    "Car: Nissan Leaf",
+    "Price: 14,900 JOD",
+    "Cost on the request when it was decided: 12,000 JOD",
+    "Notes: White",
+  ]);
+  expect(count("White")).toBe(1);
+});
+
+test("names that are not there are said to be missing", async () => {
+  await showOne(decided("PROFIT", "p9", TODAY, { askedByName: undefined, decidedByName: " " }));
+  expect(text()).toContain("Approved · the name of who decided is not available · 12:05");
+  expect(text()).toContain("The name of who asked is not available");
+  expect(text()).not.toMatch(/undefined|by\s*·/);
+});
+
+test("nothing decided is said only for a history that was read to its end", async () => {
+  await showPast(undefined);
+  expect(history().getByRole("status").textContent).toContain("Loading the decisions");
+  expect(text()).not.toContain(NOTHING);
+  push(DECIDED, pastPage([], { unreadKinds: ["REFUND", "DEPOSIT"] }));
+  expect(text()).toContain("We could not read these here: Money back to a customer and Deposit.");
+  expect(text()).not.toContain(NOTHING);
+  push(DECIDED, pastPage([], { olderThan: 5 }));
+  expect(text()).toContain("No decisions found so far. There may be older ones.");
+  expect(text()).not.toContain(NOTHING);
+  expect(history().getByRole("button", { name: "Show older" })).toBeTruthy();
+  push(DECIDED, new Error("PRIVATE_DETAIL"));
+  expect(text()).not.toContain(NOTHING);
+  push(DECIDED, pastPage([]));
+  expect(text()).toContain(NOTHING);
+  expect(history().queryAllByRole("button")).toEqual([]);
+});
+
+test("a history that failed says so and can be asked again, and what waits stays as it was", async () => {
+  await showPast(new Error("PRIVATE_DETAIL"), [price]);
+  expect(history().getByRole("alert").textContent).toContain("These decisions could not be loaded.");
+  expect(page()).not.toContain("PRIVATE_DETAIL");
+  expect(screen.getByRole("button", { name: /^Approve/ })).toBeTruthy();
+  mock.answers.set(DECIDED, pastPage([decided("REFUND", "r9", TODAY, { customerName: "Sara", amount: 1250 })]));
+  press("Try again", history());
+  await waitFor(() => expect(text()).toContain("Sara"));
+  expect(history().queryByRole("alert")).toBeNull();
+});
+
+test("one day over two pages has one heading, and show older asks from where the page ended", async () => {
+  const asked: unknown[] = [];
+  const first = pastPage([decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage" })], { olderThan: TODAY });
+  const second = pastPage([decided("REFUND", "r9", TODAY - 60_000, { customerName: "Sara", amount: 1250 })]);
+  mock.answers.set(DECIDED, (args: { before?: number }) => {
+    asked.push(args);
+    return args.before === undefined ? first : second;
+  });
+  show();
+  await openHistory();
+  press("Show older", history());
+  await waitFor(() => expect(text()).toContain("Sara"));
+  expect(asked.at(-1)).toEqual({ orgId, before: TODAY });
+  expect(history().getAllByRole("heading")).toHaveLength(1);
+  expect(history().queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+test("an answer given now is shown until the history has it, and then only once", async () => {
+  show([price]);
+  press("Refuse");
+  await send("Refuse");
+  expect(title().closest("summary")!.textContent).toContain("One answer from you just now");
+  await openHistory();
+  expect(text()).toMatch(/You decided just now.*Sell the Kia Sportage.*Refused/);
+  push(DECIDED, new Error("no"));
+  expect(count("Kia Sportage")).toBe(1);
+  push(DECIDED, pastPage([], { unreadKinds: ["PROFIT"] }));
+  expect(count("Kia Sportage")).toBe(1);
+  push(DECIDED, pastPage([]));
+  expect(count("Kia Sportage")).toBe(1);
+  expect(text()).not.toContain(NOTHING);
+  push(DECIDED, pastPage([decided("PROFIT", "p1", NOW, { vehicleLabel: "Kia Sportage", amount: 15400, outcome: "REFUSED" })]));
+  expect(count("Kia Sportage")).toBe(1);
+  expect(text()).not.toContain("You decided just now");
+  expect(text()).toContain("Refused by Rami");
+});
+
+test("two confirmations of one deal give way to the one the server keeps", async () => {
+  show([noCosts]);
+  press("Confirm nothing was spent");
+  await send("Confirm nothing was spent");
+  push(FEED, feed([{ ...noCosts, declarationVersion: 4 }]));
+  press("Confirm nothing was spent");
+  await send("Confirm nothing was spent");
+  await openHistory();
+  expect(count("D-001042")).toBe(2);
+  push(DECIDED, pastPage([decided("NO_COSTS", "a1", NOW, { subject: "D-001042" })]));
+  expect(count("nothing was spent")).toBe(1);
+});
