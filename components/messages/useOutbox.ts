@@ -9,7 +9,11 @@ import { changeBox, EMPTY_BOX, newKey, unsentOf, watchUnsent, type Box, type Dra
  * The text of one chat's draft, for the small windows. Kept with the page's drafts and not in the window,
  * so a message refused after its window was closed is there when the chat is opened again.
  */
-export function useDraftText(orgId: Id<"organizations">, me: Id<"users">, chat: Id<"dmConversations">) {
+export function useDraftText(
+  orgId: Id<"organizations">,
+  me: Id<"users">,
+  chat: Id<"dmConversations">,
+): readonly [string, (next: string | ((now: string) => string)) => void] {
   const shelf = `${orgId}:${me}`;
   const text = () => (unsentOf(shelf)[chat] ?? EMPTY_BOX).draft.body;
   const body = useSyncExternalStore(watchUnsent, text, text);
@@ -18,7 +22,7 @@ export function useDraftText(orgId: Id<"organizations">, me: Id<"users">, chat: 
       ...box,
       draft: { ...box.draft, body: typeof next === "string" ? next : next(box.draft.body) },
     }));
-  return [body, setBody] as const;
+  return [body, setBody];
 }
 
 export type ChatOutbox = Box & Readonly<{
