@@ -24,6 +24,12 @@ const STATUS_LABEL = {
   VOIDED: "DepositReceiptVoided",
 } as const;
 
+/** A deposit the dealer kept (FORFEITED) was received all the same, so its paper has no mark. */
+const RECEIPT_MARK: Partial<Record<keyof typeof STATUS_LABEL, "returned" | "cancelled">> = {
+  REFUNDED: "returned",
+  VOIDED: "cancelled",
+};
+
 export function DepositReceiptVouchers({
   orgId,
   receipts,
@@ -96,6 +102,7 @@ export function DepositReceiptVouchers({
             amount={voucher.amount}
             currency={voucher.currency}
             issuedAtStr={new Date(voucher.issuedAt).toLocaleDateString(locale)}
+            mark={selected?.status && RECEIPT_MARK[selected.status]}
             orgBranding={branding}
           />
         </>
