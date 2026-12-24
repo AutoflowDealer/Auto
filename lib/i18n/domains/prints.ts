@@ -31,20 +31,22 @@ const printMessages = defineBilingualMessages({
   PaperKm: ["km", "كم"],
   PaperPayment: ["Price and payment", "الثمن وطريقة السداد"],
   PaperTaxes: ["Taxes", "الضرائب"],
-  PaperConfirm: ["Both parties confirm", "أقرّ الطرفان بما يلي"],
+  PaperTerms: ["Terms and statements", "الشروط والإقرارات"],
   // The terms say what the contract said before the new look. New ones need a lawyer and the owner first.
-  PaperTermReceipt: ["The buyer acknowledges receipt of this contract.", "يُقرّ المشتري باستلام هذا العقد."],
-  PaperTermWarranty: [
-    "There is no guarantee or warranty, expressed or implied, for the vehicle described above.",
-    "لا يوجد ضمان أو كفالة، صريحة أو ضمنية، للمركبة الموصوفة أعلاه.",
+  PaperTermBuyer: [
+    "The undersigned buyer acknowledges receipt of this contract and understands that there is no guarantee or warranty, expressed or implied, for the vehicle described above.",
+    "يُقرّ المشتري الموقّع أدناه باستلام هذا العقد، ويفهم أنه لا يوجد ضمان أو كفالة، صريحة أو ضمنية، للمركبة الموصوفة أعلاه.",
   ],
-  PaperTermCondition: ["The vehicle is sold in \"AS IS\" condition.", "تُباع المركبة بحالتها \"كما هي\"."],
+  PaperTermCondition: [
+    "It is also understood that the vehicle described above is sold in \"AS IS\" condition.",
+    "كما يُفهم أن المركبة الموصوفة أعلاه تُباع بحالتها \"كما هي\".",
+  ],
   PaperTermOdometer: [
     "The seller certifies that, to the best of their knowledge, the odometer reading above is the actual mileage of the vehicle, unless indicated otherwise.",
     "يُقرّ البائع بأن قراءة العداد المذكورة أعلاه هي، في حدود علمه، المسافة الفعلية التي قطعتها المركبة، ما لم يُشر إلى خلاف ذلك.",
   ],
-  PaperSellerSign: ["Seller, signature and stamp", "توقيع البائع وختمه"],
-  PaperBuyerSign: ["Buyer:", "توقيع المشتري:"],
+  PaperSellerSign: ["Seller signature", "توقيع البائع"],
+  PaperBuyerSign: ["Buyer signature:", "توقيع المشتري:"],
 
   // Quote
   PaperQuoteTitle: ["Vehicle quote", "عرض سعر مركبة"],

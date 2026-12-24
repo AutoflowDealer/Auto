@@ -92,6 +92,11 @@ describe("the decimals are the currency's own", () => {
   );
 });
 
+test("what adding decimals leaves behind takes no words away: 0.1 + 0.2 is three hundred fils", () => {
+  expect(amountInWords(0.1 + 0.2, "JOD", "en")).toBe("Three hundred fils");
+  expect(amountInWords(0.1 + 0.2, "JOD", "ar")).toBe(amountInWords(0.3, "JOD", "ar"));
+});
+
 describe("no words rather than wrong words", () => {
   test.each([
     ["an unknown currency", 5, "XYZ"],

@@ -123,9 +123,9 @@ export function SaleContractPaper({ sale, economics, scale, branding }: Readonly
 
         {/* Together, so nobody signs a page that says nothing. */}
         <section className="break-inside-avoid">
-          <PaperHeading>{t("PaperConfirm")}</PaperHeading>
+          <PaperHeading>{t("PaperTerms")}</PaperHeading>
           <ol className="list-decimal space-y-0.5 ps-5">
-            {["PaperTermReceipt", "PaperTermWarranty", "PaperTermCondition", "PaperTermOdometer"].map((term) => (
+            {["PaperTermBuyer", "PaperTermCondition", "PaperTermOdometer"].map((term) => (
               <li key={term}>{t(term)}</li>
             ))}
           </ol>
@@ -150,12 +150,13 @@ const POP_ISOLATE = "\u2069";
  * An amount with its sign. Arabic puts the currency to the left of the figure, so a sign in front
  * of the whole text lands beside the currency: there it goes right before the digits. The two are
  * isolated together, so that the currency stays on the same side as in the rows without a sign.
+ * The digits may be Latin or Arabic: which ones "ar" gives depends on the browser.
  */
-function withSign(amount: string, sign: "+" | "-" | undefined, isRtl: boolean): string {
+export function withSign(amount: string, sign: "+" | "-" | undefined, isRtl: boolean): string {
   if (!sign) return amount;
   const mark = sign === "-" ? MINUS_SIGN : sign;
   if (!isRtl) return `${mark}${amount}`;
-  return amount.replace(/\d[\d.,]*\d|\d/, (figure) => `${LEFT_TO_RIGHT_ISOLATE}${mark}${figure}${POP_ISOLATE}`);
+  return amount.replace(/\p{Nd}[\p{Nd}.,٫٬]*\p{Nd}|\p{Nd}/u, (figure) => `${LEFT_TO_RIGHT_ISOLATE}${mark}${figure}${POP_ISOLATE}`);
 }
 
 /** The sale type in the reader's language. An unknown value is "—", never a raw enum. */

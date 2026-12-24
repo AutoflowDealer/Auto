@@ -197,6 +197,9 @@ function englishCount(count: number, [one, other]: EnglishNoun): string {
   return `${parts.join(" ")} ${count === 1 ? one : other}`;
 }
 
+/** What adding decimals leaves behind (0.1 + 0.2): far below the smallest unit, and the figure drops it too. */
+const ADDED_UP = 1e-6;
+
 /**
  * An amount written out in words, as a receipt needs it: "One thousand two hundred fifty Jordanian
  * dinars and five hundred fils".
@@ -213,7 +216,7 @@ export function amountInWords(amount: number, currency: string | null | undefine
 
   const perMajor = 10 ** scale;
   const total = Math.round(amount * perMajor);
-  if (!Number.isSafeInteger(total) || total / perMajor !== amount) return null;
+  if (!Number.isSafeInteger(total) || Math.abs(total / perMajor - amount) > ADDED_UP) return null;
   const major = Math.floor(total / perMajor);
   const minor = total % perMajor;
 

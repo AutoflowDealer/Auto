@@ -67,6 +67,8 @@ vi.mock("@/components/providers/LanguageProvider", async () => {
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
 vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => stubs.settings }));
 
+import { withSign } from "@/components/sales/SaleContractPaper";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import SaleContractPage from "./page";
 
 const sale = (financingType: "CASH" | "FINANCED") => ({
@@ -445,4 +447,18 @@ describe("SCRUM-258 R2: bidi-safe, localised totals", () => {
     expect(isolated).toContain("6.5%");
     expect(isolated).toContain("48");
   });
+});
+
+test("a browser that writes Arabic digits keeps the sign too", () => {
+  expect(withSign("٦٬٠٠٠٫٠٠٠ د.أ", "-", true)).toBe("\u2066\u2212٦٬٠٠٠٫٠٠٠\u2069 د.أ");
+  expect(withSign("٥ د.أ", "+", true)).toBe("\u2066+٥\u2069 د.أ");
+});
+
+test("the terms keep who says what: the buyer the receipt and the missing warranty, the seller the odometer", () => {
+  expect(dictionaries.en.PaperTermBuyer).toMatch(/^The undersigned buyer acknowledges receipt of this contract and understands that there is no guarantee or warranty/);
+  expect(dictionaries.en.PaperTermCondition).toContain('"AS IS"');
+  expect(dictionaries.en.PaperTermOdometer).toMatch(/^The seller certifies .*unless indicated otherwise\.$/);
+  expect(dictionaries.ar.PaperTermBuyer).toMatch(/^يُقرّ المشتري الموقّع أدناه باستلام هذا العقد، ويفهم أنه لا يوجد ضمان أو كفالة/);
+  expect(dictionaries.ar.PaperTermCondition).toContain('"كما هي"');
+  expect(dictionaries.ar.PaperTermOdometer).toMatch(/^يُقرّ البائع .*ما لم يُشر إلى خلاف ذلك\.$/);
 });
