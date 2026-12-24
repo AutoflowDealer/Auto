@@ -39,13 +39,16 @@ A repeated `Skill` call can link one of three sentences instead of the skill tex
 "Re-invocation of", or "is already loaded above". The script then judges a text that the session already had. After a
 compaction that is the latest list of invoked skills, or a newer load of the same name. Without a compaction it is the
 last load of that name earlier in the same transcript. The built-in `/simplify` names no folder, so the script knows it
-by the start of the first text that the call links: an optional "Review target" paragraph, then a line that starts with
-`/simplify →`. A copy names a folder. On 2026-12-24 the transcripts on the author's machine held 261 real calls of the
-built-in. The 148 first calls each linked that text. The other 113 linked a repeat sentence: 111 "Re-invocation of", 1
-"loaded earlier" and 1 "is already loaded above".
+by the start of the first text that the call links. That text names the call's own arguments exactly, if it has any, and
+then a line starts with `/simplify →`. A copy names a folder. On 2026-12-24 the transcripts on the author's machine held
+261 real calls of the built-in. The 148 first calls each linked that text. The other 113 linked a repeat sentence: 111
+"Re-invocation of", 1 "loaded earlier" and 1 "is already loaded above". Of all these calls, 259 linked the built-in's
+text, alone or after the sentence, and each text named the arguments of its own call.
 
 - The script refuses a `/simplify` call that links neither: test "a first /simplify call that links no text of the
   built-in is refused".
+- The script refuses a call whose text does not name exactly its own arguments: test "of a copy of /simplify is refused
+  when its text does not name exactly the call's own arguments".
 - A built-in that was loaded after a compaction counts when it is called again: test "of the built-in /simplify counts
   when it was loaded after the reminder".
 - The script refuses a repeated call that has no such text, or whose load failed or has no result: test "is refused when
@@ -99,7 +102,7 @@ proves the lines with `--verify`, under the rule in `.claude/skills/README.md`.
   follows `cleanupPeriodDays` ([the .claude directory](https://code.claude.com/docs/en/claude-directory)).
 - When one transcript works on two changes in one worktree, or a run's arguments name no worktree, the run can belong
   to the other change.
-- A copy of `/simplify` counts as the built-in when its first linked text names no folder and starts like the built-in's.
+- A copy of `/simplify` counts as the built-in when its first linked text names no folder and has the built-in's exact start.
   So does a typed copy whose text the script did not see, when it is typed again.
 - A worktree is known by its folder name as a path segment. Arguments that give the name without a slash do not name it.
   A worktree with a common folder name can exclude a run whose arguments hold that segment for another reason. For

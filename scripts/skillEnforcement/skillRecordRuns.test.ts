@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { buildRecord, readRecords, run } from "./skillRecord.mjs";
-import { agentCall, BODY, BUILT_IN_SIMPLIFY, heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
+import { agentCall, BODY, builtInText,heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const T1 = "2026-12-23T01:00:00.000Z";
@@ -103,8 +103,26 @@ describe("a repeated call that links the re-invocation sentence", () => {
     const copy = skillRun("simplify", "s1", T1);
     const altered = "(Re-invocation of /simplify - the skill instructions were previously loaded.)";
     const after = join(linkedRun("simplify", "s2", altered, T2), simplifyCall("s2", T2).split("\n")[2]);
-    const inside = linkedRun("simplify", "s2", `${altered}\n\n${BUILT_IN_SIMPLIFY}`, T2);
+    const inside = linkedRun("simplify", "s2", `${altered}\n\n${builtInText()}`, T2);
     for (const again of [after, inside]) refuses(join(copy, again, agent), AFTER_T1);
+  });
+  test("of a copy of /simplify is refused when its text does not name exactly the call's own arguments", () => {
+    const copy = skillRun("simplify", "s1", T1);
+    const altered = "(Re-invocation of /simplify - the skill instructions were previously loaded.)";
+    const built = builtInText("the diff");
+    const cases = [
+      [`Review target: the diff\n\n${altered}\n\n${builtInText()}`, "the diff"],
+      [`Review target: \`the diff\`\n\n${altered}\n\n${builtInText()}`, "the diff"],
+      [built, "another diff"],
+      [built, undefined],
+      [builtInText(), "the diff"],
+    ] as const;
+    for (const [text, args] of cases) refuses(join(copy, linkedRun("simplify", "s2", text, T2, args), agent), AFTER_T1);
+  });
+  test("of the built-in /simplify counts for arguments with several lines and line ends of both kinds", () => {
+    for (const [text, args] of [["one\n\ntwo", "one\n\ntwo"], ["one\ntwo", "one\r\ntwo"], ["one\r\ntwo", "one\ntwo"]]) {
+      expect(calls(join(linkedRun("simplify", "s1", builtInText(text), T1, args), agent))).toEqual(["s1"]);
+    }
   });
   test("a first /simplify call whose text the harness did not add is refused", () => {
     refuses(join(builtIn.replace('"isMeta":true', '"isMeta":false'), agent));

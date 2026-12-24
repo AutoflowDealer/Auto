@@ -196,8 +196,14 @@ const loadOf = (records, start) =>
 
 const isRepeat = (records, start) => linkedTo(records, start).some((r) => isRepeatNote(r, start.name));
 
-/** The start of the built-in /simplify's own text, as in all 148 real first calls read on 2026-12-24. */
-const BUILT_IN_SIMPLIFY = /^(?:Review target: [\s\S]*?\n\n)?`\/simplify \u2192 /;
+/**
+ * True when a text starts as the built-in /simplify's does for a call with these arguments: it names them exactly,
+ * then the marker follows. The texts of 259 real calls read on 2026-12-24 all had this form.
+ */
+function isBuiltInSimplify(text, args) {
+  const target = args ? `Review target: \`${args}\`\n\n` : "";
+  return text.replaceAll("\r", "").startsWith(`${target}\`/simplify \u2192 `.replaceAll("\r", ""));
+}
 
 /**
  * The built-in /simplify's text that a first call of it linked, with no source: that text names no directory.
@@ -206,8 +212,7 @@ const BUILT_IN_SIMPLIFY = /^(?:Review target: [\s\S]*?\n\n)?`\/simplify \u2192 /
 function builtInLoadOf(records, start) {
   if (normSkill(start.name) !== "simplify" || isRepeat(records, start)) return undefined;
   const record = linkedTo(records, start).find((r) => r.type === "user");
-  const known = record?.isMeta && BUILT_IN_SIMPLIFY.test(textOf(record.message?.content).replaceAll("\r", ""));
-  return known ? { start, record, source: undefined } : undefined;
+  return record?.isMeta && isBuiltInSimplify(textOf(record.message?.content), start.args) ? { start, record, source: undefined } : undefined;
 }
 
 /** True for a typed command, and for a Skill call that has a result without an error. */

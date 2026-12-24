@@ -83,11 +83,14 @@ export const typedRun = (skill: string, { body, args }: { body?: string; args?: 
   lines({ type: "user", isMeta: true, message: { content: sourceText(skill, { body }) } }),
 ].join("\n");
 
-/** The start of the built-in's text, as in all 148 real first calls read on 2026-12-24. */
-export const BUILT_IN_SIMPLIFY = "Review target: `the diff`\n\n`/simplify \u2192 4 cleanup agents in parallel \u2192 apply the fixes`";
+/** The start of the built-in's text for these arguments, as in the 259 real calls read on 2026-12-24. */
+export const builtInText = (args?: string) => {
+  const target = args ? `Review target: \`${args}\`\n\n` : "";
+  return `${target}\`/simplify \u2192 4 cleanup agents in parallel \u2192 apply the fixes\``;
+};
 
 /** A call of the built-in /simplify. */
-export const simplifyCall = (id: string, timestamp = AT, args?: string) => linkedRun("simplify", id, BUILT_IN_SIMPLIFY, timestamp, args);
+export const simplifyCall = (id: string, timestamp = AT, args?: string) => linkedRun("simplify", id, builtInText(args), timestamp, args);
 
 /** A foreground agent: the report sits between the harness preamble and the trailer, indented. */
 export const agentCall = (id: string, messageId: string, report: string) => lines(
