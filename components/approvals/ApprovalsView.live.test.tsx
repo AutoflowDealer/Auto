@@ -102,7 +102,7 @@ test("while an answer is on its way the request stays as it was sent", async () 
 
 const REVOKED: [Request, string, string, "requests" | "carChanges", unknown, RegExp][] = [
   [price, APPROVE_PRICE, PRICES, "requests", [], /15,400|VIN1/],
-  [edit, "Approve the change", EDITS, "carChanges", [], /Red/],
+  [edit, "Approve the change", EDITS, "carChanges", [], /13,900/],
 ];
 test.each(REVOKED)("a sent request leaves the dialog with the right to decide it: %o", async (item, open, name, right, after, figures) => {
   mock.mutate.mockReturnValueOnce(new Promise<null>(() => undefined));
@@ -193,7 +193,8 @@ test.each(NOT_MINE)("in the longer list %s offers no answer", async (_, item, na
   show([], { cappedKinds: [item.kind] });
   press(/^Show more/);
   const list = within(await screen.findByTestId(`approvals-more-${item.kind}`));
-  fireEvent.click(list.getAllByText("Zaid", { exact: false })[0]);
+  // The question about a balance names the car, not the customer.
+  fireEvent.click(list.getByText(item.kind === "REFUND" ? "Zaid" : /still owing/));
   await list.findByText("Zaid", { selector: "dd *" });
   expect(list.queryByRole("button", { name: /Approve|Refuse/ })).toBeNull();
 });
