@@ -56,6 +56,10 @@ function identity(page: Page): Locator[] {
   return [page.getByRole("banner"), page.locator("aside"), page.getByText(/\w@\w+\.\w/)];
 }
 
+// Each check is a step: its title is the reason that the public log gives for a failed cell. So a title is
+// fixed text, and says what should have been true.
+const { step } = test;
+
 async function keepEvidence(page: Page, folder: string, seen: ReturnType<typeof observe>) {
   mkdirSync(folder, { recursive: true });
   const { pageErrors, convexErrors, consoleErrors, responses, sync } = seen;
@@ -74,37 +78,51 @@ for (const cell of cells) {
     await page.setViewportSize(cell.size);
     await page.addInitScript((language) => localStorage.setItem("autoflow-locale", language), cell.language);
     const route = cell.route.replace("[orgId]", seat.orgId);
+    const lands = cell.lands.replace("[orgId]", seat.orgId);
+    const [landsPath, view] = lands.split("?");
     const seen = observe(page, new URL(baseURL ?? "").origin);
     try {
-      await openHuntPage(page, baseURL, route);
-      await expect(page.locator("html")).toHaveAttribute("lang", cell.language);
-      await expect(page.locator("html")).toHaveAttribute("dir", cell.language === "ar" ? "rtl" : "ltr");
+      await step("the page opens on the local backend", () => openHuntPage(page, baseURL, route));
+      await step("the page is in the planned language", async () => {
+        await expect(page.locator("html")).toHaveAttribute("lang", cell.language);
+        await expect(page.locator("html")).toHaveAttribute("dir", cell.language === "ar" ? "rtl" : "ltr");
+      });
 
       // Positive control: the screen is judged for the attested membership, not for whoever is signed in.
-      const client = await authenticatedConvexClient(page);
-      const membership = await client.query(api.memberships.getMyMembership, { orgId: seat.orgId as Id<"organizations"> });
-      expect(membership).toMatchObject({ _id: seat.membershipId, roleId: seat.roleId, roleName: cell.role });
+      await step("the signed-in member holds the planned role", async () => {
+        const client = await authenticatedConvexClient(page);
+        const membership = await client.query(api.memberships.getMyMembership, { orgId: seat.orgId as Id<"organizations"> });
+        expect(membership).toMatchObject({ _id: seat.membershipId, roleId: seat.roleId, roleName: cell.role });
+      });
 
       const denied = page.getByRole("heading", {
         name: cell.language === "ar" ? "الوصول غير مسموح" : "Access Not Allowed",
         exact: true,
       });
       if (cell.expect === "ready") {
-        await requireReadyScreen(page, 15_000, route);
-        await expect(denied).toHaveCount(0);
+        await step("the screen is ready", () => requireReadyScreen(page, 15_000, landsPath));
+        await step("access is allowed", () => expect(denied).toHaveCount(0));
       } else {
-        await expect(denied).toBeVisible();
-        await expect(page).toHaveURL((url) => url.pathname === route);
+        await step("access is refused", () => expect(denied).toBeVisible());
+        await step("the browser is at the expected address", () => expect(page).toHaveURL((url) => url.pathname === landsPath));
+      }
+      // A forward that lost its view shows another list at the same path.
+      if (view) {
+        await step("the forward keeps its view", () => expect(page).toHaveURL((url) => url.pathname + url.search === lands));
       }
 
-      await expect.poll(() => seen.sync.seen().transitions).toBeGreaterThan(0);
-      await expect.poll(() => seen.sync.seen().pending).toBe(0);
-      expect(seen.sync.seen()).toMatchObject({ failures: 0, unreadable: 0, foreign: 0 });
-      expect(seen.pageErrors).toEqual([]);
-      expect(seen.convexErrors).toEqual([]);
-      expect(seen.responses.filter((response) => response.status >= 500)).toEqual([]);
+      await step("the backend answered every query", async () => {
+        await expect.poll(() => seen.sync.seen().transitions).toBeGreaterThan(0);
+        await expect.poll(() => seen.sync.seen().pending).toBe(0);
+        expect(seen.sync.seen()).toMatchObject({ failures: 0, unreadable: 0, foreign: 0 });
+        expect(seen.convexErrors).toEqual([]);
+      });
+      await step("the page threw no error", async () => expect(seen.pageErrors).toEqual([]));
+      await step("no response was a server error", async () => {
+        expect(seen.responses.filter((response) => response.status >= 500)).toEqual([]);
+      });
     } finally {
-      await keepEvidence(page, path.join(out, "cells", cellFolder(cell)), seen);
+      await step("the evidence was saved", () => keepEvidence(page, path.join(out, "cells", cellFolder(cell)), seen));
     }
   });
 }

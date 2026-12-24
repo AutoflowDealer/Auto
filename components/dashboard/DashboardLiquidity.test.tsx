@@ -113,7 +113,7 @@ test("moving money, only seeing the transfers and no finance access each get the
   hooks.paginated.mockReturnValue({ results: [], status: "Exhausted" });
   hooks.query.mockReturnValue({ cash: [], banks: null, bankTotals: null, cashAndBankTotals: null });
   const view = render(<DashboardLiquidity orgId={dealer} now={NOW} canViewTransfers />);
-  expect(screen.getByRole("link", { name: "ShowViewTransfers" }).getAttribute("href")).toBe("/dealer/accounting?section=cash#bank-transfers");
+  expect(screen.getByRole("link", { name: "ShowViewTransfers" }).getAttribute("href")).toBe("/dealer/accounting/cash#bank-transfers");
   expect(screen.queryByRole("button")).toBeNull();
   hooks.permissions.mockReturnValue({ canManageFinance: true });
   view.rerender(<DashboardLiquidity orgId={dealer} now={NOW} canViewTransfers />);

@@ -1,3 +1,5 @@
+import { accountingHref } from "@/components/accounting/accountingParts";
+
 /**
  * Every place the showroom dashboard sends people, in one list. Each is an
  * address only: opening it changes nothing, and the destination checks its own
@@ -26,8 +28,8 @@ export const showroomLinks = {
   stock: (orgId: string, minAgeDays?: number) =>
     `/${orgId}/vehicles?status=AVAILABLE&sort=oldest${minAgeDays === undefined ? "" : `&minAge=${minAgeDays}`}`,
   vehicles: (orgId: string) => `/${orgId}/vehicles`,
-  transfers: (orgId: string) => `/${orgId}/accounting?section=cash#bank-transfers`,
-  receivables: (orgId: string) => `/${orgId}/accounting?section=receivables`,
+  transfers: (orgId: string) => `${accountingHref(orgId, "cash")}#bank-transfers`,
+  receivables: (orgId: string) => accountingHref(orgId, "dues"),
   reports: (orgId: string) => `/${orgId}/reports`,
   customers: (orgId: string) => `/${orgId}/customers`,
 };

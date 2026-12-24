@@ -33,6 +33,14 @@ describe("verify plan", () => {
     }
   });
 
+  test("an old address is judged on the screen it forwards to, every other screen on its own address", () => {
+    const { cells } = plan("convex/schema.ts");
+    const forwarded = cells.filter((cell) => cell.feature === "sales-list");
+    expect(forwarded).toHaveLength(6 * 2);
+    for (const cell of forwarded) expect([cell.route, cell.lands]).toEqual(["/[orgId]/sales/sales", "/[orgId]/deals?view=sold"]);
+    for (const cell of cells.filter(({ feature }) => feature !== "sales-list")) expect(cell.lands, cell.feature).toBe(cell.route);
+  });
+
   test.each([
     "convex/schema.ts",
     "convex/utils/permissions.ts",

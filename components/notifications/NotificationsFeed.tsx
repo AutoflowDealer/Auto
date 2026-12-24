@@ -53,9 +53,9 @@ const ASKING = new Set([
   "task.due_soon",
 ]);
 
-/** Where it is settled. These requests are in a section of the page their stored link opens. */
+/** Where it is settled. These requests are on a page inside the one their stored link opens. */
 function placeOf({ type, link }: Notice): string | undefined {
-  return type === "collection.approval_requested" && link && !link.includes("?") ? `${link}?section=receivables` : link;
+  return type === "collection.approval_requested" && link?.endsWith("/accounting") ? `${link}/dues` : link;
 }
 
 /** Each change says when it was not saved, and returns whether it was. */

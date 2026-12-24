@@ -343,7 +343,8 @@ test("without the settings permission the accounts are not asked about", () => {
 test("an empty inbox offers to connect only to someone who can", () => {
   server.rows = [];
   const { again } = show();
-  expect(screen.getByText("No messages yet")).toBeTruthy();
+  // The screen check takes this mark as the page's content: this person gets no link and no button here.
+  expect(screen.getByTestId("social-empty").textContent).toContain("No messages yet");
   expect(screen.queryByRole("link", { name: "Connect the accounts" })).toBeNull();
   server.permissions.push("view:settings");
   server.answers["socialIntegrations:getConnectionStatus"] = { instagramConnected: false, instagramPageName: null };

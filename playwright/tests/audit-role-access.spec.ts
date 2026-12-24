@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { newContainedContext } from "../containedContext";
-import { PILOT_ACCOUNTING_SECTION_PANEL_XPATH, PILOT_ACCOUNTING_VIEWS, PILOT_G8_ROLE_TAG, PILOT_HUNT_LOCALES, PILOT_HUNT_VIEWPORTS, withLocalePage } from "../fixtures/pilotHunt";
+import { PILOT_ACCOUNTING_PAGE, PILOT_ACCOUNTING_VIEWS, PILOT_G8_ROLE_TAG, PILOT_HUNT_LOCALES, PILOT_HUNT_VIEWPORTS, withLocalePage } from "../fixtures/pilotHunt";
 import { ensureFinanceCompany, ZERO_FEE_COMPANY, CUSTOMER_STATUS } from "../fixtures/financedDeal";
 import { ADD_LEAD } from "../fixtures/leadsScreen";
 import { ensureSupplier } from "../fixtures/dealScenarios";
@@ -135,23 +135,17 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
     await withLocalePage(context, locale, viewport, async page => {
       const { allowed, orgId, permissions } = await visit(page, baseURL, "accounting");
       for (const [index, view] of PILOT_ACCOUNTING_VIEWS.entries()) {
-        const path = `/${orgId}/accounting`;
-        await openHuntPage(page, baseURL, `${path}?section=${view.section}`);
+        const path = `/${orgId}/accounting${view.part ? `/${view.part}` : ""}`;
+        await openHuntPage(page, baseURL, path);
         await pilotPaint(page, path, allowed, locale);
         if (allowed) {
-          // Radix Tabs renders EVERY TabsContent element and only hides the inactive
-          // ones (no children), so the requested section's panel is the one ACTIVE
-          // tabpanel in <main> with no tabpanel ancestor (see the XPath's note;
-          // pinned in AccountingClient.deepLink.test.tsx). The section id is part of
-          // its generated id (`<base>-content-<section>`); AccountingClient silently
-          // falls back to Overview for an unknown section, which this assertion
-          // refuses, with or without tabs.
-          let scope: Locator = page.locator(`xpath=${PILOT_ACCOUNTING_SECTION_PANEL_XPATH}`);
-          await expect(scope).toHaveAttribute("id", new RegExp(`-content-${view.section}$`));
+          // Each page marks what it paints, so another page in its place is refused
+          // (the marks are pinned in components/accounting/accountingRoutes.test.tsx).
+          let scope: Locator = page.locator("main").locator(PILOT_ACCOUNTING_PAGE(view.part));
           await expect(scope).toBeVisible();
-          // Each inner tab is looked up only inside the panel opened by the previous
-          // step. The section nav also has a `receivables` trigger (visible from sm
-          // up) that an unscoped `-trigger-receivables` match would hit as well.
+          // A part's mark is around its screen alone, so an empty one is a page without its screen.
+          if (view.part) await expect(scope).not.toBeEmpty();
+          // Each inner tab is looked up only inside what the previous step opened.
           // Radix tab IDs encode the stable tab value in both locales.
           for (const tab of view.tabs) {
             const trigger = scope.locator(`[role="tab"][id$="-trigger-${tab}"]:visible`);
@@ -167,7 +161,7 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
             await expect(scope).toBeVisible();
           }
           await pilotPaint(page, path, true, locale);
-          if (view.section === "journal" && view.tabs.some(tab => tab === "manual")) {
+          if (view.part === "manual") {
             // SCRUM-1057 c26401: manual journals are available; no "turned off" notice, New is enabled.
             await expect(page.getByTestId("manual-journals-pilot-off-notice")).toHaveCount(0);
             await expect(page.getByTestId("new-manual-journal-btn")).toBeEnabled();

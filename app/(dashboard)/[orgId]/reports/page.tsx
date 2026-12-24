@@ -100,7 +100,7 @@ function GlStateBadge({ state, t }: Readonly<{ state?: GlState; t: (k: string) =
  *  - Everything posted to the P&L and nothing capitalized → they genuinely
  *    agree, and only then does the notice say so.
  *
- * The Reconcile & Close section is where queued and failed entries get
+ * The page that closes the month is where queued and failed entries get
  * redriven.
  */
 function OperationalReportNotice({
@@ -126,7 +126,7 @@ function OperationalReportNotice({
       <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
         <span>{t("OperationalReportNotice").replace("{count}", String(unpostedEntryCount))}</span>
         {orgId && (
-          <Link href={`/${orgId}/accounting?section=reconcile`} className="font-medium underline underline-offset-2 no-print">
+          <Link href={`/${orgId}/accounting/close`} className="font-medium underline underline-offset-2 no-print">
             {t("ResolveUnpostedEntries")}
           </Link>
         )}

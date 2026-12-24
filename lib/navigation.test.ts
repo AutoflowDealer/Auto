@@ -57,7 +57,8 @@ describe("the Approvals entry", () => {
 describe("a stored link opens only by the rule of its page", () => {
   test.each([
     ["/o1/accounting?section=receivables", ["approve:requests"], false],
-    ["/o1/accounting?section=receivables", ["view:finance"], true],
+    ["/o1/accounting/dues", ["approve:requests"], false],
+    ["/o1/accounting/dues", ["view:finance"], true],
     ["/o1/vehicles?approvals=true", ["edit:vehicles"], false],
     ["/o1/sales/s1/deal", ["view:sales"], true],
     ["/o1/sales/s1/deal", [], false],
