@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import { formatDealNumber } from "@/convex/utils/dealNumberFormat";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { formatDealNumber } from "@/lib/deals/dealNumber";
 import { cn } from "@/lib/utils";
 
 /** The car, customer or deal a message points at, as it is sent. */

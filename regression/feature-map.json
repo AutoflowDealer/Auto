@@ -1194,8 +1194,13 @@
         "components/messages/MessagesPageClient.tsx",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "components/leads/leadDates.ts",
+        "convex/customers.ts",
         "convex/directMessages.ts",
-        "convex/users.ts"
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/search.ts",
+        "convex/users.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {

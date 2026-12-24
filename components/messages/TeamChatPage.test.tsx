@@ -465,6 +465,7 @@ test("every colleague with the same name can be reached", () => {
   fireEvent.change(dialog.getByRole("searchbox"), { target: { value: "moh" } });
   expect(dialog.getAllByRole("button", { name: /Mohammad/ })).toHaveLength(8);
   fireEvent.click(dialog.getByRole("button", { name: "Show more" }));
+  // guardrail-4-fixture: the twelve colleagues made above
   expect(dialog.getAllByRole("button", { name: /Mohammad/ })).toHaveLength(12);
   // Nothing else tells two people with one name and one role apart.
   expect(dialog.getByRole("button", { name: /m3@example\.test/ })).toBeTruthy();

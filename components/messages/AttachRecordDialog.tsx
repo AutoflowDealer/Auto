@@ -3,11 +3,11 @@ import { useState, type RefObject } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { parseDealNumberQuery } from "@/convex/utils/dealNumberFormat";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { ChoiceField, FindField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
+import { parseDealNumberQuery } from "@/lib/deals/dealNumber";
 import { recordName } from "./RecordLink";
 import type { Attached } from "./unsentMessages";
 
