@@ -19,7 +19,8 @@ const NON_SOURCE_EXTENSIONS = [".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", "
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 const GATE_EXACT = new Set(["AGENTS.md", "regression/rulings.json"]);
-const GATE_PREFIXES = [".github/", ".claude/", "scripts/skillEnforcement/", "scripts/intelligence/", "scripts/ci/"];
+// scripts/preflight/: the push gate trusts the record a preflight run writes (docs/adr/2026-12-23-scrum1151-push-needs-preflight.md).
+const GATE_PREFIXES = [".github/", ".claude/", "scripts/skillEnforcement/", "scripts/intelligence/", "scripts/ci/", "scripts/preflight/"];
 /**
  * Name prefixes under scripts/ for the code that the production release path
  * runs, so a test file named after a script counts with it.
@@ -109,7 +110,7 @@ export function requiredSkills(step, classes) {
 }
 
 // Plugin and nested invocations keep their namespaces. The gate names root skills.
-const normSkill = (skill) => String(skill).replace(/^\/+/, "");
+export const normSkill = (skill) => String(skill).replace(/^\/+/, "");
 const COMMAND_MARKER = /<command-name>\/?([^<\s]+)<\/command-name>/g;
 const SOURCE_RECORD = /^Base directory for this skill: ([^\n]+)/;
 const normalizeSourcePath = (value) => {

@@ -142,30 +142,27 @@ const FORMS: FormSpec[] = [
   {
     id: "lead",
     route: "leads",
-    trigger: /^Add Lead$/,
-    title: /^Add Lead$/,
-    submit: /^Add Lead$/,
-    success: /Lead added successfully/,
+    trigger: /^Add a lead$/,
+    title: /^Add a lead$/,
+    submit: /^Add$/,
+    success: /The lead was added/,
     // leads:create's only free-text argument (convex/leads.ts create args).
-    argKeys: { Notes: "notes" },
+    argKeys: { "Note (optional)": "notes" },
     // The customer picker is required: choose the customer this run seeded,
     // never a record another lane created.
     prepare: async (dialog) => {
       if (!seedId) return "this run's seed customer was not confirmed saved";
-      // LeadDialog renders t("SelectCustomer") || "Select a customer".
-      const picker = dialog.getByRole("combobox", { name: /^Select\s?(a\s)?customer$/i });
-      if (!(await appeared(picker, 5_000))) return "customer picker not found";
-      await picker.click();
-      // Scope to this picker's own dropdown: the page has other search boxes and lists.
-      const box = picker.locator("xpath=..");
-      const search = box.locator("input").first();
+      // How they reached us is required too, and nothing is chosen for the person.
+      await dialog.getByLabel("How they reached us", { exact: true }).selectOption({ index: 1 });
+      const search = dialog.getByLabel("Customer", { exact: true });
+      if (!(await appeared(search, 5_000))) return "customer picker not found";
       await search.fill(`QA TEST ${RUN}-SEED`);
-      const options = box.locator('[data-testid^="searchable-option-"]');
+      const options = dialog.locator("[data-match]");
       // The server also returns full-text matches ranked by shared words, so
       // every "QA TEST" customer can appear. Pick the seed by the id the
       // server gave it, not by its text (Codex F614-05): a look-alike name
       // can never be chosen.
-      const seedOptions = box.locator(`[data-testid="searchable-option-${seedId}"]`);
+      const seedOptions = dialog.locator(`[data-match="${seedId}"]`);
       const found = await expect.poll(() => seedOptions.count(), { timeout: 10_000 }).toBe(1).then(() => true, () => false);
       if (!found) {
         const labels = (await options.allInnerTexts()).slice(0, 3).map((s) => s.replace(/\s+/g, " ").slice(0, 60));

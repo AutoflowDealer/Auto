@@ -65,6 +65,14 @@ export function throwVehicleSourceShape(code: VehicleSourceShapeCode): never {
   throwAppError(AppErrorCode[code], VEHICLE_SOURCE_SHAPE_MESSAGES[code]);
 }
 
+/**
+ * The cost a vehicle request is recorded at: a consignment car's is the supplier's, an owned car's its purchase
+ * price. `vehicleEdits.resolve` writes this on approval and the approvals feed shows the same figure.
+ */
+export function vehicleRequestCost(isSourced: boolean, cost: { purchasePrice?: number; sourceCost?: number | null }) {
+  return isSourced ? (cost.sourceCost ?? cost.purchasePrice) : cost.purchasePrice;
+}
+
 /** Refuse contradictory input; the mirror is derived from the supplier entitlement. */
 export function sourcedCostMirrorPatch(
   existing: VehicleSourceFields & { purchasePrice?: number },
@@ -96,6 +104,25 @@ export function normalizeSourcedCostUpdate<T extends VehicleSourceFields & { pur
     }
   }
   return patch;
+}
+
+/**
+ * What approving an edit would change the vehicle's cost to: undefined when it changes none, "REFUSED" when its two
+ * figures disagree. Same normalization as `vehicleEdits.resolve`, for screens that show the request beforehand.
+ */
+export function vehicleUpdateCost(
+  existing: VehicleSourceFields & { purchasePrice?: number },
+  input: VehicleSourceFields & { purchasePrice?: number },
+): number | "REFUSED" | undefined {
+  let applied: VehicleSourceFields & { purchasePrice?: number };
+  try {
+    applied = normalizeSourcedCostUpdate(existing, input);
+  } catch {
+    return "REFUSED"; // Its only throw is VEHICLE_SOURCED_COST_CONFLICT.
+  }
+  const isSourced = parseVehicleSourceType(input.sourceType ?? existing.sourceType) === "SOURCED";
+  if (!isSourced && applied.purchasePrice === existing.purchasePrice) return undefined;
+  return vehicleRequestCost(isSourced, applied);
 }
 
 /**

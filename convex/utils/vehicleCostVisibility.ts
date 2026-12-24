@@ -117,6 +117,11 @@ export function canReadVehicleCost(role: Doc<"roles">): boolean {
   return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_COST_PRICE);
 }
 
+/** True when the caller may read expense amounts: the system owner, or `view:expenses` with `view:cost_price`. */
+export function canReadExpenseMoney(role: Doc<"roles">): boolean {
+  return canReadVehicleCost(role) && (isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_EXPENSES));
+}
+
 /**
  * `canReadVehicleCost` for code that holds an actor id, not a resolved role: shared completion code
  * (`saleCompletion`) is reached from several doors and every one of them passes the authenticated
@@ -143,7 +148,8 @@ export async function actorMayReadVehicleCost(
   return canReadVehicleCost(role);
 }
 
-function keepOpenFields<T extends object>(source: T, tiers: Record<string, VehicleReadTier>): Partial<T> {
+/** Only the fields that `tiers` classifies OPEN: an unclassified field is withheld. */
+export function keepOpenFields<T extends object>(source: T, tiers: Readonly<Record<string, string>>): Partial<T> {
   const kept: Partial<T> = {};
   for (const key of Object.keys(source) as Array<keyof T & string>) {
     if (tiers[key] === "OPEN") kept[key] = source[key];

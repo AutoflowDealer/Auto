@@ -16,7 +16,8 @@ function formatters(locale: string) {
   };
 }
 const english = formatters("en-GB");
-const arabic = formatters("ar-JO");
+// The month names of the tasks and the dashboard: two names for one month on a page read as two dates.
+const arabic = formatters("ar");
 export function leadDate(
   ts: number | null | undefined,
   locale: string,

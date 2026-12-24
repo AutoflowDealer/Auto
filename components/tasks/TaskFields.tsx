@@ -116,28 +116,40 @@ export function NativeSelect({ options, onChange, className, ...select }: Readon
 }
 
 /** One of a few short answers, all in view. */
-export function ChoiceField<T extends string>({ label, value, onChange, options, wide }: Readonly<{
+export function ChoiceField<T extends string>({ label, value, onChange, options, wide, error }: Readonly<{
   label: string;
-  value: T;
+  /** Null while nothing is chosen: an answer that matters is not chosen for anyone. */
+  value: T | null;
   onChange: (value: T) => void;
   options: readonly (readonly [value: T, label: string])[];
   wide?: boolean;
+  error?: string;
 }>) {
   const name = useId();
   return (
-    <fieldset className={cn("min-w-0", wide && "sm:col-span-full")}>
+    <fieldset
+      // A plain group cannot be called invalid; a group of radio buttons can.
+      {...(error ? { role: "radiogroup", "aria-invalid": true, "aria-describedby": `${name}-error`, tabIndex: -1 } : {})}
+      className={cn("min-w-0 outline-none", wide && "sm:col-span-full")}
+    >
       <legend className="mb-1.5 font-bold">{label}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map(([id, text]) => (
           <label
             key={id}
-            className="flex min-h-11 min-w-20 flex-1 cursor-pointer items-center justify-center rounded-xl border border-input px-3 py-2 text-center font-semibold transition-colors hover:border-foreground has-checked:border-foreground has-checked:bg-foreground has-checked:text-(--show-page) has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--show-accent-text)"
+            // Never narrower than its longest word: the next answer moves to a new line instead.
+            className="flex min-h-11 min-w-min flex-[1_1_5rem] cursor-pointer [overflow-wrap:break-word] items-center justify-center rounded-xl border border-input px-3 py-2 text-center font-semibold transition-colors hover:border-foreground has-checked:border-foreground has-checked:bg-foreground has-checked:text-(--show-page) has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--show-accent-text)"
           >
             <input type="radio" name={name} value={id} checked={value === id} onChange={() => onChange(id)} className="sr-only" />
             {text}
           </label>
         ))}
       </div>
+      {error && (
+        <p id={`${name}-error`} role="alert" className="mt-1.5 text-[0.9375rem] font-bold text-(--show-accent-text)">
+          {error}
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -185,9 +197,11 @@ const SHOWN_MATCHES = 5;
 const TYPING_PAUSE_MS = 250;
 
 /** Finds one record by name: what is typed is looked up by the server, and the choice stays in view. */
-export function FindField({ label, required, placeholder, chosen, onChoose, asked, onAsk, found }: Readonly<{
+export function FindField({ label, required, error, wide, placeholder, chosen, onChoose, asked, onAsk, found }: Readonly<{
   label: string;
   required?: boolean;
+  error?: string;
+  wide?: boolean;
   placeholder: string;
   chosen: Match | null;
   onChoose: (match: Match | null) => void;
@@ -207,7 +221,7 @@ export function FindField({ label, required, placeholder, chosen, onChoose, aske
 
   if (chosen)
     return (
-      <div className="min-w-0">
+      <div className={cn("min-w-0", wide && "sm:col-span-full")}>
         <p className="mb-1.5 font-bold">{label}</p>
         <div className="flex min-h-11 items-center justify-between gap-2 rounded-xl bg-(--show-panel) ps-3.5">
           <bdi className="min-w-0">{chosen.name}</bdi>
@@ -226,13 +240,14 @@ export function FindField({ label, required, placeholder, chosen, onChoose, aske
       </div>
     );
   return (
-    <Field label={label} optional={!required}>
+    <Field label={label} optional={!required} error={error} wide={wide}>
       {(wired) => (
         <>
           <input
             {...wired}
             type="search"
-            dir="auto"
+            // "auto" reads an empty field as left to right and puts the Arabic hint on the wrong side.
+            dir={typed ? "auto" : undefined}
             autoComplete="off"
             value={typed}
             placeholder={placeholder}
@@ -254,11 +269,12 @@ export function FindField({ label, required, placeholder, chosen, onChoose, aske
                   <li key={match.id}>
                     <button
                       type="button"
+                      data-match={match.id}
                       onClick={() => onChoose(match)}
                       className="min-h-11 w-full rounded-xl bg-(--show-panel) px-3.5 py-1.5 text-start leading-snug hover:bg-accent focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
                     >
-                      <bdi className="block font-bold">{match.name}</bdi>
-                      {match.detail && <bdi className="block text-sm text-muted-foreground">{match.detail}</bdi>}
+                      <b className="block"><bdi>{match.name}</bdi></b>
+                      {match.detail && <span className="block text-sm text-muted-foreground"><bdi>{match.detail}</bdi></span>}
                     </button>
                   </li>
                 ))}

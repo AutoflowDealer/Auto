@@ -36,6 +36,9 @@ export const aiDraftFailureReasonValidator = v.union(
   v.literal("not_enabled"),
 );
 
+/** A super admin's judgment of one shadow reply. Any `wrong_fact` blocks live sending. */
+export const leadShadowVerdictValidator = literals("correct", "wrong_fact", "wrong_reply");
+
 /** SCRUM-1039: where an expense assistant request stands. */
 export const aiExpenseProposalStatusValidator = v.union(
   v.literal("pending"),
@@ -112,6 +115,18 @@ export const aiTables = {
     // The car the reply was about, as text at that moment, for the person rating it.
     // Text and not an id because the financial reset deletes vehicles.
     vehicleLabel: v.optional(v.string()),
+    // What the reply decision saw, plus the VIN. `status` is a plain string so that old rows stay
+    // valid when the vehicle status list changes.
+    vehicleFacts: v.optional(
+      v.object({
+        vin: v.optional(v.string()),
+        status: v.string(),
+        mileage: v.number(),
+        color: v.string(),
+        transmission: v.string(),
+        inspectionPassed: v.boolean(),
+      })
+    ),
     status: v.union(v.literal("recorded"), v.literal("failed")),
     failureReason: v.optional(aiDraftFailureReasonValidator),
     // Set together on a recorded row.
@@ -125,9 +140,14 @@ export const aiTables = {
     model: v.string(),
     inputTokens: v.optional(v.number()),
     outputTokens: v.optional(v.number()),
+    // Set together when a super admin rates a recorded reply.
+    verdict: v.optional(leadShadowVerdictValidator),
+    ratedAt: v.optional(v.number()),
+    ratedBy: v.optional(v.id("users")),
   })
     .index("by_org", ["orgId"])
-    .index("by_org_customer_platform", ["orgId", "customerId", "platform"]),
+    .index("by_org_customer_platform", ["orgId", "customerId", "platform"])
+    .index("by_org_status_verdict", ["orgId", "status", "verdict"]),
 
   // Platform singleton: the master switch for AI drafts. No row reads as off.
   aiSettings: defineTable({

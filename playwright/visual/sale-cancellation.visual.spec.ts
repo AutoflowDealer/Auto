@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /** SCRUM-476: real SaleDialog + native validation. Offline boundary, no app server/backend. */
 const ROOT = resolve(__dirname, "../..");
@@ -134,9 +135,9 @@ async function cancellationCase({
         await enterNativeInvalidPrice({ page, locale });
       }
       await chooseCancellation({ page, locale });
-      await page.screenshot({ path: testInfo.outputPath("cancel-status.png"), fullPage: true });
+      await captureWithDiagnostics(page, { path: testInfo.outputPath("cancel-status.png"), fullPage: true }, () => testInfo.outputPath("capture-failure-status.json"));
       await assertLayout({ page, locale, width });
-      await page.screenshot({ path: testInfo.outputPath("cancel-ready.png"), fullPage: true });
+      await captureWithDiagnostics(page, { path: testInfo.outputPath("cancel-ready.png"), fullPage: true }, () => testInfo.outputPath("capture-failure-ready.json"));
       await page.getByRole("button", { name: TEXT.save[locale], exact: true }).click();
       await expect.poll(() => requests.length, { message: "cancellation reaches the mutation boundary exactly once" }).toBe(1);
       expect(requests).toEqual([{ name: "sales:update", args: {
@@ -204,7 +205,7 @@ async function cancelledEditCase({ browser, info, locale, width }: LayoutCase & 
         await page.getByRole("spinbutton", { name: `${TEXT.price[locale]} *`, exact: true }).fill("13750");
         await page.getByRole("spinbutton", { name: TEXT.taxes[locale], exact: true }).fill("600");
         await page.getByRole("spinbutton", { name: TEXT.fees[locale], exact: true }).fill("125");
-        await page.screenshot({ path: info.outputPath(`${variant}-edited.png`), fullPage: true });
+        await captureWithDiagnostics(page, { path: info.outputPath(`${variant}-edited.png`), fullPage: true }, () => info.outputPath(`capture-failure-${variant}.json`));
         await assertLayout({ page, locale, width });
         await page.getByRole("button", { name: TEXT.save[locale], exact: true }).click();
         await expect(page.getByText(TEXT.success[locale], { exact: true })).toBeVisible();
@@ -241,7 +242,7 @@ async function refusalCase({ browser, testInfo, locale, width }: LayoutCase & { 
     await expect(page.getByText("synthetic server refusal", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("dialog")).toBeVisible();
     await assertLayout({ page, locale, width });
-    await page.screenshot({ path: testInfo.outputPath("cancel-refused.png"), fullPage: true });
+    await captureWithDiagnostics(page, { path: testInfo.outputPath("cancel-refused.png"), fullPage: true }, () => testInfo.outputPath("capture-failure-refused.json"));
     expect(errors).toEqual([]);
   } finally { await context.close(); }
 }

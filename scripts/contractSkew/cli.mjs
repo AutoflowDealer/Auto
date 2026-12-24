@@ -94,7 +94,8 @@ import { runCensus } from "./census.mjs";
 import { evaluateBaseline, loadBaseline, unprovenFrom } from "./baseline.mjs";
 import { specProblems } from "./specIndex.mjs";
 import { skewSummary, SUPPLIED_FILE_RUNG } from "./skewWording.mjs";
-import { compareContracts, blockersForRelease, classifyRelease, findingKey } from "./compare.mjs";
+import { compareContracts, blockersForRelease, classifyRelease } from "./compare.mjs";
+import { coverageAccounting, dedupeFindings, unclassifiable } from "./coverageAccounting.mjs";
 import { CLIENT_SURFACES, listSurfaceFiles, unscannedConvexClients } from "./clientFiles.mjs";
 import { fetchDeployedSpec, isDeploymentName, readSpecFile, redact } from "./fetchSpec.mjs";
 import { changedContractPaths, summarizeChanges } from "./specDiff.mjs";
@@ -411,69 +412,20 @@ const unproven = unprovenFrom(result.needsEvidence, deployed.spec);
 const baselinePath = strArg("baseline") ?? DEFAULT_BASELINE;
 const baselineState = evaluateBaseline(unproven, loadBaseline(baselinePath));
 
-// Why this run cannot claim to have accounted for every call.
-const coverageProblems = [];
-if (calls.length + unresolvedBinders.length === 0) {
-  coverageProblems.push("no Convex call sites were discovered, so nothing was checked - a scan that found nothing proves nothing");
-}
-if (result.coverage.clientCallSitesUnresolved > 0) {
-  coverageProblems.push(`${result.coverage.clientCallSitesUnresolved} call site(s) the extractor could not resolve`);
-}
-// ⚠️ A call into a validator this control cannot compare (`args: null`, a
-// `v.record()`, an empty union) is a gap in what was PROVEN, not an unproven
-// value: unwaivable, so it lives here and never in the baseline. Deduped across
-// the two specs by site, because the same call can hit it on both.
-/**
- * First occurrence of each finding, identified by exactly `fields` (see
- * `findingKey`); each call site names its own list.
- *
- * @param {any[]} list
- * @param {readonly string[]} fields
- */
-const dedupeFindings = (list, fields) => {
-  const seen = new Set();
-  return list.filter((f) => {
-    const key = findingKey(f, fields);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-};
-// ⚠️ SCRUM-178 v2 batch 5. A gap is identified by WHICH CALL (siteId, not just
-// file:line: two calls on one line are two sites) and by WHICH SPEC it was found
-// against. Identical details from two roles stay two gaps, each attributed, so a
-// reader can tell a deployed-spec gap from a candidate-spec gap.
-/** @param {string} role */
-const tagged = (role) => (/** @type {any} */ g) => ({ ...g, spec: role });
-const validatorGaps = dedupeFindings(
-  [
-    ...result.gaps.map(tagged("deployed")),
-    ...(candidateResult?.gaps ?? []).map(tagged("candidate")),
-    ...(currentResult?.gaps ?? []).map(tagged("current")),
-  ],
-  ["surface", "file", "line", "identifier", "siteId", "path", "detail", "spec"]
-);
-if (validatorGaps.length) {
-  // The rows are per spec (deployed / candidate / current, each tagged), but the
-  // sentence counts CALLS: one call seen through two specs is one call (L-4).
-  // A row with no siteId cannot be placed, so it is identified by its line.
-  // ⚠️ Deliberately NOT `distinctCallCount`: that gives a site-less finding a key unique to
-  // its object (never a match), so one site-less call seen through two specs would count
-  // twice here, which is exactly what this dedupe (L-4) exists to prevent.
-  const gapCalls = new Set(validatorGaps.map((g) => (g.siteId ? JSON.stringify([g.surface ?? "", g.siteId]) : JSON.stringify([g.surface ?? "", g.file, g.line, g.identifier]))));
-  coverageProblems.push(`${gapCalls.size} call(s) into a validator this control cannot compare (no argument validator, v.record(), empty v.union())`);
-}
-if (censusGaps.length) {
-  coverageProblems.push(`${censusGaps.length} census candidate(s) unresolved or unaccounted for`);
-}
-if (censusOrphans.length) {
-  coverageProblems.push(`${censusOrphans.length} extractor record(s) the independent census does not recognise`);
-}
-if (blindSurfaces.length) {
-  coverageProblems.push(
-    `the independent census resolved no symbol into the installed convex package on: ${blindSurfaces.join(", ")} (is convex installed?)`
-  );
-}
+// Why this run cannot claim to have accounted for every call, in words and as data.
+const {
+  problems: coverageProblems,
+  reasons: coverageReasons,
+  validatorGaps,
+} = coverageAccounting({
+  callCount: calls.length + unresolvedBinders.length,
+  result,
+  candidateResult,
+  currentResult,
+  censusGaps,
+  censusOrphans,
+  blindSurfaces,
+});
 function reportCoverageIncomplete(prefix) {
   for (const s of result.coverage.unresolvedSites) {
     console.error(`::error file=${s.file},line=${s.line}::${s.identifier} - ${s.reason}`);
@@ -634,12 +586,10 @@ if (currentResult) backendEvidence.currentResult = currentResult;
 const classification = classifyBreaking(deployedBreaks, backendEvidence);
 const skewCount = classification.revisionSkew.length + classification.unclassified.length;
 
-// A deployed break whose classification the current spec cannot support: absence
-// of a break there proves nothing (F-2), so it is a coverage problem, not skew.
 if (classification.uncertain.length > 0) {
-  coverageProblems.push(
-    `${classification.uncertain.length} deployed break(s) cannot be classified because the supplied current spec cannot be compared at that call`
-  );
+  const { problem, reason } = unclassifiable(classification.uncertain);
+  coverageProblems.push(problem);
+  coverageReasons.push(reason);
 }
 const coverageIncomplete = coverageProblems.length > 0;
 
@@ -862,6 +812,7 @@ const report = {
   },
   // Every coverage gap, tagged with the spec it was found against (N-4).
   gaps: validatorGaps,
+  coverageReasons,
   unproven,
   baseline: { path: baselinePath, matched: baselineState.matched, drift: baselineState.problems },
   // Every cause present in this run, whatever single exit code the precedence

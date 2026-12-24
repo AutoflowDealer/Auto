@@ -21,8 +21,9 @@
  */
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { compareKeys } from "../coverageSlicePlan.mjs";
 import { assertIdentityBelongs, sliceIdentity } from "./runIdentity.mjs";
 
 export const SLICE_MAP_SCHEMA = 3;
@@ -52,7 +53,6 @@ const isPlainObject = (value) => value !== null && typeof value === "object" && 
 // A hit count is a safe integer (a sum past 2^53 rounds differently by grouping). It is NOT required to be non-negative: real v8 blobs contain
 // negative branch counts (v8-to-istanbul range subtraction), and the merge must carry them as vitest does.
 const isCount = (value) => Number.isSafeInteger(value);
-const compareKeys = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const sameKeys = (a, b) => JSON.stringify(Object.keys(a).sort(compareKeys)) === JSON.stringify(Object.keys(b).sort(compareKeys));
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
@@ -222,59 +222,62 @@ export function encodeSliceMap({ mode, slice, sliceCount, units, unitRecords, da
 export const unitStreamHash = (stream, testFilePaths) => sha256(JSON.stringify({ testFilePaths, stream }));
 
 /**
- * Slice side: decodes this slice's blobs for one mode and writes the per-file
- * shapes and per-blob hit vectors (no merging; see above). `expectedBlobs` is
- * the exact list of blobs this slice owns; the blob directory must hold those
- * and nothing else. Each unit is recorded with the number of test files it ran,
- * the number of coverage files it contributed and a hash of its records. A unit
- * that contributed no coverage file is refused: a process that ran tests must
- * measure files.
+ * Adds one decoded blob to one map, recording its test-file count, coverage-file count and record hash. A unit
+ * that contributed no coverage file is refused: a process that ran tests must measure files.
  */
-export function writeSliceMap({ mode, slice, sliceCount, blobDir, expectedBlobs, mapDir, run }) {
-  let present = [];
-  try {
-    present = readdirSync(blobDir).sort(compareKeys);
-  } catch {
-    present = [];
+function addUnit({ includes, files, unitRecords }, name, { coverage, testFiles, testFilePaths }) {
+  const paths = Object.keys(coverage).filter((file) => includes(file)).sort(compareKeys);
+  if (paths.length === 0) {
+    throw new Error(`${name}: the process ran ${testFiles} test file(s) and contributed no coverage file; refusing a silent empty unit.`);
   }
+  // A unit that ran tests must have measured statements: one file entry with a non-empty statementMap.
+  // Individual empty file entries are fine (649 in the real blobs; --merge-reports accepts them).
+  if (testFiles < 1) throw new Error(`${name}: the process recorded no test file; refusing a unit that measured nothing it ran.`);
+  if (!paths.some((file) => Object.keys(coverage[file].statementMap).length > 0)) {
+    throw new Error(`${name}: no coverage file has any statement; refusing a unit whose coverage was cleared.`);
+  }
+  const stream = [];
+  for (const file of paths) {
+    const record = fileRecord(coverage[file]);
+    const target = files.get(file) ?? { shapes: {}, blobs: [] };
+    files.set(file, target);
+    target.shapes[record.hash] ??= record.shape;
+    target.blobs.push({ k: name, h: record.hash, s: record.s, f: record.f, b: record.b });
+    stream.push([file, record.hash, record.s, record.f, record.b]);
+  }
+  unitRecords.push({ blob: name, testFiles, testFilePaths, coverageFiles: paths.length, sha256: unitStreamHash(stream, testFilePaths) });
+}
+
+/** `writeSliceMaps` for one report that holds every file of every blob. */
+export function writeSliceMap({ mode, ...options }) {
+  return writeSliceMaps({ ...options, reports: [{ mode, units: options.expectedBlobs, includes: () => true }] })[0];
+}
+
+// Decodes this slice's blobs, each once and one at a time, and writes per report `{ mode, units, includes }` the
+// file shapes and hit vectors (no merging; see above). The blob directory must hold exactly `expectedBlobs`.
+export function writeSliceMaps({ slice, sliceCount, blobDir, expectedBlobs, reports, mapDir, run }) {
+  const mode = reports.map((report) => report.mode).join("+");
+  const present = existsSync(blobDir) ? readdirSync(blobDir).sort(compareKeys) : [];
   const expected = [...expectedBlobs].sort(compareKeys);
   if (JSON.stringify(present) !== JSON.stringify(expected)) {
-    throw new Error(
-      `Slice ${slice}/${sliceCount} (${mode}) blob set differs from the plan. Expected: ${expected.join(", ") || "none"}. ` +
-        `Found: ${present.join(", ") || "none"}.`,
-    );
+    const wanted = expected.join(", ") || "none";
+    const found = present.join(", ") || "none";
+    throw new Error(`Slice ${slice}/${sliceCount} (${mode}) blob set differs from the plan. Expected: ${wanted}. Found: ${found}.`);
   }
-  const files = new Map();
-  const unitRecords = [];
-  for (const name of expected) {
-    const { coverage, testFiles, testFilePaths } = readBlobCoverage(readFileSync(path.join(blobDir, name), "utf8"), { file: name });
-    const paths = Object.keys(coverage).sort(compareKeys);
-    if (paths.length === 0) {
-      throw new Error(`${name}: the process ran ${testFiles} test file(s) and contributed no coverage file; refusing a silent empty unit.`);
-    }
-    // A unit that ran tests must have measured statements: one file entry with a non-empty statementMap.
-    // Individual empty file entries are fine (649 in the real blobs; --merge-reports accepts them).
-    if (testFiles < 1) throw new Error(`${name}: the process recorded no test file; refusing a unit that measured nothing it ran.`);
-    if (!paths.some((file) => Object.keys(coverage[file].statementMap).length > 0)) {
-      throw new Error(`${name}: no coverage file has any statement; refusing a unit whose coverage was cleared.`);
-    }
-    const stream = [];
-    for (const file of paths) {
-      const record = fileRecord(coverage[file]);
-      const target = files.get(file) ?? { shapes: {}, blobs: [] };
-      files.set(file, target);
-      target.shapes[record.hash] ??= record.shape;
-      target.blobs.push({ k: name, h: record.hash, s: record.s, f: record.f, b: record.b });
-      stream.push([file, record.hash, record.s, record.f, record.b]);
-    }
-    unitRecords.push({ blob: name, testFiles, testFilePaths, coverageFiles: paths.length, sha256: unitStreamHash(stream, testFilePaths) });
+  const maps = reports.map((report) => ({ ...report, units: [...report.units].sort(compareKeys), files: new Map(), unitRecords: [] }));
+  for (const name of [...new Set(maps.flatMap((map) => map.units))].sort(compareKeys)) {
+    const blob = readBlobCoverage(readFileSync(path.join(blobDir, name), "utf8"), { file: name });
+    for (const map of maps) if (map.units.includes(name)) addUnit(map, name, blob);
   }
-  const data = Object.fromEntries([...files.keys()].sort(compareKeys).map((file) => [file, files.get(file)]));
-  const output = sliceMapPath(mapDir, mode, slice);
-  mkdirSync(path.dirname(output), { recursive: true });
-  writeFileSync(output, encodeSliceMap({ mode, slice, sliceCount, units: expected, unitRecords, data, run }));
-  return { output, units: expected.length, files: files.size };
+  return maps.map(({ mode, units, files, unitRecords }) => {
+    const data = Object.fromEntries([...files.keys()].sort(compareKeys).map((file) => [file, files.get(file)]));
+    const output = sliceMapPath(mapDir, mode, slice);
+    mkdirSync(path.dirname(output), { recursive: true });
+    writeFileSync(output, encodeSliceMap({ mode, slice, sliceCount, units, unitRecords, data, run }));
+    return { mode, output, units: units.length, files: files.size };
+  });
 }
+
 /** Every file and directory under `directory`, relative and `/`-separated; symlinks and other types are listed as such. */
 function treeEntries(directory) {
   const entries = [];

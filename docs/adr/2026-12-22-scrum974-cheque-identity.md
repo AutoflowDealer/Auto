@@ -1,6 +1,6 @@
 # SCRUM-974 (+520, 518, 823): a cheque action applies only to what the operator reviewed
 
-Status: accepted after a design attack. PR A, B and B2 merged; PR C (screens) in review; PR D (the server requires the fields) pending. Risk: CRITICAL (reverses a receipt).
+Status: accepted after a design attack. PR A, B, B2 and C (#1102) merged; PR D (the server requires the fields) is split below into D1 and D2; the design is accepted. Risk: CRITICAL (reverses a receipt).
 
 ## Invariant
 
@@ -94,12 +94,123 @@ Merges only after PR B and PR B2 are deployed and checked against the function s
 - **On `CHEQUE_CHANGED_SINCE_REVIEW`** the dialog closes and says why; the fresh deal or row is already on screen.
 - **Not sent.** The cheque return from the deal takes no reviewed state (PR A captures its target), nor does the return of a cleared cheque.
 
+## PR D design: a fresh command must say what was reviewed (accepted)
+
+Read on `ae8a8d0b2`. Nothing here was executed.
+
+### Invariant
+
+No cheque command named below acts unless it states the cheque state its operator reviewed, by argument or because the command acts on exactly one state.
+
+Replay: an exact retry of a completed confirm or clear still returns its first result, exactly as it does today. The other five commands have no idempotency key. D1 and D2 change no replay behaviour.
+
+### Impact map
+
+| Caller | Finding | Search |
+| --- | --- | --- |
+| Web | deposit `CollectionsTab.tsx:200`, `DealInvoiceReceiptsPanel.tsx:257`; clear `ClearChequeBankDialog.tsx:52` (callers `CollectionsTab.tsx:666`, `DealInvoiceReceiptsPanel.tsx:421`); return `CollectionsTab.tsx:1277`; replace `CollectionsTab.tsx:1373`; confirm `useDealDisbursementActions.ts:346`; attest and correct `useExpectedPaymentActions.ts:70,74`. All send the reviewed values. | `git grep -w` for the seven names and `returnClearedCheque` over tracked files; `graft callers --depth all` |
+| Deal-page return | `useDealDisbursementActions.ts:240` calls `returnFinanceDisbursementCheque` (not one of the seven) | as above |
+| Cleared return | `CollectionsTab.tsx:1265` | as above |
+| `apps/mobile`, `dealer-worker`, crons, `http.ts`, `load-tests`, `bombadil` | no caller. Mobile's only `applications:` references are `list` and `createFromQuote` | `git grep` of the seven names and of `"(applications\|collections):` in those paths |
+| Internal calls | handlers are reached only from `applications.ts:449,472,576` and `collections.ts:382-422`. No `ctx.runMutation` of them found. `markChequeClearedCore` moves the cheque inside confirm and clear, after their checks | `git grep` of handler and `execute*` names and `(applications\|collections)\.<name>` under `convex/` |
+| Scripts (real backend) | deposit `accountingRehearsalCases.mjs:1482`, clear `:1509`, confirm `:3056,3072,3093`, `accountingUnwindRehearsal.mjs:195`. All send nothing. `:3026` stops at the validator | `git grep "collections:\|applications:"` in `scripts` |
+| Playwright / e2e | through the screens only (`playwright/fixtures/dealScenarios.ts:597`) | `graft callers confirmDisbursement` |
+| Tests | 49 files under `convex/` and `test-utils/`, 227 matching lines | `git grep -l "api\.(applications\|collections)\.<name>"` |
+| Scenario records | 31 use these actions, 17 of them carry no `expected*` field | `git grep -l '"action": ...' regression/scenarios` |
+
+### The two paths that send nothing need no new argument
+
+`returnFinanceDisbursementCheque` (`applications.ts:616-623`) and `returnClearedCheque` (`collections.ts:430-437`) accept no reviewed values. Each names the cheque and acts only on `CLEARED` (`domains/deal/financeReturn.ts:120`, `collections/chequeClearedReturns.ts:76`), so the command already states the reviewed status. No writer brings a cheque back to `CLEARED` (clearing takes only `HELD` or `DEPOSITED`, `collections/chequeLifecycle.ts:358`), and a face cannot be written on a cleared row (`domains/deal/expectedPayment.ts:347`). The deal return is further bound to the application's version, instant and amount (`financeReturn.ts:127-139`). An added `expectedStatus: "CLEARED"` would refuse nothing that is accepted today.
+
+### What each command must be given
+
+"Face required" means: required from a caller for whom `canViewFinance` is true (`null` = none recorded); never sent by anyone else.
+
+| Command (permission) | Required | No live cheque / wrong state | Two live | Served `HIDDEN` | No recorded face |
+| --- | --- | --- | --- | --- | --- |
+| deposit, clear, return, replace (`MANAGE_FINANCE`) | status; face | the named row's own status refusal | not relevant, the row is named | rows need `VIEW_FINANCE` (`collectionReads.ts:326`, `invoiceReceipts.ts:111`) | finance viewer sends `null` |
+| attest (`MANAGE_FINANCE`) | status; face | existing refusals | the screen reads the target's own state, see D1 | same | the only case it serves |
+| confirm (`CONFIRM_FINANCE_DISBURSEMENT`) | `expectedChequeId` (id or `null`); with an id, status and face | `null` accepted only when no live row | already refused (`financeReceipt.ts:200-209,296-298`) | cannot be served to this permission (`fcCheque.ts:343`) | `FINANCE_CONFIRM_CHEQUE_FACE_UNRECORDED` |
+| correct (`MANAGE_FINANCE`) | as confirm | as confirm | already refused (`expectedPayment.ts:261-268`) | **can happen**, see D1 | finance viewer sends `null` |
+
+Two gaps that D1 closes. A custom role with `MANAGE_FINANCE` but neither `VIEW_FINANCE` nor `CONFIRM_FINANCE_DISBURSEMENT` was served `HIDDEN`, so D2 would have ended its correct and attest actions. And attestation names a target cheque, while the cockpit served the state of a cheque only when exactly one was live. No default template is such a role (`utils/permissions.ts` ACCOUNTANT and SENIOR_ACCOUNTANT hold both). Production roles were not read.
+### Where the check goes
+
+Inside `assertChequeAsReviewed` and `assertLiveChequeAsReviewed` (`utils/fcCheque.ts:296-310,352-371`), which every one of the seven reaches. Only confirm and clear have idempotency keys; both reach the check inside the idempotent body (`applications.ts:593-612` then `financeReceipt.ts:153`; `chequeClearing.ts:54-83`), and a completed key returns at `utils/idempotency.ts:165-199` before the body runs. Never put it in `reviewedFingerprint`, a validator, or before `runWithIdempotency`. Legacy fingerprints are unchanged because only sent fields join them.
+
+The other five have no key: a retry after a lost response is refused today by state and will be refused by D2 too. Nothing acts twice.
+
+The gates that already run before the replay lookup are unchanged (follow-ups below).
+
+### Validators stay optional, the handler refuses
+
+| | Optional + handler refusal (recommended) | Required validators |
+| --- | --- | --- |
+| Old tab reads | a coded `ConvexError` | an argument validation error, not application data: production redacts it to "Server Error" (https://docs.convex.dev/functions/error-handling/ describes the redaction; it does not name validator errors) |
+| Deal confirm window | treated as answered, nothing committed | not a `ConvexError`, so reported as outcome unknown (`useDealDisbursementActions.ts:380-383`) |
+| Exact replay of an old key | works | breaks: validation runs before the handler |
+| Role-dependent face | expressible | not expressible |
+| Contract skew check | sees no change; a census test must guard it | would report the omitting calls |
+
+Code: new `CHEQUE_REVIEW_REQUIRED`, "This page is out of date. Nothing has been changed. Reload the page and review the cheque again.", with its Arabic text in `lib/i18n/domains/sales/settlementErrors.ts`. Reusing `CHEQUE_CHANGED_SINCE_REVIEW` would reach older tabs in Arabic but would say something untrue and invite a retry that can never pass.
+
+### Pull requests
+
+- **D1, everything that must be live first (server and screen, no new command argument).**
+  1. The cockpit serves the attestation target's own reviewed state (id, bank, number, status; the face only to `VIEW_FINANCE`, else `NOT_SHOWN`) to whoever may attest, also while two cheques are live. Attest stays available with two live cheques: a `MANAGE_FINANCE` holder without `VIEW_FINANCE` cannot see the other cheque in Collections and would be stuck.
+  2. A `MANAGE_FINANCE` holder without `VIEW_FINANCE` is served the live cheque (face `NOT_SHOWN`) only while attest or correct is available on that deal. Everyone who was served it before still is. This is a permission change.
+  3. The attest and correct windows show the cheque they captured (bank, number, status, face when permitted), or say that there is no open cheque. The confirm window also shows the status.
+  4. The rehearsal scripts send the reviewed values. The live backend accepts them today. This must be on `main` before D2, because the trusted rehearsal runs `main`'s harness.
+  5. The new error code and its EN/AR text, not yet thrown.
+  The screen works against a backend that does not yet serve the target.
+- **D2, the requirement.** The check in the two helpers, tests, scenario records, matrix rows. No screen change. It takes effect at the backend deploy, not at merge, and merging it puts it in the next release, so it is not merged before the wait below ends.
+
+A screens-only PR is not needed: no new argument is sent.
+
+### Old tabs and how long to wait
+
+A tab loaded before #1102 reached the web sends nothing. After D2 is deployed a fresh command from it is refused. An exact retry of a completed confirm or clear behaves as it does today. A tab from #1102 or later sends everything it needs, except attest while two cheques are live, until it has loaded D1's screen. `UpdateBanner.tsx` checks every 15 minutes and on tab focus and offers a reload; it can be dismissed and forces nothing. An old tab lacks the new dictionary key: Collections shows Arabic users the generic error (`collectionActionErrorMessage.ts:16`), the deal windows show the English server text.
+
+Decision: deploy D2 no earlier than 72 hours after both #1102 and D1 are verified live on web and backend, including one dealer working day. The cost of an old tab is one refused click and a reload.
+
+### Failing-first tests
+
+D1: what the cockpit serves for each mix of `MANAGE_FINANCE`, `VIEW_FINANCE` and `CONFIRM_FINANCE_DISBURSEMENT`; the attest window sends the captured target's state; the windows show it; each rehearsal call carries the reviewed values.
+
+D2, red before the change:
+1. A table over all seven: a call with no reviewed field gets `CHEQUE_REVIEW_REQUIRED` and the full snapshot is unchanged.
+2. A finance viewer sending status without face is refused; a non-viewer sending the same is accepted (control).
+3. Confirm and correct without `expectedChequeId` are refused; `null` with no live cheque is accepted (control).
+4. A census over `exportArgs()` (as `chequeReviewedState.test.ts:438`): every public function taking `expectedStatus` has a refusal case.
+
+Guard, green today and proved by mutation (move the check before the wrapper): a completed confirm and clear with a legacy fingerprint, seeded as a stored row, still replay.
+
+Existing tests that assert an old client succeeds change (`chequeReviewedState.test.ts:56,91,138,169,193`). The other callers in the 49 files get the values from one test helper that reads the row; staleness tests must not use it.
+
+### Scenario records and matrix
+
+- New records: a command that reviewed nothing is refused (money); an older completed confirm or clear still replays (money); whoever may correct is served the cheque without its face (permission).
+- The 17 records without `expected*` fields are read one by one; a step that expects success gains them.
+- `docs/architecture/scrum486-certification-oracle.md`: new rows under `SCRUM974-reviewed-cheque` for refusal and replay, and under `SCRUM974-withheld-face` for the `MANAGE_FINANCE` reader.
+
+### Five ways this design could be wrong
+
+1. Some role and deal state still sends nothing. Find out: drive each command in jsdom for every permission combination of `VIEW_FINANCE`, `MANAGE_FINANCE`, `CONFIRM_FINANCE_DISBURSEMENT`; read production roles before D2.
+2. A retry is refused instead of replayed. Find out: the mutation above, including a version 2 confirm, whose version gate runs before the lookup (`financeReceipt.ts:58-66`).
+3. A caller outside the repository or missed by text search exists (operator script, computed function name). Find out: the trusted rehearsal and nightly explorers on D2; ask before the deploy whether any operator script calls these.
+4. A cheque door skips the two helpers. Find out: the census, plus a type-checker enumeration of `db.patch`/`db.replace` on `postDatedCheques`. Teardown (`domains/deal/cancellation.ts:165`, `dealUnwind.ts:715`) does move cheques on a person's command without a reviewed state; it is the follow-up below, so the invariant is stated for cheque commands only.
+5. "`CLEARED` needs no argument" is wrong because a writer edits a cleared row. Find out: the same enumeration, asserting the only exit from `CLEARED` is `RETURNED`.
+
 ## Rollout
 
 The site deploys on merge; Convex deploys by hand and rejects unknown arguments. PR A is safe on merge. PR B deploys and is checked against the function spec before PR C merges.
 
 ## Follow-ups (not in this work; each read in the code at 6c6df0f9c)
 
+- Confirm: the version gate refuses an old confirm before its replay lookup (`domains/deal/financeReceipt.ts`).
+- Clear: a request that names no bank is refused before the replay lookup.
+- Correct: a repeated correction, sent again after a new registration, acts again.
+- Deal cancel and unwind move cheques without a reviewed state.
 - Gates that refuse before the replay lookup: `collections/chequeClearing.ts:37-47`, `domains/deal/financeReceipt.ts:55-61` (deliberate, SCRUM-239), `collections/chequeClearedReturns.ts:33-35` (pilot, SCRUM-760).
 - Indirect commands pick the cheque at execution time: `domains/deal/cancellation.ts:165`, `dealUnwind.ts:716`; set-off approval compares only face and amount, `domains/deal/financeSetOff.ts:97-101,128`.
 - `collections/chequeReplacement.ts:136` inserts without the bank-and-number duplicate check of `collections/chequeLifecycle.ts:128-136`. Reachable today from the Replace dialog. **Next after this work.**

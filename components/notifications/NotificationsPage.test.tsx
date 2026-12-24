@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import NotificationsPage from "@/app/(dashboard)/[orgId]/notifications/page";
+import { NotificationsBell } from "@/components/layout/NotificationsBell";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const state = vi.hoisted(() => ({
@@ -107,6 +108,38 @@ test("only what the server says is waiting is put under what needs you", () => {
   expect(within(inform.getAllByRole("listitem")[1]).queryByText("No longer waiting for you")).toBeNull();
 });
 
+// playwright/scenarios/cross-screen-oracle.spec.ts counts by these marks: a loading or unmarked screen is not zero.
+const marks = () => {
+  const list = document.querySelector("[data-notices]");
+  return [list?.getAttribute("data-notices"), list?.getAttribute("data-notices-listed"), document.querySelectorAll("[data-notice]").length];
+};
+
+test("the page says how many notices it lists, and marks each of them", () => {
+  const { unmount } = render(<NotificationsPage />);
+  expect(marks()).toEqual(["Exhausted", "3", 3]);
+  unmount();
+  feed([]);
+  render(<NotificationsPage />);
+  expect(marks()).toEqual(["Exhausted", "0", 0]);
+});
+
+test("while the page loads, it never claims a finished list", () => {
+  state.answers["notifications:listPage"] = undefined;
+  render(<NotificationsPage />);
+  expect(marks()[0]).not.toBe("Exhausted");
+});
+
+test("the bell tells loading apart from none unread", () => {
+  const bell = () => document.querySelector("[data-bell]");
+  const { unmount } = render(<NotificationsBell />);
+  expect(bell()?.getAttribute("data-bell")).toBe("loading");
+  unmount();
+  state.answers["notifications:list"] = [];
+  render(<NotificationsBell />);
+  expect(bell()?.getAttribute("data-bell")).toBe("loaded");
+  expect(bell()?.textContent).not.toMatch(/\d/);
+});
+
 test("a request opens where it is settled, and is marked as read on the way", () => {
   feed([asks, notice("money", "collection.approval_requested", { needsAction: true, link: "/org1/accounting", isRead: true })]);
   render(<NotificationsPage />);
@@ -147,6 +180,23 @@ test("how many need this person is an exact number only when all are listed", ()
   state.more = true;
   render(<NotificationsPage />);
   expect(group("At least 1 needs you")).toBeTruthy();
+});
+
+test("the page states what the cross-screen browser check reads from it", () => {
+  state.more = true;
+  const { container, unmount } = render(<NotificationsPage />);
+  const list = () => container.querySelector("[data-notices]")!;
+  expect(list().getAttribute("data-notices")).toBe("CanLoadMore");
+  expect([...list().querySelectorAll(":scope > button")].map((button) => button.textContent)).toEqual(["Show more"]);
+  const rows = [...list().querySelectorAll("[data-notice]")];
+  expect(rows.map((row) => row.getAttribute("data-notice"))).toEqual(["unread", "unread", "read"]);
+  expect(rows.every((row) => Date.parse(row.querySelector("time")!.dateTime) > 0)).toBe(true);
+  unmount();
+  state.more = false;
+  feed([]);
+  const empty = render(<NotificationsPage />).container.querySelector("[data-notices]")!;
+  expect(empty.getAttribute("data-notices")).toBe("Exhausted");
+  expect(empty.querySelectorAll("[data-notice]")).toHaveLength(0);
 });
 
 test("a change to very many is not said to be done while the server goes on with it", async () => {

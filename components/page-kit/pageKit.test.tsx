@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ClosedRow } from "./ClosedRow";
 import { StatusPanel } from "./StatusPanel";
 import { TodoRow } from "./TodoRow";
 
@@ -47,6 +48,29 @@ test("a panel says whose turn it is before its sentence, and says nothing when i
   expect(section.textContent).toBe("Needed from LinaOne task is late.Below");
   rerender(panel());
   expect(section.firstElementChild).toBe(screen.getByRole("heading"));
+});
+
+test.each([
+  ["throws away what it held", false, ""],
+  ["keeps what was typed in it, when it asks for that", true, "Half a reply"],
+])("closing a row %s", (_, keep, left) => {
+  render(
+    <ClosedRow title="Chat" keepOnceOpened={keep}>
+      <input aria-label="Reply" />
+    </ClosedRow>,
+  );
+  const row = screen.getByText("Chat").closest("details")!;
+  const turn = (open: boolean) => {
+    row.open = open;
+    fireEvent(row, new Event("toggle"));
+  };
+  // Nothing is made, and nothing inside is read, before someone opens it.
+  expect(row.querySelector("input")).toBeNull();
+  turn(true);
+  fireEvent.change(screen.getByLabelText("Reply"), { target: { value: "Half a reply" } });
+  turn(false);
+  turn(true);
+  expect(screen.getByLabelText<HTMLInputElement>("Reply").value).toBe(left);
 });
 
 test("a row's action is a link, a button that opens a dialog in place, or absent", () => {

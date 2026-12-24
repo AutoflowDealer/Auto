@@ -22,6 +22,8 @@ export const checkExecutableClosurePinsCensusStatementHalf1IncludingItsOwnChecks
 export const checkExecutableClosurePinsSuiteSetupAndItsConfiguredEntryPoints = () => {
   expect(() => assertStatementClosure(parse("vitest.setup.ts"), "vitest.setup.ts")).not.toThrow();
   expect(() => assertStatementClosure(parse("vitest.config.ts"), "vitest.config.ts")).not.toThrow();
+  const coverageList = "scripts/ci/coverageInclude.mjs"; // imported by vitest.config.ts, so pinned like it
+  expect(() => assertStatementClosure(parse(coverageList), coverageList)).not.toThrow();
 };
 
 export const checkCensusFormHelpersRefuseEmptyEvidenceInsteadOfPassingVacuously = () => {

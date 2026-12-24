@@ -36,10 +36,14 @@ export function flatten(root: unknown): string {
 
 const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } };
 
-/** One well-formed, fully covered file: a blob whose process ran tests must measure at least one file. */
-export const fixtureCoverage = () => ({
-  "/fixture/a.ts": { path: "/fixture/a.ts", statementMap: { "0": loc }, fnMap: {}, branchMap: {}, s: { "0": 1 }, f: {}, b: {} },
-});
+/**
+ * One well-formed, fully covered file: a blob whose process ran tests must measure at least one file.
+ * It lies in both the unit and the Sonar scope, so either slice map keeps it (SCRUM-1151).
+ */
+export const fixtureCoverage = () => {
+  const file = path.join(process.cwd(), "convex", "orgSettings.ts");
+  return { [file]: { path: file, statementMap: { "0": loc }, fnMap: {}, branchMap: {}, s: { "0": 1 }, f: {}, b: {} } };
+};
 
 export type Json = Record<string, unknown>;
 
@@ -55,12 +59,12 @@ export function testFile(filepath = "/fixture/fixture.test.ts"): Json {
 export const fixtureEnvironment = (): Json => ({ "": { external: [], environments: { ssr: { idTable: [], modules: [] } } } });
 
 /** The report array, the installed version, one test file, no errors, one covered file. */
-export function leaveBlob(args: readonly string[], status: number | null): void {
+export function leaveBlob(args: readonly string[], status: number | null, coverage: Json = fixtureCoverage()): void {
   const arg = args.find((candidate) => candidate.startsWith("--outputFile.blob="));
   if (!arg || status !== 0) return;
   const file = arg.slice("--outputFile.blob=".length);
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, flatten([vitestVersion(), [testFile()], [], fixtureCoverage(), 1, fixtureEnvironment()]));
+  writeFileSync(file, flatten([vitestVersion(), [testFile()], [], coverage, 1, fixtureEnvironment()]));
 }
 
 /** One file with `hits.length` statements, one function and one two-way branch. */

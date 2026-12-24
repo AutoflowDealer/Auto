@@ -10,6 +10,7 @@ import type { convexTestWithComponents } from "./convexTest";
 import {
   finalizeAsOwner, G, insertReceiptBank, newApplication, readyDeal, seedFinancedDealership,
 } from "./financedDealFixture";
+import { recordFirstPaymentForHandover } from "./firstPaymentEvidenceFixture";
 import { legacyFinancingMinor } from "./legacyFinancing";
 
 export const PERMS = [
@@ -24,6 +25,8 @@ export const PERMS = [
 const A = 12_500_000;
 const F = 11_000_000;
 const P = 1_740_000;
+/** Held by the dealership: below the excess, the rest of P confirmed as paid to the finance company. */
+const HELD = 100_000;
 
 type T = ReturnType<typeof convexTestWithComponents>;
 export type Actor = ReturnType<T["withIdentity"]>;
@@ -130,16 +133,16 @@ export function dealBuilders(modules: Record<string, () => Promise<unknown>>) {
     return dealOf(s, applicationId);
   }
 
-  /** An approval above the approved value on a consigned car, which the close cannot post (SCRUM-1202). */
+  /** An approval above the approved value by more than the deposit held, which the close cannot post. */
   async function unpostableExcessDeal(tag: string) {
-    const s = await seed(tag, true);
+    const s = await seed(tag);
     const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
       orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId, mode: "CONFIGURED_FINANCE_COMPANY",
       companyId: s.companyId, customerEligibilityStatusIds: [s.customerStatusId],
       vehiclePrice: A / 1000, downPayment: P / 1000, totalFinancedAmount: (A - P) / 1000, termMonths: 48,
     });
     await s.owner.as.mutation(api.deposits.create, {
-      orgId: s.orgId, quoteId, amount: P / 1000, method: "CASH", idempotencyKey: `s1206q-deposit-${tag}`,
+      orgId: s.orgId, quoteId, amount: HELD / 1000, method: "CASH", idempotencyKey: `s1206q-deposit-${tag}`,
     });
     const applicationId = await s.owner.as.mutation(api.applications.createFromQuote, { orgId: s.orgId, quoteId });
     const ids = { orgId: s.orgId, applicationId };
@@ -152,6 +155,7 @@ export function dealBuilders(modules: Record<string, () => Promise<unknown>>) {
     });
     await s.owner.as.mutation(api.applications.updateStatus, { ...ids, status: "UNDER_REVIEW" });
     await s.approver.as.mutation(api.applications.updateStatus, { ...ids, status: "APPROVED" });
+    await recordFirstPaymentForHandover({ verifier: s.approver.as, api, ...ids });
     return dealOf(s, applicationId);
   }
 

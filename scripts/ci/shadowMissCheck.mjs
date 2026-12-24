@@ -18,6 +18,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { STOP_STEP } from "./stopAfterFailedCheck.mjs";
+
 /** The default `sort()` order (UTF-16 code units) as an explicit comparator. Local on purpose: this check loads no graph code. */
 const compareCodeUnits = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -59,7 +61,7 @@ export function compareFailures({ failing, selected }) {
  * @param {{ repo: string, runId: string, attempt: string, getJson: GetJson, getText: GetText }} input
  */
 export async function collectFailures({ repo, runId, attempt, getJson, getText }) {
-  /** @type {{ id: number, name: string, conclusion: string | null }[]} */
+  /** @type {{ id: number, name: string, conclusion: string | null, steps?: { name: string, conclusion: string | null }[] }[]} */
   const jobs = [];
   for (let page = 1; page <= 10; page += 1) {
     const answer = await getJson(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`);
@@ -71,12 +73,19 @@ export async function collectFailures({ repo, runId, attempt, getJson, getText }
   const failedSlices = slices.filter((job) => job.conclusion !== "success" && job.conclusion !== "skipped");
   const failing = new Set();
   const unattributed = [];
+  let stopped = 0;
   for (const job of failedSlices) {
+    // Stopped before its tests by a failed lint or type-check: it has no results to read.
+    if (job.steps?.some((step) => step.name === STOP_STEP && step.conclusion === "failure")) {
+      stopped += 1;
+      continue;
+    }
     const files = job.conclusion === "failure" ? parseFailingTestFiles(await getText(`repos/${repo}/actions/jobs/${job.id}/logs`)) : [];
     if (files.length === 0) unattributed.push(`${job.name} (${job.conclusion})`);
     for (const file of files) failing.add(file);
   }
-  return { sliceCount: slices.length, failedSlices: failedSlices.length, failing: [...failing].sort(compareCodeUnits), unattributed };
+  // sliceCount and failedSlices cover only the slices that reached their tests.
+  return { sliceCount: slices.length - stopped, failedSlices: failedSlices.length - stopped, stopped, failing: [...failing].sort(compareCodeUnits), unattributed };
 }
 
 /** @param {string} requestPath @param {Record<string, string | undefined>} env */
@@ -128,14 +137,14 @@ async function check(args, env, cwd, io, summary) {
   }
   const getJson = io.getJson ?? (async (p) => (await githubGet(p, env, "application/vnd.github+json")).json());
   const getText = io.getText ?? (async (p) => (await githubGet(p, env, "application/vnd.github+json")).text());
-  const { sliceCount, failedSlices, failing, unattributed } = await collectFailures({
+  const { sliceCount, failedSlices, stopped, failing, unattributed } = await collectFailures({
     repo: env.GITHUB_REPOSITORY ?? "",
     runId: env.GITHUB_RUN_ID ?? "",
     attempt: env.GITHUB_RUN_ATTEMPT ?? "1",
     getJson,
     getText,
   });
-  if (sliceCount === 0) {
+  if (sliceCount + stopped === 0) {
     // A re-run of only some jobs, or an attempt without slice jobs: nothing was observed, so nothing can be said.
     summary("## Affected shadow check\n\nNo data: this run attempt has no unit-and-integration slice jobs to read. Zero misses is NOT claimed.");
     console.log("::warning title=Shadow check::no data: no slice jobs in this run attempt");
@@ -148,9 +157,17 @@ async function check(args, env, cwd, io, summary) {
     `The affected selection would have run ${affected.selected.length} of ${affected.total} test files. The full suite ran ${sliceCount} slices, ${failedSlices} failed.`,
     `Failing test files: ${failing.length} (${covered.length} inside the selection, ${misses.length} outside).`,
   ];
+  // A slice without readable results was not compared, whatever the reason: such a run must not count towards the turn-on gate.
+  const total = sliceCount + stopped;
+  const reasons = [];
+  if (stopped > 0) reasons.push(`${stopped} of ${total} slices stopped before their tests because lint or type-check had failed.`);
+  if (unattributed.length > 0) reasons.push(`The results of ${unattributed.length} of ${total} slices could not be read.`);
+  const incomplete = `${reasons.join(" ")} Do not count this run as a shadow comparison.`;
+  if (reasons.length > 0) lines.push("", `**Incomplete comparison.** ${incomplete}`);
   if (unattributed.length > 0) lines.push("", `Could not read failing files from: ${unattributed.join(", ")}. A failure there is not attributed.`);
   if (misses.length > 0) lines.push("", "**SELECTION MISS.** These failed in the full run and the affected selection would not have run them:", ...misses.map((f) => `- \`${f}\``));
   summary(lines.join("\n"));
+  if (reasons.length > 0) console.log(`::warning title=Shadow check::incomplete comparison: ${incomplete}`);
   for (const item of unattributed) console.log(`::warning title=Shadow check::${item}: failing test files could not be read`);
   // Visible, not blocking: the job has continue-on-error, so the red job and these annotations do not fail the Tests workflow.
   for (const file of misses) console.log(`::error title=SELECTION MISS::${file} failed in the full run but is not in the affected selection`);

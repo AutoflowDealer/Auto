@@ -64,9 +64,13 @@ export function refuseCurrencyNotAsEntered(entered: string, current: string): ne
  * already canonical and supported, was not written by `createManualJournal` and its amounts cannot be vouched for.
  */
 export function savedCurrencyOf(draft: Pick<Doc<"manualJournalDrafts">, "currency">): string {
+  return recordedCurrencyOf(draft) ?? refuseCurrencyUnrecorded();
+}
+
+/** The same test without the refusal: `null` when the draft's amounts cannot be vouched for. */
+export function recordedCurrencyOf(draft: Pick<Doc<"manualJournalDrafts">, "currency">): string | null {
   const saved = canonicalCurrency(draft.currency);
-  if (saved === null || saved !== draft.currency) refuseCurrencyUnrecorded();
-  return saved;
+  return saved === null || saved !== draft.currency ? null : saved;
 }
 
 /**

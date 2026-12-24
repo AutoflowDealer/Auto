@@ -48,7 +48,10 @@ import { interpolate } from "@/lib/i18n/interpolate";
 type ContactSegment = "ALL" | "WHATSAPP" | "EMAIL" | "PHONE" | "MISSING";
 
 export default function CustomersPage() {
+  return <RoleGuard permissions={["view:customers"]}><CustomersContent /></RoleGuard>;
+}
 
+function CustomersContent() {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const contactSegmentLabels: Record<ContactSegment, string> = {
@@ -145,8 +148,7 @@ export default function CustomersPage() {
   };
 
   return (
-    <RoleGuard permissions={["view:customers"]}>
-      {/* Non-visual: lets the browser swarm tell a finished search ("Exhausted") from one still paging. */}
+      // Non-visual: lets the browser swarm tell a finished search ("Exhausted") from one still paging.
       <div className="space-y-6" data-testid="customers-results" data-customers-status={customersStatus}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-4">
         <Button variant="outline" onClick={() => setIsImportDialogOpen(true)}>
@@ -382,6 +384,5 @@ export default function CustomersPage() {
 
       <CustomerImportDialog open={isImportDialogOpen} onOpenChange={setIsImportDialogOpen} />
     </div>
-    </RoleGuard>
   );
 }

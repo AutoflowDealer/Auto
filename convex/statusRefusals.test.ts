@@ -7,6 +7,7 @@ import { describe, expect, test, vi } from "vitest";
 import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
 import { addQuoteVehicle, setOpenRoots } from "../test-utils/dealPageDecisionFixture";
 import { newApplication, seedFinancedDealership } from "../test-utils/financedDealFixture";
+import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -129,16 +130,6 @@ async function entries(d: Deal, group: Group, o: { actor?: Actor; status?: Finan
   });
 }
 const codes = async (...args: Parameters<typeof entries>) => (await entries(...args)).map((e) => e.code);
-
-/** The error data a call refuses with, or `"ACCEPTED"`. */
-async function thrownBy(call: Promise<unknown>): Promise<unknown> {
-  try {
-    await call;
-  } catch (error) {
-    return (error as { data?: unknown }).data;
-  }
-  return "ACCEPTED";
-}
 
 /** The command throws the group's first entry, it is the expected one, and nothing is written. */
 async function expectFirst(

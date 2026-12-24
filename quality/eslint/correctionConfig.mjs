@@ -25,6 +25,7 @@ export const correctionConfig = [
     rules: {
       "autoflow/no-suppression-comments": "error",
       "autoflow/no-fixed-sleep": "error",
+      "autoflow/no-check-then-use-file": "error",
     },
   },
   {

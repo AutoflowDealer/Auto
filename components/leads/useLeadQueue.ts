@@ -1,430 +1,205 @@
-import {leadSource} from "./leadDisplay";
-import { useStageChange } from "./useStageChange";
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
-import { api } from "@/convex/_generated/api";
-import { useOrg } from "@/components/providers/OrgProvider";
-import { Id } from "@/convex/_generated/dataModel";
-import { useLanguage } from "@/components/providers/LanguageProvider";
+import { usePaginatedQuery } from "convex/react";
 import { toast } from "@/components/ui/sonner";
-import { downloadElementAsPdf } from "@/lib/htmlToPdf";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
-import { useTableControls } from "@/hooks/useTableControls";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useHighlightRow } from "@/hooks/useHighlightRow";
 import { useStoredViewPreference } from "@/hooks/useStoredViewPreference";
-import { usePermissions } from "@/hooks/use-permissions";
-import { PERMISSIONS } from "@/lib/permissions";
-import { LEAD_STAGES } from "@/convex/constants";
-import { daysSinceLeadActivity, isStaleLead as isQuietLead } from "@/lib/leads/staleLead";
-import { getCodedErrorMessage } from "@/lib/errors";
-import { interpolate } from "@/lib/i18n/interpolate";
-import { translateLeadStage } from "@/lib/i18n/statusLabels";
-import { NEXT_ACTION_TRANSLATION_KEYS, type LeadStage } from "./LeadStage";
-const LEAD_VIEW_OPTIONS = ["table", "kanban"] as const;
-type LeadView = (typeof LEAD_VIEW_OPTIONS)[number];
-const SCOPES = ["all", "active", "new", "quiet", "closing", "won"] as const;
-export type Scope = (typeof SCOPES)[number];
-/** The queue a `?scope=` link names; anything else opens the whole list. */
-const linkedScope = (value: string | null): Scope =>
-  SCOPES.find((scope) => scope === value) ?? "all";
-export function useLeadQueue() {
-  const { activeOrgId } = useOrg();
-  const { t, locale } = useLanguage();
+import { useTableControls } from "@/hooks/useTableControls";
+import type { OpenLeadDialog } from "./LeadDialogs";
+import { leadSource } from "./leadDisplay";
+import { groupLeads, isClosed, isQuiet, leadFromRow, waitsAreWhole, waitsByLead, type Lead } from "./leadView";
+import { useLeadEditor, type CurrentLead, type LeadEditor } from "./useLeadEditor";
+import { dataOf, useListReads, type LeadPage } from "./useLeadReads";
+
+const PAGE_SIZE = 100;
+
+export const SHOWS = ["all", "waiting", "new", "quiet", "nobody", "closing", "mine"] as const;
+export type Show = (typeof SHOWS)[number];
+/** What a `?scope=` link asks for. "won" opens the row of those who bought, under the list. */
+const LINKED: Record<string, Show> = { new: "new", quiet: "quiet", closing: "closing" };
+
+export const SORTS = ["turn", "newest", "oldest", "worked", "name", "stage", "seller"] as const;
+export type Sort = (typeof SORTS)[number];
+const VIEWS = ["table", "kanban"] as const;
+
+/** Everything the list of leads knows and lets someone do. The server checks each change again. */
+export function useLeadQueue(page: LeadPage) {
+  const { orgId, access, said, openStages } = page;
+  const { t, locale, now } = said;
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const prefillCustomerId = searchParams.get("customerId");
-  const { hasPermission } = usePermissions();
-  const canCreateLeads = hasPermission(PERMISSIONS.CREATE_LEADS);
-  const canEditLeads = hasPermission(PERMISSIONS.EDIT_LEADS);
-  const canDeleteLeads = hasPermission(PERMISSIONS.DELETE_LEADS);
-  const canViewUsers = hasPermission(PERMISSIONS.VIEW_USERS);
-  const {
-    results: leads,
-    status: leadsStatus,
-    loadMore: loadMoreLeads,
-  } = usePaginatedQuery(
-    api.leads.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-    { initialNumItems: 25 },
-  );
-  const removeLead = useMutation(api.leads.softDelete);
-  const updateLead = useMutation(api.leads.update);
-  const { results: memberships } = usePaginatedQuery(
-    api.memberships.list,
-    activeOrgId && canViewUsers ? { orgId: activeOrgId } : "skip",
-    { initialNumItems: 100 },
-  );
-  const orgSettings = useOrgSettings();
-  const logoUrl = useQuery(
-    api.orgSettings.getLogoUrl,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-  );
+  const params = useSearchParams();
+  const forCustomer = params.get("customerId") as Id<"customers"> | null;
+  const linkedLead = params.get("highlightId") as Id<"leads"> | null;
+  const [scope] = useState(() => params.get("scope"));
 
-  const [isLeadDialogOpen, setIsLeadDialogOpen] = useState(
-    Boolean(prefillCustomerId),
-  );
-  type LeadListItem = NonNullable<typeof leads>[number];
-  const [editingLead, setEditingLead] = useState<LeadListItem | null>(null);
-  const [leadToDelete, setLeadToDelete] = useState<LeadListItem | null>(null);
-  const [printingLead, setPrintingLead] = useState<LeadListItem | null>(null);
-  const [view, setView] = useStoredViewPreference<LeadView>(
-    `autoflow:${activeOrgId ?? "default"}:lead-view`,
-    "table",
-    LEAD_VIEW_OPTIONS,
-  );
-  const [stageFilter, setStageFilter] = useState<"ALL" | LeadStage>("ALL");
-  const [sourceFilter, setSourceFilter] = useState("ALL");
-  const [selecting, setSelecting] = useState(false);
-  const [selection, setSelectedLeadIds] = useState<Set<Id<"leads">>>(new Set());
-  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
-  const [defaultCustomerId, setDefaultCustomerId] =
-    useState<Id<"customers"> | null>(
-      () => prefillCustomerId as Id<"customers"> | null,
-    );
-  const [conversationCustomerId, setConversationCustomerId] =
-    useState<Id<"customers"> | null>(null);
-  const [scope, setScope] = useState<Scope>(() =>
-    linkedScope(searchParams.get("scope")),
-  );
+  const reads = useListReads(orgId);
+  const { results, status, loadMore } = usePaginatedQuery(api.leads.list, { orgId }, { initialNumItems: PAGE_SIZE });
+  const loaded = useMemo(() => results.map(leadFromRow), [results]);
+  const open = loaded.filter((lead) => !isClosed(lead));
+  const allRead = status === "Exhausted";
+  const waits = waitsByLead(dataOf(reads.waiting));
 
-  const {
-    search: searchQuery,
-    setSearch: setSearchQuery,
-    sortKey,
-    sortDir,
-    toggleSort,
-    setSort,
-    rows: searchedLeads,
-    isAutoLoading,
-  } = useTableControls({
-    data: leads,
-    searchFields: (l) => [
-      l.customerName,
-      l.phone,
-      l.email,
-      l.vehicleSummary,
-      l.assignedUserName,
-      l.source,
-      leadSource(l.source,locale),
-    ],
-    sortAccessors: {
-      customer: (l) => (l.customerName ?? "").toLowerCase(),
-      stage: (l) => l.stage,
-      owner: (l) => l.assignedUserName ?? "",
-      createdAt: (l) => l._creationTime,
-      updatedAt: (l) => l.updatedAt ?? l._creationTime,
-    },
+  const [view, setView] = useStoredViewPreference(`autoflow:${orgId}:lead-view`, "table", VIEWS);
+  const [show, setShow] = useState<Show>(() => LINKED[scope ?? ""] ?? "all");
+  const [stage, setStage] = useState("");
+  const [source, setSource] = useState("");
+  const [seller, setSeller] = useState("");
+  const [sort, setSort] = useState<Sort>("turn");
+  const narrowedBy = show !== "all" || stage !== "" || source !== "" || seller !== "";
+
+  // Leads arrive newest first, so what a choice looks for, and whoever has waited longest, may be on the last pages.
+  const waiterMissing = [...waits.keys()].some((id) => !loaded.some((lead) => lead.id === id));
+  const { search, setSearch, rows: found = [], isAutoLoading } = useTableControls<Lead>({
+    data: open,
+    searchFields: (lead) => [lead.name, lead.phone, lead.email, lead.car?.name, lead.seller?.name, lead.source, leadSource(lead.source, locale)],
     pagination: {
-      status: leadsStatus,
-      loadMore: loadMoreLeads,
-      batchSize: 25,
-      // Leads load newest first, so the quiet ones sit on the last pages.
-      exhaustWhen: scope === "quiet",
+      status,
+      loadMore,
+      batchSize: PAGE_SIZE,
+      exhaustWhen: narrowedBy || sort !== "turn" || waiterMissing || open.length === 0,
     },
   });
 
-  const sourceOptions = useMemo(
-    () =>
-      Array.from(
-        new Set((leads ?? []).map((lead) => lead.source).filter(Boolean)),
-      ).sort((first, second) => first.localeCompare(second)),
-    [leads],
-  );
-  // eslint-disable-next-line react-hooks/purity -- Keep every age indicator consistent within this render.
-  const currentTime = Date.now();
-  const getLeadAgeDays = (lead: LeadListItem) =>
-    Math.max(
-      0,
-      Math.floor((currentTime - lead._creationTime) / (24 * 60 * 60 * 1000)),
-    );
-
-  const getDaysSinceActivity = (lead: LeadListItem) =>
-    daysSinceLeadActivity(lead, currentTime);
-
-  const isStaleLead = (lead: LeadListItem) => isQuietLead(lead, currentTime);
-
-  const [owner, setOwner] = useState("ALL");
-  const active = (lead: LeadListItem) =>
-    lead.stage !== "WON" && lead.stage !== "LOST";
-  const closing = (lead: LeadListItem) =>
-    lead.stage === "NEGOTIATION" || lead.stage === "RESERVED";
-  const matching = (searchedLeads ?? []).filter(
-    (lead) =>
-      (sourceFilter === "ALL" || sourceFilter === lead.source) &&
-      (owner === "ALL" ||
-        !canViewUsers ||
-        owner === (lead.assignedUserId ?? "none")),
-  );
-  const filteredLeads = matching.filter(
-    (lead) =>
-      (stageFilter === "ALL" || stageFilter === lead.stage) &&
-      (scope === "all" ||
-        (scope === "active" && active(lead)) ||
-        (scope === "new" && lead.stage === "NEW") ||
-        (scope === "quiet" && isStaleLead(lead)) ||
-        (scope === "closing" && closing(lead)) ||
-        (scope === "won" && lead.stage === "WON")),
-  );
-  // A filter or role change must never leave hidden rows actionable.
-  const selectedLeads = filteredLeads.filter((lead) => selection.has(lead._id));
-  const selectedLeadIds = new Set(selectedLeads.map((lead) => lead._id));
-  if (selection.size !== selectedLeadIds.size)
-    setSelectedLeadIds(selectedLeadIds);
-  const toggleSelecting = () => {
-    setSelectedLeadIds(new Set());
-    setSelecting(!selecting);
+  const shows: Record<Show, (lead: Lead) => boolean> = {
+    all: () => true,
+    waiting: (lead) => waits.has(lead.id),
+    new: (lead) => lead.stage === "NEW",
+    quiet: (lead) => isQuiet(lead, now),
+    nobody: (lead) => !lead.seller,
+    closing: (lead) => lead.stage === "NEGOTIATION" || lead.stage === "RESERVED",
+    mine: (lead) => lead.seller?.id === access.me,
   };
-  const allFilteredSelected =
-    !!filteredLeads?.length &&
-    filteredLeads.every((lead) => selectedLeadIds.has(lead._id));
+  const orders: Record<Exclude<Sort, "turn">, (a: Lead, b: Lead) => number> = {
+    newest: (a, b) => b.addedAt - a.addedAt,
+    oldest: (a, b) => a.addedAt - b.addedAt,
+    worked: (a, b) => b.workedAt - a.workedAt,
+    name: (a, b) => a.name.localeCompare(b.name),
+    stage: (a, b) => openStages.indexOf(a.stage) - openStages.indexOf(b.stage),
+    seller: (a, b) => (a.seller?.name ?? "").localeCompare(b.seller?.name ?? ""),
+  };
+  const matching = found.filter(
+    (lead) =>
+      shows[show](lead) &&
+      (!stage || lead.stage === stage) &&
+      (!source || lead.source === source) &&
+      (!seller || lead.seller?.id === seller),
+  );
+  const shown = sort === "turn" ? matching : [...matching].sort(orders[sort]);
 
+  const [selecting, setSelecting] = useState(false);
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  // Only what is on the page can be changed together: a row a filter hides is not in it.
+  const selected = selecting ? shown.filter(({ id }) => marked.has(id)) : [];
+  const toggle = (id: string) =>
+    setMarked((before) => {
+      const after = new Set(before);
+      if (!after.delete(id)) after.add(id);
+      return after;
+    });
+
+  const current: CurrentLead = (id) => loaded.find((lead) => lead.id === id) ?? (allRead ? null : undefined);
+  const editor = useLeadEditor(page, current);
+  /** Once saved, the marks are done with. When some were refused they stay, for another try. */
+  function together<Value, Rest extends unknown[]>(change: (leads: readonly Lead[], value: Value, ...rest: Rest) => Promise<boolean>) {
+    return async (leads: readonly Lead[], value: Value, ...rest: Rest) => {
+      const saved = await change(leads, value, ...rest);
+      if (saved && leads.length > 1) setMarked(new Set());
+      return saved;
+    };
+  }
+  const listEditor: LeadEditor = {
+    ...editor,
+    setStage: together(editor.setStage),
+    give: together(editor.give),
+    lose: together(editor.lose),
+  };
+
+  const [dialog, setDialog] = useState<OpenLeadDialog | null>(null);
+  // Followed as it changes, so that a link used while this page is open opens the form too.
+  const [asked, setAsked] = useState<string | null>(null);
+  // A link never takes an open form away, and never puts a second customer into it.
+  const [held, setHeld] = useState<string | null>(null);
+  if (asked !== forCustomer) {
+    setAsked(forCustomer);
+    const wanted = access.create ? forCustomer : null;
+    const already = dialog?.kind === "add" && dialog.customerId === wanted;
+    setHeld(dialog && !already ? wanted : null);
+    if (wanted && !dialog) setDialog({ kind: "add", customerId: wanted });
+  }
   useEffect(() => {
-    if (!prefillCustomerId || !activeOrgId) return;
-    router.replace(`/${activeOrgId}/leads`, { scroll: false });
-  }, [activeOrgId, prefillCustomerId, router]);
+    if (forCustomer) router.replace(`/${orgId}/leads`, { scroll: false });
+  }, [forCustomer, orgId, router]);
+  useEffect(() => {
+    if (held) toast.warning(t("ProspectLinkHeld"));
+  }, [held, t]);
 
-  const highlightedLeadId = useHighlightRow({
-    // Fed the *rendered* rows: a row hidden by the active search or filter has
-    // no element to scroll to, and the hook must not report it as found.
-    rows: filteredLeads,
-    getId: (l) => l._id,
-    pagination: { status: leadsStatus, loadMore: loadMoreLeads, batchSize: 25 },
-  });
+  const highlighted = useHighlightRow({ rows: loaded, getId: ({ id }) => id, pagination: { status, loadMore, batchSize: PAGE_SIZE } });
+  const allWaitsRead = waitsAreWhole(dataOf(reads.waiting));
+  const reading = status === "LoadingFirstPage" || reads.waiting.state === "loading" || reads.quiet.state === "loading";
 
-  const handleEdit = (lead: LeadListItem) => {
-    if (!canEditLeads) return;
-    setEditingLead(lead);
-    setDefaultCustomerId(null);
-    setIsLeadDialogOpen(true);
-  };
-
-  const openLeadWorkspace = (leadId: Id<"leads">) => {
-    router.push(`/${activeOrgId}/leads/${leadId}`);
-  };
-
-  const handleAddNew = () => {
-    if (!canCreateLeads) return;
-    setEditingLead(null);
-    setDefaultCustomerId(null);
-    setIsLeadDialogOpen(true);
-  };
-
-  const handleDelete = async () => {
-    if (!canDeleteLeads || !activeOrgId || !leadToDelete) return;
-    try {
-      await removeLead({ orgId: activeOrgId, leadId: leadToDelete._id });
-      toast.success(t("LeadRemovedSuccess") || "Lead deleted successfully");
-      setLeadToDelete(null);
-    } catch (error) {
-      toast.error(getCodedErrorMessage(error, t) ?? t("LeadSaveError"));
-    }
-  };
-
-  const handleDownloadLeadQuote = async (lead: LeadListItem) => {
-    try {
-      setPrintingLead(lead);
-      // Wait for the (now-mounted) print template to actually paint before capturing it.
-      await new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(resolve)),
-      );
-      const saved = await downloadElementAsPdf(
-        "lead-quote-pdf-content",
-        `Quote_${lead.customerName}.pdf`,
-      );
-      if (saved) {
-        toast.success(t("QuoteGenerated") || "Quote generated");
-      } else {
-        toast.error(t("FailedGenerateQuote") || "Failed to generate Quote");
-      }
-    } catch {
-      toast.error(t("FailedGenerateQuote"));
-    } finally {
-      setPrintingLead(null);
-    }
-  };
-
-  const updateLeadStage = useStageChange();
-
-  const toggleLeadSelection = (leadId: Id<"leads">) => {
-    setSelectedLeadIds((currentIds) => {
-      const nextIds = new Set(currentIds);
-      if (nextIds.has(leadId)) nextIds.delete(leadId);
-      else nextIds.add(leadId);
-      return nextIds;
-    });
-  };
-
-  const toggleAllFilteredLeads = () => {
-    setSelectedLeadIds((currentIds) => {
-      const nextIds = new Set(currentIds);
-      if (allFilteredSelected)
-        filteredLeads?.forEach((lead) => nextIds.delete(lead._id));
-      else filteredLeads?.forEach((lead) => nextIds.add(lead._id));
-      return nextIds;
-    });
-  };
-
-  const runBulkLeadUpdate = async (
-    updates: Array<Promise<unknown>>,
-    successMessage: string,
-  ) => {
-    setIsBulkUpdating(true);
-    const settledUpdates = await Promise.allSettled(updates);
-    const failureCount = settledUpdates.filter(
-      (update) => update.status === "rejected",
-    ).length;
-    if (failureCount > 0) {
-      toast.error(
-        interpolate(
-          t(
-            failureCount === 1
-              ? "LeadBulkUpdateFailedOne"
-              : "LeadBulkUpdateFailedMany",
-          ),
-          { count: failureCount },
-        ),
-      );
-    } else {
-      toast.success(successMessage);
-      setSelectedLeadIds(new Set());
-    }
-    setIsBulkUpdating(false);
-  };
-
-  const handleBulkStageChange = (stage: LeadStage) => {
-    if (!activeOrgId || !canEditLeads) return;
-    void runBulkLeadUpdate(
-      selectedLeads.map((lead) =>
-        updateLead({ orgId: activeOrgId, leadId: lead._id, stage }),
-      ),
-      t("LeadStagesUpdated"),
-    );
-  };
-
-  const handleBulkAssignment = (assignedUserId: Id<"users">) => {
-    if (!canViewUsers) return;
-    if (!activeOrgId || !canEditLeads) return;
-    void runBulkLeadUpdate(
-      selectedLeads.map((lead) =>
-        updateLead({ orgId: activeOrgId, leadId: lead._id, assignedUserId }),
-      ),
-      t("LeadsAssigned"),
-    );
-  };
-
-  const leadsByStage = LEAD_STAGES.reduce(
-    (acc, stage) => {
-      acc[stage] = filteredLeads?.filter((lead) => lead.stage === stage) || [];
-      return acc;
-    },
-    {} as Record<LeadStage, LeadListItem[]>,
-  );
-
-  const translateStage = (stage: LeadStage) => translateLeadStage(stage, t);
-  const nextAction = (stage: LeadStage) =>
-    t(NEXT_ACTION_TRANSLATION_KEYS[stage]);
-
-  const priority = (lead: LeadListItem) =>
-    isStaleLead(lead)
-      ? "LeadRevisit"
-      : lead.stage === "NEW"
-        ? "LeadContact"
-        : active(lead)
-          ? "LeadMoving"
-          : "LeadOutcomes";
-  const groups = sortKey
-    ? [{ label: "", rows: filteredLeads }]
-    : ["LeadContact", "LeadRevisit", "LeadMoving", "LeadOutcomes"].map(
-        (label) => ({
-          label,
-          rows: filteredLeads.filter((l) => priority(l) === label),
-        }),
-      );
-  const counts = {
-    all: matching.length,
-    active: matching.filter(active).length,
-    new: matching.filter((l) => l.stage === "NEW").length,
-    quiet: matching.filter(isStaleLead).length,
-    closing: matching.filter(closing).length,
-    won: matching.filter((l) => l.stage === "WON").length,
-  };
-  const owners = [
-    ...new Map(
-      leads
-        .filter((l) => l.assignedUserId)
-        .map((l) => [l.assignedUserId!, l.assignedUserName || t("Unknown")]),
-    ).entries(),
-  ];
   return {
-    t,
-    locale,
-    canCreateLeads,
-    canDeleteLeads,
-    canEditLeads,
-    canViewUsers,
-    leadsStatus,
-    loadMoreLeads,
-    memberships,
-    orgSettings,
-    logoUrl,
-    isLeadDialogOpen,
-    setIsLeadDialogOpen,
-    editingLead,
-    leadToDelete,
-    setLeadToDelete,
-    printingLead,
+    page,
+    reads,
+    waits,
+    status,
+    loadMore: () => loadMore(PAGE_SIZE),
+    loading: reading,
+    allRead,
+    open,
+    groups: groupLeads(open, waits, now),
+    allWaitsRead,
+    /** How many of the open ones a choice would show. Only a whole list, and whole answers, give a number. */
+    countOf: (one: Show) => (allRead && (one !== "waiting" || allWaitsRead) ? open.filter(shows[one]).length : null),
+    shown,
+    shownGroups: groupLeads(shown, waits, now),
+    /** Pages that may hold a match are still arriving. */
+    finding: isAutoLoading,
+    narrowed: narrowedBy || search.trim() !== "",
     view,
     setView,
-    stageFilter,
-    setStageFilter,
-    sourceFilter,
-    setSourceFilter,
-    selecting,
-    toggleSelecting,
-    selectedLeadIds,
-    setSelectedLeadIds,
-    isBulkUpdating,
-    defaultCustomerId,
-    conversationCustomerId,
-    setConversationCustomerId,
-    searchQuery,
-    setSearchQuery,
-    sortKey,
-    sortDir,
-    toggleSort,
+    search,
+    setSearch,
+    show,
+    setShow,
+    stage,
+    setStage,
+    source,
+    setSource,
+    seller,
+    setSeller,
+    sort,
     setSort,
-    sourceOptions,
-    filteredLeads,
-    /** No match yet, but the pages that may hold one are still arriving. */
-    stillLooking: isAutoLoading && filteredLeads.length === 0,
-    allFilteredSelected,
-    highlightedLeadId,
-    handleEdit,
-    openLeadWorkspace,
-    handleAddNew,
-    handleDelete,
-    handleDownloadLeadQuote,
-    getLeadAgeDays,
-    getDaysSinceActivity,
-    isStaleLead,
-    updateLeadStage,
-    toggleLeadSelection,
-    toggleAllFilteredLeads,
-    handleBulkStageChange,
-    handleBulkAssignment,
-    leadsByStage,
-    translateStage,
-    nextAction,
-    scope,
-    setScope,
-    owner,
-    setOwner,
-    counts,
-    owners,
-    groups,
-    loading: !activeOrgId || leadsStatus === "LoadingFirstPage",
+    sources: [...new Set(open.map((lead) => lead.source).filter(Boolean))]
+      .map((one) => [one, leadSource(one, locale)] as const)
+      .sort((a, b) => a[1].localeCompare(b[1])),
+    sellers: [...new Map(open.flatMap(({ seller: one }) => (one ? [[one.id as string, one.name || t("Unknown")] as const] : [])))],
+    clear() {
+      setSearch("");
+      setShow("all");
+      setStage("");
+      setSource("");
+      setSeller("");
+    },
+    selecting,
+    setSelecting(on: boolean) {
+      setMarked(new Set());
+      setSelecting(on);
+    },
+    selected,
+    toggle,
+    selectAll: (on: boolean) => setMarked(new Set(on ? shown.map(({ id }) => id) : [])),
+    editor: listEditor,
+    current,
+    dialog,
+    setDialog,
+    highlighted,
+    /** A link named a lead that is not among the rows: it is closed, removed, or a choice hides it. */
+    linkedElsewhere:
+      linkedLead && !shown.some(({ id }) => id === linkedLead) && (allRead || loaded.some(({ id }) => id === linkedLead)) ? linkedLead : null,
+    startWithBought: scope === "won",
   };
 }
+
 export type LeadQueue = ReturnType<typeof useLeadQueue>;
-export type Lead = LeadQueue["filteredLeads"][number];

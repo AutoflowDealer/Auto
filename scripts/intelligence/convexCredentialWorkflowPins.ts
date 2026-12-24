@@ -93,7 +93,9 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // trusted script and the staging steps receive them as a value. No trigger, grant or credential step changed.
     // SCRUM-1151 step 3: two advisory jobs, verify-plan (no secret) and verify-screens, which reuses the
     // role audit's backend, seed, sign-in, candidate and egress steps. No new secret, trigger or permission.
-    "9878cf8d02b703d9a9c61157606910e50804de1a4be69cd73d8a26b4ccd33cb6",
+    // SCRUM-1151: the start job outputs `superseded` when the pull request head has moved, and the plan and
+    // publish jobs do not start then. No trigger, grant or credential step changed.
+    "d7afb65db7321ea3819ede85e772a21d8dd746c4b6a357ceda78800f3bd3c4f5",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales
@@ -110,7 +112,10 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // permissions are unchanged.
     // Previous pin d3fdaa32ecd1da4412a636bf8d0a2b36636fafb13ff96ed0aaa41a947e4bad8d.
     // Previous pin d8fdcec7304c4c8e92da8251f220bd57914b78064148445dcd42dd9c1834cae6 (verify's if was conditional).
-    "c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1",
+    // SCRUM-1178: the role jobs seed the explorer's cash and financed deals on their own local
+    // backend (same step and env) and the audit opens them. No new secret, trigger, grant or checkout.
+    // Previous pin c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1.
+    "dc5adc275d7ce07641f776c394325b62bbb5771cece2cf6ea67aa3d5a0f1a11e",
   "hunt-preview.yml":
     "cd526cad1f393adedc440a324e436b67e18804a7846df626f37c27b91f02f0ee",
   "prune-convex-previews.yml":
@@ -136,8 +141,12 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // SCRUM-1223: the browser step runs the scenarios config before the full suite, so the
   // explorers attest single-org QA seats. Same commands; no credential, grant or tripwire change.
   // Previous pin 03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387.
+  // SCRUM-1223: the role audit runs on a second runner-local backend in this job, with the same
+  // start, env, deploy, mark, seed, verify and stop commands as the first. No new secret or grant.
+  // The new steps use the local admin key and the Clerk and hunt-seat secrets this job already has.
+  // Previous pin 4abf5fa67a9c401753ab12eb84da6d56aec714116119787af746e1f3a22d6c0f.
   "regression-library.yml":
-    "4abf5fa67a9c401753ab12eb84da6d56aec714116119787af746e1f3a22d6c0f",
+    "a78b9c48669c38c26e9292566e0fb164b84ebe2934bf080bcce12faa25ab8661",
   "convex-preview-key-diagnostic.yml":
     "cb33b1b8f2e26457d00f78f31b6460e14df19b2b6f8254e720ca097a8c66dd8c",
   // SCRUM-1026 PR B: self-hosted release target (target selector step, a

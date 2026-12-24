@@ -11,8 +11,17 @@ import {
   switchOnAi,
 } from "../test-utils/aiDraftsFixture";
 import type { AiTest, Dealership, Network } from "../test-utils/aiDraftsFixture";
+import {
+  FB_SENDER,
+  IG_SENDER,
+  answer,
+  lastMessageNumber,
+  runJobs,
+  send,
+  sendFacebook,
+} from "../test-utils/leadAgentFixture";
+import type { SendOptions } from "../test-utils/leadAgentFixture";
 import schema from "./schema";
-import { internal } from "./_generated/api";
 import { rateLimiter } from "./rateLimit";
 
 const ORIGINAL_MASTER = process.env.AI_KEY_ENCRYPTION_KEY;
@@ -20,9 +29,6 @@ const ORIGINAL_CLASS = process.env.AUTOFLOW_DEPLOYMENT_CLASS;
 const ORIGINAL_CLOUD_URL = process.env.CONVEX_CLOUD_URL;
 // 22:30 UTC on the 22nd is already the 23rd in Amman.
 const NOW = new Date("2026-12-22T22:30:00Z");
-const IG_SENDER = "ig_sender_1";
-const FB_SENDER = "fb_sender_1";
-
 const EN_INTRO =
   'Hi, welcome! This is the automated assistant for Acme Motors. Ask me about any car, and if you\'d like to talk to someone from our team, just write "I want a person".';
 const AR_INTRO =
@@ -34,7 +40,6 @@ const AR_INVITE = "شو رأيك تيجي تشوفها وتجربها؟ احكي
 const EN_HANDOVER = "A colleague will answer this one directly and will be in touch shortly.";
 
 let consoleLines: string[] = [];
-let messageCounter = 0;
 
 beforeEach(() => {
   process.env.AI_KEY_ENCRYPTION_KEY = MASTER_KEY;
@@ -108,60 +113,6 @@ async function ready(parts: Parts = {}): Promise<{ t: AiTest; d: Dealership }> {
   return { t, d };
 }
 
-const answer = (over: Record<string, unknown> = {}): Response =>
-  anthropicMessage(
-    JSON.stringify({
-      intents: ["availability"],
-      customerName: null,
-      phone: null,
-      preferredDate: null,
-      preferredTime: null,
-      ...over,
-    })
-  );
-
-interface SendOptions {
-  kind?: "dm" | "comment";
-  senderText?: string | null;
-  suffix?: string;
-  mediaId?: string;
-}
-
-function send(t: AiTest, d: Dealership, text: string, opts: SendOptions = {}) {
-  messageCounter += 1;
-  const senderText = opts.senderText === undefined ? text : (opts.senderText ?? undefined);
-  return t.mutation(internal.instagramEngagement.handleIncomingInstagramEvent, {
-    orgId: d.orgId,
-    kind: opts.kind ?? "dm",
-    externalId: `mid_${messageCounter}`,
-    senderInstagramId: `${IG_SENDER}${opts.suffix ?? ""}`,
-    text,
-    mediaId: opts.mediaId,
-    ...(senderText === undefined ? {} : { senderText }),
-  });
-}
-
-function sendFacebook(t: AiTest, d: Dealership, text: string, opts: SendOptions = {}) {
-  messageCounter += 1;
-  const senderText = opts.senderText === undefined ? text : (opts.senderText ?? undefined);
-  return t.mutation(internal.facebookEngagement.handleIncomingFacebookEvent, {
-    orgId: d.orgId,
-    kind: opts.kind ?? "dm",
-    externalId: `fbmid_${messageCounter}`,
-    senderFacebookId: `${FB_SENDER}${opts.suffix ?? ""}`,
-    text,
-    ...(senderText === undefined ? {} : { senderText }),
-  });
-}
-
-/** Runs the delayed shadow jobs to completion. */
-async function runJobs(t: AiTest): Promise<void> {
-  for (let pass = 0; pass < 3; pass += 1) {
-    vi.advanceTimersByTime(15_000);
-    await t.finishInProgressScheduledFunctions();
-  }
-}
-
 const rows = (t: AiTest) => t.run((ctx) => ctx.db.query("leadAgentShadowReplies").take(500));
 const shadowJobs = (t: AiTest) =>
   t.run(async (ctx) =>
@@ -221,7 +172,7 @@ describe("the recorded reply", () => {
       orgId: d.orgId,
       customerId: d.customerId,
       platform: "instagram",
-      externalId: `mid_${messageCounter}`,
+      externalId: `mid_${lastMessageNumber()}`,
       vehicleLabel: "2025 BYD Qin L",
       status: "recorded",
       locale,
@@ -370,6 +321,7 @@ describe("vehicle facts", () => {
     await runJobs(t);
     const [row] = await rows(t);
     expect(row.vehicleLabel).toBeUndefined();
+    expect(row.vehicleFacts).toBeUndefined();
     expect(row.replyText).not.toContain("SENTINELMAKE");
     expect(row.sentenceKeys).toEqual(["firstContact", "whichCar"]);
   });
@@ -385,6 +337,43 @@ describe("vehicle facts", () => {
     const [row] = await rows(t);
     expect(row.sentenceKeys).toContain("specs");
     expect(row.replyText?.includes("passed inspection")).toBe(passed);
+    expect(row.vehicleFacts?.inspectionPassed).toBe(passed);
+    // Built from the stored row: the details sentence must state exactly what was kept.
+    const stored = row.vehicleFacts;
+    const clause = stored?.inspectionPassed ? ", and it has passed inspection" : "";
+    expect(row.replyText).toContain(
+      `Its details: ${stored?.mileage?.toLocaleString("en-US")} km, ${stored?.color}, ${stored?.transmission} transmission${clause}.`
+    );
+  });
+
+  const SEEDED_FACTS = { status: "AVAILABLE", mileage: 1200, color: "Black", transmission: "Automatic", inspectionPassed: false };
+
+  async function recordedFacts(t: AiTest, d: Dealership) {
+    stubNetwork(() => answer());
+    await send(t, d, "is it available?");
+    await runJobs(t);
+    return (await rows(t))[0].vehicleFacts;
+  }
+
+  test("a reply about a car keeps the facts it used after the car is sold", async () => {
+    // Values no other test seeds, so a row that stores a constant instead of the car's own value fails.
+    const own = { vin: "LC0C14DA5S0000001", mileage: 37_250, color: "Pearl White", transmission: "CVT" };
+    const { t, d } = await ready({ vehicle: own });
+    const used = { ...SEEDED_FACTS, ...own };
+    expect(await recordedFacts(t, d)).toStrictEqual(used);
+    await t.run((ctx) => ctx.db.patch(d.vehicleId, { status: "SOLD", mileage: 9000 }));
+    expect((await rows(t))[0].vehicleFacts).toStrictEqual(used);
+  });
+
+  test("a car without a VIN stores its facts without one", async () => {
+    const { t, d } = await ready();
+    expect(await recordedFacts(t, d)).toStrictEqual(SEEDED_FACTS);
+  });
+
+  test("a reply about an already sold car stores that status and says it is not available", async () => {
+    const { t, d } = await ready({ vehicle: { status: "SOLD" } });
+    expect(await recordedFacts(t, d)).toStrictEqual({ ...SEEDED_FACTS, status: "SOLD" });
+    expect((await rows(t))[0].replyText).toContain("Sorry, the 2025 BYD Qin L isn't available right now.");
   });
 
   const addNewerCar = (t: AiTest, d: Dealership) =>
@@ -590,6 +579,7 @@ describe("failures store the fixed reason only", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ status: "failed", failureReason: reason });
     expect(stored[0].replyText).toBeUndefined();
+    expect(stored[0].vehicleFacts).toBeUndefined();
     const everything = `${JSON.stringify(stored)}\n${consoleLines.join("\n")}`;
     expect(everything).not.toContain("SENTINEL");
     expect(everything).not.toContain(FAKE_KEY);
