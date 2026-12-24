@@ -241,6 +241,31 @@ describe("SCRUM-1255: the customer is held by id", () => {
     expect(chosen()).toBe("");
   });
 
+  test("a record that cannot be read stays in the saved draft until another customer is picked", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    stubs.customer = () => { reads += 1; throw new Error("Synthetic read refusal"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(3)} />);
+    const readsAfterRefusal = reads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(stubs.saved.at(-1)).toMatchObject({ currentStep: 2, selectedCustomerId: "c1" });
+    expect(chosen()).toBe("");
+    expect(reads).toBe(readsAfterRefusal);
+    // Convex hands back the same object until the record changes.
+    const picked = { _id: "c2", firstName: "Picked" };
+    stubs.customer = () => picked;
+    fireEvent.click(screen.getByText("pick"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(chosen()).toBe("Picked");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stubs.saved.at(-1)).toMatchObject({ selectedCustomerId: "c2" });
+  });
+
+  test.each([["en", /delet/i], ["ar", /حذف|محذوف/]] as const)("the %s unreadable-customer message does not claim a deletion", (locale, claim) => {
+    expect(dictionaries[locale].WizardCustomerUnavailable).not.toMatch(claim);
+  });
+
   test("a stored price and desired profit come back as one price", () => {
     render(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(1)} />);
     expect(screen.getByTestId("seed").getAttribute("data-price")).toBe("20500");

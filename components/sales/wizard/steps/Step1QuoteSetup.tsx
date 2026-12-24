@@ -27,14 +27,13 @@ import { usePickerAvailability } from "../hooks/usePickerAvailability";
 import type { VehicleLineItem, WizardLaunchSeed } from "../types";
 import { saleDraftReducer, saleTotal, toDraft, type SaleDraftAction } from "../saleDraft";
 import { FinancePanel } from "../components/FinancePanel";
-import { Checkbox } from "@/components/ui/checkbox";
+import { CustomerStatusChecklist } from "../components/CustomerStatusChecklist";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { VehicleCostBar } from "../components/VehicleCostBar";
 import { useProfitApproval } from "@/components/sales/ProfitApprovalNotice";
-import { translateCustomerStatusLabel } from "@/lib/i18n/defaultLabels";
 import {
   isRequestedFinancingTermValid,
   matchingCustomerEligibilityStatusIds,
@@ -104,15 +103,10 @@ export default function Step1QuoteSetup({
     dispatch(action);
   };
 
-  // Undefined while loading: "none configured" is only true once the list has
-  // loaded empty (SCRUM-628 F-12).
   const customerStatusRows = useQuery(
     api.orgCustomerStatuses.listForQuotes,
     activeOrgId ? { orgId: activeOrgId } : "skip"
   );
-  const customerStatusesLoading = customerStatusRows === undefined;
-  const customerStatusOptions =
-    customerStatusRows ?? [];
 
   const financeCompanies = useQuery(
     api.finance.listCompanies,
@@ -185,9 +179,12 @@ export default function Step1QuoteSetup({
   // total so the rest of this form's logic (which is entirely single-vehicle)
   // doesn't need to change.
   const handleVehicleItemsChange = (items: VehicleLineItem[]) => {
-    form.setValue("vehicleId", items[0]?.vehicleId ?? "");
-    form.setValue("vehiclePrice", saleTotal({ ...draft, lines: items }));
-    edit({ type: "setLines", lines: items });
+    // The draft decides each car's price; the form shows what it decided.
+    const action: SaleDraftAction = { type: "setLines", lines: items };
+    const next = saleDraftReducer(draft, action);
+    form.setValue("vehicleId", next.lines[0]?.vehicleId ?? "");
+    form.setValue("vehiclePrice", saleTotal(next));
+    if (next !== draft) edit(action);
   };
 
   // Resolve against the merged picker list, not just AVAILABLE stock — a sourced
@@ -455,8 +452,7 @@ export default function Step1QuoteSetup({
                     value={field.value}
                     onChange={(id, price) => {
                       field.onChange(id);
-                      form.setValue("vehiclePrice", price);
-                      edit({ type: "setLines", lines: [{ vehicleId: id, unitPrice: price }] });
+                      handleVehicleItemsChange([{ vehicleId: id, unitPrice: price }]);
                     }}
                     onSourceVehicle={async (data) => {
                       if (!activeOrgId) throw new Error("No org selected");
@@ -596,38 +592,11 @@ export default function Step1QuoteSetup({
 
         {/* Customer Statuses */}
         {!isCash && (
-          <div className="space-y-3">
-            <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-              {t("CustomerStatusReqs")}
-            </label>
-            {customerStatusesLoading ? (
-              <p className="text-sm text-muted-foreground" aria-busy="true">
-                {t("CustomerStatusesLoading" as any)}
-              </p>
-            ) : customerStatusOptions.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {t("NoCustomerStatusesConfigured" as any) ?? "No customer statuses configured yet — set them up in Finance Settings."}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
-                {customerStatusOptions.map((option) => (
-                  <div key={option._id} className="flex items-center gap-2 rounded-md border p-4">
-                    <Checkbox
-                      id={`status-${option._id}`}
-                      checked={customerStatuses.includes(option._id)}
-                      onCheckedChange={() => edit({ type: "toggleStatus", statusId: option._id })}
-                    />
-                    <label
-                      htmlFor={`status-${option._id}`}
-                      className="font-normal text-sm cursor-pointer select-none leading-none"
-                    >
-                      {translateCustomerStatusLabel(option.label, locale)}
-                    </label>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <CustomerStatusChecklist
+            options={customerStatusRows}
+            selected={customerStatuses}
+            onToggle={(statusId) => edit({ type: "toggleStatus", statusId })}
+          />
         )}
 
         {/* Finance panel */}

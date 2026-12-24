@@ -73,7 +73,7 @@ export function SalesWizard({
     activeOrgId && !skipDbDraftQuery ? { orgId: activeOrgId as Id<"organizations"> } : "skip"
   );
 
-  const [currentStep, setCurrentStep] = useState(() => (resumeDraft ? resumeStep(resumeDraft) : 1));
+  const [currentStep, setCurrentStep] = useState<number>(() => (resumeDraft ? resumeStep(resumeDraft) : 1));
   const [wizardData, setWizardData] = useState<WizardData>(() => {
     if (resumeDraft) return toStored(fromStored(resumeDraft.wizardData));
     return {
@@ -103,21 +103,24 @@ export function SalesWizard({
     resumeDraft ? resumeDraft.selectedCustomerId ?? undefined : initialCustomerId
   );
   const [customerRecord, setCustomerRecord] = useState<Doc<"customers"> | null>(null);
-  const [customerUnavailable, setCustomerUnavailable] = useState(false);
-  const selectedCustomer = customerRecord && customerRecord._id === customerId ? customerRecord : null;
-  const isCustomerPending = !!customerId && !selectedCustomer;
+  // A record that could not be read selects nobody. Its id stays, so the saved
+  // draft keeps it: the cause is not known here and may pass.
+  const [unreadableId, setUnreadableId] = useState<string>();
+  const customerUnavailable = !!customerId && customerId === unreadableId;
+  const selectedCustomer =
+    !customerUnavailable && customerRecord && customerRecord._id === customerId ? customerRecord : null;
+  const isCustomerPending = !!customerId && !selectedCustomer && !customerUnavailable;
 
   function handleSelectCustomer(customer: Doc<"customers"> | null) {
     setCustomerRecord(customer);
     setCustomerId(customer?._id);
-    setCustomerUnavailable(false);
+    setUnreadableId(undefined);
   }
 
   function handleCustomerUnavailable() {
     // A finished quote keeps the record it was made with.
     if (currentStep === 4) return;
-    setCustomerId(undefined);
-    setCustomerUnavailable(true);
+    setUnreadableId(customerId);
     setCurrentStep((step) => Math.min(step, 2));
   }
   const [finalQuoteData, setFinalQuoteData] = useState<{
@@ -280,7 +283,7 @@ export function SalesWizard({
           />
         )}
 
-        {activeOrgId && customerId && (
+        {activeOrgId && customerId && !customerUnavailable && (
           <MoneySurfaceErrorBoundary key={customerId} fallback={null} onError={handleCustomerUnavailable}>
             <CustomerRecordRead
               orgId={activeOrgId as Id<"organizations">}

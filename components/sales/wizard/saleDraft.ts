@@ -80,10 +80,23 @@ function withoutCompany(draft: SaleDraft): SaleDraft {
   return { ...draft, selectedCompanyId: undefined };
 }
 
+/**
+ * A car already on the sale keeps its price: the pickers hand over the list
+ * price even when the chosen car is picked again. Nothing changed, nothing cleared.
+ */
+function withLines(draft: SaleDraft, picked: VehicleLineItem[]): SaleDraft {
+  const lines = picked.map(
+    (line) =>
+      draft.lines.find((held) => held.vehicleId && held.vehicleId === line.vehicleId && held.unitPrice > 0) ?? line
+  );
+  const unchanged = lines.length === draft.lines.length && lines.every((line, index) => line === draft.lines[index]);
+  return unchanged ? draft : withoutCompany({ ...draft, lines });
+}
+
 export function saleDraftReducer(draft: SaleDraft, action: SaleDraftAction): SaleDraft {
   switch (action.type) {
     case "setLines":
-      return withoutCompany({ ...draft, lines: action.lines });
+      return withLines(draft, action.lines);
     case "setPrice":
       return withoutCompany({
         ...draft,

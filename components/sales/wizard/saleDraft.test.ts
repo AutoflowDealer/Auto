@@ -30,6 +30,30 @@ describe("a stored sale read back", () => {
   });
 });
 
+describe("choosing a car that is already chosen", () => {
+  const chosen = (data: WizardData) => toDraft({ ...data, selectedCompanyId: "company_1" });
+
+  test("one car: its price and the company stay", () => {
+    const draft = chosen({ ...base, vehiclePrice: 32_000, desiredProfit: 0 });
+    const next = saleDraftReducer(draft, { type: "setLines", lines: [{ vehicleId: "a", unitPrice: 30_000 }] });
+    expect(next.lines).toEqual([{ vehicleId: "a", unitPrice: 32_000 }]);
+    expect(next.selectedCompanyId).toBe("company_1");
+  });
+
+  test("several cars: the row keeps its price and the company stays", () => {
+    const draft = chosen({ ...base, vehiclePrice: 31_000, vehicleItems: rows });
+    const next = saleDraftReducer(draft, { type: "setLines", lines: [rows[0], { vehicleId: "b", unitPrice: 15_000 }] });
+    expect(next.lines).toEqual(rows);
+    expect(next.selectedCompanyId).toBe("company_1");
+  });
+
+  test("another car takes its own price and clears the company", () => {
+    const next = saleDraftReducer(chosen(base), { type: "setLines", lines: [{ vehicleId: "z", unitPrice: 9_000 }] });
+    expect(next.lines).toEqual([{ vehicleId: "z", unitPrice: 9_000 }]);
+    expect(next.selectedCompanyId).toBeUndefined();
+  });
+});
+
 describe("an edit clears the chosen company", () => {
   const chosen = toDraft({ ...base, selectedCompanyId: "company_1" });
   const edits: SaleDraftAction[] = [

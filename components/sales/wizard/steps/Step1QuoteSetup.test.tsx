@@ -58,13 +58,17 @@ vi.mock("convex/react", async () => {
 vi.mock("../components/VehiclePicker", async () => {
   const { useState } = await import("react");
   return {
-    default: function MockVehiclePicker({ initialSourceData, onSourceVehicle }: {
+    default: function MockVehiclePicker({ initialSourceData, onSourceVehicle, value, onChange }: {
+      value: string;
+      onChange: (id: string, price: number) => void;
       initialSourceData?: { make: string };
       onSourceVehicle?: (data: Record<string, unknown>) => Promise<string>;
     }) {
       const [sourceError, setSourceError] = useState("");
       return (
         <div data-testid="single-picker" data-source-make={initialSourceData?.make ?? ""}>
+          {/* The car already chosen, picked again: the picker hands over its list price. */}
+          <button type="button" data-testid="pick-chosen-car" onClick={() => onChange(value, 30_000)} />
           {/* Submits a sourced vehicle that never had a supplier picked, as the real form could not but a caller could. */}
           <button
             type="button"
@@ -360,6 +364,19 @@ describe("SCRUM-1255: one price per car", () => {
     expect(field(container, "vehiclePrice").value).toBe("19000");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: dictionaries.en.Next })); });
     expect(onNext.mock.calls[0][0]).toMatchObject({ vehiclePrice: 19_000, vehicleItems: undefined });
+  });
+
+  test("picking the chosen car again keeps its price and the chosen company", async () => {
+    stubs.verdict = { status: "NOT_REQUIRED", margin: 1, minimumProfit: 0 };
+    const onNext = vi.fn();
+    const { container } = render(<Step1QuoteSetup paymentType="INSTALLMENT" onNext={onNext}
+      initialData={{ vehicleId: VEHICLE, vehiclePrice: 32_000, desiredProfit: 0, downPayment: 1_000, termMonths: 60,
+        selectedCompanyId: "OTHER", manualExecutionFees: 0 }} />);
+    fireEvent.click(screen.getByTestId("pick-chosen-car"));
+    expect(field(container, "vehiclePrice").value).toBe("32000");
+    expect(screen.queryByTestId("finance-company-reset-notice")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: dictionaries.en.Next })); });
+    expect(onNext.mock.calls[0]?.[0]).toMatchObject({ vehiclePrice: 32_000, selectedCompanyId: "OTHER" });
   });
 
   test("changing the first payment clears the chosen company and says so", () => {

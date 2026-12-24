@@ -15,9 +15,9 @@ an answer could leave a figure from the old answer in the quote.
 ## Decision
 
 Invariant: the price shown for a car is the one selling price of that car for this sale. It is the price checked against
-the lowest allowed price, sent for approval, used for the instalments, shown in the review and saved in the quote. The
-server recomputes and refuses. No draft, resume, link or change of payment type alters it, drops it, or attaches it to
-another customer or car without the person seeing it.
+the lowest allowed price, sent for approval, used for the instalments, shown in the review and saved in the quote. For several cars
+the server saves the sum of the car prices, whatever total was sent. No draft, resume, link or change of payment type
+alters it, drops it, or attaches it to another customer or car without the person seeing it.
 
 ### One owner
 
@@ -40,7 +40,9 @@ chosen.
 ### Customer
 
 The draft holds the customer's id only and the record is read from it. Resuming an approved request starts without a
-customer, because the request does not name one. A customer that was deleted returns the person to the customer step.
+customer, because the request does not name one. A record that cannot be read (deleted, permission removed or a temporary fault; the screen
+cannot tell which) returns the person to the customer step with nobody selected, and the saved draft keeps the stored
+id until the person picks a customer.
 
 ## Role policy
 
