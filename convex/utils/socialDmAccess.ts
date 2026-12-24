@@ -1,9 +1,9 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { messageContradictsVehicle } from "./namedVehicle";
 import { PERMISSIONS } from "./permissions";
 import { requirePlanFeature } from "./subscriptionFeatures";
 import { requireTenantAuth } from "./tenancy";
-import { messageContradictsVehicle } from "./vehicleTextMatch";
 
 interface DmAccessArgs {
   orgId: Id<"organizations">;

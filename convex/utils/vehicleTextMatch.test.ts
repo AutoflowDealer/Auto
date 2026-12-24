@@ -1,12 +1,7 @@
 import { expect, test, describe } from "vitest";
 import { Id } from "../_generated/dataModel";
-import {
-  findNamedVehicle,
-  matchMessageVehicle,
-  matchVehicleFromText,
-  messageContradictsVehicle,
-  suggestVehiclesFromText,
-} from "./vehicleTextMatch";
+import { findNamedVehicle, messageContradictsVehicle } from "./namedVehicle";
+import { matchMessageVehicle, matchVehicleFromText, suggestVehiclesFromText } from "./vehicleTextMatch";
 
 function vehicle(
   id: string,
