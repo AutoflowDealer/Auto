@@ -36,7 +36,8 @@ async function setup(pilot: "both" | "first" | "none" = "first"): Promise<Setup>
   const t = newHarness(modules);
   const orgId = await seedOrg(t, "ads_owner");
   const otherOrgId = await seedOrg(t, "other_owner");
-  const ids = pilot === "both" ? `${orgId}, ${otherOrgId}` : pilot === "first" ? ` ${orgId} ` : "";
+  const pilotLists = { both: `${orgId}, ${otherOrgId}`, first: ` ${orgId} `, none: "" };
+  const ids = pilotLists[pilot];
   vi.stubEnv("META_ADS_PILOT_ORG_IDS", ids);
   vi.stubEnv("META_ADS_ENCRYPTION_KEY", MASTER_KEY);
   return { t, orgId, otherOrgId, owner: t.withIdentity({ subject: "ads_owner" }) };
@@ -126,8 +127,9 @@ describe("secret handling (I2)", () => {
     for (const surface of [JSON.stringify(result), JSON.stringify(status), await dumpEverything(t), logged.join("\n")]) {
       expect(surface).not.toContain(SYNTHETIC_TOKEN);
     }
-    expect(Object.keys(status).sort()).toEqual(
-      ["accounts", "connectedAt", "generation", "lastCheckedAt", "pendingAccounts", "reasonCode", "status"].sort()
+    // Object keys are unique, so comparing them as sets loses nothing.
+    expect(new Set(Object.keys(status))).toEqual(
+      new Set(["accounts", "connectedAt", "generation", "lastCheckedAt", "pendingAccounts", "reasonCode", "status"])
     );
     expect(JSON.stringify(status)).not.toMatch(/ciphertext|"iv"|keyVersion/);
   });
@@ -256,7 +258,8 @@ describe("selection (A3)", () => {
       owner.mutation(api.ads.metaConnection.selectAccounts, { orgId, generation, accountIds: ["1001", "1002", "1001"] })
     ).resolves.toEqual({ selected: 2 });
     const first = await t.run((ctx) => ctx.db.query("metaAdAccounts").collect());
-    expect(first.map((a) => [a.metaAccountId, a.status]).sort()).toEqual([["1001", "healthy"], ["1002", "healthy"]]);
+    const byAccountId = [...first].sort((a, b) => a.metaAccountId.localeCompare(b.metaAccountId));
+    expect(byAccountId.map((a) => [a.metaAccountId, a.status])).toEqual([["1001", "healthy"], ["1002", "healthy"]]);
     const keptId = first.find((a) => a.metaAccountId === "1001")!._id;
     await t.run((ctx) => ctx.db.patch(keptId, { lastSpendSyncAt: 777 }));
 

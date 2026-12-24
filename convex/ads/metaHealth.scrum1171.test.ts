@@ -69,8 +69,8 @@ async function history(t: Harness) {
     campaigns: await ctx.db.query("adCampaigns").collect(),
     insights: await ctx.db.query("adInsightsDaily").collect(),
     clocks: (await ctx.db.query("metaAdAccounts").collect())
-      .map((a) => [a.metaAccountId, a.lastSpendSyncAt, a.lastLeadsSyncAt])
-      .sort(),
+      .sort((a, b) => a.metaAccountId.localeCompare(b.metaAccountId))
+      .map((a) => [a.metaAccountId, a.lastSpendSyncAt, a.lastLeadsSyncAt]),
   }));
 }
 
@@ -80,7 +80,12 @@ async function connection(t: Harness) {
 
 async function accountStates(t: Harness) {
   const rows = await t.run((ctx) => ctx.db.query("metaAdAccounts").collect());
-  return Object.fromEntries(rows.map((a) => [a.metaAccountId, `${a.status}${a.reasonCode ? `/${a.reasonCode}` : ""}`]));
+  return Object.fromEntries(
+    rows.map((a) => {
+      const reason = a.reasonCode ? `/${a.reasonCode}` : "";
+      return [a.metaAccountId, `${a.status}${reason}`];
+    })
+  );
 }
 
 const runCheck = (t: Harness, orgId: Id<"organizations">) => t.action(internal.ads.metaHealth.healthCheckOrg, { orgId });
