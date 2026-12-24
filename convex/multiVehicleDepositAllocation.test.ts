@@ -2122,7 +2122,7 @@ describe("releasing the same row twice from the same screen", () => {
     // that a STALE generation still suppresses (which is why it must advance),
     // and `hooks/useCommandIdentity.test.tsx` proves the client lifecycle.
     const source = readFileSync(
-      join(process.cwd(), "components/vehicles/VehicleDetailsDialog.tsx"),
+      join(process.cwd(), "components/vehicles/page/useHeldDeposits.ts"),
       "utf8"
     );
     const start = source.indexOf("await releaseDeposit({");

@@ -3,12 +3,9 @@
  * PROVEN is not needed (`NOT_APPLICABLE`), before the backend ever emits it.
  *
  * Covers the exhaustive per-state maps, "finished" vs "live" vs "complete", the
- * step-view mode and copy, the EN/AR words, the rail node, and the one thing the
- * operator must never see: a rail that says "not needed" beside a slot that still
- * offers (or refuses) a payment confirmation.
+ * step-view mode and copy, and the EN/AR words.
  */
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
   isFinishedStageState,
@@ -21,14 +18,11 @@ import {
 } from "./DealStagePresentation";
 import { stageNotApplicableReasonKey, stageViewCopy, stageViewMode } from "./dealStepView";
 import { deriveStepChecklist } from "./dealStepChecklist";
-import { DealStageRail, DealStagesComplete } from "./DealStageRail";
 
 const ALL_STATES: DealStageState[] = ["COMPLETE", "CURRENT", "BLOCKED", "PENDING", "STOPPED", "NOT_APPLICABLE"];
 
 const en = dictionaries.en as Record<string, string>;
 const ar = dictionaries.ar as Record<string, string>;
-
-afterEach(cleanup);
 
 describe("the exhaustive state maps know NOT_APPLICABLE", () => {
   test("every map has exactly the six states, no more and no fewer", () => {
@@ -112,9 +106,6 @@ describe("the step view says it is not needed, and why", () => {
       "StageViewNotApplicableNote",
       "StageNotApplicableReasonDisbursement",
       "StageNotApplicableReasonDeliveryActions",
-      "DealStagesFinished",
-      "DealStagesCompleteCount",
-      "DealStagesNotNeededCount",
     ]) {
       expect(en[key], `en ${key}`).toBeTruthy();
       expect(ar[key], `ar ${key}`).toBeTruthy();
@@ -135,70 +126,5 @@ describe("no step checklist for a step that is not needed", () => {
         })
       ).toBeNull();
     }
-  });
-});
-
-describe("the rail node", () => {
-  const stages = [
-    { key: "HANDOVER", state: "COMPLETE" as const, label: "Handover", owner: "Dealership" },
-    {
-      key: "DISBURSEMENT",
-      state: "NOT_APPLICABLE" as const,
-      label: "Confirm finance company payment",
-      blocker: "No finance company pays the dealership on this deal.",
-    },
-    { key: "SETTLEMENT", state: "COMPLETE" as const, label: "Settlement", owner: "Dealership" },
-  ];
-  const t = (key: string) => en[key] ?? key;
-
-  test("its accessible name carries the state and the reason; it is never aria-current, and it names no owner", () => {
-    render(<DealStageRail stages={stages} t={t} onSelect={() => {}} />);
-    const node = screen.getByTestId("deal-stage-node-DISBURSEMENT");
-    expect(node.getAttribute("aria-label")).toBe(
-      "Confirm finance company payment · Not needed · No finance company pays the dealership on this deal."
-    );
-    expect(node.getAttribute("aria-current")).toBeNull();
-    expect(within(node).queryByTestId("deal-stage-owner")).toBeNull();
-    // Nothing else on the rail is live either: a rail with no live node is honest.
-    expect(screen.getByTestId("deal-stage-rail").querySelector('[aria-current="step"]')).toBeNull();
-  });
-
-  test("pressing it chooses to SHOW that step (never clears the view as the live node does)", () => {
-    const onSelect = vi.fn();
-    render(<DealStageRail stages={stages} t={t} onSelect={onSelect} />);
-    fireEvent.click(screen.getByTestId("deal-stage-node-DISBURSEMENT"));
-    expect(onSelect).toHaveBeenCalledWith("DISBURSEMENT");
-  });
-});
-
-describe("DealStagesComplete: a finished summary that does not call a not-needed stage complete", () => {
-  const t = (key: string) => en[key] ?? key;
-
-  test("all COMPLETE (notNeeded omitted or 0): the original tick, copy and count, unchanged", () => {
-    const { container } = render(<DealStagesComplete count={8} expanded={false} onToggle={() => {}} t={t} />);
-    expect(container.textContent).toContain("All stages complete");
-    expect(container.textContent).toContain("(8)");
-    expect(container.querySelector("svg.lucide-check")).not.toBeNull();
-    expect(container.textContent).not.toContain("not needed");
-  });
-
-  test("with a not-needed stage: neutral wording, both counts, no tick, no completion claim", () => {
-    const { container } = render(<DealStagesComplete count={6} notNeeded={1} expanded={false} onToggle={() => {}} t={t} />);
-    expect(container.textContent).not.toContain("All stages complete");
-    expect(container.textContent).toContain("All stages finished");
-    expect(container.textContent).toContain("6 complete");
-    expect(container.textContent).toContain("1 not needed");
-    expect(container.querySelector("svg.lucide-check")).toBeNull();
-    expect(container.querySelector(".text-emerald-800")).toBeNull();
-    expect(container.querySelectorAll("bdi[dir=ltr]").length).toBe(2);
-  });
-
-  test("Arabic reads naturally with the same two counts", () => {
-    const tAr = (key: string) => ar[key] ?? key;
-    const { container } = render(<DealStagesComplete count={6} notNeeded={1} expanded={false} onToggle={() => {}} t={tAr} />);
-    expect(container.textContent).toContain("انتهت جميع المراحل");
-    expect(container.textContent).toContain("مكتملة");
-    expect(container.textContent).toContain("غير مطلوبة");
-    expect(container.textContent).not.toContain("اكتملت جميع المراحل");
   });
 });

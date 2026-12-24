@@ -61,8 +61,6 @@
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
     "components/suppliers/management/SupplierDetailScreen.tsx": 681,
     "components/suppliers/management/SupplierStatementSection.tsx": 614,
-    "components/ui/sidebar.tsx": 724,
-    "components/vehicles/VehicleDetailsDialog.tsx": 1909,
     "components/vehicles/VehicleDialog.tsx": 1690,
     "components/vehicles/VehicleImportDialog.tsx": 1235,
     "convex/accounting/accountSnapshots.ts": 937,
@@ -443,16 +441,6 @@
       "rule": "components-no-convex-utils",
       "from": "components/vehicles/ApprovalOwnershipChooser.tsx",
       "to": "convex/utils/vehicleSourceShape"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/vehicles/VehicleDetailsDialog.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/vehicles/VehicleDetailsDialog.tsx",
-      "to": "convex/utils/rt11DoorContainment"
     },
     {
       "rule": "components-no-convex-utils",

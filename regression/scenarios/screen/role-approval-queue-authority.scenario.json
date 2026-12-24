@@ -40,7 +40,7 @@
   "sourceGlobs": [
     "app/**/approvals/**",
     "components/deposits/**",
-    "components/accounting/RetainedCreditRefundApprovalQueue.tsx",
+    "components/approvals/**",
     "app/globals.css",
     "components/ui/**",
     "components/auth/**",

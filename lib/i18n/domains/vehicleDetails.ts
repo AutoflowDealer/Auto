@@ -2,7 +2,6 @@ import { defineBilingualMessages } from "../defineBilingualMessages";
 
 export const vehicleDetailMessages = defineBilingualMessages({
   LandedCost: ["Landed Cost", "التكلفة الواصلة"],
-  LandedCostBreakdown: ["Landed Cost Breakdown", "تفصيل التكلفة الواصلة"],
   CostItemLabel: ["Item", "البند"],
   CostItemAmount: ["Amount", "المبلغ"],
   AddCostItem: ["Add Item", "إضافة بند"],
@@ -13,16 +12,7 @@ export const vehicleDetailMessages = defineBilingualMessages({
     "فشل حفظ التكلفة الواصلة",
   ],
   NoLandedCosts: ["No landed costs recorded.", "لا توجد تكاليف واصلة مسجلة."],
-  PricingHistory: ["Pricing History", "سجل الأسعار"],
-  NoPricingHistory: [
-    "No price changes recorded.",
-    "لا توجد تغييرات أسعار مسجلة.",
-  ],
-  OldPrice: ["Old Price", "السعر السابق"],
-  NewPrice: ["New Price", "السعر الجديد"],
-  ChangedAt: ["Changed At", "وقت التغيير"],
   Reservations: ["Reservations", "الحجوزات"],
-  ReservationHistory: ["Reservation History", "سجل الحجوزات"],
   CreateReservation: ["Create Reservation", "احجزها"],
   ReservationDepositNeedsManager: [
     "A deposit taken at reservation is money in hand, so only a manager or accountant can record it. Clear the deposit to reserve without one, or ask a manager or accountant.",
@@ -43,11 +33,6 @@ export const vehicleDetailMessages = defineBilingualMessages({
   SelectCustomer: ["Select customer", "اختر العميل"],
   DepositAmount: ["Deposit Amount", "مبلغ العربون"],
   ExpiresAt: ["Expires At", "ينتهي في"],
-  ReservedAt: ["Reserved At", "وقت الحجز"],
-  ReservedBy: ["Reserved By", "حجز بواسطة"],
-  ReleasedAt: ["Released At", "وقت الإلغاء"],
-  ReleasedBy: ["Released By", "ألغي بواسطة"],
-  NoReservations: ["No reservations recorded.", "لا توجد حجوزات مسجلة."],
   HoldOriginDeposit: ["Deposit hold", "حجز بعربون"],
   HoldOriginReservation: ["Reservation", "حجز"],
   HoldFromDepositHint: [
