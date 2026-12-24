@@ -1,4 +1,4 @@
-import { inboxMessages } from "./approvalInbox";
+import { approvalMessages } from "./approvals";
 import { defineBilingualMessages } from "../../defineBilingualMessages";
 
 const salesOperationsMessages = defineBilingualMessages({
@@ -111,8 +111,8 @@ const salesOperationsMessages = defineBilingualMessages({
   ExpensePaid: ["Paid", "مدفوع"],
   // Test Drives
   TestDrives: ["Test Drives", "تجارب القيادة"],
-  LogTestDrive: ["Log Test Drive", "تسجيل تجربة قيادة"],
-  CompleteDrive: ["Complete Drive", "إنهاء التجربة"],
+  LogTestDrive: ["Log Test Drive", "سجّل تجربة قيادة"],
+  CompleteDrive: ["Complete Drive", "السيارة رجعت"],
   DemoPlate: ["Demo Plate", "لوحة التجربة"],
   StartTime: ["Start Time", "وقت البدء"],
   EndTime: ["End Time", "وقت الانتهاء"],
@@ -145,13 +145,13 @@ const workOrderMessages = defineBilingualMessages({
 });
 
 export const salesOperationsEn = {
-  ...inboxMessages.en,
+  ...approvalMessages.en,
   ...salesOperationsMessages.en,
   ...workOrderMessages.en,
 };
 
 export const salesOperationsAr = {
-  ...inboxMessages.ar,
+  ...approvalMessages.ar,
   ...salesOperationsMessages.ar,
   NewWorkOrder: "أمر شغل جديد",
   ...workOrderMessages.ar,

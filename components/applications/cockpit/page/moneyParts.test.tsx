@@ -182,16 +182,19 @@ describe("someone who may not see them", () => {
 
 describe("what the deal earns, among all the figures", () => {
   test.each([
-    ["a profit", postedProfit(1_350_000), "Net dealer profit", "1,350 د.أ"],
-    ["an actual loss", postedProfit(-200_000), "Actual loss", "-200 د.أ"],
-    ["an unpostable loss", profitOf({ amountMinor: -200_000, classification: "ACTUAL_UNPOSTABLE" }), "Actual loss", "-200 د.أ"],
-    ["an estimated loss", profitOf({ amountMinor: -200_000 }), "Estimated loss", "-200 د.أ"],
-    ["nothing yet", { available: false, reason: "ExpensesAwaitingActual" } as const, "Net dealer profit", "Cannot be calculated yet"],
-  ])("%s", (_name, profit, label, value) => {
+    ["a profit", postedProfit(1_350_000), "Net dealer profit", "1,350 د.أ", undefined],
+    ["an actual loss", postedProfit(-200_000), "Actual loss", "-200 د.أ", undefined],
+    ["an unpostable loss", profitOf({ amountMinor: -200_000, classification: "ACTUAL_UNPOSTABLE" }), "Actual loss", "-200 د.أ", undefined],
+    ["an estimated loss", profitOf({ amountMinor: -200_000 }), "Estimated loss", "-200 د.أ", undefined],
+    // A figure that cannot be calculated is a dash, never a number, and says why it is missing.
+    ["nothing yet", { available: false, reason: "ExpensesAwaitingActual" } as const, "Net dealer profit", "—", "Cannot be calculated yet"],
+  ])("%s", (_name, profit, label, value, note) => {
     render(<dl><DealNetProfitFact profit={profit} money={inJod} t={en} /></dl>);
     const fact = within(screen.getByTestId("overview-net-profit"));
     expect(fact.getByText(label)).toBeTruthy();
-    expect(fact.getByText(value)).toBeTruthy();
+    // The number and its currency are isolated apart, so the figure is read as the cell's whole text.
+    expect(screen.getByTestId("overview-net-profit").querySelector("dd")?.textContent).toBe(value);
+    if (note) expect(fact.getByText(note)).toBeTruthy();
   });
 });
 

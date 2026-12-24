@@ -23,6 +23,7 @@ vi.mock("convex/react", async () => {
       if (name === "memberships:getMyMembership") return state.membership;
       return null;
     },
+    useQueries: () => ({}),
     useMutation: () => vi.fn(),
   };
 });

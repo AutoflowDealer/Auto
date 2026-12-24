@@ -35,7 +35,7 @@ test.beforeAll(async () => {
 // Literals are written independently of the markup and dictionary producer.
 const COPY = {
   "denied-expenses": { en: "Access Not Allowed", ar: "الوصول غير مسموح" },
-  "deposit-empty": { en: "No deposits are waiting for confirmation.", ar: "لا توجد عربونات بانتظار التأكيد." },
+  "deposit-empty": { en: "No requests are waiting for you.", ar: "ما في طلبات ناطرة قرارك." },
   "sales-empty": { en: "No sales found.", ar: "لم يتم العثور على مبيعات." },
   "lead-source": { en: "How they reached us", ar: "كيف وصلنا" },
   "quote-choice": { en: "Synthetic eligibility", ar: "Synthetic eligibility" },
@@ -57,15 +57,14 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
           await page.setContent(`<!doctype html><html lang="${locale}" dir="${locale === "ar" ? "rtl" : "ltr"}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="antialiased">${body}</body></html>`);
           expect(await page.locator("body").evaluate(node => getComputedStyle(node).direction)).toBe(locale === "ar" ? "rtl" : "ltr");
           if (state === "deposit-loading") {
-            await expect(page.getByTestId("pending-deposit-loading")).toBeVisible();
-            await expect(page.getByTestId("pending-deposit-loading")).toHaveAttribute("aria-busy", "true");
-            await expect(page.getByTestId("pending-deposit-empty")).toHaveCount(0);
+            await expect(page.getByTestId("approvals-loading")).toBeVisible();
+            await expect(page.getByText(COPY["deposit-empty"][locale], { exact: true })).toHaveCount(0);
           } else {
             // Responsive sales markup includes a hidden counterpart; require
             // the actual painted copy rather than choosing the first DOM node.
             await expect(page.getByText(COPY[state][locale], { exact: true }).filter({ visible: true }).first()).toBeVisible();
           }
-          if (state === "deposit-empty") await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
+          if (state === "deposit-empty") await expect(page.getByTestId("approvals-loading")).toHaveCount(0);
           if (state === "sales-empty") await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
           if (state === "lead-reader") {
             await expect(page.getByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" })).toHaveCount(0);

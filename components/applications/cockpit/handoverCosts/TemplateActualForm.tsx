@@ -11,7 +11,7 @@ import {
   type ExpectedHandoverRow,
   type ActualHandoverCost,
 } from "./types";
-import { FEE_TYPE_LABEL } from "./constants";
+import { feeTypeLabelKey } from "./constants";
 import { parseMajor, AmountRefusal } from "./amountInput";
 import { useFeeInputLimits } from "./feeInputLimitsContext";
 
@@ -98,8 +98,8 @@ export function TemplateActualForm({
         }
       }}
     >
-      <p className="text-sm font-medium">
-        {t(FEE_TYPE_LABEL[row.feeType] ?? row.feeType)}
+      <p className="font-medium">
+        {t(feeTypeLabelKey(row.feeType))}
         {row.description && (
           <span className="text-muted-foreground">
             {" · "}
@@ -107,10 +107,10 @@ export function TemplateActualForm({
           </span>
         )}
       </p>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-muted-foreground">
         {t("CostExpected")}:{" "}
         {row.expectedAmountMinor === null ? (
-          <span className="text-amber-700 dark:text-amber-400">
+          <span className="text-(--show-amber-text)">
             {t("CostExpectedUnreadable")}
           </span>
         ) : (
@@ -121,7 +121,7 @@ export function TemplateActualForm({
       </p>
       {frozen && (
         <p
-          className="text-xs text-amber-700 dark:text-amber-400"
+          className="text-(--show-amber-text)"
           data-testid={`deal-handover-expected-record-${row.templateIndex}-frozen`}
         >
           {t("HandoverCostRetryFrozenUnknown")}
@@ -168,7 +168,7 @@ export function TemplateActualForm({
         </div>
       </fieldset>
       {error && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {error}
         </p>
       )}
@@ -176,7 +176,7 @@ export function TemplateActualForm({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={submitting}
           onClick={() => onCancel(frozen !== null)}
         >
@@ -184,7 +184,7 @@ export function TemplateActualForm({
         </Button>
         <Button
           type="submit"
-          size="sm"
+          size="lg"
           disabled={submitting || (frozen === null && amountMinor === null)}
         >
           {submitting && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}

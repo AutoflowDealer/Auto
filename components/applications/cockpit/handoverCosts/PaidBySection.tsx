@@ -54,7 +54,7 @@ export function PaidBySection({
         </>
       ) : (
         <p
-          className="text-sm font-medium"
+          className="font-medium"
           data-testid="deal-handover-cost-paid-by-fixed"
         >
           {t("CostPaidFromCustodyHeading")}
@@ -92,13 +92,13 @@ export function PaidByNotice({
         className="space-y-1.5"
         data-testid="deal-handover-cost-paid-by-gone"
       >
-        <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+        <p className="font-medium text-(--show-amber-text)">
           {t("CostPaidFromCustodyGoneNone")}
         </p>
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="lg"
           data-testid="deal-handover-cost-paid-by-release"
           onClick={() => onChoose(null)}
         >
@@ -110,7 +110,7 @@ export function PaidByNotice({
   if (payerGone) {
     return (
       <p
-        className="text-xs font-medium text-amber-700 dark:text-amber-400"
+        className="font-medium text-(--show-amber-text)"
         data-testid="deal-handover-cost-paid-by-gone"
       >
         {t("CostPaidFromCustodyGone")}
@@ -120,7 +120,7 @@ export function PaidByNotice({
   if (costSource.kind === "NONE") {
     return (
       <p
-        className="text-xs font-medium text-amber-700 dark:text-amber-400"
+        className="font-medium text-(--show-amber-text)"
         data-testid="deal-handover-cost-needs-custody"
       >
         {t("HandoverCostNeedsCustody")}
@@ -129,7 +129,7 @@ export function PaidByNotice({
   }
   return (
     <p
-      className="text-xs text-muted-foreground"
+      className="text-muted-foreground"
       data-testid="deal-handover-cost-paid-by-note"
     >
       {t(

@@ -7,7 +7,7 @@
 import { describe, expect, test } from "vitest";
 import { dictionaries } from "./dictionaries";
 
-const NO_PROFIT_KEYS = ["RequestedProfit", "AllCaughtUp", "DealerProfit"] as const;
+const NO_PROFIT_KEYS = ["QuoAskedUplift","AllCaughtUp", "DealerProfit"] as const;
 
 // Per language: the help text says LESS than the minimum above list, and not the old wording.
 const HELP_WORDING = {

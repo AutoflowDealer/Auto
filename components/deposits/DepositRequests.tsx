@@ -271,58 +271,6 @@ function QuoteDepositRequestList({
 }
 
 /**
- * The organization-wide queue for whoever may confirm receipt. The server only
- * answers this to `confirm:finance_disbursement`, so a caller without it sees
- * nothing rather than a list they cannot act on.
- */
-export function PendingDepositRequestsQueue({ orgId }: { orgId: Id<"organizations"> }) {
-  const { t, isRtl } = useLanguage();
-  const { hasPermission } = usePermissions();
-  const canConfirm = hasPermission(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
-  // The server refuses this query to anyone without the authority, and a refused
-  // query throws into render, so it is not asked unless it will be answered.
-  const pending = useQuery(
-    api.depositRequests.listPending,
-    canConfirm ? { orgId } : "skip"
-  );
-
-  if (!canConfirm) return null;
-  if (pending === undefined) {
-    return <p aria-busy="true" data-testid="pending-deposit-loading" className="text-sm text-muted-foreground">{t("Loading")}</p>;
-  }
-  const rows = pending ?? [];
-  if (rows.length === 0) {
-    return <output data-testid="pending-deposit-empty" className="block text-sm text-muted-foreground">{t("DepositRequestsQueueEmpty")}</output>;
-  }
-
-  const money = (amount: number) =>
-    amount.toLocaleString(isRtl ? "ar-JO" : "en-JO", { maximumFractionDigits: 3 });
-
-  return (
-    <section className="space-y-2 rounded-lg border border-amber-500/40 p-4" data-testid="pending-deposit-requests">
-      <h3 className="text-sm font-semibold">{t("DepositRequestsQueueTitle" as any)}</h3>
-      <p className="text-xs text-muted-foreground">{t("DepositRequestsQueueDesc" as any)}</p>
-      <ul className="divide-y">
-        {rows.map((row) => (
-          <li key={row._id} className="space-y-2 py-2.5 text-sm">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="font-semibold tabular-nums">
-                {money(row.amount)} {row.currency}
-              </span>
-              <span>{row.customerName}</span>
-              <span className="text-xs text-muted-foreground">{row.vehicleLabel}</span>
-              <span className="text-xs text-muted-foreground">{row.requestedByName}</span>
-            </div>
-            {row.note ? <p className="text-xs text-muted-foreground">{row.note}</p> : null}
-            <DecisionControls orgId={orgId} requestId={row._id} amount={row.amount} currency={row.currency} />
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/**
  * The same requests as the deal cockpit sees them (SCRUM-444). A deal being
  * finalized is where an accountant or manager actually is, so a waiting request
  * is shown THERE with the decision at hand — not only on the Approvals page.

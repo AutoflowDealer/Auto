@@ -1,5 +1,5 @@
 import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
-import { beforeEach, afterEach, expect, test, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, test, vi } from "vitest";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
 import { BranchesClient } from "@/app/(dashboard)/[orgId]/settings/branches/client";
 import { Sidebar } from "./Sidebar";
@@ -7,7 +7,7 @@ import { TopNav } from "./TopNav";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
-const state = vi.hoisted(() => ({ membership: {} as unknown, orgs: [{ _id: "org-a", name: "Dealer" }], members: [] as Array<{
+const state = vi.hoisted(() => ({ reads: {} as Record<string, unknown>, membership: {} as unknown, orgs: [{ _id: "org-a", name: "Dealer" }], members: [] as Array<{
   _id: string; userId: string; userName: string; userEmail: string; roleName: string; isSystemOwnerRole: boolean;
 }> }));
 vi.mock("convex/react", async () => {
@@ -21,12 +21,15 @@ vi.mock("convex/react", async () => {
       if (name === "notifications:list" || name === "roles:list" || name === "branches:list") return [];
       return null;
     },
+    useQueries: (asked: Record<string, { query: never }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, state.reads[getFunctionName(query)]])),
     useMutation: () => vi.fn(),
     useAction: () => vi.fn(),
     usePaginatedQuery: () => ({ results: state.members, status: "Exhausted", loadMore: vi.fn() }),
   };
 });
 vi.mock("@clerk/nextjs", () => ({ UserButton: () => null }));
+vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 beforeEach(() => { state.members = []; state.orgs = [{ _id: "org-a", name: "Dealer" }]; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
@@ -84,6 +87,34 @@ test("someone with two dealerships sees which one is open, in the bar and in the
   const current = screen.getAllByRole("menuitem").filter((item) => item.hasAttribute("aria-current"));
   expect(current.map((item) => [item.textContent, item.getAttribute("aria-current")])).toEqual([["DDealer", "true"]]);
   expect(current[0].querySelector("svg")).not.toBeNull();
+});
+
+describe.each(["desktop", "mobile"] as const)("the number beside Approvals, %s", (surface) => {
+  const badge = (answer: unknown, permissions = ["approve:requests"]) => {
+    state.reads = { "approvalFeed:waitingCount": answer };
+    state.membership = { isSystemOwnerRole: false, permissions };
+    render(<OrgProvider><LanguageProvider><MessengerProvider>{surface === "desktop" ? <Sidebar /> : <TopNav />}</MessengerProvider></LanguageProvider></OrgProvider>);
+    if (surface === "mobile") fireEvent.click(screen.getByRole("button", { name: "Toggle navigation menu" }));
+    return document.querySelector('a[href="/org-a/approvals"]')!.textContent;
+  };
+  test.each([
+    ["the whole count", { count: 12, more: false, unread: false }, "Approvals12"],
+    ["a cut count", { count: 100, more: true, unread: false }, "Approvals100+"],
+    ["a count with a kind unread", { count: 3, more: false, unread: true }, "Approvals3+"],
+    ["nothing found, a kind unread", { count: 0, more: false, unread: true }, "Approvals"],
+    ["nothing waiting", { count: 0, more: false, unread: false }, "Approvals"],
+    ["no answer yet", undefined, "Approvals"],
+  ])("%s", (_, answer, text) => expect(badge(answer)).toBe(text));
+
+  test("a refused read leaves the menu standing, without a number", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(badge(new Error("Forbidden"))).toBe("Approvals");
+    vi.restoreAllMocks();
+  });
+
+  test("someone who only confirms deposits is given a number too", () => {
+    expect(badge({ count: 5, more: false, unread: false }, ["confirm:finance_disbursement"])).toBe("Approvals5");
+  });
 });
 
 test.each(["desktop", "mobile"] as const)("%s settings links follow qualified authority", (surface) => {

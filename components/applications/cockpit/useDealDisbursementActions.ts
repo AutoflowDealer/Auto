@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import { isChangedSinceReview, reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
@@ -11,6 +11,7 @@ import {
   isConvexError,
 } from "@/lib/errors";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
+import { useDisbursementBankOptions } from "./useDisbursementBankOptions";
 import { receiptDueAfterSetOff } from "./forwardSetOffFigures";
 import {
   disbursementReturnReflected,
@@ -101,18 +102,15 @@ export function useDealDisbursementActions({
   // An unobserved version must not reconcile a kept version-one command.
   const appObserved = version !== undefined;
   const observedDisbursementVersion = version ?? 1;
-  // SCRUM-54: the physical bank a BANK_TRANSFER / CHEQUE receipt reached, named
-  // by the operator on every open - never preselected, never carried over. The
-  // kept confirm key is bound to its bank and reviewed cheque (like the version):
-  // a different bank is a different command, and the server's already-confirmed
-  // refusal keeps a changed bank from double-posting after a lost response.
+  // SCRUM-54: the bank a BANK_TRANSFER / CHEQUE receipt reached, named on every open - never preselected or
+  // carried over. The kept confirm key is bound to its bank and reviewed cheque (like the version): a different
+  // bank is a different command, and the server's already-confirmed refusal stops a double post after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
   const confirmDisbursementKeyIntentRef = useRef("");
-  const disbursementBankOptions = useQuery(
-    api.applications.listDisbursementBankOptions,
-    confirmingDisbursement && canConfirmFinanceDisbursement
-      ? { orgId, applicationId }
-      : "skip",
+  const { disbursementBankOptions, disbursementBanksFailed } = useDisbursementBankOptions(
+    confirmingDisbursement && canConfirmFinanceDisbursement,
+    orgId,
+    applicationId,
   );
   const setConfirmingDisbursementObserved = (open: boolean) => {
     if (open) {
@@ -473,6 +471,7 @@ export function useDealDisbursementActions({
           options: disbursementBankOptions?.banks,
           value: disbursementBankId,
           onChange: setDisbursementBankId,
+          failed: disbursementBanksFailed,
           truncated: disbursementBankOptions?.truncated === true,
           receivableMissing:
             disbursementBankOptions?.receivableMissing === true,

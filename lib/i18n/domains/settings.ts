@@ -1093,7 +1093,7 @@ export const settingsAr = {
   Connected: "متصل",
   Disconnect: "قطع الاتصال",
   InstagramConnectedAs: "متصل باسم",
-  InstagramNotConnected: "غير متصل — اربط حساب إنستغرام للأعمال الخاص بك لنشر المركبات مباشرة على إنستغرام.",
+  InstagramNotConnected: "إنستغرام مش مربوط. اربط حساب الأعمال تبعك عشان تنزّل السيارات عليه من هون.",
   InstagramConnectedSuccess: "تم ربط إنستغرام بنجاح.",
   InstagramConnectFailed: "فشل ربط إنستغرام. يرجى المحاولة مرة أخرى.",
   InstagramDisconnectedSuccess: "تم قطع اتصال إنستغرام.",

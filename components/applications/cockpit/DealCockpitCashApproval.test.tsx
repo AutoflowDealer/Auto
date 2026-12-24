@@ -10,7 +10,8 @@
  * mocked per function, so the real hook (`useOwnDealApproval`), workflow and dialog decide.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -180,18 +181,13 @@ describe("a cash deal's approval — who the server lets approve it", () => {
 });
 
 describe("SCRUM-1099: the cash deal's cockpit names no lender step", () => {
-  test("the cockpit's rail draws none of the four lender stages on a cash deal", () => {
+  test("the cockpit's steps draw none of the four lender stages on a cash deal", () => {
     arrangeCashDeal({ owner: false, ownDeal: false });
-    const rail = screen.getByTestId("deal-stage-rail");
-    for (const key of ["CREDIT_DECISION", "APPRAISAL", "APPROVED_PURCHASE", "DISBURSEMENT"]) {
-      expect(within(rail).queryByTestId(`deal-stage-node-${key}`), key).toBeNull();
+    const steps = within(screen.getByTestId("deal-steps")).getAllByRole("listitem");
+    expect(steps.map((step) => step.getAttribute("data-step"))).toEqual(["APPROVAL", "DELIVERY", "CLOSING"]);
+    for (const label of ["StageCreditDecision", "StageAppraisal", "StageApprovedPurchase", "StageDisbursement"]) {
+      expect(screen.getByTestId("deal-steps").textContent, label).not.toContain(label);
     }
-    expect(within(rail).getAllByRole("button").map((node) => node.dataset.testid)).toEqual([
-      "deal-stage-node-APPLICATION",
-      "deal-stage-node-DELIVERY_ACTIONS",
-      "deal-stage-node-HANDOVER",
-      "deal-stage-node-SETTLEMENT",
-    ]);
   });
 
   test("approving a cash deal from the cockpit toasts the deal wording", async () => {
