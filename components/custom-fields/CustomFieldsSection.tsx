@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "@/components/ui/sonner";
 
 type EntityType = "vehicle" | "customer" | "lead";
@@ -25,14 +25,24 @@ interface Props {
   entityId?: string;
   /** Callback to retrieve current values so parent can include them on save */
   onChange?: (values: Record<string, string>) => void;
-  /**
-   * What the person typed stays when the stored values change meanwhile, and `onChange` hears only of
-   * the fields that now differ from what is stored. A field they emptied is there as "".
-   */
-  onlyEdits?: boolean;
+  /** Instead of `onChange`: the form holds the draft, so that what was typed outlives this section. */
+  draft?: OwnFieldsDraft;
+  setDraft?: Dispatch<SetStateAction<OwnFieldsDraft>>;
 }
 
-export function CustomFieldsSection({ orgId, entityType, entityId, onChange, onlyEdits = false }: Props) {
+type Values = Record<string, string>;
+export type OwnFieldsDraft = Readonly<{
+  /** Everything typed here, whatever was stored meanwhile. */
+  typed: Values;
+  /**
+   * What there is to save: the fields on the screen that differ from what is stored, with "" for one that
+   * was emptied. Null when something was typed but the fields cannot be read, so nobody knows.
+   */
+  edits: Values | null;
+}>;
+export const NO_OWN_FIELDS: OwnFieldsDraft = { typed: {}, edits: {} };
+
+export function CustomFieldsSection({ orgId, entityType, entityId, onChange, draft, setDraft }: Props) {
   const fields = useQuery(api.orgCustomFields.list, {
     orgId: orgId as Id<"organizations">,
     entityType,
@@ -51,38 +61,47 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange, onl
     }
     return map;
   }, [existingValues]);
-  // Every value of the form, or with `onlyEdits` only the ones typed here.
-  const [values, setValues] = useState<Record<string, string>>({});
-  const shown = onlyEdits ? { ...stored, ...values } : values;
+  // Every value of the form, when it does not hold a draft.
+  const [values, setValues] = useState<Values>({});
+  const typed = draft?.typed;
+  const shown = typed ? { ...stored, ...typed } : values;
 
   // Load existing values when editing
   useEffect(() => {
-    if (existingValues && !onlyEdits) setValues(stored);
-  }, [existingValues, stored, onlyEdits]);
+    if (existingValues) setValues(stored);
+  }, [existingValues, stored]);
 
   const activeFields = useMemo(() => fields?.filter((f: Doc<"orgCustomFields">) => f.isActive) ?? [], [fields]);
-  const reported = useMemo(() => {
-    if (!onlyEdits) return values;
-    // A field that was turned off or removed after it was typed in is not on the screen, so it is not reported.
-    const edits = activeFields.flatMap(({ _id }) => {
-      const value = values[_id];
-      return value === undefined || value === (stored[_id] ?? "") ? [] : [[_id, value]];
-    });
-    return Object.fromEntries(edits) as Record<string, string>;
-  }, [onlyEdits, values, stored, activeFields]);
   // Notify parent on every change
   useEffect(() => {
-    onChange?.(reported);
-  }, [reported]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Nor is anything on the screen once the whole section is gone.
-  useEffect(() => () => {
-    if (onlyEdits) onChange?.({});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    onChange?.(values);
+  }, [values]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const known = fields !== undefined && (!entityId || existingValues !== undefined);
+  const edits = useMemo(() => {
+    if (!typed) return undefined;
+    if (!known) return Object.keys(typed).length > 0 ? null : {};
+    // A field that was turned off or removed after it was typed in is not on the screen, so it is not saved.
+    const changed = activeFields.flatMap(({ _id }) => {
+      const value = typed[_id];
+      return value === undefined || value === (stored[_id] ?? "") ? [] : [[_id, value]];
+    });
+    return Object.fromEntries(changed) as Values;
+  }, [typed, known, stored, activeFields]);
+  useEffect(() => {
+    if (edits !== undefined) setDraft?.((held) => ({ ...held, edits }));
+  }, [edits, setDraft]);
+  // Taken away by a failed read: what was still to be saved is not known until the fields are back.
+  useEffect(
+    () => () => setDraft?.((held) => (Object.keys(held.edits ?? {}).length > 0 ? { ...held, edits: null } : held)),
+    [setDraft],
+  );
 
   if (activeFields.length === 0) return null;
 
   const handleChange = (fieldId: string, value: string) => {
-    setValues((prev) => ({ ...prev, [fieldId]: value }));
+    if (setDraft) setDraft((held) => ({ ...held, typed: { ...held.typed, [fieldId]: value } }));
+    else setValues((prev) => ({ ...prev, [fieldId]: value }));
   };
 
   return (
@@ -131,8 +150,8 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange, onl
  * Persist custom field values after saving an entity.
  * Call this once you have the entityId (after insert/update).
  *
- * By default a failure is only shown, and empty values are left out. With `onlyEdits`, for values that
- * come from a section with the same prop, the caller gets the failure, and "" clears the field.
+ * By default a failure is only shown, and empty values are left out. With `onlyEdits`, for the `edits` of a
+ * draft, the caller gets the failure, "" clears the field, and edits that are not known are a failure too.
  */
 export function useSaveCustomFieldValues({ onlyEdits = false }: { onlyEdits?: boolean } = {}) {
   const setValues = useMutation(api.orgCustomFields.setValues);
@@ -141,8 +160,9 @@ export function useSaveCustomFieldValues({ onlyEdits = false }: { onlyEdits?: bo
     orgId: string,
     entityType: string,
     entityId: string,
-    values: Record<string, string>
+    values: Record<string, string> | null
   ) => {
+    if (values === null) throw new Error("The custom fields could not be read, so what was typed was not saved.");
     const entries = Object.entries(values)
       .filter(([, v]) => onlyEdits || v !== "")
       .map(([fieldId, value]) => ({ fieldId: fieldId as Id<"orgCustomFields">, value }));

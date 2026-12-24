@@ -113,6 +113,24 @@ describe("adding", () => {
     expect(written(SET_FIELDS)).toEqual([]);
   });
 
+  test("a customer added while the extra fields cannot be shown is said to be without them, until they are back", async () => {
+    server.writes[CREATE] = async () => id("Dana");
+    server.answers[FIELDS] = nickname(true);
+    const page = openCustomers();
+    fill();
+    writeNickname();
+    page.changed(() => { server.answers[FIELDS] = () => new Error("synthetic failure"); });
+    await add();
+    expect(said.good).toEqual([]);
+    expect(dialog()?.textContent).toContain("The customer was added, but the extra fields were not saved.");
+    page.changed(() => { server.answers[FIELDS] = nickname(true); });
+    press("Show them again");
+    await save();
+    expect(written(CREATE)).toHaveLength(1);
+    expect(written(SET_FIELDS)).toEqual([{ orgId: ORG, entityType: "customer", entityId: "Dana", values: [{ fieldId: "f1", value: "Dee" }] }]);
+    expect(dialog()).toBeNull();
+  });
+
   test("a save that finishes late closes only its own window, not the one opened since", async () => {
     let finish = (_: unknown) => {};
     server.writes[CREATE] = () => new Promise((resolve) => { finish = resolve; });
@@ -188,6 +206,36 @@ describe("changing", () => {
     await save();
     expect(written(UPDATE)).toEqual([{ orgId: ORG, customerId: "Aida", phone: "" }]);
     expect(written(SET_FIELDS)).toHaveLength(2);
+    expect(dialog()).toBeNull();
+  });
+
+  test("extra fields outlive a failed read, and no save passes them by meanwhile", async () => {
+    server.answers[FIELDS] = nickname(true);
+    const page = openCustomers();
+    await choose("Aida", "Edit");
+    writeNickname();
+    page.changed(() => { server.answers[FIELDS] = () => new Error("synthetic failure"); });
+    expect(screen.queryByPlaceholderText("Nickname")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("The extra fields cannot be shown now.");
+    await save();
+    expect(said).toMatchObject({ good: [], bad: ["The extra fields were not saved. Try again."] });
+    page.changed(() => { server.answers[FIELDS] = nickname(true); });
+    press("Show them again");
+    expect(screen.getByPlaceholderText<HTMLInputElement>("Nickname").value).toBe("Dee");
+    await save();
+    expect(written(SET_FIELDS)).toEqual([{ orgId: ORG, entityType: "customer", entityId: "Aida", values: [{ fieldId: "f1", value: "Dee" }] }]);
+    expect(said.good).toEqual(["Customer updated successfully"]);
+    expect(dialog()).toBeNull();
+  });
+
+  test("extra fields that cannot be read stop nothing when nothing was written in them", async () => {
+    server.answers[FIELDS] = () => new Error("synthetic failure");
+    openCustomers();
+    await choose("Aida", "Edit");
+    expect(screen.queryByRole("alert")).toBeNull();
+    type("Phone (optional)", "0790000008");
+    await save();
+    expect(written(UPDATE)).toHaveLength(1);
     expect(dialog()).toBeNull();
   });
 

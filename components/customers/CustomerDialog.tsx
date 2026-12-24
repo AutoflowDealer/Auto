@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { CustomFieldsSection, useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
+import { NO_OWN_FIELDS, useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
+import { OwnFields } from "@/components/custom-fields/OwnFields";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import { outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -83,7 +84,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
   // What this dialog last knew to be saved, so that a second try sends only what is still missing.
   const [before, setBefore] = useState(() => customerValues(given));
   const [values, setValues] = useState(before);
-  const [ownFields, setOwnFields] = useState<Record<string, string>>({});
+  const [ownFields, setOwnFields] = useState(NO_OWN_FIELDS);
   const [tried, setTried] = useState(false);
   // Set once the customer is on the list but their extra fields are not. From then on only those are saved.
   const [added, setAdded] = useState<CustomerId | null>(null);
@@ -120,7 +121,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
       return false;
     }
     try {
-      await saveOwnFields(orgId, "customer", id, ownFields);
+      await saveOwnFields(orgId, "customer", id, ownFields.edits);
     } catch (error) {
       // They are on the list, so pressing again must not add them again.
       console.error(error);
@@ -133,7 +134,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
 
   async function addFields(id: CustomerId) {
     try {
-      await saveOwnFields(orgId, "customer", id, ownFields);
+      await saveOwnFields(orgId, "customer", id, ownFields.edits);
     } catch (error) {
       console.error(error);
       toast.error(t("FolkFieldsNotKept"));
@@ -163,7 +164,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
       return false;
     }
     try {
-      await saveOwnFields(orgId, "customer", _id, ownFields);
+      await saveOwnFields(orgId, "customer", _id, ownFields.edits);
     } catch (error) {
       console.error(error);
       toast.error(t("FolkFieldsNotKept"));
@@ -209,11 +210,7 @@ export function CustomerDialog({ orgId, customer: given, onOpenCustomer, onClose
           <SameCustomer orgId={orgId} phone={asked.phone} email={asked.email} except={customer?._id} onOpen={onOpenCustomer} />
         </OptionalWidgetBoundary>
       )}
-      <OptionalWidgetBoundary widget="customer-custom-fields">
-        <div className="empty:hidden sm:col-span-full">
-          <CustomFieldsSection onlyEdits orgId={orgId} entityType="customer" entityId={customer?._id} onChange={setOwnFields} />
-        </div>
-      </OptionalWidgetBoundary>
+      <OwnFields orgId={orgId} entityType="customer" entityId={customer?._id} draft={ownFields} setDraft={setOwnFields} />
     </WorkDialog>
   );
 }

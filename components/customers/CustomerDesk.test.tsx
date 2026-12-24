@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
   ALL, asked, customer, factsOf, id, noDeal, openDeal, ORG, owes, resetServer, server, totalsOf,
 } from "@/test-utils/customersServer";
@@ -69,7 +70,7 @@ describe("the top of the page", () => {
     expect(text()).toContain("We could not count everything");
   });
 
-  test("totals that could not all be read give no figure at all, only the way to the whole one", () => {
+  test("totals that could not all be read give no figure at all, only the way to follow it up", () => {
     usual();
     server.answers[TOTALS] = totalsOf(9, { ...owes(500, 500, false), customers: 3, top: top(3) });
     openCustomers();
@@ -77,6 +78,15 @@ describe("the top of the page", () => {
     expect(now.textContent).toContain("Not everything could be checked");
     expect(now.textContent).not.toMatch(/500|100|Debtor|at least|or more|is late|not late|in all|3 /i);
     expect(within(now).getByRole("link", { name: "Follow up the money" }).getAttribute("href")).toContain("section=receivables");
+  });
+
+  // The address of accounting opens its first tab, which has neither a full figure nor the other debtors.
+  test.each(["en", "ar"] as const)("the way to accounting names the tab to open and promises nothing in it (%s)", (language) => {
+    const words = dictionaries[language];
+    for (const said of [words.FolkOweUnsure, words.FolkOwingRest]) {
+      expect(said).toContain(words.Collections);
+      expect(said).not.toMatch(/full figure|the rest|الرقم الكامل|الباقي/);
+    }
   });
 
   test("someone who owes and was removed is named, but is no button to a page that refuses them", () => {
@@ -325,7 +335,8 @@ describe("the filters", () => {
     press("Show 17 of the 60 who owe us");
     expect(rowNames()).toHaveLength(15);
     expect(text()).toContain("These are 17 of the 60 who owe us, the most late first.");
-    expect(screen.getByRole("link", { name: "See the rest in accounting" }).getAttribute("href")).toContain("section=receivables");
+    const link = screen.getByRole("link", { name: "To follow up, open accounting, then Collections" });
+    expect(link.getAttribute("href")).toContain("section=receivables");
     expect(rowOf("Debtor 1")?.textContent).toMatch(/Their details could not be opened\..*100.*owes us/);
     press("Show more");
     expect(rowNames()).toHaveLength(17);

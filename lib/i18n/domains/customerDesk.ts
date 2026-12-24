@@ -22,8 +22,8 @@ const customerDeskMessages = defineBilingualMessages({
   FolkOwe_few: ["[{n} customers owe us {amount}.]", "[{n} عملاء عليهم إلنا {amount}.]"],
   FolkOwe_other: ["[{n} customers owe us {amount}.]", "[{n} عميل عليهم إلنا {amount}.]"],
   FolkOweUnsure: [
-    "[We could not count everything], so we do not say here how much we are owed. The full figure is in accounting.",
-    "[ما قدرنا نحسب كل شي]، فما بنقدر نقول هون كم إلنا. الرقم الكامل بالمحاسبة.",
+    "[We could not count everything], so we do not say here how much we are owed. To follow it up, open accounting, then Collections.",
+    "[ما قدرنا نحسب كل شي]، فما بنقدر نقول هون كم إلنا. للمتابعة افتح المحاسبة، وبعدها التحصيلات.",
   ],
   FolkTurnLate: ["Needed now: {amount} is late", "مطلوب هلأ: في {amount} متأخرة"],
   FolkTurnNotLate: ["Nothing is late", "ما في شي متأخر"],
@@ -88,7 +88,8 @@ const customerDeskMessages = defineBilingualMessages({
   FolkUnchecked_other: ["{n} of them could not be checked, and are not shown.", "في {n} ما قدرنا نتأكد منهم، ومش ظاهرين هون."],
   FolkLookFurther: ["Look at more customers", "شوف عملاء كمان"],
   FolkOwingTop: ["These are {n} of the {total} who owe us, the most late first.", "هدول {n} من أصل {total} عليهم إلنا، والأكثر تأخير أول."],
-  FolkOwingRest: ["See the rest in accounting", "شوف الباقي بالمحاسبة"],
+  // The address of accounting opens a section, not a tab in it, so the words name the tab.
+  FolkOwingRest: ["To follow up, open accounting, then Collections", "للمتابعة افتح المحاسبة، وبعدها التحصيلات"],
   FolkFirst50: ["These are the first {n}. Write more of the name or the number.", "هدول أول {n}. اكتب أكثر من الاسم أو الرقم."],
   FolkFound_zero: [
     "Not found by this word. Try the first name only, or the whole number.",
@@ -135,6 +136,11 @@ const customerDeskMessages = defineBilingualMessages({
     "انضاف العميل، بس الخانات الإضافية ما انحفظت. اكبس احفظ لنجرّب كمان مرة.",
   ],
   FolkFieldsNotKept: ["The extra fields were not saved. Try again.", "الخانات الإضافية ما انحفظت. جرّب كمان مرة."],
+  FolkFieldsHidden: [
+    "The extra fields cannot be shown now. What you wrote in them is kept here, but not saved.",
+    "الخانات الإضافية ما عم تظهر هلأ. اللي كتبته فيها لسا هون، بس ما انحفظ.",
+  ],
+  FolkFieldsShow: ["Show them again", "بيّنهم كمان مرة"],
   FolkRemoveTitle: ["Remove the customer?", "تشيل العميل؟"],
   FolkRemoveNote: ["They leave the list. Someone with a sale or a lead cannot be removed.", "بينشال من القائمة. اللي إله بيع أو طلب ما بينشال."],
   FolkCannotRemove: ["The customer was not removed", "العميل ما انشال"],
